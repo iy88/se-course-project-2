@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.9
-Version-Datetime: 2026-10-23T13:13:30+08:00
+Version: 0.1.10
+Version-Datetime: 2026-10-23T15:56:00+08:00
 -->
 
 # 面向课程学习的智能问答与知识检索系统
@@ -27,11 +27,11 @@ Version-Datetime: 2026-10-23T13:13:30+08:00
 | docs/appendices/use-cases/ | 详细主用例、子用例及覆盖关系；当前仅占位索引 |
 | docs/appendices/scenarios/ | 3组详细业务场景及23项关键分支，含预期结果与业务对象变化；尚未人工走查 |
 | docs/appendices/class-analysis/ | 领域类职责、必要属性行为、关系与数量约束；当前仅占位索引 |
-| docs/appendices/models/ | 可编辑图源及模型索引；当前无实际图 |
-| docs/appendices/rendered/ | 与图源对应的 PNG 及渲染说明；当前无导出图 |
-| docs/appendices/prototype/ | 需求分析原型及说明；当前未开展 |
+| docs/appendices/models/ | 可编辑图源及模型索引；已有 ACT-01—03 三张活动图，用例／类／状态图待形成 |
+| docs/appendices/rendered/ | 与图源对应的 PNG 及渲染说明；已导出 ACT-01—03（200 DPI） |
+| docs/appendices/prototype/ | 需求分析原型及说明；11页静态页面已制作，人工观察与走查未开展 |
 | docs/appendices/evidence/ | E编号业务决定、修订关系及后续实际验证证据 |
-| docs/appendices/ai-usage/ | 6份关键AI任务档案及42个日志定位片段，含模板、索引与审计缺口 |
+| docs/appendices/ai-usage/ | 7份关键AI任务档案（42个已定位片段，AI-07三处待补定位），含模板、索引与审计缺口 |
 | docs/draft-需求分析质量验证报告.md | A报告，记录实际确认、检查、走查及问题复核 |
 | docs/draft-AI智能体使用验证报告.md | B报告，汇总 AI 贡献、人工判断及依据 |
 | scripts/ | 从project1复制并适配的独立文档构建、PlantUML渲染、引用检查及PDF导出工具，见 [构建说明](scripts/README.md) |
@@ -50,7 +50,7 @@ Version-Datetime: 2026-10-23T13:13:30+08:00
 
 工作笔记不加 draft-；其余未确认业务文档保留 draft-。决定依据及必要意见来源在evidence维护，不保留重复的前期讨论与交接文件。
 
-业务模型图源一律为PlantUML `.puml`，统一在models，PNG集中在rendered；正文链接图源并展示实际存在的图片，图源与导出图同步。原型属于需求分析交付内容，目前尚未开展，不因创建说明目录而视为已有页面。
+业务模型图源一律为PlantUML `.puml`，统一在models，PNG集中在rendered；正文链接图源并展示实际存在的图片，图源与导出图同步。原型属于需求分析交付内容，已有11页静态页面；页面演示不等于功能实现，人工观察与走查未开展，不因页面存在而视为验证通过。
 
 仅docs下文件及各目录README.md、AGENTS.md记录Version和带时区Version-Datetime；docs下二进制文档与图稿附同名.version。版本按每次提交的最终修改统一登记，同一提交前多轮编辑不反复递增。移动与更名同步目录入口及引用。详细操作及提交前规则统一见 [AGENTS.md](AGENTS.md)，仅在组长授权后提交。
 

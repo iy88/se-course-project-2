@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P-03 提问与流式回答 · 需求分析原型</title>
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-10-23T15:02:00+08:00
+-->
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+.meta{color:var(--muted);font-size:13px}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.btn{display:inline-block;padding:7px 14px;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#fff;font-size:14px;cursor:pointer}
+.btn.ghost{background:#fff;color:var(--brand)}
+.btn.warn{border-color:var(--warn);background:var(--warn)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.tag.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.tag.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+.entry{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.entry button{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:13.5px;color:var(--muted)}
+.entry button.on{border-color:var(--brand);color:var(--brand);font-weight:600;background:#f2f7ff}
+.composer{display:flex;gap:8px;margin-top:10px}
+.composer input{flex:1;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:14px}
+.answer{border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-height:120px;background:#fff}
+.status{font-size:13px;color:var(--muted);margin-bottom:8px}
+.status.processing{color:var(--warn)}
+.status.done{color:var(--ok)}
+.status.failed{color:var(--bad)}
+.body-text p{margin:8px 0}
+.scope{border-left:3px solid #bfe3cf;background:#f3fbf6;padding:6px 10px;margin:10px 0;border-radius:4px;font-size:13.5px}
+.scope.generic{border-left-color:#f0d9a8;background:#fff8e6}
+.cites{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.cite{border:1px solid var(--line);background:#fafcff;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer;text-align:left}
+.cite:hover{border-color:var(--brand)}
+.cite .sub{display:block;font-size:11.5px;color:var(--muted)}
+.cite[data-state="replaced"] .sub,.cite[data-state="withdrawn"] .sub{color:var(--warn)}
+.alert{border:1px solid #f2c9c5;background:#fdf1f0;color:var(--bad);border-radius:8px;padding:10px 12px;font-size:13.5px;margin-top:10px}
+.alert.info{border-color:#cfdcf0;background:#f2f7ff;color:var(--brand)}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.drawer{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fbfcff;margin-top:14px;display:none}
+.drawer.show{display:block}
+.drawer h3{font-size:14.5px;margin:0 0 6px}
+.hint{font-size:12.5px;color:var(--muted);margin-top:6px}
+.stream-cursor::after{content:"▌";animation:blink 1s steps(1) infinite;color:var(--brand)}
+@keyframes blink{50%{opacity:0}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · 需求分析原型</div>
+  <div class="bound">演示边界：本页为静态页面加脚本模拟，不连接真实后台、不产生真实 SSE 传输、不证明检索准确率或性能；回答与资料均为示例数据。</div>
+  <nav class="pages">
+    <a href="P-01-课程浏览.html">P-01 课程浏览</a>
+    <a href="P-02-课程详情.html">P-02 课程详情</a>
+    <a class="on" href="P-03-提问与流式回答.html">P-03 提问与回答</a>
+    <a href="P-04-资料查看与访问限制.html">P-04 资料查看</a>
+    <a href="P-05-历史会话列表.html">P-05 会话列表</a>
+    <a href="P-06-历史会话详情.html">P-06 会话详情</a>
+    <a href="P-07-反馈提交.html">P-07 反馈提交</a>
+    <a href="P-08-反馈结果查询.html">P-08 反馈结果</a>
+    <a href="P-09-教师课程与资料维护.html">P-09 教师维护</a>
+    <a href="P-10-管理员审核.html">P-10 管理员审核</a>
+    <a href="P-11-注册登录与教师资格.html">P-11 注册登录</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h1>P-03 提问与流式回答 <span class="badge">代表页</span></h1>
+    <p class="meta">角色：登录学生 · 关联故事：<a href="../user-stories/draft-US-05-检索问答与核对出处.md">US-05</a> · 关联场景：<a href="../scenarios/draft-SC-02-检索追问与历史核对.md">SC-02</a>（SC-02-01—05）· 关联功能：FR-03、04、05</p>
+    <p class="meta">用户目标：围绕学习问题获得带出处的回答，区分资料支持与通用补充，能追问并核对引用。</p>
+    <p class="note">观察重点：两种入口是否都成立、处理中与逐步输出是否可辨、失败是否能重试、引用打开允许与拒绝是否区分、追问依据变化是否提示。</p>
+  </section>
+
+  <section class="card">
+    <h2>1. 选择入口</h2>
+    <div class="entry" id="entry">
+      <button class="on" data-entry="course">从课程进入：操作系统</button>
+      <button data-entry="direct">直接提问（不选课程）</button>
+    </div>
+    <div class="alert info" id="entryNote">课程上下文只决定入口和默认视角，不限制检索范围；其他课程与未绑定课程的独立资料同样可被引用。</div>
+  </section>
+
+  <section class="card">
+    <h2>2. 提问</h2>
+    <div class="composer">
+      <input id="q" type="text" value="死锁的四个必要条件是什么？课件里银行家算法的例子为什么满足这些条件？" aria-label="学习问题">
+      <button class="btn" id="send">发送</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn ghost" id="demoFail">模拟生成失败</button>
+      <button class="btn ghost" id="demoEmpty">切换为“资料不足”示例</button>
+      <button class="btn ghost" id="demoOther">查看他人会话（示例）</button>
+      <span class="hint" id="demoHint">演示按钮只改变本页模拟状态。</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. 回答</h2>
+    <div class="status" id="status">尚未提问。点击“发送”开始模拟。</div>
+    <div class="answer" id="answer">
+      <p class="note">回答区域。原型按 SSE 模式逐段追加文本，用于讨论交互预期，不代表真实传输方式。</p>
+    </div>
+    <div class="cites" id="cites"></div>
+    <div id="scopeBox"></div>
+    <div id="followWrap" style="display:none">
+      <div class="composer" style="margin-top:12px">
+        <input id="q2" type="text" value="如果只满足其中三个条件，还会发生死锁吗？" aria-label="追问">
+        <button class="btn" id="ask2">追问</button>
+      </div>
+      <div id="followNote"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>4. 引用资料查看</h2>
+    <p class="note">点击回答下方任一引用，观察允许与拒绝两类结果。拒绝原因必须具体，不能说成“无权限”了事。</p>
+    <div class="drawer" id="drawer">
+      <h3 id="drawerTitle"></h3>
+      <div id="drawerBody"></div>
+      <div class="hint" id="drawerHint"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>本页与需求的对应</h2>
+    <ul class="tight">
+      <li>两种入口 → US-05-AC-01；检索不因课程上下文排除其他资料 → US-05-AC-02（SC-02-01、02）。</li>
+      <li>资料名称必显、支持范围可辨、课程名可选 → US-05-AC-03；无资料时通用回答须区分 → US-05-AC-04（SC-02-03）。</li>
+      <li>引用打开受身份、上下文与当前可用性约束 → US-05-AC-05；BR-52、DEC-72（SC-02-04）。</li>
+      <li>追问重新检索并提示依据变化 → BR-48、DEC-64（SC-02-05）；原回答与引用版本保留 → BR-45（SC-02-06、07）。</li>
+      <li>本页不证明：真实检索质量、SSE 传输、失败可达性、重试幂等、响应时限；这些按第6章另行检查。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">P-03 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+
+<script>
+(function () {
+  var state = { entry: "course", streaming: false, mode: "normal" };
+  var q = document.getElementById("q");
+  var status = document.getElementById("status");
+  var answer = document.getElementById("answer");
+  var cites = document.getElementById("cites");
+  var scopeBox = document.getElementById("scopeBox");
+  var send = document.getElementById("send");
+  var timer = null;
+
+  var normalText = [
+    "死锁的四个必要条件是：互斥、请求并保持、不可剥夺、循环等待。",
+    "课件里的银行家算法例子按这四条逐项满足：资源一次只能被一个进程占用（互斥）；进程在持有部分资源时继续申请（请求并保持）；已分配资源不能被强行收回（不可剥夺）；进程间的资源申请关系形成环（循环等待）。",
+    "需要注意，四个条件同时成立只是死锁可能发生的必要条件，实际是否发生还取决于推进顺序。"
+  ];
+  var emptyText = [
+    "课程资料中没有找到与“分布式锁”相关的内容。",
+    "以下是通用解释：分布式锁是在多进程或多机器之间协调互斥的机制，常见做法包括基于一致性存储的租约锁和基于时钟的租约。它不只是单机互斥锁的延伸，还涉及失效检测与时钟偏差问题。",
+    "以上内容不属于课程资料支持的范围；如需纳入课程，可由课程教师补充相关资料。"
+  ];
+  var citesData = [
+    { id: "c1", title: "《第4章-死锁.pdf》", sub: "操作系统 · 当前可用版", state: "ok", msg: "该资料属于当前课程上下文，且是当前可用版本，允许查看。" },
+    { id: "c2", title: "《数据结构-第3讲：并发基础.pdf》", sub: "数据结构 · 其他课程资料", state: "ok", msg: "资料名称与来源为本课程外资料；在此处仍可经回答引用上下文查看，课程名不虚构。" },
+    { id: "c3", title: "《并发编程速查.pdf》", sub: "独立资料 · 未绑定课程", state: "ok", msg: "独立资料可被检索和引用；课程名显示为“独立资料”，不虚构课程归属。" },
+    { id: "c4", title: "《第3章-同步与互斥（旧版）.pdf》", sub: "已被新版替代 · 不可打开", state: "replaced", msg: "该版本已被新版替代，历史回答保留原引用来源，但不能打开被替代的旧版内容（BR-47、DEC-63）。" },
+    { id: "c5", title: "《实验指导（已撤下）.pdf》", sub: "资料已撤下 · 不可打开", state: "withdrawn", msg: "资料已撤下，历史回答与来源信息仍保留，但不能打开已撤下内容（BR-45、DEC-58）。" }
+  ];
+
+  function setStatus(text, cls) {
+    status.textContent = text;
+    status.className = "status" + (cls ? " " + cls : "");
+  }
+
+  function resetAnswer(caption) {
+    answer.innerHTML = caption || '<p class="note">回答区域。原型按 SSE 模式逐段追加文本，用于讨论交互预期，不代表真实传输方式。</p>';
+    cites.innerHTML = "";
+    scopeBox.innerHTML = "";
+    document.getElementById("followWrap").style.display = "none";
+    document.getElementById("followNote").innerHTML = "";
+    document.getElementById("drawer").className = "drawer";
+  }
+
+  function renderCites() {
+    cites.innerHTML = "";
+    citesData.forEach(function (c) {
+      var b = document.createElement("button");
+      b.className = "cite";
+      b.dataset.state = c.state;
+      b.innerHTML = "<strong>" + c.title + "</strong><span class='sub'>" + c.sub + "</span>";
+      b.addEventListener("click", function () { openCitation(c); });
+      cites.appendChild(b);
+    });
+  }
+
+  function openCitation(c) {
+    var d = document.getElementById("drawer");
+    var title = document.getElementById("drawerTitle");
+    var body = document.getElementById("drawerBody");
+    var hint = document.getElementById("drawerHint");
+    d.className = "drawer show";
+    if (c.state === "ok") {
+      title.textContent = "允许查看 · " + c.title;
+      body.innerHTML = "<p>资料摘要示例（原型不加载真实文件）：本章讲解死锁的四个必要条件，并以银行家算法为例说明资源分配与安全状态判断。</p>";
+      hint.textContent = c.msg;
+    } else {
+      title.textContent = "拒绝打开 · " + c.title;
+      body.innerHTML = "<p class='tag bad'>无法打开该资料内容</p>";
+      hint.textContent = c.msg;
+    }
+  }
+
+  function stream(texts, done) {
+    state.streaming = true;
+    send.disabled = true;
+    var i = 0, j = 0, current = null;
+    (function step() {
+      if (!state.streaming) { return; }
+      if (current === null) {
+        current = document.createElement("p");
+        current.className = "stream-cursor";
+        answer.appendChild(current);
+        j = 0;
+      }
+      var t = texts[i];
+      j = Math.min(t.length, j + 6);
+      current.textContent = t.slice(0, j);
+      if (j >= t.length) {
+        current.className = "";
+        i += 1;
+        current = null;
+        if (i >= texts.length) {
+          state.streaming = false;
+          send.disabled = false;
+          done();
+          return;
+        }
+      }
+      timer = setTimeout(step, 45);
+    })();
+  }
+
+  function finishAnswer(empty) {
+    setStatus("已完成 · 回答结束（原型模拟）", "done");
+    if (empty) {
+      scopeBox.innerHTML = "<div class='scope generic'><strong>支持范围：</strong>本次检索未命中已审可用资料；以下为通用补充，不属于资料支持，因此不提供资料引用。</div>";
+    } else {
+      scopeBox.innerHTML = "<div class='scope'><strong>支持范围：</strong>四个条件与银行家算法的对应关系来自《第4章-死锁.pdf》；课程名可选显示为“操作系统”。</div>";
+      renderCites();
+    }
+    document.getElementById("followWrap").style.display = "block";
+  }
+
+  function failAnswer() {
+    setStatus("生成失败", "failed");
+    answer.innerHTML = "<p>本次回答生成失败，可重试。</p>";
+    var retry = document.createElement("button");
+    retry.className = "btn warn";
+    retry.textContent = "重试";
+    retry.addEventListener("click", function () { start(false); });
+    answer.appendChild(retry);
+    var n = document.createElement("p");
+    n.className = "note";
+    n.textContent = "原型只模拟可见交互：重试是否新建回答、已输出部分是否保留（U-03）仍未确定，页面不预设记录口径。";
+    answer.appendChild(n);
+    cites.innerHTML = "";
+    scopeBox.innerHTML = "";
+  }
+
+  function start(shouldFail) {
+    resetAnswer("");
+    answer.innerHTML = "";
+    setStatus("处理中… 正在检索已审可用资料", "processing");
+    var entryText = state.entry === "course"
+      ? "入口：从课程“操作系统”进入（课程上下文不作为检索边界）"
+      : "入口：直接提问（无课程上下文）";
+    var p = document.createElement("p");
+    p.className = "note";
+    p.textContent = entryText;
+    answer.appendChild(p);
+    setTimeout(function () {
+      if (shouldFail) { failAnswer(); return; }
+      setStatus("回答生成中… 逐步输出（原型模拟，不代表真实 SSE）", "processing");
+      stream(state.mode === "empty" ? emptyText : normalText, function () {
+        finishAnswer(state.mode === "empty");
+      });
+    }, 700);
+  }
+
+  send.addEventListener("click", function () { start(false); });
+
+  document.getElementById("demoFail").addEventListener("click", function () {
+    if (state.streaming) { state.streaming = false; clearTimeout(timer); send.disabled = false; }
+    start(true);
+  });
+
+  document.getElementById("demoEmpty").addEventListener("click", function () {
+    state.mode = state.mode === "empty" ? "normal" : "empty";
+    document.getElementById("demoEmpty").textContent = state.mode === "empty" ? "切回“资料充足”示例" : "切换为“资料不足”示例";
+    q.value = state.mode === "empty"
+      ? "课程里讲的互斥锁和分布式锁有什么区别？"
+      : "死锁的四个必要条件是什么？课件里银行家算法的例子为什么满足这些条件？";
+    document.getElementById("demoHint").textContent = state.mode === "empty"
+      ? "当前为资料不足示例：应给出通用回答并标注不属于资料支持。"
+      : "当前为资料充足示例。";
+    resetAnswer();
+    setStatus("尚未提问。点击“发送”开始模拟。", "");
+  });
+
+  document.getElementById("demoOther").addEventListener("click", function () {
+    var box = document.getElementById("followNote");
+    box.innerHTML = "<div class='alert'>拒绝：只能查看自己的会话。反馈处理者也只可见处理该条反馈所需的问答（BR-46、DEC-62）。</div>";
+    document.getElementById("followWrap").style.display = "block";
+    document.getElementById("followNote").scrollIntoView({ block: "nearest" });
+  });
+
+  document.getElementById("ask2").addEventListener("click", function () {
+    var note = document.getElementById("followNote");
+    note.innerHTML = "<div class='alert warn'>追问已提交（原型模拟）。系统理解原对话，但重新检索当前已审可用资料；若新回答依据与旧回答不同，应在此处明确提示依据变化（BR-48、DEC-64）。</div>";
+  });
+
+  document.querySelectorAll("#entry button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.querySelectorAll("#entry button").forEach(function (x) { x.classList.remove("on"); });
+      b.classList.add("on");
+      state.entry = b.dataset.entry;
+      document.getElementById("entryNote").textContent = state.entry === "course"
+        ? "课程上下文只决定入口和默认视角，不限制检索范围；其他课程与未绑定课程的独立资料同样可被引用。"
+        : "直接提问没有课程上下文：仍检索全部已审可用资料，引用中课程名可选，不得虚构课程归属。";
+      resetAnswer();
+      setStatus("尚未提问。点击“发送”开始模拟。", "");
+    });
+  });
+
+  renderCites();
+})();
+</script>
+</body>
+</html>

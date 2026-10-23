@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P-09 教师课程与资料维护 · 需求分析原型</title>
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-10-23T15:28:00+08:00
+-->
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+.meta{color:var(--muted);font-size:13px}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.btn{display:inline-block;padding:7px 14px;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#fff;font-size:14px;cursor:pointer;text-decoration:none}
+.btn.ghost{background:#fff;color:var(--brand)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.tag.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.tag.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.tabs button{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:13.5px;color:var(--muted)}
+.tabs button.on{border-color:var(--brand);color:var(--brand);font-weight:600;background:#f2f7ff}
+.panel{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fbfcff}
+label.chk{display:block;margin:6px 0;font-size:13.5px}
+textarea{width:100%;min-height:80px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:13.5px}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:10px 0 0}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.alert.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+table.plain{width:100%;border-collapse:collapse;font-size:13.5px}
+table.plain th,table.plain td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · 需求分析原型</div>
+  <div class="bound">演示边界：静态页面与示例数据；送审、绑定与状态变化均为页面模拟，不连接真实后台。</div>
+  <nav class="pages">
+    <a href="P-01-课程浏览.html">P-01 课程浏览</a>
+    <a href="P-02-课程详情.html">P-02 课程详情</a>
+    <a href="P-03-提问与流式回答.html">P-03 提问与回答</a>
+    <a href="P-04-资料查看与访问限制.html">P-04 资料查看</a>
+    <a href="P-05-历史会话列表.html">P-05 会话列表</a>
+    <a href="P-06-历史会话详情.html">P-06 会话详情</a>
+    <a href="P-07-反馈提交.html">P-07 反馈提交</a>
+    <a href="P-08-反馈结果查询.html">P-08 反馈结果</a>
+    <a class="on" href="P-09-教师课程与资料维护.html">P-09 教师维护</a>
+    <a href="P-10-管理员审核.html">P-10 管理员审核</a>
+    <a href="P-11-注册登录与教师资格.html">P-11 注册登录</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h1>P-09 教师课程与资料维护</h1>
+    <p class="meta">角色：获批教师（可兼管理员）· 关联故事：<a href="../user-stories/draft-US-02-组织轻量课程.md">US-02</a>、<a href="../user-stories/draft-US-03-供给与修订共享资料.md">US-03</a> · 关联场景：<a href="../scenarios/draft-SC-01-资料供给与课程开放.md">SC-01</a>（SC-01-01—05）· 关联规则：BR-05—13、22、54—56；DEC-55、74—76</p>
+    <p class="meta">用户目标：维护本人课程条目与资料组织，把改动送交审核，并知道当前处于草稿、待审还是已上线。</p>
+    <p class="note">观察重点：草稿与上线内容是否分开显示、是否始终只有一份草稿、送审前是否提示版本会被记录、待批教师是否被拦住。</p>
+  </section>
+
+  <section class="card">
+    <div class="tabs" id="tabs">
+      <button class="on" data-view="course">课程条目</button>
+      <button data-view="material">我的资料</button>
+      <button data-view="pending">待批教师视角</button>
+    </div>
+    <div class="panel" id="panel"></div>
+  </section>
+
+  <section class="card">
+    <h2>规则要点</h2>
+    <ul class="tight">
+      <li>课程始终保留单一可编辑草稿；已上线时仍有用于更新的草稿，编辑后须送审（BR-06、BR-09）。</li>
+      <li>上线、更新上线与下线都要管理员审核；提交通过决定前会核对所见版本是否最新（BR-05、BR-07）。</li>
+      <li>课程以简介 + 资料集合组织，不要求独立教学正文，也不强制章节（DEC-55、DEC-60）。</li>
+      <li>资料可独立上传并送审，也可建课时同时上传绑定；审核先资料后课程（BR-15、BR-22）。</li>
+      <li>资料绑定属于草稿；学生看到的是最近一次审核通过版本中的绑定（BR-55）。</li>
+      <li>教师只能申请本人课程下线；管理员可发起任何课程下线但仍须审核（BR-10）。</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>本页与需求的对应</h2>
+    <ul class="tight">
+      <li>课程创建、维护、绑定与送审 → US-02-AC-01、AC-03、SC-01 主过程 2—4。</li>
+      <li>资料独立供给与建课绑定 → US-03-AC-01、AC-03。</li>
+      <li>待批教师最低权限、不得执行教师操作 → US-01-AC-02、BR-03、BR-24、SC-01-01。</li>
+      <li>本页不证明：审核是否执行、版本核对是否真的生效；需配 <a href="P-10-管理员审核.html">P-10</a> 观察。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">P-09 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+
+<script>
+(function () {
+  var views = {
+    course: "" +
+      "<div class='row' style='justify-content:space-between'><div><strong>操作系统</strong><div class='note'>本人课程 · 已上线（当前学生可见版本 v3）</div></div><span class='tag ok'>已上线</span></div>" +
+      "<div class='alert'>已上线版本 v3：包含课程介绍与 3 份资料绑定。更新草稿 v4 正在同步编辑，尚未送审。</div>" +
+      "<h3 style='font-size:14.5px;margin:12px 0 6px'>课程介绍（编辑草稿）</h3>" +
+      "<textarea>本课程面向计算机专业低年级学生，围绕进程、同步、死锁与内存管理组织学习资料。</textarea>" +
+      "<h3 style='font-size:14.5px;margin:12px 0 6px'>绑定资料（草稿）</h3>" +
+      "<label class='chk'><input type='checkbox' checked> 第4章-死锁.pdf（已审可用）</label>" +
+      "<label class='chk'><input type='checkbox' checked> 第3章-同步与互斥.pdf（已审可用）</label>" +
+      "<label class='chk'><input type='checkbox' checked> 数据结构-第3讲：并发基础.pdf（共享资料，已审可用）</label>" +
+      "<label class='chk'><input type='checkbox'> 并发编程速查.pdf（独立资料，可绑定）</label>" +
+      "<div class='row' style='margin-top:12px'><button class='btn' data-submit-course>提交审核</button><button class='btn ghost' data-offline>申请下线</button></div>" +
+      "<div id='courseMsg'></div>",
+    material: "" +
+      "<h3 style='font-size:14.5px;margin:0 0 8px'>我的资料</h3>" +
+      "<table class='plain'><thead><tr><th>资料</th><th>类型</th><th>状态</th><th>维护人</th></tr></thead><tbody>" +
+      "<tr><td>第4章-死锁.pdf</td><td>课程绑定</td><td><span class='tag ok'>当前可用 v3</span></td><td>本人</td></tr>" +
+      "<tr><td>第3章-同步与互斥.pdf</td><td>课程绑定</td><td><span class='tag warn'>候选新版 v4 待审</span></td><td>本人</td></tr>" +
+      "<tr><td>并发编程速查.pdf</td><td>独立资料</td><td><span class='tag ok'>当前可用</span></td><td>本人</td></tr>" +
+      "<tr><td>数据结构-第3讲：并发基础.pdf</td><td>共享资料</td><td><span class='tag'>他人维护</span></td><td>其他教师</td></tr>" +
+      "</tbody></table>" +
+      "<div class='alert'>候选新版待审期间旧版继续可用；通过后关联课程统一使用新版，课程不重审（BR-26）。共享资料只由当前维护人修订，本人只维护本人维护的资料（BR-53）。</div>" +
+      "<div class='row' style='margin-top:12px'><button class='btn ghost'>独立上传资料并送审</button><button class='btn ghost'>编辑本人资料</button></div>",
+    pending: "" +
+      "<div class='alert bad'>资格待批准：当前只有最低访问权限，不能创建或维护课程、资料，也不因此具有学生身份（BR-03、BR-24）。</div>" +
+      "<table class='plain'><thead><tr><th>可见内容</th><th>是否可用</th></tr></thead><tbody>" +
+      "<tr><td>课程与资料维护入口</td><td>不可用</td></tr>" +
+      "<tr><td>作为学生浏览已开放课程</td><td>不适用：待批教师不具学生角色</td></tr>" +
+      "<tr><td>提交教师资格申请状态查询</td><td>可用</td></tr>" +
+      "</tbody></table>" +
+      "<div class='alert'>批准后才会获得教师操作资格；驳回、再申请与账户恢复流程尚未展开，不在原型中补造（US-01 未决边界）。</div>"
+  };
+
+  function render(key) {
+    var panel = document.getElementById("panel");
+    panel.innerHTML = views[key];
+    if (key === "course") {
+      panel.querySelector("[data-submit-course]").addEventListener("click", function () {
+        document.getElementById("courseMsg").innerHTML = "<div class='alert'>已送审（原型模拟）：系统记录当前草稿版本；审核员提交通过决定时会核对所见版本，若草稿又被编辑则要求刷新再审（BR-07）。</div>";
+      });
+      panel.querySelector("[data-offline]").addEventListener("click", function () {
+        document.getElementById("courseMsg").innerHTML = "<div class='alert warn'>已提交下线申请（原型模拟）：待审核期间旧上线版本继续可见；如存在更新草稿，申请时会询问保留哪个版本（BR-12）。下线批准后课程转为可编辑草稿，不归档（BR-11）。</div>";
+      });
+    }
+  }
+
+  document.querySelectorAll("#tabs button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.querySelectorAll("#tabs button").forEach(function (x) { x.classList.remove("on"); });
+      b.classList.add("on");
+      render(b.dataset.view);
+    });
+  });
+
+  render("course");
+})();
+</script>
+</body>
+</html>

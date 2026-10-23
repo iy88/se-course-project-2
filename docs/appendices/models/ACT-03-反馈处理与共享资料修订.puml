@@ -1,0 +1,83 @@
+@startuml ACT-03
+' Version: 0.1.0
+skinparam defaultFontName "PingFang SC"
+skinparam dpi 200
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam activity {
+  BackgroundColor #F7F9FC
+  BorderColor #4A6FA5
+  FontSize 13
+}
+title ACT-03 反馈处理与共享资料修订\n依据 SC-03；FR-02／07；BR-26／44／45／49／53；DEC-57／58／65／66／73
+
+|学生|
+start
+:针对回答有误、引用不当或资料内容有误提交反馈;
+:选择问题类型（回答／引用／资料内容）;
+
+|管理员|
+if (分类是否准确且只涉及一类?) then (否)
+  :协调转交，指定实际处理方;
+  note right: 分类不准或涉及多类问题时由管理员协调（BR-44）
+else (是)
+endif
+
+|管理员|
+if (反馈对象是什么?) then (回答或引用问题)
+  :由平台管理员处理;
+  :核查回答与引用;
+else (资料内容问题)
+  |资料维护者|
+  :按资料维护责任处理（BR-53）;
+  note right
+    共享资料不固定归某门课程教师；
+    课程绑定不改变维护人
+  end note
+  if (维护者是否缺失、失去资格、\n无法处理或学生异议?) then (是)
+    |管理员|
+    :接手或重新指定维护者;
+    note right: 不规定自动超时转交（BR-49）
+    |资料维护者|
+  else (否)
+  endif
+  :核查资料内容;
+endif
+
+|资料维护者|
+if (是否需要修订资料?) then (是)
+  :修改资料并提交审核;
+  |管理员|
+  :审核新版资料;
+  if (新版是否通过?) then (是)
+    :关联课程统一使用新版，课程不重审;\n历史回答与原引用不自动改写（BR-26、45）;
+  else (否)
+    :候选新版不进入可用范围，旧版保持可用;
+    note right: 反馈提交或处理结果不等于内容已纠正
+  endif
+else (否)
+  :不为关闭反馈而变更资料;
+  |管理员|
+  :不产生资料变更，仅记录处理结论;
+endif
+
+|管理员|
+:由处理方提供可查询的处理结果;
+note right
+  处理方为管理员或对应资料维护者；
+  本图在管理员泳道示意结果登记环节，
+  结果记录与改写历史回答是不同义务
+end note
+
+|学生|
+:查询处理结果并回看历史会话;
+
+|管理员|
+if (学生是否对处理结果提出异议?) then (是)
+  :管理员接手或重新指定维护者;
+  note right: 异议不自动判定原处理错误（DEC-66）
+else (否)
+endif
+
+stop
+@enduml

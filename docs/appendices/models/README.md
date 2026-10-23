@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.2
-Version-Datetime: 2026-10-23T13:13:30+08:00
+Version: 0.1.3
+Version-Datetime: 2026-10-23T15:56:00+08:00
 -->
 
 # 图文件目录
@@ -17,4 +17,4 @@ Version-Datetime: 2026-10-23T13:13:30+08:00
 
 ## 当前项目材料
 
-[图索引](draft-index.md)尚为占位，当前无实际图源或PNG；后续按真实业务分析分配图编号。
+[图索引](draft-index.md)已登记 ACT-01—03 三张活动图（源文件在本目录，PNG 在 [rendered](../rendered/README.md)）；用例图、类图与状态图尚未形成，不预填编号。

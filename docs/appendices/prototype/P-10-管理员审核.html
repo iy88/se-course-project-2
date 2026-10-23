@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P-10 管理员审核、撤下影响与关联限制 · 需求分析原型</title>
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-10-23T15:31:00+08:00
+-->
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+.meta{color:var(--muted);font-size:13px}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.btn{display:inline-block;padding:7px 14px;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#fff;font-size:14px;cursor:pointer;text-decoration:none}
+.btn.ghost{background:#fff;color:var(--brand)}
+.btn.warn{border-color:var(--warn);background:var(--warn)}
+.btn.danger{border-color:var(--bad);background:var(--bad)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.tag.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.tag.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+table.plain{width:100%;border-collapse:collapse;font-size:13.5px}
+table.plain th,table.plain td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left;vertical-align:top}
+table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:10px 0 0}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.alert.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:13.5px}
+.step{border-left:3px solid var(--line);padding-left:12px;margin:12px 0}
+.step.done{border-left-color:#bfe3cf}
+.step.blocked{border-left-color:#f2c9c5}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · 需求分析原型</div>
+  <div class="bound">演示边界：静态页面与示例数据；审核、撤下与开关均为页面模拟，不写审计、不改真实内容。</div>
+  <nav class="pages">
+    <a href="P-01-课程浏览.html">P-01 课程浏览</a>
+    <a href="P-02-课程详情.html">P-02 课程详情</a>
+    <a href="P-03-提问与流式回答.html">P-03 提问与回答</a>
+    <a href="P-04-资料查看与访问限制.html">P-04 资料查看</a>
+    <a href="P-05-历史会话列表.html">P-05 会话列表</a>
+    <a href="P-06-历史会话详情.html">P-06 会话详情</a>
+    <a href="P-07-反馈提交.html">P-07 反馈提交</a>
+    <a href="P-08-反馈结果查询.html">P-08 反馈结果</a>
+    <a href="P-09-教师课程与资料维护.html">P-09 教师维护</a>
+    <a class="on" href="P-10-管理员审核.html">P-10 管理员审核</a>
+    <a href="P-11-注册登录与教师资格.html">P-11 注册登录</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h1>P-10 管理员审核、撤下影响与关联限制</h1>
+    <p class="meta">角色：管理员（含兼任管理员的教师）· 关联故事：<a href="../user-stories/draft-US-04-审核与调整内容可用性.md">US-04</a>、<a href="../user-stories/draft-US-03-供给与修订共享资料.md">US-03</a> · 关联场景：<a href="../scenarios/draft-SC-01-资料供给与课程开放.md">SC-01</a>（SC-01-03—08）· 关联规则：BR-05—12、31—43、54—56；DEC-45—52、74—76</p>
+    <p class="meta">用户目标：核对版本与关联影响后作出审核或撤下决定，并留下可追溯的审计。</p>
+    <p class="note">观察重点：过时视图是否被拦住、驳回是否要求理由、撤下是否先列影响再确认、草稿保留问题是否暂停执行、只读检查是否不产生审计。</p>
+  </section>
+
+  <section class="card">
+    <h2>待处理队列</h2>
+    <table class="plain">
+      <thead><tr><th>对象</th><th>类型</th><th>提交方</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>操作系统 · 更新草稿 v4</td>
+          <td>课程更新送审</td>
+          <td>教师（本人课程）</td>
+          <td><span class="tag warn">待审 · 所见版本已过时</span></td>
+          <td><button class="btn ghost" data-act="stale">查看</button></td>
+        </tr>
+        <tr>
+          <td>第3章-同步与互斥.pdf · 候选新版 v4</td>
+          <td>资料更新送审</td>
+          <td>资料维护人</td>
+          <td><span class="tag">待审 · 版本一致</span></td>
+          <td><button class="btn ghost" data-act="material">查看</button></td>
+        </tr>
+        <tr>
+          <td>实验指导.pdf</td>
+          <td>资料撤下申请</td>
+          <td>教师</td>
+          <td><span class="tag warn">已检查关联 · 待确认影响</span></td>
+          <td><button class="btn ghost" data-act="withdraw">查看</button></td>
+        </tr>
+        <tr>
+          <td>计算机网络</td>
+          <td>课程下线申请</td>
+          <td>管理员</td>
+          <td><span class="tag">待审</span></td>
+          <td><button class="btn ghost" data-act="offline">查看</button></td>
+        </tr>
+      </tbody>
+    </table>
+    <div id="work"></div>
+  </section>
+
+  <section class="card">
+    <h2>规则要点</h2>
+    <ul class="tight">
+      <li>所有管理员可独立审核全部需审核内容，含本人申请；不强制申请人与审核人不同，但须留审计（BR-05、US-04-AC-01）。</li>
+      <li>课程审核核对条目、介绍、绑定集合与资料可用性；不重复审核资料内容，不以章节为必需（BR-54、US-04-AC-08）。</li>
+      <li>撤下须列关联影响并二次确认，批准前复核；关联课程以当前上线绑定判断（BR-27、BR-32、BR-37、BR-55）。</li>
+      <li>发现关联课程草稿保留问题时暂停执行，不改原申请与业务数据，问题检查本身不新增审计（BR-33、BR-39、US-04-AC-07）。</li>
+      <li>关联限制默认关闭，仅管理员可主动开启；撤回或驳回申请时自动解除；限制期间不新增关联，已有内容可用至正式撤下（BR-38、BR-41、BR-42）。</li>
+      <li>真正执行的实际开关变更、草稿修改与审核决定才留审计（BR-43）。</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>本页与需求的对应</h2>
+    <ul class="tight">
+      <li>版本核对、驳回、下线、撤下与限制开关 → US-04-AC-02—07、SC-01-03—08。</li>
+      <li>课程审核范围 → US-04-AC-08、BR-54；关联课程判断 → US-04-AC-09、BR-55。</li>
+      <li>本页不证明：审计是否真正写入、审核是否可被绕过；仅为可观察预期。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">P-10 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+
+<script>
+(function () {
+  var work = document.getElementById("work");
+  var acts = {
+    stale: function () {
+      work.innerHTML = "<div class='alert bad'><strong>已拦截：</strong>当前查看的课程草稿已被编辑，所见版本不是最新。不能直接通过，需刷新并重新审核（BR-07、US-04-AC-02）。</div>" +
+        "<div class='row' style='margin-top:10px'><button class='btn' data-refresh>刷新并重新审核</button></div>";
+      work.querySelector("[data-refresh]").addEventListener("click", function () {
+        work.innerHTML = "<div class='alert'>已刷新到最新版本（原型模拟）：现在可核对条目、介绍、绑定集合与资料可用性。仍是草稿编辑态，通过后会启用该版本并保留一份新草稿（BR-06、BR-09）。</div>";
+      });
+    },
+    material: function () {
+      work.innerHTML = "<div class='alert'>资料候选新版 v4：版本一致，<strong>资料内容</strong>审核通过后进入可用范围；审核期间旧版 v3 继续可用，通过后关联课程统一使用新版且课程不重审（BR-26）。</div>" +
+        "<div class='row' style='margin-top:10px'><button class='btn' data-pass>通过</button><button class='btn danger' data-reject>驳回</button></div>";
+      work.querySelector("[data-pass]").addEventListener("click", function () {
+        work.innerHTML = "<div class='alert'>已通过（原型模拟）：新版 v4 生效，关联课程使用新版；历史回答及原引用不改写（BR-45）。审核决定留审计。</div>";
+      });
+      work.querySelector("[data-reject]").addEventListener("click", function () {
+        work.innerHTML = "<div class='alert warn'>已驳回（原型模拟）：需填写驳回理由；候选新版不进入可用范围，旧版 v3 保持可用。驳回结果与理由保留，不以“退回草稿”表达（BR-08）。</div>" +
+          "<textarea placeholder='驳回理由（原型必填项）'>资料第 2 页示例与新版判定不一致，请核对后重新提交。</textarea>";
+      });
+    },
+    withdraw: function () {
+      work.innerHTML = "<div class='alert warn'>关联影响（原型清单）：该资料被 3 门课程当前上线版本绑定——操作系统、计算机网络、软件工程导论。撤下将同时影响这些课程；仅草稿绑定、尚未上线的课程不受影响（BR-55）。</div>" +
+        "<div class='alert'>这是一次只读核对：列出影响，但<strong>不修改</strong>原申请与其他业务数据，也不新增该次检查的审计（BR-39）。</div>" +
+        "<div class='step'><strong>二次确认</strong><br><button class='btn warn' data-confirm>我已确认影响，继续</button></div>" +
+        "<div id='wd'></div>";
+      work.querySelector("[data-confirm]").addEventListener("click", function () {
+        document.getElementById("wd").innerHTML =
+          "<div class='alert bad'>检查发现：计算机网络有一份课程草稿尚未处理保留版本问题 → <strong>暂停执行撤下</strong>。原申请保留，管理员处理草稿后重新检查再继续（BR-33、BR-39、SC-01-07）。</div>" +
+          "<div class='row' style='margin-top:8px'><button class='btn ghost' data-toggle>开启“禁止新增关联”限制</button></div>" +
+          "<div id='limit'></div>";
+        document.querySelector("[data-toggle]").addEventListener("click", function () {
+          document.getElementById("limit").innerHTML = "<div class='alert warn'>限制已开启（原型模拟，默认关闭）：所有角色（含管理员）不能将该资料新增关联到课程；已有课程、查看与问答在正式撤下前仍可用。开关变更留审计（BR-41—43、SC-01-08）。</div>";
+        });
+      });
+    },
+    offline: function () {
+      work.innerHTML = "<div class='alert'>下线申请（原型模拟）：待批准期间旧上线版本继续可见；如存在更新草稿，申请时询问保留哪个版本，仅保留单一草稿（BR-11、BR-12）。</div>" +
+        "<div class='row' style='margin-top:10px'><button class='btn ghost' data-approve>批准下线</button><button class='btn danger' data-reject2>驳回</button></div>" +
+        "<div id='offMsg'></div>";
+      work.querySelector("[data-approve]").addEventListener("click", function () {
+        document.getElementById("offMsg").innerHTML = "<div class='alert'>已批准（原型模拟）：学生侧下线，课程转为可编辑草稿，不归档；审核与审计保留（BR-11、BR-56）。</div>";
+      });
+      work.querySelector("[data-reject2]").addEventListener("click", function () {
+        document.getElementById("offMsg").innerHTML = "<div class='alert warn'>已驳回（原型模拟）：课程保持上线并给出理由（BR-11）。</div>";
+      });
+    }
+  };
+
+  document.querySelectorAll("button[data-act]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      acts[b.dataset.act]();
+      work.scrollIntoView({ block: "nearest" });
+    });
+  });
+})();
+</script>
+</body>
+</html>

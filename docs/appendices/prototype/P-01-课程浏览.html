@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P-01 课程浏览 · 需求分析原型</title>
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-10-23T15:06:00+08:00
+-->
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+.meta{color:var(--muted);font-size:13px}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.btn{display:inline-block;padding:7px 14px;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#fff;font-size:14px;cursor:pointer;text-decoration:none}
+.btn.ghost{background:#fff;color:var(--brand)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.tag.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.tag.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.course{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fff}
+.course h3{font-size:15.5px;margin:0 0 4px}
+.course p{margin:6px 0;font-size:13.5px;color:var(--muted)}
+.course .acts{display:flex;gap:8px;margin-top:10px}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:0 0 12px}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · 需求分析原型</div>
+  <div class="bound">演示边界：静态页面与示例数据，不连接真实后台；课程、资料与提问状态均为演示内容。</div>
+  <nav class="pages">
+    <a class="on" href="P-01-课程浏览.html">P-01 课程浏览</a>
+    <a href="P-02-课程详情.html">P-02 课程详情</a>
+    <a href="P-03-提问与流式回答.html">P-03 提问与回答</a>
+    <a href="P-04-资料查看与访问限制.html">P-04 资料查看</a>
+    <a href="P-05-历史会话列表.html">P-05 会话列表</a>
+    <a href="P-06-历史会话详情.html">P-06 会话详情</a>
+    <a href="P-07-反馈提交.html">P-07 反馈提交</a>
+    <a href="P-08-反馈结果查询.html">P-08 反馈结果</a>
+    <a href="P-09-教师课程与资料维护.html">P-09 教师维护</a>
+    <a href="P-10-管理员审核.html">P-10 管理员审核</a>
+    <a href="P-11-注册登录与教师资格.html">P-11 注册登录</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h1>P-01 课程浏览</h1>
+    <p class="meta">角色：登录学生 · 关联故事：<a href="../user-stories/draft-US-02-组织轻量课程.md">US-02</a>（浏览已开放课程）、<a href="../user-stories/draft-US-05-检索问答与核对出处.md">US-05</a> · 关联场景：<a href="../scenarios/draft-SC-02-检索追问与历史核对.md">SC-02</a> · 关联功能：FR-03、04、05</p>
+    <p class="meta">用户目标：找到与学习目标相关的课程与资料入口，或直接提问。</p>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between">
+      <div class="row">
+        <span class="tag ok">已登录 · 学生</span>
+        <span class="tag">可访问全部已开放课程</span>
+      </div>
+      <div class="row">
+        <button class="btn ghost" id="toggleGuest">切换为未登录观察</button>
+        <a class="btn" href="P-03-提问与流式回答.html">直接提问</a>
+      </div>
+    </div>
+    <div class="alert" id="guestNote" style="margin-top:12px">登录学生可浏览全部已开放课程，无需加入课程（BR-13）。课程未上线时不出现在此列表。</div>
+  </section>
+
+  <section class="card" id="listCard">
+    <h2>已开放课程（示例 3 门）</h2>
+    <div class="grid">
+      <article class="course">
+        <h3>操作系统</h3>
+        <p>进程与线程、同步与互斥、死锁、内存管理。资料 6 份，均为当前可用版。</p>
+        <div class="row"><span class="tag ok">已开放</span><span class="tag">最近审核通过版本</span></div>
+        <div class="acts">
+          <a class="btn ghost" href="P-02-课程详情.html">查看课程</a>
+          <a class="btn ghost" href="P-03-提问与流式回答.html">基于本课提问</a>
+        </div>
+      </article>
+      <article class="course">
+        <h3>数据结构与算法</h3>
+        <p>线性表、树、图、排序与查找。资料 4 份，其中 1 份为其他课程共用资料。</p>
+        <div class="row"><span class="tag ok">已开放</span><span class="tag">含共享资料</span></div>
+        <div class="acts">
+          <a class="btn ghost" href="P-02-课程详情.html">查看课程</a>
+          <a class="btn ghost" href="P-03-提问与流式回答.html">基于本课提问</a>
+        </div>
+      </article>
+      <article class="course">
+        <h3>计算机网络</h3>
+        <p>分层模型、传输层、应用层协议。资料 3 份，1 份已撤下（资料集合中不再显示）。</p>
+        <div class="row"><span class="tag ok">已开放</span><span class="tag warn">有资料撤下记录</span></div>
+        <div class="acts">
+          <a class="btn ghost" href="P-02-课程详情.html">查看课程</a>
+          <a class="btn ghost" href="P-03-提问与流式回答.html">基于本课提问</a>
+        </div>
+      </article>
+    </div>
+    <p class="note" style="margin-top:12px">列表中只出现“当前开放”的课程；草稿、待审、驳回及下线课程不出现在学生视角（BR-05、BR-09、BR-11、BR-56）。</p>
+  </section>
+
+  <section class="card">
+    <h2>本页与需求的对应</h2>
+    <ul class="tight">
+      <li>只呈现已开放课程，学生无需加入即可浏览 → BR-13、US-02-AC-03。</li>
+      <li>课程卡片不展示历史课程版本；学生看到的是最近一次审核通过版本 → BR-55、BR-56、US-02-AC-06。</li>
+      <li>课程入口不是检索边界：从任一课程提问仍可引用其他课程与独立资料 → BR-14、BR-35、SC-02-01、02。</li>
+      <li>本页不证明：课程开放审核是否执行、资料是否真为当前可用版；这些需要后台与管理端配合检查。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">P-01 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+
+<script>
+(function () {
+  var guest = false;
+  var btn = document.getElementById("toggleGuest");
+  var note = document.getElementById("guestNote");
+  var list = document.getElementById("listCard");
+  btn.addEventListener("click", function () {
+    guest = !guest;
+    btn.textContent = guest ? "切回登录学生" : "切换为未登录观察";
+    if (guest) {
+      note.className = "alert warn";
+      note.textContent = "未登录时不能提问、查看历史与反馈；是否允许浏览课程由用例层另行判断，原型此处只提示“需登录后继续”，不把未登录浏览写成已确认能力。";
+      list.style.opacity = "0.35";
+      list.style.pointerEvents = "none";
+    } else {
+      note.className = "alert";
+      note.textContent = "登录学生可浏览全部已开放课程，无需加入课程（BR-13）。课程未上线时不出现在此列表。";
+      list.style.opacity = "1";
+      list.style.pointerEvents = "auto";
+    }
+  });
+})();
+</script>
+</body>
+</html>

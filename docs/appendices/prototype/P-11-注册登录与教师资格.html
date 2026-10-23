@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P-11 注册登录与教师资格 · 需求分析原型</title>
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-10-23T15:34:00+08:00
+-->
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+.meta{color:var(--muted);font-size:13px}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.btn{display:inline-block;padding:7px 14px;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#fff;font-size:14px;cursor:pointer;text-decoration:none}
+.btn.ghost{background:#fff;color:var(--brand)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.tag.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.tag.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.tabs button{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:13.5px;color:var(--muted)}
+.tabs button.on{border-color:var(--brand);color:var(--brand);font-weight:600;background:#f2f7ff}
+.panel{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fbfcff}
+label.field{display:block;margin:8px 0;font-size:13.5px}
+label.field input{display:block;width:100%;margin-top:4px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:13.5px}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:10px 0 0}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.alert.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+table.plain{width:100%;border-collapse:collapse;font-size:13.5px}
+table.plain th,table.plain td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · 需求分析原型</div>
+  <div class="bound">演示边界：静态页面与示例数据；注册、申请与批准均为页面模拟，不保存任何账号信息。</div>
+  <nav class="pages">
+    <a href="P-01-课程浏览.html">P-01 课程浏览</a>
+    <a href="P-02-课程详情.html">P-02 课程详情</a>
+    <a href="P-03-提问与流式回答.html">P-03 提问与回答</a>
+    <a href="P-04-资料查看与访问限制.html">P-04 资料查看</a>
+    <a href="P-05-历史会话列表.html">P-05 会话列表</a>
+    <a href="P-06-历史会话详情.html">P-06 会话详情</a>
+    <a href="P-07-反馈提交.html">P-07 反馈提交</a>
+    <a href="P-08-反馈结果查询.html">P-08 反馈结果</a>
+    <a href="P-09-教师课程与资料维护.html">P-09 教师维护</a>
+    <a href="P-10-管理员审核.html">P-10 管理员审核</a>
+    <a class="on" href="P-11-注册登录与教师资格.html">P-11 注册登录</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h1>P-11 注册登录与教师资格 <span class="badge">可选页</span></h1>
+    <p class="meta">角色：学生、申请教师、管理员 · 关联故事：<a href="../user-stories/draft-US-01-账户与教师资格.md">US-01</a> · 关联场景：<a href="../scenarios/draft-SC-01-资料供给与课程开放.md">SC-01</a>（SC-01-01）· 关联规则：BR-01—04、BR-13、BR-24；DEC-14、25、32</p>
+    <p class="meta">用户目标：获得与身份相符的使用资格；教师须经批准后才能维护内容。</p>
+    <p class="note">观察重点：待批教师是否被明确拦在教师操作之外、是否被误当作学生、管理员能否直接创建教师。</p>
+  </section>
+
+  <section class="card">
+    <div class="tabs" id="tabs">
+      <button class="on" data-view="signup">注册与登录</button>
+      <button data-view="apply">教师资格申请（待批）</button>
+      <button data-view="admin">管理员处理资格</button>
+    </div>
+    <div class="panel" id="panel"></div>
+  </section>
+
+  <section class="card">
+    <h2>规则要点</h2>
+    <ul class="tight">
+      <li>学生与教师均开放注册；教师角色须管理员批准，或由管理员直接创建（BR-03、DEC-14）。</li>
+      <li>待批教师只有最低访问权限，不具有学生角色，不能执行教师操作，也不计入学生课程访问统计（BR-03、BR-24）。</li>
+      <li>学生不得兼任教师或管理员；教师可兼任管理员，兼任时按管理员权限执行（BR-02）。</li>
+      <li>访问权限包含（管理员⊃教师⊃学生）不等于身份兼任或业务记录相同（BR-04）。</li>
+      <li>资格驳回后的申请处理、账户恢复与身份变更尚未展开，本页不补造流程（US-01 未决边界）。</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>本页与需求的对应</h2>
+    <ul class="tight">
+      <li>注册、登录、批准与直接创建 → US-01-AC-01、SC-01 主过程 1。</li>
+      <li>待批教师最低权限 → US-01-AC-02、SC-01-01。</li>
+      <li>身份互斥与兼任 → US-01-AC-03；统计口径 → US-01-AC-04。</li>
+      <li>本页不证明：真实鉴权与资格校验；仅为预期呈现，且该页为可选页，是否保留由组长决定。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">P-11 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+
+<script>
+(function () {
+  var views = {
+    signup: "" +
+      "<label class='field'>邮箱<input type='email' value='student@example.edu' aria-label='邮箱'></label>" +
+      "<label class='field'>密码<input type='password' value='example-password' aria-label='密码'></label>" +
+      "<div class='row' style='margin-top:10px'><button class='btn' id='login'>登录</button><button class='btn ghost' id='reg'>注册新账户</button></div>" +
+      "<div id='msg'></div>" +
+      "<div class='alert'>注册后默认是学生身份；申请教师资格需另行提交，批准前不具备教师操作资格（BR-03）。</div>",
+    apply: "" +
+      "<div class='alert warn'>状态：教师资格待批准。当前只有最低访问权限，不能创建或维护课程与资料，也不因此具有学生身份（BR-03、BR-24）。</div>" +
+      "<table class='plain'><thead><tr><th>入口</th><th>当前是否可用</th></tr></thead><tbody>" +
+      "<tr><td>课程与资料维护</td><td><span class='tag bad'>不可用</span></td></tr>" +
+      "<tr><td>作为学生浏览课程、提问</td><td><span class='tag bad'>不适用：待批教师不具学生角色</span></td></tr>" +
+      "<tr><td>查看申请状态</td><td><span class='tag ok'>可用</span></td></tr>" +
+      "</tbody></table>" +
+      "<div class='alert'>驳回、再申请、账户恢复未定义；原型不提供“自动通过”或“等待 N 天”的表述。</div>",
+    admin: "" +
+      "<table class='plain'><thead><tr><th>申请</th><th>材料</th><th>操作</th></tr></thead><tbody>" +
+      "<tr><td>王老师 · 教师申请</td><td>讲授课程：操作系统</td><td><button class='btn' data-pass>批准</button> <button class='btn danger' data-rej>驳回</button></td></tr>" +
+      "<tr><td>李老师 · 教师申请</td><td>讲授课程：数据结构</td><td><button class='btn' data-pass>批准</button> <button class='btn danger' data-rej>驳回</button></td></tr>" +
+      "</tbody></table>" +
+      "<div class='row' style='margin-top:10px'><button class='btn ghost' data-create>直接创建教师账户</button></div>" +
+      "<div id='amsg'></div>" +
+      "<div class='alert'>管理员可批准资格或直接创建教师；批准与创建结果应可追溯（BR-03）。是否记录审计属于权限与审计规则的细化范围。</div>"
+  };
+
+  function render(key) {
+    var panel = document.getElementById("panel");
+    panel.innerHTML = views[key];
+    if (key === "signup") {
+      panel.querySelector("#login").addEventListener("click", function () {
+        document.getElementById("msg").innerHTML = "<div class='alert'>已登录为「学生」（原型模拟）。教师身份需单独批准，学生不得兼任教师或管理员（BR-02）。</div>";
+      });
+      panel.querySelector("#reg").addEventListener("click", function () {
+        document.getElementById("msg").innerHTML = "<div class='alert'>已创建学生账户（原型模拟）。可在“教师资格申请”页查看待批状态的权限说明。</div>";
+      });
+    }
+    if (key === "admin") {
+      panel.querySelectorAll("[data-pass]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          document.getElementById("amsg").innerHTML = "<div class='alert'>已批准（原型模拟）：申请人获得教师操作资格；审核与审计规则按第4章适用。</div>";
+        });
+      });
+      panel.querySelectorAll("[data-rej]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          document.getElementById("amsg").innerHTML = "<div class='alert warn'>已驳回（原型模拟）：驳回结果与理由保留。驳回后可否再申请、账户如何恢复尚未展开，不在此补造。</div>";
+        });
+      });
+      panel.querySelector("[data-create]").addEventListener("click", function () {
+        document.getElementById("amsg").innerHTML = "<div class='alert'>已直接创建教师账户（原型模拟）：无需申请人自行提交，批准前置不适用于该路径（BR-03、DEC-14）。</div>";
+      });
+    }
+  }
+
+  document.querySelectorAll("#tabs button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.querySelectorAll("#tabs button").forEach(function (x) { x.classList.remove("on"); });
+      b.classList.add("on");
+      render(b.dataset.view);
+    });
+  });
+
+  render("signup");
+})();
+</script>
+</body>
+</html>

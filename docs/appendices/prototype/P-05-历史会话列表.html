@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P-05 我的历史会话 · 需求分析原型</title>
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-10-23T15:16:00+08:00
+-->
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+.meta{color:var(--muted);font-size:13px}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.btn{display:inline-block;padding:7px 14px;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#fff;font-size:14px;cursor:pointer;text-decoration:none}
+.btn.ghost{background:#fff;color:var(--brand)}
+.btn.danger{border-color:var(--bad);background:var(--bad)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.tag.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.tag.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+.session{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 10px;background:#fff}
+.session h3{font-size:14.5px;margin:0 0 4px}
+.session p{margin:4px 0;font-size:13px;color:var(--muted)}
+.session .acts{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.session.removed{opacity:.6;background:#fbfbfc}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:10px 0 0}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · 需求分析原型</div>
+  <div class="bound">演示边界：静态页面与示例数据；删除、保留均为页面模拟，不触及真实记录。</div>
+  <nav class="pages">
+    <a href="P-01-课程浏览.html">P-01 课程浏览</a>
+    <a href="P-02-课程详情.html">P-02 课程详情</a>
+    <a href="P-03-提问与流式回答.html">P-03 提问与回答</a>
+    <a href="P-04-资料查看与访问限制.html">P-04 资料查看</a>
+    <a class="on" href="P-05-历史会话列表.html">P-05 会话列表</a>
+    <a href="P-06-历史会话详情.html">P-06 会话详情</a>
+    <a href="P-07-反馈提交.html">P-07 反馈提交</a>
+    <a href="P-08-反馈结果查询.html">P-08 反馈结果</a>
+    <a href="P-09-教师课程与资料维护.html">P-09 教师维护</a>
+    <a href="P-10-管理员审核.html">P-10 管理员审核</a>
+    <a href="P-11-注册登录与教师资格.html">P-11 注册登录</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h1>P-05 我的历史会话</h1>
+    <p class="meta">角色：登录学生 · 关联故事：<a href="../user-stories/draft-US-06-查看历史回答与引用.md">US-06</a> · 关联场景：<a href="../scenarios/draft-SC-02-检索追问与历史核对.md">SC-02</a>（SC-02-08、09）· 关联规则：BR-45、BR-46、BR-50、BR-51；DEC-67、68</p>
+    <p class="meta">用户目标：找回原来的问答与当时的引用，必要时删除本人会话。</p>
+    <p class="note">观察重点：只显示本人会话、删除后入口是否消失、已关联反馈的问答是否仍向处理者保留、是否出现“到期自动清理”这类无依据承诺。</p>
+  </section>
+
+  <section class="card">
+    <h2>会话列表</h2>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <span class="tag ok">仅本人可见</span>
+      <span class="tag">本阶段不按时间自动清理，也不承诺永久保存</span>
+    </div>
+
+    <div class="session" id="s1">
+      <h3>死锁的四个必要条件与银行家算法</h3>
+      <p>2026-10-20 · 4 轮问答 · 引用资料 2 份（当前可用版 1 份，已被替代旧版 1 份）</p>
+      <div class="row"><span class="tag">正常保留</span></div>
+      <div class="acts">
+        <a class="btn ghost" href="P-06-历史会话详情.html">查看详情</a>
+        <button class="btn danger" data-del="s1">删除</button>
+      </div>
+    </div>
+
+    <div class="session" id="s2">
+      <h3>进程与线程的区别，以及切换开销</h3>
+      <p>2026-10-19 · 2 轮问答 · 其中一条回答已提交反馈（处理中）</p>
+      <div class="row"><span class="tag warn">含已提交反馈</span></div>
+      <div class="acts">
+        <a class="btn ghost" href="P-06-历史会话详情.html">查看详情</a>
+        <button class="btn danger" data-del="s2">删除</button>
+      </div>
+    </div>
+
+    <div class="session" id="s3">
+      <h3>内存分页与分段有什么区别</h3>
+      <p>2026-10-17 · 3 轮问答 · 无反馈</p>
+      <div class="row"><span class="tag">正常保留</span></div>
+      <div class="acts">
+        <a class="btn ghost" href="P-06-历史会话详情.html">查看详情</a>
+        <button class="btn danger" data-del="s3">删除</button>
+      </div>
+    </div>
+
+    <div id="delNote"></div>
+  </section>
+
+  <section class="card">
+    <h2>删除会发生什么</h2>
+    <ul class="tight">
+      <li>删除后本人历史入口不再显示该会话（BR-50、DEC-67）。</li>
+      <li>若会话中的问答已关联反馈，仅向相应处理者保留处理该反馈所必需的问答，不恢复学生已删除的会话入口，也不扩大处理者查看范围（BR-50）。</li>
+      <li>本阶段不设置按时间自动清理，也不承诺永久保存（BR-51、DEC-68）；页面不出现“保存 30 天”之类无依据表述。</li>
+      <li>删除不等于抹除已有反馈的处理依据；也不获得删除他人会话的权限（BR-46）。</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>本页与需求的对应</h2>
+    <ul class="tight">
+      <li>保存、查询、删除与有限保留 → US-06-AC-01、SC-02-08、09。</li>
+      <li>原回答与当时引用版本保留、不自动改指新版 → US-06-AC-02（在 <a href="P-06-历史会话详情.html">P-06</a> 观察）。</li>
+      <li>本页不证明：删除是否真正生效、处理者保留范围是否最小化；原型只呈现预期提示。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">P-05 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+
+<script>
+(function () {
+  var note = document.getElementById("delNote");
+  document.querySelectorAll("button[data-del]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var id = b.dataset.del;
+      var card = document.getElementById(id);
+      var hasFeedback = id === "s2";
+      card.classList.add("removed");
+      card.querySelector(".acts").innerHTML = "<span class='tag'>已删除，本人历史入口不再显示</span>";
+      if (hasFeedback) {
+        note.innerHTML = "<div class='alert warn'>已删除含反馈的会话：处理该条反馈所必需的问答仍保留给相应处理者，学生本人入口不再出现（BR-50）。保留范围不扩大，其他问答随会话删除。</div>";
+      } else {
+        note.innerHTML = "<div class='alert'>已删除该会话：本人历史入口不再显示。本阶段无到期自动清理规则，不承诺永久保存（BR-51）。</div>";
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>

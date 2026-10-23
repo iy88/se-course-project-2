@@ -44,7 +44,7 @@ def relocate(text: str, source: Path, destination: Path,
         elif not parts.path and source.resolve() == destination.resolve():
             return match[0]
         else:
-            updated = os.path.relpath(target, destination.parent)
+            updated = os.path.relpath(target, destination.parent).replace(os.sep, "/")
             if parts.query:
                 updated += "?" + parts.query
             if parts.fragment:

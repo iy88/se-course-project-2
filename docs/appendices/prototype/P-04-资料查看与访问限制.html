@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P-04 资料查看与访问限制 · 需求分析原型</title>
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-10-23T15:12:00+08:00
+-->
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+.meta{color:var(--muted);font-size:13px}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.btn{display:inline-block;padding:7px 14px;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#fff;font-size:14px;cursor:pointer;text-decoration:none}
+.btn.ghost{background:#fff;color:var(--brand)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.tag.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.tag.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+.entry{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.entry button{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:13.5px;color:var(--muted)}
+.entry button.on{border-color:var(--brand);color:var(--brand);font-weight:600;background:#f2f7ff}
+.panel{border:1px solid var(--line);border-radius:10px;padding:16px;background:#fbfcff;min-height:150px}
+.checks{list-style:none;margin:10px 0 0;padding:0;font-size:13.5px}
+.checks li{margin:4px 0}
+.checks .yes{color:var(--ok)}
+.checks .no{color:var(--bad)}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin-top:12px}
+.alert.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · 需求分析原型</div>
+  <div class="bound">演示边界：静态页面与示例数据；不连接真实文件存储，不执行真实权限判定，仅呈现预期提示。</div>
+  <nav class="pages">
+    <a href="P-01-课程浏览.html">P-01 课程浏览</a>
+    <a href="P-02-课程详情.html">P-02 课程详情</a>
+    <a href="P-03-提问与流式回答.html">P-03 提问与回答</a>
+    <a class="on" href="P-04-资料查看与访问限制.html">P-04 资料查看</a>
+    <a href="P-05-历史会话列表.html">P-05 会话列表</a>
+    <a href="P-06-历史会话详情.html">P-06 会话详情</a>
+    <a href="P-07-反馈提交.html">P-07 反馈提交</a>
+    <a href="P-08-反馈结果查询.html">P-08 反馈结果</a>
+    <a href="P-09-教师课程与资料维护.html">P-09 教师维护</a>
+    <a href="P-10-管理员审核.html">P-10 管理员审核</a>
+    <a href="P-11-注册登录与教师资格.html">P-11 注册登录</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h1>P-04 资料查看与访问限制</h1>
+    <p class="meta">角色：登录学生（另含教师／管理员观察项）· 关联故事：<a href="../user-stories/draft-US-05-检索问答与核对出处.md">US-05</a>、<a href="../user-stories/draft-US-06-查看历史回答与引用.md">US-06</a> · 关联场景：<a href="../scenarios/draft-SC-02-检索追问与历史核对.md">SC-02</a>（SC-02-04、06、07）· 关联规则：BR-21、28、45、47、52；DEC-63、72</p>
+    <p class="meta">用户目标：从课程或回答引用进入资料核对，并能分辨“为什么打不开”。</p>
+  </section>
+
+  <section class="card">
+    <h2>选择查看情形</h2>
+    <div class="entry" id="cases">
+      <button class="on" data-case="ok">课程上下文内 · 当前可用版</button>
+      <button data-case="direct">脱离上下文的直达链接</button>
+      <button data-case="replaced">已被新版替代的旧版</button>
+      <button data-case="withdrawn">已撤下的资料</button>
+      <button data-case="other">他人会话中的引用</button>
+    </div>
+    <div class="panel" id="panel"></div>
+  </section>
+
+  <section class="card">
+    <h2>判定依据（BR-52）</h2>
+    <p class="note">资料查看需同时满足：登录身份相符、处于允许的访问上下文、资料当前可用。三者任一不满足即不打开；不因“资料已审核”或“可被检索”而例外。</p>
+    <ul class="tight">
+      <li>学生：在已开放课程的课程上下文，或本人会话的回答引用上下文查看。</li>
+      <li>教师／管理员：依权限包含关系访问，但不产生学生身份或学生访问统计。</li>
+      <li>反馈处理者：仅可查看处理该条反馈所必需的问答及其引用。</li>
+      <li>待批教师：不因本项取得额外资料访问。</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>本页与需求的对应</h2>
+    <ul class="tight">
+      <li>课程上下文内允许查看 → US-05-AC-05、SC-02-04。</li>
+      <li>上下文外直达拒绝 → BR-21、BR-28。</li>
+      <li>被替代旧版与已撤下内容不可打开，但历史来源信息仍保留 → BR-45、BR-47、SC-02-06、07。</li>
+      <li>他人会话不可查看；处理者范围受限 → BR-46、DEC-62。</li>
+      <li>本页不证明：真实权限控制是否生效；原型只呈现预期提示文案与判定要素。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">P-04 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+
+<script>
+(function () {
+  var cases = {
+    ok: {
+      title: "允许查看 · 第4章-死锁.pdf（操作系统 · 当前可用版）",
+      cls: "",
+      checks: [
+        ["身份：登录学生", true],
+        ["上下文：已开放课程「操作系统」", true],
+        ["可用性：当前可用版", true]
+      ],
+      body: "资料内容摘要示例（原型不加载真实文件）：本章给出死锁的四个必要条件，并以银行家算法说明安全状态判断；课程名可显示为「操作系统」。"
+    },
+    direct: {
+      title: "拒绝打开 · 直达资料链接",
+      cls: "bad",
+      checks: [
+        ["身份：登录学生", true],
+        ["上下文：脱离课程与回答引用（外部链接）", false],
+        ["可用性：当前可用版", true]
+      ],
+      body: "不能因为持有链接、资料已审核或可被检索就放开直达访问。应从课程资料集合或回答引用进入（BR-21、BR-28、BR-52）。"
+    },
+    replaced: {
+      title: "拒绝打开 · 第3章-同步与互斥（旧版）",
+      cls: "bad",
+      checks: [
+        ["身份：登录学生", true],
+        ["上下文：本人历史会话引用", true],
+        ["可用性：已被新版替代", false]
+      ],
+      body: "历史回答保留原引用版本与来源信息，但不自动改指新版，也不能打开被替代的旧版内容（BR-47、DEC-63）。"
+    },
+    withdrawn: {
+      title: "拒绝打开 · 实验指导（已撤下）",
+      cls: "bad",
+      checks: [
+        ["身份：登录学生", true],
+        ["上下文：本人历史会话引用", true],
+        ["可用性：已撤下", false]
+      ],
+      body: "撤下后保留原回答与来源信息，但停止打开已撤下资料内容；历史引用上下文不构成绕过撤下限制的访问资格（BR-45、DEC-58）。"
+    },
+    other: {
+      title: "拒绝打开 · 他人会话中的引用",
+      cls: "bad",
+      checks: [
+        ["身份：登录学生", true],
+        ["上下文：他人会话", false],
+        ["可用性：当前可用版", true]
+      ],
+      body: "学生只能查看自己的会话；反馈处理者也只可见处理该条反馈所需的问答及引用（BR-46、DEC-62）。"
+    }
+  };
+
+  function render(key) {
+    var c = cases[key];
+    var panel = document.getElementById("panel");
+    var checks = c.checks.map(function (x) {
+      return "<li class='" + (x[1] ? "yes" : "no") + "'>" + (x[1] ? "✔" : "✘") + " " + x[0] + "</li>";
+    }).join("");
+    panel.innerHTML = "<h3 style='margin:0 0 6px;font-size:15px'>" + c.title + "</h3>" +
+      "<ul class='checks'>" + checks + "</ul>" +
+      "<div class='alert " + c.cls + "'>" + c.body + "</div>";
+  }
+
+  document.querySelectorAll("#cases button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.querySelectorAll("#cases button").forEach(function (x) { x.classList.remove("on"); });
+      b.classList.add("on");
+      render(b.dataset.case);
+    });
+  });
+
+  render("ok");
+})();
+</script>
+</body>
+</html>

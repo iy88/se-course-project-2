@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P-06 历史会话详情 · 需求分析原型</title>
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-10-23T15:19:00+08:00
+-->
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+.meta{color:var(--muted);font-size:13px}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.btn{display:inline-block;padding:7px 14px;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#fff;font-size:14px;cursor:pointer;text-decoration:none}
+.btn.ghost{background:#fff;color:var(--brand)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.tag.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.tag.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+.turn{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 12px;background:#fff}
+.q{font-weight:600;margin:0 0 8px}
+.a{margin:0;white-space:pre-line}
+.cites{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.cite{font-size:12.5px;border:1px solid var(--line);background:#fafcff;border-radius:8px;padding:5px 9px}
+.cite.blocked{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+.cite .sub{display:block;font-size:11.5px;color:var(--muted)}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:10px 0 0}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.composer{display:flex;gap:8px;margin-top:10px}
+.composer input{flex:1;padding:9px 12px;border:1px solid var(--line);border-radius:8px;font-size:14px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · 需求分析原型</div>
+  <div class="bound">演示边界：静态页面与示例数据；历史记录、版本状态均为演示内容，不连接真实后台。</div>
+  <nav class="pages">
+    <a href="P-01-课程浏览.html">P-01 课程浏览</a>
+    <a href="P-02-课程详情.html">P-02 课程详情</a>
+    <a href="P-03-提问与流式回答.html">P-03 提问与回答</a>
+    <a href="P-04-资料查看与访问限制.html">P-04 资料查看</a>
+    <a href="P-05-历史会话列表.html">P-05 会话列表</a>
+    <a class="on" href="P-06-历史会话详情.html">P-06 会话详情</a>
+    <a href="P-07-反馈提交.html">P-07 反馈提交</a>
+    <a href="P-08-反馈结果查询.html">P-08 反馈结果</a>
+    <a href="P-09-教师课程与资料维护.html">P-09 教师维护</a>
+    <a href="P-10-管理员审核.html">P-10 管理员审核</a>
+    <a href="P-11-注册登录与教师资格.html">P-11 注册登录</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h1>P-06 历史会话详情</h1>
+    <p class="meta">角色：登录学生 · 关联故事：<a href="../user-stories/draft-US-06-查看历史回答与引用.md">US-06</a> · 关联场景：<a href="../scenarios/draft-SC-02-检索追问与历史核对.md">SC-02</a>（SC-02-05、06、07）· 关联规则：BR-45、BR-47、BR-48；DEC-58、63、64</p>
+    <p class="meta">用户目标：回看当时的回答与依据，判断资料现在是否还能打开，并在同一会话继续追问。</p>
+    <p class="note">观察重点：原回答与旧版引用是否保留、旧版与撤下资料是否“显示来源但打不开”、追问是否重新检索并提示依据变化。</p>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <h2 style="margin:0">死锁的四个必要条件与银行家算法</h2>
+        <p class="meta">创建于 2026-10-20 · 4 轮问答 · 仅本人可见</p>
+      </div>
+      <div class="row">
+        <a class="btn ghost" href="P-07-反馈提交.html">对回答反馈</a>
+        <a class="btn ghost" href="P-05-历史会话列表.html">返回列表</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>问答记录</h2>
+
+    <article class="turn">
+      <p class="q">问：死锁的四个必要条件是什么？</p>
+      <p class="a">答：互斥、请求并保持、不可剥夺、循环等待。四条同时成立才可能发生死锁，但不是充分条件。</p>
+      <div class="cites">
+        <span class="cite"><strong>《第4章-死锁.pdf》</strong><span class="sub">当次引用版本 v2 · 已被 v3 替代</span></span>
+      </div>
+      <div class="alert warn">该引用版本已被新版替代：来源信息保留，但点开不能查看旧版内容，也不自动改指新版（BR-47、DEC-63）。可在当前课程资料中查看新版。</div>
+    </article>
+
+    <article class="turn">
+      <p class="q">问：课件里银行家算法的例子为什么满足这四个条件？</p>
+      <p class="a">答：按四条逐项对应：资源互斥占用、进程持有并继续申请、已分配资源不可强收、等待关系成环。课件用该例说明安全状态判断，并指出成环并不必然导致死锁。</p>
+      <div class="cites">
+        <span class="cite"><strong>《第4章-死锁.pdf》</strong><span class="sub">当次引用版本 v2 · 已被 v3 替代</span></span>
+        <span class="cite blocked"><strong>《实验指导（已撤下）.pdf》</strong><span class="sub">资料已撤下 · 仅保留来源</span></span>
+      </div>
+      <div class="alert warn">已撤下资料只保留来源信息，不能打开内容；历史引用上下文不构成绕过撤下限制的访问资格（BR-45、DEC-58）。</div>
+    </article>
+  </section>
+
+  <section class="card">
+    <h2>继续追问</h2>
+    <div class="composer">
+      <input id="q2" type="text" value="如果只满足其中三个条件，还会发生死锁吗？">
+      <button class="btn" id="ask2">追问</button>
+    </div>
+    <div id="follow"></div>
+    <p class="note" style="margin-top:10px">追问理解原对话，但重新检索当前已审可用资料；旧版或已撤下内容不会因历史上下文重新成为检索依据（BR-48、DEC-64）。</p>
+  </section>
+
+  <section class="card">
+    <h2>本页与需求的对应</h2>
+    <ul class="tight">
+      <li>原回答与当时引用版本保留、不自动改写 → US-06-AC-02、BR-45。</li>
+      <li>旧版不可打开、撤下内容不可打开但来源保留 → US-06-AC-03、AC-04、BR-47、DEC-63。</li>
+      <li>追问重新检索当前资料并提示依据变化 → SC-02-05、BR-48、DEC-64。</li>
+      <li>本页不证明：真实版本控制与访问限制是否生效；需结合 <a href="P-10-管理员审核.html">P-10</a> 的更新／撤下流程检查。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">P-06 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+
+<script>
+(function () {
+  document.getElementById("ask2").addEventListener("click", function () {
+    var box = document.getElementById("follow");
+    box.innerHTML = "<div class='alert warn'><strong>依据变化提示（原型模拟）：</strong>本次回答基于当前可用版的《第4章-死锁.pdf》，与原回答引用的 v2 版本可能不同；已撤下的《实验指导》不参与本次检索。</div>" +
+      "<div class='turn' style='margin-top:10px'><p class='q'>问：如果只满足其中三个条件，还会发生死锁吗？</p>" +
+      "<p class='a'>答：不会必然发生。四个条件是必要条件而非充分条件：缺任一条件时不可能进入死锁；四条件同时存在时是否发生还取决于资源分配与推进顺序。</p>" +
+      "<div class='cites'><span class='cite'><strong>《第4章-死锁.pdf》</strong><span class='sub'>当前可用版 v3</span></span></div></div>";
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P-07 反馈提交 · 需求分析原型</title>
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-10-23T15:22:00+08:00
+-->
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+.meta{color:var(--muted);font-size:13px}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.btn{display:inline-block;padding:7px 14px;border-radius:8px;border:1px solid var(--brand);background:var(--brand);color:#fff;font-size:14px;cursor:pointer;text-decoration:none}
+.btn.ghost{background:#fff;color:var(--brand)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.tag.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.tag.bad{border-color:#f2c9c5;background:#fdf1f0;color:var(--bad)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+label.opt{display:block;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 8px;cursor:pointer;background:#fff}
+label.opt input{margin-right:8px}
+label.opt.on{border-color:var(--brand);background:#f2f7ff}
+textarea{width:100%;min-height:90px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:14px}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:10px 0 0}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.done{border:1px solid #bfe3cf;background:#effaf3;color:var(--ok);border-radius:10px;padding:12px 14px;font-size:13.5px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · 需求分析原型</div>
+  <div class="bound">演示边界：静态页面与示例数据；提交仅为页面模拟，不写入任何真实反馈记录。</div>
+  <nav class="pages">
+    <a href="P-01-课程浏览.html">P-01 课程浏览</a>
+    <a href="P-02-课程详情.html">P-02 课程详情</a>
+    <a href="P-03-提问与流式回答.html">P-03 提问与回答</a>
+    <a href="P-04-资料查看与访问限制.html">P-04 资料查看</a>
+    <a href="P-05-历史会话列表.html">P-05 会话列表</a>
+    <a href="P-06-历史会话详情.html">P-06 会话详情</a>
+    <a class="on" href="P-07-反馈提交.html">P-07 反馈提交</a>
+    <a href="P-08-反馈结果查询.html">P-08 反馈结果</a>
+    <a href="P-09-教师课程与资料维护.html">P-09 教师维护</a>
+    <a href="P-10-管理员审核.html">P-10 管理员审核</a>
+    <a href="P-11-注册登录与教师资格.html">P-11 注册登录</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h1>P-07 反馈提交</h1>
+    <p class="meta">角色：登录学生 · 关联故事：<a href="../user-stories/draft-US-07-反馈与内容纠正.md">US-07</a> · 关联场景：<a href="../scenarios/draft-SC-03-反馈处理与共享资料修订.md">SC-03</a>（SC-03-01、02）· 关联规则：BR-44、BR-49、BR-53；DEC-57、65、66</p>
+    <p class="meta">用户目标：指出回答、引用或资料内容的问题，并知道由谁处理、多久能查结果。</p>
+    <p class="note">观察重点：三类反馈是否区分、分派对象是否随类型改变、共享资料是否不被固定交给某门课程教师、是否承诺了未经确认的处理时限。</p>
+  </section>
+
+  <section class="card">
+    <h2>1. 选择反馈类型</h2>
+    <label class="opt on"><input type="radio" name="kind" value="answer" checked>回答有误 —— 内容错误、遗漏或与资料不符</label>
+    <label class="opt"><input type="radio" name="kind" value="cite">引用不当 —— 引用了不相关或不该引用的资料</label>
+    <label class="opt"><input type="radio" name="kind" value="material">资料内容有误 —— 课件本身存在错误或过期内容</label>
+    <div class="alert" id="route">由平台管理员处理回答与引用问题。</div>
+  </section>
+
+  <section class="card">
+    <h2>2. 填写说明</h2>
+    <p class="note">关联对象：会话「死锁的四个必要条件与银行家算法」第 2 轮回答 · 引用《第4章-死锁.pdf》</p>
+    <textarea id="detail">第二段把“必要条件”写成了“充分条件”，与课件表述相反。</textarea>
+    <div class="row" style="margin-top:12px">
+      <button class="btn" id="submit">提交反馈</button>
+      <a class="btn ghost" href="P-08-反馈结果查询.html">查看已有反馈结果</a>
+    </div>
+    <div id="result"></div>
+  </section>
+
+  <section class="card">
+    <h2>分派与兜底规则</h2>
+    <ul class="tight">
+      <li>回答与引用问题 → 平台管理员；资料内容问题 → 该资料的当前维护人（BR-44、BR-53）。</li>
+      <li>共享资料不因反馈从某门课程发起就交给该课程教师；课程绑定不改变维护人（BR-53、DEC-73）。</li>
+      <li>分类不准或涉及多类 → 管理员协调转交（DEC-65）。</li>
+      <li>维护人缺失、失去资格、无法处理或学生对结果有异议 → 管理员接手或重新指定；本阶段不规定自动超时转交（BR-49、DEC-66）。</li>
+      <li>提交反馈不等于问题已确认或已纠正；资料修订仍须审核（BR-26、DEC-57）。</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>本页与需求的对应</h2>
+    <ul class="tight">
+      <li>三类反馈提交与结果可查询 → US-07-AC-01、SC-03-01、06。</li>
+      <li>按类型分派、协调与兜底 → US-07-AC-02、03。</li>
+      <li>不承诺自动超时转交、不把提交当作已纠正 → US-07-AC-05 与本页提示一致。</li>
+      <li>本页不证明：真实分派是否执行、处理结果是否正确；需配合 <a href="P-08-反馈结果查询.html">P-08</a> 与 <a href="P-10-管理员审核.html">P-10</a>。</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">P-07 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+
+<script>
+(function () {
+  var route = document.getElementById("route");
+  var texts = {
+    answer: "由平台管理员处理回答与引用问题。",
+    cite: "由平台管理员处理回答与引用问题。",
+    material: "交该资料的当前维护人处理；共享资料不固定交给某门课程教师。维护人缺失或无法处理时由管理员接手。"
+  };
+  document.querySelectorAll("input[name=kind]").forEach(function (r) {
+    r.addEventListener("change", function () {
+      document.querySelectorAll("label.opt").forEach(function (l) { l.classList.remove("on"); });
+      r.closest("label.opt").classList.add("on");
+      route.textContent = texts[r.value];
+    });
+  });
+
+  document.getElementById("submit").addEventListener("click", function () {
+    var kind = document.querySelector("input[name=kind]:checked").value;
+    var who = kind === "material" ? "对应资料维护人（共享资料不固定归课程教师）" : "平台管理员";
+    document.getElementById("result").innerHTML =
+      "<div class='done' style='margin-top:12px'>" +
+      "<strong>已提交（原型模拟）。</strong><br>" +
+      "反馈类型：" + (kind === "material" ? "资料内容有误" : kind === "cite" ? "引用不当" : "回答有误") + "；分派对象：" + who + "。<br>" +
+      "当前状态：待处理。处理结果可在 <a href='P-08-反馈结果查询.html'>P-08</a> 查询；本页不承诺处理时限，也不表示问题已经确认或资料已经修订。" +
+      "</div>";
+  });
+})();
+</script>
+</body>
+</html>
