@@ -2,3 +2,6 @@
 # Version-Datetime: 2026-10-15T22:59:21+08:00
 
 .DS_Store
+
+/docs-pdf/
+__pycache__/
