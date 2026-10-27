@@ -1,0 +1,100 @@
+@startuml ST-02
+' Version: 0.1.0
+skinparam defaultFontName "PingFang SC"
+skinparam dpi 200
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #4A6FA5
+skinparam state {
+  BackgroundColor #F7F9FC
+  BorderColor #4A6FA5
+  FontSize 13
+}
+skinparam note {
+  BackgroundColor #FFFDF5
+  BorderColor #C8A96A
+  FontSize 12
+}
+hide empty description
+title ST-02 资料版本、可用性与历史引用\n依据 SC-01-06—08、SC-02-06／07、SC-03-03—05；BR-26／27／31／37／41—43／45／47／52／57；DEC-58／63／72／74—77
+
+state "候选版\n（已提交待审）" as CAND
+state "当前可用版" as CURRENT
+state "被替代旧版" as REPLACED
+state "已撤下" as WITHDRAWN
+state "已驳回" as REJECTED
+
+[*] --> CAND : 资料上传或更新后提交审核\n（BR-15、26）
+
+CAND --> CURRENT : 审核通过\n首版进入可用范围
+CAND --> REJECTED : 审核驳回\n候选版不进入可用范围\n（SC-03-05）
+REJECTED --> CAND : 修改后重新送审，重新审核\n（BR-57、DEC-77）
+
+CURRENT --> REPLACED : 同资料新版审核通过并生效\n（BR-26、47）
+CURRENT --> WITHDRAWN : 撤下申请经管理员审核批准\n（BR-27、31、37）
+
+note right of CAND
+  更新送审时原当前可用版继续服务，
+  新版不因已提交或反馈已处理而生效（BR-26、SC-03-03）。
+  候选版可见性仅限维护与审核上下文，不作学生可见内容。
+  更新版通过时，原当前可用版同时转为被替代旧版（见 T04）。
+end note
+
+note right of CURRENT
+  同一资料至多一个当前可用版（BR-26）。
+  资料更新按级联生效：关联课程统一使用新版，课程不重新审核（BR-26、BR-54）。
+end note
+
+note bottom of REPLACED
+  <b>被替代旧版＝保留来源、不可打开</b>
+  历史回答与引用关系不自动重写、不改指新版（BR-45、47）；
+  打开请求按 BR-52 判定后拒绝，来源信息仍可追溯。
+  无规则的"恢复旧版"转换不画。
+end note
+
+note bottom of WITHDRAWN
+  <b>已撤下＝来源可追溯、内容不可打开</b>
+  历史回答及引用来源信息保留，禁止通过历史引用打开内容（BR-45、47）。
+  学生当前浏览范围按 BR-52 判断；审计保留撤下影响（BR-56）。
+end note
+
+note bottom of REJECTED
+  驳回只记录审核结果与理由，不把候选版变为可用资料，
+  也不改变既有当前可用版（SC-03-05）。
+  当前维护人可修改后重新送审；再次送审不清除既有当前可用版，
+  也不得使被驳回内容直接可用（BR-57）。
+  【待定】再送审形成新版本还是复用本版本、被驳回版本是否保留：
+  图中暂按同一版本对象回退表达；若确认形成新版本，则本版本保留已驳回，
+  由新版本重新进入候选版。
+end note
+
+note as CFG
+  <b>不画成状态的两类内容</b>
+  一、<b>撤下待批</b>：申请待批期间原可用内容继续适用（BR-26、27），
+  版本并未离开可用范围，因此不设"撤下待批"版本状态；
+  撤下申请与审核结果是另一业务记录，在类分析中表达（见 draft-资料版本与引用回答会话）。
+  二、<b>关联检查与草稿保留问题</b>：只返回问题，不修改原申请、
+  课程草稿或其他业务数据，不产生该次检查审计（BR-39）；
+  不设计成"暂停"或"待处理"状态。
+end note
+
+note as FLAG
+  <b>关联限制开关：并行业务标志，不并入版本状态</b>
+  默认关闭，仅管理员可主动开启或关闭；撤下申请撤回／驳回时自动解除（BR-41）。
+  开启后所有角色不得新增课程关联，已有课程、查看与问答继续可用至正式撤下（BR-42）；
+  实际开关变更与审核决定留审计（BR-43）。
+end note
+
+note as QTY
+  <b>实例与数量说明</b>
+  状态图以单个资料版本为观察对象，每个版本独立进入本图；
+  同一资料可同时存在候选版与当前可用版，但当前可用版至多一个。
+end note
+
+note as TBD
+  <b>待定</b>
+  资料多文件、多候选版本并行及审核期编辑候选版：BR-19／26 未覆盖，
+  版本数量与并行限制待确认后再补；不影响现行转换。
+end note
+
+@enduml
