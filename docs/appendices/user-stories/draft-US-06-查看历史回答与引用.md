@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.0
-Version-Datetime: 2026-10-23T13:13:30+08:00
+Version: 0.1.1
+Version-Datetime: 2026-10-30T23:25:00+08:00
 -->
 
 # US-06 查看历史回答与引用
@@ -30,4 +30,4 @@ Version-Datetime: 2026-10-23T13:13:30+08:00
 
 ## 关联入口
 
-[用户故事索引](draft-index.md) · [场景索引](../scenarios/draft-index.md)（SC-02、SC-03） · [用例索引](../use-cases/draft-index.md)。详细用例及领域类编号尚未形成，不伪填UC／C关联。
+[用户故事索引](draft-index.md) · [场景索引](../scenarios/draft-index.md)（SC-02、SC-03） · [用例索引](../use-cases/draft-index.md)。关联用例：UC-02（查看与删除本人历史会话），见 [用例文件](../use-cases/draft-UC-02-查看与删除本人历史会话.md)。领域类编号尚未形成，不伪填C关联。

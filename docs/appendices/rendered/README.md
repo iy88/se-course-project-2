@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-10-23T14:44:35+08:00
+Version: 0.1.2
+Version-Datetime: 2026-10-31T01:19:59+08:00
 -->
 
 # 图源渲染索引
@@ -12,6 +12,7 @@ PNG 使用单一字体 PingFang SC（苹方），中文与西文均按该字体�
 | ACT-01-检索回答与核对出处 | [PlantUML](../../appendices/models/ACT-01-检索回答与核对出处.puml) | [PNG](ACT-01-检索回答与核对出处.png) | 4568 × 3505 | 200 |
 | ACT-02-资料供给与课程开放 | [PlantUML](../../appendices/models/ACT-02-资料供给与课程开放.puml) | [PNG](ACT-02-资料供给与课程开放.png) | 3325 × 4051 | 200 |
 | ACT-03-反馈处理与共享资料修订 | [PlantUML](../../appendices/models/ACT-03-反馈处理与共享资料修订.puml) | [PNG](ACT-03-反馈处理与共享资料修订.png) | 4357 × 2905 | 200 |
+| UCD-01-系统用例总览 | [PlantUML](../../appendices/models/UCD-01-系统用例总览.puml) | [PNG](UCD-01-系统用例总览.png) | 941 × 1733 | 200 |
 
 ## 目录维护规范
 

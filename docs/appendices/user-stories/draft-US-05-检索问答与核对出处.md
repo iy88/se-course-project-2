@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.0
-Version-Datetime: 2026-10-23T13:13:30+08:00
+Version: 0.1.1
+Version-Datetime: 2026-10-30T23:25:00+08:00
 -->
 
 # US-05 检索问答与核对出处
@@ -32,4 +32,4 @@ Version-Datetime: 2026-10-23T13:13:30+08:00
 
 ## 关联入口
 
-[用户故事索引](draft-index.md) · [场景索引](../scenarios/draft-index.md)（SC-02） · [用例索引](../use-cases/draft-index.md)。详细用例及领域类编号尚未形成，不伪填UC／C关联。
+[用户故事索引](draft-index.md) · [场景索引](../scenarios/draft-index.md)（SC-02） · [用例索引](../use-cases/draft-index.md)。关联用例：UC-01（检索、回答与核对出处），见 [用例文件](../use-cases/draft-UC-01-检索回答与核对出处.md)。领域类编号尚未形成，不伪填C关联。

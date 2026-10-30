@@ -1,0 +1,50 @@
+@startuml UCD-01
+' Version: 0.1.0
+' Version-Datetime: 2026-10-30T23:25:00+08:00
+!pragma layout smetana
+left to right direction
+skinparam defaultFontName "PingFang SC"
+skinparam dpi 200
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam usecase {
+  BackgroundColor #F7F9FC
+  BorderColor #4A6FA5
+  FontSize 13
+}
+skinparam actor {
+  BackgroundColor #FFFFFF
+  BorderColor #4A6FA5
+  FontSize 13
+}
+title UCD-01 系统用例总览\n依据 FR-01—07、14；US-01—07；BR-01—57；DEC-55、59—76
+
+actor 学生 as Student
+actor 教师 as Teacher
+actor 管理员 as Admin
+
+rectangle "面向课程学习的智能问答与知识检索系统" {
+  usecase "UC-09\n浏览课程与资料" as UC09
+  usecase "UC-01\n检索、回答与核对出处" as UC01
+  usecase "UC-02\n查看与删除\n本人历史会话" as UC02
+  usecase "UC-03\n提交反馈并\n查询处理结果" as UC03
+  usecase "UC-04\n处理反馈与修订资料" as UC04
+  usecase "UC-05\n供给、更新与撤下\n共享资料" as UC05
+  usecase "UC-06\n组织轻量课程" as UC06
+  usecase "UC-07\n审核内容与\n处理撤下影响" as UC07
+  usecase "UC-08\n注册登录与\n教师资格" as UC08
+}
+
+Student --> UC09
+Student --> UC01
+Student --> UC02
+Student --> UC03
+
+Teacher --> UC06
+Teacher --> UC05
+Teacher --> UC04
+
+Admin --> UC08
+Admin --> UC07
+Admin --> UC04
+@enduml
