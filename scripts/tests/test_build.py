@@ -75,6 +75,18 @@ class BuildTests(unittest.TestCase):
                 renderer.assert_not_called()
             self.assertEqual(readme.read_text(), "# 尚未出图\n")
 
+    def test_candidate_model_source_is_not_required_to_render(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            models = root / "docs/appendices/models"
+            models.mkdir(parents=True)
+            (models / "candidate.puml").write_text(
+                "@startuml\n' Render-Status: candidate\nA -> B\n@enduml\n"
+            )
+            with patch.object(diagrams.subprocess, "run") as renderer:
+                render(root, 200, True, "plantuml", False)
+                renderer.assert_not_called()
+
     def test_non_puml_model_source_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

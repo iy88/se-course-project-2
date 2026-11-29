@@ -1,11 +1,13 @@
 from __future__ import annotations
+
 import os
-from pathlib import Path
 import re
 import unicodedata
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from .common import INCLUDE, META, LINK
+from .common import INCLUDE, LINK, META
+
 
 def map_prose(text: str, transform) -> str:
     """Leave fenced examples and inline code unchanged."""
@@ -44,7 +46,7 @@ def relocate(text: str, source: Path, destination: Path,
         elif not parts.path and source.resolve() == destination.resolve():
             return match[0]
         else:
-            updated = os.path.relpath(target, destination.parent).replace(os.sep, "/")
+            updated = Path(os.path.relpath(target, destination.parent)).as_posix()
             if parts.query:
                 updated += "?" + parts.query
             if parts.fragment:
@@ -68,16 +70,17 @@ def expand_chapter(path: Path) -> str:
             raise ValueError(f"Invalid include in {path.name}: {relative}")
         if source.name in {"index.md", "draft-index.md"}:
             raise ValueError(f"Index files must be linked, not included: {source}")
-        body = META.sub("", source.read_text()).strip()
+        body = META.sub("", source.read_text(encoding="utf-8")).strip()
         if "spec-include:" in body:
             raise ValueError(f"Nested includes are not supported: {source}")
         # Child-document navigation and repeated draft labels are not report content.
         body = re.sub(r"(^# [^\n]+\n)\s*状态：[^\n]+\n*", r"\1\n", body, count=1)
-        body = re.split(r"^## (?:关联材料|关联入口|验收与对应用户故事)\s*$", body, flags=re.M)[0].strip()
-        if not re.match(r"^# [^\n]+", body):
+        body = re.split(r"^## (?:关联材料|关联入口|验收与对应用户故事)\s*$", body, flags=re.MULTILINE)[0].strip()
+        title_match = re.match(r"^# ([^\n]+)", body)
+        if title_match is None:
             raise ValueError(f"Missing document title: {source}")
         if view == "acceptance":
-            title = re.search(r"^# (.+)$", body, re.M)[1]
+            title = title_match[1]
             rows = []
             for line in body.splitlines():
                 if not re.match(r"^\| SC-\d+-\d+ \|", line):
@@ -99,14 +102,14 @@ def expand_chapter(path: Path) -> str:
             + body + f"\n\n[完整材料]({relative})。\n"
             + "<!-- /spec-include -->"
         )
-    return INCLUDE.sub(replace, path.read_text())
+    return INCLUDE.sub(replace, path.read_text(encoding="utf-8"))
 
 def heading_ids(text: str) -> set[str]:
     clean = map_prose(text, lambda part: part)
-    clean = re.sub(r"```.*?```|~~~.*?~~~", "", clean, flags=re.S)
+    clean = re.sub(r"```.*?```|~~~.*?~~~", "", clean, flags=re.DOTALL)
     ids = set(re.findall(r'<a\s+(?:id|name)="([^"]+)"', clean))
     seen = {}
-    for title in re.findall(r"^#{1,6}\s+(.+?)\s*#*$", clean, re.M):
+    for title in re.findall(r"^#{1,6}\s+(.+?)\s*#*$", clean, re.MULTILINE):
         title = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", title)
         title = re.sub(r"<[^>]+>", "", title).lower()
         slug = "".join(c for c in title if unicodedata.category(c)[0] in "LN" or c in "_- ")
@@ -133,7 +136,7 @@ def validate_links(path: Path, text: str, overrides: dict[Path, str]) -> list[st
             elif parts.fragment and target.suffix == ".md":
                 content = overrides.get(target)
                 if content is None:
-                    content = target.read_text()
+                    content = target.read_text(encoding="utf-8")
                 if unquote(parts.fragment) not in heading_ids(content):
                     errors.append(f"{path.name}: missing anchor {url}")
         return part
