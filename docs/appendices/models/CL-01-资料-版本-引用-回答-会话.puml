@@ -1,5 +1,7 @@
 @startuml CL-01
-' Version: 0.1.0
+' Render-Status: candidate
+' Version: 0.1.2
+' Version-Datetime: 2026-11-29T22:08:00+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -38,8 +40,8 @@ package "候选组 C 资料与版本" {
 
   class "文件" as File {
     文件名
-    文件类型：ppt／pptx／doc／docx／pdf（BR-19）
-    可提取文字（BR-30）
+    文件类型：ppt／pptx／doc／docx／pdf／xls／xlsx／png／jpg／jpeg（BR-19）
+    可提取文字：xls／xlsx 工作表与单元格文本；图片仅文件名（BR-30）
   }
 
   class "课程" as Course {
@@ -88,6 +90,11 @@ Session "1" *-- "1..*" Question
 Question "1" o-- "0..*" Answer : 每次提问的回答
 Answer "1" *-- "0..*" Citation : 资料支持部分的依据
 Citation "0..*" --> "1" MaterialVersion : 生成当时所依据的具体版本
+
+note bottom of File
+  首版文件类型含 xls／xlsx 与 png／jpg／jpeg 图片；
+  xls／xlsx 提取工作表名称与单元格文本，图片仅以文件名参与检索（BR-19、30）。
+end note
 
 note right of Material
   同一资料全局共享一份，不为课程保留私有副本（BR-26）；
