@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-10-30T23:25:00+08:00
+Version: 0.1.2
+Version-Datetime: 2026-11-29T21:14:50+08:00
 -->
 
 # US-01 账户与教师资格
@@ -30,4 +30,4 @@ Version-Datetime: 2026-10-30T23:25:00+08:00
 
 ## 关联入口
 
-[用户故事索引](draft-index.md) · [场景索引](../scenarios/draft-index.md)（SC-01、SC-02） · [用例索引](../use-cases/draft-index.md)。关联用例：UC-08（注册登录与教师资格，清单级），见 [用例索引](../use-cases/draft-index.md)。领域类编号尚未形成，不伪填C关联。
+[用户故事索引](draft-index.md) · [场景索引](../scenarios/draft-index.md)（SC-01、SC-02） · [用例索引](../use-cases/draft-index.md)。关联用例：UC-08（注册登录与教师资格，清单级），见 [用例索引](../use-cases/draft-index.md)。候选类分析见[类分析索引](../class-analysis/draft-index.md)，尚未分配正式 C 编号，不伪填 C 关联。
