@@ -1,6 +1,6 @@
 <!--
-Version: 0.2.1
-Version-Datetime: 2026-10-23T13:13:30+08:00
+Version: 0.2.2
+Version-Datetime: 2026-11-29T21:12:00+08:00
 -->
 
 # 文档构建
@@ -13,7 +13,7 @@ Version-Datetime: 2026-10-23T13:13:30+08:00
 python3 scripts/cli.py build
 ```
 
-默认将已有.puml业务模型图按200 DPI输出到 `docs/appendices/rendered/`，再同步关键材料到01—08章节并生成 `docs/draft-需求规格说明书.md`。渲染索引自动登记实际像素尺寸和DPI；PNG伴随文件记录源文件及图片摘要。
+默认将已纳入渲染的 .puml 业务模型图按 200 DPI 输出到 `docs/appendices/rendered/`，再同步关键材料到01—08章节并生成 `docs/draft-需求规格说明书.md`。渲染索引自动登记实际像素尺寸和DPI；PNG伴随文件记录源文件及图片摘要。
 
 ## 目录结构与统一入口
 
@@ -24,6 +24,7 @@ scripts/
     common.py            # 原子写入、版本元数据与公共常量
     markdown.py          # Markdown展开、链接重定位与锚点
     report.py            # 章节同步与整合说明书
+    design.py            # Project1 同源的设计文档构建工具
     diagrams.py          # PlantUML渲染、PNG和DPI
     checks.py            # 本地文档引用检查
     pdf/
@@ -58,8 +59,8 @@ python3 scripts/cli.py check
 | 内容 | 唯一维护位置 | 章节中的关键材料 |
 |---|---|---|
 | 用户故事 | `docs/appendices/user-stories/`，由 index 进入 | US-05；完整7份故事经索引进入 |
-| 用例 | `docs/appendices/use-cases/`，由 index 进入 | 按本项目实际用例选取，尚未编写详细用例 |
-| 领域类 | `docs/appendices/class-analysis/`，由 index 进入 | 按本项目实际领域类选取，尚未完成类分析 |
+| 用例 | `docs/appendices/use-cases/`，由 index 进入 | 第 02 章展示 UC-01；其余详细用例由索引进入 |
+| 领域类 | `docs/appendices/class-analysis/`，由 index 进入 | 第 03 章展示资料版本、引用、回答与会话的候选代表件 |
 | 详细场景 | `docs/appendices/scenarios/`，由 index 进入 | 第05章展开SC-02；第07章投影SC-01—03分支 |
 | 业务验收预期 | 对应SC文件的分支表 | 第07章引用SC分支及第05章关键场景 |
 | 图模型 | `docs/appendices/models/*.puml` | 章节选择关键图，完整材料经图索引进入 |
@@ -73,7 +74,7 @@ python3 scripts/cli.py check
 
 工具源码、测试及排版模板不维护文件内版本号；本说明文件保留版本信息。
 
-本目录是从project1复制后独立维护的本地工具，不引用project1运行时路径。主报告标题读取本项目根README；章节名支持draft-，报告文件名随章节的草稿状态确定。当前没有.puml图源时，build／check仍可生成与检查文字报告，并明确报告图源数量为0；存在其他格式图源会报错。US-05、SC-02及SC-01—03验收投影已使用实际spec-include块；详细UC／类材料尚未形成，不插入虚假引用。
+本目录是从 Project1 复制后独立维护的本地工具，不引用 Project1 运行时路径。主报告标题读取本项目根 README；章节名支持 draft-，报告文件名随章节的草稿状态确定。没有 .puml 图源时，build／check 仍可生成与检查文字报告，并明确报告图源数量为 0；存在其他格式图源会报错。源文件标记 `Render-Status: candidate` 时按候选处理，不要求生成 PNG；已渲染图源仍核对源哈希、PNG 哈希与 DPI。US-05、SC-02 及 SC-01—03 验收投影已使用实际 spec-include 块；UC-01 等详细用例与候选类分析材料进入正文，但不把候选模型写成已审核。
 
 ## 检查生成逻辑
 
@@ -81,7 +82,7 @@ python3 scripts/cli.py check
 PYTHONPATH=scripts python3 -m unittest discover -s scripts/tests -p "test_*.py"
 ```
 
-检查源文件修改传播、章节与报告一致性、链接重定位、路径范围、SC验收表投影、渲染失败时的输出保护及DPI记录。
+检查源文件修改传播、章节与报告一致性、链接重定位、路径范围、SC 验收表投影、渲染失败时的输出保护及 DPI 记录。
 
 ## PDF 导出
 

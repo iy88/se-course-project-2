@@ -1,14 +1,18 @@
 from __future__ import annotations
+
 import hashlib
 import os
-from pathlib import Path
 import re
 import shutil
 import struct
 import subprocess
 import zlib
+from pathlib import Path
 
-from .common import PNG_SIGNATURE, timestamp, atomic_write, generated_markdown
+from .common import PNG_SIGNATURE, atomic_write, generated_markdown, timestamp
+
+CANDIDATE = re.compile(r"^'\s*Render-Status:\s*candidate\s*$", re.MULTILINE)
+
 
 def png_chunks(data: bytes):
     if not data.startswith(PNG_SIGNATURE):
@@ -52,7 +56,10 @@ def png_info(data: bytes) -> tuple[int, int, float | None]:
 def render(root: Path, dpi: int, check: bool,
            executable: str, force: bool) -> None:
     models = root / "docs/appendices/models"
-    unsupported = [p for p in models.iterdir() if p.suffix.lower() in {".mmd", ".mermaid", ".drawio", ".dot", ".svg"}] if models.exists() else []
+    unsupported = [
+        p for p in models.iterdir()
+        if p.suffix.lower() in {".mmd", ".mermaid", ".drawio", ".dot", ".svg"}
+    ] if models.exists() else []
     if unsupported:
         raise ValueError("Model sources must use .puml: " + ", ".join(p.name for p in unsupported))
     sources = sorted(models.glob("*.puml"))
@@ -63,17 +70,24 @@ def render(root: Path, dpi: int, check: bool,
         print("Diagrams: 0 .puml sources; model analysis has not produced diagrams yet")
         return
     pending = []
+    candidate = []
     renderer = shutil.which(executable)
     for source in sources:
+        source_text = source.read_text(encoding="utf-8")
+        if CANDIDATE.search(source_text):
+            candidate.append(source)
+            continue
         output = destination / (source.stem + ".png")
         sidecar = output.with_suffix(".png.version")
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
-        record = sidecar.read_text() if sidecar.exists() else ""
+        record = sidecar.read_text(encoding="utf-8") if sidecar.exists() else ""
         current = False
         if output.exists() and f"Source-SHA256: {digest}\n" in record:
             _, _, physical_dpi = png_info(output.read_bytes())
             current = physical_dpi is not None and abs(physical_dpi - dpi) < 0.1
-            current = current and f"PNG-SHA256: {hashlib.sha256(output.read_bytes()).hexdigest()}\n" in record
+            current = current and (
+                f"PNG-SHA256: {hashlib.sha256(output.read_bytes()).hexdigest()}\n" in record
+            )
         if current and not force:
             continue
         if check:
@@ -84,19 +98,20 @@ def render(root: Path, dpi: int, check: bool,
         result = subprocess.run(
             [renderer, "-pipe", "-tpng", "-charset", "UTF-8", f"-Sdpi={dpi}"],
             input=source.read_bytes(), cwd=source.parent, env=env,
-            capture_output=True, timeout=240,
+            capture_output=True, timeout=240, check=False,
         )
         if result.returncode:
             raise ValueError(source.name + ": " + result.stderr.decode(errors="replace")[:2000])
         data = png_resolution(result.stdout, dpi)
         width, height, _ = png_info(data)
-        source_version = re.search(
-            r"^'?\s*Version:\s*(\S+)\s*$", source.read_text(), re.M
-        )
-        version = re.search(r"^Version: (.+)$", record, re.M)
+        source_version = re.search(r"^'?\s*Version:\s*(\S+)\s*$", source_text, re.MULTILINE)
+        version = re.search(r"^Version: (.+)$", record, re.MULTILINE)
         record = (
-            f"Version: {source_version[1] if source_version else (version[1] if version else '0.1.0')}\nVersion-Datetime: {timestamp()}\n"
-            f"Source-SHA256: {digest}\nPNG-SHA256: {hashlib.sha256(data).hexdigest()}\nDPI: {dpi}\n"
+            f"Version: {source_version[1] if source_version else (version[1] if version else '0.1.0')}\n"
+            f"Version-Datetime: {timestamp()}\n"
+            f"Source-SHA256: {digest}\n"
+            f"PNG-SHA256: {hashlib.sha256(data).hexdigest()}\n"
+            f"DPI: {dpi}\n"
         )
         pending.append((output, data, sidecar, record.encode()))
         print(f"Rendered {source.name}: {width} x {height}, {dpi} DPI", flush=True)
@@ -106,7 +121,8 @@ def render(root: Path, dpi: int, check: bool,
             atomic_write(output, data)
             atomic_write(sidecar, record)
         render_index(root)
-    print(f"Diagrams: {len(sources)}, regenerated {len(pending)}, {dpi} DPI")
+    suffix = f", {len(candidate)} candidate source(s) not rendered" if candidate else ""
+    print(f"Diagrams: {len(sources)}, regenerated {len(pending)}, {dpi} DPI{suffix}")
 
 def render_index(root: Path) -> None:
     directory = root / "docs/appendices/rendered"
@@ -126,7 +142,7 @@ def render_index(root: Path) -> None:
     path = directory / "README.md"
     # Preserve the independently maintained directory guidance during regeneration.
     marker = "\n## 目录维护规范\n"
-    if path.exists() and marker in path.read_text():
-        guidance = path.read_text().split(marker, 1)[1].split("\n## ", 1)[0].strip()
+    if path.exists() and marker in path.read_text(encoding="utf-8"):
+        guidance = path.read_text(encoding="utf-8").split(marker, 1)[1].split("\n## ", 1)[0].strip()
         body += marker + "\n" + guidance + "\n"
     atomic_write(path, generated_markdown(path, body).encode())

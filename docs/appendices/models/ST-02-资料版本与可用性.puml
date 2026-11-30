@@ -1,5 +1,7 @@
 @startuml ST-02
-' Version: 0.1.0
+' Render-Status: candidate
+' Version: 0.1.1
+' Version-Datetime: 2026-11-29T21:12:00+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false

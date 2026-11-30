@@ -1,5 +1,7 @@
 @startuml ST-01
-' Version: 0.1.0
+' Render-Status: candidate
+' Version: 0.1.1
+' Version-Datetime: 2026-11-29T21:12:00+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -57,21 +59,24 @@ state "课程" as Course {
 
 }
 
-note right of OPEN
+note right of Course
+  <b>学生可见内容</b>
   学生只看到最近一次审核通过的课程版本及其中的绑定（BR-55）；
   不提供面向学生的历史课程版本浏览，历史版本仅用于审计追溯（BR-56）。
   关联资料撤下导致的下线以当前上线内容中的绑定判断：
   仅存在于草稿、尚未上线的绑定不导致本状态变化，但草稿须在重新送审前处理（BR-55）。
 end note
 
-note right of SUBMITTED
+note right of Course
+  <b>可编辑草稿与审核申请</b>
   驳回不使课程离开"已开放"：驳回保持上线并给理由（BR-11）；
   下线待批期间旧内容继续可见，因此本维度不设"下线待批"状态——
   下线申请在"审核申请记录"维度表达，批准后才改变可见性（BR-11）。
   通过前须核对所见草稿是否为最新，非最新要求刷新重审（BR-07）。
 end note
 
-note right of EDITING
+note right of Course
+  <b>下线后的可编辑草稿</b>
   下线批准后课程转为可编辑草稿，不归档；只保留选定的单一草稿（BR-11、12）。
   发起下线申请时如存在更新版本，须询问保留哪个版本（BR-12）。
 end note
