@@ -1,6 +1,6 @@
 <!--
 Version: 0.1.14
-Version-Datetime: 2026-11-30T23:42:11+08:00
+Version-Datetime: 2026-11-30T23:46:15+08:00
 -->
 
 # 面向课程学习的智能问答与知识检索系统需求规格说明书
@@ -1116,7 +1116,7 @@ US-05-AC-06 按“必做项存在、扩展项不强制”判断；本条件有�
 | [决定修订](appendices/evidence/E-02-关键决定修订记录.md) | 0.1.6 | REV-01—14 |
 | [资料结论](appendices/evidence/E-03-资料范围确认结论.md) | 0.1.8 | MAT-01—26；MAT-02 按 DEC-80 更新 |
 | [定位依据](appendices/evidence/E-04-定位反馈依据与范围复核.md) | 0.1.0 | 成员意见性质与采纳边界 |
-| [AI 索引](appendices/ai-usage/index.md) | 0.1.23 | AI-01—10 入口与审计缺口 |
+| [AI 索引](appendices/ai-usage/index.md) | 0.1.24 | AI-01—10 入口与审计缺口 |
 | [用户故事索引](appendices/user-stories/draft-index.md) | 0.1.4 | 7 份故事及功能覆盖 |
 | [场景索引](appendices/scenarios/draft-index.md) | 0.1.6 | 3 组场景、26 项分支 |
 | [用例索引](appendices/use-cases/draft-index.md) | 0.1.5 | 7 份详细用例、2 项清单级 |
@@ -1124,8 +1124,8 @@ US-05-AC-06 按“必做项存在、扩展项不强制”判断；本条件有�
 | [图索引](appendices/models/draft-index.md) | 0.1.6 | 4 张已渲染图、5 个候选源文件 |
 | [渲染索引](appendices/rendered/README.md) | 0.1.3 | ACT-01—03、UCD-01 的 PNG 记录 |
 | [原型说明](appendices/prototype/README.md) | 0.1.3 | 11 个内容页、1 个目录页及走查边界 |
-| [A 报告](draft-需求分析质量验证报告.md) | 0.1.8 | 需求分析质量验证工作稿 |
-| [B 报告](draft-AI智能体使用验证报告.md) | 0.1.26 | AI 使用验证工作稿 |
+| [A 报告](draft-需求分析质量验证报告.md) | 0.1.9 | 需求分析质量验证工作稿 |
+| [B 报告](draft-AI智能体使用验证报告.md) | 0.1.27 | AI 使用验证工作稿 |
 
 ### 8.3 范围与非目标
 
