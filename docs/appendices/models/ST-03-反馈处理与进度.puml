@@ -1,7 +1,7 @@
 @startuml ST-03
 ' Render-Status: candidate
-' Version: 0.1.0
-' Version-Datetime: 2026-11-30T13:50:00+08:00
+' Version: 0.1.1
+' Version-Datetime: 2026-11-30T23:20:00+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -18,17 +18,15 @@ skinparam note {
   FontSize 12
 }
 hide empty description
-title ST-03 反馈处理进度与异议\n依据 SC-03；BR-44／49／58；DEC-57／65／66／81
+title ST-03 反馈处理进度与异议\n依据 SC-03；BR-44／49／58；DEC-57／65／66／81；REV-15
 
 state "待处理\n（已分派未受理）" as PENDING
 state "处理中" as INPROGRESS
 state "已回复\n（结论可查）" as REPLIED
-state "已关闭" as CLOSED
 
 [*] --> PENDING : 学生提交反馈\n按类型分派（BR-44）
 PENDING --> INPROGRESS : 处理方受理
 INPROGRESS --> REPLIED : 记录处理结论\n结果、依据、是否需修订（BR-58）
-REPLIED --> CLOSED : 学生无异议，结束
 REPLIED --> INPROGRESS : 学生提出异议\n按 BR-49 重新分派或接手（BR-58）
 INPROGRESS --> INPROGRESS : 需要修订资料\n进入 ST-02 修订回路
 
@@ -52,9 +50,12 @@ note bottom of REPLIED
   不因反馈提交或处理结论改变已审资料与历史回答（BR-44、58）。
 end note
 
-note bottom of CLOSED
-  关闭不要求修改资料、回答或历史引用；
-  不为关闭反馈而伪造资料变更（BR-58、SC-03-06）。
+note as NOCLOSE
+  <b>已回复为终态，不另设「已关闭」</b>
+  2026-11-30 review 后由 E-02 REV-15 取消「已关闭」：
+  原表述仅有「学生无异议」这一否定条件，缺少关闭角色与触发动作，
+  且 BR-49 不规定自动超时，故不设关闭状态、也不设期限。
+  已回复不要求修改资料、回答或历史引用（BR-58、SC-03-06）。
 end note
 
 note as DISPUTE

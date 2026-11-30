@@ -1,7 +1,7 @@
 @startuml ST-02
 ' Render-Status: candidate
-' Version: 0.1.2
-' Version-Datetime: 2026-11-30T13:50:00+08:00
+' Version: 0.1.3
+' Version-Datetime: 2026-11-30T16:05:00+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -108,6 +108,14 @@ note as TBD
   候选版送审后冻结，需改先撤回（BR-60）；
   驳回与撤回版本保留，再送审形成新的版本标识（BR-61）。
   依据 E-01 DEC-82（2026-11-30）。
+end note
+
+note as XVER
+  <b>再送审箭头跨越版本实例</b>
+  已驳回／已撤回回候选版的箭头表示业务顺序，不是同一版本对象回退：
+  原版本保持已驳回或已撤回、内容保留但不进入可用范围，
+  再送审由<b>新版本标识</b>进入候选版待审（BR-61；DEC-82）。
+  故图中从已驳回／已撤回指向候选版的箭头应读作「产生新版本」，而非复用原版本。
 end note
 
 @enduml

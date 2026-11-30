@@ -1,7 +1,7 @@
 @startuml CL-03
 ' Render-Status: candidate
-' Version: 0.1.2
-' Version-Datetime: 2026-11-30T13:50:00+08:00
+' Version: 0.1.4
+' Version-Datetime: 2026-11-30T23:20:00+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -18,14 +18,14 @@ skinparam note {
   FontSize 12
 }
 hide empty members
-title CL-03 反馈、处理与资料修订\n依据 SC-03；FR-02／07；BR-26／44／45／49／50／53；DEC-57／58／65／66／73
+title CL-03 反馈、处理与资料修订\n依据 SC-03；FR-02／07；BR-26／44／45／49／50／53／58；DEC-57／58／65／66／73／81
 
 package "候选组 E 反馈与修订" {
 
   class "反馈" as Feedback {
     问题说明
     学生所选问题类型
-    处理结论（可供学生查询）
+    处理结论：处理结果、依据说明、是否需修订（BR-58）
   }
 
   class "反馈类型" as FeedbackType {
@@ -116,7 +116,7 @@ note as NOSTATE
   <b>本图不画反馈状态</b>
   BR-44／49 只确定分派责任与兜底条件；
   反馈处理进度已由 BR-58、DEC-81 确定，改由状态图 ST-03 表达。
-  本图因此不设"待处理／处理中／已回复／已关闭"属性或状态节点，
+  本图因此不设"待处理／处理中／已回复"属性或状态节点，
   也不把 SC-03 的分支号当作状态或转换编号。
 end note
 

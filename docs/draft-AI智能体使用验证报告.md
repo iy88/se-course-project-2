@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.24
-Version-Datetime: 2026-11-30T14:52:00+08:00
+Version: 0.1.25
+Version-Datetime: 2026-11-30T23:10:00+08:00
 -->
 
 # AI 智能体使用验证报告
@@ -279,7 +279,7 @@ AI 对本项目的主要贡献是补充候选分析、发现跨材料遗漏与�
 | E-04 | 成员意见性质、Q48 采纳边界及来稿删除 | [E-04](appendices/evidence/E-04-定位反馈依据与范围复核.md) | 成员归属、定位分歧与范围决定；非原始来稿 |
 | US-01—07、SC-01—03 | 当前分析产物 | [故事索引](appendices/user-stories/draft-index.md)、[场景索引](appendices/scenarios/draft-index.md) | AI-05／AI-07／AI-09 产物；未逐项人工审核 |
 | UC-01—UC-09、UCD-01 | 用例、图与追踪 | [用例索引](appendices/use-cases/draft-index.md)、[UC 追踪矩阵](appendices/use-cases/draft-追踪矩阵.md) | AI-09 产物；编号候选 |
-| CL-01—03、ST-01—02 | 候选类／状态图源 | [类分析索引](appendices/class-analysis/draft-index.md)、[图索引](appendices/models/draft-index.md) | AI-08 产物；未渲染、未人工审核 |
+| CL-01—03、ST-01—03 | 候选类／状态图源 | [类分析索引](appendices/class-analysis/draft-index.md)、[图索引](appendices/models/draft-index.md) | AI-08 产物；ST-03 由 2026-11-30 DEC-81 新增；未渲染、未人工审核 |
 | V-01—V-04 | 文档审计、B 报告、追踪缺口与 V-04 修复 | [A.7](draft-需求分析质量验证报告.md#a7-问题处理与复核) | 问题处理与复核；人工复核待补 |
 | A.5／A.6、W-01 | 人工走查与原型观察 | [A.5](draft-需求分析质量验证报告.md#a5-场景走查)、[W-01](appendices/prototype/走查记录-人工走查-2026-10-23.md) | 一次人工走查，覆盖 23 项分支；新增 3 项未纳入 |
 

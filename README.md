@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.12
-Version-Datetime: 2026-11-29T21:16:00+08:00
+Version: 0.1.13
+Version-Datetime: 2026-11-30T23:25:00+08:00
 -->
 
 # 面向课程学习的智能问答与知识检索系统
@@ -27,11 +27,11 @@ Version-Datetime: 2026-11-29T21:16:00+08:00
 | docs/appendices/use-cases/ | 5份详细主用例（UC-01、UC-02、UC-04、UC-05、UC-07）、4项清单级用例及追踪矩阵 |
 | docs/appendices/scenarios/ | 3组详细业务场景及26项关键分支，含预期结果与业务对象变化；原型人工走查W-01已开展，独立业务走查未开展 |
 | docs/appendices/class-analysis/ | 领域类职责、必要属性行为、关系与数量约束；已有术语与候选组 B、C／D、E 说明，未分配正式 C 编号，未经人工审核 |
-| docs/appendices/models/ | 可编辑图源及模型索引；已有 ACT-01—03、UCD-01；CL-01—03、ST-01—02 为标记 `Render-Status: candidate` 的候选源文件，不导出PNG |
+| docs/appendices/models/ | 可编辑图源及模型索引；已有 ACT-01—03、UCD-01；CL-01—03、ST-01—03 为标记 `Render-Status: candidate` 的六个候选源文件，不导出PNG |
 | docs/appendices/rendered/ | 与图源对应的 PNG 及渲染说明；已导出 ACT-01—03、UCD-01（200 DPI） |
 | docs/appendices/prototype/ | 需求分析原型及说明；11 个内容页及 1 个目录页已制作，原型人工走查 W-01 已开展 |
 | docs/appendices/evidence/ | E编号业务决定、修订关系及后续实际验证证据 |
-| docs/appendices/ai-usage/ | 10 份关键 AI 任务档案（AI-01—10）；共 69 个必要节录，其中 61 个已登记源日志行号，AI-07 3 个、AI-09 5 个待补；含模板、索引与审计缺口 |
+| docs/appendices/ai-usage/ | 11 份关键 AI 任务档案（AI-01—11）；共 77 个必要节录，其中 69 个已登记源日志行号，AI-07 3 个、AI-09 5 个待补；含模板、索引与审计缺口 |
 | docs/draft-需求分析质量验证报告.md | A报告，记录实际确认、检查、走查及问题复核 |
 | docs/draft-AI智能体使用验证报告.md | B报告，汇总 AI 贡献、人工判断及依据 |
 | scripts/ | 从project1复制并适配的独立文档构建、PlantUML渲染、引用检查及PDF导出工具，见 [构建说明](scripts/README.md) |

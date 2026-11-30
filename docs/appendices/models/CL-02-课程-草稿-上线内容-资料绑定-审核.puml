@@ -1,7 +1,7 @@
 @startuml CL-02
 ' Render-Status: candidate
-' Version: 0.1.4
-' Version-Datetime: 2026-11-30T15:20:00+08:00
+' Version: 0.1.5
+' Version-Datetime: 2026-11-30T16:05:00+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -51,8 +51,10 @@ package "候选组 B 课程组织" {
 
   class "课程审核申请" as Review {
     申请类型：上线／更新上线／下线
-    审核结果：待批／通过／驳回／撤回
+    申请状态：待批／已完结
+    审核结果：通过／驳回／撤回
     驳回理由
+    所审版本标识
   }
 
 }
@@ -73,7 +75,9 @@ package "其他候选组的边界对象" {
 
   class "审计记录" as Audit {
     变更类型
-    发生说明
+    操作者与角色
+    结论与理由
+    所针对版本标识
     --
     候选组 F，仅表达与课程变更的关系，不单独建图
   }
@@ -124,8 +128,11 @@ note bottom of Review
   申请类型区分上线、更新上线与下线；下线同样须管理员审核确认，
   不得绕过审核直接下线（BR-05、BR-10）。
   下线申请时如存在更新版本，须由发起教师／管理员选择保留哪个版本，
-  课程仍只保留单一草稿（BR-12）。
+  课程仍只保留单一草稿（BR-12）；待批期间的编辑使该选择失效，
+  批准前须重新确认保留对象，未确认不得完成下线（BR-63）。
   教师只能申请本人课程下线；管理员可发起任何课程下线（BR-10）。
+  通过类决定核对所见草稿为最新；驳回与撤回不校验，但审核记录标注
+  所针对的版本标识（BR-07、62）。
 end note
 
 note as VERIFY
