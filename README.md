@@ -1,5 +1,5 @@
 <!--
-Version: 0.1.12
+Version: 0.1.15
 Version-Datetime: 2026-11-29T21:16:00+08:00
 -->
 
@@ -25,7 +25,7 @@ Version-Datetime: 2026-11-29T21:16:00+08:00
 | docs/requirements/ | 01项目概述、02用户需求、03领域与数据、04规则与权限、05行为与状态、06质量要求、07验收与验证、08基线与人机协作；维护核心正文 |
 | docs/appendices/user-stories/ | 7份独立用户故事、目标价值、验收条件与FR／SC／UC覆盖 |
 | docs/appendices/use-cases/ | 5份详细主用例（UC-01、UC-02、UC-04、UC-05、UC-07）、4项清单级用例及追踪矩阵 |
-| docs/appendices/scenarios/ | 3组详细业务场景及26项关键分支，含预期结果与业务对象变化；原型人工走查W-01已开展，独立业务走查未开展 |
+| docs/appendices/scenarios/ | 3组详细业务场景及28项关键分支，含预期结果与业务对象变化；原型人工走查W-01已开展，新增4项分支由W-03人工核对（2026-11-30，发现并修复V-06）、W-02 AI反向走查覆盖，独立业务走查未开展 |
 | docs/appendices/class-analysis/ | 领域类职责、必要属性行为、关系与数量约束；已有术语与候选组 B、C／D、E 说明，未分配正式 C 编号，未经人工审核 |
 | docs/appendices/models/ | 可编辑图源及模型索引；已有 ACT-01—03、UCD-01；CL-01—03、ST-01—02 为标记 `Render-Status: candidate` 的候选源文件，不导出PNG |
 | docs/appendices/rendered/ | 与图源对应的 PNG 及渲染说明；已导出 ACT-01—03、UCD-01（200 DPI） |

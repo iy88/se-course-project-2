@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-08 反馈结果查询 · 需求分析原型</title>
 <!--
-Version: 0.1.1
+Version: 0.1.2
 Version-Datetime: 2026-11-29T21:12:00+08:00
 -->
 <style>
@@ -75,37 +75,38 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
     <table class="plain">
       <thead><tr><th>反馈对象</th><th>类型</th><th>处理方</th><th>处理结果</th><th>异议</th></tr></thead>
       <tbody>
-        <tr>
+        <tr data-fb="fb1">
           <td>会话「死锁…」第 2 轮回答</td>
           <td>回答有误</td>
           <td>平台管理员</td>
-          <td><span class="tag ok">已处理</span> 已说明该段表述以课件为准，回答内容按课件修订；历史回答保留原样，不自动改写。</td>
+          <td><span class="tag ok" data-stage data-state="replied">已回复</span> <span class="txt">处理结果：已核对表述，回答内容按课件修订；依据：课件第 2 页；是否需修订：否。历史回答保留原样（BR-58）。</span></td>
           <td><button class="btn ghost" data-dispute>提出异议</button></td>
         </tr>
-        <tr>
+        <tr data-fb="fb2">
           <td>《第4章-死锁.pdf》第 3 页</td>
           <td>资料内容有误</td>
           <td>资料维护人</td>
-          <td><span class="tag warn">修订待审</span> 维护人已提交新版，审核期间旧版继续可用；通过后关联课程统一使用新版。</td>
+          <td><span class="tag warn" data-stage data-state="inprogress">处理中</span> <span class="txt">需修订资料：维护人已提交新版；审核期间旧版继续可用，通过后关联课程统一使用新版（BR-58、BR-59）。</span></td>
           <td><button class="btn ghost" data-dispute>提出异议</button></td>
         </tr>
-        <tr>
+        <tr data-fb="fb3">
           <td>《数据结构-第3讲》引用</td>
           <td>引用不当</td>
           <td>平台管理员</td>
-          <td><span class="tag ok">已处理</span> 经核查不需要更换引用，已说明理由；资料未做变更。</td>
+          <td><span class="tag ok" data-stage data-state="replied">已回复</span> <span class="txt">处理结果：经核查不需要更换引用；依据：引用与问题相关；是否需修订：否。</span></td>
           <td><button class="btn ghost" data-dispute>提出异议</button></td>
         </tr>
-        <tr>
+        <tr data-fb="fb4">
           <td>《并发编程速查.pdf》</td>
           <td>资料内容有误</td>
           <td>资料维护人</td>
-          <td><span class="tag bad">修订驳回</span> 候选新版未通过审核，不进入可用范围，旧版保持可用。</td>
+          <td><span class="tag bad" data-stage data-state="replied">已回复</span> <span class="txt">处理结果：修订未通过审核，被驳回版本保留为已驳回版、不参与检索；是否需修订：待维护人再次送审。旧版仍为当前可用版（BR-58、BR-61）。</span></td>
           <td><button class="btn ghost" data-dispute>提出异议</button></td>
         </tr>
       </tbody>
     </table>
     <div id="disputeNote"></div>
+    <div class="alert warn"><strong>阶段与回执（BR-58、SC-03-07）：</strong>每行显示当前阶段（待处理／处理中／已回复／已关闭）与结论要素（处理结果、依据说明、是否需修订）；驳回后学生看到“修订未通过、仍为旧版”，不写成“已纠正”；被驳回版本保留为已驳回版，维护人可按 SC-01-09 再次送审并形成新版本标识。关闭反馈不要求修改资料或历史回答。</div>
   </section>
 
   <section class="card">
@@ -116,6 +117,8 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
       <li>驳回不使候选新版进入可用范围；反馈提交或处理结果不等于内容已纠正（SC-03-05）。</li>
       <li>办理异议由管理员接手或重新指定维护人；异议不自动判定原处理错误（BR-49、DEC-66）。</li>
       <li>处理结果记录与改写历史回答是不同义务，本阶段不默认支持改写旧答案（BR-45、DEC-58）。</li>
+      <li>异议不新建反馈：在同一反馈内回到处理中，复核后回到已回复；关闭不要求修改资料或历史回答（BR-58；DEC-81；ST-03）。</li>
+      <li>修订驳回后由维护人再次送审并形成新版本标识，被驳回版本保留但不参与检索（BR-59—61）。</li>
     </ul>
   </section>
 
@@ -130,14 +133,26 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
   </section>
 </main>
 
-<footer class="foot">P-08 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+<footer class="foot">P-08 · 版本 0.1.2 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
 
 <script>
 (function () {
   document.querySelectorAll("button[data-dispute]").forEach(function (b) {
     b.addEventListener("click", function () {
-      document.getElementById("disputeNote").innerHTML =
-        "<div class='alert warn'>异议已提交（原型模拟）：由管理员接手或重新指定维护人处理。异议本身不自动判定原处理错误，也不自动使候选新版可用（BR-49、DEC-66）。</div>";
+      var tr = b.closest("tr");
+      var name = tr.cells[0].innerText.trim();
+      var stage = tr.querySelector("[data-stage]");
+      var txt = tr.querySelector(".txt");
+      var note = document.getElementById("disputeNote");
+      if (stage.dataset.state === "inprogress") {
+        note.innerHTML = "<div class='alert'>该反馈已在处理中：" + name + "。复核结论记录后回到已回复，无需重复提出（BR-58）。</div>";
+        return;
+      }
+      stage.textContent = "处理中";
+      stage.className = "tag warn";
+      stage.dataset.state = "inprogress";
+      txt.textContent = "已按异议回到处理中：复核结论待记录（处理结果、依据说明、是否需修订）；复核后回到已回复，不新建第二条反馈（BR-58、DEC-81）。";
+      note.innerHTML = "<div class='alert warn'>已回到处理中：" + name + "。异议在同一反馈内处理，不新建第二条反馈；按 BR-49 由管理员接手或重新指定，复核结论记录后回到已回复（BR-58；DEC-81）。</div>";
     });
   });
 })();

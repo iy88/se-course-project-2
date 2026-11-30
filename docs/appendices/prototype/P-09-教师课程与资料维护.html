@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-09 教师课程与资料维护 · 需求分析原型</title>
 <!--
-Version: 0.1.1
+Version: 0.1.2
 Version-Datetime: 2026-11-29T21:12:00+08:00
 -->
 <style>
@@ -109,7 +109,7 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
   </section>
 </main>
 
-<footer class="foot">P-09 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+<footer class="foot">P-09 · 版本 0.1.2 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
 
 <script>
 (function () {
@@ -131,11 +131,14 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
       "<table class='plain'><thead><tr><th>资料</th><th>类型</th><th>状态</th><th>维护人</th></tr></thead><tbody>" +
       "<tr><td>第4章-死锁.pdf</td><td>课程绑定</td><td><span class='tag ok'>当前可用 v3</span></td><td>本人</td></tr>" +
       "<tr><td>第3章-同步与互斥.pdf</td><td>课程绑定</td><td><span class='tag warn'>候选新版 v4 待审</span></td><td>本人</td></tr>" +
+      "<tr><td>第2章-进程管理.pdf</td><td>课程绑定</td><td><span class='tag bad'>候选新版已驳回</span><div class='note'>理由：第3页示例与新版判定不一致</div></td><td>本人</td></tr>" +
       "<tr><td>并发编程速查.pdf</td><td>独立资料</td><td><span class='tag ok'>当前可用</span></td><td>本人</td></tr>" +
       "<tr><td>数据结构-第3讲：并发基础.pdf</td><td>共享资料</td><td><span class='tag'>他人维护</span></td><td>其他教师</td></tr>" +
       "</tbody></table>" +
       "<div class='alert'>候选新版待审期间旧版继续可用；通过后关联课程统一使用新版，课程不重审（BR-26）。共享资料只由当前维护人修订，本人只维护本人维护的资料（BR-53）。</div>" +
-      "<div class='row' style='margin-top:12px'><button class='btn ghost'>独立上传资料并送审</button><button class='btn ghost'>编辑本人资料</button></div>",
+      "<div class='alert warn'><strong>已驳回资料：</strong>驳回结果与理由保留，不以“退回草稿”表达（BR-08）；被驳回版本保留为已驳回版，不参与检索与课程关联；当前可用版仍是旧版（BR-61）。</div>" +
+      "<div class='row' style='margin-top:12px'><button class='btn' data-resubmit>修改后重新送审（第2章）</button><button class='btn ghost'>独立上传资料并送审</button><button class='btn ghost'>编辑本人资料</button></div>" +
+      "<div id='matMsg'></div>",
     pending: "" +
       "<div class='alert bad'>资格待批准：当前只有最低访问权限，不能创建或维护课程、资料，也不因此具有学生身份（BR-03、BR-24）。</div>" +
       "<table class='plain'><thead><tr><th>可见内容</th><th>是否可用</th></tr></thead><tbody>" +
@@ -149,6 +152,11 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
   function render(key) {
     var panel = document.getElementById("panel");
     panel.innerHTML = views[key];
+    if (key === "material") {
+      panel.querySelector("[data-resubmit]").addEventListener("click", function () {
+        document.getElementById("matMsg").innerHTML = "<div class='alert'>已重新送审（原型模拟）：形成新的版本标识 v5 并进入审核；被驳回版本保持已驳回、不参与检索；当前可用版不变，旧版在再次审核期间继续可用；不得绕过审核，通过后按 BR-26 级联生效（BR-57、59—61；DEC-77、82）。</div>";
+      });
+    }
     if (key === "course") {
       panel.querySelector("[data-submit-course]").addEventListener("click", function () {
         document.getElementById("courseMsg").innerHTML = "<div class='alert'>已送审（原型模拟）：系统记录当前草稿版本；审核员提交通过决定时会核对所见版本，若草稿又被编辑则要求刷新再审（BR-07）。</div>";

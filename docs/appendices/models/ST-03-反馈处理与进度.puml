@@ -1,0 +1,75 @@
+@startuml ST-03
+' Render-Status: candidate
+' Version: 0.1.0
+' Version-Datetime: 2026-11-30T13:50:00+08:00
+skinparam defaultFontName "PingFang SC"
+skinparam dpi 200
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #4A6FA5
+skinparam state {
+  BackgroundColor #F7F9FC
+  BorderColor #4A6FA5
+  FontSize 13
+}
+skinparam note {
+  BackgroundColor #FFFDF5
+  BorderColor #C8A96A
+  FontSize 12
+}
+hide empty description
+title ST-03 反馈处理进度与异议\n依据 SC-03；BR-44／49／58；DEC-57／65／66／81
+
+state "待处理\n（已分派未受理）" as PENDING
+state "处理中" as INPROGRESS
+state "已回复\n（结论可查）" as REPLIED
+state "已关闭" as CLOSED
+
+[*] --> PENDING : 学生提交反馈\n按类型分派（BR-44）
+PENDING --> INPROGRESS : 处理方受理
+INPROGRESS --> REPLIED : 记录处理结论\n结果、依据、是否需修订（BR-58）
+REPLIED --> CLOSED : 学生无异议，结束
+REPLIED --> INPROGRESS : 学生提出异议\n按 BR-49 重新分派或接手（BR-58）
+INPROGRESS --> INPROGRESS : 需要修订资料\n进入 ST-02 修订回路
+
+note right of PENDING
+  三类反馈按学生所选类型分派：
+  回答有误、引用不当由平台管理员处理；
+  资料内容有误由该资料当前维护人处理（BR-44、53）。
+  分类不准或涉及多类时由管理员协调转交（BR-44）。
+end note
+
+note right of INPROGRESS
+  维护人缺失、失去维护资格、明确无法处理时，
+  由管理员接手或重新指定处理者；不规定自动超时转交（BR-49）。
+  修订资料进入 ST-02 的候选版，修改获批不等于本反馈结论改变。
+end note
+
+note bottom of REPLIED
+  <b>已回复＝结论可查，不等于问题已纠正</b>
+  结论须记录处理结果、依据说明及是否需修订资料（BR-58）。
+  学生可查询当前阶段与结论；资料审核结果与反馈进度分别表达，
+  不因反馈提交或处理结论改变已审资料与历史回答（BR-44、58）。
+end note
+
+note bottom of CLOSED
+  关闭不要求修改资料、回答或历史引用；
+  不为关闭反馈而伪造资料变更（BR-58、SC-03-06）。
+end note
+
+note as DISPUTE
+  <b>异议留在同一反馈内</b>
+  学生对结论有异议时不新建第二条反馈，
+  而是回到处理中，按 BR-49 由管理员接手或重新指定处理者；
+  复核结论记录后重新进入已回复（BR-58；DEC-81）。
+  异议不自动改变资料审核结果或历史回答。
+end note
+
+note as TBD
+  <b>未覆盖</b>
+  同一问答被多条反馈引用时"必需问答"的范围与保留期限仍未定；
+  通知方式与查询界面不在需求模型内展开。
+  本图为候选源文件，尚未渲染与人工审核。
+end note
+
+@enduml

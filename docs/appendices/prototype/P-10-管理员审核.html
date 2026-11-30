@@ -137,7 +137,7 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
   </section>
 </main>
 
-<footer class="foot">P-10 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+<footer class="foot">P-10 · 版本 0.1.1 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
 
 <script>
 (function () {
@@ -157,8 +157,25 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
         work.innerHTML = "<div class='alert'>已通过（原型模拟）：新版 v4 生效，关联课程使用新版；历史回答及原引用不改写（BR-45）。审核决定留审计。</div>";
       });
       work.querySelector("[data-reject]").addEventListener("click", function () {
-        work.innerHTML = "<div class='alert warn'>已驳回（原型模拟）：需填写驳回理由；候选新版不进入可用范围，旧版 v3 保持可用。驳回结果与理由保留，不以“退回草稿”表达（BR-08）。</div>" +
-          "<textarea placeholder='驳回理由（原型必填项）'>资料第 2 页示例与新版判定不一致，请核对后重新提交。</textarea>";
+        work.innerHTML = "<div class='alert warn'>驳回必须填写理由：理由留空不能完成驳回（BR-08、BR-57）。</div>" +
+          "<textarea id='reInput' placeholder='请输入驳回理由（必填）'></textarea>" +
+          "<div class='row' style='margin-top:10px'><button class='btn danger' data-confirm-reject>确认驳回</button><button class='btn ghost' data-cancel-reject>取消</button></div>" +
+          "<div id='reMsg'></div>";
+        work.querySelector("[data-cancel-reject]").addEventListener("click", function () { acts.material(); });
+        work.querySelector("[data-confirm-reject]").addEventListener("click", function () {
+          var reason = document.getElementById("reInput").value.trim();
+          if (!reason) {
+            document.getElementById("reMsg").innerHTML = "<div class='alert bad'>未填写理由，驳回未提交：BR-08、BR-57 要求保留驳回结果与理由。</div>";
+            return;
+          }
+          work.innerHTML = "<div class='alert warn'>已驳回（原型模拟）：理由已记录——“" + reason + "”。候选新版不进入可用范围，旧版 v3 保持可用；不以“退回草稿”表达（BR-08）。</div>" +
+            "<div class='alert'>维护人可修改后重新送审（SC-01-09、BR-57）；再次审核期间旧版继续可用；重新送审是否形成新版本待定。</div>" +
+            "<div class='row' style='margin-top:10px'><button class='btn ghost' data-resend>模拟维护人重新送审</button></div>" +
+            "<div id='reMsg'></div>";
+          work.querySelector("[data-resend]").addEventListener("click", function () {
+            document.getElementById("reMsg").innerHTML = "<div class='alert'>已回到待审（原型模拟）：候选版重新进入审核，旧版仍为当前可用版；本次未绕过审核。</div>";
+          });
+        });
       });
     },
     withdraw: function () {
@@ -184,7 +201,19 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
         document.getElementById("offMsg").innerHTML = "<div class='alert'>已批准（原型模拟）：学生侧下线，课程转为可编辑草稿，不归档；审核与审计保留（BR-11、BR-56）。</div>";
       });
       work.querySelector("[data-reject2]").addEventListener("click", function () {
-        document.getElementById("offMsg").innerHTML = "<div class='alert warn'>已驳回（原型模拟）：课程保持上线并给出理由（BR-11）。</div>";
+        document.getElementById("offMsg").innerHTML = "<div class='alert warn'>驳回下线申请必须填写理由：理由留空不能完成驳回（BR-08、BR-11）。</div>" +
+          "<textarea id='offInput' placeholder='请输入驳回下线申请的理由（必填）'></textarea>" +
+          "<div class='row' style='margin-top:10px'><button class='btn danger' data-confirm-off>确认驳回</button><button class='btn ghost' data-cancel-off>取消</button></div>" +
+          "<div id='offErr'></div>";
+        document.querySelector("[data-cancel-off]").addEventListener("click", function () { acts.offline(); });
+        document.querySelector("[data-confirm-off]").addEventListener("click", function () {
+          var reason = document.getElementById("offInput").value.trim();
+          if (!reason) {
+            document.getElementById("offErr").innerHTML = "<div class='alert bad'>未填写理由，驳回未提交：BR-08、BR-11 要求保留驳回结果与理由。</div>";
+            return;
+          }
+          document.getElementById("offMsg").innerHTML = "<div class='alert warn'>已驳回（原型模拟）：理由已记录——“" + reason + "”。课程保持上线；结果与理由保留（BR-08、BR-11）。</div>";
+        });
       });
     }
   };
