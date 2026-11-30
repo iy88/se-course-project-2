@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.13
-Version-Datetime: 2026-11-30T23:20:00+08:00
+Version: 0.1.14
+Version-Datetime: 2026-11-30T23:26:00+08:00
 -->
 
 # 需求分析质量验证报告
@@ -273,6 +273,9 @@ AI 反向走查于 2026-10-23 16:50—17:00 使用 Edge 155.0.4283.62 headless�
 | `python3 scripts/cli.py report`（连续两次） | 两次生成文件 SHA-256 一致；8 章、7 个关键摘录；65 份文档引用 current | 报告幂等；不证明内容正确 |
 | `python3 scripts/cli.py check` | 图源 9、重渲染 0、候选 5；说明书 current；65 份文档引用 current | 只读核对；候选类／状态图未被误报为缺图 |
 | `git diff --check` | 退出 0，无空白错误 | 只检查补丁格式 |
+| 2026-11-30，LF 检出环境：`py scripts/cli.py check` | **退出 0**：图源 10、重渲染 0、6 个候选源文件未渲染；说明书 current；72 份文档引用与锚点 current | 在 `core.autocrlf=false` 的克隆中执行（`.puml` 检出为 LF，CRLF 计数 0）；只证明该环境下生成物与引用一致，不证明业务内容或图稿语义 |
+| 2026-11-30，本机默认检出（`core.autocrlf=true`） | `check` 在图稿项退出 1，提示按 200 DPI 重新生成 | 属行尾差异：工具按原始字节取源文件摘要，CRLF 检出与 LF 侧车不一致；**不作为检查通过**，跨平台差异记录于 `bits/` 待办 |
+| 2026-11-30，`PYTHONPATH=scripts py -m unittest discover -s scripts/tests -p "test_*.py"` | 27 项中 1 失败、15 错误、1 跳过，原因均为缺少外部可执行文件 `pandoc` | 环境缺口；不代表工具逻辑回归，也不能据此宣称测试通过 |
 | PlantUML 本机版本与代表图 | 1.2026.10；ACT-01 4626 × 3660、ACT-02 3374 × 4208、ACT-03 4412 × 3031，UCD-01 941 × 1733，均 200 DPI | 渲染成功与尺寸核对；未做人工读图或语义评审 |
 | Chrome 无头模式加载原型目录 | DOM 中 11 个入口均指向现存页面，各页具备目录回链 | 核对加载与跳转目标，W-01 走查结果限当时的页面版本 |
 
