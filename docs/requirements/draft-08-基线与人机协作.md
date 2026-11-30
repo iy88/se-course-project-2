@@ -31,8 +31,8 @@ Version-Datetime: 2026-11-30T20:45:00+08:00
 | [验收与验证](draft-07-验收与验证.md) | 0.1.6 | 候选验收检查情境，不代表已执行 |
 | [基线与人机协作](draft-08-基线与人机协作.md) | 0.1.29 | 本章 |
 | [附录索引](../appendices/draft-index.md) | 0.1.7 | 九类附录入口 |
-| [证据索引](../appendices/evidence/index.md) | 0.1.15 | 业务决定与来源入口 |
-| [范围决定](../appendices/evidence/E-01-需求范围讨论.md) | 0.1.19 | DEC-01—85 |
+| [证据索引](../appendices/evidence/index.md) | 0.1.16 | 业务决定与来源入口 |
+| [范围决定](../appendices/evidence/E-01-需求范围讨论.md) | 0.1.20 | DEC-01—85 |
 | [决定修订](../appendices/evidence/E-02-关键决定修订记录.md) | 0.1.6 | REV-01—14 |
 | [资料结论](../appendices/evidence/E-03-资料范围确认结论.md) | 0.1.8 | MAT-01—26；MAT-02 按 DEC-80 更新 |
 | [定位依据](../appendices/evidence/E-04-定位反馈依据与范围复核.md) | 0.1.0 | 成员意见性质与采纳边界 |
@@ -45,7 +45,7 @@ Version-Datetime: 2026-11-30T20:45:00+08:00
 | [渲染索引](../appendices/rendered/README.md) | 0.1.3 | ACT-01—03、UCD-01 的 PNG 记录 |
 | [原型说明](../appendices/prototype/README.md) | 0.1.3 | 11 个内容页、1 个目录页及走查边界 |
 | [A 报告](../draft-需求分析质量验证报告.md) | 0.1.7 | 需求分析质量验证工作稿 |
-| [B 报告](../draft-AI智能体使用验证报告.md) | 0.1.24 | AI 使用验证工作稿 |
+| [B 报告](../draft-AI智能体使用验证报告.md) | 0.1.25 | AI 使用验证工作稿 |
 
 ## 8.3 范围与非目标
 
