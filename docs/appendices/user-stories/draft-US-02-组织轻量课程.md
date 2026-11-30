@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-10-30T23:25:00+08:00
+Version: 0.1.2
+Version-Datetime: 2026-11-30T18:40:00+08:00
 -->
 
 # US-02 组织轻量课程
@@ -32,4 +32,4 @@ Version-Datetime: 2026-10-30T23:25:00+08:00
 
 ## 关联入口
 
-[用户故事索引](draft-index.md) · [场景索引](../scenarios/draft-index.md)（SC-01、SC-02） · [用例索引](../use-cases/draft-index.md)。关联用例：UC-06（组织轻量课程，清单级）见 [用例索引](../use-cases/draft-index.md)；UC-07（审核内容与处理撤下影响）见 [用例文件](../use-cases/draft-UC-07-审核内容与处理撤下影响.md)。领域类编号尚未形成，不伪填C关联。
+[用户故事索引](draft-index.md) · [场景索引](../scenarios/draft-index.md)（SC-01、SC-02） · [用例索引](../use-cases/draft-index.md)。关联用例：UC-06（组织轻量课程，详细）见 [用例文件](../use-cases/draft-UC-06-组织轻量课程.md)；UC-07（审核内容与处理撤下影响）见 [用例文件](../use-cases/draft-UC-07-审核内容与处理撤下影响.md)。领域类编号尚未形成，不伪填C关联。
