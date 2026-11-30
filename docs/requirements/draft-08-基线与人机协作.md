@@ -45,7 +45,7 @@ Version-Datetime: 2026-11-30T20:45:00+08:00
 | [渲染索引](../appendices/rendered/README.md) | 0.1.3 | ACT-01—03、UCD-01 的 PNG 记录 |
 | [原型说明](../appendices/prototype/README.md) | 0.1.3 | 11 个内容页、1 个目录页及走查边界 |
 | [A 报告](../draft-需求分析质量验证报告.md) | 0.1.7 | 需求分析质量验证工作稿 |
-| [B 报告](../draft-AI智能体使用验证报告.md) | 0.1.23 | AI 使用验证工作稿 |
+| [B 报告](../draft-AI智能体使用验证报告.md) | 0.1.24 | AI 使用验证工作稿 |
 
 ## 8.3 范围与非目标
 
