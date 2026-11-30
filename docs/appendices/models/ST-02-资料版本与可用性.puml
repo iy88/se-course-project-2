@@ -1,7 +1,7 @@
 @startuml ST-02
 ' Render-Status: candidate
-' Version: 0.1.1
-' Version-Datetime: 2026-11-29T21:12:00+08:00
+' Version: 0.1.2
+' Version-Datetime: 2026-11-30T13:50:00+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -18,19 +18,22 @@ skinparam note {
   FontSize 12
 }
 hide empty description
-title ST-02 资料版本、可用性与历史引用\n依据 SC-01-06—08、SC-02-06／07、SC-03-03—05；BR-26／27／31／37／41—43／45／47／52／57；DEC-58／63／72／74—77
+title ST-02 资料版本、可用性与历史引用\n依据 SC-01-06—08、SC-02-06／07、SC-03-03—05；BR-26／27／31／37／41—43／45／47／52／57／59—61；DEC-58／63／72／74—77／82
 
 state "候选版\n（已提交待审）" as CAND
 state "当前可用版" as CURRENT
 state "被替代旧版" as REPLACED
 state "已撤下" as WITHDRAWN
 state "已驳回" as REJECTED
+state "已撤回" as RETRACTED
 
 [*] --> CAND : 资料上传或更新后提交审核\n（BR-15、26）
 
 CAND --> CURRENT : 审核通过\n首版进入可用范围
 CAND --> REJECTED : 审核驳回\n候选版不进入可用范围\n（SC-03-05）
-REJECTED --> CAND : 修改后重新送审，重新审核\n（BR-57、DEC-77）
+CAND --> RETRACTED : 维护人撤回送审\n（BR-60）
+REJECTED --> CAND : 修改后重新送审\n形成新的版本标识\n（BR-57、61；DEC-82）
+RETRACTED --> CAND : 修改后重新送审\n形成新的版本标识\n（BR-61；DEC-82）
 
 CURRENT --> REPLACED : 同资料新版审核通过并生效\n（BR-26、47）
 CURRENT --> WITHDRAWN : 撤下申请经管理员审核批准\n（BR-27、31、37）
@@ -63,11 +66,16 @@ end note
 note bottom of REJECTED
   驳回只记录审核结果与理由，不把候选版变为可用资料，
   也不改变既有当前可用版（SC-03-05）。
-  当前维护人可修改后重新送审；再次送审不清除既有当前可用版，
-  也不得使被驳回内容直接可用（BR-57）。
-  【待定】再送审形成新版本还是复用本版本、被驳回版本是否保留：
-  图中暂按同一版本对象回退表达；若确认形成新版本，则本版本保留已驳回，
-  由新版本重新进入候选版。
+  被驳回版本保留内容与理由，不进入可用范围、不参与检索与课程关联、
+  不授予打开资格（BR-61）。
+  当前维护人可修改后重新送审，形成新的版本标识；
+  原已驳回版本保持已驳回，不得使被驳回内容直接可用（BR-57、61；DEC-82）。
+end note
+
+note bottom of RETRACTED
+  候选版送审后内容冻结；需修改时先撤回再重新送审（BR-60）。
+  已撤回版本保留内容与理由，不进入可用范围；
+  修改后重新送审形成新的版本标识，原已撤回版本保持已撤回（BR-61）。
 end note
 
 note as CFG
@@ -90,13 +98,16 @@ end note
 note as QTY
   <b>实例与数量说明</b>
   状态图以单个资料版本为观察对象，每个版本独立进入本图；
-  同一资料可同时存在候选版与当前可用版，但当前可用版至多一个。
+  同一资料可同时存在一个在审候选版与当前可用版，当前可用版至多一个（BR-59）。
 end note
 
 note as TBD
-  <b>待定</b>
-  资料多文件、多候选版本并行及审核期编辑候选版：BR-19／26 未覆盖，
-  版本数量与并行限制待确认后再补；不影响现行转换。
+  <b>版本粒度口径（已定）</b>
+  一个版本包含一个及以上文件，随版本整体送审、审核与生效（BR-59）；
+  同一资料同一时间至多一个在审候选版（BR-59）；
+  候选版送审后冻结，需改先撤回（BR-60）；
+  驳回与撤回版本保留，再送审形成新的版本标识（BR-61）。
+  依据 E-01 DEC-82（2026-11-30）。
 end note
 
 @enduml

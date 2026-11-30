@@ -1,7 +1,7 @@
 @startuml ST-01
 ' Render-Status: candidate
-' Version: 0.1.1
-' Version-Datetime: 2026-11-29T21:12:00+08:00
+' Version: 0.1.2
+' Version-Datetime: 2026-11-30T14:52:00+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -18,7 +18,7 @@ skinparam note {
   FontSize 12
 }
 hide empty description
-title ST-01 课程草稿、审核与可见性\n依据 SC-01-03—08；FR-01／03；BR-05—13／27／54—56；DEC-74—76
+title ST-01 课程草稿、审核与可见性\n依据 SC-01-03—08；FR-01／03；BR-05—13／27／54—56／62／63；DEC-74—76／83
 
 state "课程" as Course {
 
@@ -73,12 +73,17 @@ note right of Course
   下线待批期间旧内容继续可见，因此本维度不设"下线待批"状态——
   下线申请在"审核申请记录"维度表达，批准后才改变可见性（BR-11）。
   通过前须核对所见草稿是否为最新，非最新要求刷新重审（BR-07）。
+  版本校验只适用于通过类决定；驳回与撤回不校验，
+  但审核记录标注所针对的草稿版本标识（BR-62）。
 end note
 
 note right of Course
   <b>下线后的可编辑草稿</b>
   下线批准后课程转为可编辑草稿，不归档；只保留选定的单一草稿（BR-11、12）。
   发起下线申请时如存在更新版本，须询问保留哪个版本（BR-12）。
+  待批期间的编辑使该选择失效：批准前须重新确认保留对象，
+  未重新确认不得完成下线（BR-63）；若保留已上线内容，
+  须明示待批期间的编辑不再保留。
 end note
 
 note as DIM
@@ -96,10 +101,12 @@ note as VERIFY
 end note
 
 note as TBD
-  <b>待定</b>
-  下线申请期间再次编辑时，申请时的保留版本选择是否失效；
-  撤回、驳回等非通过审核操作是否也校验最新版本（BR-07 目前只定通过决定）。
-  上述未定时按现行规则只描述可见行为，不补造状态。
+  <b>版本校验与下线保留口径（已定）</b>
+  只有通过类决定校验所见版本是否为最新（BR-07、62）；
+  驳回与撤回不校验，但审核记录标注所针对的版本标识。
+  下线待批期间的编辑使申请时的保留选择失效，
+  批准前须重新确认保留对象（BR-63）。
+  依据 E-01 DEC-83（2026-11-30）。
 end note
 
 @enduml
