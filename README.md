@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.15
-Version-Datetime: 2026-12-01T18:47:57+08:00
+Version: 0.1.16
+Version-Datetime: 2026-12-01T19:12:38+08:00
 -->
 
 # 面向课程学习的智能问答与知识检索系统
@@ -14,7 +14,7 @@ Version-Datetime: 2026-12-01T18:47:57+08:00
 - [附录与附件索引](docs/appendices/draft-index.md)：详细分析、模型、证据及 AI 档案的统一入口。
 - [用例分析索引](docs/appendices/use-cases/draft-index.md)：5 份详细用例、4 项清单级用例及追踪入口。
 - [定位反馈依据与范围复核](docs/appendices/evidence/E-04-定位反馈依据与范围复核.md)：成员意见性质、定位采纳关系及其他待定边界。
-- 需求分析剩余待办：[袁尚峰](bits/袁尚峰-需求分析待办.md) · [金婉怡](bits/金婉怡-需求分析待办.md) · [孙含佳](bits/孙含佳-需求分析待办.md) · [张新悦](bits/张新悦-需求分析待办.md)。
+- 需求分析剩余待办：[袁尚峰](bits/袁尚峰-需求分析待办.md) · [金婉怡](bits/金婉怡-需求分析待办.md) · [孙含佳](bits/孙含佳-需求分析待办.md)。
 - [A 需求分析质量验证报告](docs/draft-需求分析质量验证报告.md) · [B AI 智能体使用验证报告](docs/draft-AI智能体使用验证报告.md)。
 
 ## 文档结构与编排逻辑
