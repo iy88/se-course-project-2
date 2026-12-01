@@ -1,7 +1,7 @@
 @startuml CL-03
 ' Render-Status: candidate
-' Version: 0.1.1
-' Version-Datetime: 2026-11-29T21:12:00+08:00
+' Version: 0.1.5
+' Version-Datetime: 2026-12-01T16:39:42+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -18,14 +18,14 @@ skinparam note {
   FontSize 12
 }
 hide empty members
-title CL-03 反馈、处理与资料修订\n依据 SC-03；FR-02／07；BR-26／44／45／49／50／53；DEC-57／58／65／66／73
+title CL-03 反馈、处理与资料修订
 
 package "候选组 E 反馈与修订" {
 
   class "反馈" as Feedback {
     问题说明
     学生所选问题类型
-    处理结论（可供学生查询）
+    处理结论
   }
 
   class "反馈类型" as FeedbackType {
@@ -38,30 +38,15 @@ package "候选组 E 反馈与修订" {
 
 package "其他候选组的对象（关系边界）" {
 
-  class "回答" as Answer {
-    --
-    详见 CL-01
-  }
+  class "回答" as Answer
 
-  class "引用" as Citation {
-    --
-    指向具体资料版本（BR-45、47）
-  }
+  class "引用" as Citation
 
-  class "问题" as Question {
-    --
-    见 CL-01
-  }
+  class "问题" as Question
 
-  class "资料" as Material {
-    --
-    当前维护人按 BR-53 认定
-  }
+  class "资料" as Material
 
-  class "资料版本" as MaterialVersion {
-    --
-    修订送审后的候选版
-  }
+  class "资料版本" as MaterialVersion
 
   class "用户" as User {
     角色：学生／资料维护者／管理员
@@ -69,69 +54,13 @@ package "其他候选组的对象（关系边界）" {
 
 }
 
-Feedback "0..*" --> "1" FeedbackType : 学生所选类型（BR-44）
+Feedback "0..*" --> "1" FeedbackType : 学生所选类型
 Feedback "0..*" --> "1" User : 提交者（学生）
 Feedback "0..*" --> "0..1" User : 当前处理者，按类型分派
-Feedback "0..*" --> "0..1" Answer : 类型为回答有误时的对象
-Feedback "0..*" --> "0..1" Citation : 类型为引用不当时的对象
-Feedback "0..*" --> "0..1" Material : 类型为资料内容有误时的对象
-Feedback "0..1" --> "0..*" MaterialVersion : 处理中发起的修订送审（BR-26）
-Feedback "0..*" -- "0..*" Question : 该反馈处理所必需的问答（BR-50）
-
-note right of Feedback
-  三类对象按学生所选类型确定，恰好指向一个；
-  分类不准或涉及多类时由管理员协调转交（BR-44）。
-  处理结论供学生查询；提交反馈或给出处理结论
-  都不自动修改资料，也不自动改写历史回答（SC-03-01、06）。
-end note
-
-note right of FeedbackType
-  三类反馈：回答有误、引用不当、资料内容有误（BR-44）。
-  本图只表达类型与分派，不表达处理状态。
-end note
-
-note bottom of User
-  <b>分派与兜底</b>
-  回答与引用问题由平台管理员处理；资料内容问题由对应资料维护者处理
-  （维护人按 BR-53 认定，课程绑定不改变归属，共享资料不固定归某门课程教师）。
-  维护者缺失、失去资格、无法处理或学生对结果有异议时，管理员接手或重新指定，
-  不规定自动超时转交（BR-49）。
-end note
-
-note bottom of MaterialVersion
-  修订资料须维护者修改并送管理员审核；
-  审核期间现有版本继续可用，通过后按 BR-26 级联生效，历史回答不自动改写；
-  驳回不使候选新版进入可用范围（SC-03-03—05、BR-45）。
-end note
-
-note bottom of Question
-  <b>删除会话后的有限保留（BR-50）</b>
-  学生删除本人会话后，仅保留处理已有反馈所必需的问答，
-  供相应反馈处理者使用；不恢复学生的已删除会话入口，
-  也不扩大处理者的查看范围（BR-46、50）。
-  本关联即该保留关系，不另建"保留副本"对象。
-end note
-
-note as NOSTATE
-  <b>本图不画反馈状态</b>
-  BR-44／49 只确定分派责任与兜底条件，没有规定反馈状态与转换；
-  因此不设"待处理／处理中／已关闭"等属性或状态节点，
-  也不把 SC-03 的分支号当作状态或转换编号。
-  待补充规则后再单独绘制状态图（ST-03 暂缓）。
-end note
-
-note as X03
-  <b>交叉核对 X-03 已闭合</b>
-  BR-50 的有限保留依赖"反馈与回答／引用的关联"；
-  该关联此前只在活动图 ACT-03 中出现，对象模型缺失，
-  现由本图的反馈对象关联补齐（回答、引用、资料三条，按类型择一）。
-end note
-
-note as TBD
-  <b>待定与未覆盖</b>
-  【暂缓】反馈状态与转换、学生对处理结果异议后的规则出口：缺规则依据。
-  【未覆盖】处理结果的具体记录内容、通知方式与查询界面，不在需求模型内展开。
-  【待定】同一问答被多条反馈引用时的处理，与"必需问答"范围的边界。
-end note
+Feedback "0..*" --> "0..1" Answer : 回答有误
+Feedback "0..*" --> "0..1" Citation : 引用不当
+Feedback "0..*" --> "0..1" Material : 资料内容有误
+Feedback "0..1" --> "0..*" MaterialVersion : 处理中发起的修订送审
+Feedback "0..*" -- "0..*" Question : 该反馈处理所必需的问答
 
 @enduml
