@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.6
-Version-Datetime: 2026-12-02T00:22:43+08:00
+Version: 0.1.7
+Version-Datetime: 2026-12-02T00:29:57+08:00
 -->
 
 # 图源渲染索引
@@ -9,10 +9,10 @@ PNG 使用单一字体 PingFang SC（苹方），中文与西文均按该字体�
 
 | 图名称 | 可编辑源文件 | PNG | 像素尺寸 | DPI |
 |---|---|---|---|---|
-| ACT-01-检索回答与核对出处 | [PlantUML](../../appendices/models/ACT-01-检索回答与核对出处.puml) | [PNG](ACT-01-检索回答与核对出处.png) | 2068 × 3164 | 200 |
-| ACT-02-资料供给与课程开放 | [PlantUML](../../appendices/models/ACT-02-资料供给与课程开放.puml) | [PNG](ACT-02-资料供给与课程开放.png) | 2068 × 3647 | 200 |
-| ACT-03-反馈处理与共享资料修订 | [PlantUML](../../appendices/models/ACT-03-反馈处理与共享资料修订.puml) | [PNG](ACT-03-反馈处理与共享资料修订.png) | 3706 × 3317 | 200 |
-| UCD-01-系统用例总览 | [PlantUML](../../appendices/models/UCD-01-系统用例总览.puml) | [PNG](UCD-01-系统用例总览.png) | 735 × 1697 | 200 |
+| ACT-01-检索回答与核对出处 | [PlantUML](../../appendices/models/ACT-01-检索回答与核对出处.puml) | [PNG](ACT-01-检索回答与核对出处.png) | 2098 × 3272 | 200 |
+| ACT-02-资料供给与课程开放 | [PlantUML](../../appendices/models/ACT-02-资料供给与课程开放.puml) | [PNG](ACT-02-资料供给与课程开放.png) | 2098 × 3770 | 200 |
+| ACT-03-反馈处理与共享资料修订 | [PlantUML](../../appendices/models/ACT-03-反馈处理与共享资料修订.puml) | [PNG](ACT-03-反馈处理与共享资料修订.png) | 3736 × 3460 | 200 |
+| UCD-01-系统用例总览 | [PlantUML](../../appendices/models/UCD-01-系统用例总览.puml) | [PNG](UCD-01-系统用例总览.png) | 725 × 1782 | 200 |
 
 ## 目录维护规范
 
