@@ -1,6 +1,6 @@
 <!--
 Version: 0.1.24
-Version-Datetime: 2026-12-01T23:14:50+08:00
+Version-Datetime: 2026-12-01T23:24:03+08:00
 -->
 
 # 面向课程学习的智能问答与知识检索系统需求规格说明书
@@ -1265,8 +1265,8 @@ US-05-AC-01 的两个入口与失败／重试已由 SC-02-10、SC-02-11 单列�
 | [类分析索引](appendices/class-analysis/draft-index.md) | 0.1.10 | 候选组 B、C／D、E；本轮组长确认见 A.4.4 |
 | [图索引](appendices/models/draft-index.md) | 0.1.9 | 4 张已渲染图、6 个候选源文件 |
 | [渲染索引](appendices/rendered/README.md) | 0.1.5 | ACT-01—03、UCD-01 的 PNG 记录 |
-| [原型说明](appendices/prototype/README.md) | 0.1.7 | 11 个内容页、1 个目录页及走查边界 |
-| [A 报告](draft-需求分析质量验证报告.md) | 0.1.20 | 需求分析质量验证工作稿 |
+| [原型说明](appendices/prototype/README.md) | 0.1.8 | 11 个内容页、1 个目录页及走查边界 |
+| [A 报告](draft-需求分析质量验证报告.md) | 0.1.21 | 需求分析质量验证工作稿 |
 | [B 报告](draft-AI智能体使用验证报告.md) | 0.1.27 | AI 使用验证工作稿 |
 
 ### 8.3 范围与非目标
