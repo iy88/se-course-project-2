@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.14
-Version-Datetime: 2026-12-01T16:44:00+08:00
+Version: 0.1.15
+Version-Datetime: 2026-12-01T18:47:57+08:00
 -->
 
 # 面向课程学习的智能问答与知识检索系统
@@ -26,7 +26,7 @@ Version-Datetime: 2026-12-01T16:44:00+08:00
 | docs/appendices/user-stories/ | 7份独立用户故事、目标价值、验收条件与FR／SC／UC覆盖 |
 | docs/appendices/use-cases/ | 5份详细主用例（UC-01、UC-02、UC-04、UC-05、UC-07）、4项清单级用例及追踪矩阵 |
 | docs/appendices/scenarios/ | 3组详细业务场景及26项关键分支，含预期结果与业务对象变化；原型人工走查W-01已开展，独立业务走查未开展 |
-| docs/appendices/class-analysis/ | 领域类职责、必要属性行为、关系与数量约束；已有术语与候选组 B、C／D、E 说明，未分配正式 C 编号，未经人工审核 |
+| docs/appendices/class-analysis/ | 领域类职责、必要属性行为、关系与数量约束；已有术语与候选组 B、C／D、E 说明，未分配正式 C 编号；候选材料的组长确认范围见 [A.4.4](docs/draft-需求分析质量验证报告.md#a44-本轮组长人工评审材料) |
 | docs/appendices/models/ | 可编辑图源及模型索引；已有 ACT-01—03、UCD-01；CL-01—03、ST-01—03 为标记 `Render-Status: candidate` 的六个候选源文件，不导出PNG |
 | docs/appendices/rendered/ | 与图源对应的 PNG 及渲染说明；已导出 ACT-01—03、UCD-01（200 DPI） |
 | docs/appendices/prototype/ | 需求分析原型及说明；11 个内容页及 1 个目录页已制作，原型人工走查 W-01 已开展 |
