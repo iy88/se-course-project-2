@@ -1,6 +1,6 @@
 @startuml ACT-01
-' Version: 0.1.2
-' Version-Datetime: 2026-12-01T16:39:42+08:00
+' Version: 0.1.3
+' Version-Datetime: 2026-12-01T21:33:53+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -32,12 +32,18 @@ else (否)
   if (是否命中相关资料?) then (是)
     :展示资料出处与支持范围;
     |学生|
-    :打开回答引用核对资料;
-    |系统|
-    if (是否具备查看资格？) then (满足)
-      :允许查看该资料内容;
-    else (不满足)
-      :拒绝打开并说明原因;
+    if (是否打开引用资料？) then (是)
+      :点击回答中的资料引用;
+      |系统|
+      if (资料是否可打开？) then (是)
+        :展示资料内容;
+        |学生|
+        if (是否核对回答依据？) then (是)
+          :对照资料与回答;
+        endif
+      else (否)
+        :保留引用信息并说明无法打开的原因;
+      endif
     endif
   else (否)
     :标明通用回答;
