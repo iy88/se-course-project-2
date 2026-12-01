@@ -1,6 +1,6 @@
 @startuml ACT-03
-' Version: 0.1.3
-' Version-Datetime: 2026-12-01T22:39:59+08:00
+' Version: 0.1.4
+' Version-Datetime: 2026-12-01T23:41:44+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -33,6 +33,12 @@ endif
 :受理，进入处理中;
 :按实际分派核查反馈;
 note right: 分类不准或涉及多类时由管理员协调
+if (处理期间维护人失去资格\n或明确无法处理?) then (是)
+  |管理员|
+  :接手或重新指定合格维护人；\n继续处理同一反馈（BR-49）;
+  |处理方|
+  :由接手方继续核查;
+endif
 if (需要修订资料?) then (是)
   |资料维护人|
   :修订并提交候选新版；\n反馈保持处理中，当前版继续可用;
