@@ -1,0 +1,33 @@
+@startuml CL-04
+' Render-Status: candidate
+' Version: 0.1.0
+' Version-Datetime: 2026-12-01T21:45:28+08:00
+skinparam defaultFontName "PingFang SC"
+skinparam dpi 200
+skinparam shadowing false
+title CL-04 用户-教师资格-账号状态
+
+class "用户账号" as Account {
+  账号状态：启用／停用
+  当前角色
+}
+class "教师资格申请" as Application {
+  申请状态：待处理／已批准／已驳回
+  驳回理由
+}
+class "有效教师资格" as Qualification
+class "管理员角色" as Admin
+Account "1" -- "0..*" Application : 提交并查看本人申请
+Account "1" -- "0..1" Qualification : 当前有效资格
+Application "0..*" --> "0..1" Admin : 核实并作出决定
+Admin ..> Account : 手动停用／启用
+note right of Application
+  每个账号同时最多一条待处理申请。
+  补正后新建申请，保留原驳回记录。
+end note
+note right of Account
+  账号状态独立于角色和教师资格。
+  重置密码不启用账号。
+end note
+
+@enduml

@@ -1,7 +1,7 @@
 @startuml CL-03
 ' Render-Status: candidate
-' Version: 0.1.5
-' Version-Datetime: 2026-12-01T16:39:42+08:00
+' Version: 0.1.6
+' Version-Datetime: 2026-12-01T22:01:51+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -62,5 +62,11 @@ Feedback "0..*" --> "0..1" Citation : 引用不当
 Feedback "0..*" --> "0..1" Material : 资料内容有误
 Feedback "0..1" --> "0..*" MaterialVersion : 处理中发起的修订送审
 Feedback "0..*" -- "0..*" Question : 该反馈处理所必需的问答
+
+note as FeedbackVersion
+  每条反馈保留提交时相关问答原文与版本。
+  多条反馈分别保留自身关联的记录。
+  原会话删除或某条反馈完结不改变其他反馈的记录。
+end note
 
 @enduml

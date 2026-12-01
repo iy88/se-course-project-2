@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-03 提问与流式回答 · 需求分析原型</title>
 <!--
-Version: 0.1.4
-Version-Datetime: 2026-12-01T22:39:59+08:00
+Version: 0.1.5
+Version-Datetime: 2026-12-02T00:34:36+08:00
 -->
 <style>
 :root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
@@ -156,7 +156,7 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
   </section>
 </main>
 
-<footer class="foot">P-03 · 版本 0.1.4 · 需求分析原型 · 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+<footer class="foot">P-03 · 版本 0.1.5 · 需求分析原型 · 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
 
 <script>
 (function () {
@@ -263,7 +263,7 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
   function finishAnswer(empty) {
     setStatus("已完成 · 回答结束（原型模拟）", "done");
     if (empty) {
-      scopeBox.innerHTML = "<div class='scope generic'><strong>支持范围：</strong>通用知识补充，无课程资料支持；不显示资料名称、课程名或引用标记（U-02；BR-23、29；PR #8 DEC-90）。</div>";
+      scopeBox.innerHTML = "<div class='scope generic'><strong>支持范围：</strong>通用知识补充，无课程资料支持；不显示资料名称、课程名或引用标记（U-02；BR-23、29；DEC-90）。</div>";
     } else {
       var courseLine = state.entry === "course"
         ? "课程名可选显示为“操作系统”。"
@@ -284,7 +284,7 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
     answer.appendChild(retry);
     var n = document.createElement("p");
     n.className = "note";
-    n.textContent = "失败轮次不形成有效回答，已输出部分标记为未完成并从可回看回答中排除；重试成功形成一条新的完成回答，历史中保留 1 条问题与 1 条完成回答（U-03；PR #8 DEC-91）。";
+    n.textContent = "失败轮次不形成有效回答，已输出部分标记为未完成并从可回看回答中排除；重试成功形成一条新的完成回答，历史中保留 1 条问题与 1 条完成回答（U-03；DEC-91）。";
     answer.appendChild(n);
     cites.innerHTML = "";
     scopeBox.innerHTML = "";
@@ -341,7 +341,7 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
     var q = document.getElementById("q2").value.trim() || "如果只满足其中三个条件，还会发生死锁吗？";
     var note = document.getElementById("followNote");
     note.innerHTML =
-      "<div class='alert warn'><strong>本轮依据与上一轮不同：</strong>新增《数据结构-第3讲：并发基础.pdf》；不再引用《实验指导（已撤下）.pdf》；《第4章-死锁.pdf》由 v2 更新为 v3。提示位于新回答起始处，不替代出处展示（U-06；BR-48；DEC-64；PR #8 DEC-93）。</div>" +
+      "<div class='alert warn'><strong>本轮依据与上一轮不同：</strong>新增《数据结构-第3讲：并发基础.pdf》；不再引用《实验指导（已撤下）.pdf》；《第4章-死锁.pdf》由 v2 更新为 v3。提示位于新回答起始处，不替代出处展示（U-06；BR-48；DEC-64；DEC-93）。</div>" +
       "<article style='margin-top:10px;border:1px solid #d8e1ef;border-radius:10px;padding:12px 14px;background:#fff'>" +
       "<p style='font-weight:600;margin:0 0 8px' data-follow-question></p>" +
       "<p style='margin:0 0 8px'>答：不会必然发生。四个条件是必要条件而非充分条件：缺少任一条件时不可能进入死锁；四条件同时存在时，是否发生还取决于资源分配与推进顺序，课件里银行家算法的例子就是在说明这一点。</p>" +

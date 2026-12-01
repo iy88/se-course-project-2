@@ -1,7 +1,7 @@
 @startuml CL-01
 ' Render-Status: candidate
-' Version: 0.1.5
-' Version-Datetime: 2026-12-01T16:39:42+08:00
+' Version: 0.1.6
+' Version-Datetime: 2026-12-01T22:01:51+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -96,5 +96,12 @@ Session "1" *-- "1..*" Question
 Question "1" o-- "0..*" Answer : 每次提问的回答
 Answer "1" *-- "0..*" Citation : 资料支持部分的依据
 Citation "0..*" --> "1" MaterialVersion : 生成当时所依据的具体版本
+
+note as RetryRecord
+  失败后重试沿用原问题。
+  重试成功时，历史保留原问题及完成回答。
+  未完成输出不作为历史回答条目。
+  失败与成功分别记录为 LLM 调用结果。
+end note
 
 @enduml

@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.4
-Version-Datetime: 2026-12-01T22:42:21+08:00
+Version: 0.1.5
+Version-Datetime: 2026-12-02T00:34:07+08:00
 -->
 
 # US-07 反馈与内容纠正
@@ -31,4 +31,4 @@ Version-Datetime: 2026-12-01T22:42:21+08:00
 
 ## 关联入口
 
-[用户故事索引](draft-index.md) · [场景索引](../scenarios/draft-index.md)（SC-03） · [用例索引](../use-cases/draft-index.md)。关联用例：UC-03（提交反馈并查询处理结果，清单级）见 [用例索引](../use-cases/draft-index.md)；UC-04（处理反馈与修订资料）见 [用例文件](../use-cases/draft-UC-04-处理反馈与修订资料.md)。候选类分析见[类分析索引](../class-analysis/draft-index.md)，尚未分配正式 C 编号，不伪填 C 关联。
+[用户故事索引](draft-index.md) · [场景索引](../scenarios/draft-index.md)（SC-03） · [用例索引](../use-cases/draft-index.md)。关联用例：UC-03（提交反馈并查询处理结果，详细）见 [用例文件](../use-cases/draft-UC-03-提交反馈并查询处理结果.md)；UC-04（处理反馈与修订资料）见 [用例文件](../use-cases/draft-UC-04-处理反馈与修订资料.md)。候选类分析见[类分析索引](../class-analysis/draft-index.md)，尚未分配正式 C 编号，不伪填 C 关联。
