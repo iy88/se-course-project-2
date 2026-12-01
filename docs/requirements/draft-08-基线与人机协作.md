@@ -1,6 +1,6 @@
 <!--
-0.1.49
-Version-Datetime: 2026-12-01T23:57:36+08:00
+Version: 0.1.50
+Version-Datetime: 2026-12-02T00:04:37+08:00
 -->
 
 # 8. 需求基线
@@ -21,7 +21,7 @@ Version-Datetime: 2026-12-01T23:57:36+08:00
 |---|---|---|
 | [README](../../README.md) | 0.1.18 | 项目入口与目录说明，非全组业务评审结论 |
 | [工作规范](../../AGENTS.md) | 0.1.9 | 操作规范，非业务需求确认 |
-| [主报告](../draft-需求规格说明书.md) | 0.1.0 | 由八章生成的当前工作稿 |
+| [主报告](../draft-需求规格说明书.md) | 0.1.28 | 由八章生成的当前工作稿 |
 | [概述](draft-01-项目概述.md) | 0.1.22 | 当前工作稿 |
 | [用户需求](draft-02-用户需求.md) | 0.1.24 | 当前工作稿 |
 | [领域与数据](draft-03-领域与数据.md) | 0.1.18 | 当前工作稿；类模型为候选 |
@@ -29,7 +29,7 @@ Version-Datetime: 2026-12-01T23:57:36+08:00
 | [行为与状态](draft-05-行为与状态.md) | 0.1.20 | 当前工作稿；状态图为候选 |
 | [质量要求](draft-06-质量要求.md) | 0.1.4 | 当前工作稿；数值阈值未定 |
 | [验收与验证](draft-07-验收与验证.md) | 0.1.14 | 候选验收检查情境，不代表已执行 |
-| [基线与人机协作](draft-08-基线与人机协作.md) | 0.1.48 | 本章 |
+| [基线与人机协作](draft-08-基线与人机协作.md) | 0.1.50 | 本章 |
 | [附录索引](../appendices/draft-index.md) | 0.1.15 | 九类附录入口 |
 | [证据索引](../appendices/evidence/index.md) | 0.1.18 | 业务决定与来源入口 |
 | [范围决定](../appendices/evidence/E-01-需求范围讨论.md) | 0.1.23 | DEC-01—106 |
@@ -39,7 +39,7 @@ Version-Datetime: 2026-12-01T23:57:36+08:00
 | [AI 索引](../appendices/ai-usage/index.md) | 0.1.34 | AI-01—14 入口与审计说明 |
 | [用户故事索引](../appendices/user-stories/draft-index.md) | 0.1.6 | 7 份故事及功能覆盖 |
 | [场景索引](../appendices/scenarios/draft-index.md) | 0.1.8 | 3 组场景、26 项分支 |
-| [用例索引](../appendices/use-cases/draft-index.md) | 0.1.7 | 7 份详细用例、2 项清单级 |
+| [用例索引](../appendices/use-cases/draft-index.md) | 0.1.8 | 7 份详细用例、2 项清单级 |
 | [类分析索引](../appendices/class-analysis/draft-index.md) | 0.1.11 | 候选组 B、C／D、E；本轮组长确认见 A.4.4 |
 | [图索引](../appendices/models/draft-index.md) | 0.1.9 | 4 张已渲染图、8 个候选源文件 |
 | [渲染索引](../appendices/rendered/README.md) | 0.1.5 | ACT-01—03、UCD-01 的 PNG 记录 |
