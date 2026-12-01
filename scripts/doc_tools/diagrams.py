@@ -79,8 +79,7 @@ def render(root: Path, dpi: int, check: bool,
             continue
         output = destination / (source.stem + ".png")
         sidecar = output.with_suffix(".png.version")
-        # Hash normalised text so CRLF checkouts and LF blobs in git agree.
-        digest = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
         record = sidecar.read_text(encoding="utf-8") if sidecar.exists() else ""
         current = False
         if output.exists() and f"Source-SHA256: {digest}\n" in record:

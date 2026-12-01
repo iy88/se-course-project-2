@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-10 管理员审核、撤下影响与关联限制 · 需求分析原型</title>
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-11-29T21:12:00+08:00
+Version: 0.1.3
+Version-Datetime: 2026-12-01T22:40:45+08:00
 -->
 <style>
 :root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
@@ -47,6 +47,9 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
 .step{border-left:3px solid var(--line);padding-left:12px;margin:12px 0}
 .step.done{border-left-color:#bfe3cf}
 .step.blocked{border-left-color:#f2c9c5}
+.demo-table-wrap{overflow:auto;margin-top:12px}
+.demo-table-wrap caption{text-align:left;font-weight:600;padding:8px 0}
+[data-demo-snapshots] details{padding:6px 0}
 </style>
 </head>
 <body>
@@ -74,7 +77,7 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
     <h1>P-10 管理员审核、撤下影响与关联限制</h1>
     <p class="meta">角色：管理员（含兼任管理员的教师）· 关联故事：<a href="../user-stories/draft-US-04-审核与调整内容可用性.md">US-04</a>、<a href="../user-stories/draft-US-03-供给与修订共享资料.md">US-03</a> · 关联场景：<a href="../scenarios/draft-SC-01-资料供给与课程开放.md">SC-01</a>（SC-01-03—08）· 关联规则：BR-05—12、31—43、54—56；DEC-45—52、74—76</p>
     <p class="meta">用户目标：核对版本与关联影响后作出审核或撤下决定，并留下可追溯的审计。</p>
-    <p class="note">观察重点：过时视图是否被拦住、驳回是否要求理由、撤下是否先列影响再确认、草稿保留问题是否暂停执行、只读检查是否不产生审计。</p>
+    <p class="note">观察重点：过时视图是否被拦住、驳回是否要求理由、撤下是否先列影响再确认、失效绑定是否在草稿重新送审前处理、只读检查是否不产生审计。</p>
   </section>
 
   <section class="card">
@@ -85,7 +88,7 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
         <tr>
           <td>操作系统 · 更新草稿 v4</td>
           <td>课程更新送审</td>
-          <td>教师（本人课程）</td>
+          <td>教师（课程维护人）</td>
           <td><span class="tag warn">待审 · 所见版本已过时</span></td>
           <td><button class="btn ghost" data-act="stale">查看</button></td>
         </tr>
@@ -115,13 +118,56 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
     <div id="work"></div>
   </section>
 
+  <section class="card" id="course-workspace" data-course-workspace aria-labelledby="course-workspace-heading">
+    <h2 id="course-workspace-heading">课程协作 · 操作系统</h2>
+    <p>课程更新驳回 · <span data-demo-reason></span></p>
+    <p data-demo-maintainers></p>
+    <div class="row">
+      <label for="demo-role">模拟身份</label>
+      <select id="demo-role" data-demo-role>
+        <option>张老师</option><option>李老师</option><option selected>王管理员</option><option>未参与课程的教师</option><option>学生</option>
+      </select>
+      <label for="demo-scenario">场景</label>
+      <select id="demo-scenario" data-demo-scenario>
+        <option value="shared">两名教师共同维护</option><option value="fallback">无维护人，管理员兜底</option>
+      </select>
+      <button class="btn ghost" type="button" data-demo-reset>重置示例</button>
+    </div>
+    <p tabindex="-1" data-demo-status></p>
+    <p role="status" data-demo-notice></p>
+    <div class="row" data-demo-actions></div>
+    <div class="demo-table-wrap" tabindex="0" role="region" aria-labelledby="item-history" data-history-region>
+      <table class="plain">
+        <caption id="item-history">事项处理历史</caption>
+        <thead><tr><th scope="col">时间</th><th scope="col">处理人</th><th scope="col">操作</th><th scope="col">进度与结果</th></tr></thead>
+        <tbody data-demo-history></tbody>
+      </table>
+    </div>
+    <section data-demo-snapshots>
+      <h3>课程历史</h3>
+      <details>
+        <summary>下线 · v2 · 已下线</summary>
+        <p>快照保留当次下线前的内容与资料引用。当前可编辑草稿 v4 独立维护。</p>
+      </details>
+      <details>
+        <summary>更新上线 · v3 · 已上线</summary>
+        <p>快照内容：操作系统课程介绍与当时的资料绑定。</p>
+        <ul><li>《死锁》· 资料 M-03 · v2 · 已撤下，内容不可打开</li><li>《同步与互斥》· 资料 M-07 · v1 · 原引用元数据保留</li></ul>
+      </details>
+      <details>
+        <summary>首次上线 · v1 · 已上线</summary>
+        <p>快照内容：课程首次对学生开放时的简介及绑定资料。</p>
+      </details>
+    </section>
+  </section>
+
   <section class="card">
     <h2>规则要点</h2>
     <ul class="tight">
       <li>所有管理员可独立审核全部需审核内容，含本人申请；不强制申请人与审核人不同，但须留审计（BR-05、US-04-AC-01）。</li>
       <li>课程审核核对条目、介绍、绑定集合与资料可用性；不重复审核资料内容，不以章节为必需（BR-54、US-04-AC-08）。</li>
       <li>撤下须列关联影响并二次确认，批准前复核；关联课程以当前上线绑定判断（BR-27、BR-32、BR-37、BR-55）。</li>
-      <li>发现关联课程草稿保留问题时暂停执行，不改原申请与业务数据，问题检查本身不新增审计（BR-33、BR-39、US-04-AC-07）。</li>
+      <li>关联影响检查不修改原申请与业务数据；草稿中的失效绑定在重新送审前处理（BR-33、39、55）。</li>
       <li>关联限制默认关闭，仅管理员可主动开启；撤回或驳回申请时自动解除；限制期间不新增关联，已有内容可用至正式撤下（BR-38、BR-41、BR-42）。</li>
       <li>真正执行的实际开关变更、草稿修改与审核决定才留审计（BR-43）。</li>
     </ul>
@@ -137,7 +183,7 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
   </section>
 </main>
 
-<footer class="foot">P-10 · 版本 0.1.1 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+<footer class="foot">P-10 · 版本 0.1.3 · 需求分析原型 · 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
 
 <script>
 (function () {
@@ -147,7 +193,20 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
       work.innerHTML = "<div class='alert bad'><strong>已拦截：</strong>当前查看的课程草稿已被编辑，所见版本不是最新。不能直接通过，需刷新并重新审核（BR-07、US-04-AC-02）。</div>" +
         "<div class='row' style='margin-top:10px'><button class='btn' data-refresh>刷新并重新审核</button></div>";
       work.querySelector("[data-refresh]").addEventListener("click", function () {
-        work.innerHTML = "<div class='alert'>已刷新到最新版本（原型模拟）：现在可核对条目、介绍、绑定集合与资料可用性。仍是草稿编辑态，通过后会启用该版本并保留一份新草稿（BR-06、BR-09）。</div>";
+        work.innerHTML = "<div class='alert'>已刷新到最新版本（原型模拟）：现在可核对条目、介绍、绑定集合与资料可用性。仍是草稿编辑态，通过后会启用该版本并保留一份新草稿（BR-06、BR-09）。</div>" +
+          "<label for='course-reason'>驳回及修改要求</label>" +
+          "<textarea id='course-reason'>关联资料已撤下，请检查草稿绑定后重新送审。</textarea>" +
+          "<button class='btn danger' data-course-reject>驳回并要求修改</button>";
+        work.querySelector("[data-course-reject]").addEventListener("click", function () {
+          var reason = work.querySelector("#course-reason");
+          if (!reason.value.trim()) {
+            reason.focus();
+            return;
+          }
+          document.dispatchEvent(new CustomEvent("course-demo-rejection", { detail: reason.value.trim() }));
+          work.textContent = "已驳回，系统自动创建课程维护待办。";
+          document.querySelector("#course-workspace").scrollIntoView();
+        });
       });
     },
     material: function () {
@@ -168,12 +227,13 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
             document.getElementById("reMsg").innerHTML = "<div class='alert bad'>未填写理由，驳回未提交：BR-08、BR-57 要求保留驳回结果与理由。</div>";
             return;
           }
-          work.innerHTML = "<div class='alert warn'>已驳回（原型模拟）：理由已记录——“" + reason + "”。候选新版不进入可用范围，旧版 v3 保持可用；不以“退回草稿”表达（BR-08）。</div>" +
-            "<div class='alert'>维护人可修改后重新送审（SC-01-09、BR-57）；再次审核期间旧版继续可用；重新送审是否形成新版本待定。</div>" +
+          work.innerHTML = "<div class='alert warn'>已驳回（原型模拟）：理由已记录——“<span data-reason></span>”。候选新版不进入可用范围，旧版 v3 保持可用；不以“退回草稿”表达（BR-08）。</div>" +
+            "<div class='alert'>维护人可修改后重新送审（SC-01-09、BR-57）；再次审核期间旧版继续可用；被驳回的 v4 保留且不参与检索；修改后以新版本 v5 重新送审（BR-59—61）。</div>" +
             "<div class='row' style='margin-top:10px'><button class='btn ghost' data-resend>模拟维护人重新送审</button></div>" +
             "<div id='reMsg'></div>";
+          work.querySelector("[data-reason]").textContent = reason;
           work.querySelector("[data-resend]").addEventListener("click", function () {
-            document.getElementById("reMsg").innerHTML = "<div class='alert'>已回到待审（原型模拟）：候选版重新进入审核，旧版仍为当前可用版；本次未绕过审核。</div>";
+            document.getElementById("reMsg").innerHTML = "<div class='alert'>已回到待审（原型模拟）：新版本 v5 进入待审，原 v4 保持已驳回，旧版仍为当前可用版；本次未绕过审核。</div>";
           });
         });
       });
@@ -185,7 +245,7 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
         "<div id='wd'></div>";
       work.querySelector("[data-confirm]").addEventListener("click", function () {
         document.getElementById("wd").innerHTML =
-          "<div class='alert bad'>检查发现：计算机网络有一份课程草稿尚未处理保留版本问题 → <strong>暂停执行撤下</strong>。原申请保留，管理员处理草稿后重新检查再继续（BR-33、BR-39、SC-01-07）。</div>" +
+          "<div class='alert bad'>复核完成：资料撤下时，受影响的上线课程下线并保留快照；草稿保留，失效绑定在重新送审前处理（BR-33、55、63）。</div>" +
           "<div class='row' style='margin-top:8px'><button class='btn ghost' data-toggle>开启“禁止新增关联”限制</button></div>" +
           "<div id='limit'></div>";
         document.querySelector("[data-toggle]").addEventListener("click", function () {
@@ -194,11 +254,11 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
       });
     },
     offline: function () {
-      work.innerHTML = "<div class='alert'>下线申请（原型模拟）：待批准期间旧上线版本继续可见；如存在更新草稿，申请时询问保留哪个版本，仅保留单一草稿（BR-11、BR-12）。</div>" +
+      work.innerHTML = "<div class='alert'>下线申请（原型模拟）：待批准期间旧上线版本继续可见；批准后保留现有草稿并生成下线快照（BR-11、63）。</div>" +
         "<div class='row' style='margin-top:10px'><button class='btn ghost' data-approve>批准下线</button><button class='btn danger' data-reject2>驳回</button></div>" +
         "<div id='offMsg'></div>";
       work.querySelector("[data-approve]").addEventListener("click", function () {
-        document.getElementById("offMsg").innerHTML = "<div class='alert'>已批准（原型模拟）：学生侧下线，课程转为可编辑草稿，不归档；审核与审计保留（BR-11、BR-56）。</div>";
+        document.getElementById("offMsg").innerHTML = "<div class='alert'>已批准（原型模拟）：学生侧下线，现有草稿仍可编辑，已保存下线快照；审核与审计保留（BR-11、56、63）。</div>";
       });
       work.querySelector("[data-reject2]").addEventListener("click", function () {
         document.getElementById("offMsg").innerHTML = "<div class='alert warn'>驳回下线申请必须填写理由：理由留空不能完成驳回（BR-08、BR-11）。</div>" +
@@ -212,7 +272,8 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
             document.getElementById("offErr").innerHTML = "<div class='alert bad'>未填写理由，驳回未提交：BR-08、BR-11 要求保留驳回结果与理由。</div>";
             return;
           }
-          document.getElementById("offMsg").innerHTML = "<div class='alert warn'>已驳回（原型模拟）：理由已记录——“" + reason + "”。课程保持上线；结果与理由保留（BR-08、BR-11）。</div>";
+          document.getElementById("offMsg").innerHTML = "<div class='alert warn'>已驳回（原型模拟）：理由已记录——“<span data-reason></span>”。课程保持上线；结果与理由保留（BR-08、BR-11）。</div>";
+          document.querySelector("#offMsg [data-reason]").textContent = reason;
         });
       });
     }
@@ -226,5 +287,6 @@ textarea{width:100%;min-height:70px;padding:9px 12px;border:1px solid var(--line
   });
 })();
 </script>
+<script src="course-maintenance-demo.js"></script>
 </body>
 </html>

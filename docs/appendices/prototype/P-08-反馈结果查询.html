@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-08 反馈结果查询 · 需求分析原型</title>
 <!--
-Version: 0.1.2
-Version-Datetime: 2026-11-29T21:12:00+08:00
+Version: 0.1.3
+Version-Datetime: 2026-12-01T22:39:59+08:00
 -->
 <style>
 :root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
@@ -65,13 +65,13 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
 <main>
   <section class="card">
     <h1>P-08 反馈结果查询</h1>
-    <p class="meta">角色：登录学生 · 关联故事：<a href="../user-stories/draft-US-07-反馈与内容纠正.md">US-07</a> · 关联场景：<a href="../scenarios/draft-SC-03-反馈处理与共享资料修订.md">SC-03</a>（SC-03-03、04、05、06）· 关联规则：BR-44、BR-26、BR-45；DEC-57、65、66</p>
+    <p class="meta">角色：登录学生 · 关联故事：<a href="../user-stories/draft-US-07-反馈与内容纠正.md">US-07</a> · 关联场景：<a href="../scenarios/draft-SC-03-反馈处理与共享资料修订.md">SC-03</a>（SC-03-03—09）· 关联规则：BR-44、BR-26、BR-45；DEC-57、65、66</p>
     <p class="meta">用户目标：看到反馈的处理结论，知道是否修订、是否已生效，以及不认可时的下一步。</p>
     <p class="note">观察重点：不要求修订时是否照样给出结果、修订是否区分“待审／生效／驳回”、异议是否由管理员接手且不自动判定原处理错误。</p>
   </section>
 
   <section class="card">
-    <h2>我的反馈（示例 4 条）</h2>
+    <h2>我的反馈（示例 5 条）</h2>
     <table class="plain">
       <thead><tr><th>反馈对象</th><th>类型</th><th>处理方</th><th>处理结果</th><th>异议</th></tr></thead>
       <tbody>
@@ -79,7 +79,7 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
           <td>会话「死锁…」第 2 轮回答</td>
           <td>回答有误</td>
           <td>平台管理员</td>
-          <td><span class="tag ok" data-stage data-state="replied">已回复</span> <span class="txt">处理结果：已核对表述，回答内容按课件修订；依据：课件第 2 页；是否需修订：否。历史回答保留原样（BR-58）。</span></td>
+          <td><span class="tag ok" data-stage data-state="replied">已回复</span> <span class="txt">处理结果：已核对表述，已核对回答与课件；依据：课件第 2 页；是否需修订：否。历史回答保留原样（BR-58）。</span></td>
           <td><button class="btn ghost" data-dispute>提出异议</button></td>
         </tr>
         <tr data-fb="fb2">
@@ -100,24 +100,31 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
           <td>《并发编程速查.pdf》</td>
           <td>资料内容有误</td>
           <td>资料维护人</td>
-          <td><span class="tag bad" data-stage data-state="replied">已回复</span> <span class="txt">处理结果：修订未通过审核，被驳回版本保留为已驳回版、不参与检索；是否需修订：待维护人再次送审。旧版仍为当前可用版（BR-58、BR-61）。</span></td>
+          <td><span class="tag bad" data-stage data-state="replied">已回复</span> <span class="txt">处理结果：修订未通过审核，被驳回版本保留为已驳回版、不参与检索；依据：新版未通过术语准确性审核；是否需修订：是，维护人修改后再次送审。旧版仍为当前可用版（BR-58、BR-61）。</span></td>
           <td><button class="btn ghost" data-dispute>提出异议</button></td>
+        </tr>
+        <tr data-fb="fb5">
+          <td>《课程复习指南.pdf》</td>
+          <td>资料内容有误</td>
+          <td>平台管理员</td>
+          <td><span class="tag" data-stage data-state="pending">待处理</span> <span class="txt">无合格当前维护人，已进入管理员待处理列表并发出站内提醒；管理员可接手或重新指定合格维护人。</span></td>
+          <td>受理前不可提出异议</td>
         </tr>
       </tbody>
     </table>
-    <div id="disputeNote"></div>
-    <div class="alert warn"><strong>阶段与回执（BR-58、SC-03-07）：</strong>每行显示当前阶段（待处理／处理中／已回复／已关闭）与结论要素（处理结果、依据说明、是否需修订）；驳回后学生看到“修订未通过、仍为旧版”，不写成“已纠正”；被驳回版本保留为已驳回版，维护人可按 SC-01-09 再次送审并形成新版本标识。关闭反馈不要求修改资料或历史回答。</div>
+    <div class="alert" id="disputeNote" role="status" hidden></div>
+    <div class="alert warn"><strong>阶段与回执（BR-58、SC-03-07）：</strong>每行显示当前阶段（待处理／处理中／已回复）与结论要素（处理结果、依据说明、是否需修订）；驳回后学生看到“修订未通过、仍为旧版”，不写成“已纠正”；被驳回版本保留为已驳回版，维护人可按 SC-01-09 再次送审并形成新版本标识。完成回复不要求修改资料或历史回答。</div>
   </section>
 
   <section class="card">
     <h2>规则要点</h2>
     <ul class="tight">
-      <li>经检查无需修订资料时，仍应给出可查询的处理结果，不为关闭反馈伪造资料变更（SC-03-06）。</li>
+      <li>经检查无需修订资料时，仍应给出可查询的处理结果，不为完成回复伪造资料变更（SC-03-06）。</li>
       <li>资料修订须经管理员审核；审核期间旧版可用，通过后关联课程统一使用新版且课程不重审（BR-26、SC-03-03、04）。</li>
       <li>驳回不使候选新版进入可用范围；反馈提交或处理结果不等于内容已纠正（SC-03-05）。</li>
       <li>办理异议由管理员接手或重新指定维护人；异议不自动判定原处理错误（BR-49、DEC-66）。</li>
       <li>处理结果记录与改写历史回答是不同义务，本阶段不默认支持改写旧答案（BR-45、DEC-58）。</li>
-      <li>异议不新建反馈：在同一反馈内回到处理中，复核后回到已回复；关闭不要求修改资料或历史回答（BR-58；DEC-81；ST-03）。</li>
+      <li>异议不新建反馈：在同一反馈内回到处理中，复核后回到已回复；回复不要求修改资料或历史回答（BR-58；DEC-81；ST-03）。</li>
       <li>修订驳回后由维护人再次送审并形成新版本标识，被驳回版本保留但不参与检索（BR-59—61）。</li>
     </ul>
   </section>
@@ -133,7 +140,7 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
   </section>
 </main>
 
-<footer class="foot">P-08 · 版本 0.1.2 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+<footer class="foot">P-08 · 版本 0.1.3 · 需求分析原型 · 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
 
 <script>
 (function () {
@@ -144,15 +151,30 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
       var stage = tr.querySelector("[data-stage]");
       var txt = tr.querySelector(".txt");
       var note = document.getElementById("disputeNote");
+      note.hidden = false;
       if (stage.dataset.state === "inprogress") {
-        note.innerHTML = "<div class='alert'>该反馈已在处理中：" + name + "。复核结论记录后回到已回复，无需重复提出（BR-58）。</div>";
+        note.textContent = "该反馈已在处理中：" + name + "。记录结论后进入已回复。";
         return;
       }
+      var originalConclusion = txt.textContent;
       stage.textContent = "处理中";
       stage.className = "tag warn";
       stage.dataset.state = "inprogress";
       txt.textContent = "已按异议回到处理中：复核结论待记录（处理结果、依据说明、是否需修订）；复核后回到已回复，不新建第二条反馈（BR-58、DEC-81）。";
-      note.innerHTML = "<div class='alert warn'>已回到处理中：" + name + "。异议在同一反馈内处理，不新建第二条反馈；按 BR-49 由管理员接手或重新指定，复核结论记录后回到已回复（BR-58；DEC-81）。</div>";
+      tr.cells[2].textContent = "平台管理员";
+      note.textContent = "已接手复核：" + name + "。";
+      var conclusion = document.createElement("button");
+      conclusion.className = "btn ghost";
+      conclusion.textContent = "模拟记录复核结论";
+      b.after(conclusion);
+      conclusion.addEventListener("click", function () {
+        stage.textContent = "已回复";
+        stage.className = "tag ok";
+        stage.dataset.state = "replied";
+        txt.textContent = "复核后维持原结论。" + originalConclusion;
+        note.textContent = "已记录复核结论：" + name + "。";
+        conclusion.remove();
+      });
     });
   });
 })();

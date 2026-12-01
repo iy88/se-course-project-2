@@ -1,6 +1,6 @@
 @startuml UCD-01
-' Version: 0.1.0
-' Version-Datetime: 2026-10-30T23:25:00+08:00
+' Version: 0.1.1
+' Version-Datetime: 2026-12-01T16:39:42+08:00
 !pragma layout smetana
 left to right direction
 skinparam defaultFontName "PingFang SC"
@@ -17,7 +17,7 @@ skinparam actor {
   BorderColor #4A6FA5
   FontSize 13
 }
-title UCD-01 系统用例总览\n依据 FR-01—07、14；US-01—07；BR-01—57；DEC-55、59—76
+title UCD-01 系统用例总览
 
 actor 学生 as Student
 actor 教师 as Teacher
