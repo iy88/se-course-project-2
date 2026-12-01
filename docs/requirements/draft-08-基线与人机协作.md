@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.48
-Version-Datetime: 2026-12-01T23:21:01+08:00
+0.1.49
+Version-Datetime: 2026-12-01T23:57:36+08:00
 -->
 
 # 8. 需求基线
@@ -21,7 +21,7 @@ Version-Datetime: 2026-12-01T23:21:01+08:00
 |---|---|---|
 | [README](../../README.md) | 0.1.18 | 项目入口与目录说明，非全组业务评审结论 |
 | [工作规范](../../AGENTS.md) | 0.1.9 | 操作规范，非业务需求确认 |
-| [主报告](../draft-需求规格说明书.md) | 0.1.27 | 由八章生成的当前工作稿 |
+| [主报告](../draft-需求规格说明书.md) | 0.1.0 | 由八章生成的当前工作稿 |
 | [概述](draft-01-项目概述.md) | 0.1.22 | 当前工作稿 |
 | [用户需求](draft-02-用户需求.md) | 0.1.24 | 当前工作稿 |
 | [领域与数据](draft-03-领域与数据.md) | 0.1.18 | 当前工作稿；类模型为候选 |
@@ -36,7 +36,7 @@ Version-Datetime: 2026-12-01T23:21:01+08:00
 | [决定修订](../appendices/evidence/E-02-关键决定修订记录.md) | 0.1.9 | REV-01—17 |
 | [资料结论](../appendices/evidence/E-03-资料范围确认结论.md) | 0.1.8 | MAT-01—26；MAT-02 按 DEC-80 更新 |
 | [定位依据](../appendices/evidence/E-04-定位反馈依据与范围复核.md) | 0.1.0 | 成员意见性质与采纳边界 |
-| [AI 索引](../appendices/ai-usage/index.md) | 0.1.34 | AI-01—14 入口与审计缺口 |
+| [AI 索引](../appendices/ai-usage/index.md) | 0.1.34 | AI-01—14 入口与审计说明 |
 | [用户故事索引](../appendices/user-stories/draft-index.md) | 0.1.6 | 7 份故事及功能覆盖 |
 | [场景索引](../appendices/scenarios/draft-index.md) | 0.1.8 | 3 组场景、26 项分支 |
 | [用例索引](../appendices/use-cases/draft-index.md) | 0.1.7 | 7 份详细用例、2 项清单级 |
