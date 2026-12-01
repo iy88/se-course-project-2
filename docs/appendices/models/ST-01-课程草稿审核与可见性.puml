@@ -1,7 +1,7 @@
 @startuml ST-01
 ' Render-Status: candidate
-' Version: 0.1.2
-' Version-Datetime: 2026-11-30T14:52:00+08:00
+' Version: 0.1.3
+' Version-Datetime: 2026-12-01T16:39:42+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -18,7 +18,7 @@ skinparam note {
   FontSize 12
 }
 hide empty description
-title ST-01 课程草稿、审核与可见性\n依据 SC-01-03—08；FR-01／03；BR-05—13／27／54—56／62／63；DEC-74—76／83
+title ST-01 课程草稿、审核与可见性
 
 state "课程" as Course {
 
@@ -27,9 +27,9 @@ state "课程" as Course {
     state "已开放" as OPEN
     [*] --> NOTOPEN
     NOTOPEN --> OPEN : 课程审核通过（首次上线）
-    OPEN --> OPEN : 更新审核通过，学生看到新版绑定\n（BR-09、55）
-    OPEN --> NOTOPEN : 下线申请经管理员审核批准\n（BR-11）
-    OPEN --> NOTOPEN : 关联资料撤下导致课程下线\n（BR-27、55；X-02）
+    OPEN --> OPEN : 更新审核通过，学生看到新版绑定
+    OPEN --> NOTOPEN : 下线申请经管理员审核批准
+    OPEN --> NOTOPEN : 关联资料撤下导致课程下线
   }
 
   --
@@ -38,11 +38,11 @@ state "课程" as Course {
     state "草稿编辑中" as EDITING
     state "已送审待批" as SUBMITTED
     [*] --> EDITING
-    EDITING --> SUBMITTED : 提交审核\n（上线／更新上线）
-    SUBMITTED --> SUBMITTED : 待审期间继续编辑，\n待审内容随之改变（BR-06）
-    SUBMITTED --> EDITING : 审核通过后保留更新草稿\n（BR-06）
-    SUBMITTED --> EDITING : 驳回并记录理由，不以退回草稿表达\n（BR-08）
-    SUBMITTED --> EDITING : 撤回后重新送审\n（BR-08）
+    EDITING --> SUBMITTED : 提交审核
+    SUBMITTED --> SUBMITTED : 待审期间继续编辑，
+    SUBMITTED --> EDITING : 审核通过后保留更新草稿
+    SUBMITTED --> EDITING : 驳回并记录理由
+    SUBMITTED --> EDITING : 撤回后重新送审
   }
 
   --
@@ -58,55 +58,5 @@ state "课程" as Course {
   }
 
 }
-
-note right of Course
-  <b>学生可见内容</b>
-  学生只看到最近一次审核通过的课程版本及其中的绑定（BR-55）；
-  不提供面向学生的历史课程版本浏览，历史版本仅用于审计追溯（BR-56）。
-  关联资料撤下导致的下线以当前上线内容中的绑定判断：
-  仅存在于草稿、尚未上线的绑定不导致本状态变化，但草稿须在重新送审前处理（BR-55）。
-end note
-
-note right of Course
-  <b>可编辑草稿与审核申请</b>
-  驳回不使课程离开"已开放"：驳回保持上线并给理由（BR-11）；
-  下线待批期间旧内容继续可见，因此本维度不设"下线待批"状态——
-  下线申请在"审核申请记录"维度表达，批准后才改变可见性（BR-11）。
-  通过前须核对所见草稿是否为最新，非最新要求刷新重审（BR-07）。
-  版本校验只适用于通过类决定；驳回与撤回不校验，
-  但审核记录标注所针对的草稿版本标识（BR-62）。
-end note
-
-note right of Course
-  <b>下线后的可编辑草稿</b>
-  下线批准后课程转为可编辑草稿，不归档；只保留选定的单一草稿（BR-11、12）。
-  发起下线申请时如存在更新版本，须询问保留哪个版本（BR-12）。
-  待批期间的编辑使该选择失效：批准前须重新确认保留对象，
-  未重新确认不得完成下线（BR-63）；若保留已上线内容，
-  须明示待批期间的编辑不再保留。
-end note
-
-note as DIM
-  <b>三个维度并行，不拼成互斥状态</b>
-  学生可见内容、可编辑草稿、审核申请记录是同一课程的三个并行维度：
-  驳回只改变审核结果，不撤下上线内容；下线批准才改变可见性；
-  待审期间编辑只改变待审内容，不改变任何人看到的内容。
-  早期"四个互斥状态"仅为讨论历史，不作为完整状态清单。
-end note
-
-note as VERIFY
-  <b>版本核对不是状态</b>
-  BR-07 的"所见草稿是否为最新"是提交通过决定时的一次判定，
-  不单设"过时"或"校验中"状态；非最新时要求刷新并重新审核。
-end note
-
-note as TBD
-  <b>版本校验与下线保留口径（已定）</b>
-  只有通过类决定校验所见版本是否为最新（BR-07、62）；
-  驳回与撤回不校验，但审核记录标注所针对的版本标识。
-  下线待批期间的编辑使申请时的保留选择失效，
-  批准前须重新确认保留对象（BR-63）。
-  依据 E-01 DEC-83（2026-11-30）。
-end note
 
 @enduml

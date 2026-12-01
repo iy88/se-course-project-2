@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.13
-Version-Datetime: 2026-11-30T23:25:00+08:00
+Version: 0.1.14
+Version-Datetime: 2026-12-01T16:44:00+08:00
 -->
 
 # 面向课程学习的智能问答与知识检索系统
@@ -31,7 +31,7 @@ Version-Datetime: 2026-11-30T23:25:00+08:00
 | docs/appendices/rendered/ | 与图源对应的 PNG 及渲染说明；已导出 ACT-01—03、UCD-01（200 DPI） |
 | docs/appendices/prototype/ | 需求分析原型及说明；11 个内容页及 1 个目录页已制作，原型人工走查 W-01 已开展 |
 | docs/appendices/evidence/ | E编号业务决定、修订关系及后续实际验证证据 |
-| docs/appendices/ai-usage/ | 11 份关键 AI 任务档案（AI-01—11）；共 77 个必要节录，其中 69 个已登记源日志行号，AI-07 3 个、AI-09 5 个待补；含模板、索引与审计缺口 |
+| docs/appendices/ai-usage/ | 12 份关键 AI 任务档案（AI-01—12）；共 85 个编号片段，其中 69 个已登记源日志行号，AI-07／09 共 8 个待补原始行号，AI-12 的 8 个片段按会话定位；含模板、索引与审计缺口 |
 | docs/draft-需求分析质量验证报告.md | A报告，记录实际确认、检查、走查及问题复核 |
 | docs/draft-AI智能体使用验证报告.md | B报告，汇总 AI 贡献、人工判断及依据 |
 | scripts/ | 从project1复制并适配的独立文档构建、PlantUML渲染、引用检查及PDF导出工具，见 [构建说明](scripts/README.md) |
