@@ -1,0 +1,33 @@
+@startuml ST-03
+' Render-Status: candidate
+' Version: 0.1.2
+' Version-Datetime: 2026-12-01T16:39:42+08:00
+skinparam defaultFontName "PingFang SC"
+skinparam dpi 200
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #4A6FA5
+skinparam state {
+  BackgroundColor #F7F9FC
+  BorderColor #4A6FA5
+  FontSize 13
+}
+skinparam note {
+  BackgroundColor #FFFDF5
+  BorderColor #C8A96A
+  FontSize 12
+}
+hide empty description
+title ST-03 反馈处理进度与异议
+
+state "待处理\n（已分派未受理）" as PENDING
+state "处理中" as INPROGRESS
+state "已回复\n（结论可查）" as REPLIED
+
+[*] --> PENDING : 提交并分派
+PENDING : 无合格维护人 → 管理员待办并站内提醒
+PENDING --> INPROGRESS : 处理方受理
+INPROGRESS --> REPLIED : 记录处理结论
+REPLIED --> INPROGRESS : 学生提出异议
+
+@enduml

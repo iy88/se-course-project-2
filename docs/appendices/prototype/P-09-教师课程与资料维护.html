@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-09 教师课程与资料维护 · 需求分析原型</title>
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-11-29T21:12:00+08:00
+Version: 0.1.2
+Version-Datetime: 2026-12-01T16:39:42+08:00
 -->
 <style>
 :root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
@@ -47,6 +47,9 @@ textarea{width:100%;min-height:80px;padding:9px 12px;border:1px solid var(--line
 table.plain{width:100%;border-collapse:collapse;font-size:13.5px}
 table.plain th,table.plain td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
 table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
+.demo-table-wrap{overflow:auto;margin-top:12px}
+.demo-table-wrap caption{text-align:left;font-weight:600;padding:8px 0}
+[data-demo-snapshots] details{padding:6px 0}
 </style>
 </head>
 <body>
@@ -73,7 +76,7 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
   <section class="card">
     <h1>P-09 教师课程与资料维护</h1>
     <p class="meta">角色：获批教师（可兼管理员）· 关联故事：<a href="../user-stories/draft-US-02-组织轻量课程.md">US-02</a>、<a href="../user-stories/draft-US-03-供给与修订共享资料.md">US-03</a> · 关联场景：<a href="../scenarios/draft-SC-01-资料供给与课程开放.md">SC-01</a>（SC-01-01—05）· 关联规则：BR-05—13、22、54—56；DEC-55、74—76</p>
-    <p class="meta">用户目标：维护本人课程条目与资料组织，把改动送交审核，并知道当前处于草稿、待审还是已上线。</p>
+    <p class="meta">用户目标：维护获授权课程条目与资料组织，把改动送交审核，并知道当前处于草稿、待审还是已上线。</p>
     <p class="note">观察重点：草稿与上线内容是否分开显示、是否始终只有一份草稿、送审前是否提示版本会被记录、待批教师是否被拦住。</p>
   </section>
 
@@ -86,6 +89,49 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
     <div class="panel" id="panel"></div>
   </section>
 
+  <section class="card" id="course-workspace" data-course-workspace aria-labelledby="course-workspace-heading">
+    <h2 id="course-workspace-heading">课程协作 · 操作系统</h2>
+    <p>课程更新驳回 · <span data-demo-reason></span></p>
+    <p data-demo-maintainers></p>
+    <div class="row">
+      <label for="demo-role">模拟身份</label>
+      <select id="demo-role" data-demo-role>
+        <option selected>张老师</option><option>李老师</option><option>王管理员</option><option>未参与课程的教师</option><option>学生</option>
+      </select>
+      <label for="demo-scenario">场景</label>
+      <select id="demo-scenario" data-demo-scenario>
+        <option value="shared">两名教师共同维护</option><option value="fallback">无维护人，管理员兜底</option>
+      </select>
+      <button class="btn ghost" type="button" data-demo-reset>重置示例</button>
+    </div>
+    <p tabindex="-1" data-demo-status></p>
+    <p role="status" data-demo-notice></p>
+    <div class="row" data-demo-actions></div>
+    <div class="demo-table-wrap" tabindex="0" role="region" aria-labelledby="item-history" data-history-region>
+      <table class="plain">
+        <caption id="item-history">事项处理历史</caption>
+        <thead><tr><th scope="col">时间</th><th scope="col">处理人</th><th scope="col">操作</th><th scope="col">进度与结果</th></tr></thead>
+        <tbody data-demo-history></tbody>
+      </table>
+    </div>
+    <section data-demo-snapshots>
+      <h3>课程历史</h3>
+      <details>
+        <summary>下线 · v2 · 已下线</summary>
+        <p>快照保留当次下线前的内容与资料引用。当前可编辑草稿 v4 独立维护。</p>
+      </details>
+      <details>
+        <summary>更新上线 · v3 · 已上线</summary>
+        <p>快照内容：操作系统课程介绍与当时的资料绑定。</p>
+        <ul><li>《死锁》· 资料 M-03 · v2 · 已撤下，内容不可打开</li><li>《同步与互斥》· 资料 M-07 · v1 · 原引用元数据保留</li></ul>
+      </details>
+      <details>
+        <summary>首次上线 · v1 · 已上线</summary>
+        <p>快照内容：课程首次对学生开放时的简介及绑定资料。</p>
+      </details>
+    </section>
+  </section>
+
   <section class="card">
     <h2>规则要点</h2>
     <ul class="tight">
@@ -94,7 +140,7 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
       <li>课程以简介 + 资料集合组织，不要求独立教学正文，也不强制章节（DEC-55、DEC-60）。</li>
       <li>资料可独立上传并送审，也可建课时同时上传绑定；审核先资料后课程（BR-15、BR-22）。</li>
       <li>资料绑定属于草稿；学生看到的是最近一次审核通过版本中的绑定（BR-55）。</li>
-      <li>教师只能申请本人课程下线；管理员可发起任何课程下线但仍须审核（BR-10）。</li>
+      <li>教师只能申请其维护的课程下线；管理员可发起任何课程下线但仍须审核（BR-10）。</li>
     </ul>
   </section>
 
@@ -115,7 +161,7 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
 (function () {
   var views = {
     course: "" +
-      "<div class='row' style='justify-content:space-between'><div><strong>操作系统</strong><div class='note'>本人课程 · 已上线（当前学生可见版本 v3）</div></div><span class='tag ok'>已上线</span></div>" +
+      "<div class='row' style='justify-content:space-between'><div><strong>操作系统</strong><div class='note'>共同维护课程 · 已上线（当前学生可见版本 v3）</div></div><span class='tag ok'>已上线</span></div>" +
       "<div class='alert'>已上线版本 v3：包含课程介绍与 3 份资料绑定。更新草稿 v4 正在同步编辑，尚未送审。</div>" +
       "<h3 style='font-size:14.5px;margin:12px 0 6px'>课程介绍（编辑草稿）</h3>" +
       "<textarea>本课程面向计算机专业低年级学生，围绕进程、同步、死锁与内存管理组织学习资料。</textarea>" +
@@ -154,7 +200,7 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
         document.getElementById("courseMsg").innerHTML = "<div class='alert'>已送审（原型模拟）：系统记录当前草稿版本；审核员提交通过决定时会核对所见版本，若草稿又被编辑则要求刷新再审（BR-07）。</div>";
       });
       panel.querySelector("[data-offline]").addEventListener("click", function () {
-        document.getElementById("courseMsg").innerHTML = "<div class='alert warn'>已提交下线申请（原型模拟）：待审核期间旧上线版本继续可见；如存在更新草稿，申请时会询问保留哪个版本（BR-12）。下线批准后课程转为可编辑草稿，不归档（BR-11）。</div>";
+        document.getElementById("courseMsg").innerHTML = "<div class='alert warn'>已提交下线申请（原型模拟）：待审核期间旧上线版本继续可见；下线批准后保留现有草稿，并生成只读课程快照（BR-11、63）。</div>";
       });
     }
   }
@@ -170,5 +216,6 @@ table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
   render("course");
 })();
 </script>
+<script src="course-maintenance-demo.js"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 @startuml CL-02
 ' Render-Status: candidate
-' Version: 0.1.1
-' Version-Datetime: 2026-11-29T21:12:00+08:00
+' Version: 0.1.6
+' Version-Datetime: 2026-12-01T16:39:42+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -18,15 +18,21 @@ skinparam note {
   FontSize 12
 }
 hide empty members
-title CL-02 课程—草稿—上线内容—资料绑定—审核\n依据 SC-01-03—08；FR-01／02／03；BR-05—13／22／25—27／54—56；DEC-74—77
+title CL-02 课程—草稿—上线内容—资料绑定—审核
 
 package "候选组 B 课程组织" {
 
   class "课程" as Course {
     课程名称
     课程介绍
-    --
-    是否开放给学生（以是否存在上线内容判断）
+  }
+
+  class "课程历史快照" as CourseSnapshot {
+    课程内容与状态
+  }
+
+  class "历史资料引用" as HistoricalReference {
+    资料引用元数据
   }
 
   class "课程内容版本" as ContentVersion {
@@ -51,8 +57,10 @@ package "候选组 B 课程组织" {
 
   class "课程审核申请" as Review {
     申请类型：上线／更新上线／下线
-    审核结果：待批／通过／驳回／撤回
+    申请状态：待批／已完结
+    审核结果：通过／驳回／撤回
     驳回理由
+    所审版本标识
   }
 
 }
@@ -73,14 +81,16 @@ package "其他候选组的边界对象" {
 
   class "审计记录" as Audit {
     变更类型
-    发生说明
+    操作者与角色
+    结论与理由
+    所针对版本标识
     --
     候选组 F，仅表达与课程变更的关系，不单独建图
   }
 
 }
 
-Course "1" *-- "1" Draft : 始终保留单一可编辑草稿（BR-06）
+Course "1" *-- "1" Draft : 始终保留单一可编辑草稿
 Course "1" *-- "0..1" LiveContent : 当前上线内容
 Course "1" *-- "0..*" Review : 提交的审核申请
 Draft --|> ContentVersion
@@ -89,65 +99,9 @@ ContentVersion "1" *-- "0..*" Binding : 绑定集合
 Binding "0..*" --> "1" Material : 绑定对象
 Review "0..*" --> "1" User : 发起人（教师／管理员）
 Review "0..*" --> "1" User : 审核人（管理员）
-Audit "0..*" --> "1" Course : 记录课程变更（BR-56）
+Audit "0..*" --> "1" Course : 记录课程变更
 
-note right of Course
-  学生访问全部已开放课程，无需加入（BR-13）。
-  学生只看到最近一次审核通过的课程版本；
-  不提供面向学生的历史课程版本浏览，历史版本仅用于审计追溯（BR-56）。
-  资料撤下的关联课程以当前上线内容中的绑定判断；
-  仅存在于草稿、尚未上线的绑定不导致已上线课程撤下，
-  但该草稿在重新送审前须处理（BR-55）。
-end note
-
-note right of Draft
-  草稿始终唯一，已上线时仍有更新草稿（BR-06）。
-  待审期间可继续编辑，编辑会改变待审内容；
-  因此通过前必须核对所见草稿是否为最新，非最新须刷新重审（BR-07）。
-  驳回不产生"退回草稿"的另一个对象，只记录审核结果与理由（BR-08）。
-end note
-
-note right of LiveContent
-  学生可见的绑定以本内容中的绑定集合为准（BR-55）。
-  更新审核通过后由新内容替代，不在学生侧保留历史版本（BR-56）。
-  课程下线批准后不再保留上线内容，课程转为可编辑草稿，不归档（BR-11）。
-end note
-
-note right of Binding
-  绑定属于内容版本，不直接挂在课程上：
-  草稿的绑定变更须随草稿送审；上线内容的绑定是审核通过的快照（BR-55）。
-  同一资料可绑定多门课程（BR-25）；建课时可同时上传并绑定，
-  但审核顺序仍为先资料后课程（BR-22、BR-54）。
-end note
-
-note bottom of Review
-  申请类型区分上线、更新上线与下线；下线同样须管理员审核确认，
-  不得绕过审核直接下线（BR-05、BR-10）。
-  下线申请时如存在更新版本，须由发起教师／管理员选择保留哪个版本，
-  课程仍只保留单一草稿（BR-12）。
-  教师只能申请本人课程下线；管理员可发起任何课程下线（BR-10）。
-end note
-
-note as VERIFY
-  <b>版本核对不是对象状态</b>
-  BR-07 的"所见草稿是否最新"是提交通过决定时的一次判定，
-  比对的是草稿的内容版本标识，不是另一个持久状态对象；
-  非最新时要求刷新并重新审核，不单建"过时"状态类。
-end note
-
-note as X02
-  <b>与资料撤下的衔接（交叉核对 X-02）</b>
-  资料撤下经审核批准后，按 BR-55 以当前上线内容中的绑定判断关联课程，
-  关联课程一并下线；该级联结果在 ST-01 的可见性维度表达。
-  仅草稿绑定涉及的情况不使已上线课程下线，只要求草稿在重新送审前处理。
-end note
-
-note as TBD
-  <b>待定与未覆盖</b>
-  【待定】下线申请期间再次编辑时，申请时的保留版本选择是否失效；
-  撤回、驳回等非通过审核操作是否也校验最新版本（BR-07 目前只定通过决定）。
-  【待定】资料多文件与多候选版本并行对绑定集合的影响。
-  【暂缓】学生课程访问统计口径（BR-17）与审计记录字段，不在此展开。
-end note
+Course "1" *-- "0..*" CourseSnapshot : 历史
+CourseSnapshot "1" *-- "0..*" HistoricalReference : 快照引用
 
 @enduml
