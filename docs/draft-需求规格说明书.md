@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.25
-Version-Datetime: 2026-12-01T23:42:30+08:00
+Version: 0.1.26
+Version-Datetime: 2026-12-02T00:01:06+08:00
 -->
 
 # 面向课程学习的智能问答与知识检索系统需求规格说明书
@@ -1243,7 +1243,7 @@ US-05-AC-01 的两个入口与失败／重试已由 SC-02-10、SC-02-11 单列�
 |---|---|---|
 | [README](../README.md) | 0.1.18 | 项目入口与目录说明，非全组业务评审结论 |
 | [工作规范](../AGENTS.md) | 0.1.7 | 操作规范，非业务需求确认 |
-| [主报告](draft-需求规格说明书.md) | 0.1.25 | 由八章生成的当前工作稿 |
+| [主报告](draft-需求规格说明书.md) | 0.1.26 | 由八章生成的当前工作稿 |
 | [概述](#chapter-01) | 0.1.21 | 当前工作稿 |
 | [用户需求](#chapter-02) | 0.1.21 | 当前工作稿 |
 | [领域与数据](#chapter-03) | 0.1.17 | 当前工作稿；类模型为候选 |
@@ -1251,14 +1251,14 @@ US-05-AC-01 的两个入口与失败／重试已由 SC-02-10、SC-02-11 单列�
 | [行为与状态](#chapter-05) | 0.1.19 | 当前工作稿；状态图为候选 |
 | [质量要求](#chapter-06) | 0.1.4 | 当前工作稿；数值阈值未定 |
 | [验收与验证](#chapter-07) | 0.1.13 | 候选验收检查情境，不代表已执行 |
-| [基线与人机协作](#chapter-08) | 0.1.46 | 本章 |
+| [基线与人机协作](#chapter-08) | 0.1.47 | 本章 |
 | [附录索引](appendices/draft-index.md) | 0.1.14 | 九类附录入口 |
 | [证据索引](appendices/evidence/index.md) | 0.1.16 | 业务决定与来源入口 |
 | [范围决定](appendices/evidence/E-01-需求范围讨论.md) | 0.1.21 | DEC-01—89 |
 | [决定修订](appendices/evidence/E-02-关键决定修订记录.md) | 0.1.8 | REV-01—16 |
 | [资料结论](appendices/evidence/E-03-资料范围确认结论.md) | 0.1.8 | MAT-01—26；MAT-02 按 DEC-80 更新 |
 | [定位依据](appendices/evidence/E-04-定位反馈依据与范围复核.md) | 0.1.0 | 成员意见性质与采纳边界 |
-| [AI 索引](appendices/ai-usage/index.md) | 0.1.22 | AI-01—12 入口与审计缺口 |
+| [AI 索引](appendices/ai-usage/index.md) | 0.1.31 | 14 份 AI 档案、93 个编号片段及审计缺口 |
 | [用户故事索引](appendices/user-stories/draft-index.md) | 0.1.3 | 7 份故事及功能覆盖 |
 | [场景索引](appendices/scenarios/draft-index.md) | 0.1.9 | 3 组场景、29 项分支 |
 | [用例索引](appendices/use-cases/draft-index.md) | 0.1.5 | 5 份详细用例、4 项清单级 |
@@ -1267,7 +1267,7 @@ US-05-AC-01 的两个入口与失败／重试已由 SC-02-10、SC-02-11 单列�
 | [渲染索引](appendices/rendered/README.md) | 0.1.6 | ACT-01—03、UCD-01 的 PNG 记录 |
 | [原型说明](appendices/prototype/README.md) | 0.1.9 | 11 个内容页、1 个目录页及走查边界 |
 | [A 报告](draft-需求分析质量验证报告.md) | 0.1.21 | 需求分析质量验证工作稿 |
-| [B 报告](draft-AI智能体使用验证报告.md) | 0.1.27 | AI 使用验证工作稿 |
+| [B 报告](draft-AI智能体使用验证报告.md) | 0.1.28 | AI 使用验证工作稿 |
 
 ### 8.3 范围与非目标
 
