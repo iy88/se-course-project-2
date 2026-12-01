@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-03 提问与流式回答 · 需求分析原型</title>
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-11-29T21:12:00+08:00
+Version: 0.1.5
+Version-Datetime: 2026-12-02T00:34:36+08:00
 -->
 <style>
 :root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
@@ -156,7 +156,7 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
   </section>
 </main>
 
-<footer class="foot">P-03 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+<footer class="foot">P-03 · 版本 0.1.5 · 需求分析原型 · 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
 
 <script>
 (function () {
@@ -175,7 +175,7 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
     "需要注意，四个条件同时成立只是死锁可能发生的必要条件，实际是否发生还取决于推进顺序。"
   ];
   var emptyText = [
-    "课程资料中没有找到与“分布式锁”相关的内容。",
+    "［通用知识补充，无课程资料支持］课程资料中没有找到与“分布式锁”相关的内容。",
     "以下是通用解释：分布式锁是在多进程或多机器之间协调互斥的机制，常见做法包括基于一致性存储的租约锁和基于时钟的租约。它不只是单机互斥锁的延伸，还涉及失效检测与时钟偏差问题。",
     "以上内容不属于课程资料支持的范围；如需纳入课程，可由课程教师补充相关资料。"
   ];
@@ -263,9 +263,12 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
   function finishAnswer(empty) {
     setStatus("已完成 · 回答结束（原型模拟）", "done");
     if (empty) {
-      scopeBox.innerHTML = "<div class='scope generic'><strong>支持范围：</strong>本次检索未命中已审可用资料；以下为通用补充，不属于资料支持，因此不提供资料引用。</div>";
+      scopeBox.innerHTML = "<div class='scope generic'><strong>支持范围：</strong>通用知识补充，无课程资料支持；不显示资料名称、课程名或引用标记（U-02；BR-23、29；DEC-90）。</div>";
     } else {
-      scopeBox.innerHTML = "<div class='scope'><strong>支持范围：</strong>四个条件与银行家算法的对应关系来自《第4章-死锁.pdf》；课程名可选显示为“操作系统”。</div>";
+      var courseLine = state.entry === "course"
+        ? "课程名可选显示为“操作系统”。"
+        : "本次为直接提问，无课程上下文，因此不显示课程名（不虚构课程归属）。";
+      scopeBox.innerHTML = "<div class='scope'><strong>支持范围：</strong>四个条件与银行家算法的对应关系来自《第4章-死锁.pdf》；" + courseLine + "</div>";
       renderCites();
     }
     document.getElementById("followWrap").style.display = "block";
@@ -281,7 +284,7 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
     answer.appendChild(retry);
     var n = document.createElement("p");
     n.className = "note";
-    n.textContent = "原型只模拟可见交互：重试是否新建回答、已输出部分是否保留（U-03）仍未确定，页面不预设记录口径。";
+    n.textContent = "失败轮次不形成有效回答，已输出部分标记为未完成并从可回看回答中排除；重试成功形成一条新的完成回答，历史中保留 1 条问题与 1 条完成回答（U-03；DEC-91）。";
     answer.appendChild(n);
     cites.innerHTML = "";
     scopeBox.innerHTML = "";
@@ -335,8 +338,19 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
   });
 
   document.getElementById("ask2").addEventListener("click", function () {
+    var q = document.getElementById("q2").value.trim() || "如果只满足其中三个条件，还会发生死锁吗？";
     var note = document.getElementById("followNote");
-    note.innerHTML = "<div class='alert warn'>追问已提交（原型模拟）。系统理解原对话，但重新检索当前已审可用资料；若新回答依据与旧回答不同，应在此处明确提示依据变化（BR-48、DEC-64）。</div>";
+    note.innerHTML =
+      "<div class='alert warn'><strong>本轮依据与上一轮不同：</strong>新增《数据结构-第3讲：并发基础.pdf》；不再引用《实验指导（已撤下）.pdf》；《第4章-死锁.pdf》由 v2 更新为 v3。提示位于新回答起始处，不替代出处展示（U-06；BR-48；DEC-64；DEC-93）。</div>" +
+      "<article style='margin-top:10px;border:1px solid #d8e1ef;border-radius:10px;padding:12px 14px;background:#fff'>" +
+      "<p style='font-weight:600;margin:0 0 8px' data-follow-question></p>" +
+      "<p style='margin:0 0 8px'>答：不会必然发生。四个条件是必要条件而非充分条件：缺少任一条件时不可能进入死锁；四条件同时存在时，是否发生还取决于资源分配与推进顺序，课件里银行家算法的例子就是在说明这一点。</p>" +
+      "<div style='display:flex;gap:8px;flex-wrap:wrap'>" +
+      "<span style='border:1px solid #d8e1ef;background:#fafcff;border-radius:8px;padding:5px 9px;font-size:12.5px'><strong>《第4章-死锁.pdf》</strong><span style='display:block;font-size:11.5px;color:#5b6b80'>当前可用版 v3</span></span>" +
+      "<span style='border:1px solid #d8e1ef;background:#fafcff;border-radius:8px;padding:5px 9px;font-size:12.5px'><strong>《数据结构-第3讲：并发基础.pdf》</strong><span style='display:block;font-size:11.5px;color:#5b6b80'>新增引用</span></span>" +
+      "</div></article>";
+    note.querySelector("[data-follow-question]").textContent = "问：" + q;
+    note.scrollIntoView({ block: "nearest" });
   });
 
   document.querySelectorAll("#entry button").forEach(function (b) {

@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-06 历史会话详情 · 需求分析原型</title>
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-11-29T21:12:00+08:00
+Version: 0.1.3
+Version-Datetime: 2026-12-02T00:34:36+08:00
 -->
 <style>
 :root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
@@ -133,13 +133,13 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
   </section>
 </main>
 
-<footer class="foot">P-06 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+<footer class="foot">P-06 · 版本 0.1.3 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
 
 <script>
 (function () {
   document.getElementById("ask2").addEventListener("click", function () {
     var box = document.getElementById("follow");
-    box.innerHTML = "<div class='alert warn'><strong>依据变化提示（原型模拟）：</strong>本次回答基于当前可用版的《第4章-死锁.pdf》，与原回答引用的 v2 版本可能不同；已撤下的《实验指导》不参与本次检索。</div>" +
+    box.innerHTML = "<div class='alert warn'><strong>本轮依据与上一轮不同：</strong>《第4章-死锁.pdf》由 v2 更新为 v3；不再引用《实验指导（已撤下）.pdf》。提示位于新回答起始处，不替代出处展示（U-06；BR-48；DEC-64；DEC-93）。</div>" +
       "<div class='turn' style='margin-top:10px'><p class='q'>问：如果只满足其中三个条件，还会发生死锁吗？</p>" +
       "<p class='a'>答：不会必然发生。四个条件是必要条件而非充分条件：缺任一条件时不可能进入死锁；四条件同时存在时是否发生还取决于资源分配与推进顺序。</p>" +
       "<div class='cites'><span class='cite'><strong>《第4章-死锁.pdf》</strong><span class='sub'>当前可用版 v3</span></span></div></div>";

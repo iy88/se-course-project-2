@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-07 反馈提交 · 需求分析原型</title>
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-11-29T21:12:00+08:00
+Version: 0.1.2
+Version-Datetime: 2026-12-01T22:39:59+08:00
 -->
 <style>
 :root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
@@ -77,6 +77,7 @@ textarea{width:100%;min-height:90px;padding:10px 12px;border:1px solid var(--lin
     <label class="opt on"><input type="radio" name="kind" value="answer" checked>回答有误 —— 内容错误、遗漏或与资料不符</label>
     <label class="opt"><input type="radio" name="kind" value="cite">引用不当 —— 引用了不相关或不该引用的资料</label>
     <label class="opt"><input type="radio" name="kind" value="material">资料内容有误 —— 课件本身存在错误或过期内容</label>
+    <label id="fallbackOption" hidden><input type="checkbox" id="fallback">模拟提交时无合格的当前维护人</label>
     <div class="alert" id="route">由平台管理员处理回答与引用问题。</div>
   </section>
 
@@ -113,7 +114,7 @@ textarea{width:100%;min-height:90px;padding:10px 12px;border:1px solid var(--lin
   </section>
 </main>
 
-<footer class="foot">P-07 · 版本 0.1.0 · 需求分析原型（未走查）· 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
+<footer class="foot">P-07 · 版本 0.1.2 · 需求分析原型 · 关联 <a href="../scenarios/draft-index.md">场景索引</a> · <a href="README.md">原型说明</a></footer>
 
 <script>
 (function () {
@@ -127,17 +128,20 @@ textarea{width:100%;min-height:90px;padding:10px 12px;border:1px solid var(--lin
     r.addEventListener("change", function () {
       document.querySelectorAll("label.opt").forEach(function (l) { l.classList.remove("on"); });
       r.closest("label.opt").classList.add("on");
+      document.getElementById("fallbackOption").hidden = r.value !== "material";
       route.textContent = texts[r.value];
     });
   });
 
   document.getElementById("submit").addEventListener("click", function () {
     var kind = document.querySelector("input[name=kind]:checked").value;
-    var who = kind === "material" ? "对应资料维护人（共享资料不固定归课程教师）" : "平台管理员";
+    var fallback = kind === "material" && document.getElementById("fallback").checked;
+    var who = kind === "material" && !fallback ? "对应资料维护人（共享资料不固定归课程教师）" : "平台管理员";
     document.getElementById("result").innerHTML =
       "<div class='done' style='margin-top:12px'>" +
       "<strong>已提交（原型模拟）。</strong><br>" +
       "反馈类型：" + (kind === "material" ? "资料内容有误" : kind === "cite" ? "引用不当" : "回答有误") + "；分派对象：" + who + "。<br>" +
+      (fallback ? "转派原因：无合格当前维护人。同一反馈已列入管理员待处理列表，并发出站内提醒（模拟）。管理员可接手或重新指定合格维护人。<br>" : "") +
       "当前状态：待处理。处理结果可在 <a href='P-08-反馈结果查询.html'>P-08</a> 查询；本页不承诺处理时限，也不表示问题已经确认或资料已经修订。" +
       "</div>";
   });
