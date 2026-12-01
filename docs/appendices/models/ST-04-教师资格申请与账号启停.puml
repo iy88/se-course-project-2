@@ -1,0 +1,34 @@
+@startuml ST-04
+' Render-Status: candidate
+' Version: 0.1.0
+' Version-Datetime: 2026-12-01T21:45:28+08:00
+skinparam defaultFontName "PingFang SC"
+skinparam dpi 200
+skinparam shadowing false
+title ST-04 教师资格申请与账号启停
+
+state "教师资格申请" as Application {
+  state "待处理" as Pending
+  state "已批准" as Approved
+  state "已驳回" as Rejected
+  [*] --> Pending : 用户提交新申请
+  Pending --> Approved : 管理员核实并批准
+  Pending --> Rejected : 管理员驳回并记录理由
+  note right of Rejected
+    补正后可提交另一条申请。
+    原申请保留为已驳回。
+  end note
+}
+state "账号状态" as Account {
+  state "启用" as Enabled
+  state "停用" as Disabled
+  Enabled --> Disabled : 管理员停用
+  Disabled --> Enabled : 管理员启用
+  note right of Disabled
+    停用期间禁止登录。
+    重置密码不改变账号状态。
+    启停均保留角色和资格。
+  end note
+}
+
+@enduml

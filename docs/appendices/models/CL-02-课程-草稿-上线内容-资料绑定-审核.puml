@@ -1,7 +1,7 @@
 @startuml CL-02
 ' Render-Status: candidate
-' Version: 0.1.6
-' Version-Datetime: 2026-12-01T16:39:42+08:00
+' Version: 0.1.7
+' Version-Datetime: 2026-12-01T21:45:28+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -51,6 +51,16 @@ package "候选组 B 课程组织" {
     学生可见的来源
   }
 
+  class "章" as Chapter {
+    章标题
+    目录分组
+  }
+
+  class "节" as Section {
+    节标题
+    独立页面
+  }
+
   class "资料绑定" as Binding {
     绑定内容说明
   }
@@ -95,7 +105,14 @@ Course "1" *-- "0..1" LiveContent : 当前上线内容
 Course "1" *-- "0..*" Review : 提交的审核申请
 Draft --|> ContentVersion
 LiveContent --|> ContentVersion
-ContentVersion "1" *-- "0..*" Binding : 绑定集合
+ContentVersion "1" *-- "0..*" Chapter : 可选章目录
+Chapter "1" *-- "1..*" Section : 组织节页面
+ContentVersion "0..1" *-- "0..*" Binding : 课程直接绑定
+Section "0..1" *-- "0..*" Binding : 节绑定
+note right of Binding
+  每条绑定归属课程内容版本或节。
+  章只组织目录，不直接绑定资料。
+end note
 Binding "0..*" --> "1" Material : 绑定对象
 Review "0..*" --> "1" User : 发起人（教师／管理员）
 Review "0..*" --> "1" User : 审核人（管理员）

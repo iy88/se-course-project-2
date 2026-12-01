@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.4
-Version-Datetime: 2026-10-30T23:25:00+08:00
+Version: 0.1.5
+Version-Datetime: 2026-12-01T21:45:28+08:00
 -->
 
 # 图文件目录
@@ -17,4 +17,4 @@ Version-Datetime: 2026-10-30T23:25:00+08:00
 
 ## 当前项目材料
 
-[图索引](draft-index.md)已登记 ACT-01—03 三张活动图和 UCD-01 用例总览图（源文件在本目录，PNG 在 [rendered](../rendered/README.md)）；CL-01—03、ST-01—02 为类分析候选源文件，按当前决定暂不导出 PNG。
+[图索引](draft-index.md)已登记 ACT-01—03 三张活动图和 UCD-01 用例总览图（源文件在本目录，PNG 在 [rendered](../rendered/README.md)）；CL-01—04、ST-01—04 为类分析候选源文件，按当前决定暂不导出 PNG。
