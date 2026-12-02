@@ -2,7 +2,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | 组长已确认 React、全站 Ant Design（antd）与问答使用 assistant-ui（`@assistant-ui/react`）。组长已确认 Zustand 与 TanStack Query。组长已确认 TanStack Router，接入在公共骨架中验证；TASK-002 负责协调公共接入。 |
+| 状态 | 袁尚峰已确认 React、全站 Ant Design（antd）与问答使用 assistant-ui（`@assistant-ui/react`）。袁尚峰已确认 Zustand 与 TanStack Query。袁尚峰已确认 TanStack Router，接入在公共骨架中验证；金婉怡（TASK-002）负责协调公共接入。 |
 | 关联 | [Issue #11](https://github.com/iy88/se-course-project-2/issues/11)、[TASK-002 工程骨架](../../tasks/TASK-002-账号教师资格与公共工程骨架.md)、[问答接口](../../detailed-design/interfaces/问答与历史.md) |
 | 生效范围 | 替代 ADR-01 前端栈中 Vue、Vue Router 和 Pinia 的组合。Rsbuild、Axios、Spring、Session 和 QA 接口维持现行设计。 |
 
