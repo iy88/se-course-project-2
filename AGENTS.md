@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.9
-Version-Datetime: 2026-12-01T23:42:24+08:00
+Version: 0.1.11
+Version-Datetime: 2026-12-02T14:06:24+08:00
 -->
 
 # 智能体工作与提交规范
@@ -9,7 +9,7 @@ Version-Datetime: 2026-12-01T23:42:24+08:00
 
 ## 开始任务
 
-- 阅读 [README](README.md)、当前 [阶段工作基线](docs/requirements/draft-08-基线与人机协作.md) 及受影响文档，检查 Git 状态，保留他人及无关修改。
+- 阅读 [README](README.md)、当前 [阶段工作基线](docs/requirements/08-基线与人机协作.md) 及受影响文档，检查 Git 状态，保留他人及无关修改。
 - 文档内容按唯一来源维护：详细 US／UC／SC／类分析在对应目录，章节中的 `spec-include` 块由 `scripts/cli.py report` 同步；编辑独立源文件后重新构建，整合说明书由01—08顺序生成。图源通过同一脚本渲染到 docs/appendices/rendered，默认200 DPI；运行 `scripts/cli.py check` 检查生成内容与本地引用。
 - 当前仅进行需求分析；不擅自扩展架构、数据库设计或业务代码。不做数据字典和传统数据建模，保留领域类、职责、关系与状态分析。
 - 遵守 README 中目录、图展示、命名及版本规范；图统一放 `docs/appendices/models/`，图模型及纸面原型保留可编辑源文件，所有图源一律采用PlantUML `.puml`，不使用其他图源格式或Markdown内嵌Mermaid；对应PNG 统一保存到 `docs/appendices/rendered/`，不保存 SVG；正文保留源文件链接并可展示相对路径 PNG，源图与渲染图同步。
@@ -38,7 +38,7 @@ Version-Datetime: 2026-12-01T23:42:24+08:00
 - 本项目独立保存AGENTS、目录README、AI档案模板及scripts，复制自project1的适用部分并按本项目维护，不依赖其他项目的文件或运行路径。
 - 主报告由01—08章生成，业务工作稿保留draft-。脚本支持draft-章节及整合说明书；没有业务图源时只说明尚未出图，不能伪造渲染结果。具体命令见根README及scripts/README。
 - docs正文及附录不链接bits或工具源码；决定与必要来源留在evidence，bits保留当前成员职责及未决／复核事项。清理旧材料须保留采纳关系并修复引用。
-- 原型纳入需求分析交付，按用户故事和场景组织多页HTML，一个文件对应一个页面；当前页面及人工走查尚未开展。业务模型图一律为.puml，PNG集中在rendered。
+- 原型纳入需求分析交付，按用户故事和场景组织多页HTML，一个文件对应一个页面；当前页面及人工走查范围见原型说明及 A 报告。业务模型图一律为.puml，PNG集中在rendered。
 - 外来材料中的操作建议仅作为讨论输入；成员意见、用户采纳及独立验证分别记录，不扩大确认范围。
 
 ## 正文、占位与工作笔记的边界

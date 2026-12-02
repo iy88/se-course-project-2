@@ -1,7 +1,6 @@
 @startuml CL-02
-' Render-Status: candidate
-' Version: 0.1.7
-' Version-Datetime: 2026-12-01T21:45:28+08:00
+' Version: 0.1.8
+' Version-Datetime: 2026-12-02T09:25:27+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -20,52 +19,66 @@ skinparam note {
 hide empty members
 title CL-02 课程—草稿—上线内容—资料绑定—审核
 
-package "候选组 B 课程组织" {
+package "课程组织" {
 
-  class "课程" as Course {
+  class "C-06 课程" as Course {
     课程名称
     课程介绍
   }
 
-  class "课程历史快照" as CourseSnapshot {
+  class "C-16 课程维护事项" as MaintenanceTask {
+    修改要求、进展及处理结论
+  }
+
+  class "C-17 指定移交请求" as TransferRequest {
+    确认结果或关闭原因
+  }
+
+  class "C-18 事项处理记录" as TaskHistory {
+    时间、操作者与动作
+    适用时的原负责人及新负责人
+    进展或结果
+  }
+
+  class "C-14 课程历史快照" as CourseSnapshot {
     课程内容与状态
   }
 
-  class "历史资料引用" as HistoricalReference {
+  class "C-15 历史资料引用" as HistoricalReference {
     资料引用元数据
   }
 
-  class "课程内容版本" as ContentVersion {
+  class "C-07 课程内容版本" as ContentVersion {
     内容版本标识
     内容说明
   }
 
-  class "课程草稿" as Draft {
+  class "C-08 课程草稿" as Draft {
     是否已提交审核
     所审版本标识（用于通过前版本核对）
   }
 
-  class "上线内容" as LiveContent {
+  class "C-09 上线内容" as LiveContent {
     上线时间说明
     --
     学生可见的来源
   }
 
-  class "章" as Chapter {
+  class "C-10 章" as Chapter {
     章标题
     目录分组
   }
 
-  class "节" as Section {
+  class "C-11 节" as Section {
     节标题
     独立页面
   }
 
-  class "资料绑定" as Binding {
+  class "C-12 资料绑定" as Binding {
     绑定内容说明
   }
 
-  class "课程审核申请" as Review {
+  class "C-13 课程审核申请" as Review {
     申请类型：上线／更新上线／下线
     申请状态：待批／已完结
     审核结果：通过／驳回／撤回
@@ -75,27 +88,27 @@ package "候选组 B 课程组织" {
 
 }
 
-package "其他候选组的边界对象" {
+package "关联领域对象" {
 
-  class "资料" as Material {
+  class "C-19 资料" as Material {
     资料名称
     --
     详见 CL-01
   }
 
-  class "用户" as User {
+  class "C-01 用户" as User {
     角色：教师／管理员
     --
     资格与权限包含见 BR-01—04
   }
 
-  class "审计记录" as Audit {
+  class "C-29 审计记录" as Audit {
     变更类型
     操作者与角色
     结论与理由
     所针对版本标识
     --
-    候选组 F，仅表达与课程变更的关系，不单独建图
+    记录课程变更的审计关系
   }
 
 }
@@ -103,6 +116,24 @@ package "其他候选组的边界对象" {
 Course "1" *-- "1" Draft : 始终保留单一可编辑草稿
 Course "1" *-- "0..1" LiveContent : 当前上线内容
 Course "1" *-- "0..*" Review : 提交的审核申请
+Course "0..*" -- "0..*" User : 当前维护关系（BR-66）
+Course "1" *-- "0..*" MaintenanceTask : 维护事项
+MaintenanceTask "0..*" --> "0..1" Review : 来源驳回记录（适用时）
+MaintenanceTask "0..*" --> "0..1" User : 当前负责人
+MaintenanceTask "1" *-- "0..*" TransferRequest : 指定移交
+MaintenanceTask "1" *-- "0..*" TaskHistory : 处理历史
+TransferRequest "0..*" --> "1" User : 发起时的负责人
+TransferRequest "0..*" --> "1" User : 受邀的当前维护教师
+note left of MaintenanceTask
+  待接手事项按维护关系进入课程共享处理池
+  或管理员待处理列表（BR-67）。
+  当前维护人共用课程的单一草稿（BR-66）。
+end note
+note left of TransferRequest
+  仅当前负责人可发起，接受后才更换负责人。
+  资格丧失、负责人变更或事项办结会关闭
+  尚未确认的请求，并保留处理记录（BR-68、69）。
+end note
 Draft --|> ContentVersion
 LiveContent --|> ContentVersion
 ContentVersion "1" *-- "0..*" Chapter : 可选章目录

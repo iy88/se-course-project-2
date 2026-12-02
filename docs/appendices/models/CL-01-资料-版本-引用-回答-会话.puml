@@ -1,7 +1,6 @@
 @startuml CL-01
-' Render-Status: candidate
-' Version: 0.1.6
-' Version-Datetime: 2026-12-01T22:01:51+08:00
+' Version: 0.1.9
+' Version-Datetime: 2026-12-02T14:07:28+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -20,9 +19,9 @@ skinparam note {
 hide empty members
 title CL-01 资料—版本—引用—回答—会话
 
-package "候选组 C 资料与版本" {
+package "资料与版本" {
 
-  class "资料" as Material {
+  class "C-19 资料" as Material {
     资料名称
     关联限制开关
     --
@@ -30,56 +29,57 @@ package "候选组 C 资料与版本" {
     是否可被新课程关联
   }
 
-  class "资料版本" as MaterialVersion {
+  class "C-20 资料版本" as MaterialVersion {
     版本标识
-    审核结果：候选／通过／驳回／撤回
+    送审状态：在审候选版
+    审核结果：通过／驳回／撤回
     生效说明
     --
     是否为当前可用版
   }
 
-  class "资料审核记录" as MaterialReview {
+  class "C-21 资料审核记录" as MaterialReview {
     审核人、审核时间
     审核结论、理由
   }
 
-  class "文件" as File {
+  class "C-22 文件" as File {
     文件名
     文件类型
     可提取文字
   }
 
-  class "课程" as Course {
+  class "C-06 课程" as Course {
     课程名称
   }
 
 }
 
-package "候选组 D 问答与引用" {
+package "问答与引用" {
 
-  class "用户" as User {
+  class "C-01 用户" as User {
     角色：学生／教师／管理员
     --
     资格与权限包含
   }
 
-  class "学习会话" as Session {
+  class "C-23 学习会话" as Session {
     是否已由学生删除
   }
 
-  class "问题" as Question {
+  class "C-24 问题" as Question {
     提问内容
     入口：课程上下文／直接提问
   }
 
-  class "回答" as Answer {
+  class "C-25 回答" as Answer {
     回答内容
     生成状态：处理中／完成／失败可重试
     依据性质：资料支持／通用补充
     支持范围说明
   }
 
-  class "引用" as Citation {
+  class "C-26 引用" as Citation {
     引用来源信息：资料名称、可选课程名、版本标识
   }
 
@@ -92,15 +92,22 @@ MaterialVersion "1" *-- "0..1" MaterialReview : 审核决定
 Material "0..*" -- "0..*" Course : 课程绑定（仅草稿侧，见 CL-02）
 Material "0..*" -- "1" User : 当前维护人，课程绑定不改变
 User "1" -- "0..*" Session : 会话归属，仅本人查看
-Session "1" *-- "1..*" Question
-Question "1" o-- "0..*" Answer : 每次提问的回答
+Session "1" *-- "1..*" Question : 问题版本
+Question "1" o-- "0..*" Answer : 同一问题版本的并行回答
+Answer "0..1" <-- "0..*" Question : 追问接续的具体回答版本
+note bottom of Session
+  用户与助手消息共用版本语义（DEC-108）。
+  编辑形成并行问题版本；重试形成并行回答版本。
+  当前路径从所选末端沿实际前序回溯。
+  失败版本保留片段，默认不进入后续调用上下文。
+end note
 Answer "1" *-- "0..*" Citation : 资料支持部分的依据
 Citation "0..*" --> "1" MaterialVersion : 生成当时所依据的具体版本
 
 note as RetryRecord
   失败后重试沿用原问题。
-  重试成功时，历史保留原问题及完成回答。
-  未完成输出不作为历史回答条目。
+  重试成功后，当前路径显示原问题及完整回答。
+  已输出片段可在失败版本中回看。
   失败与成功分别记录为 LLM 调用结果。
 end note
 

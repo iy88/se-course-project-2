@@ -1,7 +1,6 @@
 @startuml CL-03
-' Render-Status: candidate
-' Version: 0.1.6
-' Version-Datetime: 2026-12-01T22:01:51+08:00
+' Version: 0.1.7
+' Version-Datetime: 2026-12-02T09:25:27+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -17,53 +16,50 @@ skinparam note {
   BorderColor #C8A96A
   FontSize 12
 }
+skinparam nodesep 55
+skinparam ranksep 85
 hide empty members
 title CL-03 反馈、处理与资料修订
 
-package "候选组 E 反馈与修订" {
 
-  class "反馈" as Feedback {
-    问题说明
-    学生所选问题类型
-    处理结论
-  }
-
-  class "反馈类型" as FeedbackType {
-    回答有误
-    引用不当
-    资料内容有误
-  }
-
+class "C-27 反馈" as Feedback {
+  问题说明
+  学生所选问题类型
+  处理结论
 }
 
-package "其他候选组的对象（关系边界）" {
-
-  class "回答" as Answer
-
-  class "引用" as Citation
-
-  class "问题" as Question
-
-  class "资料" as Material
-
-  class "资料版本" as MaterialVersion
-
-  class "用户" as User {
-    角色：学生／资料维护者／管理员
-  }
-
+class "C-28 反馈类型" as FeedbackType {
+  回答有误
+  引用不当
+  资料内容有误
 }
 
-Feedback "0..*" --> "1" FeedbackType : 学生所选类型
-Feedback "0..*" --> "1" User : 提交者（学生）
-Feedback "0..*" --> "0..1" User : 当前处理者，按类型分派
-Feedback "0..*" --> "0..1" Answer : 回答有误
-Feedback "0..*" --> "0..1" Citation : 引用不当
-Feedback "0..*" --> "0..1" Material : 资料内容有误
-Feedback "0..1" --> "0..*" MaterialVersion : 处理中发起的修订送审
-Feedback "0..*" -- "0..*" Question : 该反馈处理所必需的问答
 
-note as FeedbackVersion
+class "C-25 回答" as Answer
+
+class "C-26 引用" as Citation
+
+class "C-24 问题" as Question
+
+class "C-19 资料" as Material
+
+class "C-20 资料版本" as MaterialVersion
+
+class "C-01 用户" as User {
+  角色：学生／资料维护者／管理员
+}
+
+Feedback "0..*" -up-> "1" FeedbackType : 学生所选类型
+Feedback "0..*" -up-> "1" User : 提交者（学生）
+Feedback "0..*" -right-> "0..1" User : 当前处理者
+Feedback "0..*" -left-> "0..1" Answer : 回答有误
+Feedback "0..*" -left-> "0..1" Citation : 引用不当
+Feedback "0..*" -down-> "0..1" Material : 资料内容有误
+Feedback "0..1" -down-> "0..*" MaterialVersion : 处理中发起的修订送审
+Feedback "0..*" -right- "0..*" Question : 该反馈处理所必需的问答
+
+note right of Feedback
+  按反馈类型分派当前处理者。
   每条反馈保留提交时相关问答原文与版本。
   多条反馈分别保留自身关联的记录。
   原会话删除或某条反馈完结不改变其他反馈的记录。

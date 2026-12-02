@@ -1,22 +1,21 @@
 @startuml CL-04
-' Render-Status: candidate
-' Version: 0.1.0
-' Version-Datetime: 2026-12-01T21:45:28+08:00
+' Version: 0.1.1
+' Version-Datetime: 2026-12-02T09:25:27+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
 title CL-04 用户-教师资格-账号状态
 
-class "用户账号" as Account {
+class "C-02 用户账号" as Account {
   账号状态：启用／停用
   当前角色
 }
-class "教师资格申请" as Application {
+class "C-03 教师资格申请" as Application {
   申请状态：待处理／已批准／已驳回
   驳回理由
 }
-class "有效教师资格" as Qualification
-class "管理员角色" as Admin
+class "C-04 有效教师资格" as Qualification
+class "C-05 管理员角色" as Admin
 Account "1" -- "0..*" Application : 提交并查看本人申请
 Account "1" -- "0..1" Qualification : 当前有效资格
 Application "0..*" --> "0..1" Admin : 核实并作出决定
