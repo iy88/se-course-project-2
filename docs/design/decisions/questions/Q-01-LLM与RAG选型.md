@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-12-02T16:18:24+08:00
+Version: 0.1.2
+Version-Datetime: 2026-12-02T18:50:41+08:00
 -->
 
 # Q-01 LLM 与 RAG 技术选型
