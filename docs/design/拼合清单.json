@@ -1,0 +1,49 @@
+{
+  "documents": [
+    {
+      "id": "architecture",
+      "title": "软件架构设计方案_讨论稿",
+      "output": "软件架构设计方案_讨论稿.md",
+      "sources": [
+        "architecture/01-设计依据与目标.md",
+        "architecture/02-总体架构与模块职责.md",
+        "architecture/03-模块协作与关键业务流程.md",
+        "architecture/04-数据架构.md",
+        "architecture/05-部署与运行架构.md",
+        "architecture/06-质量要求实现策略.md",
+        "architecture/07-技术栈独立的应用架构.md"
+      ]
+    },
+    {
+      "id": "decisions",
+      "title": "架构确认与决策记录",
+      "output": "架构确认与决策记录.md",
+      "sources": [
+        "decisions/01-确认与决策索引.md"
+      ]
+    },
+    {
+      "id": "interfaces",
+      "title": "接口与关键设计说明书",
+      "output": "接口与关键设计说明书.md",
+      "sources": [
+        "detailed-design/01-需求与接口映射.md",
+        "设计约束与检查规则.md",
+        "detailed-design/02-共享接口约定.md",
+        "detailed-design/03-公共契约交付清单.md",
+        "detailed-design/04-并行对接与交界归属.md"
+      ]
+    },
+    {
+      "id": "plan",
+      "title": "分阶段实现与测试计划",
+      "output": "分阶段实现与测试计划.md",
+      "sources": [
+        "implementation-plan/01-阶段划分与依赖.md",
+        "implementation-plan/02-测试策略与依据.md",
+        "implementation-plan/03-阶段准入与验收安排.md",
+        "implementation-plan/04-最终部署验收安排.md"
+      ]
+    }
+  ]
+}

@@ -25,7 +25,7 @@ def main(argv=None) -> int:
         command.add_argument("--force", action="store_true")
         if name != "render":
             command.add_argument("--documents", choices=("requirements", "design", "all"),
-                                 default="requirements", help="document group to generate or check")
+                                 default="all", help="document group to generate or check")
     commands.add_parser("pdf", help="incrementally export or check PDFs",
                         parents=[pdf.build_parser()], add_help=False)
     options = parser.parse_args(argv)

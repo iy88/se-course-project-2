@@ -1,6 +1,6 @@
 <!--
-Version: 0.2.3
-Version-Datetime: 2026-12-02T14:06:24+08:00
+Version: 0.2.4
+Version-Datetime: 2026-12-02T14:54:38+08:00
 -->
 
 # 文档构建
@@ -108,3 +108,16 @@ python3 scripts/cli.py pdf --force --only docs/requirements/01-项目概述.md
 源文件及当前工作区内容是实际输入；有变化时从唯一源同步章节、说明书及有关图稿，不能只改生成块。report／check通过说明生成内容与引用在所查范围内一致，不证明业务、人工观察或系统实现已经验证。
 
 批量PDF前先选择包含中文文件名、跨文件／页内锚点、图片及宽表的代表样本，检查真实PDF字体、版面与跳转；随后按实际范围增量导出和检查。依赖摘要及缓存用于判断是否重建，不能代替内容验收。没有执行的导出、读图或人工观察在交接中明确注明，不登记为通过。
+
+
+## 设计文档工具
+
+设计章节与四份拼合输出由 [拼合清单](../docs/design/拼合清单.json) 定义，架构基线版单独维护。
+
+```text
+python3 scripts/cli.py report --documents design
+python3 scripts/cli.py check --documents design
+python3 scripts/cli.py check
+```
+
+参考 [设计基线索引](../docs/design/基线索引.md) 查找模板和交付入口。
