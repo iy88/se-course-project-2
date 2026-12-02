@@ -28,7 +28,7 @@ Version-Datetime: 2026-12-02T16:20:57+08:00
 |---|---|
 | 账号与资格 | 在关键设计与接口目录交付注册、登录、密码重置、账号启停、教师资格审批与补正的页面、状态、接口及权限。 |
 | Session 与接入 | 按 Project1 模式细化 Cookie／CSRF、当前身份、撤销及依赖错误，交付匿名、学生、待批教师、教师、管理员和停用样例。 |
-| 公共工程骨架 | 交 monorepo 模块布局、共用本地开发配置及 Flyway 脚本目录和编号的设计说明，列出 CI/CD 计划调用的构建、测试和迁移入口。 |
+| 公共工程骨架 | 交 monorepo 模块布局、共用本地开发配置及 Flyway 脚本目录和编号的设计说明，列出 CI/CD 计划调用的构建、测试和迁移入口。前端按 [ADR-02](../decisions/adr/ADR-02-React前端栈.md) 接入 TanStack Router、共享 Axios 客户端和 TanStack Query，实时问答的 Zustand store 由 TASK-001 维护。 |
 
 ## 验证与完成标准
 
