@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-03 提问与流式回答 · 需求分析原型</title>
 <!--
-Version: 0.1.5
-Version-Datetime: 2026-12-02T00:34:36+08:00
+Version: 0.1.6
+Version-Datetime: 2026-12-02T13:50:41+08:00
 -->
 <style>
 :root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
@@ -119,7 +119,7 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
 
   <section class="card">
     <h2>3. 回答</h2>
-    <div class="status" id="status">尚未提问。点击“发送”开始模拟。</div>
+    <div class="status" id="status" role="status">尚未提问。点击“发送”开始模拟。</div>
     <div class="answer" id="answer">
       <p class="note">回答区域。原型按 SSE 模式逐段追加文本，用于讨论交互预期，不代表真实传输方式。</p>
     </div>
@@ -149,7 +149,7 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
     <ul class="tight">
       <li>两种入口 → US-05-AC-01；检索不因课程上下文排除其他资料 → US-05-AC-02（SC-02-01、02）。</li>
       <li>资料名称必显、支持范围可辨、课程名可选 → US-05-AC-03；无资料时通用回答须区分 → US-05-AC-04（SC-02-03）。</li>
-      <li>引用打开受身份、上下文与当前可用性约束 → US-05-AC-05；BR-52、DEC-72（SC-02-04）。</li>
+      <li>公开资料按发布范围及当前版本打开 → US-05-AC-05；BR-52、DEC-107（SC-02-04）。</li>
       <li>追问重新检索并提示依据变化 → BR-48、DEC-64（SC-02-05）；原回答与引用版本保留 → BR-45（SC-02-06、07）。</li>
       <li>本页不证明：真实检索质量、SSE 传输、失败可达性、重试幂等、响应时限；这些按第6章另行检查。</li>
     </ul>
@@ -274,23 +274,27 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
     document.getElementById("followWrap").style.display = "block";
   }
 
+  var failedVersion = "";
+
   function failAnswer() {
+    failedVersion = "死锁发生前，需要多个进程同时持有或等待资源……";
     setStatus("生成失败", "failed");
-    answer.innerHTML = "<p>本次回答生成失败，可重试。</p>";
+    answer.innerHTML = "<p>本次回答生成失败，可重试。已输出片段：死锁发生前，需要多个进程同时持有或等待资源……</p>";
     var retry = document.createElement("button");
     retry.className = "btn warn";
     retry.textContent = "重试";
-    retry.addEventListener("click", function () { start(false); });
+    retry.addEventListener("click", function () { start(false, true); });
     answer.appendChild(retry);
     var n = document.createElement("p");
     n.className = "note";
-    n.textContent = "失败轮次不形成有效回答，已输出部分标记为未完成并从可回看回答中排除；重试成功形成一条新的完成回答，历史中保留 1 条问题与 1 条完成回答（U-03；DEC-91）。";
+    n.textContent = "片段作为失败回答版本保存。重试沿用同一问题版本，并创建并行回答版本（DEC-108）。";
     answer.appendChild(n);
     cites.innerHTML = "";
     scopeBox.innerHTML = "";
   }
 
-  function start(shouldFail) {
+  function start(shouldFail, retrying) {
+    if (!retrying) failedVersion = "";
     resetAnswer("");
     answer.innerHTML = "";
     setStatus("处理中… 正在检索已审可用资料", "processing");
@@ -306,6 +310,15 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
       setStatus("回答生成中… 逐步输出（原型模拟，不代表真实 SSE）", "processing");
       stream(state.mode === "empty" ? emptyText : normalText, function () {
         finishAnswer(state.mode === "empty");
+        if (failedVersion) {
+          var versions = document.createElement("details");
+          var label = document.createElement("summary");
+          label.textContent = "回答版本（1 条完整回答，另有 1 个失败版本）";
+          var fragment = document.createElement("p");
+          fragment.textContent = "失败版本：" + failedVersion;
+          versions.append(label, fragment);
+          answer.appendChild(versions);
+        }
       });
     }, 700);
   }

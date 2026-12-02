@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.21
-Version-Datetime: 2026-12-02T09:26:35+08:00
+Version: 0.1.22
+Version-Datetime: 2026-12-02T13:19:27+08:00
 -->
 
 # 面向课程学习的智能问答与知识检索系统
@@ -12,7 +12,7 @@ Version-Datetime: 2026-12-02T09:26:35+08:00
 - [需求规格说明书工作稿](docs/draft-需求规格说明书.md)：由八章正文自动生成的整合工作稿；各章节尚未完成的内容保留占位。
 - [需求基线与人机协作](docs/requirements/draft-08-基线与人机协作.md)：工作范围、已确认依据、未决与当前版本。
 - [附录与附件索引](docs/appendices/draft-index.md)：详细分析、模型、证据及 AI 档案的统一入口。
-- [用例分析索引](docs/appendices/use-cases/draft-index.md)：7 份详细用例、2 项清单级用例及追踪入口。
+- [用例分析索引](docs/appendices/use-cases/draft-index.md)：9 份详细用例及追踪入口。
 - [定位反馈依据与范围复核](docs/appendices/evidence/E-04-定位反馈依据与范围复核.md)：成员意见性质、定位采纳关系及其他待定边界。
 - 需求分析剩余待办：[袁尚峰](bits/袁尚峰-需求分析待办.md)。
 - [A 需求分析质量验证报告](docs/draft-需求分析质量验证报告.md) · [B AI 智能体使用验证报告](docs/draft-AI智能体使用验证报告.md)。
@@ -27,11 +27,11 @@ Version-Datetime: 2026-12-02T09:26:35+08:00
 | docs/appendices/use-cases/ | 7份详细主用例（UC-01—UC-07）、2项清单级用例及追踪矩阵 |
 | docs/appendices/scenarios/ | 3 组详细业务场景、29 项关键分支；原型人工观察见 W-01、W-03、W-04，独立业务走查未开展 |
 | docs/appendices/class-analysis/ | 领域类职责、必要属性行为、关系与数量约束；已有术语与候选组 B、C／D、E 说明，领域类已确认，编号见[正式 C 编号表](docs/appendices/class-analysis/draft-术语与候选对象.md#正式领域类编号)；既有人工评审记录见 [A.4.4](docs/draft-需求分析质量验证报告.md#a44-本轮组长人工评审材料) |
-| docs/appendices/models/ | 可编辑图源及模型索引；已渲染 ACT-01—03、UCD-01、CL-01—04；ST-01—04 为候选图源 |
+| docs/appendices/models/ | 可编辑图源及模型索引；已渲染 ACT-01—03、UCD-01、CL-01—04；ST-01—04 已导出 PNG |
 | docs/appendices/rendered/ | 与图源对应的 PNG 及渲染说明；已导出 ACT-01—03、UCD-01、CL-01—04（200 DPI） |
 | docs/appendices/prototype/ | 需求分析原型及说明；11 个内容页及 1 个目录页已制作，原型人工观察见 W-01、W-03、W-04 |
 | docs/appendices/evidence/ | E编号业务决定、修订关系及后续实际验证证据 |
-| docs/appendices/ai-usage/ | 16 份 AI 档案、99 个编号片段；源日志定位和审计缺口见 [AI 使用档案索引](docs/appendices/ai-usage/index.md) |
+| docs/appendices/ai-usage/ | 17 份 AI 档案、103 个编号片段；源日志定位和审计缺口见 [AI 使用档案索引](docs/appendices/ai-usage/index.md) |
 | docs/draft-需求分析质量验证报告.md | A报告，记录实际确认、检查、走查及问题复核 |
 | docs/draft-AI智能体使用验证报告.md | B报告，汇总 AI 贡献、人工判断及依据 |
 | scripts/ | 从project1复制并适配的独立文档构建、PlantUML渲染、引用检查及PDF导出工具，见 [构建说明](scripts/README.md) |

@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.13
-Version-Datetime: 2026-12-02T12:26:36+08:00
+Version: 0.1.14
+Version-Datetime: 2026-12-02T13:19:27+08:00
 -->
 
 # 类分析索引
@@ -27,6 +27,6 @@ Version-Datetime: 2026-12-02T12:26:36+08:00
 
 教师资格驳回、再次申请与通用账号规则见 BR-03、72（DEC-99、100）。CL-04 表达对象与关系，ST-04 分别表达单次申请状态及账号启停。
 
-UC-08 继续作为清单级入口。
+UC-08 已展开为详细用例。
 
 [领域分析章节](../../requirements/draft-03-领域与数据.md) · [统一图索引](../models/draft-index.md) · [第6章 质量要求](../../requirements/draft-06-质量要求.md)

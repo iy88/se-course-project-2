@@ -1,6 +1,6 @@
 @startuml CL-01
-' Version: 0.1.7
-' Version-Datetime: 2026-12-02T09:25:27+08:00
+' Version: 0.1.8
+' Version-Datetime: 2026-12-02T13:50:41+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -92,8 +92,15 @@ MaterialVersion "1" *-- "0..1" MaterialReview : 审核决定
 Material "0..*" -- "0..*" Course : 课程绑定（仅草稿侧，见 CL-02）
 Material "0..*" -- "1" User : 当前维护人，课程绑定不改变
 User "1" -- "0..*" Session : 会话归属，仅本人查看
-Session "1" *-- "1..*" Question
-Question "1" o-- "0..*" Answer : 每次提问的回答
+Session "1" *-- "1..*" Question : 问题版本
+Question "1" o-- "0..*" Answer : 同一问题版本的并行回答
+Answer "0..1" <-- "0..*" Question : 追问接续的具体回答版本
+note bottom of Session
+  用户与助手消息共用版本语义（DEC-108）。
+  编辑形成并行问题版本；重试形成并行回答版本。
+  当前路径从所选末端沿实际前序回溯。
+  失败版本保留片段，默认不进入后续调用上下文。
+end note
 Answer "1" *-- "0..*" Citation : 资料支持部分的依据
 Citation "0..*" --> "1" MaterialVersion : 生成当时所依据的具体版本
 

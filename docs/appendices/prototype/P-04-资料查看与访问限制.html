@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>P-04 资料查看与访问限制 · 需求分析原型</title>
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-11-29T21:12:00+08:00
+Version: 0.1.2
+Version-Datetime: 2026-12-02T13:50:41+08:00
 -->
 <style>
 :root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
@@ -78,7 +78,8 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
     <h2>选择查看情形</h2>
     <div class="entry" id="cases">
       <button class="on" data-case="ok">课程上下文内 · 当前可用版</button>
-      <button data-case="direct">脱离上下文的直达链接</button>
+      <button data-case="direct">公开资料直达链接</button>
+      <button data-case="privateMaterial">非公开资料直达</button>
       <button data-case="replaced">已被新版替代的旧版</button>
       <button data-case="withdrawn">已撤下的资料</button>
       <button data-case="other">他人会话中的引用</button>
@@ -88,9 +89,9 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
 
   <section class="card">
     <h2>判定依据（BR-52）</h2>
-    <p class="note">资料查看需同时满足：登录身份相符、处于允许的访问上下文、资料当前可用。三者任一不满足即不打开；不因“资料已审核”或“可被检索”而例外。</p>
+    <p class="note">已审当前可用且被开放课程、节引用或属于 LLM 可引用范围的资料支持公开直达。</p>
     <ul class="tight">
-      <li>学生：在已开放课程的课程上下文，或本人会话的回答引用上下文查看。</li>
+      <li>学生成功打开公开资料后按学生与资料去重。直达且没有可信来源时只记资料访问。</li>
       <li>教师／管理员：依权限包含关系访问，但不产生学生身份或学生访问统计。</li>
       <li>反馈处理者：仅可查看处理该条反馈所必需的问答及其引用。</li>
       <li>待批教师：不因本项取得额外资料访问。</li>
@@ -101,7 +102,7 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
     <h2>本页与需求的对应</h2>
     <ul class="tight">
       <li>课程上下文内允许查看 → US-05-AC-05、SC-02-04。</li>
-      <li>上下文外直达拒绝 → BR-21、BR-28。</li>
+      <li>公开资料直达及去重 → BR-21、BR-28、BR-52、BR-64、DEC-107。</li>
       <li>被替代旧版与已撤下内容不可打开，但历史来源信息仍保留 → BR-45、BR-47、SC-02-06、07。</li>
       <li>他人会话不可查看；处理者范围受限 → BR-46、DEC-62。</li>
       <li>本页不证明：真实权限控制是否生效；原型只呈现预期提示文案与判定要素。</li>
@@ -125,14 +126,20 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
       body: "资料内容摘要示例（原型不加载真实文件）：本章给出死锁的四个必要条件，并以银行家算法说明安全状态判断；课程名可显示为「操作系统」。"
     },
     direct: {
-      title: "拒绝打开 · 直达资料链接",
-      cls: "bad",
+      title: "允许打开 · 公开资料直达",
+      cls: "",
       checks: [
         ["身份：登录学生", true],
-        ["上下文：脱离课程与回答引用（外部链接）", false],
+        ["公开范围：属于 LLM 可引用范围，无需核对链接来路", true],
         ["可用性：当前可用版", true]
       ],
-      body: "不能因为持有链接、资料已审核或可被检索就放开直达访问。应从课程资料集合或回答引用进入（BR-21、BR-28、BR-52）。"
+      body: "资料正文摘要示例。无可信课程或节归属，仅记录资料访问（DEC-107）。"
+    },
+    privateMaterial: {
+      title: "拒绝打开 · 非公开资料",
+      cls: "bad",
+      checks: [["公开范围：未满足 BR-52", false]],
+      body: "拒绝显示正文；本次不增加资料访问人数。"
     },
     replaced: {
       title: "拒绝打开 · 第3章-同步与互斥（旧版）",
@@ -166,6 +173,8 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
     }
   };
 
+  var directVisitRecorded = false;
+
   function render(key) {
     var c = cases[key];
     var panel = document.getElementById("panel");
@@ -175,6 +184,14 @@ footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--mu
     panel.innerHTML = "<h3 style='margin:0 0 6px;font-size:15px'>" + c.title + "</h3>" +
       "<ul class='checks'>" + checks + "</ul>" +
       "<div class='alert " + c.cls + "'>" + c.body + "</div>";
+    if (key === "direct") {
+      var visit = document.createElement("p");
+      visit.setAttribute("role", "status");
+      visit.textContent = directVisitRecorded ? "重复打开，累计访问学生数不变。" : "首次打开，累计访问学生数 +1。";
+      panel.appendChild(visit);
+      directVisitRecorded = true;
+    }
+
   }
 
   document.querySelectorAll("#cases button").forEach(function (b) {
