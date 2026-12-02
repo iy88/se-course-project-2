@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.8
-Version-Datetime: 2026-12-02T00:34:07+08:00
+Version: 0.1.9
+Version-Datetime: 2026-12-02T09:30:15+08:00
 -->
 
 # 图源渲染索引
@@ -12,6 +12,10 @@ PNG 使用单一字体 PingFang SC（苹方），中文与西文均按该字体�
 | ACT-01-检索回答与核对出处 | [PlantUML](../../appendices/models/ACT-01-检索回答与核对出处.puml) | [PNG](ACT-01-检索回答与核对出处.png) | 2729 × 3833 | 200 |
 | ACT-02-资料供给与课程开放 | [PlantUML](../../appendices/models/ACT-02-资料供给与课程开放.puml) | [PNG](ACT-02-资料供给与课程开放.png) | 2098 × 3770 | 200 |
 | ACT-03-反馈处理与共享资料修订 | [PlantUML](../../appendices/models/ACT-03-反馈处理与共享资料修订.puml) | [PNG](ACT-03-反馈处理与共享资料修订.png) | 3736 × 3460 | 200 |
+| CL-01-资料-版本-引用-回答-会话 | [PlantUML](../../appendices/models/CL-01-资料-版本-引用-回答-会话.puml) | [PNG](CL-01-资料-版本-引用-回答-会话.png) | 2355 × 2742 | 200 |
+| CL-02-课程-草稿-上线内容-资料绑定-审核 | [PlantUML](../../appendices/models/CL-02-课程-草稿-上线内容-资料绑定-审核.puml) | [PNG](CL-02-课程-草稿-上线内容-资料绑定-审核.png) | 4127 × 2356 | 200 |
+| CL-03-反馈-处理与资料修订 | [PlantUML](../../appendices/models/CL-03-反馈-处理与资料修订.puml) | [PNG](CL-03-反馈-处理与资料修订.png) | 2854 × 1048 | 200 |
+| CL-04-用户-教师资格-账号状态 | [PlantUML](../../appendices/models/CL-04-用户-教师资格-账号状态.puml) | [PNG](CL-04-用户-教师资格-账号状态.png) | 1136 × 1191 | 200 |
 | UCD-01-系统用例总览 | [PlantUML](../../appendices/models/UCD-01-系统用例总览.puml) | [PNG](UCD-01-系统用例总览.png) | 725 × 1782 | 200 |
 
 ## 目录维护规范

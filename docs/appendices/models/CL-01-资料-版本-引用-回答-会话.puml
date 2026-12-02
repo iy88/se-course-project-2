@@ -1,7 +1,6 @@
 @startuml CL-01
-' Render-Status: candidate
-' Version: 0.1.6
-' Version-Datetime: 2026-12-01T22:01:51+08:00
+' Version: 0.1.7
+' Version-Datetime: 2026-12-02T09:25:27+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -20,9 +19,9 @@ skinparam note {
 hide empty members
 title CL-01 资料—版本—引用—回答—会话
 
-package "候选组 C 资料与版本" {
+package "资料与版本" {
 
-  class "资料" as Material {
+  class "C-19 资料" as Material {
     资料名称
     关联限制开关
     --
@@ -30,56 +29,57 @@ package "候选组 C 资料与版本" {
     是否可被新课程关联
   }
 
-  class "资料版本" as MaterialVersion {
+  class "C-20 资料版本" as MaterialVersion {
     版本标识
-    审核结果：候选／通过／驳回／撤回
+    送审状态：在审候选版
+    审核结果：通过／驳回／撤回
     生效说明
     --
     是否为当前可用版
   }
 
-  class "资料审核记录" as MaterialReview {
+  class "C-21 资料审核记录" as MaterialReview {
     审核人、审核时间
     审核结论、理由
   }
 
-  class "文件" as File {
+  class "C-22 文件" as File {
     文件名
     文件类型
     可提取文字
   }
 
-  class "课程" as Course {
+  class "C-06 课程" as Course {
     课程名称
   }
 
 }
 
-package "候选组 D 问答与引用" {
+package "问答与引用" {
 
-  class "用户" as User {
+  class "C-01 用户" as User {
     角色：学生／教师／管理员
     --
     资格与权限包含
   }
 
-  class "学习会话" as Session {
+  class "C-23 学习会话" as Session {
     是否已由学生删除
   }
 
-  class "问题" as Question {
+  class "C-24 问题" as Question {
     提问内容
     入口：课程上下文／直接提问
   }
 
-  class "回答" as Answer {
+  class "C-25 回答" as Answer {
     回答内容
     生成状态：处理中／完成／失败可重试
     依据性质：资料支持／通用补充
     支持范围说明
   }
 
-  class "引用" as Citation {
+  class "C-26 引用" as Citation {
     引用来源信息：资料名称、可选课程名、版本标识
   }
 
