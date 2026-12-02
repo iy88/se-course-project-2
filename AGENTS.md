@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.10
-Version-Datetime: 2026-12-02T09:18:22+08:00
+Version: 0.1.11
+Version-Datetime: 2026-12-02T14:06:24+08:00
 -->
 
 # 智能体工作与提交规范
@@ -9,7 +9,7 @@ Version-Datetime: 2026-12-02T09:18:22+08:00
 
 ## 开始任务
 
-- 阅读 [README](README.md)、当前 [阶段工作基线](docs/requirements/draft-08-基线与人机协作.md) 及受影响文档，检查 Git 状态，保留他人及无关修改。
+- 阅读 [README](README.md)、当前 [阶段工作基线](docs/requirements/08-基线与人机协作.md) 及受影响文档，检查 Git 状态，保留他人及无关修改。
 - 文档内容按唯一来源维护：详细 US／UC／SC／类分析在对应目录，章节中的 `spec-include` 块由 `scripts/cli.py report` 同步；编辑独立源文件后重新构建，整合说明书由01—08顺序生成。图源通过同一脚本渲染到 docs/appendices/rendered，默认200 DPI；运行 `scripts/cli.py check` 检查生成内容与本地引用。
 - 当前仅进行需求分析；不擅自扩展架构、数据库设计或业务代码。不做数据字典和传统数据建模，保留领域类、职责、关系与状态分析。
 - 遵守 README 中目录、图展示、命名及版本规范；图统一放 `docs/appendices/models/`，图模型及纸面原型保留可编辑源文件，所有图源一律采用PlantUML `.puml`，不使用其他图源格式或Markdown内嵌Mermaid；对应PNG 统一保存到 `docs/appendices/rendered/`，不保存 SVG；正文保留源文件链接并可展示相对路径 PNG，源图与渲染图同步。

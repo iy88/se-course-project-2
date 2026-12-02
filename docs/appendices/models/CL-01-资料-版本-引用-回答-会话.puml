@@ -1,6 +1,6 @@
 @startuml CL-01
-' Version: 0.1.8
-' Version-Datetime: 2026-12-02T13:50:41+08:00
+' Version: 0.1.9
+' Version-Datetime: 2026-12-02T14:07:28+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -106,8 +106,8 @@ Citation "0..*" --> "1" MaterialVersion : 生成当时所依据的具体版本
 
 note as RetryRecord
   失败后重试沿用原问题。
-  重试成功时，历史保留原问题及完成回答。
-  未完成输出不作为历史回答条目。
+  重试成功后，当前路径显示原问题及完整回答。
+  已输出片段可在失败版本中回看。
   失败与成功分别记录为 LLM 调用结果。
 end note
 

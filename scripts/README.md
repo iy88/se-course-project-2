@@ -1,6 +1,6 @@
 <!--
-Version: 0.2.2
-Version-Datetime: 2026-11-29T21:12:00+08:00
+Version: 0.2.3
+Version-Datetime: 2026-12-02T14:06:24+08:00
 -->
 
 # 文档构建
@@ -13,7 +13,7 @@ Version-Datetime: 2026-11-29T21:12:00+08:00
 python3 scripts/cli.py build
 ```
 
-默认将已纳入渲染的 .puml 业务模型图按 200 DPI 输出到 `docs/appendices/rendered/`，再同步关键材料到01—08章节并生成 `docs/draft-需求规格说明书.md`。渲染索引自动登记实际像素尺寸和DPI；PNG伴随文件记录源文件及图片摘要。
+默认将已纳入渲染的 .puml 业务模型图按 200 DPI 输出到 `docs/appendices/rendered/`，再同步关键材料到01—08章节并生成 `docs/需求规格说明书.md`。渲染索引自动登记实际像素尺寸和DPI；PNG伴随文件记录源文件及图片摘要。
 
 ## 目录结构与统一入口
 
@@ -64,7 +64,7 @@ python3 scripts/cli.py check
 | 详细场景 | `docs/appendices/scenarios/`，由 index 进入 | 第05章展开SC-02；第07章投影SC-01—03分支 |
 | 业务验收预期 | 对应SC文件的分支表 | 第07章引用SC分支及第05章关键场景 |
 | 图模型 | `docs/appendices/models/*.puml` | 章节选择关键图，完整材料经图索引进入 |
-| 线性正文 | `docs/requirements/draft-01-*.md` 至 `draft-08-*.md`（确认去前缀后同样支持） | 按章节顺序构成整合说明书 |
+| 线性正文 | `docs/requirements/01-*.md` 至 `08-*.md` | 按章节顺序构成整合说明书 |
 
 各 index 仅作为链接入口，普通 Markdown 引用不会触发展开，主报告不注入索引正文或整套目录。仅显式标记的关键材料进入正文，同一场景的分支由验收章节引用。
 
@@ -86,13 +86,13 @@ PYTHONPATH=scripts python3 -m unittest discover -s scripts/tests -p "test_*.py"
 
 ## PDF 导出
 
-`python3 scripts/cli.py pdf` 使用 Pandoc 与 XeLaTeX 将 `docs/` 下全部 Markdown 导出到 `docs-pdf/`，保持原有目录层级并把扩展名改为 `.pdf`。主说明书 `docs/draft-需求规格说明书.md` 对应 `docs-pdf/draft-需求规格说明书.pdf`。依赖 Pandoc、XeLaTeX 及 macOS 中文字体；默认中文使用 `PingFang SC`（苹方）、西文使用 `Times New Roman`、代码使用 `Fira Code`，脚本通过 `fc-match` 精确匹配字体家族并解析实际字体文件、TTC集合索引及粗体／斜体变体，使用fontspec的 `Path` 和 `FontIndex` 显式加载；不依赖XeLaTeX按字体名查找，也不接受其他家族的静默替代。字体路径在每次导出时解析，无需修改系统字体配置。
+`python3 scripts/cli.py pdf` 使用 Pandoc 与 XeLaTeX 将 `docs/` 下全部 Markdown 导出到 `docs-pdf/`，保持原有目录层级并把扩展名改为 `.pdf`。主说明书 `docs/需求规格说明书.md` 对应 `docs-pdf/需求规格说明书.pdf`。依赖 Pandoc、XeLaTeX 及 macOS 中文字体；默认中文使用 `PingFang SC`（苹方）、西文使用 `Times New Roman`、代码使用 `Fira Code`，脚本通过 `fc-match` 精确匹配字体家族并解析实际字体文件、TTC集合索引及粗体／斜体变体，使用fontspec的 `Path` 和 `FontIndex` 显式加载；不依赖XeLaTeX按字体名查找，也不接受其他家族的静默替代。字体路径在每次导出时解析，无需修改系统字体配置。
 
 ```text
-python3 scripts/cli.py pdf --only docs/requirements/draft-01-项目概述.md
+python3 scripts/cli.py pdf --only docs/requirements/01-项目概述.md
 python3 scripts/cli.py pdf
 python3 scripts/cli.py pdf --check --pdf-link-check on
-python3 scripts/cli.py pdf --force --only docs/requirements/draft-01-项目概述.md
+python3 scripts/cli.py pdf --force --only docs/requirements/01-项目概述.md
 ```
 
 默认按SHA-256增量导出：`docs-pdf/.export-cache.json` 保存每份Markdown的源文件摘要、渲染输入摘要及产出PDF摘要。源文件、转换内容、内嵌图片、排版模板、字体文件、工具模块、渲染器版本或导出参数变化时重导受影响文件；已有PDF缺失或摘要不符时同样重导。未变化PDF直接复用，附件也只复制内容变化项。首次没有可信缓存的文件正常导出；每份成功后原子写入缓存，中断后可复用已完成文件。`--force` 强制重导选定范围；`--check` 在已有缓存时同时检查其是否过期。
