@@ -1,0 +1,11 @@
+target/
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+
+# Local benchmark results
+/benchmark/*.json
+/benchmark/*.tsv
+/benchmark/recall-lexical-plans-*.txt

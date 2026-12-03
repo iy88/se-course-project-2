@@ -13,6 +13,12 @@
 - **图文上下文** 先召回并重排切片，再按资料版本与切片关系读取有权使用的 OSS 图片。将文本和图片作为不同输入内容传给多模态 LLM，保留资料名称和版本以及可用的页码或图片定位。图片资料入口可直接携带当前有权访问的图片。
 - **会话附件** 支持上传图片和文档，存入独立私有 OSS Bucket。应用维护附件到期时间，OSS 生命周期用于清理对象。历史保留问题和回答文本，并显示已过期附件。任何新生成均以执行时仍有效的附件为输入。
 
+## 首版召回与部署
+
+- 关键词召回选用 **Lucene BM25**，向量召回使用 **PostgreSQL / pgvector**。PostgreSQL 管理切片和版本资格。两路候选按切片 ID 合并，校验当前版本和访问资格后送入重排。
+- 首版部署单 PostgreSQL 实例和单 Lucene 实例。API、LLM 服务与其他业务服务均允许独立部署多个实例，共用 PostgreSQL 和 Lucene。
+- Lucene 的写入由单一执行器管理。新版本的关键词索引与向量准备好后，由 PostgreSQL 切换当前版本。撤下先取消资格，再异步清理索引。压测数据、更新流程和验证范围见 [Lucene 选型与首版部署](../../../../experiments/rag-mvp/benchmark/实验记录与结论.md#七lucene-选型与首版部署)。
+
 ## 模型配置与切换
 
 后端适配器直接依赖并调用阿里云百炼官方 DashScope Java SDK（`com.alibaba:dashscope-sdk-java`）。Spring AI 负责项目内 RAG 编排。Spring AI Alibaba 及其 Starter 已从候选中排除。问答使用 `MultiModalConversation.streamCall`，文本向量化使用 `TextEmbedding.call`。Reranker 的目标模型和 SDK 入口在实现阶段联调确认。SDK 版本在目标 Java／Spring Boot 环境验证后固定。
