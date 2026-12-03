@@ -193,7 +193,9 @@ class DocumentParserTest {
 
     @Test
     void refusesExtensionMismatchAndKeepsUnicodeChunkBoundaries() throws IOException {
-        assertThrows(IOException.class, () -> parser.parse("fake.pdf", png(Color.RED)));
+        byte[] png = png(Color.RED);
+        var error = assertThrows(IOException.class, () -> parser.parse("fake.pdf", png));
+        assertEquals("文件实际格式与扩展名不符。", error.getMessage());
         String utf8 = "🗄".repeat(2501);
         var parsed = parser.parse("emoji.txt", utf8.getBytes(StandardCharsets.UTF_8));
         assertEquals(List.of(1200L, 1200L, 101L), parsed.chunks().stream()

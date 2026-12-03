@@ -25,9 +25,11 @@ Embedding 通过官方 SDK 的底层同步接口接收原始输出。Flash 模�
 ```bash
 pnpm --dir web install --frozen-lockfile
 pnpm --dir web build
-mvn -B package
+mvn -B install
 java -jar server/target/rag-server-0.1.0-SNAPSHOT.jar
 ```
+
+在 VS Code 中打开实验目录，使 Java 扩展从顶层 `pom.xml` 导入三个 Maven 模块。`mvn -B install` 会先构建各模块并将模块 JAR 安装到本机 Maven 仓库。已有项目提示 POM 变更时，刷新 Maven 项目以加载新的类路径。
 
 打开 [本地实验台](http://127.0.0.1:8092/)。实验台初次启动会从 classpath 读取六份虚构课程资料，按二级标题切片，批量生成 1024 维向量。语料或 Embedding 配置有变化时会创建新的索引代次。
 

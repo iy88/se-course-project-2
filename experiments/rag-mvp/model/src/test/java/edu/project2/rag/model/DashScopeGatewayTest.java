@@ -46,6 +46,7 @@ class DashScopeGatewayTest {
         var output = JsonParser.parseString("""
                 {"embeddings":[{"index":0,"embedding":[0.5]},{"index":0,"embedding":[0.25]}]}
                 """).getAsJsonObject();
-        assertThrows(IllegalStateException.class, () -> DashScopeGateway.readEmbeddings(output, 2));
+        var error = assertThrows(IllegalStateException.class, () -> DashScopeGateway.readEmbeddings(output, 2));
+        assertEquals("Embedding returned an invalid input index or missing vector", error.getMessage());
     }
 }

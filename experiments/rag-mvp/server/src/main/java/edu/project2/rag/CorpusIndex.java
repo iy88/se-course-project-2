@@ -49,7 +49,8 @@ final class CorpusIndex implements DocumentRetriever, ApplicationRunner {
         this.reads.setReadOnly(true);
         this.reads.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         Resource[] files = resources.getResources("classpath:/corpus/*.md");
-        Arrays.sort(files, Comparator.comparing(Resource::getFilename));
+        Arrays.sort(files, Comparator.comparing(file -> Objects.requireNonNull(file).getFilename(),
+                Comparator.nullsFirst(Comparator.naturalOrder())));
         List<VectorChunk> sourceChunks = new ArrayList<>();
         for (Resource file : files) {
             String markdown = file.getContentAsString(StandardCharsets.UTF_8).replace("\r\n", "\n").strip();
