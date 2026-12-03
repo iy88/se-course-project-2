@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-12-02T23:59:00+08:00
+-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D-04 处理待办 · D0 草案</title>
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+h3{font-size:14.5px;margin:14px 0 8px}
+.meta{color:var(--muted);font-size:13px}
+.badge-blue{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+table.plain{width:100%;border-collapse:collapse;font-size:13.5px}
+table.plain th,table.plain td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left;vertical-align:top}
+table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:10px 0 0}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.metric{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:#fafcff}
+.metric .k{font-size:12.5px;color:var(--muted)}
+.metric .v{font-size:22px;font-weight:700;color:var(--brand)}
+.metric .s{font-size:12px;color:var(--muted)}
+.mockcard{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff}
+.mockcard h4{margin:0 0 6px;font-size:14.5px}
+.pill{font-size:12px;color:var(--ok);background:#effaf3;border:1px solid #bfe3cf;border-radius:999px;padding:1px 8px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · D0 详细设计原型草案（TASK-004）</div>
+  <div class="bound">演示边界：静态页面与示例数据；不连接后台，不表示已实现或已走查。仅用于设计评审。</div>
+  <nav class="pages">
+    <a class="" href="index.html">草案目录</a>
+    <a class="" href="D-01-我的学习记录.html">D-01 学习记录</a>
+    <a class="" href="D-02-访问人数展示.html">D-02 访问人数</a>
+    <a class="" href="D-03-管理员统计.html">D-03 管理员统计</a>
+    <a class="on" href="D-04-处理待办.html">D-04 处理待办</a>
+    <a class="" href="D-05-站内提醒.html">D-05 站内提醒</a>
+  </nav>
+</header>
+<main>
+<div class="card">
+  <h1>处理待办 <span class="badge-blue">草案</span></h1>
+  <p class="meta">处理方视角（资料当前维护人）· 管理员可看全部与兜底 · 对应 BR-49、BR-53、BR-58、DEC-85 · 接口 FB-07、FB-05、FB-06</p>
+  <div class="row"><span class="tag ok">当前视角：李老师（资料维护人）</span><span class="tag">切换为管理员</span></div>
+  <div class="alert">待处理受理前不能记录结论；兜底项由管理员接手或重新指定；处理中显示当前处理人。</div>
+</div>
+<div class="card">
+  <h2>待处理（2）</h2>
+  <table class="plain"><thead><tr><th>反馈对象</th><th>类型</th><th>提交时间</th><th>说明</th><th>操作</th></tr></thead>
+    <tbody>
+      <tr><td>《第4章-死锁.pdf》第 3 页</td><td>资料内容有误</td><td>2026-12-02 09:40</td><td>学生：示例与课程表述不一致</td><td><button class="btn ghost" data-accept>受理</button></td></tr>
+      <tr><td>《并发编程速查.pdf》</td><td>资料内容有误</td><td>2026-12-02 08:10</td><td><span class="tag warn">兜底</span> 无合格当前维护人，已进管理员待处理并发出提醒</td><td><button class="btn ghost">管理员接手</button> <button class="btn ghost">重新指定</button></td></tr>
+    </tbody></table>
+  <div id="acceptMsg"></div>
+</div>
+<div class="card">
+  <h2>处理中（1）</h2>
+  <table class="plain"><thead><tr><th>反馈对象</th><th>类型</th><th>处理人</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody><tr><td>会话「死锁…」第 2 轮回答</td><td>回答有误</td><td>张老师</td><td><span class="tag warn">处理中</span></td><td><button class="btn ghost">查看</button></td></tr></tbody></table>
+</div>
+<div class="card">
+  <h2>记录结论（示例）</h2>
+  <p class="note">结论三项必须齐全：处理结果、依据说明、是否需修订；缺一项不得进入已回复（BR-58）。</p>
+  <textarea style="width:100%;min-height:62px;display:block;margin:0 0 8px" placeholder="处理结果">已核对第 3 页示例，与课程表述不一致，需修订。</textarea>
+  <textarea style="width:100%;min-height:62px;display:block;margin:0 0 8px" placeholder="依据说明">对照课件第 4 章第 2 节。</textarea>
+  <div class="row"><label><input type="checkbox" checked> 需要修订资料</label><button class="btn" id="submitConc">提交结论</button></div>
+  <div id="concMsg"></div>
+  <div class="alert">提交后反馈进入已回复，并向提交学生发一条站内提醒（类型：结论）。</div>
+</div>
+</main>
+<footer class="foot">D0 详细设计草案 · 反馈与学习统计（TASK-004）· 关联 <a href="../key-designs/反馈处理与学习统计.md">关键设计</a> · <a href="../interfaces/反馈处理.md">反馈接口</a> · <a href="../interfaces/学习统计.md">统计接口</a> · <a href="../../test-cases/反馈与学习统计.md">测试设计</a></footer>
+<script>
+var msg = document.getElementById('acceptMsg');
+document.querySelectorAll('[data-accept]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    b.outerHTML = "<span class='tag warn'>处理中</span>";
+    msg.textContent = '已受理（原型模拟）：反馈进入处理中，当前处理人显示为本页角色。';
+  });
+});
+document.getElementById('submitConc').addEventListener('click', function () {
+  document.getElementById('concMsg').textContent = '已记录结论（原型模拟）：反馈进入已回复，并已向提交学生发一条结论提醒。';
+});
+</script>
+</body>
+</html>
