@@ -1,0 +1,23 @@
+{
+  "name": "project2-rag-workbench",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "build": "rsbuild build"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^6.3.4",
+    "antd": "^6.7.2",
+    "eventsource-parser": "^3.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@rsbuild/core": "^1.7.6",
+    "@rsbuild/plugin-react": "^1.4.6"
+  }
+}
