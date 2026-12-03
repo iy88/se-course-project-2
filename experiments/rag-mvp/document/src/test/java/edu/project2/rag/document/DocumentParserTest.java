@@ -18,11 +18,11 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
-import org.apache.poi.sl.usermodel.PictureData.PictureType;
+import org.apache.poi.common.usermodel.PictureType;
+import org.apache.poi.sl.usermodel.PictureData;
 import org.apache.poi.sl.usermodel.SlideShowFactory;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
-import org.apache.poi.xwpf.usermodel.Document;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -106,12 +106,12 @@ class DocumentParserTest {
         try (var word = new XWPFDocument(); var output = new ByteArrayOutputStream()) {
             var first = word.createParagraph().createRun();
             first.setText("Packet layout");
-            first.addPicture(new ByteArrayInputStream(png(Color.BLUE)), Document.PICTURE_TYPE_PNG, "node.png",
+            first.addPicture(new ByteArrayInputStream(png(Color.BLUE)), PictureType.PNG, "node.png",
                     200_000, 100_000);
             word.createParagraph().createRun().setText("Figure 1: Main layout");
             var cell = word.createTable(1, 1).getRow(0).getCell(0);
             cell.getParagraphs().getFirst().createRun().addPicture(new ByteArrayInputStream(png(Color.BLUE)),
-                    Document.PICTURE_TYPE_PNG, "node.png", 200_000, 100_000);
+                    PictureType.PNG, "node.png", 200_000, 100_000);
             cell.addParagraph().createRun().setText("Figure 2: Cell layout");
             word.write(output);
             fixture = output.toByteArray();
@@ -131,7 +131,7 @@ class DocumentParserTest {
         try (var slides = SlideShowFactory.create(xml); var output = new ByteArrayOutputStream()) {
             var first = slides.createSlide();
             first.createTextBox().setText("The first slide describes a red node.");
-            var data = slides.addPicture(png(Color.RED), PictureType.PNG);
+            var data = slides.addPicture(png(Color.RED), PictureData.PictureType.PNG);
             first.createPicture(data).setAnchor(new Rectangle2D.Double(40, 40, 120, 64));
             slides.createSlide().createTextBox().setText("The second slide describes scheduling.");
             slides.write(output);
