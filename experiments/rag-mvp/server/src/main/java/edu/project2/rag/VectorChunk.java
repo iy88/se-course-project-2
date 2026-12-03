@@ -3,6 +3,7 @@ package edu.project2.rag;
 import edu.project2.rag.model.ModelGateway;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 record VectorChunk(String id, String title, String section, String body) {
@@ -15,7 +16,8 @@ record VectorChunk(String id, String title, String section, String body) {
         for (int start = 0; start < chunks.size(); start += ModelGateway.EMBEDDING_BATCH_SIZE) {
             int end = Math.min(chunks.size(), start + ModelGateway.EMBEDDING_BATCH_SIZE);
             var batch = chunks.subList(start, end);
-            var vectors = models.embed(batch.stream().map(VectorChunk::material).toList(), false);
+            var vectors = models.embed(batch.stream()
+                    .map(chunk -> Objects.requireNonNull(chunk).material()).toList(), false);
             for (int index = 0; index < batch.size(); index++) {
                 var chunk = batch.get(index);
                 jdbc.sql("""

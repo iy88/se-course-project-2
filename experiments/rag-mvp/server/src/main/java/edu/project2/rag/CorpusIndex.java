@@ -136,7 +136,8 @@ final class CorpusIndex implements DocumentRetriever, ApplicationRunner {
                                     "section", rs.getString("section_title")))
                             .score(rs.getDouble("similarity")).build()).list();
             long sqlNanos = System.nanoTime() - sqlStart;
-            var sources = uploads.sourcesForChunks(documents.stream().map(Document::getId).toList());
+            var sources = uploads.sourcesForChunks(documents.stream()
+                    .map(document -> Objects.requireNonNull(document).getId()).toList());
             return new Retrieval(documents, sources, embeddingNanos, sqlNanos);
         }));
     }

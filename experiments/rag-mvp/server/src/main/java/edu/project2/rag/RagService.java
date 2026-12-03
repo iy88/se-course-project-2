@@ -2,11 +2,13 @@ package edu.project2.rag;
 
 import edu.project2.rag.model.ModelGateway;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -69,13 +71,15 @@ final class RagService {
         if (recalled.isEmpty()) {
             return List.of();
         }
-        var ranks = models.rerank(question, recalled.stream().map(RecallHit::material).toList());
+        var ranks = models.rerank(question, recalled.stream()
+                .map(hit -> Objects.requireNonNull(hit).material()).toList());
         if (ranks.size() != recalled.size()) {
             throw new IllegalStateException("重排结果数量与候选数不匹配。");
         }
         Set<Integer> seen = new HashSet<>();
         List<RankedHit> result = new ArrayList<>();
-        var sorted = ranks.stream().sorted(java.util.Comparator.comparingDouble(ModelGateway.RankedIndex::score).reversed())
+        var byScore = Comparator.comparingDouble((ModelGateway.RankedIndex rank) -> Objects.requireNonNull(rank).score());
+        var sorted = ranks.stream().sorted(byScore.reversed())
                 .toList();
         for (var ranked : sorted) {
             if (ranked.index() < 0 || ranked.index() >= recalled.size() || !seen.add(ranked.index())
