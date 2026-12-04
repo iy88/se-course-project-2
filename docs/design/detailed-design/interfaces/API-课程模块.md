@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-12-04T03:00:00+08:00
+Version: 0.1.2
+Version-Datetime: 2026-12-04T22:00:29+08:00
 -->
 
 # 课程模块接口契约
@@ -27,20 +27,22 @@ Version-Datetime: 2026-12-04T03:00:00+08:00
 | `CourseStudentView` | `courseId`、`name`、`intro`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title}]}]`、`materials[{materialId,materialName,materialType,targetType,targetId}]`、`accessSummary{studentCount}` |
 | `CourseSectionStudentView` | `sectionId`、`courseId`、`title`、`chapterTitle`、`materials[{materialId,materialName,type}]`、可选 `prev`／`next` 节导航 |
 | `ReviewRequestView` | `requestId`、`courseId`、`type`、`status`、`targetRevision`、`applicant{userId,displayName}`、`reviewer`、`reason`、`requireModification`、`modificationRequirement`、`maintenanceItemId?`、`handoff?`、`submittedAt`、`decidedAt` |
-| `MaintenanceItemView` | `itemId`、`courseId`、`courseName`、`sourceReviewRequestId`、`requirement`、`disposition`、`status`、`assignee?`、`createdAt` |
+| `MaintenanceItemView` | `itemId`、`courseId`、`courseName`、`sourceReviewRequestId`、`requirement`、`disposition`、`status`、`assignee?`、`revision`、`progress?`、`conclusion?`、`pendingTransfer?`、`allowedActions[]`、`createdAt`、`updatedAt`、`closedAt?` |
 | `SnapshotView` | `snapshotId`、`event`、`publishedFlag`、`takenAt`、`content{name,intro,chapters,sections}`、`bindings[{targetType,targetId,materialId,materialName,versionLabel,openable}]` |
 | `PrecheckItem` | `code`、`message`、`materialId`（适用时）、`sectionId`（适用时） |
 
-`CourseStudentView` 的 `accessSummary.studentCount` 由统计包提供（孙含佳定义口径），本模块只透出占位字段，不自行计算。
+`CourseStudentView` 的 `accessSummary.studentCount` 由统计包提供（孙含佳定义口径），本模块透出 [ST-02](学习统计.md#st-02-课程累计访问学生数) 的 `studentVisits`，映射至嵌入字段 `accessSummary.studentCount`。
+
+`pendingTransfer` 只显示当前有效待确认请求，字段为 `transferId`、发起人、受邀人和发起时间；资格变化时立即移除接受入口。事项状态冲突返回 `MAINTENANCE_ITEM_CONFLICT`，当前修订不符返回 `MAINTENANCE_REVISION_CONFLICT`，重复键负载冲突返回 `IDEMPOTENCY_CONFLICT`，目标失格沿用 `MAINTAINER_INELIGIBLE`。
 
 ## 接口清单
 
 | 编号 | 方法 与路径 | 调用者及权限 | 请求 | 成功响应 | 失败 | 并发与幂等 | 事务 | 测试 |
 |---|---|---|---|---|---|---|---|---|
 | C-01 | `POST /courses` | 获批教师、管理员 | `{name,intro?}` | 201 `{courseId,draftRevision}` | 401、403（待批教师／学生）、409 | 每次创建产生新课程，不支持重放去重 | 插 `course` + `course_maintainer` + `DRAFT` 内容 | TC-01 |
-| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | `page`、`size`、`keyword?` | 200 `CourseStudentView` 摘要列表 | 401 | 只读 | 无 | TC-02 |
-| C-03 | `GET /courses/{courseId}` | 学生；教师／管理员 | `materialType?`、`page`、`size` | 200 `CourseStudentView` | 401、404（未开放或不存在） | 只读 | 无 | TC-02 |
-| C-04 | `GET /courses/{courseId}/sections/{sectionId}` | 学生；教师／管理员 | 无 | 200 `CourseSectionStudentView` | 401、404 | 只读 | 无 | TC-02 |
+| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | `page`、`size`、`keyword?` | 200 `CourseStudentView` 摘要列表，按 `publishedAt DESC, courseId ASC` | 401 | 只读 | 无 | TC-02 |
+| C-03 | `GET /courses/{courseId}` | 学生；教师／管理员 | `materialType?`、`page`、`size` | 200 `CourseStudentView`，资料按 `bindingCreatedAt ASC, bindingId ASC` | 401、404（未开放或不存在） | 只读 | 无 | TC-02 |
+| C-04 | `GET /courses/{courseId}/sections/{sectionId}` | 学生；教师／管理员 | 无 | 200 `CourseSectionStudentView`，资料同 C-03 排序 | 401、404 | 只读 | 无 | TC-02 |
 | C-05 | `GET /courses/{courseId}/draft` | 当前维护教师、管理员 | 无 | 200 `CourseDraftView` | 401、403、404 | 只读 | 无 | TC-03 |
 | C-06 | `PUT /courses/{courseId}/draft` | 当前维护教师、管理员 | `{name,intro,draftRevision}` | 200 `{draftRevision}` | 401、403、409 `DRAFT_REVISION_CONFLICT` | 乐观锁，基于 `draftRevision` | 更新内容 + `draft_revision+1` | TC-03 |
 | C-07 | `PUT /courses/{courseId}/draft/structure` | 当前维护教师、管理员 | `{chapters[{chapterId?,seq,title,sections[{sectionId?,seq,title}]}],draftRevision}` | 200 `{draftRevision, chapters[...]}` | 401、403、409 | 全量替换，乐观锁 | 同事务替换章／节 | TC-03 |
@@ -52,7 +54,9 @@ Version-Datetime: 2026-12-04T03:00:00+08:00
 | C-13 | `GET /courses/{courseId}/snapshots` | 当前维护教师、管理员 | `page`、`size` | 200 快照摘要列表（按 `takenAt` 倒序，`snapshotId` 兜底） | 401、403、404 | 只读 | 无 | TC-07 |
 | C-14 | `GET /courses/{courseId}/snapshots/{snapshotId}` | 当前维护教师、管理员 | 无 | 200 `SnapshotView` | 401、403、404 | 只读 | 无 | TC-07 |
 | C-15 | `PUT /courses/{courseId}/maintainers` | 管理员；当前维护教师可添加其他获批教师或解除自己 | `{add[{userId}],remove[{userId}]}` | 200 `{maintainers[...]}` | 401、403、409 `MAINTAINER_INELIGIBLE` | 幂等集合更新；允许课程暂时没有维护人（BR-66）；同事务重算待办归属 | 更新维护关系、写 `course_maintainer_event`；必要时更新待办 `disposition` 并写提醒 | TC-08、TC-17 |
-| C-16 | `GET /maintenance-items` | 当前维护教师、管理员 | `disposition?`、`page`、`size` | 200 `MaintenanceItemView` 分页 | 401、403 | 只读；按角色返回可见范围，不提供接手／移交 | 无 | TC-17 |
+| C-16 | `GET /maintenance-items`；`GET /maintenance-items/{itemId}` | 当前课程维护人、管理员 | 列表 `status?`、`disposition?`、`page`、`size` | 200 列表或 `MaintenanceItemView` | 401、403、404 | 只读 | 无 | TC-17、TC-22—24 |
+| C-17 | `POST /maintenance-items/{itemId}/actions` | 按动作与当前资格校验 | `action`、`expectedRevision`、动作字段；`Idempotency-Key` | 200 `MaintenanceItemView` | 400、401、403、404、409、503 | 锁课程并核对修订号；命令回执去重 | 事项、请求、历史和必要提醒原子更新 | TC-22—24 |
+| C-18 | `GET /maintenance-items/{itemId}/history` | 同 C-16 详情 | `page`、`size` | 200 `MaintenanceItemEventView` 分页 | 401、403、404 | 只读；`seq ASC` | 无 | TC-22—24 |
 
 ## 关键接口详述
 
@@ -110,17 +114,36 @@ Version-Datetime: 2026-12-04T03:00:00+08:00
 |---|---|
 | 需求与决策依据 | FR-01；BR-67；UC-07A 驳回分支 |
 | 方法与路径 | `GET /api/v1/maintenance-items` |
-| 调用者及权限 | 当前维护教师只能看到自己维护课程的 `SHARED_POOL` 待办；管理员可看到 `ADMIN_PENDING` 待办及需要兜底的待办 |
-| 请求 | `disposition?`（`SHARED_POOL`／`ADMIN_PENDING`）、`page`、`size` |
-| 成功响应 | 200 `MaintenanceItemView` 分页；按 `createdAt` 倒序、`itemId` 兜底 |
-| 失败响应 | 401、403 |
+| 调用者及权限 | 当前维护人可查看本课程全部事项，含办理中及办结；管理员可查看事项并按归属筛选管理员待办 |
+| 请求 | `status?`（缺省 `OPEN`）、`disposition?`（`SHARED_POOL`／`ADMIN_PENDING`／`ASSIGNED`）、`page`、`size`；详情返回单项 |
+| 成功响应 | 200 `MaintenanceItemView`；列表按 `createdAt DESC, itemId ASC`，按钮按 `allowedActions` 投影 |
+| 失败响应 | 401、403；不可见的事项详情返回 404 |
 | 前置与后置 | 只读；不改变待办归属、负责人或课程审核状态 |
 | 并发与幂等 | 只读，无幂等键 |
 | 事务 | 无 |
 | 隐私 | 不返回其他课程的草稿内容；管理员列表可显示课程名称与修改要求 |
 | 测试关联 | TC-17 |
 
-本接口只提供本批定义的可见范围，不提供接手、移交、退回处理池或办结操作；这些接口与状态机按 C-17／C-18 另批设计。
+### C-17 处理课程维护事项
+
+所有动作必须提交 `expectedRevision` 与 `Idempotency-Key`。下表给出额外字段和调用者；完整守卫与状态转换见 [KD-01](../key-designs/KD-01-课程组织审核与上线.md#课程维护事项)。
+
+| `action` | 额外字段 | 当前调用者 |
+|---|---|---|
+| `CLAIM` | 无 | 共享池的当前维护人或管理员；管理员待办仅管理员 |
+| `ASSIGN_FALLBACK` | `targetUserId` | 管理员待办的管理员；目标为获批教师 |
+| `REQUEST_TRANSFER` | `targetUserId` | 当前负责人；目标为另一名仍有维护关系的获批教师 |
+| `ACCEPT_TRANSFER`／`REJECT_TRANSFER` | `transferId` | 指定请求的受邀教师 |
+| `WITHDRAW_TRANSFER` | `transferId` | 发起请求的当前负责人 |
+| `RETURN_TO_POOL` | 无 | 当前负责人 |
+| `UPDATE_PROGRESS` | 非空 `progress` | 当前负责人 |
+| `COMPLETE` | 非空 `conclusion` | 当前负责人 |
+
+详情和列表中的 `allowedActions` 只是当前可用入口。写入时重新鉴权：未登录 401；已认证但无业务角色或无动作权 403；事项或指定请求不在可见范围 404；请求格式错误 400。状态、修订号、正在等待的请求或目标资格冲突为 409，刷新后按当前状态操作；依赖失败 503 可按原键重试。
+
+### C-18 查看处理历史
+
+`MaintenanceItemEventView` 包含 `seq`、`occurredAt`、`actorType`、`actor?`、`action`、`fromAssignee?`、`toAssignee?`、`transferId?`、`targetUser?`、`reason?`、`progress?`、`conclusion?`。系统动作的 `actorType=SYSTEM`，保留必要的资格变化或移交关闭原因。页内按事件序号升序；事项权限变化后重新校验可见性。
 
 ## 错误码
 
@@ -153,4 +176,4 @@ Version-Datetime: 2026-12-04T03:00:00+08:00
 |---|---|
 | 决定人 | 张新悦；审核与复核由袁尚峰（`iy88`）在设计 PR 中执行 |
 | 使用方 | 前端工作台与学习端、统计包（访问事件）、反馈包（维护人） |
-| 待复核事项 | C-02／C-03 的 `accessSummary` 字段由统计包最终定义；C-05—C-08 是否合并为单次草稿保存请求；C-16 只读视图与后续接手／移交接口（C-17／C-18）的批次边界 |
+| 草稿写入 | C-05—C-08 沿用独立读写契约及 `draftRevision`；接口合并需另行评审 |
