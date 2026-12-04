@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-12-04T22:03:29+08:00
+Version: 0.1.2
+Version-Datetime: 2026-12-04T22:13:53+08:00
 -->
 
 # TASK-002 账号教师资格与公共工程骨架
@@ -29,6 +29,10 @@ Version-Datetime: 2026-12-04T22:03:29+08:00
 | 账号与资格 | 在关键设计与接口目录交付注册、登录、密码重置、账号启停、教师资格审批与补正的页面、状态、接口及权限。 |
 | Session 与接入 | 按 Project1 模式细化 Cookie／CSRF、当前身份、撤销及依赖错误，交付匿名、学生、待批教师、教师、管理员和停用样例。 |
 | 公共工程骨架 | 交 monorepo 模块布局、共用本地开发配置及 Flyway 脚本目录和编号的设计说明，列出 CI/CD 计划调用的构建、测试和迁移入口。前端按 [ADR-02](../decisions/adr/ADR-02-React前端栈.md) 接入 TanStack Router、共享 Axios 客户端和 TanStack Query，实时问答的 Zustand store 由 TASK-001 维护。 |
+
+## 站内通知挂接点
+
+后端应用装配公共通知模块，复用共享 Session、PostgreSQL 事务管理和后台任务启动入口。通知表迁移由通知模块维护，纳入统一 Flyway 入口；Maven 子模块名和编号遵循本任务约定。前端公共壳层挂接通知入口、受保护路由及共享查询客户端。FR-14、UC-08、BR-03／72 没有要求账号或教师资格操作发送站内通知；资格变化交接仍供课程与反馈复核。[通知契约](../detailed-design/key-designs/统一站内通知.md)
 
 ## 验证与完成标准
 
