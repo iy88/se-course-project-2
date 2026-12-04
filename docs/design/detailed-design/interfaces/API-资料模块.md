@@ -1,0 +1,235 @@
+<!--
+Version: 0.1.5
+Version-Datetime: 2026-12-04T22:11:41+08:00
+-->
+
+# 资料模块接口契约
+
+## 通用约定
+
+沿用[课程模块接口契约](API-课程模块.md)的认证、错误结构、状态码、分页排序、幂等与隐私约定。本模块另有两处特殊约定：
+
+- **对象层**：上传与读取全部通过[OSS 对象存储接口](OSS对象存储.md)完成。资料模块只决定"何时申请、何时确认、何时读取、何时请求清理"，对象键、签名、回执、对象状态与重试由该契约定义。调用关系为 OSS-01 `prepareUpload`、OSS-02 `confirmUpload`、OSS-03 `openObject`、OSS-04 `requestCleanup`；资料版本只保存 `objectId`。上传采用后端签名、前端直传、服务端确认：文件字节不经过本模块。
+- **登录**：全部接口要求有效 Session，含 M-16 的分享链接直达（BR-52、DEC-110）。
+
+## 数据结构
+
+| 名称 | 主要字段 |
+|---|---|
+| `MaterialManagementView` | `materialId`、`name`、`maintainer{userId,displayName}`、`restrictNewBinding`、`currentAvailableVersionId`、`versions[{versionId,versionNo,status,versionNote,submittedAt,effectiveAt,fileSetFingerprint,review{decision,reason,reviewer,decidedAt},files[{fileId,fileName,mediaType,sizeBytes,uploadState,extractionState}]}]`、`openTakedownRequest{requestId,status,submittedAt,targetVersionId}` |
+| `MaterialVersionView` | `versionId`、`materialId`、`versionNo`、`status`、`versionNote`、`fileSetFingerprint`、`files[]`、`canSubmit`、`submitBlockers[{code,fileId?}]` |
+| `UploadTicket` | `fileId`、`fileName`、`uploadId`、`putUrl`、`requiredHeaders`、`expiresAt`（由 OSS-01 返回，本模块原样透出） |
+| `TakedownImpact` | `fingerprint`、`targetVersionId`、`targetVersionNo`、`publishedCourses[{courseId,courseName,publishedContentId,bindings[{targetType,targetId}]}]`、`draftOnlyCourses[{courseId,courseName,draftRevision,bindings[{targetType,targetId}]}]`、`computedAt` |
+| `TakedownRequestView` | `requestId`、`materialId`、`targetVersionId`、`status`、`reason`、`impactConfirmedVersionId`、`impactConfirmedAt`、`reviewer`、`decisionReason`、`decidedVersionId`、`autoWithdrawnVersionId`、`decidedAt` |
+| `ExtractionView` | `versionId`、`status`、`fileSetFingerprint`、`attempt`、`extractorName`、`extractorVersion`、`blockCount`、`charCount`、`blocks[{blockId,fileId,objectId,fileName,ordinal,unitType,unitRef,text,imageRefs[]}]`（分页）、`warnings[]` |
+
+`openable` 与状态字段的取值见 [KD-03](../key-designs/KD-03-资料提取检索资格与访问事件.md) 与 [KD-02](../key-designs/KD-02-资料版本共享绑定与撤下.md)。
+
+## 接口清单
+
+| 编号 | 方法 与路径 | 调用者及权限 | 请求 | 成功响应 | 失败 | 并发与幂等 | 事务 | 测试 |
+|---|---|---|---|---|---|---|---|---|
+| M-01 | `POST /materials` | 获批教师、管理员 | `{name,versionNote,files[{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?}]}` | 201 `{materialId,versionId,uploads[UploadTicket]}` | 401、403、409 `UNSUPPORTED_FILE_TYPE`、503 `STORAGE_UNAVAILABLE` | 每次创建新资料；票据按 `requestId` 原样续签 | 插 `material` + `version(EDITING)` + `file(ISSUED)`；OSS-01 签发票据 | TC-09 |
+| M-02 | `POST /materials/{materialId}/versions` | 当前维护人、管理员 | `{versionNote,files[...]}` | 201 `MaterialVersionView` + `uploads[]` | 401、403、409 `CANDIDATE_ALREADY_EXISTS`（仅 `EDITING` 时可再建） | 业务键：同资料仅允许一个 `EDITING` 候选 | 插版本与文件 | TC-09 |
+| M-03 | `POST /material-versions/{versionId}/files` | 当前维护人、管理员 | `{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?,replaceFileId?}` | 201 `UploadTicket` | 401、403、409 `VERSION_FROZEN`／`UNSUPPORTED_FILE_TYPE`、503 `STORAGE_UNAVAILABLE` | 只能用于 `EDITING`；替换时旧文件行置 `REPLACED` 并在同一事务登记清理意图 | 插新文件行；OSS-01 签发票据；同事务写旧对象清理任务 | TC-09、TC-16 |
+| M-04 | `POST /material-files/{fileId}/confirm` | 当前维护人、管理员 | `{uploadId}` | 200 `{fileId,objectId,uploadState:"CONFIRMED",extractionState}` | 401、403、409 `UPLOAD_NOT_FOUND`／`UPLOAD_MISMATCH`／`VERSION_FROZEN`、503 `STORAGE_UNAVAILABLE` | 幂等：重复确认返回同一回执 | OSS-02 核验对象后同库事务写回执与绑定标记；提交后投递提取 | TC-09 |
+| M-05 | `DELETE /material-versions/{versionId}/files/{fileId}` | 当前维护人、管理员 | 无 | 200 `MaterialVersionView` | 401、403、409 `VERSION_FROZEN`／`LAST_FILE` | 幂等删除；只能用于 `EDITING` | 标记 `REMOVED`；同一事务登记对象清理意图 | TC-09、TC-16 |
+| M-06 | `POST /material-versions/{versionId}/submit` | 当前维护人、管理员 | `{feedbackId?}`，可省略请求体 | 200 `MaterialVersionView` | 401、403、409（含 `FEEDBACK_BINDING_CONFLICT`）、422 `FEEDBACK_MATERIAL_NOT_ASSOCIATED` | 同版本同绑定重放返回 200，增删或改绑返回 409 | 冻结原件并送审；有反馈时同事务写关联 | TC-10、TC-11、TC-20、TC-21 |
+| M-07 | `POST /material-versions/{versionId}/withdraw` | 当前维护人、管理员 | `{reason?}` | 200 `MaterialVersionView` | 401、403、409 `REVIEW_ALREADY_DECIDED` | 幂等 | 置 `WITHDRAWN`，记录时间与原因 | TC-10 |
+| M-08 | `POST /material-reviews/{versionId}/decision` | 仅管理员 | `{decision:"APPROVE"/"REJECT",reason?}` | 200 `MaterialManagementView` | 401、403、404、409 `EXTRACTION_NOT_READY`／`REVIEW_ALREADY_DECIDED`；驳回缺理由 400 | 幂等键 `(versionId,decision)`；通过要求 `READY` 且指纹一致，驳回不要求 `READY` | 通过时同事务推进 `sourceRevision` 并登记索引意图（见 KD-02） | TC-10、TC-11、TC-18、TC-19 |
+| M-09 | `POST /materials/{materialId}/takedown-requests` | 当前维护人、管理员 | `{reason}` | 201 `{request:TakedownRequestView,impact:TakedownImpact}` | 401、403、404、409 `TAKEDOWN_REQUEST_EXISTS`／`MATERIAL_NOT_AVAILABLE` | 业务键：同资料 `OPEN` 唯一；创建时写 `targetVersionId` | 插申请；影响为只读计算 | TC-12 |
+| M-10 | `GET /materials/{materialId}/takedown-requests/{requestId}/impact` | 当前维护人、管理员 | 无 | 200 `TakedownImpact` | 401、403、404 | 只读；不写、不审计（BR-39） | 无 | TC-12 |
+| M-11 | `POST /takedown-requests/{requestId}/confirmation` | 提交申请的维护人、管理员 | `{fingerprint}` | 200 `TakedownRequestView` | 401、403、409 `IMPACT_CHANGED`／`TAKEDOWN_TARGET_CHANGED` | 同指纹重复确认返回 200；版本变化时先重绑目标版本 | 锁资料与申请；写影响快照、确认版本与时间；重绑时留痕 | TC-12、TC-13 |
+| M-12 | `POST /takedown-requests/{requestId}/decisions` | 仅管理员 | `{decision:"APPROVE"/"REJECT",reason?,fingerprint}` | 200 `TakedownRequestView` + `affectedCourses[]` | 401、403、404、409 `IMPACT_CHANGED`／`IMPACT_NOT_CONFIRMED`／`TAKEDOWN_TARGET_CHANGED`／`TAKEDOWN_REQUEST_CLOSED` | 幂等键 `(requestId,decision)`；批准前锁内复核目标版本、确认版本与指纹 | 事务：锁资料 → 锁目标版本 → 重算并锁课程（升序）→ 版本 `OFF_SHELF` → 自动撤回候选 → 关闭申请 → 同事务推进 `sourceRevision` 并登记撤下索引意图及 OSS 清理意图 | TC-12、TC-13、TC-16、TC-18 |
+| M-13 | `POST /takedown-requests/{requestId}/withdraw` | 申请人本人、管理员 | 无 | 200 `TakedownRequestView` | 401、403、409 `TAKEDOWN_REQUEST_CLOSED` | 幂等 | 关闭申请并自动解除限制开关 | TC-12 |
+| M-14 | `PUT /materials/{materialId}/restriction` | 仅管理员 | `{restrictNewBinding:boolean}` | 200 `{materialId,restrictNewBinding}` | 401、403、404 | 幂等设置 | 更新开关 + 审计 | TC-05 |
+| M-15 | `PUT /materials/{materialId}/maintainer` | 仅管理员 | `{userId,reason}` | 200 `{materialId,maintainer}` | 401、403、404、409 `MAINTAINER_INELIGIBLE`、503 | 同一有效维护人重复设置无需新交接 | 维护人、审计与待处理交接同事务写入；交接写入失败回滚 | TC-08、TC-415 |
+| M-16 | `GET /materials/{materialId}/open` | 登录用户（含学生） | `versionId?`、`fileId?`、`unitRef?`、`source?` | 200 正文流（按 OSS-03 代理读取选定文件） | 401；400 `FILE_REQUIRED`／`INVALID_SOURCE`；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` | 按 `requestId` 幂等；成功才写访问事件；多文件版本必须指定 `fileId` | 判定只读；读取在事务外；事件写入同事务（D-12 降级） | TC-02、TC-14、TC-15 |
+| M-17 | `GET /materials/{materialId}/management` | 当前维护人、管理员 | 无 | 200 `MaterialManagementView` | 401、403、404 | 只读 | 无 | TC-09 |
+| M-18 | `GET /materials/{materialId}/extraction` | 当前维护人、管理员 | `versionId`、`page`、`size` | 200 `ExtractionView` | 401、403、404、409 `EXTRACTION_NOT_READY` | 只读；返回冻结提取状态、来源块及图像关联元数据，含版本、文件和文件内定位 | 无 | TC-11、TC-15 |
+| M-19 | `POST /material-versions/{versionId}/extraction/retry` | 当前维护人、管理员 | `{fileId?}` | 202 `ExtractionView` | 401、403、404、409 `VERSION_FROZEN`／`EXTRACTION_NOT_RETRYABLE` | 业务键 `(versionId,fileId,fileSetFingerprint)`；`READY` 后返回 200 现状，不重复执行 | 锁版本；校验状态与冻结集合；推进 `attempt`、置 `WAITING` 并同事务登记新任务；不改文件行 | TC-11 |
+
+## 关键接口详述
+
+### M-04 确认上传
+
+| 项目 | 内容 |
+|---|---|
+| 需求与决策依据 | FR-02；BR-19、BR-59；对象层语义见 [OSS 对象存储接口](OSS对象存储.md) OSS-02 |
+| 方法与路径 | `POST /api/v1/material-files/{fileId}/confirm` |
+| 调用者及权限 | 当前维护人或管理员；文件须属于其可维护的 `EDITING` 版本；票据不得跨用户或跨版本使用 |
+| 请求 | `uploadId`；只提交票据标识，对象大小与摘要由服务端核验，客户端描述不作为完整性证据 |
+| 成功响应 | 200 `{fileId,objectId,uploadState:"CONFIRMED",extractionState:"WAITING"}`；`objectId` 来自 OSS-02 回执，是本模块此后唯一的对象引用 |
+| 失败响应 | 403；404；409 `UPLOAD_NOT_FOUND`（对象不存在）、`UPLOAD_MISMATCH`（大小或摘要不符）、`VERSION_FROZEN`；503 `STORAGE_UNAVAILABLE`（可重试） |
+| 前置与后置 | 前置：版本 `EDITING`、票据由本人申请且未过期；后置：同一数据库事务写回执并标记对象已绑定，文件可参与送审；提交后投递提取 |
+| 并发与幂等 | 重复确认返回同一回执（OSS-02 唯一回执）；不同票据不可复用同一文件行 |
+| 事务 | OSS-02 调用在事务外；回执写入、文件状态与绑定标记在同一事务 |
+| 隐私 | 响应不含对象键与签名；`putUrl` 与 `requiredHeaders` 只在上传票据中返回，签名从日志剔除 |
+| 测试关联 | TC-09 |
+
+### M-06 送审资料版本
+
+| 项目 | 内容 |
+|---|---|
+| 需求与决策依据 | FR-02；BR-26、BR-57、BR-59、BR-60；UC-05A 步骤3、UC-05B |
+| 方法与路径 | `POST /api/v1/material-versions/{versionId}/submit` |
+| 调用者及权限 | 当前维护人或管理员；教师只能送审本人维护的资料（BR-53） |
+| 请求 | 可选 JSON 字段 `feedbackId`；省略字段或请求体为普通送审；`Idempotency-Key` 可选 |
+| 成功响应 | 200 `MaterialVersionView`（首次送审后为 `PENDING_REVIEW`，含 `fileSetFingerprint`；同绑定重放返回该版本当前视图） |
+| 失败响应 | 403 `MATERIAL_NOT_MAINTAINED`；409 `FEEDBACK_BINDING_CONFLICT`（重放增删或换绑）、`VERSION_FROZEN`（其他不可送审状态）、`CANDIDATE_ALREADY_SUBMITTED`（同资料已有另一在审候选）、`FILE_NOT_CONFIRMED`（附未确认文件）、`NO_FILE`；422 `FEEDBACK_MATERIAL_NOT_ASSOCIATED`（首次送审时反馈不存在或不关联候选所属资料） |
+| 前置与后置 | 前置：版本 `EDITING`、至少一个文件且全部 `CONFIRMED`、同资料无 `PENDING_REVIEW`；后置：文件集合与 `object_id` 绑定冻结并记录 `fileSetFingerprint`；已有提取指纹不一致时置 `WAITING`、清空旧块并重建；旧可用版继续服务；提取可按同一集合继续完成或重试 |
+| 并发与幂等 | 锁资料再锁版本，校验当前维护权限。候选版本已成功送审时，先比对原绑定（含空绑定）：相同返回 200，新增、移除或更换绑定返回 409，均不再写入。首次送审用候选版本确定 `materialId`，有 `feedbackId` 时调用反馈模块内部只读校验；失败返回 422 |
+| 事务 | 单事务置状态、时间与指纹，并在提供 `feedbackId` 时保存 `(feedbackId, materialId, candidateVersionId)`；任一步失败一起回滚。普通送审无关联行 |
+| 隐私 | 响应不含其他维护人信息 |
+| 测试关联 | TC-10、TC-11、TC-20、TC-21；[TC-414](../../test-cases/反馈与学习统计.md#tc-414) |
+
+**供 FB-03 调用的资料侧内部只读接口。** 按 `(feedbackId, materialId)` 先选最近一次成功关联送审的候选，再读取该候选的审核结果。无候选或最新候选无学生可见摘要时返回无回执，其他候选不参与选择。资料侧只提供 `candidateVersion`、`auditOutcome`、`visibleReasonSummary`；当前可用版按资料另查。提交者身份校验及 `materialRevisions` 数组沿用[公共契约](../03-公共契约交付清单.md#material-feedback-revision)。
+
+### M-08 资料审核决定
+
+| 项目 | 内容 |
+|---|---|
+| 需求与决策依据 | FR-02；BR-26、BR-57、BR-59—61；UC-07A、UC-07B 步骤1 |
+| 方法与路径 | `POST /api/v1/material-reviews/{versionId}/decision` |
+| 调用者及权限 | 仅管理员；可审核本人提交，须审计（BR-05） |
+| 请求 | `decision` ∈ `APPROVE`／`REJECT`；`REJECT` 时内部 `reason` 必填；有关联反馈的候选可另填可选的 `visibleReasonSummary`，供反馈提交者查看 |
+| 成功响应 | 200 `MaterialManagementView`；通过时 `currentAvailableVersionId` 为新版本，原版本 `SUPERSEDED` |
+| 失败响应 | 403 `REVIEW_FORBIDDEN`；404；409 `REVIEW_ALREADY_DECIDED`、`EXTRACTION_NOT_READY`（附未就绪 `fileId`，D-06）、`VERSION_NOT_PENDING` |
+| 前置与后置 | 前置：版本 `PENDING_REVIEW`；通过还需全部文件 `extraction_state='READY'` 且提取结果指纹等于送审冻结集合；驳回只要求 `PENDING_REVIEW` 与理由。后置：通过→版本 `AVAILABLE`、原可用版 `SUPERSEDED`、写审核记录与审计；驳回→`REJECTED`、原可用版不变 |
+| 并发与幂等 | 锁资料与版本行；幂等键 `(versionId,decision)`；重复同结果 200 |
+| 事务 | 单个 PostgreSQL 事务完成状态迁移与记录；批准首次生效或替换时推进 `sourceRevision` 并登记问答索引意图，登记失败一并回滚。批准提交后 V2 具备业务资格，待双索引发布后才可召回；旧版自提交起不可召回。驳回不推进修订 |
+| 隐私 | 审核原文与审计仅内部可查；学生仅经 FB-03 读取单独保存的可见摘要 |
+| 测试关联 | TC-10、TC-11、TC-18、TC-19 |
+
+### M-09 撤下申请与影响检查
+
+| 项目 | 内容 |
+|---|---|
+| 需求与决策依据 | FR-02；BR-27、BR-31—33、BR-36、BR-39；UC-05C、UC-07B 步骤2 |
+| 方法与路径 | `POST /api/v1/materials/{materialId}/takedown-requests`；只读影响检查为 `GET .../impact` |
+| 调用者及权限 | 当前维护人或管理员发起；申请须经管理员审核 |
+| 请求 | `{reason}`（≤1000 字） |
+| 成功响应 | 201 `{request,impact}`，`request.targetVersionId` 为申请针对的当前可用版；`impact.publishedCourses` 列出受影响已上线课程及其绑定，`impact.draftOnlyCourses` 列出仅草稿绑定及草稿版本；`fingerprint` 供后续确认与批准复核 |
+| 失败响应 | 401、403、404；409 `MATERIAL_NOT_AVAILABLE`（无当前可用版）、`TAKEDOWN_REQUEST_EXISTS` |
+| 前置与后置 | 前置：资料存在当前可用版；后置：新增 `OPEN` 申请并记录 `targetVersionId`；影响计算只读，不修改课程或资料，不产生审计（BR-39） |
+| 并发与幂等 | `OPEN` 申请唯一；影响由查询实时计算，读取不加锁 |
+| 事务 | 申请插入单事务；影响查询独立只读 |
+| 隐私 | 影响清单向教师显示其可维护课程；不可维护课程仅显示数量与名称，不显示草稿内容 |
+| 测试关联 | TC-12 |
+
+### M-11 影响二次确认
+
+| 项目 | 内容 |
+|---|---|
+| 需求与决策依据 | FR-02；BR-27、BR-31、BR-37；UC-07B 步骤3—4 |
+| 方法与路径 | `POST /api/v1/takedown-requests/{requestId}/confirmation` |
+| 调用者及权限 | 提交申请的当前维护人或管理员 |
+| 请求 | `fingerprint`：调用方按当前影响清单取得的指纹 |
+| 成功响应 | 200 `TakedownRequestView`，含 `targetVersionId`、`impactConfirmedVersionId` 与 `impactConfirmedAt` |
+| 失败响应 | 401、403、404；409 `IMPACT_CHANGED`（影响已变）、`TAKEDOWN_TARGET_CHANGED`（当前可用版已变，响应附新目标版本与新影响） |
+| 前置与后置 | 前置：申请 `OPEN`；后置：确认绑定 `targetVersionId`，写影响快照、指纹、确认版本与时间 |
+| 并发与幂等 | 锁 `material` 与申请行；同一指纹重复确认返回 200；目标版本变化时先在锁内重绑并留痕，再要求按新影响确认 |
+| 事务 | 单事务：锁资料与申请 → 重算影响 → 必要时更新目标版本 → 写确认快照 |
+| 隐私 | 影响清单不含学生数据与草稿正文 |
+| 测试关联 | TC-12、TC-13 |
+
+### M-12 撤下审核决定
+
+| 项目 | 内容 |
+|---|---|
+| 需求与决策依据 | FR-02；BR-27、BR-31、BR-37、BR-41、BR-55；UC-07B 步骤3—6 |
+| 方法与路径 | `POST /api/v1/takedown-requests/{requestId}/decisions` |
+| 调用者及权限 | 仅管理员 |
+| 请求 | `decision` ∈ `APPROVE`／`REJECT`；`fingerprint` 为审核者确认的影响指纹；`reason` 驳回必填 |
+| 成功响应 | 200 `TakedownRequestView` + `affectedCourses[]`（批准时列出随之下线的课程）；含 `decidedVersionId` 与 `autoWithdrawnVersionId` |
+| 失败响应 | 403；404；409 `IMPACT_NOT_CONFIRMED`（未做二次确认）、`IMPACT_CHANGED`（复核指纹不同，返回新影响）、`TAKEDOWN_TARGET_CHANGED`（目标版本已变化，须重新确认）、`TAKEDOWN_REQUEST_CLOSED`；503 |
+| 前置与后置 | 前置：申请 `OPEN`、已确认影响、`impactConfirmedVersionId = targetVersionId = 当前可用版`、复核指纹一致；后置：批准→目标版本 `OFF_SHELF`、受影响已上线课程级联下线、在审候选自动撤回并记录原因、申请关闭、自动解除限制、写决定与实际撤下版本、对象清理意图已登记；驳回→申请关闭、自动解除限制、资料保持可用 |
+| 并发与幂等 | 锁资料行与申请；幂等键 `(requestId,decision)`；批准前在同一事务内重算目标版本、确认版本与指纹，并重新锁定受影响课程 |
+| 事务 | 跨模块单事务：锁 `material` → 锁目标版本 → 锁内重算并锁受影响 `course`（按 `course_id` 升序）→ 版本 `OFF_SHELF` → 自动撤回候选 → 关闭申请 → 写留痕 → 同事务推进 `sourceRevision` 并登记撤下索引意图及 OSS 清理意图；任一登记失败则回滚。资料在提交时即失去检索资格，两类物理清理在提交后各自异步执行；驳回不推进修订 |
+| 隐私 | 影响清单含课程名称与绑定位置，不含学生数据 |
+| 测试关联 | TC-12、TC-13、TC-16、TC-18 |
+
+### M-16 打开资料
+
+| 项目 | 内容 |
+|---|---|
+| 需求与决策依据 | FR-03；BR-21、BR-28、BR-45、BR-47、BR-52、BR-64；DEC-107 |
+| 方法与路径 | `GET /api/v1/materials/{materialId}/open` |
+| 调用者及权限 | 任何已登录角色，先校验 Session，再按 BR-52 校验资料 |
+| 请求 | `versionId`（引用入口必填；缺省为当前可用版）；`fileId`（引用入口及多文件版本必填；其他单文件入口可省略）；`unitRef?`（客户端定位，不参与文件选择）；`source?` ∈ `COURSE_PAGE`／`SECTION_PAGE`／`REFERENCE`／`DIRECT_LINK`／`SEARCH_RESULT`；`courseId`／`sectionId` 在来源为课程或节时由入口携带，服务端只作提示、不直接采信 |
+| 成功响应 | 200 正文流：判定通过后按 `fileId` 选定版本内文件，由 OSS-03 代理读取私有对象，响应不暴露对象键或签名 |
+| 失败响应 | 401 未登录或会话失效；400 `FILE_REQUIRED`（多文件版本未指定文件）或 `INVALID_SOURCE`（未知枚举）；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` |
+| 前置与后置 | 前置：判定通过（见 KD-03），`fileId` 属于 `versionId` 且已 `CONFIRMED`；后置：登录学生成功打开时写访问事件；服务端核验入口后记录来源，无法核实则按 `DIRECT_LINK` 只记资料访问。QA-08 传递服务端已验证的 `REFERENCE` 上下文；可信搜索结果为 `SEARCH_RESULT` 且无课程／节归属。未登录与拒绝均无事件 |
+| 并发与幂等 | 同一 `requestId` 与同一对象重放返回同一回执，不重复写事件；同一节页请求的 `SECTION`／`COURSE` 事件按对象区分 |
+| 事务 | 判定为只读；事件写入与回执签发同事务，事件失败降级不影响返回（D-12） |
+| 隐私 | 响应不返回维护人、审核信息；日志不记录正文内容；被拒绝时不透露候选版本是否存在 |
+| 测试关联 | TC-02、TC-14、TC-15 |
+
+M-18 的块字段、编号和顺序与 [资料提取读取契约](../key-designs/KD-03-资料提取检索资格与访问事件.md#文件来源定位与图文对接输入) 一致，页内按 `ordinal` 升序。重复分页请求以 `attempt`、`fileSetFingerprint` 识别同一代结果，代次变更后从首页重读。WAITING、RUNNING 或 FAILED 仍返回管理视图与状态，块为空。问答使用内部 `readBlocks`。
+
+M-18 的图像关联投影含 `fileId, unitRef, kind, relationType` 及提取告警；图文消费所需的对象绑定仅经 KD-03 内部提取契约读取。M-16 仅返回授权的原文件正文流。
+
+已发布派生图缺损由资料模块通过 [KD-03 内部修复流程](../key-designs/KD-03-资料提取检索资格与访问事件.md#已发布派生图缺失后的修复) 处理，公开 M-19 的 READY 返回语义不变。
+
+### M-19 重试资料提取
+
+| 项目 | 内容 |
+|---|---|
+| 需求与决策依据 | FR-02；BR-19、BR-30、BR-57、BR-60；KD-03 提取冻结 |
+| 方法与路径 | `POST /api/v1/material-versions/{versionId}/extraction/retry` |
+| 调用者及权限 | 当前维护人或管理员；版本须为 `EDITING` 或 `PENDING_REVIEW` |
+| 请求 | `fileId?`；传入时校验属于本版已确认集合。可优先重试指定文件，发布 READY 时始终校验全版；无法复用同指纹同对象的成功输入时整版重新提取 |
+| 成功响应 | 202 `ExtractionView`（`status="WAITING"`）；仅可重试状态下已 `READY` 时 200 返回现状 |
+| 失败响应 | 401、403、404（版本或指定文件不在版本中）；409 `VERSION_FROZEN`（已生效、已驳回、已撤回等版本状态优先拒绝）；409 `EXTRACTION_NOT_RETRYABLE`（当前代次正在运行） |
+| 前置与后置 | 前置：版本处于可提取状态，文件集合与送审时冻结指纹一致；后置：推进 `attempt`、使旧任务的图文写入令牌失效、将提取置 `WAITING` 并在同一事务登记新任务；提交后投递，不修改文件行、对象绑定或版本状态 |
+| 并发与幂等 | 业务键 `(versionId,fileId,fileSetFingerprint,attempt)`；重复请求返回当前状态，不重复投递 |
+| 事务 | 锁版本；同事务更新提取状态与代次并登记任务；提交后投递 |
+| 隐私 | 响应不含文件正文 |
+| 测试关联 | TC-11、TC-19、TC-27 |
+
+## 错误码
+
+| 业务码 | HTTP | 含义 |
+|---|---|---|
+| `MATERIAL_NOT_MAINTAINED` | 403 | 非当前维护人且非管理员 |
+| `REVIEW_FORBIDDEN` | 403 | 非管理员尝试审核 |
+| `MATERIAL_NOT_OPENABLE` | 403 | 通用拒绝打开（历史引用保留来源信息） |
+| `MATERIAL_OFF_SHELF` | 403 | 资料已撤下 |
+| `MATERIAL_VERSION_SUPERSEDED` | 403 | 版本已被替代 |
+| `MATERIAL_NOT_FOUND` | 404 | 资料或版本不存在 |
+| `MATERIAL_NOT_PUBLIC` | 404 | 非公开状态（候选、驳回、撤回） |
+| `UNSUPPORTED_FILE_TYPE` | 409 | 文件类型不在必做清单 |
+| `NO_FILE` | 409 | 版本无文件 |
+| `FEEDBACK_MATERIAL_NOT_ASSOCIATED` | 422 | 首次关联送审时反馈不存在或与候选所属资料不匹配 |
+| `FEEDBACK_BINDING_CONFLICT` | 409 | 重放试图新增、删除或更换既有送审绑定 |
+| `FILE_NOT_CONFIRMED` | 409 | 存在未确认文件 |
+| `FEEDBACK_BINDING_CONFLICT` | 409 | 重放请求与原送审反馈绑定不同（含新增或移除） |
+| `FEEDBACK_MATERIAL_NOT_ASSOCIATED` | 422 | 首次送审指定的反馈不存在或未关联该资料 |
+| `VERSION_FROZEN` | 409 | 版本已冻结（在审或已生效） |
+| `CANDIDATE_ALREADY_SUBMITTED` | 409 | 同资料已有在审候选 |
+| `CANDIDATE_ALREADY_EXISTS` | 409 | 同资料已有可编辑候选 |
+| `VERSION_NOT_PENDING` | 409 | 版本不在待审状态 |
+| `REVIEW_ALREADY_DECIDED` | 409 | 已作出审核结论 |
+| `EXTRACTION_NOT_READY` | 409 | 提取未完成，不能通过 |
+| `UPLOAD_CONFIRM_FAILED` | 409 | 上传确认失败 |
+| `TAKEDOWN_REQUEST_EXISTS` | 409 | 已有待批撤下申请 |
+| `TAKEDOWN_REQUEST_CLOSED` | 409 | 撤下申请已结束 |
+| `IMPACT_NOT_CONFIRMED` | 409 | 未完成影响二次确认 |
+| `IMPACT_CHANGED` | 409 | 影响范围变化，需重新确认 |
+| `TAKEDOWN_TARGET_CHANGED` | 409 | 撤下目标版本已变化，需按新版本重新确认 |
+| `FILE_REQUIRED` | 400 | 多文件版本打开时未指定 `fileId` |
+| `EXTRACTION_NOT_RETRYABLE` | 409 | 当前提取代次正在运行，不能重试；已 `READY` 返回 200 现状 |
+| `MATERIAL_NOT_AVAILABLE` | 409 | 资料无当前可用版 |
+| `BINDING_RESTRICTED` | 409 | 资料处于关联限制状态 |
+| `MAINTAINER_INELIGIBLE` | 409 | 目标用户不具备教师资格 |
+| `UPLOAD_NOT_FOUND` | 409 | 票据对应对象不存在 |
+| `UPLOAD_MISMATCH` | 409 | 对象大小或摘要与票据规格不符 |
+| `STORAGE_UNAVAILABLE` | 503 | 对象层暂不可用，可重试 |
+
+## 确认
+
+| 项目 | 内容 |
+|---|---|
+| 决定人 | 张新悦（资料业务语义、版本与绑定、撤下与限制、提取与访问事件）；对象层字段与错误语义由袁尚峰负责 |
+| 使用方 | 问答包（检索、引用、打开）、课程包（绑定与级联下线）、反馈包（维护人）、统计包（访问事件） |
+| 待复核事项 | `M-12` 级联下线失败时的补偿与重试边界；撤下、替换与移除三类清理意图的排程（与 OSS-04 实现交界）；`M-16` 是否需支持 Range 请求以便大文件分片读取；`M-19` 重试频率与提取器选择随 Q-01 实现验证 |

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!--
+Version: 0.1.1
+Version-Datetime: 2026-12-04T22:15:08+08:00
+-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D0 原型草案目录 · 反馈与学习统计</title>
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+h3{font-size:14.5px;margin:14px 0 8px}
+.meta{color:var(--muted);font-size:13px}
+.badge-blue{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+table.plain{width:100%;border-collapse:collapse;font-size:13.5px}
+table.plain th,table.plain td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left;vertical-align:top}
+table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:10px 0 0}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.metric{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:#fafcff}
+.metric .k{font-size:12.5px;color:var(--muted)}
+.metric .v{font-size:22px;font-weight:700;color:var(--brand)}
+.metric .s{font-size:12px;color:var(--muted)}
+.mockcard{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff}
+.mockcard h4{margin:0 0 6px;font-size:14.5px}
+.pill{font-size:12px;color:var(--ok);background:#effaf3;border:1px solid #bfe3cf;border-radius:999px;padding:1px 8px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · D0 详细设计原型草案（TASK-004）</div>
+  <div class="bound">演示边界：静态页面与示例数据；不连接后台，不表示已实现或已走查。仅用于设计评审。</div>
+  <nav class="pages">
+    <a class="on" href="index.html">草案目录</a>
+    <a class="" href="D-01-我的学习记录.html">D-01 学习记录</a>
+    <a class="" href="D-02-访问人数展示.html">D-02 访问人数</a>
+    <a class="" href="D-03-管理员统计.html">D-03 管理员统计</a>
+    <a class="" href="D-04-处理待办.html">D-04 处理待办</a>
+    <a class="" href="D-05-站内提醒.html">D-05 站内通知</a>
+  </nav>
+</header>
+<main>
+
+<div class="card">
+  <h1>D0 原型草案：反馈与学习统计</h1>
+  <p class="meta">TASK-004 / Issue #14 · 孙含佳 · <span class="badge-blue">草案</span> 未走查、未实现，仅用于设计评审。</p>
+  <div class="alert warn">本目录是 <b>详细设计阶段</b>的页面草案，不是需求分析原型（P-01—P-11）。演示数据为示例，交互为静态模拟，不连接后台。</div>
+  <h2>草案页面</h2>
+  <table class="plain">
+    <thead><tr><th>页面</th><th>对应需求</th><th>对应设计</th><th>状态</th></tr></thead>
+    <tbody>
+      <tr><td><a href="D-01-我的学习记录.html">D-01 我的学习记录</a></td><td>FR-13：本人课程、节、资料与问题记录</td><td>关键设计“页面与交互流程”；接口 ST-01</td><td>草案</td></tr>
+      <tr><td><a href="D-02-访问人数展示.html">D-02 访问人数展示</a></td><td>FR-13：课程卡片、课程主页、节页面、资料页面的累计访问学生数</td><td>关键设计“学习记录与统计口径”；接口 ST-02—04</td><td>草案</td></tr>
+      <tr><td><a href="D-03-管理员统计.html">D-03 管理员统计</a></td><td>FR-13：反馈、学习与 LLM 调用汇总</td><td>接口 ST-05、ST-06；测试 TC-406、TC-407</td><td>草案</td></tr>
+      <tr><td><a href="D-04-处理待办.html">D-04 处理待办</a></td><td>FR-07：处理方受理、记录结论、改派与兜底</td><td>关键设计“反馈状态”；接口 FB-05、FB-06、FB-07</td><td>草案</td></tr>
+      <tr><td><a href="D-05-站内提醒.html">D-05 站内通知</a></td><td>BR-49、58、67—69：课程维护事项及反馈的站内通知</td><td><a href="../interfaces/站内通知.md">接口 NT-01—03</a>（FB-08 映射）</td><td>草案</td></tr>
+    </tbody>
+  </table>
+  <h2>与反馈页面草案的关系</h2>
+  <p class="note">反馈提交与结果查询沿用需求原型 P-07／P-08 的现有形态，本目录不重复制作；P-08 的按行异议、驳回回执与三态展示已按 BR-58 修订，设计复核时一并查看。</p>
+</div>
+
+</main>
+<footer class="foot">D0 详细设计草案 · 反馈与学习统计（TASK-004）· 关联 <a href="../key-designs/反馈处理与学习统计.md">关键设计</a> · <a href="../interfaces/反馈处理.md">反馈接口</a> / <a href="../interfaces/学习统计.md">统计接口</a> · <a href="../../test-cases/反馈与学习统计.md">测试设计</a></footer>
+</body>
+</html>

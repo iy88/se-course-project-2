@@ -1,6 +1,6 @@
 # TASK-001 数据与表设计
 
-D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证属于详细设计。袁尚峰负责问答、索引同步、模型调用、提问活动与 OSS 对象层。用户、课程／节、资料／资料版本、反馈分派、统计聚合和 Flyway 编号使用对应工作包契约。后文用 UUID 表示本包主键，外包标识类型沿用所属模块确认结果。时间使用 `timestamptz`，事件和修订号用 `bigint`，正文用 `text`，可演进的结构化元数据用经应用校验的 `jsonb`。DDL 与迁移脚本在实现阶段落地，向量存储首选 PostgreSQL pgvector，目标环境兼容性按 Q-01 验证。
+D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证属于详细设计。袁尚峰负责问答、索引同步、模型调用、提问活动与 OSS 对象层。用户、课程／节、资料／资料版本、反馈分派、统计聚合和 Flyway 编号使用对应工作包契约。后文用 UUID 表示本包主键，外包标识类型沿用所属模块确认结果。时间使用 `timestamptz`，事件和修订号用 `bigint`，正文用 `text`，可演进的结构化元数据用经应用校验的 `jsonb`。DDL 与迁移脚本在实现阶段落地，向量存储首选 PostgreSQL pgvector，目标环境兼容性按 Q-01 验证。资料引用与索引统一保存"资料版本＋文件＋文件内定位"，不保存浮动当前版。
 
 ## 问答、消息和 SSE
 
@@ -10,7 +10,7 @@ D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证�
 | `qa_question_version` | `id, session_id, question_id, version_no, parent_answer_id?, prompt_markdown, created_at` | PK `id`，候选键 `(session_id,id)`，唯一 `(session_id,question_id,version_no)`；父回答允许空，复合外键保证同会话。版本只追加，编辑保持逻辑问题及原父节点；索引父回答 ID 便于查后代 |
 | `qa_answer_version` | `id, session_id, question_version_id, version_no, state, failure_code?, created_at, ended_at?` | PK `id`，候选键 `(session_id,id)`，唯一 `(question_version_id,version_no)`；复合外键保证问题同会话。终态必须有结束时间。按 `question_version_id` 列出同级版本 |
 | `qa_answer_part` | `id, answer_version_id, ordinal, kind, markdown` | 唯一 `(answer_version_id,ordinal)`；同一分段的类型固定，只有执行代次有效且回答进行中时可追加。终态冻结 |
-| `qa_citation`、`qa_part_citation` | `citation_id, answer_version_id, material_id, material_version_id, title_snapshot, course_title_snapshot?, locator_snapshot?`；关联 `answer_version_id, part_id, citation_id` | 分段与引用通过复合键限制为同一回答。终态只把真正用于展示的引用挂到正文段 |
+| `qa_citation`、`qa_part_citation` | `citation_id, answer_version_id, material_id, material_version_id, material_file_id, title_snapshot, file_name_snapshot?, course_title_snapshot?, locator_snapshot`；关联 `answer_version_id, part_id, citation_id` | 分段与引用通过复合键限制为同一回答。终态只把真正用于展示的引用挂到正文段。`material_file_id` 与 `locator_snapshot` 一起保存文件内定位，打开时不回退到浮动当前版 |
 | `qa_answer_basis` | `answer_version_id, material_version_id` | 复合主键，保存本轮实际送入模型的依据版本集合，供前后轮比较 |
 | `qa_generation` | `id, session_id, answer_version_id, request_id, payload_hash, state, stage, active_model_task_id?, lease_epoch, lease_until?, accepted_at, ended_at?` | 回答唯一；`(session_id,request_id)` 唯一。同会话 `QUEUED/RUNNING` 部分唯一索引；按队列状态、租约到期时间索引。接受请求与入队同事务；按当前阶段和模型任务 ID 幂等应用完成回调 |
 | `qa_stream_event` | `session_id, seq, event_type, answer_version_id?, payload, created_at` | 主键 `(session_id,seq)`；回答状态、分段追加与对应事件同事务，事件只用于在线衔接。短窗口裁剪，过期后用当前快照恢复；删除时清理含内容的事件 |
@@ -32,13 +32,15 @@ D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证�
 
 | 表 | 主字段 | 键、约束及访问路径 |
 |---|---|---|
-| `qa_index_sync` | `material_id, index_generation, source_revision, indexed_version_id?` | 主键 `(material_id,index_generation)`。保存该代次已发布的资料版本；发布条件为源修订与业务资格仍有效，且两路索引均就绪。只查询已激活代次中符合当前资料资格的记录 |
-| `qa_index_job` | `material_id, source_revision, index_generation, target_version_id?, operation, state, lease_epoch, lease_until?, attempt, next_retry_at?` | 以资料、源修订及索引代次去重；撤下意图与资料状态同事务持久化，发布／替换同样登记任务。任务重放使用相同目标；发布与任务完成同事务，过期执行者不能推进活动指针 |
-| `qa_index_chunk` | `id, material_version_id, index_generation, ordinal, text, locator?, processing_version, embedding` | `(material_version_id,index_generation,ordinal)` 唯一。一个向量索引代次的模型和维度固定。按代次构建向量索引并支持按版本清理 |
-| `qa_index_image` | `id, material_version_id, object_id, locator?, media_type` | 可引用图片资料原对象或派生图对象。关键定位绑定具体资料版本 |
-| `qa_index_chunk_image` | `chunk_id, image_id, material_version_id, ordinal` | 切片和图片经版本复合键约束为同版。按切片批量加载、按顺序投影，支持多片关联同一图 |
+| `qa_embedding_generation` | `id, model_id, dimensions, state`；全库活动配置指针 `active_embedding_generation` | 构建中的代只接受暂存任务。激活事务核对所有当前可用资料的两路清单和提取快照，查询配置随指针切换。 |
+| `qa_index_sync` | `material_id, embedding_generation, publication_epoch?, source_revision, indexed_version_id?, extraction_attempt?` | 主键 `(material_id, embedding_generation)`。记录该全库代中本资料的有效发布目标或撤下状态。非活动全库代的就绪记录仅供全库激活校验。 |
+| `qa_lexical_readiness` | `material_id, embedding_generation, publication_epoch, lexical_recovery_epoch, commit_id, batch_id, chunk_count, chunk_digest` | 按发布目标和读视图世代标识。执行器重开索引时推进 PostgreSQL 中的全局读视图世代；旧世代的证明失效。候选全库激活前从当前 Searcher 核对完整清单；零条目标必须有 Lucene 清单标记及向量侧零条清单。 |
+| `qa_index_job` | `material_id, embedding_generation, publication_epoch, expected_publication_epoch?, source_revision, target_version_id?, extraction_attempt?, operation, state, lease_epoch, lease_until?, retry_count, next_retry_at?` | 目标键 `(material_id, embedding_generation, publication_epoch)`；每个资料和全库代内发布代单调分配，同一意图重放用原目标。撤下意图与状态同事务持久化。发布任务比较预期活动指针、源修订、提取快照及租约后提交；旧全库代的迟到任务不可发布。 |
+| `qa_index_chunk` | `id, material_id, embedding_generation, publication_epoch, material_version_id, material_file_id, ordinal, text, locator, processing_version, embedding` | 唯一 `(material_id, embedding_generation, publication_epoch, ordinal)`。切片 ID 在同发布目标内重放稳定；按全库代固定模型和维度，按精确发布目标查询及清理。 |
+| `qa_index_image` | `id, material_id, embedding_generation, publication_epoch, material_version_id, material_file_id, extraction_attempt, derivative_id?, object_id, locator, media_type` | 在发布目标、来源版本、文件内按图像标识唯一。独立图片绑定原件，文档图绑定冻结的派生对象；内容哈希相同的不同来源仍分开保留定位。 |
+| `qa_index_chunk_image` | `chunk_id, image_id, material_id, embedding_generation, publication_epoch, material_version_id, material_file_id, ordinal, relation_type` | 两端复合外键强制同一发布目标、资料版本及文件；按切片批量读取，一图可关联多块。按 KD-03 冻结的跨页关系分别保留文字页与图页。 |
 
-Lucene 文档保存与向量侧对应的切片 ID、资料版本和索引代次，按精确版本代次键整批替换。发布前不得删除旧活动版本的切片。两路就绪、源修订复核及启动恢复见[关键词与向量索引发布](问答与历史.md#关键词与向量索引发布)。
+Lucene 切片文档保存切片 ID、资料版本和完整发布目标键；同批写入的清单标记保存该目标的批次 ID、切片条数及摘要。向量切片及图文关系与该目标一起暂存，校验同一冻结提取代和可用资格后发布。缺图修复保留全库 Embedding 代，只分配目标资料的新发布代，与新提取快照同事务切换。目录恢复及清理均按精确发布目标；问答只清理索引投影，OSS 对象由资料模块发起清理。实际图片输入记录版本、文件、原文位置及图像标识或摘要，图像字节不进入长期调用记录。详见[关键词与向量索引发布](问答与历史.md#关键词与向量索引发布)。
 
 ## OSS 对象层
 

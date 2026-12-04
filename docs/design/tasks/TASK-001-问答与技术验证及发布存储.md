@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.3
-Version-Datetime: 2026-12-02T19:23:21+08:00
+Version: 0.1.4
+Version-Datetime: 2026-12-04T03:00:00+08:00
 -->
 
 # TASK-001 问答与技术验证及发布存储
@@ -46,3 +46,5 @@ Q-01 的隔离实验允许实测，结果用于技术选型。其余用例在 D0
 - [CI/CD 与发布回退](../detailed-design/key-designs/CI-CD与发布回退.md)消费公共工程逻辑入口。
 - [本包数据与表设计](../detailed-design/key-designs/TASK-001-数据与表设计.md)及[问答前端与组件选型](../detailed-design/key-designs/问答前端与组件选型.md)登记本包数据库设计、框架选择和实际接入判据。
 - [详细设计验证](../test-cases/TASK-001-详细设计验证.md)登记正常、拒绝和失败恢复的预期判据。
+
+2026-12-04 按 TASK-003 第二轮复核统一来源粒度为 `materialVersionId＋materialFileId＋unitRef`。随 [Issue #25](https://github.com/iy88/se-course-project-2/issues/25) 按 DEC-111 承接 PDF／Office 嵌图及必要 PDF 矢量页图，并同步 Q-01、图文索引、候选证据覆盖与 TC-QA-13／14／20。

@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-12-04T23:02:44+08:00
+Version: 0.1.3
+Version-Datetime: 2026-12-04T23:37:35+08:00
 -->
 
 # TASK-002 账号教师资格与公共工程骨架
@@ -15,7 +15,7 @@ Version-Datetime: 2026-12-04T23:02:44+08:00
 | 交界归属 | 各业务包自行设计对象级权限和业务错误；CI/CD 的执行顺序、门禁与发布由袁尚峰决定。 |
 | 事务、权限与幂等 | 角色和资格由服务端校验。明确密码重置、停用、注销与现有会话撤销的事务关系，覆盖 CSRF 和依赖失效情形。 |
 | 变更评审触发条件 | 角色、资格迁移、会话撤销、共享鉴权或 Flyway 工程入口变化。 |
-| 分支与 PR | 分支 `design/issue-12-account-engineering`，起点 `main@9493e9d`；Draft PR 待提交，Reviewers 请求袁尚峰（`iy88`）review。 |
+| 分支与 PR | 分支 `design/issue-12-account-engineering`，起点 `main@9493e9d`；Draft PR #30 已提交，Reviewers 请求袁尚峰（`iy88`）review。 |
 | 协作入口与状态 | Issue [#12](https://github.com/iy88/se-course-project-2/issues/12) 已分派给金婉怡；D0 设计进行中；设计复核待 PR。 |
 
 ## 交付登记
@@ -28,7 +28,7 @@ Version-Datetime: 2026-12-04T23:02:44+08:00
 | 测试设计 | [账号与公共工程骨架测试设计](../../design/test-cases/账号与公共工程骨架.md) |
 | 公共契约登记 | [公共契约交付清单](../detailed-design/03-公共契约交付清单.md)的 TASK-002 对接草案 |
 | 设计决定 | 关键设计 D-01—D-14；工程骨架 E-01—E-07；均待设计复核 |
-| 输入版本 | RB-01 0.1.63；UC-08 0.1.1；US-01 0.1.3；ST-04／CL-04 0.1.1；公共契约清单 0.1.5 |
+| 输入版本 | RB-01 0.1.63；UC-08 0.1.1；US-01 0.1.3；ST-04／CL-04 0.1.1；公共契约清单 0.1.12 |
 | 未覆盖 | 业务代码、实际迁移脚本、CI／Jenkins 配置、真实 PostgreSQL／Redis／Playwright 执行、未登录找回密码、前端组件实现 |
 
 ## 交付范围
@@ -43,8 +43,12 @@ Version-Datetime: 2026-12-04T23:02:44+08:00
 | Session 与接入 | 按 Project1 模式细化 Cookie／CSRF、当前身份、撤销及依赖错误，交付匿名、学生、待批教师、教师、管理员和停用样例。 |
 | 公共工程骨架 | 交 monorepo 模块布局、共用本地开发配置及 Flyway 脚本目录和编号的设计说明，列出 CI/CD 计划调用的构建、测试和迁移入口。前端按 [ADR-02](../decisions/adr/ADR-02-React前端栈.md) 接入 TanStack Router、共享 Axios 客户端和 TanStack Query，实时问答的 Zustand store 由 TASK-001 维护。 |
 
+## 站内通知挂接点
+
+后端应用装配公共通知模块，复用共享 Session、PostgreSQL 事务管理和后台任务启动入口。通知表迁移由通知模块维护，纳入统一 Flyway 入口；Maven 子模块名和编号遵循本任务约定。前端公共壳层挂接通知入口、受保护路由及共享查询客户端。FR-14、UC-08、BR-03／72 没有要求账号或教师资格操作发送站内通知；资格变化交接仍供课程与反馈复核。[通知契约](../detailed-design/key-designs/统一站内通知.md)
+
 ## 验证与完成标准
 
-正常用例覆盖资格审批和补正。拒绝用例覆盖待批教师执行受限动作。失败用例覆盖 Redis 不可用、凭据变更后的会话校验及回退提示。设计中写明 PostgreSQL／Redis 集成验证入口。
+正常用例覆盖资格审批和补正。拒绝用例覆盖待批教师执行受限动作。失败用例覆盖 Redis 不可用、凭据变更后的会话校验及回退提示。共享接入按 [匿名入口和业务鉴权](../detailed-design/02-共享接口约定.md#匿名入口和业务鉴权) 验证公共路由守卫与后端会话校验，覆盖 [TC-ACCESS-01](../test-cases/TASK-001-详细设计验证.md#tc-access-01)。设计中写明 PostgreSQL／Redis 集成验证入口。
 
 账号设计及身份样例由袁尚峰复核，工程布局和迁移入口有独立说明，用例对应 RB-01。设计评审以文档、接口样例和预期测试判据为依据。
