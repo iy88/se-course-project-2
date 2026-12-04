@@ -32,15 +32,14 @@ D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证�
 
 | 表 | 主字段 | 键、约束及访问路径 |
 |---|---|---|
-| `qa_index_sync` | `material_id, index_generation, source_revision, indexed_version_id?` | 主键 `(material_id,index_generation)`。保存该代次已发布的资料版本；发布条件为源修订与业务资格仍有效，且两路索引均就绪。只查询已激活代次中符合当前资料资格的记录 |
-| `qa_index_job` | `material_id, source_revision, index_generation, target_version_id?, operation, state, lease_epoch, lease_until?, attempt, next_retry_at?` | 以资料、源修订及索引代次去重；撤下意图与资料状态同事务持久化，发布／替换同样登记任务。任务重放使用相同目标；发布与任务完成同事务，过期执行者不能推进活动指针 |
-| `qa_index_chunk` | `id, material_version_id, material_file_id, index_generation, ordinal, text, locator?, processing_version, embedding` | `(material_version_id,index_generation,ordinal)` 唯一。一个向量索引代次的模型和维度固定。`material_file_id` 保留切片的来源文件；按代次构建向量索引并支持按版本清理 |
-| `qa_index_image` | `id, material_version_id, material_file_id, index_generation, extraction_attempt, derivative_id?, object_id, locator, media_type` | 独立图片使用原件对象，文档图像使用资料模块已冻结的派生标识与绑定。按版本、文件、代次和图像标识唯一；同内容哈希不得合并不同来源位置。 |
-| `qa_index_chunk_image` | `chunk_id, image_id, material_version_id, material_file_id, index_generation, ordinal, relation_type` | 两个复合外键约束切片与图片同资料版本、同文件及同索引代次。按切片批量读，一图可关联多块。兜底页图允许切片与图片的页码不同，分别从切片及图片定位读取；是否允许跨页由 KD-03 的冻结关系类型决定。 |
+| `qa_embedding_generation` | `id, model_id, dimensions, state`；全库活动配置指针 `active_embedding_generation` | 构建中的代只接受暂存任务。激活事务核对所有当前可用资料的两路清单和提取快照，查询配置随指针切换。 |
+| `qa_index_sync` | `material_id, embedding_generation, publication_epoch?, source_revision, indexed_version_id?, extraction_attempt?` | 主键 `(material_id, embedding_generation)`。记录该全库代中本资料的有效发布目标或撤下状态。非活动全库代的就绪记录仅供全库激活校验。 |
+| `qa_index_job` | `material_id, embedding_generation, publication_epoch, expected_publication_epoch?, source_revision, target_version_id?, extraction_attempt?, operation, state, lease_epoch, lease_until?, retry_count, next_retry_at?` | 目标键 `(material_id, embedding_generation, publication_epoch)`；每个资料和全库代内发布代单调分配，同一意图重放用原目标。撤下意图与状态同事务持久化。发布任务比较预期活动指针、源修订、提取快照及租约后提交；旧全库代的迟到任务不可发布。 |
+| `qa_index_chunk` | `id, material_id, embedding_generation, publication_epoch, material_version_id, material_file_id, ordinal, text, locator?, processing_version, embedding` | 唯一 `(material_id, embedding_generation, publication_epoch, ordinal)`。切片 ID 在同发布目标内重放稳定；按全库代固定模型和维度，按精确发布目标查询及清理。 |
+| `qa_index_image` | `id, material_id, embedding_generation, publication_epoch, material_version_id, material_file_id, extraction_attempt, derivative_id?, object_id, locator, media_type` | 在发布目标、来源版本、文件内按图像标识唯一。独立图片绑定原件，文档图绑定冻结的派生对象；内容哈希相同的不同来源仍分开保留定位。 |
+| `qa_index_chunk_image` | `chunk_id, image_id, material_id, embedding_generation, publication_epoch, material_version_id, material_file_id, ordinal, relation_type` | 两端复合外键强制同一发布目标、资料版本及文件；按切片批量读取，一图可关联多块。按 KD-03 冻结的跨页关系分别保留文字页与图页。 |
 
-图像关系与向量切片写入同一待发布代次，核对冻结提取代次、文件及对象绑定后才允许发布。缺损修复以新的提取快照和索引代暂存，资料模块任务键为 `(material_version_id, extraction_attempt, derivative_id)`，记录预期源修订、活动代、任务状态与租约；发布时条件切换活动快照及两路索引。索引目录恢复从 PostgreSQL 核对活动切片清单及图像关系；问答清理只删除自己的投影，OSS 对象由资料模块发起清理。实际图片输入记录版本、文件、原文定位和图像标识或摘要，签名与图片字节不写入长期调用记录。
-
-Lucene 文档保存与向量侧对应的切片 ID、资料版本和索引代次，按精确版本代次键整批替换。发布前不得删除旧活动版本的切片。两路就绪、源修订复核及启动恢复见[关键词与向量索引发布](问答与历史.md#关键词与向量索引发布)。
+Lucene 文档保存切片 ID、资料版本和完整发布目标键。向量切片及图文关系与该目标一起暂存，校验同一冻结提取代和可用资格后发布。缺图修复保留全库 Embedding 代，只分配目标资料的新发布代，与新提取快照同事务切换。目录恢复及清理均按精确发布目标；问答只清理索引投影，OSS 对象由资料模块发起清理。实际图片输入记录版本、文件、原文位置及图像标识或摘要，图像字节不进入长期调用记录。详见[关键词与向量索引发布](问答与历史.md#关键词与向量索引发布)。
 
 ## OSS 对象层
 
