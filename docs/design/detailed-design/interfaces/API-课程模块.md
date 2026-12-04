@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.2
-Version-Datetime: 2026-12-04T22:00:29+08:00
+Version: 0.1.4
+Version-Datetime: 2026-12-04T22:22:40+08:00
 -->
 
 # 课程模块接口契约
@@ -49,13 +49,13 @@ Version-Datetime: 2026-12-04T22:00:29+08:00
 | C-08 | `PUT /courses/{courseId}/draft/bindings` | 当前维护教师、管理员 | `{bindings[{targetType,targetId?,materialId}],draftRevision}` | 200 `{draftRevision, bindings[...]}` | 401、403、404 `MATERIAL_NOT_FOUND`、409 `BINDING_RESTRICTED`／`DRAFT_REVISION_CONFLICT` | 全量替换；新增绑定逐条校验限制开关 | 同事务替换绑定 | TC-03、TC-05 |
 | C-09 | `POST /courses/{courseId}/review-requests` | 当前维护教师、管理员 | `{type,draftRevision,note?}` | 201 `ReviewRequestView` + `precheck[]` | 401、403、409 `REVIEW_REQUEST_EXISTS`／`DRAFT_REVISION_STALE`、404 | 业务键 `(courseId,type)` 且 `OPEN` 唯一 | 插入申请 | TC-04 |
 | C-10 | `POST /courses/{courseId}/offline-requests` | 当前维护教师、管理员 | `{reason}` | 201 `ReviewRequestView` | 401、403、404、409 `COURSE_NOT_PUBLISHED`／`REVIEW_REQUEST_EXISTS` | 同上 | 插入申请 | TC-04 |
-| C-11 | `POST /review-requests/{requestId}/decisions` | 仅管理员 | `{decision:"APPROVE"/"REJECT",targetRevision?,reason?,requireModification?,modificationRequirement?}` | 200 `ReviewRequestView`（要求修改时附 `maintenanceItemId`、`handoff`） | 401、403、404、400 `MODIFICATION_REQUIREMENT_REQUIRED`／`INVALID_DECISION`、409 `DRAFT_REVISION_STALE`／`BINDING_MATERIAL_NOT_AVAILABLE`／`REVIEW_REQUEST_CLOSED`／`COURSE_NOT_PUBLISHED` | 幂等键 `(requestId,decision,targetRevision)`；重复同结果 200 并返回同一待办 | 见 KD-01 事务表；要求修改时同事务写待办与提醒 | TC-04、TC-06、TC-17 |
+| C-11 | `POST /review-requests/{requestId}/decisions` | 仅管理员 | `{decision:"APPROVE"/"REJECT",targetRevision?,reason?,requireModification?,modificationRequirement?}` | 200 `ReviewRequestView`（要求修改时附 `maintenanceItemId`、`handoff`） | 401、403、404、400 `MODIFICATION_REQUIREMENT_REQUIRED`／`INVALID_DECISION`、409 `DRAFT_REVISION_STALE`／`BINDING_MATERIAL_NOT_AVAILABLE`／`REVIEW_REQUEST_CLOSED`／`COURSE_NOT_PUBLISHED` | 幂等键 `(requestId,decision,targetRevision)`；重复同结果 200 并返回同一待办 | 见 KD-01 事务表；要求修改时同事务写待办与应发的通知意图 | TC-04、TC-06、TC-17 |
 | C-12 | `POST /review-requests/{requestId}/withdraw` | 申请人本人（教师／管理员） | 无 | 200 `ReviewRequestView` | 401、403、409 `REVIEW_REQUEST_CLOSED` | 幂等：已撤回返回 200 | 关闭申请 | TC-06 |
 | C-13 | `GET /courses/{courseId}/snapshots` | 当前维护教师、管理员 | `page`、`size` | 200 快照摘要列表（按 `takenAt` 倒序，`snapshotId` 兜底） | 401、403、404 | 只读 | 无 | TC-07 |
 | C-14 | `GET /courses/{courseId}/snapshots/{snapshotId}` | 当前维护教师、管理员 | 无 | 200 `SnapshotView` | 401、403、404 | 只读 | 无 | TC-07 |
 | C-15 | `PUT /courses/{courseId}/maintainers` | 管理员；当前维护教师可添加其他获批教师或解除自己 | `{add[{userId}],remove[{userId}]}` | 200 `{maintainers[...]}` | 401、403、409 `MAINTAINER_INELIGIBLE` | 幂等集合更新；允许课程暂时没有维护人（BR-66）；同事务重算待办归属 | 更新维护关系、写 `course_maintainer_event`；必要时更新待办 `disposition` 并写提醒 | TC-08、TC-17 |
 | C-16 | `GET /maintenance-items`；`GET /maintenance-items/{itemId}` | 当前课程维护人、管理员 | 列表 `status?`、`disposition?`、`page`、`size` | 200 列表或 `MaintenanceItemView` | 401、403、404 | 只读 | 无 | TC-17、TC-22—24 |
-| C-17 | `POST /maintenance-items/{itemId}/actions` | 按动作与当前资格校验 | `action`、`expectedRevision`、动作字段；`Idempotency-Key` | 200 `MaintenanceItemView` | 400、401、403、404、409、503 | 锁课程并核对修订号；命令回执去重 | 事项、请求、历史和必要提醒原子更新 | TC-22—24 |
+| C-17 | `POST /maintenance-items/{itemId}/actions` | 按动作与当前资格校验 | `action`、`expectedRevision`、动作字段；`Idempotency-Key` | 200 `MaintenanceItemView` | 400、401、403、404、409、503 | 锁课程并核对修订号；命令回执去重 | 事项、请求、历史和必要通知意图原子更新 | TC-22—24 |
 | C-18 | `GET /maintenance-items/{itemId}/history` | 同 C-16 详情 | `page`、`size` | 200 `MaintenanceItemEventView` 分页 | 401、403、404 | 只读；`seq ASC` | 无 | TC-22—24 |
 
 ## 关键接口详述
@@ -86,7 +86,7 @@ Version-Datetime: 2026-12-04T22:00:29+08:00
 | 请求 | `decision` ∈ `APPROVE`／`REJECT`；`APPROVE` 时 `targetRevision` 必填，表示审核者所见草稿版本；`REJECT` 时 `reason` 必填（≤1000 字），`targetRevision` 记录所审版本（BR-62）；`requireModification` 仅在 `REJECT` 时有效，true 表示明确要求修改（BR-67 触发条件）；此时 `modificationRequirement` 必填（≤2000 字），作为待办的修改要求 |
 | 成功响应 | 200 `ReviewRequestView`；通过时附 `publishedContentId` 与 `snapshotId`；驳回时附 `reason`；要求修改时附 `maintenanceItemId` 与 `handoff`（`SHARED_POOL`／`ADMIN_PENDING`） |
 | 失败响应 | 401；403 `REVIEW_FORBIDDEN`（非管理员）；404；400 `MODIFICATION_REQUIREMENT_REQUIRED`（要求修改但未填内容）、`INVALID_DECISION`（通过时携带要求修改标记）；409 `REVIEW_REQUEST_CLOSED`、`DRAFT_REVISION_STALE`（通过时版本非最新）、`BINDING_MATERIAL_NOT_AVAILABLE`（附不可用 `materialId` 列表）、`COURSE_NOT_PUBLISHED`（下线时已无上线内容）、`SNAPSHOT_CONFLICT` |
-| 前置与后置 | 前置：申请 `OPEN`；通过需 `targetRevision = course.draftRevision` 且绑定资料均为 `AVAILABLE`；后置：通过→生成 `PUBLISHED` 内容与快照并替换学生可见内容；驳回→保留原上线内容、申请关闭；`requireModification=true` 时同事务创建一条待办并写 `PENDING` 提醒，有维护人进共享池、无维护人进管理员待处理，提交后投递提醒 |
+| 前置与后置 | 前置：申请 `OPEN`；通过需 `targetRevision = course.draftRevision` 且绑定资料均为 `AVAILABLE`；后置：通过→生成 `PUBLISHED` 内容与快照并替换学生可见内容；驳回→保留原上线内容、申请关闭；`requireModification=true` 时同事务创建一条待办，有维护人进共享池、无维护人进管理员待处理，并按资格快照登记[通知意图](../key-designs/统一站内通知.md#来源触发与接收人)，提交后由公共模块投递 |
 | 并发与幂等 | 通过时按目标草稿绑定资料 `material_id` 升序锁 `material` 及其当前可用版本，再锁课程；驳回锁课程。幂等键 `(requestId, decision, targetRevision)`；重复同结果 200 并返回同一 `maintenanceItemId`；待办唯一键 `source_review_request_id` 防重复 |
 | 事务 | 单事务：通过→锁资料与课程 → 校验草稿版本、绑定与资料资格 → 写 `PUBLISHED`／快照／快照绑定 → 更新 `current_published_content_id` → 关闭申请并记录决定与审核人（申请记录即留痕）；驳回→锁课程 → 关闭申请；要求修改时同事务写待办与提醒 |
 | 隐私 | 响应仅含课程与申请信息；审核人及角色随申请记录保存 |
@@ -140,6 +140,8 @@ Version-Datetime: 2026-12-04T22:00:29+08:00
 | `COMPLETE` | 非空 `conclusion` | 当前负责人 |
 
 详情和列表中的 `allowedActions` 只是当前可用入口。写入时重新鉴权：未登录 401；已认证但无业务角色或无动作权 403；事项或指定请求不在可见范围 404；请求格式错误 400。状态、修订号、正在等待的请求或目标资格冲突为 409，刷新后按当前状态操作；依赖失败 503 可按原键重试。
+
+对于新提交的 `ACCEPT_TRANSFER`／`REJECT_TRANSFER`，C-17 在事项锁内校验请求体的 `transferId` 是否属于该事项、仍是当前待确认请求，以及当前调用者是否具备该请求的动作权。原请求已撤回、关闭或已由同事项的另一请求接替时，按上文的状态冲突或可见性规则拒绝；不得使用当前请求的 ID 代替请求参数。已提交命令的重放沿用原幂等契约。[通知跳转](站内通知.md#页面及业务跳转)
 
 ### C-18 查看处理历史
 

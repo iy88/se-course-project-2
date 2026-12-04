@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <!--
-Version: 0.1.0
-Version-Datetime: 2026-12-02T23:59:00+08:00
+Version: 0.1.1
+Version-Datetime: 2026-12-04T22:15:08+08:00
 -->
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>D-05 站内提醒 · D0 草案</title>
+<title>D-05 站内通知 · D0 草案</title>
 <style>
 :root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
 *{box-sizing:border-box}
@@ -22,75 +22,181 @@ main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
 h1{font-size:20px;margin:0 0 6px}
 h2{font-size:16px;margin:0 0 10px}
-h3{font-size:14.5px;margin:14px 0 8px}
-.meta{color:var(--muted);font-size:13px}
-.badge-blue{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
-.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
-.note{font-size:13px;color:var(--muted)}
-ul.tight{margin:6px 0 0;padding-left:20px}
-ul.tight li{margin:2px 0}
 footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
-table.plain{width:100%;border-collapse:collapse;font-size:13.5px}
-table.plain th,table.plain td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left;vertical-align:top}
-table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
 .alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:10px 0 0}
-.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
-.metric{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:#fafcff}
-.metric .k{font-size:12.5px;color:var(--muted)}
-.metric .v{font-size:22px;font-weight:700;color:var(--brand)}
-.metric .s{font-size:12px;color:var(--muted)}
-.mockcard{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff}
-.mockcard h4{margin:0 0 6px;font-size:14.5px}
-.pill{font-size:12px;color:var(--ok);background:#effaf3;border:1px solid #bfe3cf;border-radius:999px;padding:1px 8px}
+[hidden]{display:none!important}
+.toolbar,.item-meta,.item-actions,.paging{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
+.toolbar,.paging{justify-content:space-between}
+.notice-list{padding-inline-start:24px;margin:10px 0 16px}
+.notice-list li{padding:10px 0;border-bottom:1px solid var(--line)}
+.item-meta{font-size:13px;color:var(--muted)}
+.item-actions{margin-top:6px}
+.read-state{font-weight:600;color:var(--muted)}
+[data-read="false"] .read-state{color:var(--brand)}
+button{font:inherit;color:var(--brand);background:white;border:1px solid #9fb5d5;border-radius:6px;padding:4px 10px;cursor:pointer}
+button[aria-disabled="true"]{cursor:default;color:var(--muted);border-color:var(--line)}
+a{color:var(--brand)}
+#notice-status{color:var(--muted);min-height:1.65em}
 </style>
 </head>
 <body>
 <header class="top">
-  <div class="brand">面向课程学习的智能问答与知识检索系统 · D0 详细设计原型草案（TASK-004）</div>
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · D0 详细设计原型草案（Issue #28）</div>
   <div class="bound">演示边界：静态页面与示例数据；不连接后台，不表示已实现或已走查。仅用于设计评审。</div>
-  <nav class="pages">
+  <nav class="pages" aria-label="设计草案">
     <a class="" href="index.html">草案目录</a>
     <a class="" href="D-01-我的学习记录.html">D-01 学习记录</a>
     <a class="" href="D-02-访问人数展示.html">D-02 访问人数</a>
     <a class="" href="D-03-管理员统计.html">D-03 管理员统计</a>
     <a class="" href="D-04-处理待办.html">D-04 处理待办</a>
-    <a class="on" href="D-05-站内提醒.html">D-05 站内提醒</a>
+    <a class="on" aria-current="page" href="D-05-站内提醒.html">D-05 站内通知</a>
   </nav>
 </header>
 <main>
-<div class="card">
-  <h1>站内提醒 <span class="badge-blue">草案</span></h1>
-  <p class="meta">学生、处理方、管理员共用 · 对应 BR-49、BR-58、DEC-85 · 接口 FB-08</p>
-  <div class="alert">三类触发：兜底分派（管理员）、改派（新处理方）、结论已回复（提交学生）。不设邮件或短信通道。</div>
-  <div class="row"><span class="tag ok">未读 3</span><span class="tag">全部标为已读</span></div>
-</div>
-<div class="card">
-  <h2>提醒列表</h2>
-  <table class="plain" id="noticeTable"><thead><tr><th>时间</th><th>类型</th><th>内容</th><th>操作</th></tr></thead>
-    <tbody>
-      <tr data-read="0"><td>2026-12-02 10:20</td><td><span class="tag ok">结论</span></td><td>你的反馈「《第4章-死锁.pdf》第 3 页」已回复，可查看结论。</td><td><button class="btn ghost" data-mark>标为已读</button></td></tr>
-      <tr data-read="0"><td>2026-12-02 08:10</td><td><span class="tag warn">兜底</span></td><td>资料内容反馈无合格当前维护人，已进入管理员待处理列表（转派原因：无合格维护人）。</td><td><button class="btn ghost" data-mark>标为已读</button></td></tr>
-      <tr data-read="0"><td>2026-12-02 07:55</td><td><span class="tag">改派</span></td><td>反馈「会话「死锁…」第 2 轮回答」已改派给你处理。</td><td><button class="btn ghost" data-mark>标为已读</button></td></tr>
-      <tr data-read="1"><td>2026-12-01 21:05</td><td><span class="tag ok">结论</span></td><td>你的反馈「《数据结构-第3讲》引用」已回复，可查看结论。</td><td><span class="note">已读</span></td></tr>
-    </tbody></table>
-  <div id="noticeMsg"></div>
-  <div class="alert warn">已读为幂等操作：重复点击同一提醒返回首次时间，不改变反馈阶段。</div>
-</div>
+<section class="card" aria-labelledby="notice-heading">
+  <h1 id="notice-heading">站内通知 <small>未读 <span id="unread-count">3</span></small></h1>
+  <div class="toolbar">
+    <label><input type="checkbox" id="unread-only"> 仅看未读</label>
+    <button type="button" id="refresh">刷新</button>
+  </div>
+  <p id="notice-status" role="status"></p>
+  <ol class="notice-list" id="notices">
+    <li data-read="false">
+      <div class="item-meta">课程维护事项 <time datetime="2026-12-04T21:10:00+08:00">12-04 21:10</time> <span class="read-state">未读</span></div>
+      <div>收到课程维护事项移交请求</div>
+      <div class="item-actions"><a href="#course-source">查看课程维护事项</a><button type="button" data-mark>标为已读</button></div>
+    </li>
+    <li data-read="false">
+      <div class="item-meta">反馈处理 <time datetime="2026-12-04T21:05:00+08:00">12-04 21:05</time> <span class="read-state">未读</span></div>
+      <div>你的反馈已回复</div>
+      <div class="item-actions"><a href="#feedback-source">查看反馈结论</a><button type="button" data-mark>标为已读</button></div>
+    </li>
+    <li data-read="false">
+      <div class="item-meta">课程维护事项 <time datetime="2026-12-04T20:30:00+08:00">12-04 20:30</time> <span class="read-state">未读</span></div>
+      <div>有课程维护事项等待接手</div>
+      <div class="item-actions"><a href="#unavailable-source">查看课程待办</a><button type="button" data-mark>标为已读</button></div>
+    </li>
+    <li data-read="true" hidden>
+      <div class="item-meta">反馈处理 <time datetime="2026-12-04T19:05:00+08:00">12-04 19:05</time> <span class="read-state">已读</span></div>
+      <div>有一条资料内容反馈交由管理员处理</div>
+      <div class="item-actions"><a href="#unavailable-source">查看资料反馈</a><button type="button" data-mark aria-disabled="true">已读</button></div>
+    </li>
+  </ol>
+  <p id="empty" hidden>暂无通知。</p>
+  <nav class="paging" aria-label="通知分页">
+    <button type="button" id="previous" aria-disabled="true">上一页</button>
+    <span id="page-number">第 1 / 2 页</span>
+    <button type="button" id="next" aria-disabled="false">下一页</button>
+  </nav>
+</section>
+<section class="card" id="course-source" hidden>
+  <h2 tabindex="-1">课程维护事项 · C-16</h2>
+  <p>当前事项可查看，原移交请求已撤回。</p>
+  <a href="#notice-heading" data-back>返回站内通知</a>
+</section>
+<section class="card" id="feedback-source" hidden>
+  <h2 tabindex="-1">反馈结论 · FB-03</h2>
+  <p>当前会话已通过反馈详情权限检查，可以查看最新结论。</p>
+  <a href="#notice-heading" data-back>返回站内通知</a>
+</section>
+<section class="card" id="unavailable-source" hidden>
+  <h2 tabindex="-1">通知来源</h2>
+  <p class="alert">该事项已失效或你暂无访问权限。</p>
+  <a href="#notice-heading" data-back>返回站内通知</a>
+</section>
 </main>
-<footer class="foot">D0 详细设计草案 · 反馈与学习统计（TASK-004）· 关联 <a href="../key-designs/反馈处理与学习统计.md">关键设计</a> · <a href="../interfaces/反馈处理.md">反馈接口</a> · <a href="../interfaces/学习统计.md">统计接口</a> · <a href="../../test-cases/反馈与学习统计.md">测试设计</a></footer>
+<footer class="foot"><a href="../interfaces/站内通知.md">通知接口</a> · <a href="../key-designs/统一站内通知.md">关键设计</a> · <a href="../../test-cases/TC-站内通知.md">测试设计</a></footer>
 <script>
-document.querySelectorAll('[data-mark]').forEach(function (b) {
-  b.addEventListener('click', function () {
-    var tr = b.closest('tr');
-    tr.dataset.read = '1';
-    tr.style.opacity = '0.55';
-    b.outerHTML = "<span class='note'>已读</span>";
-    document.getElementById('noticeMsg').textContent = '已标为已读（原型模拟，不改变反馈阶段）。';
+const list = document.getElementById('notices');
+const rows = Array.from(list.children);
+const unreadOnly = document.getElementById('unread-only');
+const status = document.getElementById('notice-status');
+const previous = document.getElementById('previous');
+const next = document.getElementById('next');
+const pageSize = 3;
+let currentPage = 1;
+let openedSource = null;
+let sourceLink = null;
+
+function renderList() {
+  const unread = rows.filter(row => row.dataset.read === 'false');
+  const matching = unreadOnly.checked ? unread : rows;
+  const pageCount = Math.max(1, Math.ceil(matching.length / pageSize));
+  currentPage = Math.min(currentPage, pageCount);
+  const start = (currentPage - 1) * pageSize;
+  const visible = matching.slice(start, start + pageSize);
+
+  rows.forEach(row => { row.hidden = !visible.includes(row); });
+  document.getElementById('unread-count').textContent = unread.length;
+  document.getElementById('page-number').textContent = `第 ${currentPage} / ${pageCount} 页`;
+  document.getElementById('empty').hidden = matching.length > 0;
+  document.getElementById('empty').textContent = unreadOnly.checked ? '暂无未读通知。' : '暂无通知。';
+  previous.setAttribute('aria-disabled', currentPage === 1);
+  next.setAttribute('aria-disabled', currentPage === pageCount);
+}
+
+function markRead(row) {
+  if (row.dataset.read === 'true') return;
+  row.dataset.read = 'true';
+  row.querySelector('.read-state').textContent = '已读';
+  const button = row.querySelector('[data-mark]');
+  button.textContent = '已读';
+  button.setAttribute('aria-disabled', 'true');
+  renderList();
+  status.textContent = `已标为已读，剩余 ${document.getElementById('unread-count').textContent} 条未读。`;
+}
+
+list.querySelectorAll('[data-mark]').forEach(button => {
+  button.addEventListener('click', () => {
+    const row = button.closest('li');
+    markRead(row);
+    if (row.hidden) unreadOnly.focus();
   });
 });
+
+list.querySelectorAll('a').forEach(link => {
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    markRead(link.closest('li'));
+    if (openedSource) openedSource.hidden = true;
+    openedSource = document.getElementById(link.hash.slice(1));
+    openedSource.hidden = false;
+    sourceLink = link;
+    openedSource.querySelector('h2').focus();
+  });
+});
+
+document.querySelectorAll('[data-back]').forEach(link => {
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    openedSource.hidden = true;
+    openedSource = null;
+    if (sourceLink.closest('li').hidden) unreadOnly.focus();
+    else sourceLink.focus();
+  });
+});
+
+function resetList() {
+  currentPage = 1;
+  renderList();
+}
+
+unreadOnly.addEventListener('change', resetList);
+document.getElementById('refresh').addEventListener('click', () => {
+  resetList();
+  status.textContent = '列表已刷新。';
+});
+
+[[previous, -1], [next, 1]].forEach(([button, step]) => {
+  button.addEventListener('click', () => {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    currentPage += step;
+    renderList();
+    status.textContent = document.getElementById('page-number').textContent;
+  });
+});
+
+renderList();
 </script>
 </body>
 </html>
