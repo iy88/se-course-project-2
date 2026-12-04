@@ -1,6 +1,6 @@
 # TASK-001 数据与表设计
 
-D0 草案 0.3.0。表名、字段、键、约束、读写事务和迁移验证属于详细设计。袁尚峰负责问答、索引同步、模型调用、提问活动与 OSS 对象层。用户、课程／节、资料／资料版本、反馈分派、统计聚合和 Flyway 编号使用对应工作包契约。后文用 UUID 表示本包主键，外包标识类型沿用所属模块确认结果。时间使用 `timestamptz`，事件和修订号用 `bigint`，正文用 `text`，可演进的结构化元数据用经应用校验的 `jsonb`。DDL 与迁移脚本在实现阶段落地，向量存储首选 PostgreSQL pgvector，目标环境兼容性按 Q-01 验证。
+D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证属于详细设计。袁尚峰负责问答、索引同步、模型调用、提问活动与 OSS 对象层。用户、课程／节、资料／资料版本、反馈分派、统计聚合和 Flyway 编号使用对应工作包契约。后文用 UUID 表示本包主键，外包标识类型沿用所属模块确认结果。时间使用 `timestamptz`，事件和修订号用 `bigint`，正文用 `text`，可演进的结构化元数据用经应用校验的 `jsonb`。DDL 与迁移脚本在实现阶段落地，向量存储首选 PostgreSQL pgvector，目标环境兼容性按 Q-01 验证。
 
 ## 问答、消息和 SSE
 
@@ -32,10 +32,13 @@ D0 草案 0.3.0。表名、字段、键、约束、读写事务和迁移验证�
 
 | 表 | 主字段 | 键、约束及访问路径 |
 |---|---|---|
-| `qa_index_sync` | `material_id, index_generation, source_revision, indexed_version_id?, state, attempt, next_retry_at?` | 主键 `(material_id,index_generation)`，按资料模块提供的单调源修订与任务代次条件更新。只有与当前已发布资格一致且构建完成的版本可用 |
+| `qa_index_sync` | `material_id, index_generation, source_revision, indexed_version_id?` | 主键 `(material_id,index_generation)`。保存该代次已发布的资料版本；发布条件为源修订与业务资格仍有效，且两路索引均就绪。只查询已激活代次中符合当前资料资格的记录 |
+| `qa_index_job` | `material_id, source_revision, index_generation, target_version_id?, operation, state, lease_epoch, lease_until?, attempt, next_retry_at?` | 以资料、源修订及索引代次去重；撤下意图与资料状态同事务持久化，发布／替换同样登记任务。任务重放使用相同目标；发布与任务完成同事务，过期执行者不能推进活动指针 |
 | `qa_index_chunk` | `id, material_version_id, index_generation, ordinal, text, locator?, processing_version, embedding` | `(material_version_id,index_generation,ordinal)` 唯一。一个向量索引代次的模型和维度固定。按代次构建向量索引并支持按版本清理 |
 | `qa_index_image` | `id, material_version_id, object_id, locator?, media_type` | 可引用图片资料原对象或派生图对象。关键定位绑定具体资料版本 |
 | `qa_index_chunk_image` | `chunk_id, image_id, material_version_id, ordinal` | 切片和图片经版本复合键约束为同版。按切片批量加载、按顺序投影，支持多片关联同一图 |
+
+Lucene 文档保存与向量侧对应的切片 ID、资料版本和索引代次，按精确版本代次键整批替换。发布前不得删除旧活动版本的切片。两路就绪、源修订复核及启动恢复见[关键词与向量索引发布](问答与历史.md#关键词与向量索引发布)。
 
 ## OSS 对象层
 
