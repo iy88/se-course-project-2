@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.2
-Version-Datetime: 2026-12-04T03:00:00+08:00
+Version: 0.1.3
+Version-Datetime: 2026-12-04T20:53:19+08:00
 -->
 
 # TASK-003 课程与共享资料
@@ -16,7 +16,7 @@ Version-Datetime: 2026-12-04T03:00:00+08:00
 | 事务、权限与幂等 | 新版送审期间旧可用版继续服务。审核、撤下和打开权限分别校验。绑定不改变维护归属。明确并发审核、版本切换的事务及重复请求语义。 |
 | 变更评审触发条件 | 资料支持格式、版本资格、维护人归属、绑定语义或 OSS 对象业务关联变化。 |
 | 分支与 PR | 从 `design` 起点 `da6fb19`（origin/main，含 TASK-001 设计、ADR-02／03 与 BR-65 留痕归属）开分支 `design/issue-13-course-material`，单批提交 Draft PR。每个设计 PR 均须在 GitHub 的 Reviewers 中请求袁尚峰（`iy88`）review。此要求写入对应 Issue。 |
-| 协作入口与状态 | [Issue #13](https://github.com/iy88/se-course-project-2/issues/13)（2026-12-02 创建）。接单：张新悦。设计交付见[对接草案](../detailed-design/03-公共契约交付清单.md#task-003-对接草案)；Draft PR、提交哈希与设计复核记录随实际提交登记。2026-12-04 按 b97e01c 第二轮评审修订 KD-01／02／03、API 与 TC，修改记录见[本轮复核](../reviews/2026-12-04-课程与共享资料第二轮设计复核.md)，待复审。 |
+| 协作入口与状态 | [Issue #13](https://github.com/iy88/se-course-project-2/issues/13)（2026-12-02 创建）。接单：张新悦。设计交付见[对接草案](../detailed-design/03-公共契约交付清单.md#task-003-对接草案)；Draft PR、提交哈希与设计复核记录随实际提交登记。2026-12-04 按 b97e01c 第二轮评审修订 KD-01／02／03、API 与 TC，修改记录见[本轮复核](../reviews/2026-12-04-课程与共享资料第二轮设计复核.md)。按 3330b25 复审同步 #23，补双索引交接、迟到提取与图文验收口径，修订稿待复审。 |
 
 ## 交付范围
 

@@ -32,10 +32,13 @@ D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证�
 
 | 表 | 主字段 | 键、约束及访问路径 |
 |---|---|---|
-| `qa_index_sync` | `material_id, index_generation, source_revision, indexed_version_id?, state, attempt, next_retry_at?` | 主键 `(material_id,index_generation)`，按资料模块提供的单调源修订与任务代次条件更新。只有与当前已发布资格一致且构建完成的版本可用 |
+| `qa_index_sync` | `material_id, index_generation, source_revision, indexed_version_id?` | 主键 `(material_id,index_generation)`。保存该代次已发布的资料版本；发布条件为源修订与业务资格仍有效，且两路索引均就绪。只查询已激活代次中符合当前资料资格的记录 |
+| `qa_index_job` | `material_id, source_revision, index_generation, target_version_id?, operation, state, lease_epoch, lease_until?, attempt, next_retry_at?` | 以资料、源修订及索引代次去重；撤下意图与资料状态同事务持久化，发布／替换同样登记任务。任务重放使用相同目标；发布与任务完成同事务，过期执行者不能推进活动指针 |
 | `qa_index_chunk` | `id, material_version_id, material_file_id, index_generation, ordinal, text, locator?, processing_version, embedding` | `(material_version_id,index_generation,ordinal)` 唯一。一个向量索引代次的模型和维度固定。`material_file_id` 保留切片的来源文件；按代次构建向量索引并支持按版本清理 |
 | `qa_index_image` | `id, material_version_id, material_file_id, derivative_id?, object_id, locator?, media_type` | 首版只引用版本内独立图片文件的原件对象；若启用页图／派生图，`derivative_id` 指向资料模块提取管线的派生对象，禁止跨版本或跨文件复用。关键定位绑定具体资料版本与文件 |
 | `qa_index_chunk_image` | `chunk_id, image_id, material_version_id, material_file_id, ordinal` | 切片和图片经版本复合键约束为同版，并用 `material_file_id` 约束为同一文件（启用页图时为该文件的页图）；避免两份 PDF 的同页误配。按切片批量加载、按顺序投影，支持多片关联同一图 |
+
+Lucene 文档保存与向量侧对应的切片 ID、资料版本和索引代次，按精确版本代次键整批替换。发布前不得删除旧活动版本的切片。两路就绪、源修订复核及启动恢复见[关键词与向量索引发布](问答与历史.md#关键词与向量索引发布)。
 
 ## OSS 对象层
 
