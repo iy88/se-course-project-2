@@ -36,7 +36,7 @@ D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证�
 | `qa_index_job` | `material_id, source_revision, index_generation, target_version_id?, operation, state, lease_epoch, lease_until?, attempt, next_retry_at?` | 以资料、源修订及索引代次去重；撤下意图与资料状态同事务持久化，发布／替换同样登记任务。任务重放使用相同目标；发布与任务完成同事务，过期执行者不能推进活动指针 |
 | `qa_index_chunk` | `id, material_version_id, material_file_id, index_generation, ordinal, text, locator?, processing_version, embedding` | `(material_version_id,index_generation,ordinal)` 唯一。一个向量索引代次的模型和维度固定。`material_file_id` 保留切片的来源文件；按代次构建向量索引并支持按版本清理 |
 | `qa_index_image` | `id, material_version_id, material_file_id, index_generation, extraction_attempt, derivative_id?, object_id, locator, media_type` | 独立图片使用原件对象，文档图像使用资料模块已冻结的派生标识与绑定。按版本、文件、代次和图像标识唯一；同内容哈希不得合并不同来源位置。 |
-| `qa_index_chunk_image` | `chunk_id, image_id, material_version_id, material_file_id, index_generation, ordinal, relation_type` | 两个复合外键约束切片与图片同资料版本、同文件及同索引代次。按切片批量读，一图可关联多块。 |
+| `qa_index_chunk_image` | `chunk_id, image_id, material_version_id, material_file_id, index_generation, ordinal, relation_type` | 两个复合外键约束切片与图片同资料版本、同文件及同索引代次。按切片批量读，一图可关联多块。兜底页图允许切片与图片的页码不同，分别从切片及图片定位读取；是否允许跨页由 KD-03 的冻结关系类型决定。 |
 
 图像关系与向量切片写入同一待发布代次，核对冻结提取代次、文件及对象绑定后才允许发布。索引恢复从 PostgreSQL 核对切片清单及图像关系；问答清理只删除自己的投影，OSS 对象由资料模块发起清理。实际图片输入记录版本、文件、原文定位和图像标识或摘要，签名与图片字节不写入长期调用记录。
 
