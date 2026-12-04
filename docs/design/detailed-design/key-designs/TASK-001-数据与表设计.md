@@ -10,7 +10,7 @@ D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证�
 | `qa_question_version` | `id, session_id, question_id, version_no, parent_answer_id?, prompt_markdown, created_at` | PK `id`，候选键 `(session_id,id)`，唯一 `(session_id,question_id,version_no)`；父回答允许空，复合外键保证同会话。版本只追加，编辑保持逻辑问题及原父节点；索引父回答 ID 便于查后代 |
 | `qa_answer_version` | `id, session_id, question_version_id, version_no, state, failure_code?, created_at, ended_at?` | PK `id`，候选键 `(session_id,id)`，唯一 `(question_version_id,version_no)`；复合外键保证问题同会话。终态必须有结束时间。按 `question_version_id` 列出同级版本 |
 | `qa_answer_part` | `id, answer_version_id, ordinal, kind, markdown` | 唯一 `(answer_version_id,ordinal)`；同一分段的类型固定，只有执行代次有效且回答进行中时可追加。终态冻结 |
-| `qa_citation`、`qa_part_citation` | `citation_id, answer_version_id, material_id, material_version_id, material_file_id, title_snapshot, file_name_snapshot?, course_title_snapshot?, locator_snapshot?`；关联 `answer_version_id, part_id, citation_id` | 分段与引用通过复合键限制为同一回答。终态只把真正用于展示的引用挂到正文段。`material_file_id` 与 `locator_snapshot` 一起保存文件内定位，打开时不回退到浮动当前版 |
+| `qa_citation`、`qa_part_citation` | `citation_id, answer_version_id, material_id, material_version_id, material_file_id, title_snapshot, file_name_snapshot?, course_title_snapshot?, locator_snapshot`；关联 `answer_version_id, part_id, citation_id` | 分段与引用通过复合键限制为同一回答。终态只把真正用于展示的引用挂到正文段。`material_file_id` 与 `locator_snapshot` 一起保存文件内定位，打开时不回退到浮动当前版 |
 | `qa_answer_basis` | `answer_version_id, material_version_id` | 复合主键，保存本轮实际送入模型的依据版本集合，供前后轮比较 |
 | `qa_generation` | `id, session_id, answer_version_id, request_id, payload_hash, state, stage, active_model_task_id?, lease_epoch, lease_until?, accepted_at, ended_at?` | 回答唯一；`(session_id,request_id)` 唯一。同会话 `QUEUED/RUNNING` 部分唯一索引；按队列状态、租约到期时间索引。接受请求与入队同事务；按当前阶段和模型任务 ID 幂等应用完成回调 |
 | `qa_stream_event` | `session_id, seq, event_type, answer_version_id?, payload, created_at` | 主键 `(session_id,seq)`；回答状态、分段追加与对应事件同事务，事件只用于在线衔接。短窗口裁剪，过期后用当前快照恢复；删除时清理含内容的事件 |
@@ -34,7 +34,7 @@ D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证�
 |---|---|---|
 | `qa_index_sync` | `material_id, index_generation, source_revision, indexed_version_id?` | 主键 `(material_id,index_generation)`。保存该代次已发布的资料版本；发布条件为源修订与业务资格仍有效，且两路索引均就绪。只查询已激活代次中符合当前资料资格的记录 |
 | `qa_index_job` | `material_id, source_revision, index_generation, target_version_id?, operation, state, lease_epoch, lease_until?, attempt, next_retry_at?` | 以资料、源修订及索引代次去重；撤下意图与资料状态同事务持久化，发布／替换同样登记任务。任务重放使用相同目标；发布与任务完成同事务，过期执行者不能推进活动指针 |
-| `qa_index_chunk` | `id, material_version_id, material_file_id, index_generation, ordinal, text, locator?, processing_version, embedding` | `(material_version_id,index_generation,ordinal)` 唯一。一个向量索引代次的模型和维度固定。`material_file_id` 保留切片的来源文件；按代次构建向量索引并支持按版本清理 |
+| `qa_index_chunk` | `id, material_version_id, material_file_id, index_generation, ordinal, text, locator, processing_version, embedding` | `(material_version_id,index_generation,ordinal)` 唯一。一个向量索引代次的模型和维度固定。`material_file_id` 保留唯一来源文件，`locator` 保存块、原件单元与切片／原块偏移映射；按代次构建向量索引并支持按版本清理 |
 | `qa_index_image` | `id, material_version_id, material_file_id, derivative_id?, object_id, locator?, media_type` | 首版只引用版本内独立图片文件的原件对象；若启用页图／派生图，`derivative_id` 指向资料模块提取管线的派生对象，禁止跨版本或跨文件复用。关键定位绑定具体资料版本与文件 |
 | `qa_index_chunk_image` | `chunk_id, image_id, material_version_id, material_file_id, ordinal` | 切片和图片经版本复合键约束为同版，并用 `material_file_id` 约束为同一文件（启用页图时为该文件的页图）；避免两份 PDF 的同页误配。按切片批量加载、按顺序投影，支持多片关联同一图 |
 
