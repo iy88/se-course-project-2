@@ -8,7 +8,7 @@
 
 ## 路由
 
-采用 **TanStack Router**（`@tanstack/react-router`）。路由上下文共享同一个 QueryClient，loader 用 TanStack Query 预载，页面直接复用该查询缓存。用 `validateSearch` 统一课程与资料筛选、排序及分页参数。首选代码式路由树接入 Rsbuild，减少对构建插件和自动生成的依赖。受保护布局可在 `beforeLoad` 检查 Session 并重定向，Spring 负责资源权限。部署验证深链刷新及 API／静态文件的路由边界。[外部数据加载](https://tanstack.com/router/latest/docs/guide/external-data-loading) · [代码式路由](https://tanstack.com/router/latest/docs/guide/code-based-routing)
+采用 **TanStack Router**（`@tanstack/react-router`）。路由上下文共享同一个 QueryClient，loader 用 TanStack Query 预载，页面直接复用该查询缓存。用 `validateSearch` 统一课程与资料筛选、排序及分页参数。首选代码式路由树接入 Rsbuild，减少对构建插件和自动生成的依赖。一级入口路由允许匿名访问，匿名时只加载公开页面内容。二级业务路由统一放在受保护布局，`beforeLoad` 在业务 loader 前检查 Session。一级页面的服务操作接入同一登录引导，覆盖无路由跳转的业务按钮。未登录时保留站内目标；成功登录后重新进入正常路由与资源授权流程。Spring 独立校验所有业务接口。规则见[匿名入口和业务鉴权](../../detailed-design/02-共享接口约定.md#匿名入口和业务鉴权)。部署验证深链刷新及 API／静态文件的路由边界。[外部数据加载](https://tanstack.com/router/latest/docs/guide/external-data-loading) · [代码式路由](https://tanstack.com/router/latest/docs/guide/code-based-routing)
 
 React Router Data Mode 作为备选，可使用同一个 QueryClient，但路径与搜索参数通常由应用另行约定。实现阶段由 TASK-002 在 Rsbuild 验证受保护深链、筛选返回、共享缓存及首页加载。实时问答继续由 Zustand 处理游标与版本，TanStack Virtual 负责长会话渲染。
 
@@ -27,4 +27,4 @@ React Router Data Mode 作为备选，可使用同一个 QueryClient，但路径
 
 ## 联调判据
 
-验证学生、教师和管理员直达受保护页面，以及过期 Session 和筛选分页返回；验证路由切走仅关闭本地订阅、重进快照完整衔接增量、迟到响应不覆盖当前消息；验证审核和反馈更新后目标查询失效。使用固定 SSE 样例覆盖版本与多页同步。实际依赖及版本在实现阶段锁定。
+验证匿名一级入口、二级深链和刷新、登录后返回站内目标、过期 Session 和筛选分页返回；验证学生、教师和管理员各自的业务权限；验证路由切走仅关闭本地订阅、重进快照完整衔接增量、迟到响应不覆盖当前消息；验证审核和反馈更新后目标查询失效。使用固定 SSE 样例覆盖版本与多页同步。实际依赖及版本在实现阶段锁定。
