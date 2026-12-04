@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-12-02T23:40:00+08:00
+-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D-01 我的学习记录 · D0 草案</title>
+<style>
+:root{--bg:#f7f9fc;--card:#fff;--line:#d8e1ef;--ink:#1f2d3d;--muted:#5b6b80;--brand:#2f5fa8;--warn:#b26a00;--bad:#b3261e;--ok:#1e7b4f}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header.top{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;position:sticky;top:0;z-index:5}
+.brand{font-weight:700}
+.bound{border:1px solid #f0d9a8;background:#fff8e6;color:#7a5300;padding:6px 10px;border-radius:6px;font-size:12.5px;margin-top:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+nav.pages a{font-size:12.5px;padding:3px 8px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff}
+nav.pages a.on{border-color:var(--brand);color:var(--brand);font-weight:600}
+main{max-width:1020px;margin:18px auto 60px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:20px;margin:0 0 6px}
+h2{font-size:16px;margin:0 0 10px}
+h3{font-size:14.5px;margin:14px 0 8px}
+.meta{color:var(--muted);font-size:13px}
+.badge-blue{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:#eef3fb;color:var(--brand);border:1px solid #cfdcf0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted);background:#fafbfd}
+.tag.ok{border-color:#bfe3cf;background:#effaf3;color:var(--ok)}
+.note{font-size:13px;color:var(--muted)}
+ul.tight{margin:6px 0 0;padding-left:20px}
+ul.tight li{margin:2px 0}
+footer.foot{max-width:1020px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+table.plain{width:100%;border-collapse:collapse;font-size:13.5px}
+table.plain th,table.plain td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left;vertical-align:top}
+table.plain th{color:var(--muted);font-weight:600;background:#fafbfd}
+.alert{border:1px solid #cfdcf0;background:#f2f7ff;color:var(--brand);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:10px 0 0}
+.alert.warn{border-color:#f0d9a8;background:#fff8e6;color:var(--warn)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.metric{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:#fafcff}
+.metric .k{font-size:12.5px;color:var(--muted)}
+.metric .v{font-size:22px;font-weight:700;color:var(--brand)}
+.metric .s{font-size:12px;color:var(--muted)}
+.mockcard{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff}
+.mockcard h4{margin:0 0 6px;font-size:14.5px}
+.pill{font-size:12px;color:var(--ok);background:#effaf3;border:1px solid #bfe3cf;border-radius:999px;padding:1px 8px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · D0 详细设计原型草案（TASK-004）</div>
+  <div class="bound">演示边界：静态页面与示例数据；不连接后台，不表示已实现或已走查。仅用于设计评审。</div>
+  <nav class="pages">
+    <a class="" href="index.html">草案目录</a>
+    <a class="on" href="D-01-我的学习记录.html">D-01 学习记录</a>
+    <a class="" href="D-02-访问人数展示.html">D-02 访问人数</a>
+    <a class="" href="D-03-管理员统计.html">D-03 管理员统计</a>
+    <a class="" href="D-04-处理待办.html">D-04 处理待办</a>
+    <a class="" href="D-05-站内提醒.html">D-05 站内提醒</a>
+  </nav>
+</header>
+<main>
+
+<div class="card">
+  <h1>我的学习记录 <span class="badge-blue">草案</span></h1>
+  <p class="meta">学生视角 · 只显示本人 · 对应 FR-13、BR-64、DEC-96／101／107 · 接口 ST-01</p>
+  <div class="alert">口径：本人记录仅本人可见；累计人数见 D-02。共享资料在不同课程打开时分别记入各课程。</div>
+  <h2>操作系统</h2>
+  <p class="note">最近访问：2026-12-02 10:12 · 累计访问学生 128 人（示例）</p>
+  <h3>已访问的节</h3>
+  <table class="plain"><thead><tr><th>节</th><th>最近访问</th><th>累计访问学生</th></tr></thead>
+    <tbody>
+      <tr><td>第 3 章 同步与互斥</td><td>2026-12-02 10:12</td><td>96</td></tr>
+      <tr><td>第 4 章 死锁</td><td>2026-12-02 10:05</td><td>88</td></tr>
+    </tbody></table>
+  <h3>已打开的资料</h3>
+  <table class="plain"><thead><tr><th>资料</th><th>来源</th><th>最近打开</th><th>累计访问学生</th></tr></thead>
+    <tbody>
+      <tr><td>《第4章-死锁.pdf》</td><td>课程资料 · 第 4 章</td><td>2026-12-02 10:06</td><td>74</td></tr>
+      <tr><td>《数据结构-第3讲：并发基础.pdf》</td><td>共享资料 · 本次从本课程打开</td><td>2026-12-02 10:09</td><td>41</td></tr>
+    </tbody></table>
+  <h3>问题与追问</h3>
+  <ul class="tight">
+    <li>死锁的四个必要条件是什么？<span class="note">（2026-12-02 10:05，回答版本 v3）</span></li>
+    <li>追问：只满足三个条件还会发生死锁吗？<span class="note">（2026-12-02 10:06，回答版本 v4）</span></li>
+    <li>互斥锁和分布式锁的区别？<span class="note">（2026-11-30 21:40，回答版本 v2）</span></li>
+  </ul>
+</div>
+<div class="card">
+  <h2>数据结构</h2>
+  <p class="note">该课程下只打开过一份共享资料；无节访问记录。</p>
+  <table class="plain"><thead><tr><th>资料</th><th>来源</th><th>最近打开</th></tr></thead>
+    <tbody><tr><td>《数据结构-第3讲：并发基础.pdf》</td><td>共享资料 · 本次从本课程打开（同一资料，跨课程分别记录）</td><td>2026-12-02 10:20</td></tr></tbody></table>
+</div>
+<div class="card">
+  <h2>不属于任何课程的问题</h2>
+  <ul class="tight"><li>线程池大小怎么估算？<span class="note">（直接提问，无课程上下文）</span></li></ul>
+  <div class="alert warn">未分类问题不归入课程或节；资料访问仍按学生与资料去重（DEC-96、DEC-107）。</div>
+</div>
+
+</main>
+<footer class="foot">D0 详细设计草案 · 反馈与学习统计（TASK-004）· 关联 <a href="../key-designs/反馈处理与学习统计.md">关键设计</a> · <a href="../interfaces/反馈处理.md">反馈接口</a> / <a href="../interfaces/学习统计.md">统计接口</a> · <a href="../../test-cases/反馈与学习统计.md">测试设计</a></footer>
+</body>
+</html>
