@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.0
-Version-Datetime: 2026-12-02T16:20:57+08:00
+Version: 0.1.1
+Version-Datetime: 2026-12-04T23:02:44+08:00
 -->
 
 # TASK-002 账号教师资格与公共工程骨架
@@ -15,8 +15,21 @@ Version-Datetime: 2026-12-02T16:20:57+08:00
 | 交界归属 | 各业务包自行设计对象级权限和业务错误；CI/CD 的执行顺序、门禁与发布由袁尚峰决定。 |
 | 事务、权限与幂等 | 角色和资格由服务端校验。明确密码重置、停用、注销与现有会话撤销的事务关系，覆盖 CSRF 和依赖失效情形。 |
 | 变更评审触发条件 | 角色、资格迁移、会话撤销、共享鉴权或 Flyway 工程入口变化。 |
-| 分支与 PR | 按 D0 任务模板，从约定的 `design` 起点拆批开分支并提交 Draft PR。起点提交、分支及批次待分派时登记。每个设计 PR 均须在 GitHub 的 Reviewers 中请求袁尚峰（`iy88`）review。此要求写入对应 Issue。 |
-| 协作入口与状态 | 分派稿。Issue、接单和设计复核记录待登记。 |
+| 分支与 PR | 分支 `design/issue-12-account-engineering`，起点 `main@9493e9d`；Draft PR 待提交，Reviewers 请求袁尚峰（`iy88`）review。 |
+| 协作入口与状态 | Issue [#12](https://github.com/iy88/se-course-project-2/issues/12) 已分派给金婉怡；D0 设计进行中；设计复核待 PR。 |
+
+## 交付登记
+
+| 交付 | 路径／位置 |
+|---|---|
+| 关键设计 | [账号资格与身份接入](../../design/detailed-design/key-designs/账号资格与身份接入.md) |
+| 接口契约 | [账号与身份接口](../../design/detailed-design/interfaces/账号与身份.md) |
+| 公共工程骨架 | [公共工程骨架与迁移入口](../../design/detailed-design/key-designs/公共工程骨架与迁移入口.md) |
+| 测试设计 | [账号与公共工程骨架测试设计](../../design/test-cases/账号与公共工程骨架.md) |
+| 公共契约登记 | [公共契约交付清单](../detailed-design/03-公共契约交付清单.md)的 TASK-002 对接草案 |
+| 设计决定 | 关键设计 D-01—D-14；工程骨架 E-01—E-07；均待设计复核 |
+| 输入版本 | RB-01 0.1.63；UC-08 0.1.1；US-01 0.1.3；ST-04／CL-04 0.1.1；公共契约清单 0.1.5 |
+| 未覆盖 | 业务代码、实际迁移脚本、CI／Jenkins 配置、真实 PostgreSQL／Redis／Playwright 执行、未登录找回密码、前端组件实现 |
 
 ## 交付范围
 
