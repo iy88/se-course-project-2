@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.4
-Version-Datetime: 2026-12-04T22:00:29+08:00
+Version: 0.1.5
+Version-Datetime: 2026-12-04T22:11:41+08:00
 -->
 
 # 资料模块接口契约
@@ -43,7 +43,7 @@ Version-Datetime: 2026-12-04T22:00:29+08:00
 | M-12 | `POST /takedown-requests/{requestId}/decisions` | 仅管理员 | `{decision:"APPROVE"/"REJECT",reason?,fingerprint}` | 200 `TakedownRequestView` + `affectedCourses[]` | 401、403、404、409 `IMPACT_CHANGED`／`IMPACT_NOT_CONFIRMED`／`TAKEDOWN_TARGET_CHANGED`／`TAKEDOWN_REQUEST_CLOSED` | 幂等键 `(requestId,decision)`；批准前锁内复核目标版本、确认版本与指纹 | 事务：锁资料 → 锁目标版本 → 重算并锁课程（升序）→ 版本 `OFF_SHELF` → 自动撤回候选 → 关闭申请 → 同事务推进 `sourceRevision` 并登记撤下索引意图及 OSS 清理意图 | TC-12、TC-13、TC-16、TC-18 |
 | M-13 | `POST /takedown-requests/{requestId}/withdraw` | 申请人本人、管理员 | 无 | 200 `TakedownRequestView` | 401、403、409 `TAKEDOWN_REQUEST_CLOSED` | 幂等 | 关闭申请并自动解除限制开关 | TC-12 |
 | M-14 | `PUT /materials/{materialId}/restriction` | 仅管理员 | `{restrictNewBinding:boolean}` | 200 `{materialId,restrictNewBinding}` | 401、403、404 | 幂等设置 | 更新开关 + 审计 | TC-05 |
-| M-15 | `PUT /materials/{materialId}/maintainer` | 仅管理员 | `{userId,reason}` | 200 `{materialId,maintainer}` | 401、403、404、409 `MAINTAINER_INELIGIBLE` | 幂等设置 | 更新维护人 + 审计 | TC-08 |
+| M-15 | `PUT /materials/{materialId}/maintainer` | 仅管理员 | `{userId,reason}` | 200 `{materialId,maintainer}` | 401、403、404、409 `MAINTAINER_INELIGIBLE`、503 | 同一有效维护人重复设置无需新交接 | 维护人、审计与待处理交接同事务写入；交接写入失败回滚 | TC-08、TC-415 |
 | M-16 | `GET /materials/{materialId}/open` | 登录用户（含学生） | `versionId?`、`fileId?`、`unitRef?`、`source?` | 200 正文流（按 OSS-03 代理读取选定文件） | 401；400 `FILE_REQUIRED`／`INVALID_SOURCE`；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` | 按 `requestId` 幂等；成功才写访问事件；多文件版本必须指定 `fileId` | 判定只读；读取在事务外；事件写入同事务（D-12 降级） | TC-02、TC-14、TC-15 |
 | M-17 | `GET /materials/{materialId}/management` | 当前维护人、管理员 | 无 | 200 `MaterialManagementView` | 401、403、404 | 只读 | 无 | TC-09 |
 | M-18 | `GET /materials/{materialId}/extraction` | 当前维护人、管理员 | `versionId`、`page`、`size` | 200 `ExtractionView` | 401、403、404、409 `EXTRACTION_NOT_READY` | 只读；块返回版本、文件与文件内定位 | 无 | TC-11、TC-15 |
@@ -175,13 +175,13 @@ M-18 的块字段、编号和顺序与 [资料提取读取契约](../key-designs
 | 方法与路径 | `POST /api/v1/material-versions/{versionId}/extraction/retry` |
 | 调用者及权限 | 当前维护人或管理员；版本须为 `EDITING` 或 `PENDING_REVIEW` |
 | 请求 | `fileId?`；传入时校验属于本版已确认集合。可优先重试指定文件，发布 READY 时始终校验全版；无法复用同指纹同对象的成功输入时整版重新提取 |
-| 成功响应 | 202 `ExtractionView`（`status="WAITING"`）；已 `READY` 时 200 返回现状 |
-| 失败响应 | 401、403、404（版本或指定文件不在版本中）；409 `VERSION_FROZEN`（已驳回／撤回等不可重试状态）、`EXTRACTION_NOT_RETRYABLE`（当前代次正在运行）；已 `READY` 时返回 200 现状 |
+| 成功响应 | 202 `ExtractionView`（`status="WAITING"`）；仅可重试状态下已 `READY` 时 200 返回现状 |
+| 失败响应 | 401、403、404（版本或指定文件不在版本中）；409 `VERSION_FROZEN`（已生效、已驳回、已撤回等版本状态优先拒绝）；409 `EXTRACTION_NOT_RETRYABLE`（当前代次正在运行） |
 | 前置与后置 | 前置：版本处于可提取状态，文件集合与送审时冻结指纹一致；后置：推进 `attempt`、将提取置 `WAITING` 并在同一事务登记新任务；提交后投递，不修改文件行、对象绑定或版本状态 |
 | 并发与幂等 | 业务键 `(versionId,fileId,fileSetFingerprint,attempt)`；重复请求返回当前状态，不重复投递 |
 | 事务 | 锁版本；同事务更新提取状态与代次并登记任务；提交后投递 |
 | 隐私 | 响应不含文件正文 |
-| 测试关联 | TC-11、TC-19 |
+| 测试关联 | TC-11、TC-19、TC-27 |
 
 ## 错误码
 
