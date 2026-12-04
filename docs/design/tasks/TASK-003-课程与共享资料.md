@@ -36,4 +36,4 @@ Version-Datetime: 2026-12-04T20:53:19+08:00
 
 资料和课程的职责、状态与接口有 FR／BR／SC 追踪；袁尚峰按样例复核问答、反馈和 OSS 的交界。设计评审以文档、接口样例和预期测试判据为依据。
 
-[Issue #25](https://github.com/iy88/se-course-project-2/issues/25) 随 DEC-110 更新 KD-03、M-16／18／19 与 TC-15。共享图像随原件集合和提取代次冻结；资料模块决定保留与清理，OSS 对象层执行。
+[Issue #25](https://github.com/iy88/se-course-project-2/issues/25) 随 DEC-111 更新 KD-03、M-16／18／19 与 TC-15。共享图像随原件集合和提取代次冻结；资料模块决定保留与清理，OSS 对象层执行。
