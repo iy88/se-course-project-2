@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.3
-Version-Datetime: 2026-12-02T19:23:21+08:00
+Version: 0.1.4
+Version-Datetime: 2026-12-04T03:00:00+08:00
 -->
 
 # TASK-001 问答与技术验证及发布存储
@@ -46,3 +46,5 @@ Q-01 的隔离实验允许实测，结果用于技术选型。其余用例在 D0
 - [CI/CD 与发布回退](../detailed-design/key-designs/CI-CD与发布回退.md)消费公共工程逻辑入口。
 - [本包数据与表设计](../detailed-design/key-designs/TASK-001-数据与表设计.md)及[问答前端与组件选型](../detailed-design/key-designs/问答前端与组件选型.md)登记本包数据库设计、框架选择和实际接入判据。
 - [详细设计验证](../test-cases/TASK-001-详细设计验证.md)登记正常、拒绝和失败恢复的预期判据。
+
+2026-12-04 按 TASK-003 第二轮设计复核（输入 b97e01c）对齐交界：引用与索引记录 `materialVersionId＋materialFileId＋unitRef`；首版不提取文档嵌图、不生成页图，独立图片文件按文件名进入检索；若启用页图／派生图，产出归资料模块提取管线，问答侧只消费派生标识。
