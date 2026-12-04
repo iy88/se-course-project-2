@@ -21,7 +21,7 @@ Version-Datetime: 2026-12-04T21:21:38+08:00
 | `UploadTicket` | `fileId`、`fileName`、`uploadId`、`putUrl`、`requiredHeaders`、`expiresAt`（由 OSS-01 返回，本模块原样透出） |
 | `TakedownImpact` | `fingerprint`、`targetVersionId`、`targetVersionNo`、`publishedCourses[{courseId,courseName,publishedContentId,bindings[{targetType,targetId}]}]`、`draftOnlyCourses[{courseId,courseName,draftRevision,bindings[{targetType,targetId}]}]`、`computedAt` |
 | `TakedownRequestView` | `requestId`、`materialId`、`targetVersionId`、`status`、`reason`、`impactConfirmedVersionId`、`impactConfirmedAt`、`reviewer`、`decisionReason`、`decidedVersionId`、`autoWithdrawnVersionId`、`decidedAt` |
-| `ExtractionView` | `versionId`、`status`、`fileSetFingerprint`、`attempt`、`extractorName`、`extractorVersion`、`blockCount`、`charCount`、`blocks[{blockId,fileId,objectId,fileName,ordinal,unitType,unitRef,text}]`（分页） |
+| `ExtractionView` | `versionId`、`status`、`fileSetFingerprint`、`attempt`、`extractorName`、`extractorVersion`、`blockCount`、`charCount`、`blocks[{blockId,fileId,objectId,fileName,ordinal,unitType,unitRef,text,imageRefs[]}]`（分页）、`warnings[]` |
 
 `openable` 与状态字段的取值见 [KD-03](../key-designs/KD-03-资料提取检索资格与访问事件.md) 与 [KD-02](../key-designs/KD-02-资料版本共享绑定与撤下.md)。
 
@@ -46,7 +46,7 @@ Version-Datetime: 2026-12-04T21:21:38+08:00
 | M-15 | `PUT /materials/{materialId}/maintainer` | 仅管理员 | `{userId,reason}` | 200 `{materialId,maintainer}` | 401、403、404、409 `MAINTAINER_INELIGIBLE` | 幂等设置 | 更新维护人 + 审计 | TC-08 |
 | M-16 | `GET /materials/{materialId}/open` | 匿名、登录用户（含学生） | `versionId?`、`fileId?`、`unitRef?`、`source?` | 200 正文流（按 OSS-03 代理读取选定文件） | 400 `FILE_REQUIRED`；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` | 按 `requestId` 幂等；成功才写访问事件；多文件版本必须指定 `fileId` | 判定只读；读取在事务外；事件写入同事务（D-12 降级） | TC-02、TC-14、TC-15 |
 | M-17 | `GET /materials/{materialId}/management` | 当前维护人、管理员 | 无 | 200 `MaterialManagementView` | 401、403、404 | 只读 | 无 | TC-09 |
-| M-18 | `GET /materials/{materialId}/extraction` | 当前维护人、管理员 | `versionId`、`page`、`size` | 200 `ExtractionView` | 401、403、404、409 `EXTRACTION_NOT_READY` | 只读；块返回版本、文件与文件内定位 | 无 | TC-11、TC-15 |
+| M-18 | `GET /materials/{materialId}/extraction` | 当前维护人、管理员 | `versionId`、`page`、`size` | 200 `ExtractionView` | 401、403、404、409 `EXTRACTION_NOT_READY` | 只读；返回冻结提取状态、来源块及图像关联元数据，含版本、文件和文件内定位 | 无 | TC-11、TC-15 |
 | M-19 | `POST /material-versions/{versionId}/extraction/retry` | 当前维护人、管理员 | `{fileId?}` | 202 `ExtractionView` | 401、403、404、409 `VERSION_FROZEN`／`EXTRACTION_NOT_RETRYABLE` | 业务键 `(versionId,fileId,fileSetFingerprint)`；`READY` 后返回 200 现状，不重复执行 | 锁版本；校验状态与冻结集合；推进 `attempt`、置 `WAITING` 并同事务登记新任务；不改文件行 | TC-11 |
 
 ## 关键接口详述
@@ -165,6 +165,8 @@ Version-Datetime: 2026-12-04T21:21:38+08:00
 | 隐私 | 响应不返回维护人、审核信息；日志不记录正文内容；被拒绝时不透露候选版本是否存在 |
 | 测试关联 | TC-02、TC-14、TC-15 |
 
+M-18 的图像关联投影含 `fileId, unitRef, kind, relationType` 及提取告警；图文消费所需的对象绑定仅经 KD-03 内部提取契约读取。M-16 仅返回授权的原文件正文流。
+
 ### M-19 重试资料提取
 
 | 项目 | 内容 |
@@ -175,7 +177,7 @@ Version-Datetime: 2026-12-04T21:21:38+08:00
 | 请求 | `fileId?`；省略时重试整版冻结集合 |
 | 成功响应 | 202 `ExtractionView`（`status="WAITING"`）；已 `READY` 时 200 返回现状 |
 | 失败响应 | 401、403、404；409 `VERSION_FROZEN`（已驳回／撤回等不可重试状态）、`EXTRACTION_NOT_RETRYABLE`（当前代次正在运行）；已 `READY` 时返回 200 现状 |
-| 前置与后置 | 前置：版本处于可提取状态，文件集合与送审时冻结指纹一致；后置：推进 `attempt`、将提取置 `WAITING` 并在同一事务登记新任务；提交后投递，不修改文件行、对象绑定或版本状态 |
+| 前置与后置 | 前置：版本处于可提取状态，文件集合与送审时冻结指纹一致；后置：推进 `attempt`、使旧任务的图文写入令牌失效、将提取置 `WAITING` 并在同一事务登记新任务；提交后投递，不修改文件行、对象绑定或版本状态 |
 | 并发与幂等 | 业务键 `(versionId,fileId,fileSetFingerprint,attempt)`；重复请求返回当前状态，不重复投递 |
 | 事务 | 锁版本；同事务更新提取状态与代次并登记任务；提交后投递 |
 | 隐私 | 响应不含文件正文 |
