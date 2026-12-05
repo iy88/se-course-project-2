@@ -27,7 +27,13 @@ D0 草案 0.4.6。表名、字段、键、约束、读写事务和迁移验证�
 
 ## 模型执行记录
 
-模型模块的 `model_task` 记录业务关联、去重请求 ID、操作、发起主体、`STUDENT_OR_TEACHER / ADMIN_EXEMPT / SYSTEM_EXEMPT` 预算模式、供应商、实际模型配置、输入引用、状态及截止时间；按调用方与请求 ID 唯一。`model_task_item` 按任务和子项 ID 唯一，记录输入顺序、状态、结果引用、下次可执行时间及 `lease_token／lease_epoch`。 `model_attempt` 按实际出站调用记录 `attempt_id`、可空 `account_id`、预算模式、状态、错误、`pricing_version`、估算／实际／未知用量、账号预算 reservation ID、policy revision／reset epoch 指纹及供应商请求 ID；原生批量的同一次出站调用可关联多个子项。7 日和 5 小时窗口、reset 与预算预留由 `account` 模块的 `account_llm_quota_state`、`account_llm_budget_reservation` 等表拥有，详见[账户后台与 LLM 额度管理](账户后台与LLM额度管理.md#数据和事务)。管理员和系统调用不建账号预留，但仍写 attempt 与系统聚合。教师发起的调用使用 `STUDENT_OR_TEACHER`，与学生一样消耗额度。业务受理学生或教师后台任务时先在同一事务通过 account 额度应用接口预留，不足则不排队。`model_completion_event` 按任务终态唯一，记录事件 ID、投递状态、尝试次数和下次投递时间；问答成功的结果引用绑定不可变完成凭证，含生成、模型任务、实际调用、原 QA 执行代次和最终应提交批次，与 Model 成功结果和完成事件同事务持久化；业务处理记录以事件 ID 与消费回执去重。模型执行记录与问答调用追溯按实际尝试 ID 关联，汇总时同一次调用只计一次。临时附件通过受限引用传递，事件载荷只含结果引用与必要状态。见[模型服务与异步任务](模型服务与异步任务.md)与[公共运行时接口](../interfaces/公共运行时.md#模型用量与预算接口)。
+模型模块的 `model_task` 记录业务关联、去重请求 ID、操作、发起主体、`STUDENT_OR_TEACHER / ADMIN_EXEMPT / SYSTEM_EXEMPT` 预算模式、供应商、实际模型配置、输入引用、状态及截止时间；按调用方与请求 ID 唯一。`model_task_item` 按任务和子项 ID 唯一，记录输入顺序、状态、结果引用、下次可执行时间及 `lease_token／lease_epoch`。
+
+`model_attempt` 对每个拟出站尝试记录 `attempt_id`、可空 `account_id`、预算模式、状态、错误、`pricing_version`、估算／实际／未知用量、账号预算 reservation ID、policy revision／reset epoch 指纹、双窗 ID 与供应商请求 ID；原生批量的同一次出站调用可关联多个子项。COM-COST-06 在 PostgreSQL 持久化 `OUTBOUND_AUTHORIZED`、授权时间、`send_before`、授权租约代次及供应商许可引用。已授权尝试的策略、计价版本和窗口绑定不可变，供应商回执可按原 attempt 单独核销。
+
+7 日和 5 小时窗口、reset 与预算预留由 `account` 模块的 `account_llm_quota_state`、`account_llm_quota_window`、`account_llm_budget_reservation` 等表拥有，详见[账户后台与 LLM 额度管理](账户后台与LLM额度管理.md#数据和事务)。管理员和系统调用不建账号预留，但仍写 attempt 与系统聚合。教师发起的调用使用 `STUDENT_OR_TEACHER`，与学生一样消耗额度。业务受理时预检已结算余额，出站授权事务才登记在途占用。
+
+`model_completion_event` 按任务终态唯一，记录事件 ID、投递状态、尝试次数和下次投递时间；问答成功的结果引用绑定不可变完成凭证，含生成、模型任务、实际调用、原 QA 执行代次和最终应提交批次，与 Model 成功结果和完成事件同事务持久化；业务处理记录以事件 ID 与消费回执去重。模型执行记录与问答调用追溯按实际尝试 ID 关联，汇总时同一次调用只计一次。临时附件通过受限引用传递，事件载荷只含结果引用与必要状态。见[模型服务与异步任务](模型服务与异步任务.md)与[公共运行时接口](../interfaces/公共运行时.md#模型用量与预算接口)。
 
 ## Elasticsearch 检索投影与向量快照
 

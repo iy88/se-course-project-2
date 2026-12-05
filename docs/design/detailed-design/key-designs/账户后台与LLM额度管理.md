@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.4
-Version-Datetime: 2026-12-05T18:10:00+08:00
+Version: 0.1.5
+Version-Datetime: 2026-12-05T16:07:52+08:00
 -->
 
 # 账户后台与 LLM 额度管理
@@ -29,13 +29,28 @@ D0 设计，关联 Issue #32 及 TASK-002 的账户启停功能。本文增加�
 额度使用按 `pricingVersion` 换算的归一化成本点进行控制，同时保存输入／输出 Token、图像输入、Embedding Token、Rerank 查询／文档数和调用次数。两个窗口都按账号独立滚动：
 
 1. 生产 `.env` 首次初始化额度，管理员在线调整额度或执行 reset 后，7 日与 5 小时用量均为 0，两个窗口均未开始。
-2. 该账号第一次成功预算预留（首次占用额度；因额度不足被拒绝的请求不算）时，同时记录两个窗口起点：7 日窗口 `start + 7d` 结束，5 小时窗口 `start + 5h` 结束。此后若调用在发送前取消，已启动的计时仍保留，避免通过反复预留／释放规避窗口。
-3. 5 小时窗口到期后，账户在 7 日窗口内下一次成功预留在原 7 日计时下开启新的 5 小时窗口。
-4. 7 日窗口到期后，下一次成功预留在当前 5 小时窗口下开启新的 7 日窗口。
-5. 两个窗口独立累计、独立检查；任一窗口不足即拒绝该学生或教师账号的新调用。
-6. Reset 同时清零两个窗口、清空窗口起止和未结欠额，并推进 `accountResetEpoch`。下一次成功预留重新同时启动两窗口。
+2. 该账号第一次成功出站授权（首次占用额度；因额度不足被拒绝的请求不算）时，同时记录两个窗口起点：7 日窗口 `start + 7d` 结束，5 小时窗口 `start + 5h` 结束。此后若调用在发送前取消，已启动的计时仍保留，避免通过反复预留／释放规避窗口。
+3. 5 小时窗口到期后，账户在 7 日窗口内下一次成功出站授权在原 7 日计时下开启新的 5 小时窗口。
+4. 7 日窗口到期后，下一次成功出站授权在当前 5 小时窗口下开启新的 7 日窗口。
+5. 出站时对每个当前窗口计算 `balance = max(0, limit - settled)`，到期或尚未开启的窗口按空窗判断。任一余额为 0 时返回 `429 MODEL_BUDGET_EXCEEDED`；Retry-After 取耗尽窗口的到期时间，两窗耗尽时取较晚者。两窗余额均大于 0 时，若任一窗口的在途占用达到该窗余额，返回 `429 MODEL_BUDGET_CONCURRENCY_LIMITED`；等待在途变化后重试，窗口到期时间不作为这类错误的重试承诺。否则允许出站，即使新调用估算大于当前余量。
+6. Reset 清空当前两窗的用量、起止和欠额，按作用域推进账号或全局 epoch。下一次成功出站授权重新同时启动两窗。
 
-时间保存为 `timestamptz`，后台显示使用 `Asia/Shanghai`。窗口起点由数据库当前时间确定，不采用客户端时间。估算预留计入剩余额度；实际结算替换预留，实际大于预留时形成欠额，欠额未消除前该学生或教师账号的新调用失败。
+时间保存为 `timestamptz`，后台显示使用 `Asia/Shanghai`。窗口为 `[start,end)`，锁内按数据库当前时间判定到期。普通换窗只换对应窗口的当前指针。首次成功出站授权开启尚未开启或已到期的窗口。授权在同一事务检查余额并登记本次估算为在途占用；拒绝不开窗、不登记占用。后台受理只预检已结算余额，最终判定在出站授权。
+
+同一调用的在途费用优先使用供应商可信、单调的累计成本进度；无可靠进度时沿用保守估算。单一 attempt 的新进度替换旧占用，不重复累加。部分用量未经确认足以换算累计成本时，沿用估算。每个窗口仅汇总绑定本窗且属于当前 reset 代次的在途占用；已关闭窗口的占用留在原账，另一原窗仍活动时继续计入该窗。终态未知继续保留占用直至可信结算、证据释放或窗口失效。
+
+### 已授权调用的软结算
+
+调用按出站授权时绑定的两个原窗口和计价版本结算。收到可信实际用量后，在同一事务释放该调用在两个原窗口的全部当前在途占用，使用一个 `attemptId` 更新账目和系统实际用量。按锁内数据库时间判定窗状态，结果按正常业务流程返回，额度差额不改变供应商结果。
+
+| 情形 | 结算规则 |
+|---|---|
+| 原 5 小时窗口仍有效 | 原短窗记实际用量；实际用量造成超额时只压缩该原短窗内新调用的可用额度 |
+| 原 5 小时窗口已到期 | 在释放本次预留后，原短窗记 `min(实际成本, 原短窗剩余额度)`；其余成本只体现在原 7 日窗口的实际用量中。原短窗足够时记全量，其余为零 |
+| 原 7 日窗口仍有效、已到期或已换周 | 原周窗均记完整实际用量一次，已涵盖短窗覆盖不了的部分。超过原周窗上限的实际成本仍入原账，保留超额；旧周窗内的新请求仍按其剩余额度判断 |
+| 管理员 reset 已推进任一绑定 epoch | 旧调用只结算到原 attempt、旧窗口历史和全站实际用量，释放原预留，当前代次用量、欠额和窗口指针均不变 |
+
+7 日与 5 小时是同一调用的两个限额视图，系统用量按 `attemptId` 聚合一次。超额只属于发生超额的窗口，活动窗口欠额为 `max(0, settled - limit)`；换窗不结转欠额，结算、对账与释放均不开新窗。结果缺失时保留原预留并标记未知，过期或 reset 后只在原窗口历史中保留，直至收到可信实际或有证据可释放。重复回执返回既有结算；可信晚到回执或受控对账可将同一调用由未知推进为实际一次，冲突实际值保留首笔并记录诊断。
 
 ## 生产配置初始化与在线策略
 
@@ -64,7 +79,11 @@ PROJECT2_LLM_QUOTA_PRICING_VERSION=<version>
 | 所有用户 | 不遍历用户行；锁定策略行后递增 `globalResetEpoch`，写全量 reset 记录，对学生和教师逻辑生效 | O(1) 事务，提交即为全局生效；旧账号状态和旧预留通过 generation 不匹配自动失效 |
 | 策略调整 | 修改两个额度并同时执行全量 reset | 与 reset-all 共用策略行锁；旧页面使用过期 revision 时 409 |
 
-Reset 不删除历史调用或用量，不取消已经发送的供应商请求，也不改变账号启停。学生或教师尚未发送的任务必须在下一次出站前使用新 epoch 重新预留；已发送调用的结果仅写入旧 epoch 的历史 attempt，不侵占新窗口额度。新任务在 reset 提交后按新策略重新准入。
+Reset 保留历史调用、用量和账号启停。供应商出站的分界是 PostgreSQL 中 `PREPARED → OUTBOUND_AUTHORIZED` 的原子提交（COM-COST-06），提交时固定 attempt、策略及 reset 代次、原窗口和执行租约，并登记在途占用。供应商许可在事务外获取。只有收到首次授权提交确认的有效执行者可以在发送期限内出站一次。
+
+- **Reset 先提交。** 尚未授权的尝试按新策略重新计价、按当前两窗重新准入，通过后才原子登记在途及授权。到期窗口同样按空窗复核。预算或并发拒绝均不出站、不开新窗口。
+- **授权先提交。** 该调用按旧代次在途处理，即使 reset 提交时还没实际发送。已获授权的有效执行者可以发送，既有业务资格和截止时间仍适用；回执只进入原代次历史和系统用量。授权后的任务接管者不能再次出站。
+- **授权后崩溃、提交确认丢失或发送结果未知。** 按 `attemptId` 查询持久状态。仍为 `PREPARED` 且确认未授权时按当前租约和额度正常尝试；已授权且未按原流程完成发送的尝试，恢复者只可处理回执或对账。无法证明未发送或未计费时标记 `UNKNOWN` 并保留原预留，不自动重发；有证据时可释放。旧租约只允许提交匹配原授权的用量证据，任务结果仍按当前租约及业务资格校验。
 
 全量 reset 使用逻辑生效而非后台逐个刷新：管理员列表与额度读取在投影时比较当前策略 revision／global epoch 与账号行，旧 generation 一律显示为未开始、0 用量、0 欠额；下一次预算准入再原子重建账号状态。因此不存在“部分用户尚未收到 reset”的可见窗口。
 
@@ -74,12 +93,15 @@ Reset 不删除历史调用或用量，不取消已经发送的供应商请求�
 |---|---|---|
 | `llm_quota_policy` | 单例行、`seven_day_cost_limit`、`five_hour_cost_limit`、`cost_unit`、`pricing_version`、`config_revision`、`global_reset_epoch`、`updated_by`、`updated_at` | 单例约束；额度为正有限数；策略行是学生／教师预算准入与管理员调整的串行点 |
 | `llm_quota_policy_change` | `change_id`、旧／新额度、旧／新 revision、旧／新 global epoch、操作者、原因、发生时间 | 只追加；策略调整与业务变化同事务 |
-| `account_llm_quota_state` | `account_id`、`policy_revision`、`global_reset_epoch`、`account_reset_epoch`、7 日／5 小时窗口起止与 reserved／settled、`debt_cost`、最近使用时间、`row_version` | 账号主键；账号状态行按账号 ID 升序锁；旧 generation 不允许更新当前状态 |
-| `account_llm_quota_usage` | `account_id`、window kind、window start、stage、model ID、pricing version、attempt count、cost points、输入／输出／图像 Token、Embedding Token、Rerank 查询／文档数、unknown count | 唯一 `(account_id,window_kind,window_start,stage,model_id,pricing_version)`；用于 A-29 的分阶段／模型用量和管理页指标，不保存提示词或回答正文 |
+| `account_llm_quota_state` | `account_id`、`policy_revision`、`global_reset_epoch`、`account_reset_epoch`、当前 7 日／5 小时窗口 ID、最近使用时间、`row_version` | 账号主键；账号状态行按账号 ID 升序锁；旧 generation 不允许更新当前状态 |
+| `account_llm_quota_window` | `window_id`、account ID、策略 revision、全局／账号 reset epoch、窗口类型／起止、额度快照、reserved／settled cost | 每次开窗创建独立记录，按账号状态行串行更新；换窗／reset 后仍可按原 ID 核销，引用未结预留的窗口保留 |
+| `account_llm_quota_usage` | `window_id`、stage、model ID、pricing version、attempt count、cost points、输入／输出／图像 Token、Embedding Token、Rerank 查询／文档数、unknown count | 唯一 `(window_id,stage,model_id,pricing_version)`；用于 A-29 的分阶段／模型用量和管理页指标，不保存提示词或回答正文 |
 | `account_llm_quota_reset_event` | `reset_id`、scope、account_id?、旧／新全局与账号 epoch、旧／新窗口与用量、操作者、原因、时间 | 部分 reset、全量 reset 均留痕；全量记录的 account_id 为空 |
-| `account_llm_budget_reservation` | `attempt_id`、account ID、policy revision、global/account reset epoch、7 日／5 小时窗口、reserved／settled／released cost points、状态 | 以 attempt 唯一；旧 epoch 结算只写历史，不修改新窗口 |
+| `account_llm_budget_reservation` | `attempt_id`、account ID、policy revision、global/account reset epoch、7 日／5 小时窗口 ID、reserved／settled／released cost points、状态 | 以 attempt 唯一；授权前只准备估算，授权提交后绑定不可变；旧 epoch 结算只写历史，不修改新窗口 |
 
-学生和教师的预算预留事务由 `model` 在同一调用命令事务内调用 `account` 的额度应用接口；`account` 先以共享模式读取策略行，再按账号锁 `account_llm_quota_state`。策略调整锁策略行排他模式，selected reset 按账号 ID 升序锁状态行。所有操作在 PostgreSQL 事务中完成，不持锁进行模型或 Redis 网络 I/O；Redis 快速计数仅是策略数据库的加速视图，恢复时由 PostgreSQL 活动预留和结算重建。`account` 不依赖 `model`；`model` 只把 attempt、stage、计价版本、估算／实际用量、actor role 和预算模式交给额度接口。
+学生和教师的预留、出站授权、结算与释放通过 `account` 应用接口在 PostgreSQL 完成。锁序为策略行共享锁 → `account_llm_quota_state`（按账号 ID 升序）→ 该账号额度明细 → 如涉及任务，最后按公共锁序锁任务／租约，校验有效后更新 Model attempt。首次出站授权或部分 reset 遇到缺失的账号状态行，按同一账号顺序用账号主键原子建行再加锁。部分 reset 使用策略共享锁和同一账号状态行；全量 reset／策略调整使用策略排他锁。所有供应商和 Redis I/O 在事务外。`account` 不依赖 `model`，由 `model` 编排原子授权事务并保存 Model attempt 的授权事实。
+
+账号额度的权威为 PostgreSQL。Redis 如有额度加速视图，故障时跳过该视图，账号预算读写、准入和结算仍走 PostgreSQL；恢复后按 PostgreSQL 活动预留与结算重建。供应商跨实例限流另有准入，Redis 故障时按[供应商限流规则](运行时资源、配置与可观测性.md#llm-用量与成本控制)阻止新的付费出站。
 
 ## 管理员 HTTP 接口
 
@@ -164,11 +186,11 @@ Reset 不删除历史调用或用量，不取消已经发送的供应商请求�
 | 数据库已有策略而 `.env` 不同 | 保留数据库策略，输出脱敏差异；不自动覆盖或 reset |
 | 管理员策略 revision 过期 | 409 `QUOTA_POLICY_REVISION_CONFLICT`，无变化 |
 | 部分账号已在筛选后被删除或状态上下文变化 | 409 `ACCOUNT_SELECTION_STALE`，整批无变化 |
-| reset 与调用并发 | 先提交者决定 epoch；reset 后旧预留不能扣减新窗口，未发送任务须重新准入 |
-| Redis 计数丢失或漂移 | 使用 PostgreSQL 活动预留与结算重建；不扩大额度 |
+| reset 与出站授权并发 | 以两笔事务的提交顺序决定使用的 epoch；旧授权回执只写旧账，尚未授权的旧预留须重新准入 |
+| 账号额度 Redis 视图丢失或漂移 | PostgreSQL 继续判定额度；使用其活动预留与结算重建视图 |
 | 未知模型用量 | 保持 unknown 并保留预留；不通过重复调用推测 |
 | 管理员或系统调用 | 预算豁免，仍记录成本和供应商错误 |
 
 ## 验证
 
-账户列表搜索与批量重置、策略初始化、管理员在线调整、部分／全量 reset、旧预留隔离、每用户用量和管理页交互列入[LLM 额度管理验收](../../test-cases/LLM额度管理.md)。本设计不包含生产前端或后端实现，执行证据待实现阶段登记。
+账户列表搜索与批量重置、策略初始化、管理员在线调整、部分／全量 reset、出站授权竞争、跨窗结算、每用户用量和管理页交互列入[LLM 额度管理验收](../../test-cases/LLM额度管理.md)。执行证据待实现阶段登记。
