@@ -97,7 +97,7 @@ Version-Datetime: 2026-12-04T22:11:41+08:00
 | 失败响应 | 403 `REVIEW_FORBIDDEN`；404；409 `REVIEW_ALREADY_DECIDED`、`EXTRACTION_NOT_READY`（附未就绪 `fileId`，D-06）、`VERSION_NOT_PENDING` |
 | 前置与后置 | 前置：版本 `PENDING_REVIEW`；通过还需全部文件 `extraction_state='READY'` 且提取结果指纹等于送审冻结集合；驳回只要求 `PENDING_REVIEW` 与理由。后置：通过→版本 `AVAILABLE`、原可用版 `SUPERSEDED`、写审核记录与审计；驳回→`REJECTED`、原可用版不变 |
 | 并发与幂等 | 锁资料与版本行；幂等键 `(versionId,decision)`；重复同结果 200 |
-| 事务 | 单个 PostgreSQL 事务完成状态迁移与记录；批准首次生效或替换时推进 `sourceRevision` 并登记问答索引意图，登记失败一并回滚。批准提交后 V2 具备业务资格，待双索引发布后才可召回；旧版自提交起不可召回。驳回不推进修订 |
+| 事务 | 单个 PostgreSQL 事务完成状态迁移与记录；批准首次生效或替换时推进 `sourceRevision` 并登记问答索引意图，登记失败一并回滚。批准提交后 V2 具备业务资格，待 PostgreSQL 向量快照与 ES 投影验证后才可召回；旧版自提交起不可召回。驳回不推进修订 |
 | 隐私 | 审核原文与审计仅内部可查；学生仅经 FB-03 读取单独保存的可见摘要 |
 | 测试关联 | TC-10、TC-11、TC-18、TC-19 |
 

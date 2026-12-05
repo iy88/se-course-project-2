@@ -2,22 +2,23 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | 袁尚峰于 2026-12-03 确认技术路线，纳入 D0 设计讨论稿。集成参数与环境兼容性按 Q-01 验证。 |
-| 关联 | [Issue #11](https://github.com/iy88/se-course-project-2/issues/11)、[TASK-001](../../tasks/TASK-001-问答与技术验证及发布存储.md)、[Q-01](../questions/Q-01-LLM与RAG选型.md) |
+| 状态 | 袁尚峰于 2026-12-05 选择 Elasticsearch 统一检索路线，纳入 D0 设计。版本、参数和容量按 Q-01 与实现验证。 |
+| 关联 | [Issue #11](https://github.com/iy88/se-course-project-2/issues/11)、[Issue #33](https://github.com/iy88/se-course-project-2/issues/33)、[TASK-001](../../tasks/TASK-001-问答与技术验证及发布存储.md)、[Q-01](../questions/Q-01-LLM与RAG选型.md) |
 | 生效范围 | 项目后端自行编排索引、召回、重排、多模态上下文和回答生成。百炼提供模型推理 API。项目 OSS 保存原始文件与资料模块生成的派生图。 |
 
 ## 技术决定
 
-- **RAG** 使用 Spring AI 作为应用内集成框架。Project2 管理解析、切片、索引、版本资格、召回、重排、引用及上下文拼装。首选 PostgreSQL 及 pgvector 保存和检索向量，具体扩展版本与部署兼容性待验证。
+- **RAG** 使用 Spring AI 作为应用内集成框架。Project2 管理解析、切片、检索资格、召回、重排、引用及上下文拼装。Elasticsearch 统一承载中文 BM25 和 kNN，是可由 PostgreSQL 快照重建的检索投影；PostgreSQL 继续保存业务事实、活动发布指针，以及用于恢复的 `vector` 类型向量快照。
 - **模型推理** 使用阿里云百炼的通用多模态 LLM、Embedding 和 Reranker API。三个模型 ID 均为必填的后端环境配置项，可以分别覆盖，无需修改源码。部署时校验必填项，调用时使用各入口对应的 ID。
 - **图文上下文** 按 DEC-111 支持 PDF 和 Office 嵌图、必要的 PDF 矢量页图及独立图片。资料模块负责提取与来源关联，问答模块在候选重排后读取当前授权图片，通过应用授权读取图片，将文本和内联图片字节分别送入多模态模型。索引关系绑定版本、文件、定位和代次，引用打开原文件。
 - **会话附件** 支持上传图片和文档，存入独立私有 OSS Bucket。应用维护附件到期时间，OSS 生命周期用于清理对象。历史保留问题和回答文本，并显示已过期附件。任何新生成均以执行时仍有效的附件为输入。
 
 ## 首版召回与部署
 
-- 关键词召回选用 **Lucene BM25**，向量召回使用 **PostgreSQL / pgvector**。PostgreSQL 管理切片和版本资格。支持复合问题拆问，按切片去重并保留各子查询和渠道，复核资格后重排，按实际可用证据和预算覆盖各项事实。候选数、模型和预算按 Q-01 验证。
-- 首版部署单 PostgreSQL 实例和单 Lucene 实例。API、LLM 服务与其他业务服务均允许独立部署多个实例，共用 PostgreSQL 和 Lucene。
-- 每个 Lucene 实例以本地持久卷保存一个索引目录，由单一执行器独占 `IndexWriter`。关键词与向量索引分别准备，由 PostgreSQL 按全库 Embedding 代和单资料发布代原子发布两路共同的资料版本。撤下先取消资格，再异步清理索引。落盘、读取刷新、发布和重放见[关键词与向量索引发布](../../detailed-design/key-designs/问答与历史.md#关键词与向量索引发布)。当前原型的同口径压测见 [混合召回对照](../../../../experiments/rag-mvp/benchmark/实验记录与结论.md)。
+- 关键词召回使用 Elasticsearch BM25，向量召回使用同一 Elasticsearch 索引的 `dense_vector` kNN。生产实现采用当前 MVP 已验证的 `cross_fields`、稳定 ID 和应用端 RRF 融合逻辑；候选数、字段权重、kNN 参数、Reranker 和图文预算按索引配置版本管理。
+- PostgreSQL 使用 pgvector `vector` 类型保存文档向量，但不建立 HNSW、IVFFlat 或其他 pgvector 向量索引。Elasticsearch 是唯一在线 ANN 检索路径；PostgreSQL 向量快照用于校验、备份和无需重新调用 Embedding 的重建。
+- 首版部署单 PostgreSQL、单 Redis、单 Elasticsearch 和单 OSS；同一个 backend-app JAR 可运行多个同构实例，任意实例共享全部业务与检索依赖，不使用本地索引或会话粘滞。
+- PostgreSQL 的全库 `embeddingGeneration`、单资料 `publicationEpoch`、`sourceRevision`、任务租约和条件更新仍是发布一致性协议。Elasticsearch Bulk、`refresh=wait_for`、manifest 校验和 PG 原子指针切换共同完成发布；撤下提交即取消业务资格，物理清理异步执行。详见[Elasticsearch 检索投影、发布一致性与恢复](../../detailed-design/key-designs/Elasticsearch检索投影与恢复.md)。当前原型对照见 [混合召回实验](../../../../experiments/rag-mvp/benchmark/实验记录与结论.md)。
 
 ## 模型配置与切换
 
@@ -32,7 +33,7 @@
 | 配置项 | 用途 | 切换影响 |
 |---|---|---|
 | `project2.ai.chat.model-id` | 问答生成，模型须支持设计所需的图文输入和流式输出 | 只改变新发起的生成调用，沿用会话、索引和 SSE 契约 |
-| `project2.ai.embedding.model-id` | 资料切片与检索问题的向量化 | 模型 ID 或向量维度变化时构建新全库 Embedding 代，整代就绪后将查询向量化配置和索引一起切换 |
+| `project2.ai.embedding.model-id` | 资料切片与检索问题的向量化 | 模型 ID 或向量维度变化时构建新全库 Embedding 代和新 Elasticsearch 索引，整代校验后一起切换 |
 | `project2.ai.reranker.model-id` | 对已召回的切片重排 | 只改变新检索请求的重排，无需重建向量索引 |
 
 每个全库 Embedding 代记录模型 ID 与向量维度。查询使用活动全库代的配置；单份资料修复仅切该资料发布代。调用记录保留实际使用的模型 ID，便于核对配置切换前后的行为。
@@ -51,6 +52,6 @@
 
 ## 备选与取舍
 
-百炼 Knowledge 实验验证了同名文件可共存、重复导入和版本过滤，也观察到开启类目同步时删除源文件可传导至索引。选择自持索引，主要为了让版本资格、切片与图片的关系、临时附件边界和多模态上下文都由项目定义。百炼托管知识库、知识检索／问答服务和 Agent 编排不作为本路线的运行依赖。自持方案由项目承担索引重建、检索回归和运行维护成本。
+百炼 Embedding 可直接用于本地自持索引，但知识库 `index/create_v2` 当前不接受 Flash Embedding，托管知识库仍由平台控制切片和排序。选择自持 Elasticsearch，使版本资格、切片与图片关系、临时附件边界和多模态上下文都由项目定义，并允许两个同构应用实例共享同一个检索服务。Elasticsearch 不可用时材料型 RAG 失败关闭，不能把空检索结果当作资料不足；项目承担索引发布、恢复验证、容量和运行维护成本。
 
-[Spring AI RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html) · [官方 DashScope SDK](https://help.aliyun.com/zh/model-studio/install-sdk) · [多模态流式输出](https://help.aliyun.com/zh/model-studio/stream) · [文本向量化](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) · [重排序](https://help.aliyun.com/zh/model-studio/text-rerank-api) · [OSS 生命周期](https://help.aliyun.com/zh/oss/user-guide/overview-54/)
+[Spring AI RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html) · [Elasticsearch Java Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) · [官方 DashScope SDK](https://help.aliyun.com/zh/model-studio/install-sdk) · [多模态流式输出](https://help.aliyun.com/zh/model-studio/stream) · [文本向量化](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) · [重排序](https://help.aliyun.com/zh/model-studio/text-rerank-api) · [OSS 生命周期](https://help.aliyun.com/zh/oss/user-guide/overview-54/)

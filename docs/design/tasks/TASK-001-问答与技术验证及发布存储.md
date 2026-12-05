@@ -16,7 +16,7 @@ Version-Datetime: 2026-12-04T03:00:00+08:00
 | 事务、权限与幂等 | 同一会话生成中拒绝并行提交；失败重试复用原问题版本并新增回答版本；资料当前可用性与历史引用分别判断。OSS 对象关联须反映实际上传结果。覆盖率缺报告或任一门槛未达时应阻止合并。 |
 | 变更评审触发条件 | SSE、版本关联、模型或索引选型、OSS 对象契约、门禁口径或发布迁移顺序变化。 |
 | 分支与 PR | 按 D0 任务模板，从约定的 `design` 起点拆批开分支并提交 Draft PR。起点提交、分支及批次待分派时登记。 |
-| 协作入口与状态 | [Issue #11](https://github.com/iy88/se-course-project-2/issues/11)。既有设计草案以 `08ec936` 为初始输入；本轮从 `main` 的 `ccd1461` 开出 `docs/q01-spring-ai-rag`，补充 [ADR-03](../decisions/adr/ADR-03-Spring-AI自实现RAG.md) 及多模态问答、临时附件设计。 |
+| 协作入口与状态 | [Issue #11](https://github.com/iy88/se-course-project-2/issues/11)、[Issue #33](https://github.com/iy88/se-course-project-2/issues/33)。既有设计草案以 `08ec936` 为初始输入；Elasticsearch 统一检索调整见 [ADR-03](../decisions/adr/ADR-03-Spring-AI自实现RAG.md) 和 [Elasticsearch 检索投影与恢复](../detailed-design/key-designs/Elasticsearch检索投影与恢复.md)。 |
 
 ## 交付范围
 
@@ -27,7 +27,7 @@ Version-Datetime: 2026-12-04T03:00:00+08:00
 | 批次内容 | 交付及范围 |
 |---|---|
 | 问答与历史 | 在关键设计与接口目录交付检索、SSE、上下文、问题／回答版本、引用、失败重试、历史访问和有限保留设计。覆盖后台生成、快照恢复、多标签页同步、消息版本校验、思考摘要和 Markdown 交互。摘要展示对应需求 PR #15 的 BR-75、DEC-109，随该需求 PR 合入更新 RB-01；模型可公开、可流式输出的摘要能力由 Q-01 验证。 |
-| LLM／RAG | 采用 Spring AI 自实现 RAG，百炼提供多模态 LLM、Embedding 和 Reranker。切片关联资料图片作为回答依据。Q-01 登记托管实验结果，实际集成、召回质量和模型参数在实现阶段验证。 |
+| LLM／RAG | 采用 Spring AI 自实现 RAG，Elasticsearch 统一 BM25/kNN；PostgreSQL 保存业务权威状态和 `vector` 类型向量快照，不建 pgvector ANN 索引。百炼提供多模态 LLM、Embedding 和 Reranker。切片关联资料图片作为回答依据；Q-01 登记实验，实际 ES 版本、发布恢复、召回质量和参数在实现阶段验证。 |
 | OSS 存储 | 交 OSS SDK V2 集成方案和应用存储接口文档，细化对象标识、后端签名与前端直传、服务端确认、读取授权衔接、失败补偿和清理接口。问答图片和文档使用独立私有 Bucket，附件到期后历史文本仍可查看，后续生成跳过过期输入。资料业务规则采用 RB-01 和公共契约清单中的资料样例。 |
 | CI/CD | 交 GitHub Actions 与 Jenkins 流水线方案文档，明确前后端测试、Playwright、后端行覆盖率 85%／分支覆盖率 65% 门禁、Flyway 发布顺序、产物追溯与回退。 |
 
