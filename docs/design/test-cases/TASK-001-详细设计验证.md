@@ -81,15 +81,15 @@
 | TC-QA-22 | 对照 TC-25。用两份同页 PDF、一段需要拆分的长文和工作表 2 的 B7，验证切片来源元组可还原 Unicode 字符范围；合并相邻块时保留各自的原件定位且不跨文件。发布前注入未就绪与指纹不符，确认不发布空替代批次；成功的空提取结果按空清单处理。QA-08 按固定版本、文件和位置调用 M-16。未执行 |
 | TC-QA-23 | 分别让 Elasticsearch 不可达、认证失败、索引缺失、mapping/dimension 不匹配、投影 manifest 未验证和 PG 资格快照读取超时。材料型问答必须返回明确依赖错误而非空候选；非检索接口按依赖分别保持可用。恢复后先重新验证活动 generation/scope，再逐步恢复流量。 |
 | TC-QA-24 | 以两个同构实例共享 PG、Redis、ES 和 OSS，交替提交问答、SSE 重连和索引任务。任一实例都可返回同一活动路径和相同召回；终止一个实例不丢任务或流。滚动替换、健康/readiness 和唯一 Flyway 执行入口符合预期，不依赖本地索引卷或会话粘滞。 |
-| TC-QA-25 | 令 PG 恢复到较早时点而 ES/OSS 仍较新，推进 `searchRecoveryEpoch` 并隔离旧 Session、任务租约和投影验证。核对较新 ES 文档不能让已撤下资料复活，较旧 PG 不能错误清理仍被新权威绑定的 OSS 对象；完成对账、重建和恢复准入后才开放材料型问答。 |
+| TC-QA-25 | 令 PG 恢复到较早时点而 ES/OSS 仍较新，推进 `searchRecoveryEpoch` 并隔离旧 Session、MQ 旧恢复代次、旧执行和投影验证。核对较新 ES 文档不能让已撤下资料复活，较旧 PG 不能错误清理仍被新权威绑定的 OSS 对象；完成对账、重建和恢复准入后才开放材料型问答。 |
 | TC-QA-26 | 在同机回环和受控容器网络分别验证 ES 认证、最小权限、9200/9300 公网隔离和日志脱敏。非回环 `--listen` 或关闭认证必须有显式安全复核；授权错误和 HTTP/TLS 环境变化不能沿用同机明文配置。 |
-| TC-QA-27 | Worker A 持有旧租约写入 buildAttempt A，Worker B 接管后写 attempt B 并激活。确认 A 在激活后到达的 Bulk manifest/切片只写 A scope，线上 B 文档、manifest 和查询结果不变。另验证同一 attempt 内重试幂等，换 attempt 后旧文档可按 scope 清理。 |
+| TC-QA-27 | Worker A 写入 buildAttempt A 时关闭 channel，Worker B 重投后在新执行代次写 attempt B 并激活。确认 A 在激活后到达的 Bulk manifest/切片只写 A scope，线上 B 文档、manifest 和查询结果不变。另验证同一 attempt 内重试幂等，换 attempt 后旧文档可按 scope 清理。 |
 | TC-QA-28 | 在恢复点之后提交资料撤下、会话删除、消息软删和账号停用，再恢复较早 PG。只有 OSS recovery ledger 中带 PG system identifier、timeline、transaction ID、提交 WAL 上界和摘要证明的 `COMMITTED` 对象可用于覆盖：资料不进 BM25/kNN、历史不显示、账号继续拒绝；`PREPARED` 未决、提交证明不足、head/连续序号/hash 链有缺口或 OSS 不可读时保持对应范围隔离，不能以恢复后的 PG 状态或未决意图恢复/永久删除资格。证明不足的 `COMMITTED` 仍按 committed 业务事实重放，但不得推进检查点下界。 |
 | TC-QA-29 | 活动 scope 超过 ES `terms` 上限时按互斥 cohort 查询，先分别合并 BM25 `search_after` 与 kNN 扩大的 `k/num_candidates` 全局排名，再做 RRF。确认 cohort 顺序不改变结果；只有少量合格候选返回“证据不足”，任一 cohort 失败/超时则返回依赖错误而不归因为资料不足。 |
 | TC-QA-30 | 按依赖矩阵逐一模拟 PG、Redis、ES、OSS、SMTP、Embedding、Rerank 和 LLM 失败/恢复。核对用户错误、是否可重试、SSE 终态、任务保留、发送前鉴权和恢复顺序；LLM 明确可重试且无可见输出时只在原回答版本内新增实际调用，已有输出或受理未知时不自动重发，人工重试才新增同级回答版本。不得把 Rerank/LLM 失败伪装为成功、把 Embedding 失败当成资料不足，或用恢复后的 PG 绕过 ledger。 |
 | TC-QA-31 | 构造反例：PG 备份目标早于第 101 条软删除提交，稍后 OSS 写入该条 `COMMITTED` 且 `confirmedHead=101`。断言第 101 条的 `pg_commit_upper_lsn` 大于备份目标，检查点仍记录 `snapshotConfirmedSeq=100`，不得把后出现的 101 回填下界；恢复必须从 101 开始并应用删除。再构造第 101 条仅有 PREPARED，以及 409/事务回滚、PG 提交成功但 COMMITTED 未写成、COMMITTED 写成但 confirmedHead 未推进、transaction ID 或 WAL 证明缺失等变体：未决或证明不足项不得被检查点跳过，提交未知目标隔离，可证明的 COMMITTED 后应用，证明缺失的 COMMITTED 仍禁止资料复活。PG 已提交但确认 pending 时客户端仍收到成功的业务语义。最后执行账号停用后合法启用，按 ledger 序号恢复至最新 ENABLE，旧 DISABLE 不得覆盖。 |
 | TC-QA-32 | QA-07 整会话软删除在 recovery confirmation 为 CONFIRMED 和 PENDING 时都返回 204，无 JSON 体，并通过 `X-Recovery-Operation-Id`、`X-Recovery-Confirmation` 投影状态。客户端把两者都视为业务删除成功，不因 PENDING 再次提交删除；后台补齐 ledger final record 后同一 operationId 保持幂等。 |
-| TC-QA-33 | 用 Java 27、Spring Boot 4.1.2、Elasticsearch 9.5.7、`elasticsearch-rest5-client:9.5.0` 创建索引，固定 `dense_vector` cosine、HNSW `m=16`、`ef_construction=100`、`k=8`、初始 `num_candidates=64`、1 primary shard 和 0 replica，核对节点版本、客户端依赖、mapping/settings 摘要、集群健康和实际 kNN 查询。执行 PG base backup 到确定 target LSN，同时记录 system identifier、timeline 与不可变 ledger 检查点；创建并验证 ES snapshot 后在隔离环境恢复。核对 PG 目标、检查点 proof、ledger 回放、活动 scope/manifest/文档数/摘要及代表性召回，确认旧 Session、任务租约和恢复纪元证明失效；记录备份/恢复耗时、数据与索引大小、P95、CPU/内存峰值。任一版本、mapping、proof 或对账不一致都不得标记恢复通过。 |
+| TC-QA-33 | 用 Java 27、Spring Boot 4.1.2、Elasticsearch 9.5.7、`elasticsearch-rest5-client:9.5.0` 创建索引，固定 `dense_vector` cosine、HNSW `m=16`、`ef_construction=100`、`k=8`、初始 `num_candidates=64`、1 primary shard 和 0 replica，核对节点版本、客户端依赖、mapping/settings 摘要、集群健康和实际 kNN 查询。执行 PG base backup 到确定 target LSN，同时记录 system identifier、timeline 与不可变 ledger 检查点；创建并验证 ES snapshot 后在隔离环境恢复。核对 PG 目标、检查点 proof、ledger 回放、活动 scope/manifest/文档数/摘要及代表性召回，确认旧 Session、MQ 恢复代次及旧执行和恢复纪元证明失效；记录备份/恢复耗时、数据与索引大小、P95、CPU/内存峰值。任一版本、mapping、proof 或对账不一致都不得标记恢复通过。 |
 | TC-QA-34 | 使用有代表性的资料类型、真实切片长度分布和目标生产量级重新执行索引、混合召回和故障恢复容量测试，记录索引/快照大小、P50/P95、段合并峰值、CPU/内存和恢复耗时。明确 `256,000` 条合成语料实验只是 ES/Lucene/pgvector 选型证据，不得作为生产容量验收结果；未执行真实容量验收时必须保持“待验证”，不能用合成结果替代。 |
 | TC-MODEL-01 | 分别用支持与缺少原生批量的 Provider 提交同一批输入，核对结果映射和部分失败。用两个模型跨实例运行，验证模型 A 耗尽额度或遇到 429 时模型 B 的配额未受影响。同一模型经不同业务或 API Key 调用时合并扣减账号额度；有业务空间限额时也须满足。模拟瞬时错误、鉴权失败和截止到期，验证退避、成功项不重发及错误终态 |
 | TC-MODEL-02 | 在记录终态后、回调送达前重启实例，再模拟回调重复、失败重投和旧版本任务晚到。业务状态仅更新一次，旧索引不得发布。流式问答输出一段后中断时保留已持久化内容，后端不自动拼接新调用 |
@@ -101,3 +101,9 @@
 | TC-QA-TOKEN-01 | 对同一问题生成两个回答版本，注入重复、晚到、部分缺失、明确零命中和有缓存命中的用量，随后切换版本并重连 | 每个版本按 attempt 去重；输入、输出、缓存命中是唯一消费展示，命中含在输入中；缺失不补零；失败和重试仅计各自实际用量；快照可恢复最新值 |
 | TC-QA-TOKEN-02 | 在长会话加入系统提示、历史、检索证据、图片和附件，令最终输入加输出上限刚好等于、再超过模型上限 1 Token；再模拟计数服务不可用 | 等于时可出站且供应商请求携带输出上限；超限或无法保证计数时零次对应模型出站，返回对应错误；无压缩或自动截断，已有历史不变 |
 | TC-QA-TOKEN-03 | 同一会话执行多轮、切换分支、删除消息，并让供应商命中输入缓存 | 会话占用按查看路径重算，缓存命中和历史调用账目不改变同一文本的上下文占用；本轮证据和媒体仍进入最终硬校验 |
+
+## RabbitMQ 阶段交付
+
+| 场景 | 涉及公共用例 | TASK-001 判据 |
+|---|---|---|
+| QA 和索引 MQ 阶段 | TC-RUN-28—31 | 重复、过期阶段不再登记相同下游任务；完成事件提交后遗失 ACK 时不重复生成或切指针。QA 拆分阶段后不占用覆盖整条链的消费 channel。截止期先核验已提交完成凭证再处置，持久批次与终态一致。Model 未确认出站不得自动重发。 |
