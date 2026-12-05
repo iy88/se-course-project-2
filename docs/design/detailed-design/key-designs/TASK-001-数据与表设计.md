@@ -1,6 +1,6 @@
 # TASK-001 数据与表设计
 
-D0 草案 0.3.2。表名、字段、键、约束、读写事务和迁移验证属于详细设计。袁尚峰负责问答、索引同步、模型调用、提问活动与 OSS 对象层。用户、课程／节、资料／资料版本、反馈分派、统计聚合和 Flyway 编号使用对应工作包契约。后文用 UUID 表示本包主键，外包标识类型沿用所属模块确认结果。时间使用 `timestamptz`，事件和修订号用 `bigint`，正文用 `text`，可演进的结构化元数据用经应用校验的 `jsonb`。DDL 与迁移脚本在实现阶段落地，向量存储首选 PostgreSQL pgvector，目标环境兼容性按 Q-01 验证。资料引用与索引统一保存"资料版本＋文件＋文件内定位"，不保存浮动当前版。
+D0 草案 0.3.3。表名、字段、键、约束、读写事务和迁移验证属于详细设计。袁尚峰负责问答、索引同步、模型调用、提问活动与 OSS 对象层。用户、课程／节、资料／资料版本、反馈分派、统计聚合和 Flyway 编号使用对应工作包契约。后文用 UUID 表示本包主键，外包标识类型沿用所属模块确认结果。时间使用 `timestamptz`，事件和修订号用 `bigint`，正文用 `text`，可演进的结构化元数据用经应用校验的 `jsonb`。DDL 与迁移脚本在实现阶段落地，向量存储首选 PostgreSQL pgvector，目标环境兼容性按 Q-01 验证。资料引用与索引统一保存"资料版本＋文件＋文件内定位"，不保存浮动当前版。
 
 ## 问答、消息和 SSE
 
@@ -12,7 +12,7 @@ D0 草案 0.3.2。表名、字段、键、约束、读写事务和迁移验证�
 | `qa_answer_part` | `id, answer_version_id, ordinal, kind, markdown` | 唯一 `(answer_version_id,ordinal)`；同一分段的类型固定，只有执行代次有效且回答进行中时可追加。终态冻结 |
 | `qa_citation`、`qa_part_citation` | `citation_id, answer_version_id, material_id, material_version_id, material_file_id, title_snapshot, file_name_snapshot?, course_title_snapshot?, locator_snapshot`；关联 `answer_version_id, part_id, citation_id` | 分段与引用通过复合键限制为同一回答。终态只把真正用于展示的引用挂到正文段。`material_file_id` 与 `locator_snapshot` 一起保存文件内定位，打开时不回退到浮动当前版 |
 | `qa_answer_basis` | `answer_version_id, material_version_id` | 复合主键，保存本轮实际送入模型的依据版本集合，供前后轮比较 |
-| `qa_generation` | `id, session_id, answer_version_id, request_id, payload_hash, state, stage, active_model_task_id?, stream_attempt_id?, committed_batch_no, lease_epoch, lease_until?, accepted_at, ended_at?` | 回答唯一；`(session_id,request_id)` 唯一。同会话 `QUEUED/RUNNING` 部分唯一索引；按队列状态、租约到期时间索引。接受请求与入队同事务；按当前阶段、模型任务和代次幂等应用完成回调；实际尝试内批次水位初始为 0，仅接受下一批。水位与累积文本、流事件同事务推进；有已提交输出的回答禁止用另一实际尝试续接 |
+| `qa_generation` | `id, session_id, answer_version_id, request_id, payload_hash, state, stage, active_model_task_id?, stream_attempt_id?, stream_producer_lease_epoch?, committed_batch_no, lease_epoch, lease_until?, accepted_at, ended_at?` | 回答唯一；`(session_id,request_id)` 唯一。同会话 `QUEUED/RUNNING` 部分唯一索引；按队列状态、租约到期时间索引。接受请求与入队同事务；按当前阶段、模型任务和代次幂等应用完成回调；启用流式实际尝试时登记调用 ID 和原 QA 执行代次，批次水位初始为 0，仅接受下一批。单纯接管只递增当前租约代次，保留流式尝试标识、原执行代次和水位供收口核验。水位与累积文本、流事件同事务推进；有已提交输出的回答禁止用另一实际尝试续接 |
 | `qa_stream_event` | `session_id, seq, event_type, answer_version_id?, payload, created_at` | 主键 `(session_id,seq)`；回答状态、分段追加与对应事件同事务，事件只用于在线衔接。按会话有界裁剪已过期的连续前缀，保留期与清理批量由部署验证确定；游标不回退、不重排，读侧有缺口用一致性快照恢复；删除时清理含内容的事件 |
 | `qa_question_activity` | `event_id, student_id, session_id, question_id, question_version_id, course_id?, section_id?, material_version_id?, occurred_at` | 唯一 `(session_id,question_id)`。普通新提问事务内创建，供 TASK-004 消费；去重、汇总和个人可见性规则沿其契约 |
 | `qa_feedback_evidence` | `feedback_id, session_id, question_version_id, answer_version_id, retained_at` 及绑定的引用 ID 集合 | `feedback_id uuid` 沿用反馈主键类型；问答负责受限证据投影，与反馈创建同事务锁会话，按反馈 ID 读取所需原文和版本。允许从旧会话树清理其余正文，保留证据所需节点或等价不可变快照 |
@@ -26,7 +26,7 @@ D0 草案 0.3.2。表名、字段、键、约束、读写事务和迁移验证�
 
 ## 模型执行记录
 
-模型模块的 `model_task` 记录业务关联、去重请求 ID、操作、供应商、实际模型配置、输入引用、状态及截止时间；按调用方与请求 ID 唯一。 `model_task_item` 按任务和子项 ID 唯一，记录输入顺序、状态、结果引用、下次可执行时间及租约代次。 `model_attempt` 按实际出站调用记录状态、错误、用量与供应商请求 ID；原生批量的同一次出站调用可关联多个子项。 `model_completion_event` 按任务终态唯一，记录事件 ID、投递状态、尝试次数和下次投递时间；业务处理记录以事件 ID 去重。模型执行记录与问答调用追溯按实际尝试 ID 关联，汇总时同一次调用只计一次。临时附件通过受限引用传递，事件载荷只含结果引用与必要状态。见[模型服务与异步任务](模型服务与异步任务.md)。
+模型模块的 `model_task` 记录业务关联、去重请求 ID、操作、供应商、实际模型配置、输入引用、状态及截止时间；按调用方与请求 ID 唯一。 `model_task_item` 按任务和子项 ID 唯一，记录输入顺序、状态、结果引用、下次可执行时间及租约代次。 `model_attempt` 按实际出站调用记录状态、错误、用量与供应商请求 ID；原生批量的同一次出站调用可关联多个子项。 `model_completion_event` 按任务终态唯一，记录事件 ID、投递状态、尝试次数和下次投递时间；问答成功的结果引用绑定不可变完成凭证，含生成、模型任务、实际调用、原 QA 执行代次和最终应提交批次，与 Model 成功结果和完成事件同事务持久化；业务处理记录以事件 ID 去重。模型执行记录与问答调用追溯按实际尝试 ID 关联，汇总时同一次调用只计一次。临时附件通过受限引用传递，事件载荷只含结果引用与必要状态。见[模型服务与异步任务](模型服务与异步任务.md)。
 
 ## 自持 RAG 索引
 
