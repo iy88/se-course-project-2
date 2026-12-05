@@ -23,7 +23,8 @@ Lucene 本地索引、`IndexWriter`、`SearcherManager`、本地索引卷和 pgv
 |---|---|---|
 | `document_kind` | `keyword` | `chunk` 或 `manifest`，召回只匹配 `chunk` |
 | `chunk_id` | `keyword` | 项目稳定切片 ID |
-| `scope_key` | `keyword` | `materialId + publicationEpoch` 的精确检索范围 |
+| `scope_key` | `keyword` | `materialId + publicationEpoch + buildAttempt` 的精确检索范围 |
+| `build_attempt` | `keyword` | 一次不可变写入尝试；接管租约后必须换新值 |
 | `material_id` | `keyword` | 资格复核和清理 |
 | `material_version_id` | `keyword` | 固定资料版本 |
 | `material_file_id` | `keyword` | 固定文件身份 |
@@ -37,10 +38,10 @@ Lucene 本地索引、`IndexWriter`、`SearcherManager`、本地索引卷和 pgv
 文档 ID 使用确定性摘要：
 
 ```text
-SHA-256(embeddingGeneration + materialId + publicationEpoch + chunkId)
+SHA-256(embeddingGeneration + materialId + publicationEpoch + buildAttempt + chunkId)
 ```
 
-相同发布目标重放时覆盖相同文档，不产生重复。每个发布目标另写一条稳定 manifest 文档，记录有序切片 ID 摘要、条数、提取代和源修订。合法空目标也必须写 manifest，不能以“没有搜索结果”代替成功发布。
+同一 build attempt 的重放覆盖相同文档，不产生重复；不同 attempt 的文档 ID 和 scope 不同。每个 build attempt 另写一条稳定 manifest，记录有序切片 ID 摘要、条数、提取代、源修订和 attempt ID。合法空目标也必须写 manifest，不能以“没有搜索结果”代替成功发布。
 
 ## PostgreSQL 向量快照
 
@@ -53,15 +54,18 @@ SHA-256(embeddingGeneration + materialId + publicationEpoch + chunkId)
 代次仍分为全库 `embeddingGeneration` 和单资料 `publicationEpoch`。同一资料的新发布代单调递增，全库换代、资料替换、撤下、修复和空清单沿用既有业务语义。
 
 1. **登记任务。** 资料首次生效、替换或撤下事务登记 `sourceRevision` 和 `qa_index_job`。任务带资料、全库代、发布代、目标版本、提取代、操作和租约。重复业务决定沿用原意图，旧 Worker 或旧租约不能提交。
-2. **冻结 PG 快照。** Worker 按 KD-03 的 `readBlocks` 读取已获准版本，生成切片与向量，写入目标 generation/epoch 的 `qa_index_chunk` 和图文关系。写入后计算有序切片摘要、正文摘要和向量摘要；合法空目标写零条证明。
-3. **写 ES 目标。** 使用 deterministic document ID 向该 generation 的索引 Bulk manifest 和全部 `chunk`。每批检查 HTTP 成功、`errors=false` 和每个 item 的结果；不能只看顶层响应。
-4. **刷新与验证。** 使用 `refresh=wait_for`，超时属于结果未知，按相同 ID 重试后再核验。按 `scope_key` 和 `document_kind` 查询 manifest、文档数、摘要及关键字段；禁止使用一次全局 `_cat/count` 代替目标级核对。
-5. **条件激活。** PostgreSQL 事务重新锁定任务，比较当前全库代、资料状态、版本、源修订、提取快照、预期活动发布代和租约，再更新该资料活动指针并登记 ES 投影验证结果。事务内不执行 Elasticsearch I/O。
-6. **清理。** 只有新目标激活且无在途读取后才按旧 `scope_key` 清理旧投影。清理失败不恢复旧版业务资格；任务可安全重放。
+2. **分配不可变 attempt。** Worker 获得或续租后生成新的 `buildAttempt`。同一 attempt 在明确的可重试结果下可幂等重放；租约过期、实例替换或新 Worker 接管必须分配新 attempt，不得复用当前活动 scope。
+3. **冻结 PG 快照。** Worker 按 KD-03 的 `readBlocks` 读取已获准版本，生成切片与向量，写入目标 generation/epoch/attempt 的 `qa_index_chunk` 和图文关系。写入后计算有序切片摘要、正文摘要和向量摘要；合法空目标写零条证明。
+4. **写 ES 目标。** 使用包含 attempt 的 deterministic document ID Bulk manifest 和全部 `chunk`。每批检查 HTTP 成功、`errors=false` 和每个 item 的结果；不能只看顶层响应。
+5. **刷新与验证。** 使用 `refresh=wait_for`，超时属于结果未知，按相同 attempt ID 重试后再核验。按该 attempt 的 `scope_key` 和 `document_kind` 查询 manifest、文档数、摘要及关键字段；禁止使用一次全局 `_cat/count` 代替目标级核对。
+6. **条件激活。** PostgreSQL 事务重新锁定任务，比较当前全库代、资料状态、版本、源修订、提取快照、预期活动发布代、attempt 和租约，再更新该资料活动指针指向已验证 attempt。事务内不执行 Elasticsearch I/O。
+7. **清理。** 只有新 attempt 激活且无在途读取后才按旧 `scope_key` 清理旧投影。清理失败不恢复旧版业务资格；任务可安全重放。
 
 全库换代使用同一协议准备完整候选代。候选 manifest 必须覆盖当时所有可用资料及合法零目标；期间发生生效、撤下或修复时更新候选清单。只有 PG 活动指针切换成功后，新 generation 才成为查询配置。
 
-Bulk 部分失败、连接中断或超时未知时保留任务租约与诊断。重试依赖确定性文档 ID 和目标摘要；验证成功后才能完成。已写入但 PG 未激活的文档不可检索，由后续精确清理或重建处理。
+Bulk 部分失败、连接中断或超时未知时保留任务租约与诊断。重试依赖同一 attempt 内的确定性文档 ID 和目标摘要；验证成功后才能完成。已写入但 PG 未激活的 attempt 不进入活动 scope，由后续精确清理处理。
+
+租约只能阻止旧 Worker 推进 PG 指针，不能撤销已经发出的网络请求。attempt 隔离因此是必要条件：接管者激活新 attempt 后，旧 Worker 即使迟到 Bulk 成功，也只写入自己的旧 scope，不能修改新活动的 manifest 或切片。查询、验证和清理始终使用 PG 指向的精确 attempt scope。
 
 ## 检索与候选一致性
 
@@ -73,7 +77,15 @@ Bulk 部分失败、连接中断或超时未知时保留任务租约与诊断。
 - kNN leg 使用同一过滤条件、固定本代维度、cosine 和配置化的 `k`、`num_candidates`。
 - 两路返回稳定切片 ID，应用按 RRF 融合；常数、候选数和字段权重进入索引/检索配置版本，便于回放和 A/B 对比。
 
-活动目标集合超过 Elasticsearch `terms` 上限时，按稳定哈希拆成互斥 cohort 分别查询并融合，不依赖 TopK 后过滤。返回候选仍需按 PostgreSQL 当前活动指针复核；有效候选不足时继续分页补召回，直到达到目标数、范围耗尽或满足明确的拒绝条件。禁止把失效候选补成虚假成功。
+活动 scope 使用 PG 当前指针指向的已验证 attempt，不使用逻辑目标下的“最新 attempt”或未验证 attempt。活动目标集合超过 Elasticsearch `terms` 上限时，按稳定哈希拆成互斥 cohort；每个 cohort 分别产生 BM25 排名和 kNN 排名，再先把同一路的 cohort 结果按原始分数、distance 和稳定 chunkId 合并为该路全局排名，最后才执行 BM25/kNN RRF。
+
+补召回必须有界且按渠道执行：
+
+- **BM25** 使用 `search_after` 继续翻页，页大小、最大扫描条数和总期限由检索配置限制。
+- **kNN** 固定窗口不能靠翻页扩展；按配置阶梯同步增大 `k` 与 `num_candidates`，例如从目标数逐档扩至上限，去重后重新合并。不可只扩大返回数而保持候选池不变。
+- 每次扩大后按 PG 当前活动指针复核候选。达到目标数、所有覆盖范围耗尽或触及上限后停止。
+
+如果所有 cohort 和依赖均成功但合格候选确实不足，返回明确的“可用证据不足”；如果任一 ES 请求失败、超时、结果不完整或 PG 资格复核无法完成，则返回依赖失败或可重试错误，不能把不完整搜索解释成资料不足。禁止把失效候选补成虚假成功。
 
 生成向模型发送前、模型完成后再次复核版本与访问资格。撤下事务提交即失去业务资格，不依赖 Elasticsearch refresh 或物理删除。
 
@@ -93,6 +105,21 @@ Bulk 部分失败、连接中断或超时未知时保留任务租约与诊断。
 - 后台索引 Worker 使用既有租约与执行代次。实例重启后重领未完成任务；旧 Worker 不能推进终态。启动迁移只有一个受控入口。
 - Elasticsearch 日志不记录正文、问题、完整向量、密码或 Authorization；应用日志仅记录目标键、计数、摘要前缀、状态和请求 ID。
 
+### 依赖故障与降级矩阵
+
+| 依赖 | 受影响能力与用户结果 | 重试与恢复 | 安全约束 |
+|---|---|---|---|
+| PostgreSQL | 会话历史、问答版本、任务和资料资格不可可靠读写；受保护业务返回 503，不返回伪造空结果 | 数据库恢复后先执行恢复隔离、ledger 对账和迁移校验；队列任务按租约重领 | 不复用旧任务租约或恢复点之前的资格证明 |
+| Redis | Session 查找、跨实例协调和限额不可用；登录与受保护操作 fail-closed，已有 SSE 在新一轮鉴权失败后停止 | 恢复 Redis 或从权威 Session 状态重建；不自动绕过认证 | #36 的发送前鉴权持续生效，不能用缓存命中替代资格复核 |
+| Elasticsearch | 材料型 BM25/kNN 不可用或投影未验证；问答返回可重试 503，不把空候选当成资料不足 | 按查询期限有界重试；节点恢复后逐 scope 校验，必要时从 PG 向量重建 | ES 中的孤立文档不得恢复业务资格 |
+| OSS | 原件/配图/附件读取失败；依赖媒体的证据降级并提示缺项，打开原件返回可重试错误；上传/删除/ledger 写入失败时安全关键命令不提交 | 对象读取和签名有界重试；恢复后按对象版本、绑定和 recovery ledger 对账 | 图片字段不得进入日志；ledger 不可用时保持恢复隔离 |
+| SMTP | 注册验证、教师邀请和恢复邮件延迟或失败；业务记录保留待发状态 | 后台有界退避重试，超限进入失败/人工处理；恢复后继续未完成投递 | 不把邮件发送成功作为账号资格的唯一事实 |
+| Embedding | 新资料向量化等待；查询向量化失败使材料型问答 503，已有索引不能被无查询向量复用 | 按模型配额退避重试；恢复后从待处理切片继续，不生成部分代 | 维度/模型变化继续使用新 generation，不混用旧向量 |
+| Rerank | 召回可完成但当前 Web 问答不能进入上下文和生成，终态持久化为可重试失败 | 模型恢复后通过显式重试创建新回答版本，不自动切换为未验证排序 | 不把召回顺序冒充正式重排结果 |
+| LLM | 召回/重排可能完成，生成失败；SSE 发送持久化终态和 failure event，历史保留已接收片段 | 明确可重试错误创建新回答版本；结果未知时不自动重发，人工显式重试 | 模型派发前再次鉴权与资格复核，完成前再次检查来源资格 |
+
+依赖恢复不得一次性自动放开全部流量。先验证活动 generation/scope、PG 恢复隔离、Session 撤销和 OSS/recovery ledger 对账，再按问答、历史、资料打开、材料型 RAG 的顺序恢复。
+
 ## 恢复与跨存储一致性
 
 Elasticsearch 备份只用于加速恢复，不能成为版本权威。每次执行器启动、索引恢复、节点替换或回退快照时，在 PostgreSQL 推进单调 `searchRecoveryEpoch`，旧世代的投影验证记录立即失效。
@@ -103,7 +130,19 @@ Elasticsearch 备份只用于加速恢复，不能成为版本权威。每次执
 4. 全部匹配才登记新纪元证明并恢复服务。缺失、摘要不符或索引恢复为旧快照时，从 PG 向量快照重建目标；不能先放流量再后台修复。
 5. Elasticsearch 中出现但 PG 不认可的 scope 只能进入隔离清理，不能恢复已撤下或旧版资料的检索资格。
 
-PostgreSQL 恢复到较早时点也必须生成新的 `recoveryEpoch`，使旧 Session、任务租约和检索验证失效。应用将 ES、OSS 和 PG 交叉对账后再开放材料型问答；较新 ES 文档或 OSS 对象不得反向恢复较旧 PG 已撤下的资料。恢复隔离期和人工补偿规则在恢复演练中确认，不承诺未经测试的 RPO/RTO。
+### PG 恢复后的删除与撤下证据
+
+仅凭恢复后的 PG 无法证明恢复点之后是否发生过撤下、删除或软删除。因此这些安全关键操作使用 OSS 中独立、仅追加的 `recovery-ledger/v1/` 事实日志，并纳入 OSS 版本化、对象锁和最小权限保护：
+
+1. 撤下资料、删除会话、软删除消息、停用账号等操作先以稳定 `operationId` 条件写入不可变 tombstone，内容包括类别、目标 ID、预期修订/historyRevision、操作时间、原因代码和前一周期检查点摘要。相同 operationId 重放返回同一记录。
+2. OSS tombstone 耐久确认后，PostgreSQL 事务提交业务状态并记录 ledger key/digest。ledger 写入失败则安全关键操作不提交，向用户返回可重试依赖错误。
+3. PG 提交失败但 tombstone 已存在时，恢复按“宁可多隔离”处理，保留 tombstone 并在后续对账中确认是否已执行。
+4. PostgreSQL 恢复到较早时点时，以备份中最后核验的 ledger checkpoint 为起点列出其后的 tombstone，并在恢复准入前作为覆盖层应用：资料不得进入 BM25/kNN，历史节点不得展示，账号继续拒绝访问，旧任务不得重建对应投影。
+5. 对账任务把 tombstone 固化为恢复后 PG 的撤下/软删状态，并记录补偿结果。不能因恢复后的 PG 显示 `AVAILABLE` 或消息未删除就恢复资格。
+
+如果 ledger 不可访问、对象版本缺失或 checkpoint 后序列不完整，恢复窗口内所有无法证明安全的资料检索、历史读取和相关账号访问保持隔离，直到人工恢复 ledger 或逐对象完成受控核对。恢复隔离期、检查点周期和演练结果单独记录，不承诺未经测试的 RPO/RTO。
+
+PostgreSQL 恢复到较早时点也必须生成新的 `recoveryEpoch`，使旧 Session、任务租约和检索验证失效。应用将 ES、OSS、recovery ledger 和 PG 交叉对账后再开放材料型问答；较新 ES 文档或 OSS 对象不得反向恢复较旧 PG 已撤下的资料。
 
 | 数据 | 权威性与恢复 |
 |---|---|
@@ -124,10 +163,11 @@ Elasticsearch 仅绑定回环地址或受控容器内网。应用与 ES 同机�
 ## 验证要求
 
 - Bulk 部分失败、逐项错误、refresh 超时未知、PG 激活失败和重复重放不产生半发布或重复文档。
-- 全库换代与单资料发布并发时，旧 Worker、旧租约和迟到目标不能覆盖新指针。
+- 新 attempt 激活后再放行旧 Worker 的迟到 Bulk，活动 manifest 和文档不变；全库换代和单资料发布并发时旧租约不能覆盖新指针。
 - G1 活动、G2 候选、ES 回退到旧快照时，G2 旧验证记录失效；未恢复前不能激活或误召回。
-- PG 恢复旧快照后，ES/OSS 较新文档与较旧资格隔离，撤下资料不能复活。
-- 活动目标集合正常、空清单、超大 `terms` cohort、有效候选不足和 ES 超时具有明确结果。
+- PG 恢复点早于已提交的撤下、会话删除、消息软删或账号停用时，OSS recovery ledger 先隔离这些目标；无法核实 ledger 时保持隔离，旧资料和旧历史不能复活。
+- 活动目标集合正常、空清单、超大 `terms` cohort、BM25 `search_after`、kNN 分档扩容、一路失败和确实只有少量合格候选分别返回正确结果。
+- PG、Redis、ES、OSS、SMTP、Embedding、Rerank 和 LLM 的单依赖失败符合上述矩阵；恢复后不绕过 #36 的发送前鉴权和 #37 的软删/重试语义。
 - Web 链路验证 Reranker 确实在召回后执行；离线召回测试明确不调用 Reranker。
 - 两个应用实例共享同一检索结果，滚动发布不依赖本地索引或会话粘滞。
 - 同机回环 HTTP、公网端口隔离、认证与日志脱敏有可观察证据。

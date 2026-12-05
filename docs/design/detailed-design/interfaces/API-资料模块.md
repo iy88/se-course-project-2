@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.5
-Version-Datetime: 2026-12-04T22:11:41+08:00
+Version: 0.1.6
+Version-Datetime: 2026-12-05T10:35:27+08:00
 -->
 
 # 资料模块接口契约
@@ -9,14 +9,14 @@ Version-Datetime: 2026-12-04T22:11:41+08:00
 
 沿用[课程模块接口契约](API-课程模块.md)的认证、错误结构、状态码、分页排序、幂等与隐私约定。本模块另有两处特殊约定：
 
-- **对象层**：上传与读取全部通过[OSS 对象存储接口](OSS对象存储.md)完成。资料模块只决定"何时申请、何时确认、何时读取、何时请求清理"，对象键、签名、回执、对象状态与重试由该契约定义。调用关系为 OSS-01 `prepareUpload`、OSS-02 `confirmUpload`、OSS-03 `openObject`、OSS-04 `requestCleanup`；资料版本只保存 `objectId`。上传采用后端签名、前端直传、服务端确认：文件字节不经过本模块。
+- **对象层**：上传与读取全部通过[OSS 对象存储接口](OSS对象存储.md)完成。资料模块只决定"何时申请、何时确认、何时读取、何时请求清理"，对象键、签名、回执、对象状态与重试由该契约定义。调用关系为 OSS-01 `prepareUpload`、OSS-02 `confirmUpload`、OSS-03 `openObject`、OSS-04 `requestCleanup`；资料对外的 `uploadId` 及涉及对象层的 `objectId` 均沿用 OSS 契约的标准 UUID 字符串，资料文件表以原生 UUID 保存相应引用。上传采用后端签名、前端直传、服务端确认：文件字节不经过本模块。
 - **登录**：全部接口要求有效 Session，含 M-16 的分享链接直达（BR-52、DEC-110）。
 
 ## 数据结构
 
 | 名称 | 主要字段 |
 |---|---|
-| `MaterialManagementView` | `materialId`、`name`、`maintainer{userId,displayName}`、`restrictNewBinding`、`currentAvailableVersionId`、`versions[{versionId,versionNo,status,versionNote,submittedAt,effectiveAt,fileSetFingerprint,review{decision,reason,reviewer,decidedAt},files[{fileId,fileName,mediaType,sizeBytes,uploadState,extractionState}]}]`、`openTakedownRequest{requestId,status,submittedAt,targetVersionId}` |
+| `MaterialManagementView` | `materialId`、`name`、`maintainer{accountId,displayName}`、`restrictNewBinding`、`currentAvailableVersionId`、`versions[{versionId,versionNo,status,versionNote,submittedAt,effectiveAt,fileSetFingerprint,review{decision,reason,reviewer,decidedAt},files[{fileId,fileName,mediaType,sizeBytes,uploadState,extractionState}]}]`、`openTakedownRequest{requestId,status,submittedAt,targetVersionId}` |
 | `MaterialVersionView` | `versionId`、`materialId`、`versionNo`、`status`、`versionNote`、`fileSetFingerprint`、`files[]`、`canSubmit`、`submitBlockers[{code,fileId?}]` |
 | `UploadTicket` | `fileId`、`fileName`、`uploadId`、`putUrl`、`requiredHeaders`、`expiresAt`（由 OSS-01 返回，本模块原样透出） |
 | `TakedownImpact` | `fingerprint`、`targetVersionId`、`targetVersionNo`、`publishedCourses[{courseId,courseName,publishedContentId,bindings[{targetType,targetId}]}]`、`draftOnlyCourses[{courseId,courseName,draftRevision,bindings[{targetType,targetId}]}]`、`computedAt` |
@@ -43,7 +43,7 @@ Version-Datetime: 2026-12-04T22:11:41+08:00
 | M-12 | `POST /takedown-requests/{requestId}/decisions` | 仅管理员 | `{decision:"APPROVE"/"REJECT",reason?,fingerprint}` | 200 `TakedownRequestView` + `affectedCourses[]` | 401、403、404、409 `IMPACT_CHANGED`／`IMPACT_NOT_CONFIRMED`／`TAKEDOWN_TARGET_CHANGED`／`TAKEDOWN_REQUEST_CLOSED` | 幂等键 `(requestId,decision)`；批准前锁内复核目标版本、确认版本与指纹 | 事务：锁资料 → 锁目标版本 → 重算并锁课程（升序）→ 版本 `OFF_SHELF` → 自动撤回候选 → 关闭申请 → 同事务推进 `sourceRevision` 并登记撤下索引意图及 OSS 清理意图 | TC-12、TC-13、TC-16、TC-18 |
 | M-13 | `POST /takedown-requests/{requestId}/withdraw` | 申请人本人、管理员 | 无 | 200 `TakedownRequestView` | 401、403、409 `TAKEDOWN_REQUEST_CLOSED` | 幂等 | 关闭申请并自动解除限制开关 | TC-12 |
 | M-14 | `PUT /materials/{materialId}/restriction` | 仅管理员 | `{restrictNewBinding:boolean}` | 200 `{materialId,restrictNewBinding}` | 401、403、404 | 幂等设置 | 更新开关 + 审计 | TC-05 |
-| M-15 | `PUT /materials/{materialId}/maintainer` | 仅管理员 | `{userId,reason}` | 200 `{materialId,maintainer}` | 401、403、404、409 `MAINTAINER_INELIGIBLE`、503 | 同一有效维护人重复设置无需新交接 | 维护人、审计与待处理交接同事务写入；交接写入失败回滚 | TC-08、TC-415 |
+| M-15 | `PUT /materials/{materialId}/maintainer` | 仅管理员 | `{accountId,reason}` | 200 `{materialId,maintainer}` | 401、403、404、409 `MAINTAINER_INELIGIBLE`、503 | 同一有效维护人重复设置无需新交接 | 维护人、审计与待处理交接同事务写入；交接写入失败回滚 | TC-08、TC-415 |
 | M-16 | `GET /materials/{materialId}/open` | 登录用户（含学生） | `versionId?`、`fileId?`、`unitRef?`、`source?` | 200 正文流（按 OSS-03 代理读取选定文件） | 401；400 `FILE_REQUIRED`／`INVALID_SOURCE`；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` | 按 `requestId` 幂等；成功才写访问事件；多文件版本必须指定 `fileId` | 判定只读；读取在事务外；事件写入同事务（D-12 降级） | TC-02、TC-14、TC-15 |
 | M-17 | `GET /materials/{materialId}/management` | 当前维护人、管理员 | 无 | 200 `MaterialManagementView` | 401、403、404 | 只读 | 无 | TC-09 |
 | M-18 | `GET /materials/{materialId}/extraction` | 当前维护人、管理员 | `versionId`、`page`、`size` | 200 `ExtractionView` | 401、403、404、409 `EXTRACTION_NOT_READY` | 只读；返回冻结提取状态、来源块及图像关联元数据，含版本、文件和文件内定位 | 无 | TC-11、TC-15 |

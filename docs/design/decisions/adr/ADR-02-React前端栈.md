@@ -6,9 +6,13 @@
 | 关联 | [Issue #11](https://github.com/iy88/se-course-project-2/issues/11)、[TASK-002 工程骨架](../../tasks/TASK-002-账号教师资格与公共工程骨架.md)、[问答接口](../../detailed-design/interfaces/问答与历史.md) |
 | 生效范围 | 替代 ADR-01 前端栈中 Vue、Vue Router 和 Pinia 的组合。Rsbuild、Axios、Spring、Session 和 QA 接口维持现行设计。 |
 
+## 应用组织
+
+按 PR #30 补充要求采用业务端和独立管理端。学生、待批教师、教师共用业务端，资格变化后重新读取身份并刷新路由。使用 pnpm workspace 共享身份、CSRF、API 客户端、类型和必要的 UI。两端独立路由、构建与测试，同源共享 Session。业务端提供 PWA 和完整移动端流程，管理端 Desktop First 并支持窄屏基本操作。部署、PWA 和构建门禁见[双端前端与质量门禁](../../detailed-design/key-designs/双端前端与质量门禁.md)。
+
 ## 路由
 
-采用 **TanStack Router**（`@tanstack/react-router`）。路由上下文共享同一个 QueryClient，loader 用 TanStack Query 预载，页面直接复用该查询缓存。用 `validateSearch` 统一课程与资料筛选、排序及分页参数。首选代码式路由树接入 Rsbuild，减少对构建插件和自动生成的依赖。一级入口路由允许匿名访问，匿名时只加载公开页面内容。二级业务路由统一放在受保护布局，`beforeLoad` 在业务 loader 前检查 Session。一级页面的服务操作接入同一登录引导，覆盖无路由跳转的业务按钮。未登录时保留站内目标；成功登录后重新进入正常路由与资源授权流程。Spring 独立校验所有业务接口。规则见[匿名入口和业务鉴权](../../detailed-design/02-共享接口约定.md#匿名入口和业务鉴权)。部署验证深链刷新及 API／静态文件的路由边界。[外部数据加载](https://tanstack.com/router/latest/docs/guide/external-data-loading) · [代码式路由](https://tanstack.com/router/latest/docs/guide/code-based-routing)
+采用 **TanStack Router**（`@tanstack/react-router`）。每个 SPA 的路由上下文共享该应用的 QueryClient，loader 用 TanStack Query 预载，页面直接复用该查询缓存。用 `validateSearch` 统一课程与资料筛选、排序及分页参数。首选代码式路由树接入 Rsbuild，减少对构建插件和自动生成的依赖。一级入口路由允许匿名访问，匿名时只加载公开页面内容。二级业务路由统一放在受保护布局，`beforeLoad` 在业务 loader 前检查 Session。一级页面的服务操作接入同一登录引导，覆盖无路由跳转的业务按钮。未登录时保留站内目标；成功登录后重新进入正常路由与资源授权流程。Spring 独立校验所有业务接口。规则见[匿名入口和业务鉴权](../../detailed-design/02-共享接口约定.md#匿名入口和业务鉴权)。部署验证深链刷新及 API／静态文件的路由边界。[外部数据加载](https://tanstack.com/router/latest/docs/guide/external-data-loading) · [代码式路由](https://tanstack.com/router/latest/docs/guide/code-based-routing)
 
 React Router Data Mode 作为备选，可使用同一个 QueryClient，但路径与搜索参数通常由应用另行约定。实现阶段由 TASK-002 在 Rsbuild 验证受保护深链、筛选返回、共享缓存及首页加载。实时问答继续由 Zustand 处理游标与版本，TanStack Virtual 负责长会话渲染。
 
