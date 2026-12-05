@@ -134,13 +134,14 @@ Elasticsearch 备份只用于加速恢复，不能成为版本权威。每次执
 
 仅凭恢复后的 PG 无法证明恢复点之后是否发生过撤下、删除或软删除。因此这些安全关键操作使用 OSS 中独立、仅追加的 `recovery-ledger/v1/` 事实日志，并纳入 OSS 版本化、对象锁和最小权限保护：
 
-1. 撤下资料、删除会话、软删除消息、停用账号等操作先以稳定 `operationId` 写入不可变 `PREPARED` 对象，内容包括类别、目标 ID、预期 revision/historyRevision、操作时间、原因代码和前一检查点摘要。`PREPARED` 只表示待确认意图，不是已删除事实。
-2. PostgreSQL 业务事务成功提交后，追加 `COMMITTED` 对象，记录业务主键、提交修订和 ledger 前序摘要；再以 ETag 条件更新 `recovery-ledger/v1/heads`，写入连续序号、对象数、最后摘要和已确认尾。只有 `COMMITTED` 对象可作为恢复时的删除/撤下事实。
-3. 如果 PostgreSQL 明确拒绝或回滚，追加 `ABORTED` 对象并关联原 `operationId`；恢复不得把该意图应用为删除。
-4. 如果 `PREPARED` 后没有可确认的 `COMMITTED` 或 `ABORTED`，或 commit marker/head 更新结果不明，目标进入隔离而非永久应用。恢复后先在当前 PG 中核对业务事实；仍无法确认时保持隐藏，后续对账只允许补登确定的 `COMMITTED`/`ABORTED`，不能凭时间或对象存在猜测提交结果。
-5. 恢复到较早时点时，从备份中最后核验的 head 开始，沿 hash 链读取 `COMMITTED`/`ABORTED`，并把未决 `PREPARED` 目标加入隔离。只把 `COMMITTED` 作为覆盖层固化到恢复后的 PG：资料不得进入 BM25/kNN，历史节点不得展示，账号继续拒绝访问，旧任务不得重建对应投影。
+1. 撤下资料、删除会话、软删除消息、停用/启用账号等操作在 PG 事务之前，以稳定 `operationId` 和单调序号写入不可变 `PREPARED` 对象，然后以 ETag 条件推进 `registeredHead`。内容包含操作类型、目标 ID、预期 revision/historyRevision、操作时间和前序摘要。`registeredHead` 一旦推进，恢复扫描就必须覆盖到该序号。
+2. `registeredHead` 耐久确认后才允许 PostgreSQL 提交业务状态。登记失败则不执行 PG 变更并返回依赖错误。
+3. PG 成功提交后追加 `COMMITTED` 对象并推进 `confirmedHead`；PG 明确拒绝或回滚时追加 `ABORTED`。`confirmedHead` 只推进已连续解决的操作，允许落后于 `registeredHead`。
+4. PG 提交成功但 `COMMITTED` 或 `confirmedHead` 未落盘时，业务状态已经生效，不能向客户端报告“未删除/未撤下”。业务 API 仍返回成功语义，并携带 `recoveryConfirmation=PENDING` 与 operationId；后台以同一 operationId 完成最终记录。若 PG 提交结果本身未知，则返回可恢复的操作状态，不自动重复业务变更。
+5. 恢复到较早时点时，从备份中保存的双水位检查点开始：确认 `registeredHead` 的 ETag/hash 链，逐项读取 checkpoint+1 到 **registeredHead** 的全部记录。只把 `COMMITTED` 应用到恢复后的 PG；`ABORTED` 忽略；缺少最终记录的 `PREPARED` 目标进入隔离，不得永久应用。
+6. 回放严格按 ledger 序号应用状态转换。停用账号后又合法启用的，由后续 `ENABLE` 记录覆盖较早 `DISABLE`；资料撤下后若存在合法的后续新发布版本，则以新 publicationEpoch 为准。序号缺口或无法比较 revision 时保持隔离，禁止用“最后见到一条删除记录”永久压过后续合法状态。
 
-恢复准入前读取 OSS head 对象的当前 ETag，并用列表逐项确认从 checkpoint+1 到 head 的序号连续、对象数一致、每个对象摘要与前序链相符，再列出该区间内所有未决 `PREPARED`。只读到最后一个 `COMMITTED` 不足以证明尾部完整；head 缺失、版本回退、序号缺口、摘要不符或无法读取未决意图时，全部受影响范围保持隔离，直到人工恢复 ledger 或逐对象核对。恢复隔离期、检查点周期和演练结果单独记录，不承诺未经测试的 RPO/RTO。
+恢复准入前必须核验到 `registeredHead`，不能只到 `confirmedHead` 或最后一条 `COMMITTED`。如果 `registeredHead` 缺失、落后于已知检查点、对象数/序号/hash 链不一致，或区间内任一 `PREPARED` 未决，则从最后可靠检查点起的受影响范围保持隔离，直到补登终态或逐对象核对。恢复隔离期、检查点周期和演练结果单独记录，不承诺未经测试的 RPO/RTO。
 
 PostgreSQL 恢复到较早时点也必须生成新的 `recoveryEpoch`，使旧 Session、任务租约和检索验证失效。应用将 ES、OSS、recovery ledger 和 PG 交叉对账后再开放材料型问答；较新 ES 文档或 OSS 对象不得反向恢复较旧 PG 已撤下的资料。
 
@@ -165,7 +166,7 @@ Elasticsearch 仅绑定回环地址或受控容器内网。应用与 ES 同机�
 - Bulk 部分失败、逐项错误、refresh 超时未知、PG 激活失败和重复重放不产生半发布或重复文档。
 - 新 attempt 激活后再放行旧 Worker 的迟到 Bulk，活动 manifest 和文档不变；全库换代和单资料发布并发时旧租约不能覆盖新指针。
 - G1 活动、G2 候选、ES 回退到旧快照时，G2 旧验证记录失效；未恢复前不能激活或误召回。
-- PG 恢复点早于已提交的撤下、会话删除、消息软删或账号停用时，只有带提交证据的 `COMMITTED` ledger 对象可恢复 tombstone；`PREPARED` 未决或 head/hash 链不完整时只隔离，不永久应用。旧资料和旧历史不能复活，被拒绝或回滚的命令也不能变成已删除。
+- PG 恢复点早于已提交的撤下、会话删除、消息软删或账号停用时，恢复扫描必须覆盖到 `registeredHead`，不能停在 `confirmedHead`；只有 `COMMITTED` 可应用，未决 PREPARED 或 hash 链不完整时只隔离。旧资料和旧历史不能复活，被拒绝或回滚的命令不能变成已删除，停用后合法启用按序号覆盖旧状态。
 - 活动目标集合正常、空清单、超大 `terms` cohort、BM25 `search_after`、kNN 分档扩容、一路失败和确实只有少量合格候选分别返回正确结果。
 - PG、Redis、ES、OSS、SMTP、Embedding、Rerank 和 LLM 的单依赖失败符合上述矩阵；恢复后不绕过 #36 的发送前鉴权和 #37 的软删/重试语义。
 - Web 链路验证 Reranker 确实在召回后执行；离线召回测试明确不调用 Reranker。
