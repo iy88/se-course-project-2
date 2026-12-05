@@ -137,11 +137,13 @@ Elasticsearch 备份只用于加速恢复，不能成为版本权威。每次执
 1. 撤下资料、删除会话、软删除消息、停用/启用账号等操作在 PG 事务之前，以稳定 `operationId` 和单调序号写入不可变 `PREPARED` 对象，然后以 ETag 条件推进 `registeredHead`。内容包含操作类型、目标 ID、预期 revision/historyRevision、操作时间和前序摘要。`registeredHead` 一旦推进，恢复扫描就必须覆盖到该序号。
 2. `registeredHead` 耐久确认后才允许 PostgreSQL 提交业务状态。登记失败则不执行 PG 变更并返回依赖错误。
 3. PG 成功提交后追加 `COMMITTED` 对象并推进 `confirmedHead`；PG 明确拒绝或回滚时追加 `ABORTED`。`confirmedHead` 只推进已连续解决的操作，允许落后于 `registeredHead`。
-4. PG 提交成功但 `COMMITTED` 或 `confirmedHead` 未落盘时，业务状态已经生效，不能向客户端报告“未删除/未撤下”。业务 API 仍返回成功语义，并携带 `recoveryConfirmation=PENDING` 与 operationId；后台以同一 operationId 完成最终记录。若 PG 提交结果本身未知，则返回可恢复的操作状态，不自动重复业务变更。
-5. 恢复到较早时点时，从备份中保存的双水位检查点开始：确认 `registeredHead` 的 ETag/hash 链，逐项读取 checkpoint+1 到 **registeredHead** 的全部记录。只把 `COMMITTED` 应用到恢复后的 PG；`ABORTED` 忽略；缺少最终记录的 `PREPARED` 目标进入隔离，不得永久应用。
+4. PG 提交成功但 `COMMITTED` 或 `confirmedHead` 未落盘时，业务状态已经生效，不能向客户端报告“未删除/未撤下”。有响应体的操作返回成功状态并携带 `recoveryConfirmation=PENDING` 与 operationId；保持 204 无响应体的接口使用约定响应头 `X-Recovery-Operation-Id` 和 `X-Recovery-Confirmation: PENDING`。后台以同一 operationId 完成最终记录。若 PG 提交结果本身未知，则返回可恢复的操作状态，不自动重复业务变更。
+5. PostgreSQL 备份检查点同时记录 `snapshotConfirmedSeq`、`snapshotRegisteredSeq`、备份 LSN/时间和两个 head 的 ETag/hash。恢复回放下界固定为 **`snapshotConfirmedSeq + 1`**，上界为当前 `registeredHead`。不得使用 `snapshotRegisteredSeq + 1`，也不得直接使用当前 `confirmedHead + 1`：前者会跳过备份时已登记但之后才提交的操作，后者会跳过确认水位之后的已提交或未决操作。
 6. 回放严格按 ledger 序号应用状态转换。停用账号后又合法启用的，由后续 `ENABLE` 记录覆盖较早 `DISABLE`；资料撤下后若存在合法的后续新发布版本，则以新 publicationEpoch 为准。序号缺口或无法比较 revision 时保持隔离，禁止用“最后见到一条删除记录”永久压过后续合法状态。
 
-恢复准入前必须核验到 `registeredHead`，不能只到 `confirmedHead` 或最后一条 `COMMITTED`。如果 `registeredHead` 缺失、落后于已知检查点、对象数/序号/hash 链不一致，或区间内任一 `PREPARED` 未决，则从最后可靠检查点起的受影响范围保持隔离，直到补登终态或逐对象核对。恢复隔离期、检查点周期和演练结果单独记录，不承诺未经测试的 RPO/RTO。
+例如备份时 `snapshotConfirmedSeq=100`、`snapshotRegisteredSeq=101`，101 在备份后才提交；恢复仍从 101 开始。101 有 `COMMITTED` 时应用，只有 `PREPARED` 时隔离，之后补登 `ABORTED` 才解除。
+
+恢复准入前必须从 `snapshotConfirmedSeq+1` 核验到当前 `registeredHead`，不能只到 `confirmedHead`、`snapshotRegisteredSeq` 或最后一条 `COMMITTED`。如果 head 缺失、落后于已知检查点、对象数/序号/hash 链不一致，或区间内任一 `PREPARED` 未决，则受影响范围保持隔离，直到补登终态或逐对象核对。恢复隔离期、检查点周期和演练结果单独记录，不承诺未经测试的 RPO/RTO。
 
 PostgreSQL 恢复到较早时点也必须生成新的 `recoveryEpoch`，使旧 Session、任务租约和检索验证失效。应用将 ES、OSS、recovery ledger 和 PG 交叉对账后再开放材料型问答；较新 ES 文档或 OSS 对象不得反向恢复较旧 PG 已撤下的资料。
 

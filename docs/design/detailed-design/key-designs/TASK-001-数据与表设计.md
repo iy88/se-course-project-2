@@ -45,7 +45,7 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ### 跨存储恢复事实
 
-`qa_recovery_tombstone` 镜像 OSS `recovery-ledger/v1/` 的安全关键事实，主键 `operation_id`，记录序号、操作类型（含撤下、删除、软删、停用、启用）、目标 ID、预期 revision、状态 `PREPARED/COMMITTED/ABORTED`、occurredAt、ledger key/digest 和最近恢复 epoch 的保存结果。PG 变更前先写 PREPARED 并推进 `registeredHead`；只有已解决连续前缀推进 `confirmedHead`。`qa_recovery_checkpoint` 分别保存两个 head 的 key、ETag、连续序号、摘要和检查点时间。恢复必须从 checkpoint+1 核验到 `registeredHead`，只应用 COMMITTED，未决 PREPARED 隔离；回放按序号允许合法 ENABLE 覆盖较早 DISABLE。OSS ledger 才是 PG 恢复点之后的独立追加事实，不能用恢复后的 PG 中“无删除记录”反证安全。
+`qa_recovery_tombstone` 镜像 OSS `recovery-ledger/v1/` 的安全关键事实，主键 `operation_id`，记录序号、操作类型（含撤下、删除、软删、停用、启用）、目标 ID、预期 revision、状态 `PREPARED/COMMITTED/ABORTED`、occurredAt、ledger key/digest 和最近恢复 epoch 的保存结果。PG 变更前先写 PREPARED 并推进 `registeredHead`；只有已解决连续前缀推进 `confirmedHead`。`qa_recovery_checkpoint` 保存备份 LSN/时间、`snapshotConfirmedSeq`、`snapshotRegisteredSeq` 及两个 head 的 key/ETag/摘要。恢复回放下界是 `snapshotConfirmedSeq+1`，上界是当前 `registeredHead`；不能从 snapshotRegisteredSeq 或当前 confirmedHead 之后开始。只应用 COMMITTED，未决 PREPARED 隔离；回放按序号允许合法 ENABLE 覆盖较早 DISABLE。OSS ledger 才是 PG 恢复点之后的独立追加事实，不能用恢复后的 PG 中“无删除记录”反证安全。
 
 ## OSS 对象层
 
