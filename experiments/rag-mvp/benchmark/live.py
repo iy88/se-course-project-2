@@ -85,7 +85,7 @@ def main():
         result = request(root, QUESTIONS[i % len(QUESTIONS)])
         runs.append(result)
         timings = result["timings_ms"]
-        print(f"Live {i + 1}/{args.samples} pgvector={timings['pgvector']:.2f} ms "
+        print(f"Live {i + 1}/{args.samples} recall={timings['recall']:.2f} ms "
               f"first={timings['clientFirstDelta']:.0f} ms total={timings['clientTotal']:.0f} ms", flush=True)
     summary = {}
     for name in runs[0]["timings_ms"]:

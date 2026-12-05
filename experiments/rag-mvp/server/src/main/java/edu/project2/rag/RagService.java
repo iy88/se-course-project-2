@@ -64,7 +64,7 @@ final class RagService {
                     (String) doc.getMetadata().get("section"), doc.getText(), doc.getScore(),
                     uploaded == null ? List.of() : uploaded.images());
         }).toList();
-        return new Recall(hits, retrieval.embeddingNanos(), retrieval.sqlNanos());
+        return new Recall(hits, retrieval.embeddingNanos(), retrieval.searchNanos());
     }
 
     List<RankedHit> rerank(String question, List<RecallHit> recalled) {
@@ -166,7 +166,7 @@ final class RagService {
 
     record RankedHit(RecallHit hit, int rank, double score, String reference) {}
 
-    record Recall(List<RecallHit> hits, long embeddingNanos, long sqlNanos) {}
+    record Recall(List<RecallHit> hits, long embeddingNanos, long searchNanos) {}
 
     private record SelectedImage(DocumentIndex.ImageRef image, DocumentIndex.Asset asset, Set<String> references) {}
 

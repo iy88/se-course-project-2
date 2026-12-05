@@ -98,7 +98,7 @@ function Results({ rankMode, hits, busy, limit, demo }) {
         <div className={"icon-tile " + (rankMode ? 'green' : 'blue')}>
           {rankMode ? <SwapOutlined /> : <SearchOutlined />}
         </div>
-        <div><h2>{heading}</h2><p>{rankMode ? (demo ? '本地相关性' : '百炼 Reranker 相关性') : 'pgvector 余弦相似度'}</p></div>
+        <div><h2>{heading}</h2><p>{rankMode ? (demo ? '本地相关性' : '百炼 Reranker 相关性') : 'Lucene BM25 + pgvector 混合召回得分'}</p></div>
         <span className="result-count">{hits?.length ?? '—'} 条</span>
       </div>
       {hits === null && (

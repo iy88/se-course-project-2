@@ -1,0 +1,686 @@
+{
+  "warmup": [
+    {
+      "mode": "id",
+      "query": "编号 KB-0977-227 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0977.md",
+        "marker": "KB-0977-227",
+        "minutes": 46,
+        "retention_days": 57
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0757-007 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0757.md",
+        "marker": "KB-0757-007",
+        "minutes": 95,
+        "retention_days": 83
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "GPU预约：按记录 KB-0694-034，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0694.md",
+        "marker": "KB-0694-034",
+        "minutes": 321,
+        "retention_days": 81
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0596-066 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0596.md",
+        "marker": "KB-0596-066",
+        "minutes": 320,
+        "retention_days": 48
+      }
+    }
+  ],
+  "runs": [
+    {
+      "mode": "id",
+      "query": "编号 KB-0977-227 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0977.md",
+        "marker": "KB-0977-227",
+        "minutes": 46,
+        "retention_days": 57
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0757-007 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0757.md",
+        "marker": "KB-0757-007",
+        "minutes": 95,
+        "retention_days": 83
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "GPU预约：按记录 KB-0694-034，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0694.md",
+        "marker": "KB-0694-034",
+        "minutes": 321,
+        "retention_days": 81
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0596-066 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0596.md",
+        "marker": "KB-0596-066",
+        "minutes": 320,
+        "retention_days": 48
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "课程教室：按记录 KB-0494-099，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0494.md",
+        "marker": "KB-0494-099",
+        "minutes": 34,
+        "retention_days": 24
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0187-106 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0187.md",
+        "marker": "KB-0187-106",
+        "minutes": 124,
+        "retention_days": 38
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0281-252 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0281.md",
+        "marker": "KB-0281-252",
+        "minutes": 374,
+        "retention_days": 69
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "答辩评分：按记录 KB-0571-031，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0571.md",
+        "marker": "KB-0571-031",
+        "minutes": 493,
+        "retention_days": 70
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "软件测试：按记录 KB-0596-066，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0596.md",
+        "marker": "KB-0596-066",
+        "minutes": 320,
+        "retention_days": 48
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0414-069 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0414.md",
+        "marker": "KB-0414-069",
+        "minutes": 138,
+        "retention_days": 94
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "图书借阅：按记录 KB-0977-227，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0977.md",
+        "marker": "KB-0977-227",
+        "minutes": 46,
+        "retention_days": 57
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0914-057 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0914.md",
+        "marker": "KB-0914-057",
+        "minutes": 59,
+        "retention_days": 77
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "课程教室：按记录 KB-0064-193，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0064.md",
+        "marker": "KB-0064-193",
+        "minutes": 133,
+        "retention_days": 94
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0646-081 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0646.md",
+        "marker": "KB-0646-081",
+        "minutes": 122,
+        "retention_days": 47
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0284-136 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0284.md",
+        "marker": "KB-0284-136",
+        "minutes": 316,
+        "retention_days": 48
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "GPU预约：按记录 KB-0819-245，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0819.md",
+        "marker": "KB-0819-245",
+        "minutes": 458,
+        "retention_days": 18
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "图书借阅：按记录 KB-0284-136，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0284.md",
+        "marker": "KB-0284-136",
+        "minutes": 316,
+        "retention_days": 48
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0494-099 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0494.md",
+        "marker": "KB-0494-099",
+        "minutes": 34,
+        "retention_days": 24
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "答辩评分：按记录 KB-0408-050，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0408.md",
+        "marker": "KB-0408-050",
+        "minutes": 343,
+        "retention_days": 54
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "资料审核：按记录 KB-0863-204，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0863.md",
+        "marker": "KB-0863-204",
+        "minutes": 311,
+        "retention_days": 110
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0294-222 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0294.md",
+        "marker": "KB-0294-222",
+        "minutes": 31,
+        "retention_days": 55
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0694-034 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0694.md",
+        "marker": "KB-0694-034",
+        "minutes": 321,
+        "retention_days": 81
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0819-245 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0819.md",
+        "marker": "KB-0819-245",
+        "minutes": 458,
+        "retention_days": 18
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "课程教室：按记录 KB-0759-154，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0759.md",
+        "marker": "KB-0759-154",
+        "minutes": 437,
+        "retention_days": 118
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "资料审核：按记录 KB-0414-069，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0414.md",
+        "marker": "KB-0414-069",
+        "minutes": 138,
+        "retention_days": 94
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0571-031 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0571.md",
+        "marker": "KB-0571-031",
+        "minutes": 493,
+        "retention_days": 70
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0450-239 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0450.md",
+        "marker": "KB-0450-239",
+        "minutes": 473,
+        "retention_days": 17
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0863-204 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0863.md",
+        "marker": "KB-0863-204",
+        "minutes": 311,
+        "retention_days": 110
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0611-067 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0611.md",
+        "marker": "KB-0611-067",
+        "minutes": 127,
+        "retention_days": 33
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "资料审核：按记录 KB-0914-057，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0914.md",
+        "marker": "KB-0914-057",
+        "minutes": 59,
+        "retention_days": 77
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0520-024 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0520.md",
+        "marker": "KB-0520-024",
+        "minutes": 96,
+        "retention_days": 85
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "软件测试：按记录 KB-0611-067，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0611.md",
+        "marker": "KB-0611-067",
+        "minutes": 127,
+        "retention_days": 33
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0881-199 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0881.md",
+        "marker": "KB-0881-199",
+        "minutes": 474,
+        "retention_days": 21
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "图书借阅：按记录 KB-0294-222，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0294.md",
+        "marker": "KB-0294-222",
+        "minutes": 31,
+        "retention_days": 55
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "实验报告：按记录 KB-0187-106，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0187.md",
+        "marker": "KB-0187-106",
+        "minutes": 124,
+        "retention_days": 38
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0215-121 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0215.md",
+        "marker": "KB-0215-121",
+        "minutes": 351,
+        "retention_days": 20
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "GPU预约：按记录 KB-0215-121，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0215.md",
+        "marker": "KB-0215-121",
+        "minutes": 351,
+        "retention_days": 20
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0759-154 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0759.md",
+        "marker": "KB-0759-154",
+        "minutes": 437,
+        "retention_days": 118
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "课程教室：按记录 KB-0450-239，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0450.md",
+        "marker": "KB-0450-239",
+        "minutes": 473,
+        "retention_days": 17
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "机房门禁：按记录 KB-0646-081，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0646.md",
+        "marker": "KB-0646-081",
+        "minutes": 122,
+        "retention_days": 47
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0003-114 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0003.md",
+        "marker": "KB-0003-114",
+        "minutes": 428,
+        "retention_days": 46
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "GPU预约：按记录 KB-0520-024，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0520.md",
+        "marker": "KB-0520-024",
+        "minutes": 96,
+        "retention_days": 85
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "GPU预约：按记录 KB-0881-199，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0881.md",
+        "marker": "KB-0881-199",
+        "minutes": 474,
+        "retention_days": 21
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0408-050 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0408.md",
+        "marker": "KB-0408-050",
+        "minutes": 343,
+        "retention_days": 54
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0064-193 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0064.md",
+        "marker": "KB-0064-193",
+        "minutes": 133,
+        "retention_days": 94
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "实验报告：按记录 KB-0281-252，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0281.md",
+        "marker": "KB-0281-252",
+        "minutes": 374,
+        "retention_days": 69
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "实验报告：按记录 KB-0003-114，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0003.md",
+        "marker": "KB-0003-114",
+        "minutes": 428,
+        "retention_days": 46
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "图书借阅：按记录 KB-0757-007，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0757.md",
+        "marker": "KB-0757-007",
+        "minutes": 95,
+        "retention_days": 83
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0977-227 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0977.md",
+        "marker": "KB-0977-227",
+        "minutes": 46,
+        "retention_days": 57
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0757-007 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0757.md",
+        "marker": "KB-0757-007",
+        "minutes": 95,
+        "retention_days": 83
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "GPU预约：按记录 KB-0694-034，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0694.md",
+        "marker": "KB-0694-034",
+        "minutes": 321,
+        "retention_days": 81
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0596-066 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0596.md",
+        "marker": "KB-0596-066",
+        "minutes": 320,
+        "retention_days": 48
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "课程教室：按记录 KB-0494-099，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0494.md",
+        "marker": "KB-0494-099",
+        "minutes": 34,
+        "retention_days": 24
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0187-106 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0187.md",
+        "marker": "KB-0187-106",
+        "minutes": 124,
+        "retention_days": 38
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0281-252 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0281.md",
+        "marker": "KB-0281-252",
+        "minutes": 374,
+        "retention_days": 69
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "答辩评分：按记录 KB-0571-031，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0571.md",
+        "marker": "KB-0571-031",
+        "minutes": 493,
+        "retention_days": 70
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "软件测试：按记录 KB-0596-066，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0596.md",
+        "marker": "KB-0596-066",
+        "minutes": 320,
+        "retention_days": 48
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0414-069 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0414.md",
+        "marker": "KB-0414-069",
+        "minutes": 138,
+        "retention_days": 94
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "图书借阅：按记录 KB-0977-227，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0977.md",
+        "marker": "KB-0977-227",
+        "minutes": 46,
+        "retention_days": 57
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0914-057 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0914.md",
+        "marker": "KB-0914-057",
+        "minutes": 59,
+        "retention_days": 77
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "课程教室：按记录 KB-0064-193，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0064.md",
+        "marker": "KB-0064-193",
+        "minutes": 133,
+        "retention_days": 94
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0646-081 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0646.md",
+        "marker": "KB-0646-081",
+        "minutes": 122,
+        "retention_days": 47
+      }
+    },
+    {
+      "mode": "id",
+      "query": "编号 KB-0284-136 的记录，等待期和归档保留期分别是多少？",
+      "expected": {
+        "file": "benchmark-0284.md",
+        "marker": "KB-0284-136",
+        "minutes": 316,
+        "retention_days": 48
+      }
+    },
+    {
+      "mode": "topic_and_id",
+      "query": "GPU预约：按记录 KB-0819-245，要等多少分钟？档案可以保存多少天？",
+      "expected": {
+        "file": "benchmark-0819.md",
+        "marker": "KB-0819-245",
+        "minutes": 458,
+        "retention_days": 18
+      }
+    }
+  ]
+}

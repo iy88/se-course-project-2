@@ -17,7 +17,7 @@
 
 - 关键词召回选用 **Lucene BM25**，向量召回使用 **PostgreSQL / pgvector**。PostgreSQL 管理切片和版本资格。支持复合问题拆问，按切片去重并保留各子查询和渠道，复核资格后重排，按实际可用证据和预算覆盖各项事实。候选数、模型和预算按 Q-01 验证。
 - 首版部署单 PostgreSQL 实例和单 Lucene 实例。API、LLM 服务与其他业务服务均允许独立部署多个实例，共用 PostgreSQL 和 Lucene。
-- 每个 Lucene 实例以本地持久卷保存一个索引目录，由单一执行器独占 `IndexWriter`。关键词与向量索引分别准备，由 PostgreSQL 按全库 Embedding 代和单资料发布代原子发布两路共同的资料版本。撤下先取消资格，再异步清理索引。落盘、读取刷新、发布和重放见[关键词与向量索引发布](../../detailed-design/key-designs/问答与历史.md#关键词与向量索引发布)。压测数据、更新流程和验证范围见 [Lucene 选型与首版部署](../../../../experiments/rag-mvp/benchmark/实验记录与结论.md#七lucene-选型与首版部署)。
+- 每个 Lucene 实例以本地持久卷保存一个索引目录，由单一执行器独占 `IndexWriter`。关键词与向量索引分别准备，由 PostgreSQL 按全库 Embedding 代和单资料发布代原子发布两路共同的资料版本。撤下先取消资格，再异步清理索引。落盘、读取刷新、发布和重放见[关键词与向量索引发布](../../detailed-design/key-designs/问答与历史.md#关键词与向量索引发布)。当前原型的同口径压测见 [混合召回对照](../../../../experiments/rag-mvp/benchmark/实验记录与结论.md)。
 
 ## 模型配置与切换
 

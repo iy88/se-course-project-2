@@ -11,6 +11,16 @@
     <artifactId>rag-server</artifactId>
     <dependencies>
         <dependency>
+            <groupId>org.apache.lucene</groupId>
+            <artifactId>lucene-core</artifactId>
+            <version>10.5.2</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.lucene</groupId>
+            <artifactId>lucene-analysis-common</artifactId>
+            <version>10.5.2</version>
+        </dependency>
+        <dependency>
             <groupId>edu.project2</groupId>
             <artifactId>rag-document</artifactId>
             <version>${project.version}</version>
