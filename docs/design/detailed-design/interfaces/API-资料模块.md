@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.9
-Version-Datetime: 2026-12-05T18:40:00+08:00
+Version: 0.1.23
+Version-Datetime: 2026-12-05T18:00:00+08:00
 -->
 
 # 资料模块接口契约
@@ -9,15 +9,15 @@ Version-Datetime: 2026-12-05T18:40:00+08:00
 
 沿用[课程模块接口契约](API-课程模块.md)的认证、错误结构、状态码、分页排序、幂等与隐私约定。本模块另有两处特殊约定：
 
-- **对象层**：上传与读取全部通过[OSS 对象存储接口](OSS对象存储.md)完成。资料模块只决定"何时申请、何时确认、何时读取、何时请求清理"，对象键、签名、回执、对象状态与重试由该契约定义。调用关系为 OSS-01 `prepareUpload`、OSS-02 `confirmUpload`、OSS-03 `openObject`、OSS-04 `requestCleanup`；资料对外的 `uploadId` 及涉及对象层的 `objectId` 均沿用 OSS 契约的标准 UUID 字符串，资料文件表以原生 UUID 保存相应引用。上传采用后端签名、前端直传、服务端确认：文件字节不经过本模块。
+- **对象层**：上传与读取全部通过[OSS 对象存储接口](OSS对象存储.md)完成。资料模块只决定"何时申请、何时确认、何时读取、何时请求清理"，对象键、签名、回执、对象状态与重试由该契约定义。调用关系为 OSS-01 `prepareUpload`、OSS-02 `confirmUpload`、OSS-03 `openObject`（后端）、OSS-04 `requestCleanup`、OSS-05 `issueReadUrl`（浏览器）；资料对外的 `uploadId` 及涉及对象层的 `objectId` 均沿用 OSS 契约的标准 UUID 字符串，资料文件表以原生 UUID 保存相应引用。上传采用后端签名、前端直传、服务端确认：文件字节不经过本模块。
 - **登录**：全部接口要求有效 Session，含 M-16 的分享链接直达（BR-52、DEC-110）。
 
 ## 数据结构
 
 | 名称 | 主要字段 |
 |---|---|
-| `MaterialManagementView` | `materialId`、`name`、`maintainer{accountId,displayName}`、`restrictNewBinding`、`currentAvailableVersionId`、`versions[{versionId,versionNo,status,versionNote,submittedAt,effectiveAt,fileSetFingerprint,review{decision,reason,reviewer,decidedAt},files[{fileId,fileName,mediaType,sizeBytes,uploadState,extractionState}]}]`、`openTakedownRequest{requestId,status,submittedAt,targetVersionId}` |
-| `MaterialVersionView` | `versionId`、`materialId`、`versionNo`、`status`、`versionNote`、`fileSetFingerprint`、`files[]`、`canSubmit`、`submitBlockers[{code,fileId?}]` |
+| `MaterialManagementView` | `materialId`、`name`、`maintainer{accountId,displayName}`、`restrictNewBinding`、`currentAvailableVersionId`、`versions[{versionId,versionNo,status,versionNote,submittedAt,effectiveAt,fileSetFingerprint,review{decision,reason,reviewer,decidedAt},file:{fileId,fileName,mediaType,sizeBytes,uploadState,extractionState}}]`、`openTakedownRequest{requestId,status,submittedAt,targetVersionId}` |
+| `MaterialVersionView` | `versionId`、`materialId`、`versionNo`、`status`、`versionNote`、`fileSetFingerprint`、`file`、`canSubmit`、`submitBlockers[{code,fileId?}]` |
 | `UploadTicket` | `fileId`、`fileName`、`uploadId`、`putUrl`、`requiredHeaders`、`expiresAt`（由 OSS-01 返回，本模块原样透出） |
 | `TakedownImpact` | `fingerprint`、`targetVersionId`、`targetVersionNo`、`publishedCourses[{courseId,courseName,publishedContentId,bindings[{targetType,targetId}]}]`、`draftOnlyCourses[{courseId,courseName,draftRevision,bindings[{targetType,targetId}]}]`、`computedAt` |
 | `TakedownRequestView` | `requestId`、`materialId`、`targetVersionId`、`status`、`reason`、`impactConfirmedVersionId`、`impactConfirmedAt`、`reviewer`、`decisionReason`、`decidedVersionId`、`autoWithdrawnVersionId`、`decidedAt` |
@@ -29,11 +29,11 @@ Version-Datetime: 2026-12-05T18:40:00+08:00
 
 | 编号 | 方法 与路径 | 调用者及权限 | 请求 | 成功响应 | 失败 | 并发与幂等 | 事务 | 测试 |
 |---|---|---|---|---|---|---|---|---|
-| M-01 | `POST /materials` | 获批教师、管理员 | `{name,versionNote,files[{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?}]}` | 201 `{materialId,versionId,uploads[UploadTicket]}` | 401、403、409 `UNSUPPORTED_FILE_TYPE`、503 `STORAGE_UNAVAILABLE` | 每次创建新资料；票据按 `requestId` 原样续签 | 插 `material` + `version(EDITING)` + `file(ISSUED)`；OSS-01 签发票据 | TC-09 |
-| M-02 | `POST /materials/{materialId}/versions` | 当前维护人、管理员 | `{versionNote,files[...]}` | 201 `MaterialVersionView` + `uploads[]` | 401、403、409 `CANDIDATE_ALREADY_EXISTS`（仅 `EDITING` 时可再建） | 业务键：同资料仅允许一个 `EDITING` 候选 | 插版本与文件 | TC-09 |
-| M-03 | `POST /material-versions/{versionId}/files` | 当前维护人、管理员 | `{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?,replaceFileId?}` | 201 `UploadTicket` | 401、403、409 `VERSION_FROZEN`／`UNSUPPORTED_FILE_TYPE`、503 `STORAGE_UNAVAILABLE` | 只能用于 `EDITING`；替换时旧文件行置 `REPLACED` 并在同一事务登记清理意图 | 插新文件行；OSS-01 签发票据；同事务写旧对象清理任务 | TC-09、TC-16 |
+| M-01 | `POST /materials` | 获批教师、管理员 | `{name,versionNote,file:{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?}}` | 201 `{materialId,versionId,upload:UploadTicket}` | 401、403、409 `UNSUPPORTED_FILE_TYPE`、503 `STORAGE_UNAVAILABLE` | 同请求键同负载复用原资料与版本，异负载返回 409；票据按 OSS-01 续签 | 插 `material` + `version(EDITING)` + `file(ISSUED)`；OSS-01 签发票据 | TC-09 |
+| M-02 | `POST /materials/{materialId}/versions` | 当前维护人、管理员 | `{versionNote,file:{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?}}` | 201 `MaterialVersionView` + 单张 `upload` 票据 | 401、403、409 `CANDIDATE_ALREADY_EXISTS`（已有 `EDITING` 候选时拒绝） | 业务键：同资料仅允许一个 `EDITING` 候选 | 插版本与文件 | TC-09 |
+| M-03 | `POST /material-versions/{versionId}/files` | 当前维护人、管理员 | `{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?,replaceFileId?}` | 201 `UploadTicket` | 401、403、404、409 `VERSION_FROZEN`／`FILE_ALREADY_EXISTS`／`FILE_BINDING_CHANGED`／`UNSUPPORTED_FILE_TYPE` | 仅 `EDITING`。替换时须指定当前活动文件的 `replaceFileId`，锁内将旧行置 `REPLACED` 并登记清理。不得追加第二个文件；替换目标已变化返回 `FILE_BINDING_CHANGED` | 旧行退出活动状态、新活动行和清理意图同事务写入 | TC-09、TC-16 |
 | M-04 | `POST /material-files/{fileId}/confirm` | 当前维护人、管理员 | `{uploadId}` | 200 `{fileId,objectId,uploadState:"CONFIRMED",extractionState}` | 401、403、409 `UPLOAD_NOT_FOUND`／`UPLOAD_MISMATCH`／`VERSION_FROZEN`、503 `STORAGE_UNAVAILABLE` | 幂等：重复确认返回同一回执 | OSS-02 核验对象后同库事务写回执与绑定标记；提交后投递提取 | TC-09 |
-| M-05 | `DELETE /material-versions/{versionId}/files/{fileId}` | 当前维护人、管理员 | 无 | 200 `MaterialVersionView` | 401、403、409 `VERSION_FROZEN`／`LAST_FILE` | 幂等删除；只能用于 `EDITING` | 标记 `REMOVED`；同一事务登记对象清理意图 | TC-09、TC-16 |
+| M-05 | 保留编号 | — | — | — | — | 资料编辑时可用 M-03 替换文件 | — | — |
 | M-06 | `POST /material-versions/{versionId}/submit` | 当前维护人、管理员 | `{feedbackId?}`，可省略请求体 | 200 `MaterialVersionView` | 401、403、409（含 `FEEDBACK_BINDING_CONFLICT`）、422 `FEEDBACK_MATERIAL_NOT_ASSOCIATED` | 同版本同绑定重放返回 200，增删或改绑返回 409 | 冻结原件并送审；有反馈时同事务写关联 | TC-10、TC-11、TC-20、TC-21 |
 | M-07 | `POST /material-versions/{versionId}/withdraw` | 当前维护人、管理员 | `{reason?}` | 200 `MaterialVersionView` | 401、403、409 `REVIEW_ALREADY_DECIDED` | 幂等 | 置 `WITHDRAWN`，记录时间与原因 | TC-10 |
 | M-08 | `POST /material-reviews/{versionId}/decision` | 仅管理员 | `{decision:"APPROVE"/"REJECT",reason?}` | 200 `MaterialManagementView` | 401、403、404、409 `EXTRACTION_NOT_READY`／`REVIEW_ALREADY_DECIDED`；驳回缺理由 400 | 幂等键 `(versionId,decision)`；通过要求 `READY` 且指纹一致，驳回不要求 `READY` | 通过时同事务推进 `sourceRevision` 并登记索引意图（见 KD-02） | TC-10、TC-11、TC-18、TC-19 |
@@ -44,12 +44,16 @@ Version-Datetime: 2026-12-05T18:40:00+08:00
 | M-13 | `POST /takedown-requests/{requestId}/withdraw` | 申请人本人、管理员 | 无 | 200 `TakedownRequestView` | 401、403、409 `TAKEDOWN_REQUEST_CLOSED` | 幂等 | 关闭申请并自动解除限制开关 | TC-12 |
 | M-14 | `PUT /materials/{materialId}/restriction` | 仅管理员 | `{restrictNewBinding:boolean}` | 200 `{materialId,restrictNewBinding}` | 401、403、404 | 幂等设置 | 更新开关 + 审计 | TC-05 |
 | M-15 | `PUT /materials/{materialId}/maintainer` | 仅管理员 | `{accountId,reason}` | 200 `{materialId,maintainer}` | 401、403、404、409 `MAINTAINER_INELIGIBLE`、503 | 同一有效维护人重复设置无需新交接 | 维护人、审计与待处理交接同事务写入；交接写入失败回滚 | TC-08、TC-415 |
-| M-16 | `GET /materials/{materialId}/open` | 具有学生能力的登录账号（学生／教师／管理员） | `versionId?`、`fileId?`、`unitRef?`、`source?` | 200 正文流（按 OSS-03 代理读取选定文件） | 401；400 `FILE_REQUIRED`／`INVALID_SOURCE`；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` | 按 `requestId` 幂等；成功才写访问事件；多文件版本必须指定 `fileId` | 判定只读；读取在事务外；事件写入同事务（D-12 降级） | TC-02、TC-14、TC-15 |
+| M-16 | `GET /materials/{materialId}/open` | 具有学生能力的登录账号（学生／教师／管理员） | `versionId?`、`fileId?`、`unitRef?`、`source?` | 200 OSS 短期读取签名票据 | 401；400 `INVALID_SOURCE`；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` | 按 `requestId` 幂等；成功才写访问事件；多文件版本必须指定 `fileId` | 判定只读；读取在事务外；事件写入同事务（D-12 降级） | TC-02、TC-14、TC-15 |
 | M-17 | `GET /materials/{materialId}/management` | 当前维护人、管理员 | 无 | 200 `MaterialManagementView` | 401、403、404 | 只读 | 无 | TC-09 |
 | M-18 | `GET /materials/{materialId}/extraction` | 当前维护人、管理员 | `versionId`、`page`、`size` | 200 `ExtractionView` | 401、403、404、409 `EXTRACTION_NOT_READY` | 只读；返回冻结提取状态、来源块及图像关联元数据，含版本、文件和文件内定位 | 无 | TC-11、TC-15 |
 | M-19 | `POST /material-versions/{versionId}/extraction/retry` | 当前维护人、管理员 | `{fileId?}` | 202 `ExtractionView` | 401、403、404、409 `VERSION_FROZEN`／`EXTRACTION_NOT_RETRYABLE` | 业务键 `(versionId,fileId,fileSetFingerprint)`；`READY` 后返回 200 现状，不重复执行 | 锁版本；校验状态与冻结集合；推进 `attempt`、置 `WAITING` 并同事务登记新任务；不改文件行 | TC-11 |
 
 ## 关键接口详述
+
+### 批量上传
+
+同一次选择多个文件时，客户端逐文件调用 M-01 创建独立资料，再按各自票据直传并调用 M-04 确认。M-01 按公共幂等契约接收独立 `Idempotency-Key`。同键同负载返回原资料与版本并按 OSS-01 处理票据续签，同键异负载返回 `IDEMPOTENCY_CONFLICT`。每个文件独立分配 `materialId`、`versionId`、`fileId` 与请求键，展示各自上传结果。文件描述校验失败不创建资料；创建事务失败不记录成功回执。上传或确认在创建后失败时，资料仍为独立草稿，可继续原请求。失败项按自己的请求键、资料与票据重试，已成功项不重复创建。票据续签只适用于仍有效且未确认的绑定；已确认的项重新读取原版本状态。送审、审核和生效仍按每份资料各自处理。建课入口使用同样的逐项流程，每份资料独立创建课程绑定；课程审核仍按 BR-15、BR-22 校验依赖资料。
 
 ### M-04 确认上传
 
@@ -77,7 +81,7 @@ Version-Datetime: 2026-12-05T18:40:00+08:00
 | 请求 | 可选 JSON 字段 `feedbackId`；省略字段或请求体为普通送审；`Idempotency-Key` 可选 |
 | 成功响应 | 200 `MaterialVersionView`（首次送审后为 `PENDING_REVIEW`，含 `fileSetFingerprint`；同绑定重放返回该版本当前视图） |
 | 失败响应 | 403 `MATERIAL_NOT_MAINTAINED`；409 `FEEDBACK_BINDING_CONFLICT`（重放增删或换绑）、`VERSION_FROZEN`（其他不可送审状态）、`CANDIDATE_ALREADY_SUBMITTED`（同资料已有另一在审候选）、`FILE_NOT_CONFIRMED`（附未确认文件）、`NO_FILE`；422 `FEEDBACK_MATERIAL_NOT_ASSOCIATED`（首次送审时反馈不存在或不关联候选所属资料） |
-| 前置与后置 | 前置：版本 `EDITING`、至少一个文件且全部 `CONFIRMED`、同资料无 `PENDING_REVIEW`；后置：文件集合与 `object_id` 绑定冻结并记录 `fileSetFingerprint`；已有提取指纹不一致时置 `WAITING`、清空旧块并重建；旧可用版继续服务；提取可按同一集合继续完成或重试 |
+| 前置与后置 | 前置：版本 `EDITING`、唯一活动文件已 `CONFIRMED`、同资料无 `PENDING_REVIEW`；后置：文件与 `object_id` 的绑定冻结并记录 `fileSetFingerprint`；已有提取指纹不一致时置 `WAITING`、清空旧块并重建；旧可用版继续服务；提取可按同一绑定继续完成或重试 |
 | 并发与幂等 | 锁资料再锁版本，校验当前维护权限。候选版本已成功送审时，先比对原绑定（含空绑定）：相同返回 200，新增、移除或更换绑定返回 409，均不再写入。首次送审用候选版本确定 `materialId`，有 `feedbackId` 时调用反馈模块内部只读校验；失败返回 422 |
 | 事务 | 单事务置状态、时间与指纹，并在提供 `feedbackId` 时保存 `(feedbackId, materialId, candidateVersionId)`；任一步失败一起回滚。普通送审无关联行 |
 | 隐私 | 响应不含其他维护人信息 |
@@ -95,9 +99,9 @@ Version-Datetime: 2026-12-05T18:40:00+08:00
 | 请求 | `decision` ∈ `APPROVE`／`REJECT`；`REJECT` 时内部 `reason` 必填；有关联反馈的候选可另填可选的 `visibleReasonSummary`，供反馈提交者查看 |
 | 成功响应 | 200 `MaterialManagementView`；通过时 `currentAvailableVersionId` 为新版本，原版本 `SUPERSEDED` |
 | 失败响应 | 403 `REVIEW_FORBIDDEN`；404；409 `REVIEW_ALREADY_DECIDED`、`EXTRACTION_NOT_READY`（附未就绪 `fileId`，D-06）、`VERSION_NOT_PENDING` |
-| 前置与后置 | 前置：版本 `PENDING_REVIEW`；通过还需全部文件 `extraction_state='READY'` 且提取结果指纹等于送审冻结集合；驳回只要求 `PENDING_REVIEW` 与理由。后置：通过→版本 `AVAILABLE`、原可用版 `SUPERSEDED`、写审核记录与审计；驳回→`REJECTED`、原可用版不变 |
+| 前置与后置 | 前置：版本 `PENDING_REVIEW`；通过还需唯一文件 `extraction_state='READY'` 且提取结果指纹等于送审冻结绑定；驳回只要求 `PENDING_REVIEW` 与理由。后置：通过→版本 `APPROVED_PENDING_PUBLICATION`、写审核记录与审计，当前可用版继续服务；驳回→`REJECTED`、原可用版不变 |
 | 并发与幂等 | 锁资料与版本行；幂等键 `(versionId,decision)`；重复同结果 200 |
-| 事务 | 单个 PostgreSQL 事务完成状态迁移与记录；批准首次生效或替换时推进 `sourceRevision` 并登记问答索引意图，登记失败一并回滚。批准提交后 V2 具备业务资格，待 PostgreSQL 向量快照与 ES 投影验证后才可召回；旧版自提交起不可召回。驳回不推进修订 |
+| 事务 | 单个 PostgreSQL 事务完成状态迁移与记录；批准时登记待发布任务及预期/目标源修订，登记失败一并回滚。PG 快照和 ES 投影核验后，另一个 PostgreSQL 事务同时切换版本状态、活动源修订和索引指针。构建失败或重试期间旧版保持可用。驳回不推进修订 |
 | 隐私 | 审核原文与审计仅内部可查；学生仅经 FB-03 读取单独保存的可见摘要 |
 | 测试关联 | TC-10、TC-11、TC-18、TC-19 |
 
@@ -143,7 +147,7 @@ Version-Datetime: 2026-12-05T18:40:00+08:00
 | 请求 | `decision` ∈ `APPROVE`／`REJECT`；`fingerprint` 为审核者确认的影响指纹；`reason` 驳回必填 |
 | 成功响应 | 200 `TakedownRequestView` + `affectedCourses[]`（批准时列出随之下线的课程）；含 `decidedVersionId` 与 `autoWithdrawnVersionId` |
 | 失败响应 | 403；404；409 `IMPACT_NOT_CONFIRMED`（未做二次确认）、`IMPACT_CHANGED`（复核指纹不同，返回新影响）、`TAKEDOWN_TARGET_CHANGED`（目标版本已变化，须重新确认）、`TAKEDOWN_REQUEST_CLOSED`；503 |
-| 前置与后置 | 前置：申请 `OPEN`、已确认影响、`impactConfirmedVersionId = targetVersionId = 当前可用版`、复核指纹一致；后置：批准→目标版本 `OFF_SHELF`、受影响已上线课程级联下线、在审候选自动撤回并记录原因、申请关闭、自动解除限制、写决定与实际撤下版本、对象清理意图已登记；驳回→申请关闭、自动解除限制、资料保持可用 |
+| 前置与后置 | 前置：申请 `OPEN`、已确认影响、`impactConfirmedVersionId = targetVersionId = 当前可用版`、复核指纹一致；后置：批准→目标版本 `OFF_SHELF`、受影响已上线课程级联下线、在审或已通过待发布候选自动撤回并记录原因，不单独通知资料维护人、申请关闭、自动解除限制、写决定与实际撤下版本、对象清理意图已登记；驳回→申请关闭、自动解除限制、资料保持可用 |
 | 并发与幂等 | 锁资料行与申请；幂等键 `(requestId,decision)`；批准前在同一事务内重算目标版本、确认版本与指纹，并重新锁定受影响课程 |
 | 事务 | 跨模块单事务：锁 `material` → 锁目标版本 → 锁内重算并锁受影响 `course`（按 `course_id` 升序）→ 版本 `OFF_SHELF` → 自动撤回候选 → 关闭申请 → 写留痕 → 同事务推进 `sourceRevision` 并登记撤下索引意图及 OSS 清理意图；任一登记失败则回滚。资料在提交时即失去检索资格，两类物理清理在提交后各自异步执行；驳回不推进修订 |
 | 隐私 | 影响清单含课程名称与绑定位置，不含学生数据 |
@@ -156,10 +160,10 @@ Version-Datetime: 2026-12-05T18:40:00+08:00
 | 需求与决策依据 | FR-03；BR-21、BR-28、BR-45、BR-47、BR-52、BR-64；DEC-107 |
 | 方法与路径 | `GET /api/v1/materials/{materialId}/open` |
 | 调用者及权限 | 学生、教师或管理员，先校验 Session 和学生能力，再按 BR-52 校验资料；待批教师无该能力 |
-| 请求 | `versionId`（引用入口必填；缺省为当前可用版）；`fileId`（引用入口及多文件版本必填；其他单文件入口可省略）；`unitRef?`（客户端定位，不参与文件选择）；`source?` ∈ `COURSE_PAGE`／`SECTION_PAGE`／`REFERENCE`／`DIRECT_LINK`／`SEARCH_RESULT`；`courseId`／`sectionId` 在来源为课程或节时由入口携带，服务端只作提示、不直接采信 |
-| 成功响应 | 200 正文流：判定通过后按 `fileId` 选定版本内文件，由 OSS-03 代理读取私有对象，响应不暴露对象键或签名 |
-| 失败响应 | 401 未登录或会话失效；400 `FILE_REQUIRED`（多文件版本未指定文件）或 `INVALID_SOURCE`（未知枚举）；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` |
-| 前置与后置 | 前置：判定通过（见 KD-03），`fileId` 属于 `versionId` 且已 `CONFIRMED`；后置：学生、教师或管理员通过学生侧入口成功打开时写本人访问事件，教师／管理员记录不进入学生聚合；服务端核验入口后记录来源，无法核实则按 `DIRECT_LINK` 只记资料访问。QA-08 传递服务端已验证的 `REFERENCE` 上下文；可信搜索结果为 `SEARCH_RESULT` 且无课程／节归属。未登录与拒绝均无事件 |
+| 请求 | `versionId`（引用入口必填；缺省为当前可用版）；`fileId`（引用入口必填；其他入口可省略并按版本解析唯一文件；显式传入须与版本一致）；`unitRef?`（客户端定位，不参与文件选择）；`source?` ∈ `COURSE_PAGE`／`SECTION_PAGE`／`REFERENCE`／`DIRECT_LINK`；`courseId`／`sectionId` 在来源为课程或节时由入口携带，服务端只作提示、不直接采信 |
+| 成功响应 | 200 `{url,expiresAt,accessId}`，判定通过后按 `fileId` 经 OSS-05 签发，浏览器直接读取；签发响应 `Cache-Control: no-store` |
+| 失败响应 | 401 未登录或会话失效；400 `INVALID_SOURCE`（未知枚举）；`fileId` 与版本不匹配时返回 404；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` |
+| 前置与后置 | 前置：当前版存在至少一个已开放课程的当前上线绑定，且判定通过（见 KD-03），`fileId` 属于 `versionId` 且已 `CONFIRMED`；后置：浏览器收到 OSS 正文成功响应后，通过 M-20 报告实际打开，再写本人访问事件，教师／管理员记录不进入学生聚合；服务端核验入口后记录来源，无法核实则按 `DIRECT_LINK` 只记资料访问。QA-08 传递服务端已验证的 `REFERENCE` 上下文。未登录与拒绝均无事件 |
 | 并发与幂等 | 同一 `requestId` 与同一对象重放返回同一回执，不重复写事件；同一节页请求的 `SECTION`／`COURSE` 事件按对象区分 |
 | 事务 | 判定为只读；事件写入与回执签发同事务，事件失败降级不影响返回（D-12） |
 | 隐私 | 响应不返回维护人、审核信息；日志不记录正文内容；被拒绝时不透露候选版本是否存在 |
@@ -167,7 +171,7 @@ Version-Datetime: 2026-12-05T18:40:00+08:00
 
 M-18 的块字段、编号和顺序与 [资料提取读取契约](../key-designs/KD-03-资料提取检索资格与访问事件.md#文件来源定位与图文对接输入) 一致，页内按 `ordinal` 升序。重复分页请求以 `attempt`、`fileSetFingerprint` 识别同一代结果，代次变更后从首页重读。WAITING、RUNNING 或 FAILED 仍返回管理视图与状态，块为空。问答使用内部 `readBlocks`。
 
-M-18 的图像关联投影含 `fileId, unitRef, kind, relationType` 及提取告警；图文消费所需的对象绑定仅经 KD-03 内部提取契约读取。M-16 仅返回授权的原文件正文流。
+M-18 的图像关联投影含 `fileId, unitRef, kind, relationType` 及提取告警；图文消费所需的对象绑定仅经 KD-03 内部提取契约读取。M-16 仅签发授权原件的短期 OSS GET 链接。
 
 已发布派生图缺损由资料模块通过 [KD-03 内部修复流程](../key-designs/KD-03-资料提取检索资格与访问事件.md#已发布派生图缺失后的修复) 处理，公开 M-19 的 READY 返回语义不变。
 
@@ -178,14 +182,18 @@ M-18 的图像关联投影含 `fileId, unitRef, kind, relationType` 及提取告
 | 需求与决策依据 | FR-02；BR-19、BR-30、BR-57、BR-60；KD-03 提取冻结 |
 | 方法与路径 | `POST /api/v1/material-versions/{versionId}/extraction/retry` |
 | 调用者及权限 | 当前维护人或管理员；版本须为 `EDITING` 或 `PENDING_REVIEW` |
-| 请求 | `fileId?`；传入时校验属于本版已确认集合。可优先重试指定文件，发布 READY 时始终校验全版；无法复用同指纹同对象的成功输入时整版重新提取 |
+| 请求 | `fileId?`；传入时校验是否等于本版唯一已确认文件；省略时解析为同一个 `fileId`。始终重试该文件的提取，READY 时核对冻结绑定及提取代次 |
 | 成功响应 | 202 `ExtractionView`（`status="WAITING"`）；仅可重试状态下已 `READY` 时 200 返回现状 |
 | 失败响应 | 401、403、404（版本或指定文件不在版本中）；409 `VERSION_FROZEN`（已生效、已驳回、已撤回等版本状态优先拒绝）；409 `EXTRACTION_NOT_RETRYABLE`（当前代次正在运行） |
-| 前置与后置 | 前置：版本处于可提取状态，文件集合与送审时冻结指纹一致；后置：推进 `attempt`、使旧任务的图文写入令牌失效、将提取置 `WAITING` 并在同一事务登记新任务；提交后投递，不修改文件行、对象绑定或版本状态 |
+| 前置与后置 | 前置：唯一文件已确认；`EDITING` 按当前绑定，`PENDING_REVIEW` 按送审冻结绑定校验；后置：推进 `attempt`、使旧任务的图文写入令牌失效、将提取置 `WAITING` 并在同一事务登记新任务；提交后投递，不修改文件行、对象绑定或版本状态 |
 | 并发与幂等 | 业务键 `(versionId,fileId,fileSetFingerprint,attempt)`；重复请求返回当前状态，不重复投递 |
 | 事务 | 锁版本；同事务更新提取状态与代次并登记任务；提交后投递 |
 | 隐私 | 响应不含文件正文 |
 | 测试关联 | TC-11、TC-19、TC-27 |
+
+### M-20 资料读取回执
+
+`POST /api/v1/material-accesses/{accessId}/confirm`：浏览器收到 OSS 的成功正文响应（含 `206`）后提交。服务端按当前登录账号核验签发记录及一次性回执，课程、节、资料、版本和统计身份取服务端签发记录；重放及同次打开的多个 Range 合并为一次事件。不记录仅签发、下载失败或无回执的访问。浏览器回执用于访问统计。
 
 ## 错误码
 
@@ -217,7 +225,8 @@ M-18 的图像关联投影含 `fileId, unitRef, kind, relationType` 及提取告
 | `IMPACT_NOT_CONFIRMED` | 409 | 未完成影响二次确认 |
 | `IMPACT_CHANGED` | 409 | 影响范围变化，需重新确认 |
 | `TAKEDOWN_TARGET_CHANGED` | 409 | 撤下目标版本已变化，需按新版本重新确认 |
-| `FILE_REQUIRED` | 400 | 多文件版本打开时未指定 `fileId` |
+| `FILE_ALREADY_EXISTS` | 409 | 候选版已有活动文件且未指定替换 |
+| `FILE_BINDING_CHANGED` | 409 | M-03 的替换目标已不是当前活动文件 |
 | `EXTRACTION_NOT_RETRYABLE` | 409 | 当前提取代次正在运行，不能重试；已 `READY` 返回 200 现状 |
 | `MATERIAL_NOT_AVAILABLE` | 409 | 资料无当前可用版 |
 | `BINDING_RESTRICTED` | 409 | 资料处于关联限制状态 |
@@ -232,4 +241,4 @@ M-18 的图像关联投影含 `fileId, unitRef, kind, relationType` 及提取告
 |---|---|
 | 决定人 | 张新悦（资料业务语义、版本与绑定、撤下与限制、提取与访问事件）；对象层字段与错误语义由袁尚峰负责 |
 | 使用方 | 问答包（检索、引用、打开）、课程包（绑定与级联下线）、反馈包（维护人）、统计包（访问事件） |
-| 待复核事项 | `M-12` 级联下线失败时的补偿与重试边界；撤下、替换与移除三类清理意图的排程（与 OSS-04 实现交界）；`M-16` 是否需支持 Range 请求以便大文件分片读取；`M-19` 重试频率与提取器选择随 Q-01 实现验证 |
+| 实现验证 | 验证 M-12 事务回滚、索引与 OSS 清理异步重试、OSS Range 直读，以及 Q-01 的实际格式解析和环境配置 |

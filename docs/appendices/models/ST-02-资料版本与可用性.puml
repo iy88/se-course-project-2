@@ -20,6 +20,7 @@ hide empty description
 title ST-02 资料版本、可用性与历史引用
 
 state "候选版\n（已提交待审）" as CAND
+state "已通过待发布" as PUBLISH
 state "当前可用版" as CURRENT
 state "被替代旧版" as REPLACED
 state "已撤下" as WITHDRAWN
@@ -28,10 +29,12 @@ state "已撤回" as RETRACTED
 
 [*] --> CAND : 新版本提交审核（含修改后再送审）
 
-CAND --> CURRENT : 审核通过
+CAND --> PUBLISH : 审核通过
+PUBLISH --> CURRENT : 索引验证后原子激活
+PUBLISH --> RETRACTED : 撤下批准使候选失效
 CAND --> REJECTED : 审核驳回
 CAND --> RETRACTED : 维护人撤回送审
-CURRENT --> REPLACED : 同资料新版审核通过并生效
+CURRENT --> REPLACED : 同资料新版索引原子激活
 CURRENT --> WITHDRAWN : 撤下申请经管理员审核批准
 
 @enduml

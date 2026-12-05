@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.8
-Version-Datetime: 2026-12-05T18:40:00+08:00
+Version: 0.1.10
+Version-Datetime: 2026-12-05T18:00:00+08:00
 -->
 
 # 课程模块接口契约
@@ -36,12 +36,14 @@ Version-Datetime: 2026-12-05T18:40:00+08:00
 
 `pendingTransfer` 只显示当前有效待确认请求，字段为 `transferId`、发起人、受邀人和发起时间；资格变化时立即移除接受入口。事项状态冲突返回 `MAINTENANCE_ITEM_CONFLICT`，当前修订不符返回 `MAINTENANCE_REVISION_CONFLICT`，重复键负载冲突返回 `IDEMPOTENCY_CONFLICT`，目标失格沿用 `MAINTAINER_INELIGIBLE`。
 
+C-02 的空关键词走 PostgreSQL；非空关键词走课程 ES 投影，只返回当前已上线的名称／简介命中。以 PostgreSQL 核对上线内容并组装卡片。详见[课程关键词搜索](../key-designs/KD-01-课程组织审核与上线.md#课程关键词搜索)。
+
 ## 接口清单
 
 | 编号 | 方法 与路径 | 调用者及权限 | 请求 | 成功响应 | 失败 | 并发与幂等 | 事务 | 测试 |
 |---|---|---|---|---|---|---|---|---|
 | C-01 | `POST /courses` | 获批教师、管理员 | `{name,intro?}` | 201 `{courseId,draftRevision}` | 401、403（待批教师／学生）、409 | 每次创建产生新课程，不支持重放去重 | 插 `course` + `course_maintainer` + `DRAFT` 内容 | TC-01 |
-| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | `page`、`size`、`keyword?` | 200 `CourseStudentView` 摘要列表，按 `publishedAt DESC, courseId ASC` | 401 | 只读 | 无 | TC-02 |
+| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | `page`、`size`、`keyword?` | 200 `CourseStudentView` 摘要列表，按 `publishedAt DESC, courseId ASC` | 401；关键词查询依赖不可用时 503 `COURSE_SEARCH_UNAVAILABLE` | 只读 | 无 | TC-02、TC-28 |
 | C-03 | `GET /courses/{courseId}` | 学生；教师／管理员 | `materialType?`、`page`、`size` | 200 `CourseStudentView`，资料按 `bindingCreatedAt ASC, bindingId ASC` | 401、404（未开放或不存在） | 只读 | 无 | TC-02 |
 | C-04 | `GET /courses/{courseId}/sections/{sectionId}` | 学生；教师／管理员 | 无 | 200 `CourseSectionStudentView`，资料同 C-03 排序 | 401、404 | 只读 | 无 | TC-02 |
 | C-05 | `GET /courses/{courseId}/draft` | 当前维护教师、管理员 | 无 | 200 `CourseDraftView` | 401、403、404 | 只读 | 无 | TC-03 |
@@ -111,7 +113,7 @@ Version-Datetime: 2026-12-05T18:40:00+08:00
 
 ### C-16 查看课程维护待办
 
-详情中有获准展示的当前负责人时返回头像入口 `GET /api/v1/maintenance-items/{itemId}/assignee/avatar`。读取沿用 C-16 对该事项的当前授权，并从事项解析当前负责人。事项或身份不可见，以及无头像，统一返回 404（缺有效会话为 401）；成功代理返回头像并设置 `Cache-Control: no-store`。[业务头像授权](../key-designs/邮箱验证与账号资料.md#业务视图中的头像授权)
+详情中有获准展示的当前负责人时返回头像入口 `GET /api/v1/maintenance-items/{itemId}/assignee/avatar`。读取沿用 C-16 对该事项的当前授权，并从事项解析当前负责人。事项或身份不可见，以及无头像，统一返回 404（缺有效会话为 401）；成功返回头像的短期 OSS GET 签名，浏览器直读；签发响应设置 `Cache-Control: no-store`。[业务头像授权](../key-designs/邮箱验证与账号资料.md#业务视图中的头像授权)
 
 | 项目 | 内容 |
 |---|---|

@@ -87,7 +87,7 @@ package "问答与引用" {
 
 Material "1" *-- "0..*" MaterialVersion : 版本序列
 Material "1" o-- "0..1" MaterialVersion : 当前可用版
-MaterialVersion "1" *-- "1..*" File
+MaterialVersion "1" *-- "1" File
 MaterialVersion "1" *-- "0..1" MaterialReview : 审核决定
 Material "0..*" -- "0..*" Course : 课程绑定（仅草稿侧，见 CL-02）
 Material "0..*" -- "1" User : 当前维护人，课程绑定不改变
