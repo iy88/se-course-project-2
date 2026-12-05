@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.7
-Version-Datetime: 2026-12-05T10:28:17+08:00
+Version: 0.1.8
+Version-Datetime: 2026-12-05T10:56:40+08:00
 -->
 
 # TASK-002 账号教师资格与公共工程骨架
@@ -56,3 +56,7 @@ Version-Datetime: 2026-12-05T10:28:17+08:00
 ## PR #30 补充交付
 
 按 [PR #30 评论](https://github.com/iy88/se-course-project-2/pull/30#issuecomment-7418098470)同步 [邮箱验证与账号资料](../detailed-design/key-designs/邮箱验证与账号资料.md)、[双端前端与质量门禁](../detailed-design/key-designs/双端前端与质量门禁.md) 和 TC-A-29—40。邮件与站内通知独立，公共执行设施见 #32，流式分发见 #31。忘记密码和新旧邮箱换绑见 DEC-114、A-18／27／28；注册和忘记密码前端校验两次密码一致。
+
+## 公共安全交接
+
+按 DEC-112 由账号模块维护本人头像及按既有身份可见性读取。公共 HTTP、浏览器隔离与双 SPA 范围对齐见 [D0 公共安全架构](../detailed-design/key-designs/公共安全架构与AI安全边界.md)，账号开发沿用 #12 的 Session、CSRF、状态、邮件和限流契约。
