@@ -45,7 +45,7 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ### 跨存储恢复事实
 
-`qa_recovery_tombstone` 镜像 OSS `recovery-ledger/v1/` 的安全关键事实，主键 `operation_id`，记录类别、目标 ID、预期 revision、occurredAt、ledger key/digest 和最近恢复 epoch 的保存结果。`qa_recovery_checkpoint` 保存最后核验的 ledger key、摘要和检查点时间。OSS ledger 才是 PG 恢复点之后的独立追加事实；PG 行丢失时由 ledger 重建，不能用恢复后的 PG 中“无删除记录”反证安全。
+`qa_recovery_tombstone` 镜像 OSS `recovery-ledger/v1/` 的安全关键事实，主键 `operation_id`，记录类别、目标 ID、预期 revision、状态 `PREPARED/COMMITTED/ABORTED`、occurredAt、ledger key/digest 和最近恢复 epoch 的保存结果。`PREPARED` 仅代表待确认意图；只有 `COMMITTED` 可用于恢复删除/撤下。`qa_recovery_checkpoint` 保存最后核验的 ledger head key、ETag、连续序号、摘要和检查点时间。恢复必须从 checkpoint+1 校验到 head 的 hash 链和未决 PREPARED；尾部无法证明完整时隔离受影响范围。OSS ledger 才是 PG 恢复点之后的独立追加事实，不能用恢复后的 PG 中“无删除记录”反证安全。
 
 ## OSS 对象层
 

@@ -82,8 +82,9 @@
 | TC-QA-25 | 令 PG 恢复到较早时点而 ES/OSS 仍较新，推进 `searchRecoveryEpoch` 并隔离旧 Session、任务租约和投影验证。核对较新 ES 文档不能让已撤下资料复活，较旧 PG 不能错误清理仍被新权威绑定的 OSS 对象；完成对账、重建和恢复准入后才开放材料型问答。 |
 | TC-QA-26 | 在同机回环和受控容器网络分别验证 ES 认证、最小权限、9200/9300 公网隔离和日志脱敏。非回环 `--listen` 或关闭认证必须有显式安全复核；授权错误和 HTTP/TLS 环境变化不能沿用同机明文配置。 |
 | TC-QA-27 | Worker A 持有旧租约写入 buildAttempt A，Worker B 接管后写 attempt B 并激活。确认 A 在激活后到达的 Bulk manifest/切片只写 A scope，线上 B 文档、manifest 和查询结果不变。另验证同一 attempt 内重试幂等，换 attempt 后旧文档可按 scope 清理。 |
-| TC-QA-28 | 在恢复点之后提交资料撤下、会话删除、消息软删和账号停用，再恢复较早 PG。OSS recovery ledger 必须先覆盖这些 tombstone，资料不进 BM25/kNN、历史不显示、账号继续拒绝；ledger 对象缺失、checkpoint 序列有缺口或 OSS 不可读时保持对应范围隔离，不能以恢复后的 PG 状态恢复资格。 |
+| TC-QA-28 | 在恢复点之后提交资料撤下、会话删除、消息软删和账号停用，再恢复较早 PG。只有 OSS recovery ledger 中带 PG 提交证据的 `COMMITTED` 对象可用于覆盖：资料不进 BM25/kNN、历史不显示、账号继续拒绝；`PREPARED` 未决、head/连续序号/hash 链有缺口或 OSS 不可读时保持对应范围隔离，不能以恢复后的 PG 状态或未决意图恢复/永久删除资格。 |
 | TC-QA-29 | 活动 scope 超过 ES `terms` 上限时按互斥 cohort 查询，先分别合并 BM25 `search_after` 与 kNN 扩大的 `k/num_candidates` 全局排名，再做 RRF。确认 cohort 顺序不改变结果；只有少量合格候选返回“证据不足”，任一 cohort 失败/超时则返回依赖错误而不归因为资料不足。 |
-| TC-QA-30 | 按依赖矩阵逐一模拟 PG、Redis、ES、OSS、SMTP、Embedding、Rerank 和 LLM 失败/恢复。核对用户错误、是否可重试、SSE 终态、任务保留、发送前鉴权和恢复顺序；不得自动绕过鉴权、把 Rerank/LLM 失败伪装为成功、把 Embedding 失败当成资料不足，或用恢复后的 PG 绕过 OSS recovery ledger。 |
+| TC-QA-30 | 按依赖矩阵逐一模拟 PG、Redis、ES、OSS、SMTP、Embedding、Rerank 和 LLM 失败/恢复。核对用户错误、是否可重试、SSE 终态、任务保留、发送前鉴权和恢复顺序；LLM 明确可重试且无可见输出时只在原回答版本内新增实际调用，已有输出或受理未知时不自动重发，人工重试才新增同级回答版本。不得把 Rerank/LLM 失败伪装为成功、把 Embedding 失败当成资料不足，或用恢复后的 PG 绕过 ledger。 |
+| TC-QA-31 | 写入 OSS `PREPARED` 后分别让 PG 返回 409、事务回滚、提交成功但 `COMMITTED`/head 更新失败，随后从更早 PG 恢复。409/回滚不得成为永久删除事实；提交未知的目标保持隔离；补登 `ABORTED` 或可证明 `COMMITTED` 后才解除。让最后一条 commit 写成功但 head 未更新，验证序号尾部不完整时不能宣告恢复完成。 |
 | TC-MODEL-01 | 分别用支持与缺少原生批量的 Provider 提交同一批输入，核对结果映射和部分失败。用两个模型跨实例运行，验证模型 A 耗尽额度或遇到 429 时模型 B 的配额未受影响。同一模型经不同业务或 API Key 调用时合并扣减账号额度；有业务空间限额时也须满足。模拟瞬时错误、鉴权失败和截止到期，验证退避、成功项不重发及错误终态 |
 | TC-MODEL-02 | 在记录终态后、回调送达前重启实例，再模拟回调重复、失败重投和旧版本任务晚到。业务状态仅更新一次，旧索引不得发布。流式问答输出一段后中断时保留已持久化内容，后端不自动拼接新调用 |
