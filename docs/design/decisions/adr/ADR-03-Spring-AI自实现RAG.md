@@ -2,7 +2,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | 袁尚峰于 2026-12-05 选择 Elasticsearch 统一检索路线，纳入 D0 设计。版本、参数和容量按 Q-01 与实现验证。 |
+| 状态 | 已确认，纳入 DB-01。袁尚峰于 2026-12-05 选择 Elasticsearch 统一检索路线，纳入 D0 设计。版本、参数和容量按 Q-01 与实现验证。 |
 | 关联 | [Issue #11](https://github.com/iy88/se-course-project-2/issues/11)、[Issue #33](https://github.com/iy88/se-course-project-2/issues/33)、[TASK-001](../../tasks/TASK-001-问答与技术验证及发布存储.md)、[Q-01](../questions/Q-01-LLM与RAG选型.md) |
 | 生效范围 | 项目后端自行编排索引、召回、重排、多模态上下文和回答生成。百炼提供模型推理 API。项目 OSS 保存原始文件与资料模块生成的派生图。 |
 

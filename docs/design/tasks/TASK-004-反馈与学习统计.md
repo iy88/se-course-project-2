@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.6
-Version-Datetime: 2026-12-04T22:13:53+08:00
+Version: 0.1.7
+Version-Datetime: 2026-12-05T17:00:00+08:00
 -->
 
 # TASK-004 反馈与学习统计
@@ -16,7 +16,7 @@ Version-Datetime: 2026-12-04T22:13:53+08:00
 | 事务、权限与幂等 | 反馈关联原具体问答／引用版本，使用处理者当前权限。没有合格维护人时交管理员。首次实际访问以学生和业务对象去重，明确并发及重复投递语义。 |
 | 变更评审触发条件 | 反馈分派或留存规则、活动产生点、去重口径或 LLM 调用统计字段变化。 |
 | 分支与 PR | 按 D0 任务模板，从约定的 `design` 起点拆批开分支并提交 Draft PR。起点提交、分支及批次待分派时登记。每个设计 PR 均须在 GitHub 的 Reviewers 中请求袁尚峰（`iy88`）review。此要求写入对应 Issue。 |
-| 协作入口与状态 | Issue #14（本卡对应）；D0 设计稿已提交，待袁尚峰复核。分支与 Draft PR 由本人按实施约定创建。 |
+| 协作入口与状态 | [Issue #14](https://github.com/iy88/se-course-project-2/issues/14) 对应工作包；D0 设计已通过 [PR #22](https://github.com/iy88/se-course-project-2/pull/22) 合入。 |
 
 ## 交付范围
 

@@ -1,13 +1,13 @@
 <!--
-Version: 0.1.6
-Version-Datetime: 2026-12-04T20:53:19+08:00
+Version: 0.1.7
+Version-Datetime: 2026-12-05T17:00:00+08:00
 -->
 
 # Q-01 LLM 与 RAG 技术选型
 
 | 字段 | 内容 |
 |---|---|
-| 状态与负责人 | 袁尚峰已完成 D0 选型并采用 Elasticsearch 路线，见 [ADR-03](../adr/ADR-03-Spring-AI自实现RAG.md) 与 [Issue #33](https://github.com/iy88/se-course-project-2/issues/33)。MVP 候选方案实验作为实现参考，真实 ES、发布恢复和多实例集成检查纳入实现阶段。 |
+| 状态与负责人 | 选型已收口。袁尚峰已完成 D0 选型并采用 Elasticsearch 路线，见 [ADR-03](../adr/ADR-03-Spring-AI自实现RAG.md) 与 [Issue #33](https://github.com/iy88/se-course-project-2/issues/33)。MVP 候选方案实验作为实现参考，真实 ES、发布恢复和多实例集成检查纳入实现阶段。 |
 | 已定方案 | Spring AI 自实现 RAG，Elasticsearch 统一 BM25 与 kNN 混合召回；PostgreSQL 保存业务事实、发布指针和 `vector` 类型向量快照，不建 pgvector ANN 索引；阿里云百炼通用多模态 LLM、Embedding、Reranker API 提供推理；阿里云 OSS 保存原件和图像。 |
 | 需求依据 | [RB-01 功能清单](../../../requirements/02-用户需求.md) FR-04／05／06。多模态回答和会话附件纳入 TASK-001 本轮设计。 |
 | 实现阶段验证 | 模型配置、Spring AI 与项目 Java／Spring Boot 组合、目标 Elasticsearch/Java Client 兼容、索引发布与恢复、解析与切片、BM25/kNN/重排参数、图文回答质量、流式表现与费用。 |

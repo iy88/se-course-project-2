@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.8
-Version-Datetime: 2026-12-05T10:56:40+08:00
+Version: 0.1.9
+Version-Datetime: 2026-12-05T17:00:00+08:00
 -->
 
 # TASK-002 账号教师资格与公共工程骨架
@@ -16,7 +16,7 @@ Version-Datetime: 2026-12-05T10:56:40+08:00
 | 事务、权限与幂等 | 角色和资格由服务端校验。明确登录后改密、停用、注销与现有会话撤销的事务关系；停用后拒绝登录及改密，覆盖 CSRF 和依赖失效情形。 |
 | 变更评审触发条件 | 角色、资格迁移、会话撤销、共享鉴权或 Flyway 工程入口变化。 |
 | 分支与 PR | 分支 `design/issue-12-account-engineering`，起点 `main@9493e9d`；Draft PR #30 已提交，Reviewers 请求袁尚峰（`iy88`）review。 |
-| 协作入口与状态 | Issue [#12](https://github.com/iy88/se-course-project-2/issues/12) 已分派给金婉怡；D0 设计进行中；设计复核待 PR。 |
+| 协作入口与状态 | Issue [#12](https://github.com/iy88/se-course-project-2/issues/12) 由金婉怡负责；D0 设计已通过 [PR #30](https://github.com/iy88/se-course-project-2/pull/30) 合入。 |
 
 ## 交付登记
 
@@ -27,7 +27,7 @@ Version-Datetime: 2026-12-05T10:56:40+08:00
 | 公共工程骨架 | [公共工程骨架与迁移入口](../../design/detailed-design/key-designs/公共工程骨架与迁移入口.md) |
 | 测试设计 | [账号与公共工程骨架测试设计](../../design/test-cases/账号与公共工程骨架.md) |
 | 公共契约登记 | [公共契约交付清单](../detailed-design/03-公共契约交付清单.md)的 TASK-002 对接草案 |
-| 设计决定 | 关键设计 D-01—D-16；工程骨架 E-01—E-08；均待设计复核 |
+| 设计决定 | 关键设计 D-01—D-16、工程骨架 E-01—E-09；公共运行时按 ADR-06，细项状态及待验证内容见对应关键设计 |
 | 输入版本 | RB-01 0.1.66；UC-08 0.1.2；US-01 0.1.3；ST-04／CL-04 0.1.1；公共契约清单 0.1.13；共享接口约定 0.1.6 |
 | 未覆盖 | 业务代码、实际迁移脚本、CI／Jenkins 配置、真实 PostgreSQL／Redis／Playwright 执行、前端组件实现 |
 

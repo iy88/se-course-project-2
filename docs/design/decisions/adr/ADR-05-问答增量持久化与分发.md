@@ -1,6 +1,6 @@
 # ADR-05 问答增量持久化与分发
 
-2026-12-05，D0 提案，待团队复核。适用范围为 TASK-001 的问答流式链路。[Issue #31](https://github.com/iy88/se-course-project-2/issues/31)
+2026-12-05 已确认，纳入 DB-01。适用范围为 TASK-001 的问答流式链路。[Issue #31](https://github.com/iy88/se-course-project-2/issues/31)
 
 ## 负载模型与取舍
 
