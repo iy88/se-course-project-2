@@ -7,5 +7,6 @@ dist/
 
 # Local benchmark results
 /benchmark/*.json
+!/benchmark/short-1000-queries.json
 /benchmark/*.tsv
 /benchmark/recall-lexical-plans-*.txt

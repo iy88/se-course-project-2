@@ -22,15 +22,17 @@ final class DocumentIndex {
     private final TransactionTemplate transactions;
     private final ModelGateway models;
     private final JsonMapper json;
+    private final LexicalIndex lexical;
     private final String embeddingIdentity;
     private final String generation;
 
     DocumentIndex(JdbcClient jdbc, TransactionTemplate transactions, ModelGateway models, JsonMapper json,
-            RagApplication.Settings settings) {
+            RagApplication.Settings settings, LexicalIndex lexical) {
         this.jdbc = jdbc;
         this.transactions = transactions;
         this.models = models;
         this.json = json;
+        this.lexical = lexical;
         embeddingIdentity = settings.embeddingIdentity();
         generation = "local-documents:" + ModelGateway.DIMENSIONS + ":" + embeddingIdentity;
     }
@@ -135,6 +137,7 @@ final class DocumentIndex {
             VectorChunk.insertAll(jdbc, models, generation, embeddingIdentity, chunks);
             current.ifPresent(previous -> delete(previous.version()));
             save(document, version);
+            lexical.publish(jdbc, generation, version);
             return result(document, version, false);
         }));
     }
@@ -186,6 +189,11 @@ final class DocumentIndex {
                     """, version).param("chunk", key(version, link.chunkId())).param("image", link.imageId())
                     .param("ordinal", link.ordinal()).param("relationship", link.relationship().name()).update();
         }
+    }
+
+    List<String> activeVersionIds() {
+        return jdbc.sql("SELECT version_id::text FROM rag_mvp_imports WHERE generation = :generation")
+                .param("generation", generation).query(String.class).list();
     }
 
     Map<String, ChunkSource> sourcesForChunks(List<String> chunkIds) {

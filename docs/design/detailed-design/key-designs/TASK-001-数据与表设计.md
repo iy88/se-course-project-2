@@ -1,6 +1,6 @@
 # TASK-001 数据与表设计
 
-D0 草案 0.3.4。表名、字段、键、约束、读写事务和迁移验证属于详细设计。袁尚峰负责问答、索引同步、模型调用、提问活动与 OSS 对象层。用户、课程／节、资料／资料版本、反馈分派、统计聚合和 Flyway 编号使用对应工作包契约。后文用 UUID 表示本包主键，外包标识类型沿用所属模块确认结果。时间使用 `timestamptz`，事件和修订号用 `bigint`，正文用 `text`，可演进的结构化元数据用经应用校验的 `jsonb`。DDL 与迁移脚本在实现阶段落地，向量存储首选 PostgreSQL pgvector，目标环境兼容性按 Q-01 验证。资料引用与索引统一保存"资料版本＋文件＋文件内定位"，不保存浮动当前版。
+D0 草案 0.4.1。表名、字段、键、约束、读写事务和迁移验证属于详细设计。袁尚峰负责问答、索引同步、模型调用、提问活动与 OSS 对象层。用户、课程／节、资料／资料版本、反馈分派、统计聚合和 Flyway 编号使用对应工作包契约。后文用 UUID 表示本包主键，外包标识类型沿用所属模块确认结果。时间使用 `timestamptz`，事件和修订号用 `bigint`，正文用 `text`，可演进的结构化元数据用经应用校验的 `jsonb`。DDL 与迁移脚本在实现阶段落地。PostgreSQL 用 pgvector `vector` 类型保存文档向量但不建 ANN 索引，Elasticsearch 保存可重建检索投影。资料引用与索引统一保存"资料版本＋文件＋文件内定位"，不保存浮动当前版。
 
 ## 问答、消息和 SSE
 
@@ -29,19 +29,27 @@ D0 草案 0.3.4。表名、字段、键、约束、读写事务和迁移验证�
 
 模型模块的 `model_task` 记录业务关联、去重请求 ID、操作、供应商、实际模型配置、输入引用、状态及截止时间；按调用方与请求 ID 唯一。 `model_task_item` 按任务和子项 ID 唯一，记录输入顺序、状态、结果引用、下次可执行时间及租约代次。 `model_attempt` 按实际出站调用记录状态、错误、用量与供应商请求 ID；原生批量的同一次出站调用可关联多个子项。 `model_completion_event` 按任务终态唯一，记录事件 ID、投递状态、尝试次数和下次投递时间；问答成功的结果引用绑定不可变完成凭证，含生成、模型任务、实际调用、原 QA 执行代次和最终应提交批次，与 Model 成功结果和完成事件同事务持久化；业务处理记录以事件 ID 去重。模型执行记录与问答调用追溯按实际尝试 ID 关联，汇总时同一次调用只计一次。临时附件通过受限引用传递，事件载荷只含结果引用与必要状态。见[模型服务与异步任务](模型服务与异步任务.md)。
 
-## 自持 RAG 索引
+## Elasticsearch 检索投影与向量快照
 
 | 表 | 主字段 | 键、约束及访问路径 |
 |---|---|---|
-| `qa_embedding_generation` | `id, model_id, dimensions, state`；全库活动配置指针 `active_embedding_generation` | 构建中的代只接受暂存任务。激活事务核对所有当前可用资料的两路清单和提取快照，查询配置随指针切换。 |
-| `qa_index_sync` | `material_id, embedding_generation, publication_epoch?, source_revision, indexed_version_id?, extraction_attempt?` | 主键 `(material_id, embedding_generation)`。记录该全库代中本资料的有效发布目标或撤下状态。非活动全库代的就绪记录仅供全库激活校验。 |
-| `qa_lexical_readiness` | `material_id, embedding_generation, publication_epoch, lexical_recovery_epoch, commit_id, batch_id, chunk_count, chunk_digest` | 按发布目标和读视图世代标识。执行器重开索引时推进 PostgreSQL 中的全局读视图世代；旧世代的证明失效。候选全库激活前从当前 Searcher 核对完整清单；零条目标必须有 Lucene 清单标记及向量侧零条清单。 |
-| `qa_index_job` | `material_id, embedding_generation, publication_epoch, expected_publication_epoch?, source_revision, target_version_id?, extraction_attempt?, operation, state, lease_epoch, lease_until?, retry_count, next_retry_at?` | 目标键 `(material_id, embedding_generation, publication_epoch)`；每个资料和全库代内发布代单调分配，同一意图重放用原目标。撤下意图与状态同事务持久化。发布任务比较预期活动指针、源修订、提取快照及租约后提交；旧全库代的迟到任务不可发布。 |
-| `qa_index_chunk` | `id, material_id, embedding_generation, publication_epoch, material_version_id, material_file_id, ordinal, text, locator, processing_version, embedding` | 唯一 `(material_id, embedding_generation, publication_epoch, ordinal)`。切片 ID 在同发布目标内重放稳定；按全库代固定模型和维度，按精确发布目标查询及清理。 |
-| `qa_index_image` | `id, material_id, embedding_generation, publication_epoch, material_version_id, material_file_id, extraction_attempt, derivative_id?, object_id, locator, media_type` | 在发布目标、来源版本、文件内按图像标识唯一。独立图片绑定原件，文档图绑定冻结的派生对象；内容哈希相同的不同来源仍分开保留定位。 |
-| `qa_index_chunk_image` | `chunk_id, image_id, material_id, embedding_generation, publication_epoch, material_version_id, material_file_id, ordinal, relation_type` | 两端复合外键强制同一发布目标、资料版本及文件；按切片批量读取，一图可关联多块。按 KD-03 冻结的跨页关系分别保留文字页与图页。 |
+| `qa_embedding_generation` | `id, model_id, dimensions, es_index_name, mapping_version, search_recovery_epoch, state`；全库活动配置指针 `active_embedding_generation` | 每个代对应独立 ES 索引和固定 mapping/dimension。激活事务核对所有当前可用资料的 ES manifest、PG 向量快照和提取快照，查询配置与活动指针一起切换。 |
+| `qa_index_sync` | `material_id, embedding_generation, publication_epoch?, active_build_attempt?, source_revision, indexed_version_id?, extraction_attempt?` | 主键 `(material_id, embedding_generation)`。记录该全库代中本资料的逻辑发布目标和当前活动 build attempt，或撤下状态。非活动全库代的就绪记录仅供全库激活校验。 |
+| `qa_es_projection` | `material_id, embedding_generation, publication_epoch, build_attempt, source_revision, scope_key, index_name, chunk_count, chunk_digest, search_recovery_epoch, state, verified_at?` | 主键 `(material_id, embedding_generation, publication_epoch, build_attempt)`。每个不可变 attempt 独立记录 ES manifest、条数、摘要和恢复纪元；同一逻辑目标可保留多个构建记录。启动、节点恢复或快照回退时推进全库 `search_recovery_epoch`，旧验证失效。 |
+| `qa_index_job` | `material_id, embedding_generation, publication_epoch, build_attempt?, expected_publication_epoch?, source_revision, target_version_id?, extraction_attempt?, operation, state, lease_epoch, lease_until?, retry_count, next_retry_at?` | 目标键 `(material_id, embedding_generation, publication_epoch)`；每个资料和全库代内发布代单调分配，同一意图重放用原目标。Worker 获得租约后分配不可变 build attempt；租约接管换新 attempt，旧 Bulk 只能写旧 scope。 |
+| `qa_index_chunk` | `id, material_id, embedding_generation, publication_epoch, build_attempt, material_version_id, material_file_id, ordinal, text, locator, processing_version, embedding_model, embedding vector` | 唯一 `(material_id, embedding_generation, publication_epoch, build_attempt, ordinal)`。切片 ID 在同 attempt 内重放稳定；应用按 generation 校验模型和维度。`embedding` 不建立 HNSW、IVFFlat 或其他 pgvector 索引。 |
+| `qa_index_image` | `id, material_id, embedding_generation, publication_epoch, build_attempt, material_version_id, material_file_id, extraction_attempt, derivative_id?, object_id, locator, media_type` | 在 attempt、来源版本、文件内按图像标识唯一。独立图片绑定原件，文档图绑定冻结的派生对象；内容哈希相同的不同来源仍分开保留定位。 |
+| `qa_index_chunk_image` | `chunk_id, image_id, material_id, embedding_generation, publication_epoch, build_attempt, material_version_id, material_file_id, ordinal, relation_type` | 两端复合外键强制同一 attempt、资料版本及文件；按切片批量读取，一图可关联多块。按 KD-03 冻结的跨页关系分别保留文字页与图页。 |
 
-Lucene 切片文档保存切片 ID、资料版本和完整发布目标键；同批写入的清单标记保存该目标的批次 ID、切片条数及摘要。向量切片及图文关系与该目标一起暂存，校验同一冻结提取代和可用资格后发布。缺图修复保留全库 Embedding 代，只分配目标资料的新发布代，与新提取快照同事务切换。目录恢复及清理均按精确发布目标；问答只清理索引投影，OSS 对象由资料模块发起清理。实际图片输入记录版本、文件、原文位置及图像标识或摘要，图像字节不进入长期调用记录。详见[关键词与向量索引发布](问答与历史.md#关键词与向量索引发布)。
+Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest、条数和摘要记录检索投影；PG 向量快照及图文关系与该 attempt 一起暂存，校验同一冻结提取代和可用资格后发布。新 attempt 激活后，旧 Worker 的迟到 Bulk 只能修改旧 scope，不能覆盖线上 manifest 或切片。Bulk 部分失败、`refresh=wait_for` 超时未知、旧租约和 PG 激活失败均不得误发布；重放按 attempt 和文档 ID 幂等。缺图修复保留全库 Embedding 代，只分配目标资料的新 publication epoch。ES 回退旧快照或 PG 恢复旧时点时推进 `search_recovery_epoch`，不得沿用旧验证。问答只清理 ES 投影，OSS 对象由资料模块发起清理。实际图片输入记录版本、文件、原文位置及图像标识或摘要，图像字节与完整向量不进入日志或长期调用记录。详见 [Elasticsearch 检索投影与恢复](Elasticsearch检索投影与恢复.md)。
+
+### 跨存储恢复事实
+
+`qa_recovery_tombstone` 镜像 OSS `recovery-ledger/v1/` 的安全关键事实，主键 `operation_id`，记录序号、操作类型（含撤下、删除、软删、停用、启用）、目标 ID、预期 revision、状态 `PREPARED/COMMITTED/ABORTED`、occurredAt、ledger key/digest 和最近恢复 epoch 的保存结果。PG 变更前先写 PREPARED 并推进 `registeredHead`；只有已解决连续前缀推进 `confirmedHead`。`COMMITTED` 另存 `pg_system_identifier`、`pg_timeline_id`、`pg_txid8`、`pg_commit_upper_lsn`、`commit_proof_state` 和 `proof_digest`；提交上界由提交成功且 WAL 耐久后的 `pg_current_wal_flush_lsn()` 取得，证明不可取得时保留已提交业务语义但不推进检查点。
+
+`qa_recovery_checkpoint` 保存 `pg_system_identifier`、`pg_timeline_id`、`base_backup_start_lsn`、`recovery_target_lsn`、备份时间、`snapshotConfirmedSeq`、`snapshotRegisteredSeq`、两个 head 的 key/ETag/摘要及检查点 `proof_digest`，并在备份目录另存不可变清单。`snapshotConfirmedSeq` 只取目标 LSN、时间线和事务证据支持的连续已解决前缀；`ABORTED` 可越过，`COMMITTED` 必须满足 `pg_commit_upper_lsn <= recovery_target_lsn` 且恢复后事务状态可证明为已提交，首个未决或证明不足项即停止。不得使用检查点之后读取的 `confirmedHead` 回填该下界。
+
+恢复回放下界是 `snapshotConfirmedSeq+1`，上界是恢复时当前 `registeredHead`；不能从 snapshotRegisteredSeq 或当前 confirmedHead 之后开始。没有匹配且证明完整的检查点时，使用同一 system identifier 上较早的可信检查点幂等重放。只应用 COMMITTED，未决 PREPARED 隔离；回放按序号允许合法 ENABLE 覆盖较早 DISABLE。OSS ledger 才是 PG 恢复点之后的独立追加事实，不能用恢复后的 PG 中“无删除记录”反证安全。
 
 ## OSS 对象层
 

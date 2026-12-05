@@ -8,6 +8,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +17,7 @@ import java.util.regex.Pattern;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.rag.Query;
 import org.springframework.ai.rag.retrieval.search.DocumentRetriever;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.core.io.Resource;
@@ -33,6 +35,7 @@ final class CorpusIndex implements DocumentRetriever, ApplicationRunner {
     private final TransactionTemplate transaction;
     private final ModelGateway models;
     private final DocumentIndex uploads;
+    private final LexicalIndex lexical;
     private final TransactionTemplate reads;
     private final List<VectorChunk> chunks;
     private final String embeddingIdentity;
@@ -40,15 +43,19 @@ final class CorpusIndex implements DocumentRetriever, ApplicationRunner {
     private volatile boolean ready;
 
     CorpusIndex(JdbcClient jdbc, TransactionTemplate transaction, ModelGateway models,
-            RagApplication.Settings settings, ResourcePatternResolver resources, DocumentIndex uploads) throws IOException {
+            RagApplication.Settings settings, ResourcePatternResolver resources, DocumentIndex uploads,
+            @Value("${rag.corpus-location:classpath:/corpus/*.md}")
+            String corpusLocation,
+            LexicalIndex lexical) throws IOException {
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.models = models;
         this.uploads = uploads;
+        this.lexical = lexical;
         this.reads = new TransactionTemplate(Objects.requireNonNull(transaction.getTransactionManager()));
         this.reads.setReadOnly(true);
         this.reads.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
-        Resource[] files = resources.getResources("classpath:/corpus/*.md");
+        Resource[] files = resources.getResources(corpusLocation);
         Arrays.sort(files, Comparator.comparing(file -> Objects.requireNonNull(file).getFilename(),
                 Comparator.nullsFirst(Comparator.naturalOrder())));
         List<VectorChunk> sourceChunks = new ArrayList<>();
@@ -97,10 +104,11 @@ final class CorpusIndex implements DocumentRetriever, ApplicationRunner {
             uploads.createSchema();
             int stored = jdbc.sql("SELECT count(*) FROM rag_mvp_chunks WHERE generation = :generation")
                     .param("generation", generation).query(Integer.class).single();
-            if (stored == chunks.size()) {
-                return;
+            if (stored != chunks.size()) {
+                VectorChunk.insertAll(jdbc, models, generation, embeddingIdentity, chunks);
             }
-            VectorChunk.insertAll(jdbc, models, generation, embeddingIdentity, chunks);
+            lexical.publish(jdbc, generation, null);
+            lexical.publish(jdbc, uploads.generation(), null);
         });
         ready = true;
     }
@@ -119,7 +127,7 @@ final class CorpusIndex implements DocumentRetriever, ApplicationRunner {
         long embeddingNanos = System.nanoTime() - embeddingStart;
         String vector = VectorChunk.asVector(embedding);
         return Objects.requireNonNull(reads.execute(status -> {
-            long sqlStart = System.nanoTime();
+            long searchStart = System.nanoTime();
             var documents = jdbc.sql("""
                     SELECT chunk_id, source_title, section_title, body,
                            1 - (embedding <=> CAST(:vector AS vector)) AS similarity
@@ -135,10 +143,34 @@ final class CorpusIndex implements DocumentRetriever, ApplicationRunner {
                             .metadata(Map.of("title", rs.getString("source_title"),
                                     "section", rs.getString("section_title")))
                             .score(rs.getDouble("similarity")).build()).list();
-            long sqlNanos = System.nanoTime() - sqlStart;
+            var candidates = new HashMap<String, Document>();
+            for (var document : documents) {
+                candidates.put(document.getId(), document);
+            }
+            var keyword = lexical.find(query.text(), generation, uploads.generation(),
+                    uploads.activeVersionIds(), RECALL_LIMIT);
+            for (var document : keyword) {
+                candidates.putIfAbsent(document.getId(), document);
+            }
+            var scores = new HashMap<String, Double>();
+            for (var list : List.of(keyword, documents)) {
+                for (int i = 0; i < list.size(); i++) {
+                    scores.merge(list.get(i).getId(), 1.0 / (61 + i), Double::sum);
+                }
+            }
+            documents = scores.entrySet().stream()
+                    .sorted(Map.Entry.<String, Double>comparingByValue(Comparator.reverseOrder())
+                            .thenComparing(Map.Entry.comparingByKey()))
+                    .limit(RECALL_LIMIT)
+                    .map(entry -> {
+                        var source = candidates.get(entry.getKey());
+                        return Document.builder().id(source.getId()).text(source.getText())
+                                .metadata(source.getMetadata()).score(entry.getValue() * 30.5).build();
+                    }).toList();
+            long searchNanos = System.nanoTime() - searchStart;
             var sources = uploads.sourcesForChunks(documents.stream()
                     .map(document -> Objects.requireNonNull(document).getId()).toList());
-            return new Retrieval(documents, sources, embeddingNanos, sqlNanos);
+            return new Retrieval(documents, sources, embeddingNanos, searchNanos);
         }));
     }
 
@@ -166,5 +198,5 @@ final class CorpusIndex implements DocumentRetriever, ApplicationRunner {
     }
 
     record Retrieval(List<Document> documents, Map<String, DocumentIndex.ChunkSource> sources,
-            long embeddingNanos, long sqlNanos) {}
+            long embeddingNanos, long searchNanos) {}
 }

@@ -39,6 +39,21 @@ final class RagController {
                 "contextLimit", RagService.CONTEXT_LIMIT);
     }
 
+    @PostMapping("/api/recall")
+    Map<String, Object> recall(@RequestBody PromptRequest request) {
+        String question = request.prompt() == null ? "" : request.prompt().strip();
+        if (question.isEmpty() || question.length() > MAX_PROMPT_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入 1–1200 字的问题。");
+        }
+        if (!corpus.isReady()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "语料索引正在初始化。");
+        }
+        long start = System.nanoTime();
+        var result = rag.recall(question);
+        return Map.of("hits", result.hits(), "embeddingMs", milliseconds(result.embeddingNanos()),
+                "retrievalMs", milliseconds(result.searchNanos()), "recallMs", milliseconds(System.nanoTime() - start));
+    }
+
     @PostMapping(value = "/api/ask", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     ResponseEntity<SseEmitter> ask(@RequestBody PromptRequest request) {
@@ -90,7 +105,7 @@ final class RagController {
                 send(emitter, "delta", Map.of("text", text));
             });
             long end = System.nanoTime();
-            var timings = new Timings(milliseconds(recalled.embeddingNanos()), milliseconds(recalled.sqlNanos()),
+            var timings = new Timings(milliseconds(recalled.embeddingNanos()), milliseconds(recalled.searchNanos()),
                     milliseconds(recallNanos), milliseconds(rerankNanos), milliseconds(contextNanos),
                     milliseconds(firstDeltaNanos.get()), milliseconds(end - generationStart),
                     milliseconds(end - requestStart));
@@ -129,6 +144,6 @@ final class RagController {
 
     record PromptRequest(String prompt) {}
 
-    record Timings(double embedding, double pgvector, double recall, double rerank, double context,
+    record Timings(double embedding, double search, double recall, double rerank, double context,
             double generationFirstDelta, double generation, double serverTotal) {}
 }
