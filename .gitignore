@@ -12,3 +12,5 @@ __pycache__/
 /backend/**/target/
 /frontend/**/node_modules/
 /frontend/apps/*/dist/
+
+/.vscode/
