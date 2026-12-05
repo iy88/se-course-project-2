@@ -52,6 +52,6 @@
 
 ## 备选与取舍
 
-百炼 Embedding 可直接用于本地自持索引，但知识库 `index/create_v2` 当前不接受 Flash Embedding，托管知识库仍由平台控制切片和排序。选择自持 Elasticsearch，使版本资格、切片与图片关系、临时附件边界和多模态上下文都由项目定义，并允许两个同构应用实例共享同一个检索服务。Elasticsearch 不可用时材料型 RAG 失败关闭，不能把空检索结果当作资料不足；项目承担索引发布、恢复验证、容量和运行维护成本。
+百炼 Embedding 可直接用于本地自持索引，但知识库 `index/create_v2` 当前不接受 Flash Embedding，托管知识库仍由平台控制切片和排序。选择自持 Elasticsearch，使版本资格、切片与图片关系、临时附件边界和多模态上下文都由项目定义，并允许两个同构应用实例共享同一个检索服务。Elasticsearch 不可用时材料型 RAG 返回依赖不可用错误；项目承担索引发布、恢复验证、容量和运行维护成本。
 
 [Spring AI RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html) · [Elasticsearch Java Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) · [官方 DashScope SDK](https://help.aliyun.com/zh/model-studio/install-sdk) · [多模态流式输出](https://help.aliyun.com/zh/model-studio/stream) · [文本向量化](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) · [重排序](https://help.aliyun.com/zh/model-studio/text-rerank-api) · [OSS 生命周期](https://help.aliyun.com/zh/oss/user-guide/overview-54/)
