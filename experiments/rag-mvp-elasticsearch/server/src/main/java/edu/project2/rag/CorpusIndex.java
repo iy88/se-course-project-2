@@ -97,7 +97,7 @@ final class CorpusIndex implements DocumentRetriever, ApplicationRunner {
                         section_title text NOT NULL,
                         body text NOT NULL,
                         embedding_model text NOT NULL,
-                        embedding text NOT NULL,
+                        embedding vector(1024) NOT NULL,
                         PRIMARY KEY (generation, chunk_id)
                     )
                     """).update();

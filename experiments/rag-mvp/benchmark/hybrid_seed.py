@@ -20,7 +20,7 @@ def source_records(path):
         yield f'{path.name}#{ordinal}', title, section, body.strip()
 
 
-def seed(args):
+def seed(args, model):
     docs = args.directory / 'docs'
     docs.mkdir(exist_ok=True)
     files = sorted(docs.glob('benchmark-*.md'))
@@ -39,7 +39,7 @@ def seed(args):
                   if '=' in line and not line.lstrip().startswith('#'))
     workspace = values['DASHSCOPE_WORKSPACE_ID'].strip()
     region = values.get('DASHSCOPE_REGION', 'cn-beijing').strip()
-    model_identity = f'https://{workspace}.{region}.maas.aliyuncs.com/api/v1|{MODEL}'
+    model_identity = f'https://{workspace}.{region}.maas.aliyuncs.com/api/v1|{model}'
     digest = hashlib.sha256((model_identity + '\0' + '1024').encode())
     for identifier, title, section, body in records:
         digest.update(f'\0{identifier}\0{title} / {section}\n{body}'.encode())
@@ -49,7 +49,7 @@ def seed(args):
     def vectorize(batch):
         texts = [f'{title} / {section}\n{body}' for _, title, section, body in batch]
         response = call('/api/v1/services/embeddings/text-embedding/text-embedding',
-                        {'model': MODEL, 'input': {'texts': texts},
+                        {'model': model, 'input': {'texts': texts},
                          'parameters': {'text_type': 'document', 'dimension': 1024}})
         vectors = sorted(response['embeddings'], key=lambda row: row.get('index', row.get('text_index')))
         assert len(vectors) == len(batch)
@@ -64,8 +64,9 @@ def seed(args):
           psycopg.connect(args.new, autocommit=True) as new,
           ThreadPoolExecutor(max_workers=args.workers) as workers):
         old.execute('CREATE EXTENSION IF NOT EXISTS vector')
+        new.execute('CREATE EXTENSION IF NOT EXISTS vector')
         old.execute(sql.format('vector(1024)'))
-        new.execute(sql.format('text'))
+        new.execute(sql.format('vector(1024)'))
         counts = [db.execute('SELECT count(*) FROM rag_mvp_chunks WHERE generation=%s',
                              (generation,)).fetchone()[0] for db in (old, new)]
         if counts[0] != counts[1]:
@@ -91,4 +92,6 @@ if __name__ == '__main__':
     parser.add_argument('--old', required=True)
     parser.add_argument('--new', required=True)
     parser.add_argument('--workers', type=int, default=12)
-    seed(parser.parse_args())
+    parser.add_argument('--model', default=MODEL)
+    args = parser.parse_args()
+    seed(args, args.model)

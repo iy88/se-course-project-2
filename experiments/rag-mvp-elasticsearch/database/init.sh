@@ -5,7 +5,7 @@ if [[ $# -eq 1 && ( $1 == --help || $1 == -h ) ]]; then
   printf '%s\n' \
     '用法：bash experiments/rag-mvp/database/init.sh' \
     '连接本机 PostgreSQL（127.0.0.1，默认端口 5432，可用 PGPORT 覆盖）。' \
-    '请输入有权建库的 PostgreSQL 管理员账号。' \
+    '请输入有权建库并安装 vector 扩展的 PostgreSQL 管理员账号。' \
     '服务器要求密码时，由 psql 隐藏输入。' \
     '初始化 project2_rag_es，可以重复执行。'
   exit 0

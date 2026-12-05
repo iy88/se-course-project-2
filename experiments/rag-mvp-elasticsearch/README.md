@@ -1,6 +1,6 @@
 # Project2 RAG 实验台 · Elasticsearch
 
-实验目录为 `experiments/rag-mvp-elasticsearch/`。后端使用 Java 27、Spring Boot 4.1.2、Spring AI、官方 DashScope Java SDK 和 PostgreSQL 18 和 Elasticsearch 9.5.x。页面由 Rsbuild 构建，直接由本地 Spring Boot 进程提供。
+实验目录为 `experiments/rag-mvp-elasticsearch/`。后端使用 Java 27、Spring Boot 4.1.2、Spring AI、官方 DashScope Java SDK、PostgreSQL 18 / pgvector 和 Elasticsearch 9.5.x。页面由 Rsbuild 构建，直接由本地 Spring Boot 进程提供。
 
 ## 1. 配置检索和模型服务
 
@@ -29,7 +29,7 @@ RAG_ES_INDEX=project2-rag-mvp-v2
 
 ## 2. 启动
 
-从本目录执行。先启动 Elasticsearch 和 PostgreSQL，首次建库时运行 `bash database/init.sh`。默认连接 `127.0.0.1:5432/project2_rag_es`，用当前 macOS 用户登录。如果本地 PostgreSQL 要求其他角色或密码，请在 `.env` 填 `RAG_DB_USER`、`RAG_DB_PASSWORD`。
+从本目录执行。先启动 Elasticsearch 和 PostgreSQL，并安装 pgvector（本机 Homebrew 环境为 `brew install pgvector`）；首次建库时运行 `bash database/init.sh`。默认连接 `127.0.0.1:5432/project2_rag_es`，用当前 macOS 用户登录。如果本地 PostgreSQL 要求其他角色或密码，请在 `.env` 填 `RAG_DB_USER`、`RAG_DB_PASSWORD`。
 
 ```bash
 pnpm --dir web install --frozen-lockfile
@@ -40,7 +40,7 @@ java -jar server/target/rag-server-0.1.0-SNAPSHOT.jar
 
 在 VS Code 中打开实验目录，使 Java 扩展从顶层 `pom.xml` 导入三个 Maven 模块。`mvn -B install` 会先构建各模块并将模块 JAR 安装到本机 Maven 仓库。已有项目提示 POM 变更时，刷新 Maven 项目以加载新的类路径。
 
-打开 [本地实验台](http://127.0.0.1:8092/)。实验台初次启动会从 classpath 读取六份虚构课程资料，按二级标题切片，批量生成 1024 维向量。语料或 Embedding 配置有变化时会创建新的语料代次。启动时从 PostgreSQL 的切片及向量快照同步 Elasticsearch 投影。新版 MVP 使用独立的 `project2_rag_es` 数据库，从内置语料和本次上传的文件建立索引。已有 `.env` 若设置了 `RAG_DB_URL`，请将它指向新数据库。
+打开 [本地实验台](http://127.0.0.1:8092/)。实验台初次启动会从 classpath 读取六份虚构课程资料，按二级标题切片，批量生成 1024 维向量。语料或 Embedding 配置有变化时会创建新的语料代次。PostgreSQL 用 `vector(1024)` 保存切片向量，但不创建 pgvector 向量索引；启动时把向量发布到 Elasticsearch kNN 索引。新版 MVP 使用独立的 `project2_rag_es` 数据库，从内置语料和本次上传的文件建立索引。已有 `.env` 若设置了 `RAG_DB_URL`，请将它指向新数据库。
 
 重新打包前先在运行后端的终端按 `Ctrl+C`。Spring Boot 进程在运行期间会继续从启动时的 JAR 读取类和资源。
 
@@ -55,7 +55,7 @@ java -jar server/target/rag-server-0.1.0-SNAPSHOT.jar
 1. **选择文件。** 在「资料入库」选择一份 PDF、Word、PowerPoint、Excel、PNG、JPEG、Markdown 或 TXT，点击「上传并索引」。单文件上限为 20 MiB。文件为空、无法解析或加密时，页面会提示原因。
 2. **提取文字和位置。** 系统在本机读文件，把正文、表格等内容拆成可检索的片段。每段记录在原文件中的位置，例如 PDF 页码、幻灯片编号、工作表行号或段落位置。
 3. **把图片关联到相应片段。** 例如，PDF 里的插图可以关联同页相邻的图题和附近的正文。独立图片会用文件名形成一个可检索的片段。扫描页可以保留图片，当前尚无 OCR，图中文字无法作为正文参与检索。
-4. **生成向量并入库。** 百炼的 `qwen3.7-text-embedding-flash` 为切片文字生成用于相似度检索的向量。PostgreSQL 保存切片、向量快照、来源位置、提取出的图片及图文关联。Elasticsearch 承载文本和向量检索。上传原件在处理结束后释放，流程无需 OSS。
+4. **生成向量并入库。** 百炼的 `qwen3.7-text-embedding-flash` 为切片文字生成用于相似度检索的向量。PostgreSQL 用 `vector(1024)` 保存切片、向量、来源位置、提取出的图片及图文关联，不建立 pgvector 向量索引。Elasticsearch 承载文本和向量检索。上传原件在处理结束后释放，流程无需 OSS。
 5. **查看入库结果。** 页面显示文件名、切片数、配图出现次数和解析警告。文件名、内容和解析规则都相同则复用已有索引。同名文件内容有变化时，新版本完整入库后再替换旧版本。
 
 ### 提问、检索和生成
@@ -84,7 +84,7 @@ java -jar server/target/rag-server-0.1.0-SNAPSHOT.jar
 
 - 从实验目录运行 `mvn -B -pl document -Dtest=DocumentParserTest#slidesLinkEachPictureToTextOnTheSameSlide test`，覆盖 `.ppt` 和 `.pptx` 的图片区域定位、同页文字绑定和跨页隔离。
 - 用 `RAG_MODE=demo` 启动后，上传含配图和文字的演示文稿。检索配图所在页的文字，核对结果中的幻灯片编号及预览图片。再上传修改过的同名文稿，核对新旧内容切换。
-- MVP 在检索前按 PostgreSQL 当前资料版本 过滤两路召回。被替换或写入失败的投影可能留在 ES 索引里。需要回收这些投影时，可将 MVP 切换到一个新的 `RAG_ES_INDEX` 并重启，由 PostgreSQL 快照重建当前数据。
+- MVP 在检索前按 PostgreSQL 当前资料版本 过滤两路召回。被替换或写入失败的投影可能留在 ES 索引里。需要回收这些投影时，可将 MVP 切换到一个新的 `RAG_ES_INDEX` 并重启，由 PostgreSQL 中的向量重建当前数据。
 
 ## 4. 对照实验
 

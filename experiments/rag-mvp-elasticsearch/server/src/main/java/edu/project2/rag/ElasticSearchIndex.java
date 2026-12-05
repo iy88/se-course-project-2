@@ -113,7 +113,8 @@ final class ElasticSearchIndex implements AutoCloseable {
         var fields = List.of("chunk_id", "title", "section", "body");
         var lexical = Map.of("size", limit, "_source", fields, "query", Map.of("bool", Map.of(
                 "filter", filter, "must", Map.of("multi_match", Map.of("query", text,
-                        "fields", List.of("title^2", "section", "body"))))));
+                        "fields", List.of("title", "section", "body"),
+                        "type", "cross_fields", "operator", "or")))));
         var semantic = Map.of("size", limit, "_source", fields, "knn",
                 Map.of("field", "embedding", "query_vector", vector, "k", limit,
                         "num_candidates", limit * 8, "filter", filter));

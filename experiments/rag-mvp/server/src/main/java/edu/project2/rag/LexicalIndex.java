@@ -16,7 +16,6 @@ import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.search.BooleanClause;
 import org.apache.lucene.search.BooleanQuery;
-import org.apache.lucene.search.BoostQuery;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.MatchNoDocsQuery;
 import org.apache.lucene.search.Query;
@@ -122,7 +121,7 @@ final class LexicalIndex implements AutoCloseable {
             for (String token : tokens) {
                 terms.add(new TermQuery(new Term(field, token)), BooleanClause.Occur.SHOULD);
             }
-            fields.add(new BoostQuery(terms.build(), field.equals("title") ? 2f : 1f));
+            fields.add(terms.build());
         }
         return new org.apache.lucene.search.DisjunctionMaxQuery(fields, 0f);
     }
