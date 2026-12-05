@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.4
-Version-Datetime: 2026-12-04T22:22:40+08:00
+Version: 0.1.5
+Version-Datetime: 2026-12-05T10:35:27+08:00
 -->
 
 # 课程模块接口契约
@@ -10,6 +10,7 @@ Version-Datetime: 2026-12-04T22:22:40+08:00
 | 项目 | 约定 |
 |---|---|
 | 前缀与格式 | `/api/v1`，JSON；字符集 UTF-8；时间为 ISO-8601 带偏移量（如 `2026-12-02T17:00:00+08:00`） |
+| 标识 | `chapterId`、`sectionId` 与课程事项的 `transferId` 以标准 UUID 字符串传递；UUID 解析成功后仍须按课程、内容版本或事项校验归属 |
 | 认证与会话 | 服务端 Session，浏览器以 `Secure`、`HttpOnly`、`SameSite=Lax` Cookie 携带令牌；写请求须带 CSRF 凭据（[共享接口约定](../02-共享接口约定.md)） |
 | 授权 | 角色与资格以服务端当前状态为准；对象级授权由本模块判定；会话失效时统一 401 |
 | 错误结构 | `{"code":"...","message":"...","details":[{...}]}`；`code` 为稳定业务码，`message` 可展示；不返回堆栈与内部字段 |
@@ -23,10 +24,10 @@ Version-Datetime: 2026-12-04T22:22:40+08:00
 
 | 名称 | 主要字段 |
 |---|---|
-| `CourseDraftView` | `courseId`、`name`、`intro`、`draftRevision`、`maintainers[{userId,displayName}]`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title,bindingCount}]}]`、`bindings[{bindingId,targetType,targetId,materialId,materialName,materialOpenable}]`、`published{publishedContentId,publishedAt}`、`openReviewRequest{requestId,type,targetRevision,submittedAt}`、`pendingOfflineRequest{requestId,submittedAt}` |
+| `CourseDraftView` | `courseId`、`name`、`intro`、`draftRevision`、`maintainers[{accountId,displayName}]`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title,bindingCount}]}]`、`bindings[{bindingId,targetType,targetId,materialId,materialName,materialOpenable}]`、`published{publishedContentId,publishedAt}`、`openReviewRequest{requestId,type,targetRevision,submittedAt}`、`pendingOfflineRequest{requestId,submittedAt}` |
 | `CourseStudentView` | `courseId`、`name`、`intro`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title}]}]`、`materials[{materialId,materialName,materialType,targetType,targetId}]`、`accessSummary{studentCount}` |
 | `CourseSectionStudentView` | `sectionId`、`courseId`、`title`、`chapterTitle`、`materials[{materialId,materialName,type}]`、可选 `prev`／`next` 节导航 |
-| `ReviewRequestView` | `requestId`、`courseId`、`type`、`status`、`targetRevision`、`applicant{userId,displayName}`、`reviewer`、`reason`、`requireModification`、`modificationRequirement`、`maintenanceItemId?`、`handoff?`、`submittedAt`、`decidedAt` |
+| `ReviewRequestView` | `requestId`、`courseId`、`type`、`status`、`targetRevision`、`applicant{accountId,displayName}`、`reviewer`、`reason`、`requireModification`、`modificationRequirement`、`maintenanceItemId?`、`handoff?`、`submittedAt`、`decidedAt` |
 | `MaintenanceItemView` | `itemId`、`courseId`、`courseName`、`sourceReviewRequestId`、`requirement`、`disposition`、`status`、`assignee?`、`revision`、`progress?`、`conclusion?`、`pendingTransfer?`、`allowedActions[]`、`createdAt`、`updatedAt`、`closedAt?` |
 | `SnapshotView` | `snapshotId`、`event`、`publishedFlag`、`takenAt`、`content{name,intro,chapters,sections}`、`bindings[{targetType,targetId,materialId,materialName,versionLabel,openable}]` |
 | `PrecheckItem` | `code`、`message`、`materialId`（适用时）、`sectionId`（适用时） |
@@ -53,7 +54,7 @@ Version-Datetime: 2026-12-04T22:22:40+08:00
 | C-12 | `POST /review-requests/{requestId}/withdraw` | 申请人本人（教师／管理员） | 无 | 200 `ReviewRequestView` | 401、403、409 `REVIEW_REQUEST_CLOSED` | 幂等：已撤回返回 200 | 关闭申请 | TC-06 |
 | C-13 | `GET /courses/{courseId}/snapshots` | 当前维护教师、管理员 | `page`、`size` | 200 快照摘要列表（按 `takenAt` 倒序，`snapshotId` 兜底） | 401、403、404 | 只读 | 无 | TC-07 |
 | C-14 | `GET /courses/{courseId}/snapshots/{snapshotId}` | 当前维护教师、管理员 | 无 | 200 `SnapshotView` | 401、403、404 | 只读 | 无 | TC-07 |
-| C-15 | `PUT /courses/{courseId}/maintainers` | 管理员；当前维护教师可添加其他获批教师或解除自己 | `{add[{userId}],remove[{userId}]}` | 200 `{maintainers[...]}` | 401、403、409 `MAINTAINER_INELIGIBLE` | 幂等集合更新；允许课程暂时没有维护人（BR-66）；同事务重算待办归属 | 更新维护关系、写 `course_maintainer_event`；必要时更新待办 `disposition` 并写提醒 | TC-08、TC-17 |
+| C-15 | `PUT /courses/{courseId}/maintainers` | 管理员；当前维护教师可添加其他获批教师或解除自己 | `{add[{accountId}],remove[{accountId}]}` | 200 `{maintainers[...]}` | 401、403、409 `MAINTAINER_INELIGIBLE` | 幂等集合更新；允许课程暂时没有维护人（BR-66）；同事务重算待办归属 | 更新维护关系、写 `course_maintainer_event`；必要时更新待办 `disposition` 并写提醒 | TC-08、TC-17 |
 | C-16 | `GET /maintenance-items`；`GET /maintenance-items/{itemId}` | 当前课程维护人、管理员 | 列表 `status?`、`disposition?`、`page`、`size` | 200 列表或 `MaintenanceItemView` | 401、403、404 | 只读 | 无 | TC-17、TC-22—24 |
 | C-17 | `POST /maintenance-items/{itemId}/actions` | 按动作与当前资格校验 | `action`、`expectedRevision`、动作字段；`Idempotency-Key` | 200 `MaintenanceItemView` | 400、401、403、404、409、503 | 锁课程并核对修订号；命令回执去重 | 事项、请求、历史和必要通知意图原子更新 | TC-22—24 |
 | C-18 | `GET /maintenance-items/{itemId}/history` | 同 C-16 详情 | `page`、`size` | 200 `MaintenanceItemEventView` 分页 | 401、403、404 | 只读；`seq ASC` | 无 | TC-22—24 |
@@ -110,6 +111,8 @@ Version-Datetime: 2026-12-04T22:22:40+08:00
 
 ### C-16 查看课程维护待办
 
+详情中有获准展示的当前负责人时返回头像入口 `GET /api/v1/maintenance-items/{itemId}/assignee/avatar`。读取沿用 C-16 对该事项的当前授权，并从事项解析当前负责人。事项或身份不可见，以及无头像，统一返回 404（缺有效会话为 401）；成功代理返回头像并设置 `Cache-Control: no-store`。[业务头像授权](../key-designs/邮箱验证与账号资料.md#业务视图中的头像授权)
+
 | 项目 | 内容 |
 |---|---|
 | 需求与决策依据 | FR-01；BR-67；UC-07A 驳回分支 |
@@ -131,8 +134,8 @@ Version-Datetime: 2026-12-04T22:22:40+08:00
 | `action` | 额外字段 | 当前调用者 |
 |---|---|---|
 | `CLAIM` | 无 | 共享池的当前维护人或管理员；管理员待办仅管理员 |
-| `ASSIGN_FALLBACK` | `targetUserId` | 管理员待办的管理员；目标为获批教师 |
-| `REQUEST_TRANSFER` | `targetUserId` | 当前负责人；目标为另一名仍有维护关系的获批教师 |
+| `ASSIGN_FALLBACK` | `targetAccountId` | 管理员待办的管理员；目标为获批教师 |
+| `REQUEST_TRANSFER` | `targetAccountId` | 当前负责人；目标为另一名仍有维护关系的获批教师 |
 | `ACCEPT_TRANSFER`／`REJECT_TRANSFER` | `transferId` | 指定请求的受邀教师 |
 | `WITHDRAW_TRANSFER` | `transferId` | 发起请求的当前负责人 |
 | `RETURN_TO_POOL` | 无 | 当前负责人 |
