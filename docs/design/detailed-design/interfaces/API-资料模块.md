@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.6
-Version-Datetime: 2026-12-05T10:35:27+08:00
+Version: 0.1.9
+Version-Datetime: 2026-12-05T18:40:00+08:00
 -->
 
 # 资料模块接口契约
@@ -44,7 +44,7 @@ Version-Datetime: 2026-12-05T10:35:27+08:00
 | M-13 | `POST /takedown-requests/{requestId}/withdraw` | 申请人本人、管理员 | 无 | 200 `TakedownRequestView` | 401、403、409 `TAKEDOWN_REQUEST_CLOSED` | 幂等 | 关闭申请并自动解除限制开关 | TC-12 |
 | M-14 | `PUT /materials/{materialId}/restriction` | 仅管理员 | `{restrictNewBinding:boolean}` | 200 `{materialId,restrictNewBinding}` | 401、403、404 | 幂等设置 | 更新开关 + 审计 | TC-05 |
 | M-15 | `PUT /materials/{materialId}/maintainer` | 仅管理员 | `{accountId,reason}` | 200 `{materialId,maintainer}` | 401、403、404、409 `MAINTAINER_INELIGIBLE`、503 | 同一有效维护人重复设置无需新交接 | 维护人、审计与待处理交接同事务写入；交接写入失败回滚 | TC-08、TC-415 |
-| M-16 | `GET /materials/{materialId}/open` | 登录用户（含学生） | `versionId?`、`fileId?`、`unitRef?`、`source?` | 200 正文流（按 OSS-03 代理读取选定文件） | 401；400 `FILE_REQUIRED`／`INVALID_SOURCE`；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` | 按 `requestId` 幂等；成功才写访问事件；多文件版本必须指定 `fileId` | 判定只读；读取在事务外；事件写入同事务（D-12 降级） | TC-02、TC-14、TC-15 |
+| M-16 | `GET /materials/{materialId}/open` | 具有学生能力的登录账号（学生／教师／管理员） | `versionId?`、`fileId?`、`unitRef?`、`source?` | 200 正文流（按 OSS-03 代理读取选定文件） | 401；400 `FILE_REQUIRED`／`INVALID_SOURCE`；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` | 按 `requestId` 幂等；成功才写访问事件；多文件版本必须指定 `fileId` | 判定只读；读取在事务外；事件写入同事务（D-12 降级） | TC-02、TC-14、TC-15 |
 | M-17 | `GET /materials/{materialId}/management` | 当前维护人、管理员 | 无 | 200 `MaterialManagementView` | 401、403、404 | 只读 | 无 | TC-09 |
 | M-18 | `GET /materials/{materialId}/extraction` | 当前维护人、管理员 | `versionId`、`page`、`size` | 200 `ExtractionView` | 401、403、404、409 `EXTRACTION_NOT_READY` | 只读；返回冻结提取状态、来源块及图像关联元数据，含版本、文件和文件内定位 | 无 | TC-11、TC-15 |
 | M-19 | `POST /material-versions/{versionId}/extraction/retry` | 当前维护人、管理员 | `{fileId?}` | 202 `ExtractionView` | 401、403、404、409 `VERSION_FROZEN`／`EXTRACTION_NOT_RETRYABLE` | 业务键 `(versionId,fileId,fileSetFingerprint)`；`READY` 后返回 200 现状，不重复执行 | 锁版本；校验状态与冻结集合；推进 `attempt`、置 `WAITING` 并同事务登记新任务；不改文件行 | TC-11 |
@@ -155,11 +155,11 @@ Version-Datetime: 2026-12-05T10:35:27+08:00
 |---|---|
 | 需求与决策依据 | FR-03；BR-21、BR-28、BR-45、BR-47、BR-52、BR-64；DEC-107 |
 | 方法与路径 | `GET /api/v1/materials/{materialId}/open` |
-| 调用者及权限 | 任何已登录角色，先校验 Session，再按 BR-52 校验资料 |
+| 调用者及权限 | 学生、教师或管理员，先校验 Session 和学生能力，再按 BR-52 校验资料；待批教师无该能力 |
 | 请求 | `versionId`（引用入口必填；缺省为当前可用版）；`fileId`（引用入口及多文件版本必填；其他单文件入口可省略）；`unitRef?`（客户端定位，不参与文件选择）；`source?` ∈ `COURSE_PAGE`／`SECTION_PAGE`／`REFERENCE`／`DIRECT_LINK`／`SEARCH_RESULT`；`courseId`／`sectionId` 在来源为课程或节时由入口携带，服务端只作提示、不直接采信 |
 | 成功响应 | 200 正文流：判定通过后按 `fileId` 选定版本内文件，由 OSS-03 代理读取私有对象，响应不暴露对象键或签名 |
 | 失败响应 | 401 未登录或会话失效；400 `FILE_REQUIRED`（多文件版本未指定文件）或 `INVALID_SOURCE`（未知枚举）；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` |
-| 前置与后置 | 前置：判定通过（见 KD-03），`fileId` 属于 `versionId` 且已 `CONFIRMED`；后置：登录学生成功打开时写访问事件；服务端核验入口后记录来源，无法核实则按 `DIRECT_LINK` 只记资料访问。QA-08 传递服务端已验证的 `REFERENCE` 上下文；可信搜索结果为 `SEARCH_RESULT` 且无课程／节归属。未登录与拒绝均无事件 |
+| 前置与后置 | 前置：判定通过（见 KD-03），`fileId` 属于 `versionId` 且已 `CONFIRMED`；后置：学生、教师或管理员通过学生侧入口成功打开时写本人访问事件，教师／管理员记录不进入学生聚合；服务端核验入口后记录来源，无法核实则按 `DIRECT_LINK` 只记资料访问。QA-08 传递服务端已验证的 `REFERENCE` 上下文；可信搜索结果为 `SEARCH_RESULT` 且无课程／节归属。未登录与拒绝均无事件 |
 | 并发与幂等 | 同一 `requestId` 与同一对象重放返回同一回执，不重复写事件；同一节页请求的 `SECTION`／`COURSE` 事件按对象区分 |
 | 事务 | 判定为只读；事件写入与回执签发同事务，事件失败降级不影响返回（D-12） |
 | 隐私 | 响应不返回维护人、审核信息；日志不记录正文内容；被拒绝时不透露候选版本是否存在 |
