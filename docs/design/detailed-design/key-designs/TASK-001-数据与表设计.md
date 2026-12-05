@@ -15,7 +15,7 @@ D0 草案 0.3.1。表名、字段、键、约束、读写事务和迁移验证�
 | `qa_generation` | `id, session_id, answer_version_id, request_id, payload_hash, state, stage, active_model_task_id?, lease_epoch, lease_until?, accepted_at, ended_at?` | 回答唯一；`(session_id,request_id)` 唯一。同会话 `QUEUED/RUNNING` 部分唯一索引；按队列状态、租约到期时间索引。接受请求与入队同事务；按当前阶段和模型任务 ID 幂等应用完成回调 |
 | `qa_stream_event` | `session_id, seq, event_type, answer_version_id?, payload, created_at` | 主键 `(session_id,seq)`；回答状态、分段追加与对应事件同事务，事件只用于在线衔接。短窗口裁剪，过期后用当前快照恢复；删除时清理含内容的事件 |
 | `qa_question_activity` | `event_id, student_id, session_id, question_id, question_version_id, course_id?, section_id?, material_version_id?, occurred_at` | 唯一 `(session_id,question_id)`。普通新提问事务内创建，供 TASK-004 消费；去重、汇总和个人可见性规则沿其契约 |
-| `qa_feedback_evidence` | `feedback_id, session_id, question_version_id, answer_version_id, retained_at` 及绑定的引用 ID 集合 | 问答负责受限证据投影，与反馈创建同事务锁会话，按反馈 ID 读取所需原文和版本。允许从旧会话树清理其余正文，保留证据所需节点或等价不可变快照 |
+| `qa_feedback_evidence` | `feedback_id, session_id, question_version_id, answer_version_id, retained_at` 及绑定的引用 ID 集合 | `feedback_id uuid` 沿用反馈主键类型；问答负责受限证据投影，与反馈创建同事务锁会话，按反馈 ID 读取所需原文和版本。允许从旧会话树清理其余正文，保留证据所需节点或等价不可变快照 |
 | `qa_llm_call`、`qa_llm_call_input`、`qa_llm_message` | 调用记录模型、状态、时间、可取得的 Token、请求标识和 `output_message_id?`；输入键 `(call_id,ordinal)` 指向不可变消息；消息含角色、正文与来源版本 | 每次实际尝试独立 `call_id`，按 `(model,started_at)` 统计。输入按实际发送顺序保存，可包含系统或检索上下文；受限读取与删除按 BR-50、BR-73。统计接口仅投影指标字段 |
 | `qa_attachment` | `id, session_id, object_id, filename, media_type, size_bytes, stored_at, expires_at, object_missing_at?` | 候选键 `(session_id,id)`，对象 ID 唯一。名称和期限独立于对象是否存在，允许保留过期占位。以当前时间及明确缺失标记判断有效性 |
 | `qa_question_attachment` | `session_id, question_version_id, attachment_id, ordinal` | 复合外键限制附件与问题在同一会话，问题版本内附件 ID、顺序分别唯一。编辑形成新关联，重生成复用原问题。绑定与接受生成请求同事务 |
@@ -44,10 +44,12 @@ Lucene 切片文档保存切片 ID、资料版本和完整发布目标键；同�
 
 ## OSS 对象层
 
+`oss_object.id`、`oss_upload_ticket.id` 与引用这些主键的对象或票据列使用 PostgreSQL 原生 `uuid`。OSS 对象键由对象层单独保存。
+
 | 表 | 主字段 | 键、约束及访问路径 |
 |---|---|---|
 | `oss_object` | `id, bucket_alias, object_key, state, verified_size?, checksum_algorithm?, verified_checksum?, media_type?, confirmed_at?, deleted_at?` | `(bucket_alias,object_key)` 唯一，逻辑对象键不可复用。标记 `BOUND/CLEANUP_PENDING` 的操作使用同一行锁 |
-| `oss_upload_ticket` | `id, object_id, issuer_id, scope_kind, scope_id, request_id, declared_size, media_type, declared_checksum, latest_signature_expiry, created_at` | 对象唯一；`(issuer_id,scope_kind,scope_id,request_id)` 唯一；用途为资料草稿或问答附件，绑定对应草稿或会话。按过期时间扫描。URL 不入库，续签与过期清理互斥 |
+| `oss_upload_ticket` | `id, object_id, issuer_id, scope_kind, scope_id, request_id, declared_size, media_type, declared_checksum, latest_signature_expiry, created_at` | 对象唯一；`(issuer_id,scope_kind,scope_id,request_id)` 唯一；用途为资料草稿、问答附件或账号头像，分别绑定草稿、会话或账号 UUID。按过期时间扫描。URL 不入库，续签与过期清理互斥 |
 | `oss_cleanup_job` | `object_id, request_id, reason, state, attempt, next_retry_at, last_error_code?` | 每个对象一条清理执行记录；按状态及下次重试时间索引。接收所属业务模块授权的清理意图或对象层确认的未绑定过期票据；临时 Bucket 生命周期也可独立移除对象 |
 
 资料版本的对象绑定由 TASK-003 设计，回执使用对象 ID 与核验信息，绑定及对象状态更新在同一事务。OSS 操作在数据库事务外，确认后重锁复核票据仍可使用，清理失败保留待处理状态。示例 `qa_session=s1` 的活动尾 `a2` 属于 `q1`，与失败版本 `a1` 同级；`c1` 绑定 `a1`，`c2` 绑定 `a2`。若反馈绑定 `a1`，切换到 `a2` 后仍读取 `a1`。资料草稿 `m9-v3` 绑定 `o1`，`o1` 的 OSS 对象键和上传票据独立于资料名。
