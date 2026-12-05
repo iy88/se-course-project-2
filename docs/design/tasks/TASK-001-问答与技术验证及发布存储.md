@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.6
-Version-Datetime: 2026-12-05T18:00:00+08:00
+Version: 0.1.7
+Version-Datetime: 2026-12-05T21:35:00+08:00
 -->
 
 # TASK-001 问答与技术验证及发布存储
@@ -48,3 +48,5 @@ Q-01 的隔离实验允许实测，结果用于技术选型。其余用例在 D0
 - [详细设计验证](../test-cases/TASK-001-详细设计验证.md)登记正常、拒绝和失败恢复的预期判据。
 
 2026-12-04 按 TASK-003 第二轮复核统一来源粒度为 `materialVersionId＋materialFileId＋unitRef`。随 [Issue #25](https://github.com/iy88/se-course-project-2/issues/25) 按 DEC-111 承接 PDF／Office 嵌图及必要 PDF 矢量页图，并同步 Q-01、图文索引、候选证据覆盖与 TC-QA-13／14／20。
+
+#40 D0 接入依据为 [ADR-06](../decisions/adr/ADR-06-公共运行时与模块专用执行适配.md)。任务阶段、Model 路由、ES 发布/重建、OSS 到期和恢复接入 ADR-06 公共 Outbox/MQ；联调执行 TC-RUN-27—32 及流式和投影用例。

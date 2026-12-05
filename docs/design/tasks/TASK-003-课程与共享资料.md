@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.5
-Version-Datetime: 2026-12-05T18:00:00+08:00
+Version: 0.1.6
+Version-Datetime: 2026-12-05T21:35:00+08:00
 -->
 
 # TASK-003 课程与共享资料
@@ -39,3 +39,5 @@ Version-Datetime: 2026-12-05T18:00:00+08:00
 [Issue #25](https://github.com/iy88/se-course-project-2/issues/25) 随 DEC-111 更新 KD-03、M-16／18／19 与 TC-15。共享图像随原件集合和提取代次冻结；资料模块决定保留与清理，OSS 对象层执行。
 
 Issue #28 的[通知契约](../detailed-design/key-designs/统一站内通知.md)接入 KD-01 的事项创建、池归属变化、指派和指定移交。课程模块保有事项和历史，在同事务登记通知意图；公共模块负责投递及已读。通知打开 C-16，仍按课程当前权限显示详情和操作。
+
+#40 D0 接入依据为 [ADR-06](../decisions/adr/ADR-06-公共运行时与模块专用执行适配.md)。资料提取、派生图修复、课程 ES 投影和 OSS 清理使用各自 MQ 队列，事件消费沿用当前资格、版本与对象回执。

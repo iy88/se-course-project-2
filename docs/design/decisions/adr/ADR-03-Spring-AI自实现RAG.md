@@ -18,7 +18,7 @@
 - 关键词召回使用 Elasticsearch BM25，向量召回使用同一 Elasticsearch 索引的 `dense_vector` kNN。生产实现采用当前 MVP 已验证的 `cross_fields`、稳定 ID 和应用端 RRF 融合逻辑；候选数、字段权重、kNN 参数、Reranker 和图文预算按索引配置版本管理。
 - PostgreSQL 使用 pgvector `vector` 类型保存文档向量，但不建立 HNSW、IVFFlat 或其他 pgvector 向量索引。Elasticsearch 是唯一在线 ANN 检索路径；PostgreSQL 向量快照用于校验、备份和无需重新调用 Embedding 的重建。
 - 首版部署单 PostgreSQL、单 Redis、单 Elasticsearch 和单 OSS；同一个 backend-app JAR 可运行多个同构实例，任意实例共享全部业务与检索依赖，不使用本地索引或会话粘滞。
-- PostgreSQL 的全库 `embeddingGeneration`、单资料 `publicationEpoch`、`sourceRevision`、任务租约和条件更新仍是发布一致性协议。Elasticsearch Bulk、`refresh=wait_for`、manifest 校验和 PG 原子指针切换共同完成发布；撤下提交即取消业务资格，物理清理异步执行。详见[Elasticsearch 检索投影、发布一致性与恢复](../../detailed-design/key-designs/Elasticsearch检索投影与恢复.md)。当前原型对照见 [混合召回实验](../../../../experiments/rag-mvp/benchmark/实验记录与结论.md)。
+- PostgreSQL 的全库 `embeddingGeneration`、单资料 `publicationEpoch`、`sourceRevision`、任务执行代次和条件更新仍是发布一致性协议。Elasticsearch Bulk、`refresh=wait_for`、manifest 校验和 PG 原子指针切换共同完成发布；撤下提交即取消业务资格，物理清理异步执行。详见[Elasticsearch 检索投影、发布一致性与恢复](../../detailed-design/key-designs/Elasticsearch检索投影与恢复.md)。当前原型对照见 [混合召回实验](../../../../experiments/rag-mvp/benchmark/实验记录与结论.md)。
 
 ## 模型配置与切换
 

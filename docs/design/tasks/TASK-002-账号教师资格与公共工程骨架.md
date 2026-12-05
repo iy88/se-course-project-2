@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.9
-Version-Datetime: 2026-12-05T17:00:00+08:00
+Version: 0.1.10
+Version-Datetime: 2026-12-05T21:35:00+08:00
 -->
 
 # TASK-002 账号教师资格与公共工程骨架
@@ -60,3 +60,5 @@ Version-Datetime: 2026-12-05T17:00:00+08:00
 ## 公共安全交接
 
 按 DEC-112 由账号模块维护本人头像及按既有身份可见性读取。公共 HTTP、浏览器隔离与双 SPA 范围对齐见 [D0 公共安全架构](../detailed-design/key-designs/公共安全架构与AI安全边界.md)，账号开发沿用 #12 的 Session、CSRF、状态、邮件和限流契约。
+
+#40 D0 接入依据为 [ADR-06](../decisions/adr/ADR-06-公共运行时与模块专用执行适配.md)。接入 RabbitMQ 原生依赖、公共 Flyway 表及工程装配，邮箱验证码、会话撤销和 A-17 按各自队列或 Topic 订阅交付。权限以 PG 即时判定。
