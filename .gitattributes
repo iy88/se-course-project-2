@@ -6,7 +6,11 @@
 # real trailing whitespace.
 *.md whitespace=cr-at-eol
 
-# Windows-native scripts remain CRLF when added.
+# POSIX dev/daemon scripts and the Maven wrapper require LF on all checkouts.
+*.sh text eol=lf
+mvnw text eol=lf
+
+# Windows-native dev/daemon scripts and wrappers use CRLF on checkout.
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf whitespace=cr-at-eol
