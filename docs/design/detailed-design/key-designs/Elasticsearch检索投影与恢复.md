@@ -15,7 +15,7 @@ Lucene 本地索引、`IndexWriter`、`SearcherManager`、本地索引卷和 pgv
 
 ## Elasticsearch 索引模型
 
-版本、Java Client 和 Elasticsearch 必须固定为一组经过联调的官方兼容组合。MVP 已验证 Elasticsearch 9.5.x REST 接入；生产版本以目标 JDK、Spring Boot 和官方 Java Client 的兼容矩阵为准。
+当前可复现基线为 Java 27、Spring Boot 4.1.2、Elasticsearch 9.5.7 和官方 `co.elastic.clients:elasticsearch-rest5-client:9.5.0`，依赖与启动方式见 [Elasticsearch MVP 实验台](../../../../experiments/rag-mvp-elasticsearch/README.md)。这组版本已在 MVP 中跑通索引创建、Bulk、BM25 与 kNN。升级任一组件前必须重新验证官方兼容矩阵、mapping、客户端 API 和恢复流程，不能只按主版本号替换依赖。
 
 每个全库 `embeddingGeneration` 使用独立索引，例如 `rag-chunks-g<generation-key>`。索引映射设置 `dynamic: strict`，首版可使用 1 primary shard、0 replica；副本和分片数按容量验证决定。
 
@@ -34,6 +34,8 @@ Lucene 本地索引、`IndexWriter`、`SearcherManager`、本地索引卷和 pgv
 | `title`、`section`、`body` | `text`，CJK analyzer | BM25；字段权重由注册的索引配置确定 |
 | `embedding` | `dense_vector`，固定本代维度，cosine | kNN；仅在 Elasticsearch 中建立 ANN 索引 |
 | `chunk_count`、`chunk_digest` | `integer`、`keyword` | manifest 的可见性、条数和摘要校验 |
+
+首版向量检索基线为 `dense_vector` cosine、`index_options.type=hnsw`、`m=16`、`ef_construction=100`；查询目标 `k=8`、初始 `num_candidates=64`，再按有界补召回规则扩大。该参数与 1 primary shard、0 replica 只作为实现和测试起点，正式值必须通过真实向量规模、P95、召回重合和段合并峰值验证。
 
 文档 ID 使用确定性摘要：
 
@@ -136,14 +138,24 @@ Elasticsearch 备份只用于加速恢复，不能成为版本权威。每次执
 
 1. 撤下资料、删除会话、软删除消息、停用/启用账号等操作在 PG 事务之前，以稳定 `operationId` 和单调序号写入不可变 `PREPARED` 对象，然后以 ETag 条件推进 `registeredHead`。内容包含操作类型、目标 ID、预期 revision/historyRevision、操作时间和前序摘要。`registeredHead` 一旦推进，恢复扫描就必须覆盖到该序号。
 2. `registeredHead` 耐久确认后才允许 PostgreSQL 提交业务状态。登记失败则不执行 PG 变更并返回依赖错误。
-3. PG 成功提交后追加 `COMMITTED` 对象并推进 `confirmedHead`；PG 明确拒绝或回滚时追加 `ABORTED`。`confirmedHead` 只推进已连续解决的操作，允许落后于 `registeredHead`。
+3. PG 成功提交后追加 `COMMITTED` 对象并推进 `confirmedHead`；PG 明确拒绝或回滚时追加 `ABORTED`。`confirmedHead` 只推进已连续解决的操作，允许落后于 `registeredHead`。每条 `COMMITTED` 还必须记录用于恢复点证明的 `pg_system_identifier`、`pg_timeline_id`、`pg_txid8` 和 `pg_commit_upper_lsn`。创建业务事务时保留其 `txid8`；提交成功且 WAL 耐久后，在同一主节点读取 `pg_current_wal_flush_lsn()` 作为提交上界。该值不是提交记录本身的精确 LSN，而是包含该提交的保守上界。任一证明字段缺失时仍必须按已提交事实处理安全和业务语义，但标记 `commit_proof_state=UNAVAILABLE`，不得用它推进检查点下界。
 4. PG 提交成功但 `COMMITTED` 或 `confirmedHead` 未落盘时，业务状态已经生效，不能向客户端报告“未删除/未撤下”。有响应体的操作返回成功状态并携带 `recoveryConfirmation=PENDING` 与 operationId；保持 204 无响应体的接口使用约定响应头 `X-Recovery-Operation-Id` 和 `X-Recovery-Confirmation: PENDING`。后台以同一 operationId 完成最终记录。若 PG 提交结果本身未知，则返回可恢复的操作状态，不自动重复业务变更。
-5. PostgreSQL 备份检查点同时记录 `snapshotConfirmedSeq`、`snapshotRegisteredSeq`、备份 LSN/时间和两个 head 的 ETag/hash。恢复回放下界固定为 **`snapshotConfirmedSeq + 1`**，上界为当前 `registeredHead`。不得使用 `snapshotRegisteredSeq + 1`，也不得直接使用当前 `confirmedHead + 1`：前者会跳过备份时已登记但之后才提交的操作，后者会跳过确认水位之后的已提交或未决操作。
-6. 回放严格按 ledger 序号应用状态转换。停用账号后又合法启用的，由后续 `ENABLE` 记录覆盖较早 `DISABLE`；资料撤下后若存在合法的后续新发布版本，则以新 publicationEpoch 为准。序号缺口或无法比较 revision 时保持隔离，禁止用“最后见到一条删除记录”永久压过后续合法状态。
+5. PostgreSQL 备份检查点必须与确定的 `pg_system_identifier`、`pg_timeline_id`、`base_backup_start_lsn`、`recovery_target_lsn` 和备份时间绑定，并记录 `snapshotConfirmedSeq`、`snapshotRegisteredSeq`、两个 head 的 ETag/hash 与检查点证明摘要。检查点另以不可变 manifest 随备份保存，恢复不假设该行一定包含在待恢复 PG 快照中。
+6. `snapshotConfirmedSeq` 是当前检查点 `recovery_target_lsn` 下可证明的连续已解决前缀上界，不是检查时读取到的 `confirmedHead`。序号按顺序检查：`ABORTED` 可越过；`COMMITTED` 仅在其证明可验证时越过。有效证明必须同时满足：业务事务与恢复目标具有相同 `pg_system_identifier` 和 `pg_timeline_id`；`pg_commit_upper_lsn <= recovery_target_lsn`；恢复后可按 `pg_txid8` 确认该事务已提交，或以等价的事务级证据证明其业务行位于目标 LSN 内。首个 `PREPARED`、缺失、时间线不匹配、未提交或无法验证的 `COMMITTED` 处立即停止，不能继续到更晚序号。
+7. 恢复回放下界固定为 **`snapshotConfirmedSeq + 1`**，上界为恢复时当前 `registeredHead`。不得使用 `snapshotRegisteredSeq + 1`，不得把检查点之后或备份完成后读取到的 `confirmedHead` 回填到 `snapshotConfirmedSeq`，也不得直接使用当前 `confirmedHead + 1`：这些做法都会跳过只存在于 ledger、尚未包含在恢复 PG 点内的操作。
+8. 回放严格按 ledger 序号应用状态转换。停用账号后又合法启用的，由后续 `ENABLE` 记录覆盖较早 `DISABLE`；资料撤下后若存在合法的后续新发布版本，则以新 publicationEpoch 为准。序号缺口或无法比较 revision 时保持隔离，禁止用“最后见到一条删除记录”永久压过后续合法状态。
 
-例如备份时 `snapshotConfirmedSeq=100`、`snapshotRegisteredSeq=101`，101 在备份后才提交；恢复仍从 101 开始。101 有 `COMMITTED` 时应用，只有 `PREPARED` 时隔离，之后补登 `ABORTED` 才解除。
+反例必须按以下方式处理：PG 恢复点停在第 101 条软删除提交之前，之后才扫描到第 101 条 `COMMITTED`、`confirmedHead=101`。即使该值当时已经可见，检查点仍只能记录 `snapshotConfirmedSeq=100`，因为第 101 条的 `pg_commit_upper_lsn` 大于 `recovery_target_lsn`。恢复从 101 开始；101 为 `COMMITTED` 时把软删除应用到恢复后的 PG，101 只有 `PREPARED` 时隔离，之后补登 `ABORTED` 才解除。检查点之后读取到的 `confirmedHead` 不能反向推进下界。
 
-恢复准入前必须从 `snapshotConfirmedSeq+1` 核验到当前 `registeredHead`，不能只到 `confirmedHead`、`snapshotRegisteredSeq` 或最后一条 `COMMITTED`。如果 head 缺失、落后于已知检查点、对象数/序号/hash 链不一致，或区间内任一 `PREPARED` 未决，则受影响范围保持隔离，直到补登终态或逐对象核对。恢复隔离期、检查点周期和演练结果单独记录，不承诺未经测试的 RPO/RTO。
+恢复准入前必须先确认实际恢复的 PG 已达到目标 system identifier、timeline 和 LSN，再选择与目标匹配且 manifest、head、proof digest 完整的检查点。没有匹配且证明完整的检查点时，回退到同一 system identifier 上较早的可信检查点并幂等重放，不能用当前 `confirmedHead` 缩短扫描范围。随后从选定下界核验到当前 `registeredHead`，不能只到 `confirmedHead`、`snapshotRegisteredSeq` 或最后一条 `COMMITTED`。如果 system identifier 不匹配、head 缺失或落后、对象数/序号/hash 链不一致，或区间内任一 `PREPARED` 未决，则受影响范围保持隔离，直到补登终态或逐对象恢复证据。
+
+### 备份与恢复演练
+
+每次可恢复备份形成同一清单下的 PostgreSQL 基础备份与目标 LSN、Elasticsearch 快照、索引 mapping/设置摘要、ledger head 和上述检查点 manifest。清单至少记录 Java、Spring Boot、Elasticsearch、Java Client 的精确版本，向量维度、similarity、HNSW `m`/`ef_construction`、`num_candidates`、分片与副本配置，以及 PG base backup、目标 LSN、system identifier 和 timeline。
+
+恢复演练在隔离环境执行：先按目标 LSN 恢复 PG 并核对 system identifier/timeline/LSN，再恢复同版本 Elasticsearch 快照，验证 mapping 摘要和集群健康；按检查点证明规则回放 ledger，完成活动 scope/manifest/文档数和摘要对账后才开放只读查询。校验代表性查询的召回集合或预登记结果、生成代与活动指针，确认旧 Session、任务租约和 `searchRecoveryEpoch` 验证均失效。记录实际备份与恢复耗时、数据量、索引和快照大小、P95、CPU/内存峰值及所有降级步骤；未完成该演练前不承诺 RPO/RTO。
+
+`experiments/rag-mvp/benchmark/实验记录与结论.md` 中的 256,000 条合成语料结果只证明选型和实现可行性，不替代生产容量验收。正式容量结论必须使用具有代表性的资料、真实切片分布和目标量级，重新记录上述指标。
 
 PostgreSQL 恢复到较早时点也必须生成新的 `recoveryEpoch`，使旧 Session、任务租约和检索验证失效。应用将 ES、OSS、recovery ledger 和 PG 交叉对账后再开放材料型问答；较新 ES 文档或 OSS 对象不得反向恢复较旧 PG 已撤下的资料。
 
@@ -168,7 +180,7 @@ Elasticsearch 仅绑定回环地址或受控容器内网。应用与 ES 同机�
 - Bulk 部分失败、逐项错误、refresh 超时未知、PG 激活失败和重复重放不产生半发布或重复文档。
 - 新 attempt 激活后再放行旧 Worker 的迟到 Bulk，活动 manifest 和文档不变；全库换代和单资料发布并发时旧租约不能覆盖新指针。
 - G1 活动、G2 候选、ES 回退到旧快照时，G2 旧验证记录失效；未恢复前不能激活或误召回。
-- PG 恢复点早于已提交的撤下、会话删除、消息软删或账号停用时，恢复扫描必须覆盖到 `registeredHead`，不能停在 `confirmedHead`；只有 `COMMITTED` 可应用，未决 PREPARED 或 hash 链不完整时只隔离。旧资料和旧历史不能复活，被拒绝或回滚的命令不能变成已删除，停用后合法启用按序号覆盖旧状态。
+- PG 恢复点早于已提交的撤下、会话删除、消息软删或账号停用时，检查点只能推进到已由 system identifier、timeline、事务 ID 和 WAL 上界证明包含在恢复点内的连续前缀；备份后出现的 `confirmedHead` 不得回填。恢复扫描必须覆盖到当前 `registeredHead`，不能停在 `confirmedHead`；只有 `COMMITTED` 可应用，未决 PREPARED、提交证明不足或 hash 链不完整时不得跳过或错误应用。旧资料和旧历史不能复活，被拒绝或回滚的命令不能变成已删除，停用后合法启用按序号覆盖旧状态。
 - 活动目标集合正常、空清单、超大 `terms` cohort、BM25 `search_after`、kNN 分档扩容、一路失败和确实只有少量合格候选分别返回正确结果。
 - PG、Redis、ES、OSS、SMTP、Embedding、Rerank 和 LLM 的单依赖失败符合上述矩阵；恢复后不绕过 #36 的发送前鉴权和 #37 的软删/重试语义。
 - Web 链路验证 Reranker 确实在召回后执行；离线召回测试明确不调用 Reranker。

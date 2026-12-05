@@ -45,7 +45,11 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ### 跨存储恢复事实
 
-`qa_recovery_tombstone` 镜像 OSS `recovery-ledger/v1/` 的安全关键事实，主键 `operation_id`，记录序号、操作类型（含撤下、删除、软删、停用、启用）、目标 ID、预期 revision、状态 `PREPARED/COMMITTED/ABORTED`、occurredAt、ledger key/digest 和最近恢复 epoch 的保存结果。PG 变更前先写 PREPARED 并推进 `registeredHead`；只有已解决连续前缀推进 `confirmedHead`。`qa_recovery_checkpoint` 保存备份 LSN/时间、`snapshotConfirmedSeq`、`snapshotRegisteredSeq` 及两个 head 的 key/ETag/摘要。恢复回放下界是 `snapshotConfirmedSeq+1`，上界是当前 `registeredHead`；不能从 snapshotRegisteredSeq 或当前 confirmedHead 之后开始。只应用 COMMITTED，未决 PREPARED 隔离；回放按序号允许合法 ENABLE 覆盖较早 DISABLE。OSS ledger 才是 PG 恢复点之后的独立追加事实，不能用恢复后的 PG 中“无删除记录”反证安全。
+`qa_recovery_tombstone` 镜像 OSS `recovery-ledger/v1/` 的安全关键事实，主键 `operation_id`，记录序号、操作类型（含撤下、删除、软删、停用、启用）、目标 ID、预期 revision、状态 `PREPARED/COMMITTED/ABORTED`、occurredAt、ledger key/digest 和最近恢复 epoch 的保存结果。PG 变更前先写 PREPARED 并推进 `registeredHead`；只有已解决连续前缀推进 `confirmedHead`。`COMMITTED` 另存 `pg_system_identifier`、`pg_timeline_id`、`pg_txid8`、`pg_commit_upper_lsn`、`commit_proof_state` 和 `proof_digest`；提交上界由提交成功且 WAL 耐久后的 `pg_current_wal_flush_lsn()` 取得，证明不可取得时保留已提交业务语义但不推进检查点。
+
+`qa_recovery_checkpoint` 保存 `pg_system_identifier`、`pg_timeline_id`、`base_backup_start_lsn`、`recovery_target_lsn`、备份时间、`snapshotConfirmedSeq`、`snapshotRegisteredSeq`、两个 head 的 key/ETag/摘要及检查点 `proof_digest`，并在备份目录另存不可变清单。`snapshotConfirmedSeq` 只取目标 LSN、时间线和事务证据支持的连续已解决前缀；`ABORTED` 可越过，`COMMITTED` 必须满足 `pg_commit_upper_lsn <= recovery_target_lsn` 且恢复后事务状态可证明为已提交，首个未决或证明不足项即停止。不得使用检查点之后读取的 `confirmedHead` 回填该下界。
+
+恢复回放下界是 `snapshotConfirmedSeq+1`，上界是恢复时当前 `registeredHead`；不能从 snapshotRegisteredSeq 或当前 confirmedHead 之后开始。没有匹配且证明完整的检查点时，使用同一 system identifier 上较早的可信检查点幂等重放。只应用 COMMITTED，未决 PREPARED 隔离；回放按序号允许合法 ENABLE 覆盖较早 DISABLE。OSS ledger 才是 PG 恢复点之后的独立追加事实，不能用恢复后的 PG 中“无删除记录”反证安全。
 
 ## OSS 对象层
 
