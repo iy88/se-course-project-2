@@ -35,6 +35,8 @@ pnpm --dir frontend build
 | 管理端 | `http://127.0.0.1:3001/` | `PROJECT2_ADMIN_WEB_PORT` |
 | 本地进程管理 | `127.0.0.1:3002` | `PROJECT2_CONTROL_PORT` |
 
+两个本地 SPA 共用 `127.0.0.1`，不同端口用于验证构建产物及启停。Cookie 的主机范围不含端口，主机级会话隔离在账号功能交付后用两个不同的 HTTPS 测试主机名按 TC-A-36 验收。
+
 完成上面的构建后，从仓库根目录按需执行以下后台命令。
 
 **macOS**
