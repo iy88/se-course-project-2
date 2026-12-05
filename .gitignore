@@ -5,3 +5,10 @@
 
 /docs-pdf/
 __pycache__/
+
+/.env
+/backend/.env
+/.project2/
+/backend/**/target/
+/frontend/**/node_modules/
+/frontend/apps/*/dist/
