@@ -1,0 +1,12 @@
+# Normalize text files to LF in the repository and working tree.
+* text=auto eol=lf
+
+# Existing Markdown documents include historical CRLF files. Until a dedicated
+# renormalization change lands, allow CR-at-EOL so whitespace checks flag only
+# real trailing whitespace.
+*.md whitespace=cr-at-eol
+
+# Windows-native scripts remain CRLF when added.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf whitespace=cr-at-eol

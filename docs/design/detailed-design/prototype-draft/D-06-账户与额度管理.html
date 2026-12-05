@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!--
+Version: 0.1.2
+Version-Datetime: 2026-12-05T18:10:00+08:00
+-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="账户启停、学生与教师 LLM 双滚动额度、用量、策略调整及部分／全量 reset 的后台管理页面草案。">
+<title>D-06 账户与额度管理 · D0 草案</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f4f7fb;--card:#fff;--line:#d6e0ec;--ink:#192736;--muted:#5d6d80;
+  --brand:#285a9b;--brand-soft:#eaf1fb;--warn:#9a5b00;--warn-soft:#fff6df;
+  --bad:#a92d2d;--bad-soft:#fff0f0;--ok:#176b46;--ok-soft:#eaf8f0;--focus:#0b63ce
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:15px/1.6 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+a{color:var(--brand)}
+button,input,select{font:inherit}
+button,input,select{min-block-size:44px}
+button{border:0;border-radius:8px;padding:.65rem 1rem;cursor:pointer}
+button.primary{background:var(--brand);color:#fff}
+button.secondary{background:#fff;color:var(--brand);border:1px solid #b8cae1}
+button.danger{background:var(--bad);color:#fff}
+button.quiet{background:transparent;color:var(--brand);padding-inline:.6rem}
+button:disabled{cursor:not-allowed;opacity:.55}
+:where(a,button,input,select):focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.skip-link{position:fixed;inset-block-start:8px;inset-inline-start:8px;z-index:20;background:#fff;padding:.65rem 1rem;border-radius:8px;transform:translateY(-160%)}
+.skip-link:focus{transform:none}
+header.top{background:#fff;border-block-end:1px solid var(--line);padding:12px 20px;position:sticky;inset-block-start:0;z-index:5}
+.brand{font-weight:750}
+.bound{border:1px solid #ead39b;background:var(--warn-soft);color:#704700;padding:6px 10px;border-radius:8px;font-size:12.5px;margin-block-start:6px}
+nav.pages{display:flex;flex-wrap:wrap;gap:6px;margin-block-start:8px}
+nav.pages a{font-size:12.5px;padding:5px 9px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:#fff;min-block-size:32px}
+nav.pages a[aria-current="page"]{border-color:var(--brand);color:var(--brand);font-weight:700;background:var(--brand-soft)}
+main{max-inline-size:1180px;margin:18px auto 64px;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-block-end:16px}
+h1{font-size:22px;line-height:1.25;margin:0 0 6px}
+h2{font-size:17px;margin:0 0 12px}
+h3{font-size:14.5px;margin:16px 0 8px}
+.meta,.note{color:var(--muted);font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.spread{justify-content:space-between}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.metric{border:1px solid var(--line);border-radius:10px;padding:12px;background:#fbfdff}
+.metric .k{font-size:12.5px;color:var(--muted)}
+.metric .v{font-size:24px;font-weight:750;color:var(--brand)}
+.metric .s{font-size:12px;color:var(--muted)}
+.notice{border:1px solid #c8d9ee;background:var(--brand-soft);color:#174b84;border-radius:9px;padding:11px 13px;font-size:13.5px;margin-block-start:12px}
+.notice.warn{border-color:#ead39b;background:var(--warn-soft);color:#704700}
+.anchor-nav{display:flex;gap:8px;flex-wrap:wrap;margin-block:12px}
+.anchor-nav a{text-decoration:none;padding:7px 11px;border:1px solid var(--line);border-radius:999px;background:#fff}
+search{display:block}
+.search-form{display:grid;grid-template-columns:minmax(240px,1.6fr) repeat(3,minmax(130px,.7fr)) auto;gap:10px;align-items:end}
+label{font-size:13px;font-weight:650;color:#30465d}
+.field{display:grid;gap:5px}
+input,select{inline-size:100%;border:1px solid #8092a6;border-radius:8px;padding:.6rem .7rem;background:#fff;color:var(--ink);font-size:max(1rem,1em)}
+.hint{font-size:12px;color:var(--muted)}
+.toolbar{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-block:14px}
+.bulk{border:1px solid #c8d9ee;background:#f4f8fe;border-radius:9px;padding:10px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.table-wrap{overflow:auto;max-inline-size:100%;max-block-size:min(560px,76vh);border:1px solid var(--line);border-radius:10px;container-type:inline-size;overscroll-behavior:contain}
+table{inline-size:100%;border-collapse:separate;border-spacing:0;font-size:13.5px;min-inline-size:920px}
+caption{text-align:start;padding:12px 14px;font-weight:700;background:#fafcff;border-block-end:1px solid var(--line)}
+thead{position:sticky;inset-block-start:0;z-index:2;background:#f1f5fa}
+th,td{padding:11px 12px;border-block-end:1px solid var(--line);text-align:start;vertical-align:top}
+th{font-weight:700;color:#344b62}
+tbody th{position:sticky;inset-inline-start:0;background:#fff;z-index:1}
+tbody tr:last-child th,tbody tr:last-child td{border-block-end:0}
+.user{display:grid;gap:2px}
+.user strong{font-size:13.8px}
+.user span{font-size:12.5px;color:var(--muted)}
+.badge{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:#f8fafc;color:var(--muted);white-space:nowrap}
+.badge.ok{border-color:#b8dfca;background:var(--ok-soft);color:var(--ok)}
+.badge.warn{border-color:#ead39b;background:var(--warn-soft);color:var(--warn)}
+.badge.bad{border-color:#ebbcbc;background:var(--bad-soft);color:var(--bad)}
+.usage{display:grid;gap:4px;min-inline-size:132px}
+.usage .line{display:flex;justify-content:space-between;gap:8px;font-size:12.5px}
+progress{inline-size:100%;block-size:8px;accent-color:var(--brand)}
+.actions{display:flex;gap:4px;flex-wrap:wrap}
+.actions button{padding:.45rem .7rem;min-block-size:36px}
+.select-box{display:flex;gap:7px;align-items:flex-start}
+.select-box input{inline-size:18px;block-size:18px;min-block-size:18px;margin-block-start:2px;accent-color:var(--brand)}
+.policy{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(270px,.6fr);gap:16px}
+.policy-box{border:1px solid var(--line);border-radius:10px;padding:14px;background:#fbfdff}
+.policy-box dl{display:grid;grid-template-columns:max-content 1fr;gap:7px 14px;margin:0}
+.policy-box dt{color:var(--muted)}
+.policy-box dd{margin:0;font-weight:650}
+.danger-zone{border-color:#e6b7b7;background:#fff9f9}
+dialog{inline-size:min(620px,calc(100vw - 32px));max-block-size:min(82vh,760px);border:1px solid #9eb1c6;border-radius:12px;padding:0;color:var(--ink);background:#fff;box-shadow:0 24px 80px rgb(24 42 64 / 28%)}
+dialog:modal{overscroll-behavior:contain}
+dialog::backdrop{background:rgb(21 34 48 / 55%);overscroll-behavior:contain}
+.dialog-head{padding:18px 20px 12px;border-block-end:1px solid var(--line)}
+.dialog-head h1{font-size:20px}
+.dialog-body{padding:16px 20px;overflow:auto;max-block-size:calc(82vh - 150px)}
+.dialog-actions{padding:13px 20px;border-block-start:1px solid var(--line);display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;background:#fafcff}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.form-grid .wide{grid-column:1/-1}
+.error{color:var(--bad);font-size:13px;min-block-size:1.4em;margin-block:8px 0}
+.detail-grid{display:grid;grid-template-columns:max-content 1fr;gap:8px 14px}
+.detail-grid dt{color:var(--muted)}
+.detail-grid dd{margin:0}
+.visually-hidden:where(:not(:focus-within,:active)){position:absolute!important;clip-path:inset(50%)!important;overflow:hidden!important;width:1px!important;height:1px!important;margin:-1px!important;padding:0!important;border:0!important;white-space:nowrap!important}
+footer.foot{max-inline-size:1180px;margin:0 auto;padding:10px 16px 40px;color:var(--muted);font-size:12.5px}
+@container (width < 760px){
+  table,tbody,tr,th,td{display:block;min-inline-size:0}
+  caption{display:block;inline-size:100%}
+  thead{display:none}
+  tbody tr{border:1px solid var(--line);border-radius:10px;margin:12px;padding:0 12px;background:#fff}
+  tbody th{position:sticky;inset-block-start:0;background:#edf3fb;margin-inline:-12px;padding:12px;border-radius:9px 9px 0 0}
+  tbody td{border:0;padding:8px 0;display:grid;grid-template-columns:minmax(100px,.45fr) minmax(0,1fr);gap:10px}
+  tbody td::before{content:attr(data-label) ": ";font-weight:700;color:#445b72}
+  .actions{justify-content:flex-start}
+}
+@media (max-width:900px){
+  .search-form{grid-template-columns:1fr 1fr}
+  .search-form .search-main{grid-column:1/-1}
+  .policy{grid-template-columns:1fr}
+}
+@media (max-width:620px){
+  header.top{padding:10px 12px}
+  .brand{font-size:14px}
+  .bound{padding:5px 8px}
+  nav.pages{flex-wrap:nowrap;overflow-x:auto;padding-block-end:4px;scrollbar-width:thin}
+  nav.pages a{flex:0 0 auto}
+  .search-form,.form-grid{grid-template-columns:1fr}
+  .form-grid .wide{grid-column:auto}
+  main{padding-inline:10px}
+  .card{padding:14px}
+}
+@media (pointer:coarse){button,input,select{min-block-size:48px}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#content">跳到主要内容</a>
+<header class="top">
+  <div class="brand">面向课程学习的智能问答与知识检索系统 · D0 详细设计原型草案</div>
+  <div class="bound">静态页面与示例数据；不连接后台，不表示已实现或已走查。</div>
+  <nav class="pages" aria-label="D0 页面草案">
+    <a href="index.html">草案目录</a>
+    <a href="D-01-我的学习记录.html">D-01 学习记录</a>
+    <a href="D-02-访问人数展示.html">D-02 访问人数</a>
+    <a href="D-03-管理员统计.html">D-03 管理员统计</a>
+    <a href="D-04-处理待办.html">D-04 处理待办</a>
+    <a href="D-05-站内提醒.html">D-05 站内提醒</a>
+    <a href="D-06-账户与额度管理.html" aria-current="page">D-06 账户与额度</a>
+  </nav>
+</header>
+<main id="content" tabindex="-1">
+  <section class="card" aria-labelledby="page-title">
+    <h1 id="page-title">账户与额度管理 <span class="badge">草案</span></h1>
+    <p class="meta">仅管理员 · 账户启停、学生与教师 7 日／5 小时额度、用量和 reset · A-13／A-14、A-29—A-32</p>
+    <nav class="anchor-nav" aria-label="本页区域">
+      <a href="#accounts">用户与额度</a>
+      <a href="#policy">额度策略</a>
+    </nav>
+    <div class="notice">系统与管理员调用豁免账号额度但仍计量。测试、CI 和本地自动化禁止调用真实模型。</div>
+    <div class="grid" style="margin-top:12px">
+      <div class="metric"><div class="k">受限学生／教师</div><div class="v">1,284</div><div class="s">管理员账号不进入预算拒绝</div></div>
+      <div class="metric"><div class="k">活动额度窗口</div><div class="v">327</div><div class="s">首次消耗后启动计时</div></div>
+      <div class="metric"><div class="k">额度不足</div><div class="v">18</div><div class="s">7 日或 5 小时任一耗尽</div></div>
+      <div class="metric"><div class="k">未知用量</div><div class="v">3</div><div class="s">保留预留，不重复调用补齐</div></div>
+    </div>
+  </section>
+
+  <section class="card" id="accounts" aria-labelledby="accounts-title">
+    <h2 id="accounts-title">用户与额度</h2>
+    <search aria-labelledby="search-title">
+      <h3 id="search-title" class="visually-hidden">检索用户</h3>
+      <form class="search-form" action="#accounts" method="get" id="accountSearch">
+        <div class="field search-main">
+          <label for="query">搜索昵称或邮箱</label>
+          <input id="query" name="query" type="search" placeholder="例如：李明或 liming@example.com" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="2" aria-describedby="query-hint">
+          <span class="hint" id="query-hint">至少输入 2 个字符；不要求知道 accountId。</span>
+        </div>
+        <div class="field">
+          <label for="status">账号状态</label>
+          <select id="status" name="status"><option value="">全部</option><option>启用</option><option>停用</option></select>
+        </div>
+        <div class="field">
+          <label for="role">角色</label>
+          <select id="role" name="role"><option value="">全部</option><option>学生</option><option>教师</option><option>管理员</option></select>
+        </div>
+        <div class="field">
+          <label for="quota">额度状态</label>
+          <select id="quota" name="quota"><option value="">全部</option><option>未开始</option><option>可用</option><option>5h 耗尽</option><option>7日耗尽</option><option>欠额</option><option>管理员豁免</option></select>
+        </div>
+        <button class="primary" type="submit">检索</button>
+      </form>
+    </search>
+    <div class="toolbar">
+      <div id="result-count" aria-live="polite">4 个示例账号</div>
+      <div class="row"><button class="secondary" type="button" id="clearFilters">清除筛选</button><button class="secondary" type="button" id="sortUsage">按 5h 用量排序</button></div>
+    </div>
+    <div class="bulk" id="bulkBar">
+      <span id="selectedCount" aria-live="polite">未选择账号</span>
+      <button class="danger" type="button" id="resetSelected" disabled>重置所选额度</button>
+    </div>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="accountTableCaption">
+      <table id="accountTable">
+        <caption id="accountTableCaption">账户、启停状态与 LLM 额度使用情况</caption>
+        <thead>
+          <tr>
+            <th scope="col"><label class="select-box"><input type="checkbox" id="selectAll"><span><span class="visually-hidden">选择当前列表全部账号</span>用户</span></label></th>
+            <th scope="col">角色 / 状态</th>
+            <th scope="col">7 日额度</th>
+            <th scope="col">5 小时额度</th>
+            <th scope="col">窗口与最近使用</th>
+            <th scope="col">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-name="李明 liming@example.com" data-role="学生" data-status="启用" data-quota="可用" data-five="62">
+            <th scope="row"><label class="select-box"><input type="checkbox" class="row-check" aria-label="选择李明"><span class="user"><strong>李明</strong><span>liming@example.com</span></span></label></th>
+            <td data-label="角色 / 状态"><span class="badge">学生</span><br><span class="badge ok">启用</span></td>
+            <td data-label="7 日额度"><div class="usage"><div class="line"><span>18.4 / 30 成本点</span><strong>61%</strong></div><progress value="18.4" max="30" aria-label="李明 7 日额度使用 61%">61%</progress><span class="hint">剩余 11.6</span></div></td>
+            <td data-label="5 小时额度"><div class="usage"><div class="line"><span>3.1 / 5 成本点</span><strong>62%</strong></div><progress value="3.1" max="5" aria-label="李明 5 小时额度使用 62%">62%</progress><span class="hint">5h 后 12:40 到期</span></div></td>
+            <td data-label="窗口与最近使用"><span>7 日：12-05 09:20 → 12-12 09:20</span><br><span class="hint">最近使用：10:22</span></td>
+            <td data-label="操作"><div class="actions"><button class="secondary detail" type="button" data-user="李明" aria-label="详情：李明">详情</button><button class="secondary toggle-status" type="button" data-user="李明" aria-label="停用账号：李明">停用</button><button class="danger reset-one" type="button" data-user="李明" aria-label="重置额度：李明">重置额度</button></div></td>
+          </tr>
+          <tr data-name="王蕾 wanglei@example.com" data-role="教师" data-status="启用" data-quota="未开始" data-five="0">
+            <th scope="row"><label class="select-box"><input type="checkbox" class="row-check" aria-label="选择王蕾"><span class="user"><strong>王蕾</strong><span>wanglei@example.com</span></span></label></th>
+            <td data-label="角色 / 状态"><span class="badge">教师</span><br><span class="badge ok">启用</span></td>
+            <td data-label="7 日额度"><strong>0 / 30</strong><br><span class="hint">未开始</span></td>
+            <td data-label="5 小时额度"><strong>0 / 5</strong><br><span class="hint">首次消耗时启动</span></td>
+            <td data-label="窗口与最近使用"><span>两个窗口尚未开始</span><br><span class="hint">最近使用：—</span></td>
+            <td data-label="操作"><div class="actions"><button class="secondary detail" type="button" data-user="王蕾" aria-label="详情：王蕾">详情</button><button class="secondary toggle-status" type="button" data-user="王蕾" aria-label="停用账号：王蕾">停用</button><button class="secondary reset-one" type="button" data-user="王蕾" aria-label="重置额度：王蕾">重置额度</button></div></td>
+          </tr>
+          <tr data-name="赵晨 zhaochen@example.com" data-role="学生" data-status="启用" data-quota="5h 耗尽" data-five="100">
+            <th scope="row"><label class="select-box"><input type="checkbox" class="row-check" aria-label="选择赵晨"><span class="user"><strong>赵晨</strong><span>zhaochen@example.com</span></span></label></th>
+            <td data-label="角色 / 状态"><span class="badge">学生</span><br><span class="badge ok">启用</span></td>
+            <td data-label="7 日额度"><div class="usage"><div class="line"><span>12.0 / 30</span><strong>40%</strong></div><progress value="12" max="30" aria-label="赵晨 7 日额度使用 40%">40%</progress></div></td>
+            <td data-label="5 小时额度"><div class="usage"><div class="line"><span>5.0 / 5</span><strong>100%</strong></div><progress value="5" max="5" aria-label="赵晨 5 小时额度已耗尽">100%</progress><span class="badge bad">5h 耗尽</span></div></td>
+            <td data-label="窗口与最近使用"><span>5h：11:05 → 16:05</span><br><span class="hint">7 日仍在计时</span></td>
+            <td data-label="操作"><div class="actions"><button class="secondary detail" type="button" data-user="赵晨" aria-label="详情：赵晨">详情</button><button class="secondary toggle-status" type="button" data-user="赵晨" aria-label="停用账号：赵晨">停用</button><button class="danger reset-one" type="button" data-user="赵晨" aria-label="重置额度：赵晨">重置额度</button></div></td>
+          </tr>
+          <tr data-name="陈管理 admin@example.com" data-role="管理员" data-status="启用" data-quota="管理员豁免" data-five="0">
+            <th scope="row"><label class="select-box"><input type="checkbox" class="row-check" aria-label="选择陈管理"><span class="user"><strong>陈管理</strong><span>admin@example.com</span></span></label></th>
+            <td data-label="角色 / 状态"><span class="badge warn">管理员</span><br><span class="badge ok">启用</span></td>
+            <td data-label="7 日额度"><span class="badge">豁免</span><br><span class="hint">仍记录全站用量</span></td>
+            <td data-label="5 小时额度"><span class="badge">豁免</span></td>
+            <td data-label="窗口与最近使用"><span>不创建账号额度窗口</span><br><span class="hint">最近使用：10:08</span></td>
+            <td data-label="操作"><div class="actions"><button class="secondary detail" type="button" data-user="陈管理" aria-label="详情：陈管理">详情</button><button class="secondary toggle-status" type="button" data-user="陈管理" aria-label="停用账号：陈管理">停用</button><button class="secondary reset-one" type="button" data-user="陈管理" aria-label="重置额度：陈管理" disabled>重置额度</button></div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="row" style="margin-top:12px"><span class="note">第 1 / 1 页 · 每页 20</span><button class="secondary" type="button" disabled>上一页</button><button class="secondary" type="button" disabled>下一页</button></div>
+  </section>
+
+  <section class="card" id="policy" aria-labelledby="policy-title">
+    <h2 id="policy-title">额度策略</h2>
+    <div class="policy">
+      <div class="policy-box">
+        <h3>当前生产策略 <span class="badge">示例值</span></h3>
+        <dl>
+          <dt>7 日额度</dt><dd>30.000000 成本点 / 用户</dd>
+          <dt>5 小时额度</dt><dd>5.000000 成本点 / 用户</dd>
+          <dt>窗口规则</dt><dd>首次消耗同时启动；之后各自滚动</dd>
+          <dt>计价版本</dt><dd>price-2026-12-05</dd>
+          <dt>策略 revision</dt><dd>7</dd>
+          <dt>全局 reset epoch</dt><dd>12</dd>
+          <dt>更新时间</dt><dd>2026-12-05 16:32 · 陈管理</dd>
+        </dl>
+        <div class="notice">数据库是运行时事实源。`.env` 只在策略表为空时原子初始化，重启不覆盖在线调整。</div>
+      </div>
+      <div class="policy-box danger-zone">
+        <h3>高风险操作</h3>
+        <p class="note">修改策略会立即对全部学生和教师执行 reset；全量 reset 只清空额度和计时，不改变账号启停。</p>
+        <div class="row"><button class="primary" type="button" id="editPolicy">调整额度并全局 reset</button><button class="danger" type="button" id="resetAll">重置全部用户额度</button></div>
+      </div>
+    </div>
+    <div class="notice warn">测试、CI 与本地自动化必须使用模型替身；配置真实模型 Key 会在启动或流水线门禁失败。</div>
+  </section>
+</main>
+<footer class="foot">D0 详细设计草案 · 账户与 LLM 额度管理 · <a href="../key-designs/账户后台与LLM额度管理.md">关键设计</a> · <a href="../interfaces/账号与身份.md#a-29-账户额度详情">接口 A-29—A-32</a> · <a href="../../test-cases/LLM额度管理.md">测试设计</a></footer>
+
+<dialog id="detailDialog" aria-labelledby="detailTitle">
+  <div class="dialog-head"><h1 id="detailTitle">账户额度详情</h1></div>
+  <div class="dialog-body">
+    <dl class="detail-grid">
+      <dt>账号</dt><dd id="detailUser">—</dd>
+      <dt>预算模式</dt><dd>学生／教师受限</dd>
+      <dt>7 日窗口</dt><dd>18.4 / 30 成本点，剩余 11.6；12-05 09:20 → 12-12 09:20</dd>
+      <dt>5 小时窗口</dt><dd>3.1 / 5 成本点，剩余 1.9；12-05 10:20 → 15:20</dd>
+      <dt>原始用量</dt><dd>输入 48,200 Token · 输出 12,700 Token · Rerank 查询 19 · 调用 24</dd>
+      <dt>未知用量</dt><dd>0 次</dd>
+      <dt>最近 reset</dt><dd>2026-12-01 08:30 · 管理员 陈管理 · 系统初始化</dd>
+    </dl>
+    <div class="notice">不展示提示词、回答正文或供应商原始响应。</div>
+  </div>
+  <div class="dialog-actions"><button class="secondary" type="button" id="closeDetail">关闭</button></div>
+</dialog>
+
+<dialog id="resetDialog" aria-labelledby="resetTitle" aria-describedby="resetDescription">
+  <form id="resetForm">
+    <div class="dialog-head"><h1 id="resetTitle">重置额度</h1></div>
+    <div class="dialog-body">
+      <p id="resetDescription">同时清零 7 日与 5 小时用量、欠额和窗口计时。下一次成功消耗会同时重新启动两个窗口。</p>
+      <p><strong id="resetScope">—</strong></p>
+      <div class="field" style="margin-top:12px">
+        <label for="resetReason">操作原因</label>
+        <input id="resetReason" name="reason" required maxlength="200" autocomplete="off">
+      </div>
+      <div class="field" id="confirmField" style="margin-top:12px" hidden>
+        <label for="resetConfirm">输入 <code>RESET ALL USERS</code> 确认全量重置</label>
+        <input id="resetConfirm" name="confirm" autocomplete="off" autocapitalize="none" spellcheck="false">
+      </div>
+      <p class="error" id="resetError" aria-live="polite"></p>
+    </div>
+    <div class="dialog-actions"><button class="secondary" type="button" id="cancelReset" autofocus>取消</button><button class="danger" type="submit">确认重置</button></div>
+  </form>
+</dialog>
+
+<dialog id="policyDialog" aria-labelledby="policyDialogTitle" aria-describedby="policyDialogDescription">
+  <form id="policyForm">
+    <div class="dialog-head"><h1 id="policyDialogTitle">调整额度并全局 reset</h1></div>
+    <div class="dialog-body">
+      <p id="policyDialogDescription">提交后策略 revision 和全局 epoch 同时推进；全部学生和教师的两窗口、欠额和计时立即失效。</p>
+      <div class="form-grid" style="margin-top:14px">
+        <div class="field"><label for="sevenDayLimit">7 日额度（成本点）</label><input id="sevenDayLimit" type="number" min="0.000001" step="0.000001" value="30" required></div>
+        <div class="field"><label for="fiveHourLimit">5 小时额度（成本点）</label><input id="fiveHourLimit" type="number" min="0.000001" step="0.000001" value="5" required></div>
+        <div class="field wide"><label for="pricingVersion">计价版本</label><input id="pricingVersion" value="price-2026-12-05" required autocomplete="off" spellcheck="false"></div>
+        <div class="field wide"><label for="policyReason">变更原因</label><input id="policyReason" required maxlength="300" autocomplete="off"></div>
+      </div>
+      <p class="error" id="policyError" aria-live="polite"></p>
+    </div>
+    <div class="dialog-actions"><button class="secondary" type="button" id="cancelPolicy" autofocus>取消</button><button class="danger" type="submit">保存并全局 reset</button></div>
+  </form>
+</dialog>
+<div id="liveStatus" class="notice" role="status" aria-live="polite" style="margin:0 16px 24px">完成操作后在此显示结果。</div>
+<script>
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const liveStatus = $('#liveStatus');
+const rows = () => $$('#accountTable tbody tr');
+const checks = () => $$('.row-check');
+let resetScope = 'SELECTED';
+
+function announce(message) {
+  liveStatus.textContent = '';
+  window.setTimeout(() => { liveStatus.textContent = message; }, 20);
+}
+
+function updateSelection() {
+  const selected = checks().filter(box => box.checked);
+  $('#selectedCount').textContent = selected.length ? `已选择 ${selected.length} 个账号` : '未选择账号';
+  $('#resetSelected').disabled = selected.length === 0;
+  const visible = checks().filter(box => box.closest('tr').hidden === false);
+  $('#selectAll').checked = visible.length > 0 && visible.every(box => box.checked);
+  $('#selectAll').indeterminate = visible.some(box => box.checked) && !$('#selectAll').checked;
+}
+
+function runSearch(event) {
+  event.preventDefault();
+  const query = $('#query').value.trim().toLowerCase();
+  if (query.length === 1) {
+    $('#query').setCustomValidity('请输入至少 2 个字符。');
+    $('#query').reportValidity();
+    return;
+  }
+  $('#query').setCustomValidity('');
+  const status = $('#status').value;
+  const role = $('#role').value;
+  const quota = $('#quota').value;
+  let shown = 0;
+  rows().forEach(row => {
+    const matches = (!query || row.dataset.name.toLowerCase().includes(query)) &&
+      (!status || row.dataset.status === status) &&
+      (!role || row.dataset.role === role) &&
+      (!quota || row.dataset.quota === quota);
+    row.hidden = !matches;
+    if (matches) shown += 1;
+  });
+  $('#result-count').textContent = `${shown} 个示例账号`;
+  updateSelection();
+  announce(`检索完成，显示 ${shown} 个账号。`);
+}
+
+function resetFilters() {
+  $('#accountSearch').reset();
+  rows().forEach(row => { row.hidden = false; });
+  $('#result-count').textContent = '4 个示例账号';
+  updateSelection();
+  announce('筛选已清除。');
+}
+
+function openReset(mode) {
+  resetScope = mode;
+  const selected = checks().filter(box => box.checked);
+  $('#resetScope').textContent = mode === 'ALL' ? '作用范围：所有学生和教师' : `作用范围：已选择的 ${selected.length} 个账号`;
+  $('#confirmField').hidden = mode !== 'ALL';
+  $('#resetConfirm').value = '';
+  $('#resetReason').value = '';
+  $('#resetError').textContent = '';
+  $('#resetDialog').showModal();
+}
+
+$('#accountSearch').addEventListener('submit', runSearch);
+$('#query').addEventListener('input', () => $('#query').setCustomValidity(''));
+$('#clearFilters').addEventListener('click', resetFilters);
+$('#sortUsage').addEventListener('click', () => {
+  const body = $('#accountTable tbody');
+  rows().sort((a, b) => Number(b.dataset.five) - Number(a.dataset.five)).forEach(row => body.append(row));
+  announce('已按 5 小时用量从高到低排序。');
+});
+$('#selectAll').addEventListener('change', event => {
+  checks().filter(box => box.closest('tr').hidden === false).forEach(box => { box.checked = event.target.checked; });
+  updateSelection();
+});
+checks().forEach(box => box.addEventListener('change', updateSelection));
+$('#resetSelected').addEventListener('click', () => openReset('SELECTED'));
+$('#resetAll').addEventListener('click', () => openReset('ALL'));
+$$('.reset-one').forEach(button => button.addEventListener('click', () => {
+  checks().forEach(box => { box.checked = false; });
+  const row = button.closest('tr');
+  $('.row-check', row).checked = true;
+  updateSelection();
+  openReset('SELECTED');
+}));
+$$('.detail').forEach(button => button.addEventListener('click', () => {
+  $('#detailUser').textContent = button.dataset.user;
+  $('#detailDialog').showModal();
+}));
+$('#closeDetail').addEventListener('click', () => $('#detailDialog').close());
+$('#cancelReset').addEventListener('click', () => $('#resetDialog').close());
+$('#resetForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const reason = $('#resetReason').value.trim();
+  const confirmText = $('#resetConfirm').value.trim();
+  if (!reason) {
+    $('#resetError').textContent = '请填写操作原因。';
+    $('#resetReason').focus();
+    return;
+  }
+  if (resetScope === 'ALL' && confirmText !== 'RESET ALL USERS') {
+    $('#resetError').textContent = '确认文字不匹配，未执行重置。';
+    $('#resetConfirm').focus();
+    return;
+  }
+  $('#resetDialog').close();
+  const message = resetScope === 'ALL' ? '已提交全量额度重置（原型模拟）。' : '已提交所选账号额度重置（原型模拟）。';
+  announce(message);
+  checks().forEach(box => { box.checked = false; });
+  updateSelection();
+});
+$('#editPolicy').addEventListener('click', () => {
+  $('#policyError').textContent = '';
+  $('#policyDialog').showModal();
+});
+$('#cancelPolicy').addEventListener('click', () => $('#policyDialog').close());
+$('#policyForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const seven = Number($('#sevenDayLimit').value);
+  const five = Number($('#fiveHourLimit').value);
+  const version = $('#pricingVersion').value.trim();
+  const reason = $('#policyReason').value.trim();
+  if (!(seven > 0) || !(five > 0) || !version || !reason) {
+    $('#policyError').textContent = '额度必须为正有限数，计价版本和原因不能为空。';
+    return;
+  }
+  $('#policyDialog').close();
+  announce('额度策略已更新并提交全局额度重置（原型模拟）。');
+});
+$$('.toggle-status').forEach(button => button.addEventListener('click', () => {
+  const next = button.textContent === '停用' ? '启用' : '停用';
+  button.textContent = next;
+  button.setAttribute('aria-label', `${next}账号：${button.dataset.user}`);
+  announce(`已${next}账号 ${button.dataset.user}（原型模拟）。`);
+}));
+updateSelection();
+</script>
+</body>
+</html>

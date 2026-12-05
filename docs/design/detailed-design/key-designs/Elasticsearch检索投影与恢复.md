@@ -1,6 +1,6 @@
 # Elasticsearch 检索投影、发布一致性与恢复
 
-D0 草案 0.1.0，2026-12-05。依据 [Issue #33](https://github.com/iy88/se-course-project-2/issues/33)、[ADR-03](../../decisions/adr/ADR-03-Spring-AI自实现RAG.md) 和现有 [问答与历史](问答与历史.md) 契约。本文只定义生产设计；MVP 已验证的 Elasticsearch、`cross_fields`、kNN 和 RRF 行为作为实现参考，不直接成为生产状态协议。
+D0 草案 0.1.1，2026-12-05。依据 [Issue #33](https://github.com/iy88/se-course-project-2/issues/33)、[Issue #32](https://github.com/iy88/se-course-project-2/issues/32)、[ADR-03](../../decisions/adr/ADR-03-Spring-AI自实现RAG.md) 和现有 [问答与历史](问答与历史.md) 契约。本文只定义生产设计；MVP 已验证的 Elasticsearch、`cross_fields`、kNN 和 RRF 行为作为实现参考，不直接成为生产状态协议。
 
 ## 决策边界
 
@@ -105,6 +105,7 @@ Bulk 部分失败、连接中断或超时未知时保留任务租约与诊断。
 - PostgreSQL、Redis、Elasticsearch 和 OSS 都是生产运行依赖。材料型问答在 Elasticsearch 不可用、投影未验证或资格快照不可取得时返回依赖不可用；不得把空结果当作“资料不足”。
 - 非检索功能不被 Elasticsearch 健康状态无条件拖垮。应用 liveness 只检查进程，readiness 区分通用接入能力和材料型 RAG 能力；发布后验证分别探测 PG、Redis、ES、OSS 和模型 API。
 - 后台索引 Worker 使用既有租约与执行代次。实例重启后重领未完成任务；旧 Worker 不能推进终态。启动迁移只有一个受控入口。
+- `qa_index_job` 的租约统一使用 `leaseToken／leaseEpoch` 条件写回，`buildAttempt`、`publicationEpoch` 与 `searchRecoveryEpoch` 继续作为业务代次。接管换 token／epoch 和 build attempt；旧执行者无法激活旧 scope。公共租约、重试和人工补偿见[异步任务与可靠事件](异步任务与可靠事件.md)。
 - Elasticsearch 日志不记录正文、问题、完整向量、密码或 Authorization；应用日志仅记录目标键、计数、摘要前缀、状态和请求 ID。
 
 ### 依赖故障与降级矩阵
