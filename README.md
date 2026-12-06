@@ -48,11 +48,11 @@ pnpm --dir frontend build
 
 后台启动在后端和两个 SPA 均能响应后返回，日志写入 `.project2/dev.log`。退出码 `0` 表示成功，`1` 表示失败，状态查询返回 `3` 表示已停止。若进程管理器被强制终止后遗留 `.project2/control-token`，确认该工作区的服务进程均已退出，再删除该文件并重启。
 
-前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列默认地址。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理默认转发到 `127.0.0.1:8080`。使用其他端口时，通过进程环境变量 `PROJECT2_BACKEND_PORT` 指定。整套启动会让后端和两个代理使用同一个端口。
+前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列默认地址。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理默认转发到 `127.0.0.1:8080`。使用其他端口时，通过进程环境变量 `APP_BACKEND_PORT` 指定。整套启动会让后端和两个代理使用同一个端口。
 
 ```sh
-PROJECT2_BACKEND_PORT=8081 ./scripts/daemon.sh start --env-file=backend/.env.dev
-PROJECT2_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
+APP_BACKEND_PORT=8081 ./scripts/daemon.sh start --env-file=backend/.env.dev
+APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 ```
 
 单独启动某一端时，指定已经运行的后端端口。启动脚本与前端不会从后端环境文件读取端口。
@@ -71,23 +71,28 @@ PROJECT2_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 
 #### 填写环境文件
 
-样例文件中的值用于展示填写格式。复制后，将地址、账号和凭据替换为实际值，保留无引号的 `KEY=value` 格式。含转义字符的密码通过进程环境传入。连接等配置由进程环境变量优先覆盖。启动模式由文件中显式填写的 `PROJECT2_ENV` 决定，应与进程环境中的同名变量一致。下列实际环境文件都由 Git 忽略。
+样例文件中的值用于展示填写格式。复制后，将地址、账号和凭据替换为实际值，保留无引号的 `KEY=value` 格式。含转义字符的密码通过进程环境传入。连接等配置由进程环境变量优先覆盖。启动模式由文件中显式填写的 `APP_ENV` 决定，应与进程环境中的同名变量一致。下列实际环境文件都由 Git 忽略。
 
 | 用途 | 样例文件 | 实际文件示例 |
 | --- | --- | --- |
 | 本地开发和测试，应用和维护工具共用 | [`.env.dev.example`](backend/.env.dev.example) | `backend/.env.dev` |
-| 生产应用（`PROJECT2_ENV=prod`） | [`.env.prod.example`](backend/.env.prod.example) | `backend/.env.prod` |
-| 生产数据库维护（`PROJECT2_ENV=prod`） | [`.env.maintenance.example`](backend/.env.maintenance.example) | `backend/.env.maintenance` |
+| 生产应用（`APP_ENV=prod`） | [`.env.prod.example`](backend/.env.prod.example) | `backend/.env.prod` |
+| 生产数据库维护（`APP_ENV=prod`） | [`.env.maintenance.example`](backend/.env.maintenance.example) | `backend/.env.maintenance` |
 
 | 配置项 | 何时填写 |
 | --- | --- |
-| `PROJECT2_BACKEND_PORT` | 默认 `8080`。直接运行后端时可在指定的环境文件中填写。使用开发脚本或独立启动 SPA 时，通过进程环境覆盖。 |
+| `APP_BACKEND_PORT` | 默认 `8080`。直接运行后端时可在指定的环境文件中填写。使用开发脚本或独立启动 SPA 时，通过进程环境覆盖。 |
 | `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 后端启动必填。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
 | `DATABASE_OWNER_USERNAME`、`DATABASE_OWNER_PASSWORD` | 使用 `db init` 或 `db migrate` 时填写。此账号与应用运行账号不同。 |
 | `REDIS_URL`、`REDIS_NAMESPACE` | 后端启动必填。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |
-| `PROJECT2_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
+| `RABBITMQ_HOST`、`RABBITMQ_PORT`、`RABBITMQ_VHOST` | RabbitMQ 运行连接。开发和测试使用隔离 vhost；生产使用 `/project2`。 |
+| `RABBITMQ_PUBLISHER_USERNAME`、`RABBITMQ_PUBLISHER_PASSWORD` | 只向登记交换机发布的运行账号。 |
+| `RABBITMQ_CONSUMER_USERNAME`、`RABBITMQ_CONSUMER_PASSWORD` | 只读取登记工作队列的运行账号。 |
+| `RABBITMQ_MANAGEMENT_URL`、`RABBITMQ_ADMIN_USERNAME`、`RABBITMQ_ADMIN_PASSWORD` | 仅供维护入口连接 RabbitMQ Management API 时填写；应用启动时从共享开发文件移除，生产运行文件不包含。 |
+| `RABBITMQ_TOPOLOGY_VERSION` | 仅供维护入口的 `db seed` 使用。数据库 `async_runtime_state` 是应用核对版本的事实源，生产应用文件不重复保存。 |
+| `APP_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
 
-后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `PROJECT2_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。
+后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `APP_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。
 
 直接运行后端时也必须指定文件，例如生产中运行：
 
@@ -119,13 +124,28 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate -
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.maintenance
 ```
 
-`db seed` 是生产初始化数据入口。SK-02 暂无需要预置的业务数据，命令报告无数据可初始化。开发环境要加载 SK-02 的固定合成向量时，使用 `db seed-fixtures`。该命令要求显式设置 `PROJECT2_ENV=dev`，连接本机 PostgreSQL，重跑保留已有记录。
+`db seed` 是生产初始化数据入口。该命令读取显式配置的 `RABBITMQ_TOPOLOGY_VERSION`，在异步运行时状态缺失时生成恢复代次并初始化为 `OPEN`。重跑保留已有状态，包括 `FENCED`。开发环境要加载 SK-02 的固定合成向量时，使用 `db seed-fixtures`。该命令要求显式设置 `APP_ENV=dev`，连接本机 PostgreSQL，重跑保留已有记录。
+
+RabbitMQ Management 插件启用后，同一维护入口会按环境文件幂等创建隔离 vhost、发布和消费两个账号、核心交换机及 quorum 死信队列。账号名、密码以及 AMQP 地址和 vhost 都来自环境文件；发布账号只有登记交换机的 write 权限，消费账号只有登记工作队列的 read 权限。创建后维护入口分别使用两个运行账号建立一次真实 AMQP 连接，认证失败时命令失败。该命令不授予应用账号拓扑修改或管理权限。
+
+```sh
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq provision --env-file=backend/.env.maintenance
+```
+
+维护工具提供统一的组件重置入口。执行前必须停止应用，并显式确认环境：开发为 `RESET_DEV`，生产为 `RESET_PROD`。命令会删除对应 RabbitMQ vhost 和应用账号后按环境文件重建、清空目标 Redis namespace、保留 Flyway 历史但清空 PostgreSQL 公共表，再执行迁移、初始化运行时状态。任一步失败时命令失败；跨组件操作不是原子事务，排除故障后可从同一入口幂等重跑。
+
+```sh
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar \
+  reset --env-file=backend/.env.dev --confirm=RESET_DEV
+```
+
+生产使用同样的命令和 `backend/.env.maintenance`，确认值改为 `RESET_PROD`。生产执行前还要确认应用、消费者和发布器均已停止；数据库连接检查发现其他应用或迁移账号会话时会拒绝重置。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env.dev
 ```
 
-真实集成验证需要一份独立环境文件，设置 `PROJECT2_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。两个适配器也可单独运行。
+真实集成验证需要一份独立环境文件，设置 `APP_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。运行整个后端的真实集成测试时，把下文的 RabbitMQ 测试配置也放在同一份环境文件中。各适配器可单独运行。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml verify -Pintegration "-Dit.envFile=/absolute/path/to/test.env"
@@ -133,7 +153,13 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixt
 ./backend/mvnw -f backend/pom.xml -pl adapter-redis verify -Pintegration "-Dit.envFile=/absolute/path/to/redis-test.env"
 ```
 
-首次初始化和接管已有库的集成测试，可在隔离 PostgreSQL 实例上额外传入 `-Dit.dbInitEnvFile=/absolute/path/to/admin.env`。该文件设置 `PROJECT2_ENV=dev`，`DATABASE_URL` 指向本机 `postgres` 维护库，`DATABASE_USERNAME` 和 `DATABASE_PASSWORD` 填写该临时实例的管理员凭据。用例会创建并清理自己生成的专用库和角色。
+RabbitMQ 独立集成测试和 PostgreSQL＋RabbitMQ 组合测试使用本机 Broker 和隔离 vhost。测试文件沿用 `backend/.env.dev.example` 中的 RabbitMQ 配置键。将 `RABBITMQ_VHOST` 设为名称以 `sk03-` 开头的隔离 vhost，分别提供管理员、发布账号和消费账号凭据。测试用管理员创建并清理随机命名的单分片 quorum 队列；发布和消费仍分别使用应用发布账号、应用消费账号，以核对实际最小权限。
+
+```sh
+./backend/mvnw -f backend/pom.xml -pl adapter-rabbitmq verify -Pintegration "-Dit.envFile=/absolute/path/to/rabbitmq-test.env"
+```
+
+首次初始化和接管已有库的集成测试，可在隔离 PostgreSQL 实例上额外传入 `-Dit.dbInitEnvFile=/absolute/path/to/admin.env`。该文件设置 `APP_ENV=dev`，`DATABASE_URL` 指向本机 `postgres` 维护库，`DATABASE_USERNAME` 和 `DATABASE_PASSWORD` 填写该临时实例的管理员凭据。用例会创建并清理自己生成的专用库和角色。
 
 
 ## 仓库导航

@@ -21,6 +21,6 @@ class DatabaseSettingsTest {
     }
 
     private DatabaseSettings settings(String url, String environment) {
-        return new DatabaseSettings(url, "project2", null, environment, null, null);
+        return new DatabaseSettings(url, "project2", null, environment, null, null, null);
     }
 }

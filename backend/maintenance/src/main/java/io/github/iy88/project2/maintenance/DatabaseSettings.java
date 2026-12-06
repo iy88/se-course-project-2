@@ -9,26 +9,33 @@ import java.util.Properties;
 import org.postgresql.ds.PGSimpleDataSource;
 
 record DatabaseSettings(String url, String username, String password, String environment,
-        String owner, String ownerPassword) {
+        String owner, String ownerPassword, String topologyVersion) {
 
     static DatabaseSettings load(Path file, Map<String, String> environment) throws IOException {
         var properties = new Properties();
         try (var reader = Files.newBufferedReader(file)) {
             properties.load(reader);
         }
-        String mode = properties.getProperty("PROJECT2_ENV");
+        String mode = properties.getProperty("APP_ENV");
         if (!"dev".equals(mode) && !"prod".equals(mode)) {
-            throw new IllegalArgumentException("Set PROJECT2_ENV=dev or PROJECT2_ENV=prod in the specified environment file");
+            throw new IllegalArgumentException("Set APP_ENV=dev or APP_ENV=prod in the specified environment file");
         }
-        String processMode = environment.get("PROJECT2_ENV");
+        String processMode = environment.get("APP_ENV");
         if (processMode != null && !mode.equals(processMode)) {
-            throw new IllegalArgumentException("PROJECT2_ENV conflicts with the environment file");
+            throw new IllegalArgumentException("APP_ENV conflicts with the environment file");
         }
         environment.forEach(properties::setProperty);
         return new DatabaseSettings(required(properties, "DATABASE_URL"),
                 required(properties, "DATABASE_USERNAME"), properties.getProperty("DATABASE_PASSWORD"),
                 mode, properties.getProperty("DATABASE_OWNER_USERNAME"),
-                properties.getProperty("DATABASE_OWNER_PASSWORD"));
+                properties.getProperty("DATABASE_OWNER_PASSWORD"), properties.getProperty("RABBITMQ_TOPOLOGY_VERSION"));
+    }
+
+    String requiredTopologyVersion() {
+        if (topologyVersion == null || topologyVersion.isBlank()) {
+            throw new IllegalArgumentException("RABBITMQ_TOPOLOGY_VERSION is required for db seed");
+        }
+        return topologyVersion;
     }
 
     PGSimpleDataSource dataSource() {
@@ -55,7 +62,7 @@ record DatabaseSettings(String url, String username, String password, String env
 
     void requireLocalFixtureDatabase() {
         if (!"dev".equals(environment)) {
-            throw new IllegalArgumentException("Fixture loading and PostgreSQL integration tests require PROJECT2_ENV=dev");
+            throw new IllegalArgumentException("Fixture loading and PostgreSQL integration tests require APP_ENV=dev");
         }
         if (!url.matches("jdbc:postgresql://(?:127\\.0\\.0\\.1|\\[::1\\]):[0-9]+/[^/?#\\s]+")) {
             throw new IllegalArgumentException(

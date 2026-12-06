@@ -235,7 +235,7 @@ async function run(action, ...args) {
     if (args.length !== 1 || !file.trim()) throw new Error("Specify --env-file=<path>");
     const backendPort = readBackendPort();
     if ([...Object.values(spaPorts), controlPort].includes(backendPort)) {
-      throw new Error("PROJECT2_BACKEND_PORT conflicts with a local development port (3000–3002)");
+      throw new Error("APP_BACKEND_PORT conflicts with a local development port (3000–3002)");
     }
     const envFile = prefix + resolve(file);
     if (action === "start") return startDaemon(envFile);

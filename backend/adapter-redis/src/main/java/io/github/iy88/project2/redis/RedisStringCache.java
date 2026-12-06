@@ -3,6 +3,8 @@ package io.github.iy88.project2.redis;
 import java.time.Duration;
 import java.util.Optional;
 
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.ScanCursor;
 import io.lettuce.core.SetArgs;
 import io.lettuce.core.api.sync.RedisCommands;
 
@@ -30,6 +32,20 @@ public final class RedisStringCache {
 
     public boolean delete(String key) {
         return commands.del(namespaced(key)) == 1;
+    }
+
+    public long clearNamespace() {
+        long deleted = 0;
+        var args = ScanArgs.Builder.matches(namespace + ":*").limit(500);
+        var cursor = ScanCursor.INITIAL;
+        do {
+            var batch = commands.scan(cursor, args);
+            if (!batch.getKeys().isEmpty()) {
+                deleted += commands.unlink(batch.getKeys().toArray(String[]::new));
+            }
+            cursor = batch;
+        } while (!cursor.isFinished());
+        return deleted;
     }
 
     private String namespaced(String key) {

@@ -14,8 +14,9 @@ import org.springframework.core.env.StandardEnvironment;
 
 final class ApplicationEnvFile {
 
-    private static final List<String> MAINTENANCE_KEYS =
-            List.of("DATABASE_OWNER_USERNAME", "DATABASE_OWNER_PASSWORD");
+    private static final List<String> MAINTENANCE_KEYS = List.of(
+            "DATABASE_OWNER_USERNAME", "DATABASE_OWNER_PASSWORD",
+            "RABBITMQ_MANAGEMENT_URL", "RABBITMQ_ADMIN_USERNAME", "RABBITMQ_ADMIN_PASSWORD");
 
     private final Properties settings;
     private final String mode;
@@ -35,9 +36,9 @@ final class ApplicationEnvFile {
         try (var reader = Files.newBufferedReader(Path.of(paths.getFirst()))) {
             settings.load(reader);
         }
-        String mode = settings.getProperty("PROJECT2_ENV");
+        String mode = settings.getProperty("APP_ENV");
         if (!"dev".equals(mode) && !"prod".equals(mode)) {
-            throw new IllegalArgumentException("Set PROJECT2_ENV=dev or PROJECT2_ENV=prod in the specified environment file");
+            throw new IllegalArgumentException("Set APP_ENV=dev or APP_ENV=prod in the specified environment file");
         }
         for (String key : MAINTENANCE_KEYS) {
             if (settings.remove(key) != null && "prod".equals(mode)) {
@@ -52,11 +53,11 @@ final class ApplicationEnvFile {
     }
 
     void applyTo(ConfigurableEnvironment environment) {
-        String processMode = environment.getProperty("PROJECT2_ENV");
+        String processMode = environment.getProperty("APP_ENV");
         String oppositeMode = "dev".equals(mode) ? "prod" : "dev";
         if ((processMode != null && !mode.equals(processMode))
                 || environment.acceptsProfiles(Profiles.of(oppositeMode))) {
-            throw new IllegalArgumentException("The requested Spring profile or PROJECT2_ENV conflicts with the environment file");
+            throw new IllegalArgumentException("The requested Spring profile or APP_ENV conflicts with the environment file");
         }
         for (String key : MAINTENANCE_KEYS) {
             if (environment.containsProperty(key)) {

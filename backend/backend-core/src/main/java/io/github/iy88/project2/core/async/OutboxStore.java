@@ -1,0 +1,16 @@
+package io.github.iy88.project2.core.async;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+public interface OutboxStore {
+
+    UUID persist(MessageIntent intent);
+
+    List<OutboxRecord> due(UUID recoveryEpoch, int limit, Instant now);
+
+    boolean recordConfirmed(UUID messageId, UUID recoveryEpoch, Instant confirmedAt);
+
+    boolean recordFailure(UUID messageId, UUID recoveryEpoch, String errorCode, Instant nextPublishAt);
+}
