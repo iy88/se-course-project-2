@@ -10,6 +10,7 @@ import java.util.Map;
 
 import javax.sql.DataSource;
 
+import com.zaxxer.hikari.HikariDataSource;
 import io.github.iy88.project2.postgresql.VectorFixtureStore;
 import io.github.iy88.project2.redis.RedisStringCache;
 import io.lettuce.core.RedisClient;
@@ -40,11 +41,17 @@ class StorageConfigurationTest {
     }
 
     @Test
-    void enablesPostgresqlWithoutRedis() {
-        withEnvironment(Map.of("DATABASE_URL", "jdbc:postgresql://127.0.0.1/project2_test", "REDIS_URL", ""))
-                .withPropertyValues("project2.database.username=project2")
-                .run(context -> assertThat(context).hasSingleBean(VectorFixtureStore.class)
-                        .hasSingleBean(DataSource.class).doesNotHaveBean(RedisStringCache.class));
+    void wiresPostgresqlWithoutConnectingOrEnablingRedis() {
+        String placeholderUrl = "jdbc:postgresql://example.invalid/unused";
+        withEnvironment(Map.of("DATABASE_URL", placeholderUrl, "REDIS_URL", ""))
+                .withPropertyValues("project2.database.username=unused")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(VectorFixtureStore.class)
+                            .hasSingleBean(HikariDataSource.class).doesNotHaveBean(RedisStringCache.class);
+                    var dataSource = context.getBean(HikariDataSource.class);
+                    assertThat(dataSource.getJdbcUrl()).isEqualTo(placeholderUrl);
+                    assertThat(dataSource.getHikariPoolMXBean()).isNull();
+                });
     }
 
     @Test
