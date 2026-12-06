@@ -169,6 +169,21 @@ RabbitMQ 独立集成测试和 PostgreSQL＋RabbitMQ 组合测试使用本机 Br
 首次初始化和接管已有库的集成测试，可在隔离 PostgreSQL 实例上额外传入 `-Dit.dbInitEnvFile=/absolute/path/to/admin.env`。该文件设置 `APP_ENV=dev`，`DATABASE_URL` 指向本机 `postgres` 维护库，`DATABASE_USERNAME` 和 `DATABASE_PASSWORD` 填写该临时实例的管理员凭据。用例会创建并清理自己生成的专用库和角色。
 
 
+## SK-05 共享 API
+
+后端从 `/openapi.json` 提供 OpenAPI 定义。业务端和管理端从各自的 `src/api.ts` 使用同一个 Axios 客户端和生成的类型。新增或修改契约后，从仓库根运行以下命令。
+
+```bash
+pnpm --dir frontend generate:contracts
+pnpm --dir frontend check:contracts
+pnpm --dir frontend test
+./backend/mvnw -f backend/pom.xml -pl backend-app -am test -Dtest=ApiContractTest -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+后端控制器默认要求有效 Session，通过 `@ApiAccess` 声明所需的最低能力或入口上下文校验。业务控制器负责对象级授权。账号模块通过 `SessionAccess` 提供会话与 CSRF 验证，组件缺失或认证依赖中断时受保护请求拒绝访问。网关需按部署约定向后端传递可信的外部请求协议、主机和端口，使同源写入可用。
+
+样例路由只在契约测试中注册。测试使用会话替身覆盖分页、匿名拒绝、能力不足、CSRF 缺失和认证依赖中断。账号端点在 OpenAPI 中标明由 TASK-002 实现。
+
 ## 仓库导航
 
 | 路径 | 内容 |
