@@ -25,17 +25,22 @@ class PostgresqlIT {
     void migratesEmptyDatabaseAndPreservesExistingRowsOnSeedRetry() throws Exception {
         Path file = Path.of(System.getProperty("it.envFile"));
         var settings = DatabaseSettings.load(file, Map.of());
-        assertEquals("test", settings.environment());
         settings.requireLocalFixtureDatabase();
 
         var jdbc = new JdbcTemplate(settings.dataSource());
-        assertEquals(0, jdbc.queryForObject("""
+        var owner = new JdbcTemplate(settings.ownerDataSource());
+        assertEquals(0, owner.queryForObject("""
                 SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname = 'public'
                 """, Integer.class), "Use a fresh integration database");
-        assertEquals(18, jdbc.queryForObject("SHOW server_version_num", Integer.class) / 10000);
+        assertEquals(18, owner.queryForObject("SHOW server_version_num", Integer.class) / 10000);
 
         assertTrue(execute("migrate", file).matches("Applied migrations: [1-9][0-9]*"));
         assertEquals("Applied migrations: 0", execute("migrate", file));
+        assertFalse(jdbc.queryForObject("SELECT has_schema_privilege(current_user, 'public', 'CREATE')",
+                Boolean.class));
+        assertFalse(jdbc.queryForObject("""
+                SELECT has_table_privilege(current_user, 'public.flyway_schema_history', 'SELECT')
+                """, Boolean.class));
         var vectors = new VectorFixtureStore(jdbc);
         UUID missing = UUID.randomUUID();
         assertTrue(vectors.find(missing).isEmpty());

@@ -8,7 +8,8 @@ import java.util.Properties;
 
 import org.postgresql.ds.PGSimpleDataSource;
 
-record DatabaseSettings(String url, String username, String password, String environment) {
+record DatabaseSettings(String url, String username, String password, String environment,
+        String owner, String ownerPassword) {
 
     static DatabaseSettings load(Path file, Map<String, String> environment) throws IOException {
         var properties = new Properties();
@@ -17,21 +18,36 @@ record DatabaseSettings(String url, String username, String password, String env
         }
         environment.forEach(properties::setProperty);
         return new DatabaseSettings(required(properties, "DATABASE_URL"),
-                required(properties, "DATABASE_USERNAME"), properties.getProperty("DATABASE_PASSWORD", ""),
-                properties.getProperty("PROJECT2_ENV", ""));
+                required(properties, "DATABASE_USERNAME"), properties.getProperty("DATABASE_PASSWORD"),
+                properties.getProperty("PROJECT2_ENV"), properties.getProperty("DATABASE_OWNER_USERNAME"),
+                properties.getProperty("DATABASE_OWNER_PASSWORD"));
     }
 
     PGSimpleDataSource dataSource() {
+        return dataSource(username, password);
+    }
+
+    PGSimpleDataSource ownerDataSource() {
+        if (owner == null || owner.isBlank() || ownerPassword == null || ownerPassword.isBlank()) {
+            throw new IllegalArgumentException("DATABASE_OWNER_USERNAME and DATABASE_OWNER_PASSWORD are required");
+        }
+        if (username.equals(owner)) {
+            throw new IllegalArgumentException("DATABASE_OWNER_USERNAME must differ from DATABASE_USERNAME");
+        }
+        return dataSource(owner, ownerPassword);
+    }
+
+    PGSimpleDataSource dataSource(String login, String secret) {
         var source = new PGSimpleDataSource();
         source.setUrl(url);
-        source.setUser(username);
-        source.setPassword(password);
+        source.setUser(login);
+        source.setPassword(secret);
         return source;
     }
 
     void requireLocalFixtureDatabase() {
-        if (!environment.equals("dev") && !environment.equals("test")) {
-            throw new IllegalArgumentException("Fixture operations require PROJECT2_ENV=dev or test");
+        if (!"dev".equals(environment)) {
+            throw new IllegalArgumentException("Fixture operations require PROJECT2_ENV=dev");
         }
         if (!url.matches("jdbc:postgresql://(?:127\\.0\\.0\\.1|\\[::1\\]):[0-9]+/[^/?#\\s]+")) {
             throw new IllegalArgumentException(

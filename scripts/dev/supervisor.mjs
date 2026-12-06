@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { host, loadConfig, logFile, root, stateDirectory, tokenFile } from "./config.mjs";
+import { host, loadConfig, logFile, root, spaPorts, stateDirectory, tokenFile } from "./config.mjs";
 
 const STOPPED = 3;
 const startupTimeout = 60_000;
@@ -23,21 +23,20 @@ function services(ports) {
   const java = process.env.JAVA_HOME
     ? join(process.env.JAVA_HOME, "bin", process.platform === "win32" ? "java.exe" : "java")
     : "java";
-  const applications = [
-    ["user-web", ports.user, "/"],
-    ["admin-web", ports.admin, "/"],
-  ];
+  const backendEnvironment = { ...ports.backendEnvironment };
+  delete backendEnvironment.DATABASE_OWNER_USERNAME;
+  delete backendEnvironment.DATABASE_OWNER_PASSWORD;
   return [
     {
       name: "backend", cwd: root, command: java,
       args: ["-jar", jar, `--server.address=${host}`],
       port: ports.backend, path: "/actuator/health",
-      env: { ...ports.backendEnvironment, PROJECT2_BACKEND_PORT: String(ports.backend) },
+      env: backendEnvironment,
     },
-    ...applications.map(([name, port, path]) => ({
+    ...Object.entries(spaPorts).map(([name, port]) => ({
       name, cwd: resolve(root, "frontend/apps", name), command: process.execPath,
-      args: [resolve(root, "frontend/dev.mjs")], port, path,
-      env: { ...process.env, PROJECT2_BACKEND_PORT: String(ports.backend) },
+      args: [resolve(root, "frontend/dev.mjs"), "--backend-port", String(ports.backend)],
+      port, path: "/", env: process.env,
     })),
   ];
 }

@@ -26,7 +26,7 @@ class RedisIT {
         try (var connection = client.connect()) {
             var commands = connection.sync();
             assertThat(commands.info("server")).contains("redis_version:8.");
-            String namespace = "project2-it-" + UUID.randomUUID();
+            String namespace = "课笺:it:" + UUID.randomUUID();
             var cache = new RedisStringCache(commands, namespace);
 
             cache.put("key", "value", Duration.ofSeconds(30));

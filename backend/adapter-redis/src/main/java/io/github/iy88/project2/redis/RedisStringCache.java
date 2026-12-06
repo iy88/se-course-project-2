@@ -12,9 +12,6 @@ public final class RedisStringCache {
     private final String namespace;
 
     public RedisStringCache(RedisCommands<String, String> commands, String namespace) {
-        if (!namespace.matches("[A-Za-z0-9._-]+")) {
-            throw new IllegalArgumentException("Redis namespace must contain only letters, digits, dots, underscores or hyphens");
-        }
         this.commands = commands;
         this.namespace = namespace;
     }

@@ -21,23 +21,22 @@ class RedisStringCacheTest {
     @SuppressWarnings("unchecked")
     private final RedisCommands<String, String> commands = mock(RedisCommands.class);
 
-    private final RedisStringCache cache = new RedisStringCache(commands, "test");
+    private final RedisStringCache cache = new RedisStringCache(commands, "课笺:cache");
 
     @Test
     void scopesReadWriteAndDeleteToNamespace() {
-        when(commands.get("test:key")).thenReturn("value");
-        when(commands.del("test:key")).thenReturn(1L);
+        when(commands.get("课笺:cache:key")).thenReturn("value");
+        when(commands.del("课笺:cache:key")).thenReturn(1L);
 
         cache.put("key", "value", Duration.ofSeconds(5));
 
         assertEquals("value", cache.get("key").orElseThrow());
         assertTrue(cache.delete("key"));
-        verify(commands).set(eq("test:key"), eq("value"), any(SetArgs.class));
+        verify(commands).set(eq("课笺:cache:key"), eq("value"), any(SetArgs.class));
     }
 
     @Test
-    void rejectsInvalidNamespaceKeyAndTtlBeforeUsingRedis() {
-        assertThrows(IllegalArgumentException.class, () -> new RedisStringCache(commands, "wrong:namespace"));
+    void rejectsInvalidKeyAndTtlBeforeUsingRedis() {
         assertThrows(IllegalArgumentException.class, () -> cache.get(" "));
         assertThrows(IllegalArgumentException.class, () -> cache.put("key", "value", Duration.ZERO));
         verifyNoInteractions(commands);

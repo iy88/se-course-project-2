@@ -27,7 +27,7 @@ class StorageConfiguration {
             var dataSource = new HikariDataSource();
             dataSource.setJdbcUrl(environment.getRequiredProperty("database.url"));
             dataSource.setUsername(environment.getRequiredProperty("project2.database.username"));
-            dataSource.setPassword(environment.getProperty("project2.database.password", ""));
+            dataSource.setPassword(environment.getProperty("database.password"));
             return dataSource;
         }
 
