@@ -1,0 +1,33 @@
+{
+  "sources": {
+    "backend": ["backend/*/src/main/java/**/*.java", "backend/*/src/test/java/**/*.java"],
+    "frontend": [
+      "frontend/apps/*/src/**/*",
+      "frontend/apps/*/test/**/*",
+      "frontend/packages/*/src/**/*",
+      "frontend/packages/*/test/**/*",
+      "frontend/*.mjs",
+      "frontend/apps/*/*.mjs"
+    ]
+  },
+  "exclude": ["frontend/packages/contracts/src/generated.ts"],
+  "tests": "/(?:src/test/|tests?/)|\\.(?:test|spec)\\.[^.]+$",
+  "test_sloc": 1000,
+  "production_sloc": 800,
+  "categories": {
+    "backend": [
+      {"pattern": "(?:Controller|Configuration|Util|Utils)\\.java$", "sloc": 400},
+      {"pattern": "(?:DomainService|Repository)\\.java$", "sloc": 600},
+      {"pattern": "(?:Entity|Dto|DTO)\\.java$|/(?:entities|dto)/", "sloc": 250}
+    ],
+    "frontend": [
+      {"pattern": "\\.tsx$", "except": "(?:Page\\.tsx$|/pages/)", "sloc": 400},
+      {"pattern": "(?:Page\\.tsx$|/pages/.*\\.tsx$)", "sloc": 600},
+      {"pattern": "(?:/hooks/|/use[A-Z][^/]*\\.ts$)", "sloc": 400},
+      {"pattern": "(?:/api-client/|/api\\.ts$|/utils?/)", "sloc": 500},
+      {"pattern": "(?:/stores?/|/types?[./])", "sloc": 600}
+    ]
+  },
+  "function": {"sloc": 100, "cyclomatic": 15, "cognitive": 25, "nesting": 4},
+  "exceptions": {}
+}

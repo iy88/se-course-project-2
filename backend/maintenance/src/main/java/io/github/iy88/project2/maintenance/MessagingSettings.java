@@ -26,15 +26,7 @@ record MessagingSettings(String host, int port, String vhost,
         }
         environment.forEach(properties::setProperty);
 
-        // The management endpoint is operator input, not an application runtime dependency.
-        URI managementUrl = URI.create(required(properties, "RABBITMQ_MANAGEMENT_URL"));
-        if (!managementUrl.isAbsolute() || managementUrl.getQuery() != null || managementUrl.getFragment() != null
-                || managementUrl.getUserInfo() != null
-                || !("http".equals(managementUrl.getScheme()) || "https".equals(managementUrl.getScheme()))) {
-            throw new IllegalArgumentException(
-                    "RABBITMQ_MANAGEMENT_URL must be an absolute HTTP(S) URL without credentials, query, or fragment");
-        }
-
+        URI managementUrl = managementUrl(properties);
         String publisher = required(properties, "RABBITMQ_PUBLISHER_USERNAME");
         String consumer = required(properties, "RABBITMQ_CONSUMER_USERNAME");
         String admin = required(properties, "RABBITMQ_ADMIN_USERNAME");
@@ -50,6 +42,18 @@ record MessagingSettings(String host, int port, String vhost,
                 admin, required(properties, "RABBITMQ_ADMIN_PASSWORD"),
                 publisher, required(properties, "RABBITMQ_PUBLISHER_PASSWORD"),
                 consumer, required(properties, "RABBITMQ_CONSUMER_PASSWORD"));
+    }
+
+    private static URI managementUrl(Properties properties) {
+        // The management endpoint is operator input, not an application runtime dependency.
+        URI managementUrl = URI.create(required(properties, "RABBITMQ_MANAGEMENT_URL"));
+        if (!managementUrl.isAbsolute() || managementUrl.getQuery() != null || managementUrl.getFragment() != null
+                || managementUrl.getUserInfo() != null
+                || !("http".equals(managementUrl.getScheme()) || "https".equals(managementUrl.getScheme()))) {
+            throw new IllegalArgumentException(
+                    "RABBITMQ_MANAGEMENT_URL must be an absolute HTTP(S) URL without credentials, query, or fragment");
+        }
+        return managementUrl;
     }
 
     private static String required(Properties properties, String key) {

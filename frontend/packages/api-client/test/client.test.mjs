@@ -5,11 +5,16 @@ import { ApiError, createApiClient } from "../src/index.ts";
 
 test("routes browser requests through the same API prefix and selects CSRF mode", async (t) => {
   const adapter = t.mock.fn(async (config) => ({ data: config, status: 200, headers: {}, config }));
-  t.mock.method(axios, "create", (config) => new axios.Axios({
-    ...axios.defaults,
-    ...config,
-    adapter,
-  }));
+  t.mock.method(
+    axios,
+    "create",
+    (config) =>
+      new axios.Axios({
+        ...axios.defaults,
+        ...config,
+        adapter,
+      }),
+  );
 
   const { account, request } = createApiClient();
   const read = await account.session();
@@ -21,7 +26,10 @@ test("routes browser requests through the same API prefix and selects CSRF mode"
   assert.equal(write.withXSRFToken, true);
   assert.equal(write.xsrfCookieName, "__Host-p2_csrf");
 
-  const login = await account.signIn({ email: "sample@example.test", password: "example" }, "entry-token");
+  const login = await account.signIn(
+    { email: "sample@example.test", password: "example" },
+    "entry-token",
+  );
   assert.equal(login.withXSRFToken, false);
   assert.equal(login.headers.get("X-CSRF-Token"), "entry-token");
 
@@ -29,7 +37,12 @@ test("routes browser requests through the same API prefix and selects CSRF mode"
   assert.equal(logout.withXSRFToken, false);
   assert.equal(logout.headers.has("X-CSRF-Token"), false);
 
-  for (const path of ["https://example.test/", "//example.test", "/../account", "/%2e%2e/account"]) {
+  for (const path of [
+    "https://example.test/",
+    "//example.test",
+    "/../account",
+    "/%2e%2e/account",
+  ]) {
     await assert.rejects(request(path), TypeError);
   }
   assert.equal(adapter.mock.callCount(), 4);
@@ -42,14 +55,24 @@ test("normalizes flat API errors and reports only protected 401s to the caller",
       status,
       headers: { "x-request-id": "header-id" },
       config,
-      data: { code: "SAMPLE", message: "Sample error", details: { field: "name" }, traceId: "body-id" },
+      data: {
+        code: "SAMPLE",
+        message: "Sample error",
+        details: { field: "name" },
+        traceId: "body-id",
+      },
     });
   };
-  t.mock.method(axios, "create", (config) => new axios.Axios({
-    ...axios.defaults,
-    ...config,
-    adapter,
-  }));
+  t.mock.method(
+    axios,
+    "create",
+    (config) =>
+      new axios.Axios({
+        ...axios.defaults,
+        ...config,
+        adapter,
+      }),
+  );
 
   const unauthorized = t.mock.fn();
   const api = createApiClient(unauthorized);

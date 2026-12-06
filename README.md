@@ -184,6 +184,41 @@ pnpm --dir frontend test
 
 样例路由只在契约测试中注册。测试使用会话替身覆盖分页、匿名拒绝、能力不足、CSRF 缺失和认证依赖中断。账号端点在 OpenAPI 中标明由 TASK-002 实现。
 
+## SK-06 质量门禁
+
+从干净工作区执行后端 Maven `verify`，会编译、测试并运行 Checkstyle、Spotless 和 PMD。前端从 workspace 根执行检查，覆盖双 SPA 和共享包。生成的 OpenAPI 类型通过 `check:contracts` 核对。
+
+```sh
+./backend/mvnw -f backend/pom.xml clean verify
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend lint
+pnpm --dir frontend format:check
+pnpm --dir frontend typecheck
+pnpm --dir frontend check:contracts
+pnpm --dir frontend test
+pnpm --dir frontend build
+```
+
+覆盖率使用同次干净构建中的单元测试与集成测试数据。先按[真实集成测试配置](#本地-postgresqlredis-和示例数据)准备空库、Redis 命名空间和 RabbitMQ vhost。以下示例中的 `test.env` 和 `admin.env` 分别是集成用例配置和 PostgreSQL 初始化用例的管理员配置。在仓库根执行：
+
+```sh
+./backend/mvnw -f backend/pom.xml clean verify -Pintegration \
+  "-Dit.envFile=/absolute/path/to/test.env" "-Dit.dbInitEnvFile=/absolute/path/to/admin.env"
+python3 quality/check_coverage.py
+```
+
+覆盖率门槛为行 85%、分支 65%。`maintenance` 仍构建、检查和测试，其用例执行适配器所得数据计入相应生产模块，维护代码本身不计入分母。真实 OSS、LLM 和 SMTP 探针单独执行，CI 测试使用替身。`experiments/` 独立运行。
+
+源码度量使用 [`quality/limits.json`](quality/limits.json) 中的阈值与源码路径。安装依赖时使用 Python 3.13 虚拟环境。
+
+```sh
+python3 -m pip install -r quality/requirements.txt
+python3 -m unittest discover -s quality -p 'test_*.py'
+python3 quality/check_metrics.py
+```
+
+[GitHub Actions](.github/workflows/ci.yml) 并行执行打包、测试、覆盖率与源码检查。汇总检查名为 `SK-06 Quality Gate`，任一依赖检查失败、取消或跳过均会使它失败。覆盖率原始计数和阈值写入日志及 Job Summary。
+
 ## 仓库导航
 
 | 路径 | 内容 |

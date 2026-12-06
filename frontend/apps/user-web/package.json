@@ -8,9 +8,9 @@
     "typecheck": "tsc"
   },
   "dependencies": {
+    "@project2/api-client": "workspace:*",
     "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "@project2/api-client": "workspace:*"
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@rsbuild/core": "2.3.3",
