@@ -61,6 +61,21 @@ jobs:
         options: >-
           --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
           --health-interval 5s --health-timeout 10s --health-retries 12
+      elasticsearch:
+        image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
+        env:
+          ELASTIC_PASSWORD: project2-ci-elastic
+          ES_SETTING_DISCOVERY_TYPE: single-node
+          ES_SETTING_XPACK_SECURITY_ENABLED: "true"
+          ES_SETTING_XPACK_SECURITY_AUTOCONFIGURATION_ENABLED: "false"
+          ES_SETTING_XPACK_SECURITY_HTTP_SSL_ENABLED: "false"
+          ES_SETTING_NODE_STORE_ALLOW__MMAP: "false"
+          ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+        ports:
+          - "127.0.0.1:9200:9200"
+        options: >-
+          --health-cmd "curl -fsS --max-time 5 --user elastic:$ELASTIC_PASSWORD 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=3s' >/dev/null"
+          --health-interval 5s --health-timeout 6s --health-retries 24
     steps:
       - uses: actions/checkout@v7
         with:
@@ -75,6 +90,10 @@ jobs:
           RABBITMQ_CONTAINER: ${{ job.services.rabbitmq.id }}
         run: bash quality/prepare_ci_services.sh
       - name: Run unit and integration tests
+        env:
+          SK07_ES_TEST_URL: http://127.0.0.1:9200
+          SK07_ES_TEST_USERNAME: elastic
+          SK07_ES_TEST_PASSWORD: project2-ci-elastic
         working-directory: backend
         run: |
           java -version
@@ -91,6 +110,8 @@ jobs:
             awk '/Tests run: .* -- in / {sub(/^[^]]*] /, ""); print "- " $0}' \
               "$RUNNER_TEMP/project2-maven.log" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Require both Elasticsearch integration tests to pass
+        run: python3 quality/check_elasticsearch_it.py
       - name: Enforce coverage
         run: python3 quality/check_coverage.py
 

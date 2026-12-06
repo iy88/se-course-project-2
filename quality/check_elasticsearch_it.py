@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Require successful Failsafe reports for both Elasticsearch integration probes."""
+
+from pathlib import Path
+from xml.etree import ElementTree
+
+BACKEND = Path(__file__).resolve().parents[1] / "backend"
+SUITES = {
+    "adapter-elasticsearch": "io.github.iy88.project2.search.ElasticsearchIndexIT",
+    "maintenance": "io.github.iy88.project2.maintenance.ElasticsearchResetIT",
+}
+
+
+def check_reports(backend: Path) -> None:
+    for module, suite in SUITES.items():
+        report = backend / module / "target" / "failsafe-reports" / f"TEST-{suite}.xml"
+        result = ElementTree.parse(report).getroot()
+        tests = int(result.get("tests", "0"))
+        expected = {"name": suite, "failures": "0", "errors": "0", "skipped": "0"}
+        if result.tag != "testsuite" or tests < 1 or any(result.get(key) != value for key, value in expected.items()):
+            raise ValueError(f"{suite} must report passed tests and zero failures, errors or skips")
+        print(f"{suite}: {tests} passed")
+
+
+if __name__ == "__main__":
+    try:
+        check_reports(BACKEND)
+    except (OSError, ElementTree.ParseError, ValueError) as error:
+        raise SystemExit(str(error)) from error
