@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "rsbuild dev --mode development",
+    "dev": "node ../../dev.mjs",
     "build": "rsbuild build --mode production",
     "typecheck": "tsc"
   },

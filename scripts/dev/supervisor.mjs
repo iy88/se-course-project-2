@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync,
@@ -36,39 +36,16 @@ function services(ports) {
     },
     ...applications.map(([name, port, path]) => ({
       name, cwd: resolve(root, "frontend/apps", name), command: process.execPath,
-      args: ["--run", "dev"], port, path, processTree: true,
+      args: [resolve(root, "frontend/dev.mjs")], port, path,
       env: { ...process.env, PROJECT2_BACKEND_PORT: String(ports.backend) },
     })),
   ];
 }
 
-function stopChild({ child, processTree }, signal) {
-  if (!child.pid) return;
-  if (!processTree) {
-    if (child.exitCode === null && child.signalCode === null) child.kill(signal);
-  } else if (process.platform === "win32") {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const result = spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
-      windowsHide: true, encoding: "utf8", timeout: 1_000,
-    });
-    if (result.status !== 0) {
-      return result.error?.message ?? (result.stderr.trim() || `taskkill exited (${result.status})`);
-    }
-  } else {
-    try {
-      process.kill(-child.pid, signal);
-    } catch (error) {
-      if (error.code !== "ESRCH") throw error;
-    }
-  }
-}
-
 async function stopServices(children) {
-  const failures = new Map();
   for (const signal of ["SIGTERM", "SIGKILL"]) {
-    for (const service of children) {
-      const error = stopChild(service, signal);
-      if (error) failures.set(service.name, error);
+    for (const { child } of children) {
+      if (child.pid && child.exitCode === null && child.signalCode === null) child.kill(signal);
     }
     const deadline = Date.now() + 2_000;
     while (true) {
@@ -84,8 +61,7 @@ async function stopServices(children) {
       if (!remaining.length) return;
       if (Date.now() >= deadline) {
         if (signal === "SIGTERM") break;
-        const details = remaining.map((name) => failures.has(name) ? `${name} (${failures.get(name)})` : name);
-        throw new Error(`Could not confirm development services stopped: ${details.join(", ")}`);
+        throw new Error(`Could not confirm development services stopped: ${remaining.join(", ")}`);
       }
       await delay(100);
     }
@@ -178,7 +154,6 @@ async function supervise(ports, background = false) {
       if (stopRequested) break;
       const child = spawn(app.command, app.args, {
         cwd: app.cwd, env: app.env, stdio: ["ignore", log ?? "inherit", log ?? "inherit"], windowsHide: true,
-        detached: app.processTree && process.platform !== "win32",
       });
       child.once("error", (error) => {
         failure ??= new Error(`${app.name} failed to start: ${error.message}`);
