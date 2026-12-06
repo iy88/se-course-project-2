@@ -32,42 +32,50 @@ public final class Maintenance {
         if (args.length > 0 && args[0].equals("probe")) {
             return ExternalCommands.run(args, environment);
         }
-        if (args.length >= 2 && args[0].equals("reset") && args[1].startsWith(ENV_FILE)
-                && !args[1].substring(ENV_FILE.length()).isBlank()) {
-            if (args.length == 2) {
-                return MaintenanceReset.run(Path.of(args[1].substring(ENV_FILE.length())), environment, null);
-            }
-            if (args.length == 3 && args[2].startsWith(CONFIRM)) {
-                return MaintenanceReset.run(Path.of(args[1].substring(ENV_FILE.length())), environment,
-                        args[2].substring(CONFIRM.length()));
-            }
+        if (args.length > 0 && args[0].equals("reset")) {
+            return runReset(args, environment);
         }
-        if (args.length < 3) {
-            throw new IllegalArgumentException(USAGE);
+        if (args.length == 3 && args[0].equals("mq") && args[1].equals("provision")) {
+            return provisionMessaging(envPath(args[2]), environment);
         }
-        if (args[0].equals("mq") && args.length == 3 && args[1].equals("provision")
-                && args[2].startsWith(ENV_FILE) && !args[2].substring(ENV_FILE.length()).isBlank()) {
-            try {
-                var messaging = MessagingSettings.load(Path.of(args[2].substring(ENV_FILE.length())), environment);
-                new RabbitMqProvisioner(messaging).provision();
-                MessagingProbe.verify(messaging);
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("RabbitMQ provisioning was interrupted", exception);
-            } catch (java.util.concurrent.TimeoutException exception) {
-                throw new IllegalStateException("RabbitMQ provisioning verification timed out", exception);
-            }
-            return "Provisioned RabbitMQ vhost, publisher, consumer, and permissions";
+        return runDatabase(args, environment);
+    }
+
+    private static String runReset(String[] args, Map<String, String> environment)
+            throws IOException, SQLException {
+        if (args.length == 2) {
+            return MaintenanceReset.run(envPath(args[1]), environment, null);
         }
-        if (!args[0].equals("db") || !args[2].startsWith(ENV_FILE)
-                || args[2].substring(ENV_FILE.length()).isBlank()) {
+        if (args.length == 3 && args[2].startsWith(CONFIRM)) {
+            return MaintenanceReset.run(envPath(args[1]), environment, args[2].substring(CONFIRM.length()));
+        }
+        throw new IllegalArgumentException(USAGE);
+    }
+
+    private static String provisionMessaging(Path file, Map<String, String> environment) throws IOException {
+        try {
+            var messaging = MessagingSettings.load(file, environment);
+            new RabbitMqProvisioner(messaging).provision();
+            MessagingProbe.verify(messaging);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("RabbitMQ provisioning was interrupted", exception);
+        } catch (java.util.concurrent.TimeoutException exception) {
+            throw new IllegalStateException("RabbitMQ provisioning verification timed out", exception);
+        }
+        return "Provisioned RabbitMQ vhost, publisher, consumer, and permissions";
+    }
+
+    private static String runDatabase(String[] args, Map<String, String> environment)
+            throws IOException, SQLException {
+        if (args.length < 3 || !args[0].equals("db")) {
             throw new IllegalArgumentException(USAGE);
         }
         boolean init = args[1].equals("init");
         if (init ? args.length != 5 || !args[3].equals("--admin-user") || args[4].isBlank() : args.length != 3) {
             throw new IllegalArgumentException(USAGE);
         }
-        var settings = DatabaseSettings.load(Path.of(args[2].substring(ENV_FILE.length())), environment);
+        var settings = DatabaseSettings.load(envPath(args[2]), environment);
         return switch (args[1]) {
             case "init" -> "Applied migrations: " + init(new PostgresMaintenance(settings), args[4]);
             case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
@@ -75,6 +83,13 @@ public final class Maintenance {
             case "seed-fixtures" -> seedFixtures(settings) ? "Inserted SK-02 fixture" : "SK-02 fixture already exists";
             default -> throw new IllegalArgumentException(USAGE);
         };
+    }
+
+    private static Path envPath(String argument) {
+        if (!argument.startsWith(ENV_FILE) || argument.substring(ENV_FILE.length()).isBlank()) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        return Path.of(argument.substring(ENV_FILE.length()));
     }
 
     private static int init(PostgresMaintenance postgres, String admin) throws SQLException {

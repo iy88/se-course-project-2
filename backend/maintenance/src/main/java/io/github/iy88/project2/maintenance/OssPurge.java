@@ -22,19 +22,14 @@ final class OssPurge {
         long markers = 0;
         while (true) {
             var page = inventory.list(cursor);
-            if (page.next() != null && page.items().isEmpty()) {
-                throw new IllegalStateException("OSS returned an empty truncated page");
-            }
+            requireCompletePage(page);
             if (confirmed && page.items().stream().anyMatch(previousPage::contains)) {
                 throw new IllegalStateException("OSS still lists a deleted entry from the previous page");
             }
             previousPage.clear();
             for (var entry : page.items()) {
                 if (confirmed) {
-                    if (!previousPage.add(entry)) {
-                        throw new IllegalStateException("OSS listed a duplicate entry");
-                    }
-                    inventory.delete(entry);
+                    deleteOnce(inventory, entry, previousPage);
                 }
                 if (entry.deleteMarker()) {
                     markers++;
@@ -42,22 +37,29 @@ final class OssPurge {
                     objects++;
                 }
             }
-            if (confirmed) {
-                // Drain the first page until empty without depending on deleted pagination markers.
-                if (page.items().isEmpty()) {
-                    return new Count(objects, markers);
-                }
-            } else {
-                var next = page.next();
-                if (next == null) {
-                    return new Count(objects, markers);
-                }
-                if (next.equals(cursor)) {
-                    throw new IllegalStateException("OSS pagination did not advance");
-                }
-                cursor = next;
+            // After deleting a batch, drain the first page again without using deleted cursor entries.
+            Cursor next = confirmed ? null : page.next();
+            if (confirmed ? page.items().isEmpty() : next == null) {
+                return new Count(objects, markers);
             }
+            if (next != null && next.equals(cursor)) {
+                throw new IllegalStateException("OSS pagination did not advance");
+            }
+            cursor = next;
         }
+    }
+
+    private static void requireCompletePage(Page page) {
+        if (page.next() != null && page.items().isEmpty()) {
+            throw new IllegalStateException("OSS returned an empty truncated page");
+        }
+    }
+
+    private static void deleteOnce(Inventory inventory, Entry entry, HashSet<Entry> previousPage) {
+        if (!previousPage.add(entry)) {
+            throw new IllegalStateException("OSS listed a duplicate entry");
+        }
+        inventory.delete(entry);
     }
 
     private OssPurge() {}

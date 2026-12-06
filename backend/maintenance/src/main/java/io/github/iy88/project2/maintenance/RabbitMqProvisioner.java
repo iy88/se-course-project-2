@@ -98,19 +98,7 @@ final class RabbitMqProvisioner {
                     if ("/".equals(connection.path("vhost").asText())
                             && settings.adminUsername().equals(connection.path("user").asText())
                             && matchesWitness(connection, probe, nonce)) {
-                        var allConnections = readArray(base.resolve("api/connections"));
-                        requireStopped(allConnections);
-                        if (StreamSupport.stream(allConnections.spliterator(), false)
-                                .noneMatch(value -> matchesWitness(value, probe, nonce))) {
-                            // Without management metrics the global list can be empty even while AMQP is connected.
-                            for (JsonNode user : readArray(base.resolve("api/users"))) {
-                                String username = user.path("name").asText();
-                                if (username.isBlank()) {
-                                    throw new IllegalStateException("RabbitMQ returned a user without a name");
-                                }
-                                requireStopped(readArray(userConnections(base, username)));
-                            }
-                        }
+                        verifyStoppedDeployment(base, probe, nonce);
                         return;
                     }
                 }
@@ -118,6 +106,23 @@ final class RabbitMqProvisioner {
             }
         }
         throw new IllegalStateException("RabbitMQ Management API cannot see the AMQP reset witness");
+    }
+
+    private void verifyStoppedDeployment(URI base, Connection probe, String nonce)
+            throws IOException, InterruptedException {
+        var allConnections = readArray(base.resolve("api/connections"));
+        requireStopped(allConnections);
+        if (StreamSupport.stream(allConnections.spliterator(), false)
+                .noneMatch(value -> matchesWitness(value, probe, nonce))) {
+            // Without management metrics the global list can be empty even while AMQP is connected.
+            for (JsonNode user : readArray(base.resolve("api/users"))) {
+                String username = user.path("name").asText();
+                if (username.isBlank()) {
+                    throw new IllegalStateException("RabbitMQ returned a user without a name");
+                }
+                requireStopped(readArray(userConnections(base, username)));
+            }
+        }
     }
 
     private void requireStopped(JsonNode connections) {

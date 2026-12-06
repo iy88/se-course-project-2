@@ -198,15 +198,7 @@ class PostgresqlIT {
                             "x-single-active-consumer", true));
             topology.queueBind(queue, exchange, routingKey);
             try {
-                var owner = new JdbcTemplate(settings.ownerDataSource());
-                owner.execute("""
-                        CREATE TABLE public.sk03_delivery_effect (
-                            event_or_task_id uuid PRIMARY KEY,
-                            applied_at timestamptz NOT NULL
-                        )
-                        """);
-                owner.execute("GRANT SELECT, INSERT ON public.sk03_delivery_effect TO "
-                        + applicationIdentifier(owner, settings.username()));
+                createDeliveryEffectTable(settings);
 
                 var runtime = new JdbcRuntimeStateStore(jdbc);
                 UUID epoch = runtime.current().orElseThrow().recoveryEpoch();
@@ -217,12 +209,7 @@ class PostgresqlIT {
                 var idempotent = new IdempotentConsumer(runtime, receipts, transactions);
                 var codec = new MessageEnvelopeCodec();
 
-                var rolledBack = message(epoch, routingKey);
-                assertThrows(IllegalStateException.class, () -> transactions.inTransaction(() -> {
-                    outbox.persist(rolledBack.intent());
-                    throw new IllegalStateException("roll back business transaction");
-                }));
-                assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.async_outbox", Integer.class));
+                assertOutboxRollback(jdbc, transactions, outbox, message(epoch, routingKey));
 
                 var committed = message(epoch, routingKey);
                 transactions.inTransaction(() -> outbox.persist(committed.intent()));
@@ -283,24 +270,8 @@ class PostgresqlIT {
                     transactions.inTransaction(() -> outbox.persist(interrupted.intent()));
                     assertEquals(new OutboxPublisher.BatchResult(1, 0),
                             publisher.publishDue(epoch, 10, Instant.now()));
-                    assertThrows(SimulatedConsumerCrash.class, () -> consumer.consumeOne(queue, timeout, idempotent::canReceive,
-                            received -> {
-                                var envelope = codec.decode(received.body());
-                                assertEquals(DeliveryDisposition.PROCESSED, idempotent.consumeOnce(
-                                        envelope, "sk03-fixture", "root", Instant.now(),
-                                        () -> applyEffect(jdbc, envelope.eventOrTaskId())));
-                                throw new SimulatedConsumerCrash();
-                            }));
-                    assertEquals(1, effectCount(jdbc, interrupted.envelope().eventOrTaskId()));
-
-                    consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
-                        var envelope = codec.decode(received.body());
-                        assertEquals(interrupted.envelope().messageId(), envelope.messageId());
-                        var disposition = applyDelivery(idempotent, jdbc, envelope);
-                        assertEquals(DeliveryDisposition.DUPLICATE, disposition);
-                        return disposition;
-                    });
-                    assertEquals(1, effectCount(jdbc, interrupted.envelope().eventOrTaskId()));
+                    assertCommittedEffectSurvivesRedelivery(
+                            jdbc, idempotent, consumer, queue, timeout, codec, interrupted);
                     assertEquals(2, jdbc.queryForObject("""
                             SELECT count(*) FROM public.event_consumer_receipt
                             WHERE consumer_name = 'sk03-fixture' AND receipt_state = 'COMPLETED'
@@ -312,6 +283,50 @@ class PostgresqlIT {
                 topology.queueDelete(queue);
             }
         }
+    }
+
+    private static void createDeliveryEffectTable(DatabaseSettings settings) {
+        var owner = new JdbcTemplate(settings.ownerDataSource());
+        owner.execute("""
+                CREATE TABLE public.sk03_delivery_effect (
+                    event_or_task_id uuid PRIMARY KEY,
+                    applied_at timestamptz NOT NULL
+                )
+                """);
+        owner.execute("GRANT SELECT, INSERT ON public.sk03_delivery_effect TO "
+                + applicationIdentifier(owner, settings.username()));
+    }
+
+    private static void assertOutboxRollback(JdbcTemplate jdbc, SpringTransactionRunner transactions,
+            JdbcOutboxStore outbox, TestMessage rolledBack) {
+        assertThrows(IllegalStateException.class, () -> transactions.inTransaction(() -> {
+            outbox.persist(rolledBack.intent());
+            throw new IllegalStateException("roll back business transaction");
+        }));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.async_outbox", Integer.class));
+    }
+
+    private static void assertCommittedEffectSurvivesRedelivery(JdbcTemplate jdbc, IdempotentConsumer idempotent,
+            RabbitConsumer consumer, String queue, Duration timeout, MessageEnvelopeCodec codec,
+            TestMessage interrupted) throws Exception {
+        assertThrows(SimulatedConsumerCrash.class, () -> consumer.consumeOne(queue, timeout, idempotent::canReceive,
+                received -> {
+                    var envelope = codec.decode(received.body());
+                    assertEquals(DeliveryDisposition.PROCESSED, idempotent.consumeOnce(
+                            envelope, "sk03-fixture", "root", Instant.now(),
+                            () -> applyEffect(jdbc, envelope.eventOrTaskId())));
+                    throw new SimulatedConsumerCrash();
+                }));
+        assertEquals(1, effectCount(jdbc, interrupted.envelope().eventOrTaskId()));
+
+        consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
+            var envelope = codec.decode(received.body());
+            assertEquals(interrupted.envelope().messageId(), envelope.messageId());
+            var disposition = applyDelivery(idempotent, jdbc, envelope);
+            assertEquals(DeliveryDisposition.DUPLICATE, disposition);
+            return disposition;
+        });
+        assertEquals(1, effectCount(jdbc, interrupted.envelope().eventOrTaskId()));
     }
 
     private static void assertRecoveryDeferral(JdbcTemplate jdbc, IdempotentConsumer idempotent,

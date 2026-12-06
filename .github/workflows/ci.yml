@@ -1,0 +1,153 @@
+name: Project2 CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-build:
+    name: Backend build and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '27'
+      - name: Package and check Java sources
+        working-directory: backend
+        run: |
+          java -version
+          ./mvnw -B -ntp -DskipTests clean package checkstyle:check spotless:check pmd:check
+
+  backend-test:
+    name: Backend tests and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: ci-postgres
+          POSTGRES_DB: project2_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d project2_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      rabbitmq:
+        image: rabbitmq:4.4.1-management
+        env:
+          RABBITMQ_DEFAULT_USER: ci-admin
+          RABBITMQ_DEFAULT_PASS: ci-admin
+        ports:
+          - 5672:5672
+          - 15672:15672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 5s --health-timeout 10s --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '27'
+      - name: Prepare isolated integration fixtures
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          RABBITMQ_CONTAINER: ${{ job.services.rabbitmq.id }}
+        run: bash quality/prepare_ci_services.sh
+      - name: Run unit and integration tests
+        working-directory: backend
+        run: |
+          java -version
+          set -o pipefail
+          ./mvnw -B -ntp clean verify -Pintegration \
+            "-Dit.envFile=$RUNNER_TEMP/project2-test.env" \
+            "-Dit.dbInitEnvFile=$RUNNER_TEMP/project2-admin.env" | tee "$RUNNER_TEMP/project2-maven.log"
+      - name: Summarize backend tests
+        if: ${{ always() }}
+        run: |
+          printf '### Backend tests\n\n' >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f "$RUNNER_TEMP/project2-maven.log" ]]; then
+            awk '/Tests run: .* -- in / {sub(/^[^]]*] /, ""); print "- " $0}' \
+              "$RUNNER_TEMP/project2-maven.log" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Enforce coverage
+        run: python3 quality/check_coverage.py
+
+  frontend:
+    name: Frontend ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [build, lint, format:check, typecheck, test, check:contracts]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run "${CHECK}"
+        env:
+          CHECK: ${{ matrix.check }}
+
+  source-metrics:
+    name: Java and TypeScript source metrics
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install -r quality/requirements.txt
+      - run: python3 -m unittest discover -s quality -p 'test_*.py'
+      - run: python3 quality/check_metrics.py
+
+  quality-gate:
+    name: SK-06 Quality Gate
+    runs-on: ubuntu-latest
+    if: ${{ always() }}
+    needs: [backend-build, backend-test, frontend, source-metrics]
+    steps:
+      - name: Require all checks
+        env:
+          SHA: ${{ github.sha }}
+          BACKEND_BUILD: ${{ needs.backend-build.result }}
+          BACKEND_TEST: ${{ needs.backend-test.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          SOURCE_METRICS: ${{ needs.source-metrics.result }}
+        run: |
+          printf 'Commit %s\n\n- Backend build and lint — %s\n- Backend tests and coverage — %s\n- Frontend — %s\n- Source metrics — %s\n' \
+            "$SHA" "$BACKEND_BUILD" "$BACKEND_TEST" "$FRONTEND" "$SOURCE_METRICS" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$BACKEND_BUILD" == success && "$BACKEND_TEST" == success && "$FRONTEND" == success && "$SOURCE_METRICS" == success ]]
