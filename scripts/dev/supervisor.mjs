@@ -16,7 +16,7 @@ function address(port, path = "") {
   return `http://${host}:${port}${path}`;
 }
 
-function services() {
+function services(envFile) {
   const jar = resolve(root, "backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar");
   if (!existsSync(jar)) throw new Error("Build the backend with Maven package before starting");
 
@@ -29,7 +29,7 @@ function services() {
   return [
     {
       name: "backend", cwd: root, command: java,
-      args: ["-jar", jar, `--server.address=${host}`, `--server.port=${backendPort}`],
+      args: ["-jar", jar, envFile, `--server.address=${host}`, `--server.port=${backendPort}`],
       port: backendPort, path: "/actuator/health",
       env: backendEnvironment,
     },
@@ -114,7 +114,7 @@ async function healthy(service) {
   }
 }
 
-async function supervise(background = false) {
+async function supervise(envFile, background) {
   const token = randomUUID();
   const children = [];
   let state = "starting";
@@ -147,7 +147,7 @@ async function supervise(background = false) {
   try {
     if (background) log = openSync(logFile, "w", 0o600);
     await listen(server, controlPort);
-    const apps = services();
+    const apps = services(envFile);
     await Promise.all(apps.map(({ port }) => verifyAvailable(port)));
     for (const app of apps) {
       if (stopRequested) break;
@@ -203,9 +203,9 @@ async function supervise(background = false) {
   }
 }
 
-async function startDaemon() {
+async function startDaemon(envFile) {
   if (await control()) throw new Error("Development services are already started");
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "background"], {
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "background", envFile], {
     cwd: root, detached: true, windowsHide: true, stdio: "ignore",
   });
   let error;
@@ -225,12 +225,19 @@ async function startDaemon() {
   throw new Error(`Development services failed to start. See ${logFile}`, { cause: error });
 }
 
-async function run(action) {
+async function run(action, ...args) {
   if (!["dev", "background", "start", "status", "stop"].includes(action)) {
-    throw new Error("Usage: dev or daemon {start|status|stop}");
+    throw new Error("Usage: dev --env-file=<path> or daemon start --env-file=<path> | status | stop");
   }
-  if (action === "dev" || action === "background") return supervise(action === "background");
-  if (action === "start") return startDaemon();
+  if (["dev", "background", "start"].includes(action)) {
+    const prefix = "--env-file=";
+    const file = args[0]?.startsWith(prefix) ? args[0].slice(prefix.length) : "";
+    if (args.length !== 1 || !file.trim()) throw new Error("Specify --env-file=<path>");
+    const envFile = prefix + resolve(file);
+    if (action === "start") return startDaemon(envFile);
+    return supervise(envFile, action === "background");
+  }
+  if (args.length) throw new Error(`daemon ${action} takes no arguments`);
   const result = await control(action === "stop" ? "POST" : "GET");
   if (!result) {
     if (existsSync(tokenFile)) {
@@ -255,7 +262,7 @@ async function run(action) {
   throw new Error(`Could not confirm development services stopped. See ${logFile}`);
 }
 
-run(process.argv[2]).catch((error) => {
+run(...process.argv.slice(2)).catch((error) => {
   console.error(error.message);
   process.exitCode = 1;
 });

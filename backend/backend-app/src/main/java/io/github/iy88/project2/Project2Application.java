@@ -1,6 +1,6 @@
 package io.github.iy88.project2;
 
-import java.util.Map;
+import java.io.IOException;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -12,9 +12,11 @@ import org.springframework.util.StringUtils;
 
 @SpringBootApplication
 public class Project2Application {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         var application = new SpringApplication(Project2Application.class);
-        application.setDefaultProperties(Map.of("spring.config.import", "optional:file:backend/.env[.properties]"));
+        var envFile = ApplicationEnvFile.load(args);
+        application.setAdditionalProfiles(envFile.mode());
+        application.addInitializers(context -> envFile.applyTo(context.getEnvironment()));
         application.run(args);
     }
 

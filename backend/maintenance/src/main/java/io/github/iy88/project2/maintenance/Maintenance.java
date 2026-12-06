@@ -26,7 +26,8 @@ public final class Maintenance {
     }
 
     static String run(String[] args, Map<String, String> environment) throws IOException, SQLException {
-        if (args.length < 3 || !args[0].equals("db") || !args[2].startsWith(ENV_FILE)) {
+        if (args.length < 3 || !args[0].equals("db") || !args[2].startsWith(ENV_FILE)
+                || args[2].substring(ENV_FILE.length()).isBlank()) {
             throw new IllegalArgumentException(USAGE);
         }
         boolean init = args[1].equals("init");

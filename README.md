@@ -24,14 +24,14 @@ pnpm --dir frontend build
 
 ### 启动与停止
 
-启动开发环境前，复制 [`backend/.env.example`](backend/.env.example) 为 `backend/.env`，按[后端配置说明](#填写-backendenv)替换示例值。启动前须按说明配置并启动 PostgreSQL 和 Redis。后端进程自行读取 `backend/.env`，本地启动脚本固定监听 `8080`。
+启动开发环境前，复制 [`backend/.env.dev.example`](backend/.env.dev.example) 为 `backend/.env.dev`，按[后端配置说明](#填写环境文件)替换示例值。启动前须按说明配置并启动 PostgreSQL 和 Redis。启动时显式传入 `--env-file`，本地启动脚本固定监听 `8080`。
 
 完成上面的构建后，从仓库根目录按需执行以下后台命令。
 
 **macOS**
 
 ```sh
-./scripts/daemon.sh start   # 启动
+./scripts/daemon.sh start --env-file=backend/.env.dev
 ./scripts/daemon.sh status  # 查看状态
 ./scripts/daemon.sh stop    # 停止
 ```
@@ -39,12 +39,12 @@ pnpm --dir frontend build
 **Windows PowerShell**
 
 ```powershell
-.\scripts\daemon.ps1 start   # 启动
+.\scripts\daemon.ps1 start --env-file=backend/.env.dev
 .\scripts\daemon.ps1 status  # 查看状态
 .\scripts\daemon.ps1 stop    # 停止
 ```
 
-需要在终端直接查看日志时，可前台运行 `./scripts/dev.sh`（macOS）或 `.\scripts\dev.ps1`（Windows PowerShell），按 Ctrl+C 停止。
+需要在终端直接查看日志时，可前台运行 `./scripts/dev.sh --env-file=backend/.env.dev`（macOS）或 `.\scripts\dev.ps1 --env-file=backend/.env.dev`（Windows PowerShell），按 Ctrl+C 停止。
 
 后台启动在后端和两个 SPA 均能响应后返回，日志写入 `.project2/dev.log`。退出码 `0` 表示成功，`1` 表示失败，状态查询返回 `3` 表示已停止。若进程管理器被强制终止后遗留 `.project2/control-token`，确认该工作区的服务进程均已退出，再删除该文件并重启。
 
@@ -62,9 +62,15 @@ pnpm --dir frontend build
 
 ### 本地 PostgreSQL、Redis 和示例数据
 
-#### 填写 `backend/.env`
+#### 填写环境文件
 
-样例文件中的值用于展示填写格式。复制后，将地址、账号和凭据替换为实际值，保留无引号的 `KEY=value` 格式。含转义字符的密码通过进程环境传入。进程环境变量优先于文件，`backend/.env` 由 Git 忽略。
+样例文件中的值用于展示填写格式。复制后，将地址、账号和凭据替换为实际值，保留无引号的 `KEY=value` 格式。含转义字符的密码通过进程环境传入。连接等配置由进程环境变量优先覆盖。启动模式由文件中显式填写的 `PROJECT2_ENV` 决定，应与进程环境中的同名变量一致。下列实际环境文件都由 Git 忽略。
+
+| 用途 | 样例文件 | 实际文件示例 |
+| --- | --- | --- |
+| 本地开发和测试，应用和维护工具共用 | [`.env.dev.example`](backend/.env.dev.example) | `backend/.env.dev` |
+| 生产应用（`PROJECT2_ENV=prod`） | [`.env.prod.example`](backend/.env.prod.example) | `backend/.env.prod` |
+| 生产数据库维护（`PROJECT2_ENV=prod`） | [`.env.maintenance.example`](backend/.env.maintenance.example) | `backend/.env.maintenance` |
 
 | 配置项 | 何时填写 |
 | --- | --- |
@@ -72,9 +78,15 @@ pnpm --dir frontend build
 | `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 后端启动必填。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
 | `DATABASE_OWNER_USERNAME`、`DATABASE_OWNER_PASSWORD` | 使用 `db init` 或 `db migrate` 时填写。此账号与应用运行账号不同。 |
 | `REDIS_URL`、`REDIS_NAMESPACE` | 后端启动必填。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |
-| `PROJECT2_ENV` | 执行 `db seed-fixtures` 或运行 PostgreSQL 集成测试时填写 `dev`。 |
+| `PROJECT2_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
 
-后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取此文件。
+后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `PROJECT2_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。
+
+直接运行后端时也必须指定文件，例如生产中运行：
+
+```sh
+java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar --env-file=backend/.env.prod
+```
 
 #### 初始化数据库
 
@@ -90,20 +102,20 @@ openssl rand -hex 32
 
 ```sh
 ./backend/mvnw -f backend/pom.xml -pl maintenance -am package -DskipTests
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env --admin-user "your-postgres-admin"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --admin-user "your-postgres-admin"
 ```
 
-`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布时先执行迁移，再执行 seed，最后启动新版本。首次执行过 `db init` 时，迁移已完成，可直接执行 seed。
+`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布使用 `backend/.env.maintenance`。先执行迁移，再执行 seed，最后用运行文件启动新版本。首次执行过 `db init` 时，迁移已完成，可直接执行 seed。
 
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env.maintenance
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.maintenance
 ```
 
 `db seed` 是生产初始化数据入口。SK-02 暂无需要预置的业务数据，命令报告无数据可初始化。开发环境要加载 SK-02 的固定合成向量时，使用 `db seed-fixtures`。该命令要求显式设置 `PROJECT2_ENV=dev`，连接本机 PostgreSQL，重跑保留已有记录。
 
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env.dev
 ```
 
 真实集成验证需要一份独立环境文件，设置 `PROJECT2_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。两个适配器也可单独运行。

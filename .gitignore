@@ -8,6 +8,10 @@ __pycache__/
 
 /.env
 /backend/.env
+/backend/.env.*
+!/backend/.env.dev.example
+!/backend/.env.maintenance.example
+!/backend/.env.prod.example
 /.project2/
 /backend/**/target/
 /frontend/**/node_modules/

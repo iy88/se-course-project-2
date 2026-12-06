@@ -5,10 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -19,10 +21,14 @@ import javax.sql.DataSource;
 import io.github.iy88.project2.postgresql.VectorFixtureStore;
 import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 class PostgresqlIT {
+
+    @TempDir
+    Path directory;
 
     @Test
     void migratesEmptyDatabaseAndPreservesExistingRowsOnSeedRetry() throws Exception {
@@ -57,11 +63,10 @@ class PostgresqlIT {
         assertTrue(vectors.distance(missing, List.of(0f, 0f, 0f)).isEmpty());
 
         var fixtureId = Maintenance.FIXTURE_ID;
-        assertEquals("No production seed data in SK-02", Maintenance.run(
-                new String[]{"db", "seed", "--env-file=" + file}, Map.of("PROJECT2_ENV", "prod")));
+        Path production = writeProductionEnv(settings);
+        assertEquals("No production seed data in SK-02", execute("seed", production));
         assertTrue(vectors.find(fixtureId).isEmpty());
-        assertThrows(IllegalArgumentException.class, () -> Maintenance.run(
-                new String[]{"db", "seed-fixtures", "--env-file=" + file}, Map.of("PROJECT2_ENV", "prod")));
+        assertThrows(IllegalArgumentException.class, () -> execute("seed-fixtures", production));
         assertTrue(vectors.find(fixtureId).isEmpty());
 
         assertEquals("Inserted SK-02 fixture", execute("seed-fixtures", file));
@@ -73,6 +78,19 @@ class PostgresqlIT {
         assertFalse(vectors.insertIfAbsent(fixtureId, List.of(4f, 4f, 4f)));
         assertEquals(List.of(2f, 0f, 0f), vectors.find(fixtureId).orElseThrow());
         assertConcurrentInsert(settings.dataSource(), jdbc, vectors);
+    }
+
+    private Path writeProductionEnv(DatabaseSettings settings) throws Exception {
+        var properties = new Properties();
+        properties.setProperty("PROJECT2_ENV", "prod");
+        properties.setProperty("DATABASE_URL", settings.url());
+        properties.setProperty("DATABASE_USERNAME", settings.username());
+        properties.setProperty("DATABASE_PASSWORD", settings.password());
+        Path file = directory.resolve(".env.maintenance");
+        try (var writer = Files.newBufferedWriter(file)) {
+            properties.store(writer, null);
+        }
+        return file;
     }
 
     private void assertFlywayFailurePreservesPermissions(Path file, JdbcTemplate owner) {
