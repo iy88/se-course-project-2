@@ -24,7 +24,7 @@ pnpm --dir frontend build
 
 ### 启动与停止
 
-默认配置可直接启动。设置相应的连接 URL 后，后端分别启用 PostgreSQL 和 Redis 适配器。需要覆盖后端配置时，将 [配置样例](backend/.env.example) 复制为 `backend/.env` 后编辑。后端配置优先使用进程环境变量，`backend/.env` 由 Git 忽略。
+默认配置可直接启动。后端按连接 URL 分别启用 PostgreSQL 和 Redis 适配器。空值或仅含空白字符的 URL 视为未配置。需要覆盖后端配置时，将 [配置样例](backend/.env.example) 复制为 `backend/.env` 后编辑。后端配置优先使用进程环境变量，`backend/.env` 由 Git 忽略。
 
 完成上面的构建后，从仓库根目录按需执行以下后台命令。
 
