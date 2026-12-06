@@ -9,7 +9,7 @@ Project2 面向课程资料的组织与检索，为学生提供基于资料的�
 
 ## 本地开发
 
-安装 **JDK 27**、**Maven 3.10.1**、**Node.js 26.13.1** 和 **pnpm 12.21.0**。从仓库根目录执行以下命令。Maven `verify` 会运行后端测试并打包启动脚本所需的 JAR。
+安装 **JDK 27**、**Node.js 26.13.1** 和 **pnpm 12.21.0**。从仓库根目录执行以下命令。Maven Wrapper 会自动获取 Maven 3.10.1，`verify` 会运行后端测试并打包启动脚本所需的 JAR。也可使用已安装的 Maven 3.10.1 执行相同目标。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml clean verify

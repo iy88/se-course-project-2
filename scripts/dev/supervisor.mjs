@@ -42,16 +42,52 @@ function services(ports) {
   ];
 }
 
-function stopChild(child, processTree, signal) {
-  if (!processTree || !child.pid) {
-    child.kill(signal);
+function stopChild({ child, processTree }, signal) {
+  if (!child.pid) return;
+  if (!processTree) {
+    if (child.exitCode === null && child.signalCode === null) child.kill(signal);
   } else if (process.platform === "win32") {
-    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const result = spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
+      windowsHide: true, encoding: "utf8", timeout: 1_000,
+    });
+    if (result.status !== 0) {
+      return result.error?.message ?? (result.stderr.trim() || `taskkill exited (${result.status})`);
+    }
   } else {
     try {
       process.kill(-child.pid, signal);
     } catch (error) {
       if (error.code !== "ESRCH") throw error;
+    }
+  }
+}
+
+async function stopServices(children) {
+  const failures = new Map();
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    for (const service of children) {
+      const error = stopChild(service, signal);
+      if (error) failures.set(service.name, error);
+    }
+    const deadline = Date.now() + 2_000;
+    while (true) {
+      const pending = await Promise.all(children.map(async ({ child, port, name }) => {
+        if (child.pid && child.exitCode === null && child.signalCode === null) return name;
+        try {
+          await verifyAvailable(port);
+        } catch {
+          return name;
+        }
+      }));
+      const remaining = pending.filter(Boolean);
+      if (!remaining.length) return;
+      if (Date.now() >= deadline) {
+        if (signal === "SIGTERM") break;
+        const details = remaining.map((name) => failures.has(name) ? `${name} (${failures.get(name)})` : name);
+        throw new Error(`Could not confirm development services stopped: ${details.join(", ")}`);
+      }
+      await delay(100);
     }
   }
 }
@@ -103,12 +139,13 @@ async function healthy(service) {
   }
 }
 
-async function supervise(ports) {
+async function supervise(ports, background = false) {
   const token = randomUUID();
   const children = [];
   let state = "starting";
   let stopRequested = false;
   let failure;
+  let log;
   const server = createServer((request, response) => {
     if (request.url !== "/control" || request.headers.authorization !== `Bearer ${token}`) {
       response.writeHead(404).end();
@@ -133,31 +170,31 @@ async function supervise(ports) {
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
   try {
+    if (background) log = openSync(logFile, "w", 0o600);
     await listen(server, ports.control);
     const apps = services(ports);
     await Promise.all(apps.map(({ port }) => verifyAvailable(port)));
     for (const app of apps) {
       if (stopRequested) break;
       const child = spawn(app.command, app.args, {
-        cwd: app.cwd, env: app.env, stdio: ["ignore", "inherit", "inherit"], windowsHide: true,
+        cwd: app.cwd, env: app.env, stdio: ["ignore", log ?? "inherit", log ?? "inherit"], windowsHide: true,
         detached: app.processTree && process.platform !== "win32",
       });
-      const exited = new Promise((done) => {
-        child.once("error", (error) => {
-          failure ??= new Error(`${app.name} failed to start: ${error.message}`);
-        });
-        child.once("close", (code, signal) => {
-          if (!stopRequested) failure ??= new Error(`${app.name} exited (${code ?? signal})`);
-          done();
-        });
+      child.once("error", (error) => {
+        failure ??= new Error(`${app.name} failed to start: ${error.message}`);
       });
-      children.push({ child, exited, processTree: app.processTree });
+      child.once("exit", (code, signal) => {
+        if (!stopRequested) failure ??= new Error(`${app.name} exited (${code ?? signal})`);
+      });
+      children.push({ ...app, child });
     }
     const deadline = Date.now() + startupTimeout;
     while (!stopRequested && !failure && Date.now() < deadline) {
       if ((await Promise.all(apps.map(healthy))).every(Boolean)) {
         state = "running";
-        console.log(apps.map((app) => address(app.port, app.path)).join("\n"));
+        const urls = apps.map((app) => address(app.port, app.path)).join("\n");
+        if (log === undefined) console.log(urls);
+        else writeFileSync(log, urls + "\n");
         break;
       }
       await delay(200);
@@ -167,38 +204,36 @@ async function supervise(ports) {
     }
     while (!stopRequested && !failure) await delay(200);
     if (failure) throw failure;
+  } catch (error) {
+    if (log !== undefined) writeFileSync(log, error.message + "\n");
+    throw error;
   } finally {
     state = "stopping";
     stopRequested = true;
-    for (const { child, processTree } of children) stopChild(child, processTree, "SIGTERM");
-    const allExited = Promise.all(children.map(({ exited }) => exited));
-    const timeout = new AbortController();
-    await Promise.race([allExited, delay(5_000, null, { signal: timeout.signal })]);
-    timeout.abort();
-    for (const { child, processTree } of children) {
-      if (child.exitCode === null && child.signalCode === null) stopChild(child, processTree, "SIGKILL");
+    try {
+      await stopServices(children);
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+      rmSync(tokenFile, { force: true });
+    } catch (error) {
+      if (log !== undefined) writeFileSync(log, error.message + "\n");
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+      for (const { child } of children) child.unref();
+      throw error;
+    } finally {
+      if (log !== undefined) closeSync(log);
+      process.off("SIGTERM", onSignal);
+      process.off("SIGINT", onSignal);
     }
-    await allExited;
-    server.closeAllConnections();
-    await new Promise((done) => server.close(done));
-    rmSync(tokenFile, { force: true });
-    process.off("SIGTERM", onSignal);
-    process.off("SIGINT", onSignal);
   }
 }
 
 async function startDaemon() {
   if (await control()) throw new Error("Development services are already started");
-  mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
-  const log = openSync(logFile, "w", 0o600);
-  let child;
-  try {
-    child = spawn(process.execPath, [fileURLToPath(import.meta.url), "dev"], {
-      cwd: root, detached: true, windowsHide: true, stdio: ["ignore", log, log],
-    });
-  } finally {
-    closeSync(log);
-  }
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "background"], {
+    cwd: root, detached: true, windowsHide: true, stdio: "ignore",
+  });
   let error;
   child.once("error", (cause) => { error = cause; });
   const deadline = Date.now() + startupTimeout + 10_000;
@@ -211,15 +246,16 @@ async function startDaemon() {
     }
     await delay(200);
   }
-  child.kill();
+  if ((await control())?.pid === child.pid) await control("POST");
+  child.unref();
   throw new Error(`Development services failed to start. See ${logFile}`, { cause: error });
 }
 
 async function run(action) {
-  if (!["dev", "start", "status", "stop"].includes(action)) {
+  if (!["dev", "background", "start", "status", "stop"].includes(action)) {
     throw new Error("Usage: dev or daemon {start|status|stop}");
   }
-  if (action === "dev") return supervise(loadConfig());
+  if (action === "dev" || action === "background") return supervise(loadConfig(), action === "background");
   if (action === "start") {
     loadConfig();
     return startDaemon();
@@ -245,7 +281,7 @@ async function run(action) {
     }
     await delay(200);
   }
-  throw new Error("Timed out waiting for development services to stop");
+  throw new Error(`Could not confirm development services stopped. See ${logFile}`);
 }
 
 run(process.argv[2]).catch((error) => {
