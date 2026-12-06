@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { backendPort, controlPort, host, logFile, root, spaPorts, stateDirectory, tokenFile } from "./config.mjs";
+import { controlPort, host, logFile, readBackendPort, root, spaPorts, stateDirectory, tokenFile } from "./config.mjs";
 
 const STOPPED = 3;
 const startupTimeout = 60_000;
@@ -16,7 +16,7 @@ function address(port, path = "") {
   return `http://${host}:${port}${path}`;
 }
 
-function services(envFile) {
+function services(envFile, backendPort) {
   const jar = resolve(root, "backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar");
   if (!existsSync(jar)) throw new Error("Build the backend with Maven package before starting");
 
@@ -114,7 +114,7 @@ async function healthy(service) {
   }
 }
 
-async function supervise(envFile, background) {
+async function supervise(envFile, backendPort, background) {
   const token = randomUUID();
   const children = [];
   let state = "starting";
@@ -147,7 +147,7 @@ async function supervise(envFile, background) {
   try {
     if (background) log = openSync(logFile, "w", 0o600);
     await listen(server, controlPort);
-    const apps = services(envFile);
+    const apps = services(envFile, backendPort);
     await Promise.all(apps.map(({ port }) => verifyAvailable(port)));
     for (const app of apps) {
       if (stopRequested) break;
@@ -233,9 +233,13 @@ async function run(action, ...args) {
     const prefix = "--env-file=";
     const file = args[0]?.startsWith(prefix) ? args[0].slice(prefix.length) : "";
     if (args.length !== 1 || !file.trim()) throw new Error("Specify --env-file=<path>");
+    const backendPort = readBackendPort();
+    if ([...Object.values(spaPorts), controlPort].includes(backendPort)) {
+      throw new Error("PROJECT2_BACKEND_PORT conflicts with a local development port (3000–3002)");
+    }
     const envFile = prefix + resolve(file);
     if (action === "start") return startDaemon(envFile);
-    return supervise(envFile, action === "background");
+    return supervise(envFile, backendPort, action === "background");
   }
   if (args.length) throw new Error(`daemon ${action} takes no arguments`);
   const result = await control(action === "stop" ? "POST" : "GET");

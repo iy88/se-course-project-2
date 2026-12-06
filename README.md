@@ -24,7 +24,7 @@ pnpm --dir frontend build
 
 ### 启动与停止
 
-启动开发环境前，复制 [`backend/.env.dev.example`](backend/.env.dev.example) 为 `backend/.env.dev`，按[后端配置说明](#填写环境文件)替换示例值。启动前须按说明配置并启动 PostgreSQL 和 Redis。启动时显式传入 `--env-file`，本地启动脚本固定监听 `8080`。
+启动开发环境前，复制 [`backend/.env.dev.example`](backend/.env.dev.example) 为 `backend/.env.dev`，按[后端配置说明](#填写环境文件)替换示例值。启动前须按说明配置并启动 PostgreSQL 和 Redis。启动时显式传入 `--env-file`，本地启动脚本默认让后端监听 `8080`。
 
 完成上面的构建后，从仓库根目录按需执行以下后台命令。
 
@@ -48,7 +48,14 @@ pnpm --dir frontend build
 
 后台启动在后端和两个 SPA 均能响应后返回，日志写入 `.project2/dev.log`。退出码 `0` 表示成功，`1` 表示失败，状态查询返回 `3` 表示已停止。若进程管理器被强制终止后遗留 `.project2/control-token`，确认该工作区的服务进程均已退出，再删除该文件并重启。
 
-前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列固定端口。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理固定转发到 `127.0.0.1:8080`。
+前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列默认地址。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理默认转发到 `127.0.0.1:8080`。使用其他端口时，通过进程环境变量 `PROJECT2_BACKEND_PORT` 指定。整套启动会让后端和两个代理使用同一个端口。
+
+```sh
+PROJECT2_BACKEND_PORT=8081 ./scripts/daemon.sh start --env-file=backend/.env.dev
+PROJECT2_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
+```
+
+单独启动某一端时，指定已经运行的后端端口。启动脚本与前端不会从后端环境文件读取端口。
 
 | 入口 | 本地地址 |
 | --- | --- |
@@ -74,7 +81,7 @@ pnpm --dir frontend build
 
 | 配置项 | 何时填写 |
 | --- | --- |
-| `PROJECT2_BACKEND_PORT` | 仅直接运行后端时可覆盖，默认 `8080`。使用开发启停脚本时固定为 `8080`。 |
+| `PROJECT2_BACKEND_PORT` | 默认 `8080`。直接运行后端时可在指定的环境文件中填写。使用开发脚本或独立启动 SPA 时，通过进程环境覆盖。 |
 | `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 后端启动必填。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
 | `DATABASE_OWNER_USERNAME`、`DATABASE_OWNER_PASSWORD` | 使用 `db init` 或 `db migrate` 时填写。此账号与应用运行账号不同。 |
 | `REDIS_URL`、`REDIS_NAMESPACE` | 后端启动必填。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |

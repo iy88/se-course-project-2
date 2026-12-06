@@ -1,13 +1,13 @@
 import { basename } from "node:path";
 import { createRsbuild, loadConfig } from "@rsbuild/core";
-import { backendPort, host, spaPorts } from "../scripts/dev/config.mjs";
+import { host, readBackendPort, spaPorts } from "../scripts/dev/config.mjs";
 
 const server = {
   host,
   port: spaPorts[basename(process.cwd())],
   strictPort: true,
   proxy: {
-    "/api/v1": `http://${host}:${backendPort}`,
+    "/api/v1": `http://${host}:${readBackendPort()}`,
   },
 };
 
