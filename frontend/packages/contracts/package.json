@@ -1,5 +1,14 @@
 {
   "name": "@project2/contracts",
   "private": true,
-  "version": "0.0.0"
+  "version": "0.0.0",
+  "type": "module",
+  "exports": "./src/generated.ts",
+  "scripts": {
+    "generate": "openapi-typescript ../../../backend/backend-app/src/main/resources/static/openapi.json -o src/generated.ts",
+    "check:contracts": "pnpm run generate --check"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0"
+  }
 }

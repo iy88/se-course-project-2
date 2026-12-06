@@ -39,4 +39,20 @@ class Project2ApplicationTest {
             assertThat(response.body()).contains("\"status\":\"UP\"");
         }
     }
+    @Test
+    void servesTheOpenApiDocumentAndKeepsExampleRoutesTestOnly() throws Exception {
+        String address = "http://127.0.0.1:" + port;
+        try (var client = HttpClient.newHttpClient()) {
+            var spec = HttpRequest.newBuilder(URI.create(address + "/openapi.json")).build();
+            var doc = client.send(spec, HttpResponse.BodyHandlers.ofString());
+            assertThat(doc.statusCode()).isEqualTo(200);
+            assertThat(doc.body()).contains("\"openapi\": \"3.1.0\"").doesNotContain("/skeleton/examples");
+
+            var sample = HttpRequest.newBuilder(URI.create(address + "/api/v1/skeleton/examples")).build();
+            var missing = client.send(sample, HttpResponse.BodyHandlers.ofString());
+            assertThat(missing.statusCode()).isEqualTo(404);
+            assertThat(missing.body()).contains("NOT_FOUND", "traceId",
+                    missing.headers().firstValue("X-Request-Id").orElseThrow());
+        }
+    }
 }
