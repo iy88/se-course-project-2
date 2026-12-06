@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { host, loadConfig, logFile, root, spaPorts, stateDirectory, tokenFile } from "./config.mjs";
+import { backendPort, controlPort, host, logFile, root, spaPorts, stateDirectory, tokenFile } from "./config.mjs";
 
 const STOPPED = 3;
 const startupTimeout = 60_000;
@@ -16,26 +16,26 @@ function address(port, path = "") {
   return `http://${host}:${port}${path}`;
 }
 
-function services(ports) {
+function services() {
   const jar = resolve(root, "backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar");
   if (!existsSync(jar)) throw new Error("Build the backend with Maven package before starting");
 
   const java = process.env.JAVA_HOME
     ? join(process.env.JAVA_HOME, "bin", process.platform === "win32" ? "java.exe" : "java")
     : "java";
-  const backendEnvironment = { ...ports.backendEnvironment };
+  const backendEnvironment = { ...process.env };
   delete backendEnvironment.DATABASE_OWNER_USERNAME;
   delete backendEnvironment.DATABASE_OWNER_PASSWORD;
   return [
     {
       name: "backend", cwd: root, command: java,
-      args: ["-jar", jar, `--server.address=${host}`],
-      port: ports.backend, path: "/actuator/health",
+      args: ["-jar", jar, `--server.address=${host}`, `--server.port=${backendPort}`],
+      port: backendPort, path: "/actuator/health",
       env: backendEnvironment,
     },
     ...Object.entries(spaPorts).map(([name, port]) => ({
       name, cwd: resolve(root, "frontend/apps", name), command: process.execPath,
-      args: [resolve(root, "frontend/dev.mjs"), "--backend-port", String(ports.backend)],
+      args: [resolve(root, "frontend/dev.mjs")],
       port, path: "/", env: process.env,
     })),
   ];
@@ -114,7 +114,7 @@ async function healthy(service) {
   }
 }
 
-async function supervise(ports, background = false) {
+async function supervise(background = false) {
   const token = randomUUID();
   const children = [];
   let state = "starting";
@@ -133,7 +133,7 @@ async function supervise(ports, background = false) {
 
   mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
   try {
-    writeFileSync(tokenFile, JSON.stringify({ token, controlPort: ports.control }), {
+    writeFileSync(tokenFile, JSON.stringify({ token, controlPort }), {
       flag: "wx", mode: 0o600,
     });
   } catch (error) {
@@ -146,8 +146,8 @@ async function supervise(ports, background = false) {
   process.on("SIGINT", onSignal);
   try {
     if (background) log = openSync(logFile, "w", 0o600);
-    await listen(server, ports.control);
-    const apps = services(ports);
+    await listen(server, controlPort);
+    const apps = services();
     await Promise.all(apps.map(({ port }) => verifyAvailable(port)));
     for (const app of apps) {
       if (stopRequested) break;
@@ -229,11 +229,8 @@ async function run(action) {
   if (!["dev", "background", "start", "status", "stop"].includes(action)) {
     throw new Error("Usage: dev or daemon {start|status|stop}");
   }
-  if (action === "dev" || action === "background") return supervise(loadConfig(), action === "background");
-  if (action === "start") {
-    loadConfig();
-    return startDaemon();
-  }
+  if (action === "dev" || action === "background") return supervise(action === "background");
+  if (action === "start") return startDaemon();
   const result = await control(action === "stop" ? "POST" : "GET");
   if (!result) {
     if (existsSync(tokenFile)) {

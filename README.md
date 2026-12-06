@@ -24,7 +24,7 @@ pnpm --dir frontend build
 
 ### 启动与停止
 
-启动开发环境前，复制 [`backend/.env.example`](backend/.env.example) 为 `backend/.env`，按[后端配置说明](#填写-backendenv)替换示例值。只启动工程骨架时，填写后端端口，并将 PostgreSQL 和 Redis 的连接 URL 留空。
+启动开发环境前，复制 [`backend/.env.example`](backend/.env.example) 为 `backend/.env`，按[后端配置说明](#填写-backendenv)替换示例值。启动前须按说明配置并启动 PostgreSQL 和 Redis。后端进程自行读取 `backend/.env`，本地启动脚本固定监听 `8080`。
 
 完成上面的构建后，从仓库根目录按需执行以下后台命令。
 
@@ -48,11 +48,11 @@ pnpm --dir frontend build
 
 后台启动在后端和两个 SPA 均能响应后返回，日志写入 `.project2/dev.log`。退出码 `0` 表示成功，`1` 表示失败，状态查询返回 `3` 表示已停止。若进程管理器被强制终止后遗留 `.project2/control-token`，确认该工作区的服务进程均已退出，再删除该文件并重启。
 
-前端安装、构建和浏览器运行均无需 `.env`。开发启动器固定使用下列本地端口，并把实际后端端口作为参数传给开发代理。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端时可运行 `pnpm --dir frontend --filter user-web dev --backend-port <后端端口>`，管理端将过滤器改为 `admin-web`。
+前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列固定端口。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理固定转发到 `127.0.0.1:8080`。
 
 | 入口 | 本地地址 |
 | --- | --- |
-| 后端健康检查 | `http://127.0.0.1:<PROJECT2_BACKEND_PORT>/actuator/health` |
+| 后端健康检查 | `http://127.0.0.1:8080/actuator/health` |
 | 业务端 | `http://127.0.0.1:3000/` |
 | 管理端 | `http://127.0.0.1:3001/` |
 | 本地进程管理 | `127.0.0.1:3002` |
@@ -64,17 +64,17 @@ pnpm --dir frontend build
 
 #### 填写 `backend/.env`
 
-样例文件中的值用于展示填写格式。复制后，将启用功能对应的地址、账号和凭据替换为实际值，保留无引号的 `KEY=value` 格式。含转义字符的密码通过进程环境传入。进程环境变量优先于文件，`backend/.env` 由 Git 忽略。
+样例文件中的值用于展示填写格式。复制后，将地址、账号和凭据替换为实际值，保留无引号的 `KEY=value` 格式。含转义字符的密码通过进程环境传入。进程环境变量优先于文件，`backend/.env` 由 Git 忽略。
 
 | 配置项 | 何时填写 |
 | --- | --- |
-| `PROJECT2_BACKEND_PORT` | 启动后端时必填。选择未被占用的端口，并避开本地开发工具使用的 `3000–3002`。 |
-| `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 启用 PostgreSQL 时填写。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
+| `PROJECT2_BACKEND_PORT` | 仅直接运行后端时可覆盖，默认 `8080`。使用开发启停脚本时固定为 `8080`。 |
+| `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 后端启动必填。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
 | `DATABASE_OWNER_USERNAME`、`DATABASE_OWNER_PASSWORD` | 使用 `db init` 或 `db migrate` 时填写。此账号与应用运行账号不同。 |
-| `REDIS_URL`、`REDIS_NAMESPACE` | 启用 Redis 时填写。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |
+| `REDIS_URL`、`REDIS_NAMESPACE` | 后端启动必填。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |
 | `PROJECT2_ENV` | 执行 `db seed-fixtures` 或运行 PostgreSQL 集成测试时填写 `dev`。 |
 
-PostgreSQL 和 Redis 可分别启用。将对应的 `DATABASE_URL=` 或 `REDIS_URL=` 留空即可关闭该适配器。双端前端不读取此文件。
+后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取此文件。
 
 #### 初始化数据库
 

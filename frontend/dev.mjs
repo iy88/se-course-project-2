@@ -1,10 +1,7 @@
 import { basename } from "node:path";
-import { parseArgs } from "node:util";
 import { createRsbuild, loadConfig } from "@rsbuild/core";
-import { host, requirePort, spaPorts } from "../scripts/dev/config.mjs";
+import { backendPort, host, spaPorts } from "../scripts/dev/config.mjs";
 
-const { values } = parseArgs({ options: { "backend-port": { type: "string" } } });
-const backendPort = requirePort(values["backend-port"], "--backend-port");
 const server = {
   host,
   port: spaPorts[basename(process.cwd())],
