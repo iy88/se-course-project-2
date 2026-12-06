@@ -1,5 +1,6 @@
 package io.github.iy88.project2.maintenance;
 
+import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
 import java.io.IOException;
 import java.util.concurrent.TimeoutException;
@@ -17,17 +18,31 @@ final class MessagingProbe {
 
     private static void verifyConnection(MessagingSettings settings, String username, String password)
             throws IOException, TimeoutException {
+        try (var connection = connect(settings, settings.vhost(), username, password, "project2-maintenance-probe")) {
+            connection.createChannel().close();
+        }
+    }
+
+    static Connection openResetWitness(MessagingSettings settings, String name) throws IOException {
+        try {
+            return connect(settings, "/", settings.adminUsername(), settings.adminPassword(), name);
+        } catch (TimeoutException failure) {
+            throw new IOException("RabbitMQ reset witness connection timed out", failure);
+        }
+    }
+
+    private static Connection connect(MessagingSettings settings, String vhost, String username,
+            String password, String name) throws IOException, TimeoutException {
         var factory = new ConnectionFactory();
         factory.setHost(settings.host());
         factory.setPort(settings.port());
-        factory.setVirtualHost(settings.vhost());
+        factory.setVirtualHost(vhost);
         factory.setUsername(username);
         factory.setPassword(password);
         factory.setConnectionTimeout(TIMEOUT_MILLIS);
         factory.setHandshakeTimeout(TIMEOUT_MILLIS);
+        factory.setShutdownTimeout(TIMEOUT_MILLIS);
         factory.setAutomaticRecoveryEnabled(false);
-        try (var connection = factory.newConnection("project2-maintenance-probe")) {
-            connection.createChannel().close();
-        }
+        return factory.newConnection(name);
     }
 }

@@ -24,6 +24,9 @@
         <module>adapter-postgresql</module>
         <module>adapter-redis</module>
         <module>adapter-rabbitmq</module>
+        <module>adapter-smtp</module>
+        <module>adapter-oss</module>
+        <module>adapter-llm</module>
         <module>database-migrations</module>
         <module>account</module>
         <module>course</module>

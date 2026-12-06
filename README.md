@@ -77,7 +77,7 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | --- | --- | --- |
 | 本地开发和测试，应用和维护工具共用 | [`.env.dev.example`](backend/.env.dev.example) | `backend/.env.dev` |
 | 生产应用（`APP_ENV=prod`） | [`.env.prod.example`](backend/.env.prod.example) | `backend/.env.prod` |
-| 生产数据库维护（`APP_ENV=prod`） | [`.env.maintenance.example`](backend/.env.maintenance.example) | `backend/.env.maintenance` |
+| 生产数据库、RabbitMQ 和 OSS 维护（`APP_ENV=prod`） | [`.env.maintenance.example`](backend/.env.maintenance.example) | `backend/.env.maintenance` |
 
 | 配置项 | 何时填写 |
 | --- | --- |
@@ -132,12 +132,21 @@ RabbitMQ Management 插件启用后，同一维护入口会按环境文件幂等
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq provision --env-file=backend/.env.maintenance
 ```
 
-组件重置仅对本机开发环境开放。先停止应用、消费者和发布器，再用 `RESET_DEV` 确认。命令先检查 PostgreSQL 目标身份和会话、RabbitMQ vhost 连接和账号范围，以及 Redis 连通性。检查通过后重建 RabbitMQ vhost 和运行账号、清空 PostgreSQL 公共业务表并保留 Flyway 历史、初始化异步运行时状态，以及清理目标 Redis 命名空间。跨组件操作分步执行，中途失败时需排除故障后重试。
+### 统一重置 PostgreSQL、RabbitMQ、Redis 和 OSS
+
+`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性，以及两个私有 OSS 桶的 ACL 和列举权限。省略确认参数只预演。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 仍须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。进程环境可以提供数据库和消息服务密码及 OSS 凭据。
 
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar \
-  reset --env-file=backend/.env.dev --confirm=RESET_DEV
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --confirm="RESET_DEV-目标指纹"
+
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --confirm="RESET_PROD-目标指纹"
 ```
+
+RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 核对临时 AMQP 连接的随机名称。如果接口只返回轻量连接记录，则核对该连接的本地与对端 IP、端口，并逐账号查询目标 vhost 的连接。两种校验方式都无法识别临时连接时，重置在写入前停止。默认 vhost 保留，目标业务 vhost 重建中断后仍可用同一份目标清单重试。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)
+
+执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、账号和拓扑，清理 Redis 命名空间，清空两个 OSS 桶并保留桶配置。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env.dev
@@ -177,3 +186,7 @@ RabbitMQ 独立集成测试和 PostgreSQL＋RabbitMQ 组合测试使用本机 Br
 - 架构、接口契约、工作包与验收入口见 [设计基线索引](docs/design/基线索引.md)。
 - 产品范围、业务规则和原型索引见 [需求规格说明书](docs/需求规格说明书.md) 和 [附录与附件索引](docs/appendices/index.md)。
 - 修改文档后，可在仓库根目录执行 `python3 scripts/cli.py report` 更新汇编文档，再执行 `python3 scripts/cli.py check` 校验。渲染和导出见 [文档工具说明](scripts/README.md)。
+
+### SMTP、OSS 和百炼
+
+[SK-04 外部服务配置与验收](docs/design/implementation-plan/07-SK-04外部服务配置与验收.md)记录了各环境所需的 OSS Bucket、ACL、RAM、浏览器 CORS、百炼和 SMTP 配置，以及真实探针和手动整桶清空命令。
