@@ -16,20 +16,18 @@ class MessagingSettingsTest {
     Path directory;
 
     @Test
-    void loadsManagementAndRuntimeAccountsFromOneEnvironmentFile() throws Exception {
+    void loadsRuntimeSettingsAndUsesTheExplicitAdministrator() throws Exception {
         var settings = MessagingSettings.load(write("""
                 APP_ENV=dev
                 RABBITMQ_HOST=127.0.0.1
                 RABBITMQ_PORT=5672
                 RABBITMQ_MANAGEMENT_URL=http://127.0.0.1:15672
-                RABBITMQ_ADMIN_USERNAME=admin
-                RABBITMQ_ADMIN_PASSWORD=admin-secret
                 RABBITMQ_VHOST=/project2
                 RABBITMQ_PUBLISHER_USERNAME=publisher
                 RABBITMQ_PUBLISHER_PASSWORD=publisher-secret
                 RABBITMQ_CONSUMER_USERNAME=consumer
                 RABBITMQ_CONSUMER_PASSWORD=consumer-secret
-                """), Map.of());
+                """), Map.of("RABBITMQ_ADMIN_USERNAME", "ignored"), "admin", "admin-secret");
 
         assertEquals("admin", settings.adminUsername());
         assertEquals("127.0.0.1", settings.host());
@@ -46,30 +44,26 @@ class MessagingSettingsTest {
                 RABBITMQ_HOST=127.0.0.1
                 RABBITMQ_PORT=5672
                 RABBITMQ_MANAGEMENT_URL=http://127.0.0.1:15672
-                RABBITMQ_ADMIN_USERNAME=admin
-                RABBITMQ_ADMIN_PASSWORD=secret
                 RABBITMQ_VHOST=/project2
                 RABBITMQ_PUBLISHER_USERNAME=runtime
                 RABBITMQ_PUBLISHER_PASSWORD=secret
                 RABBITMQ_CONSUMER_USERNAME=runtime
                 RABBITMQ_CONSUMER_PASSWORD=secret
                 """);
-        assertThrows(IllegalArgumentException.class, () -> MessagingSettings.load(shared, Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> MessagingSettings.load(shared, Map.of("RABBITMQ_ADMIN_USERNAME", "ignored"), "admin", "admin-secret"));
 
         var unsafe = write("""
                 APP_ENV=dev
                 RABBITMQ_HOST=127.0.0.1
                 RABBITMQ_PORT=5672
                 RABBITMQ_MANAGEMENT_URL=http://admin:secret@127.0.0.1:15672?bucket=unsafe
-                RABBITMQ_ADMIN_USERNAME=admin
-                RABBITMQ_ADMIN_PASSWORD=secret
                 RABBITMQ_VHOST=/project2
                 RABBITMQ_PUBLISHER_USERNAME=publisher
                 RABBITMQ_PUBLISHER_PASSWORD=secret
                 RABBITMQ_CONSUMER_USERNAME=consumer
                 RABBITMQ_CONSUMER_PASSWORD=secret
                 """);
-        assertThrows(IllegalArgumentException.class, () -> MessagingSettings.load(unsafe, Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> MessagingSettings.load(unsafe, Map.of("RABBITMQ_ADMIN_USERNAME", "ignored"), "admin", "admin-secret"));
     }
 
     private Path write(String content) throws Exception {

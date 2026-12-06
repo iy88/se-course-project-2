@@ -26,6 +26,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "ELASTICSEARCH_URL=http://127.0.0.1:1",
+        "ELASTICSEARCH_USERNAME=synthetic",
+        "ELASTICSEARCH_PASSWORD=synthetic",
+        "ELASTICSEARCH_TIMEOUT_MS=500",
         "DATABASE_URL=jdbc:postgresql://example.invalid/unused",
         "DATABASE_USERNAME=unused",
         "DATABASE_PASSWORD=placeholder",

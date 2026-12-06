@@ -15,6 +15,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.rabbitmq.client.AuthenticationFailureException;
+import java.net.URI;
 import java.util.List;
 
 import io.lettuce.core.KeyScanCursor;
@@ -24,6 +26,7 @@ import io.lettuce.core.api.sync.RedisCommands;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class MaintenanceResetTest {
 
@@ -63,8 +66,12 @@ class MaintenanceResetTest {
             }
         }
 
-        assertSame(failure, assertThrows(IllegalStateException.class,
-                () -> MaintenanceReset.preflight(postgres, rabbit, redis, material, qa)));
+        var messaging = mock(MessagingSettings.class);
+        try (var probe = mockStatic(MessagingProbe.class)) {
+            probe.when(() -> MessagingProbe.verify(messaging)).thenAnswer(ignored -> null);
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                    () -> MaintenanceReset.preflight(postgres, rabbit, messaging, redis, material, qa)));
+        }
 
         verify(postgres).checkResetTarget();
         if (failed != Dependency.POSTGRES) {
@@ -82,6 +89,38 @@ class MaintenanceResetTest {
         verifyNoMoreInteractions(postgres, rabbit, redis, material, qa);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void staleRabbitMqPasswordPreventsPreviewAndConfirmedReset(boolean confirmed) throws Exception {
+        var database = mock(DatabaseSettings.class);
+        var postgres = mock(PostgresMaintenance.class);
+        var rabbit = mock(RabbitMqProvisioner.class);
+        var messaging = mock(MessagingSettings.class);
+        @SuppressWarnings("unchecked")
+        RedisCommands<String, String> redis = mock(RedisCommands.class);
+        var material = mock(OssPurge.Inventory.class);
+        var qa = mock(OssPurge.Inventory.class);
+        var elasticsearch = mock(ElasticsearchReset.class);
+        var searchPreview = new ElasticsearchReset.Preview("cluster", List.of());
+        var request = new MaintenanceReset.ResetRequest("targets", "confirmation", confirmed, "material", "qa");
+
+        try (var probe = mockStatic(MessagingProbe.class); var seed = mockStatic(Maintenance.class)) {
+            probe.when(() -> MessagingProbe.verify(messaging))
+                    .thenThrow(new AuthenticationFailureException("synthetic stale password"));
+            var failure = assertThrows(IllegalStateException.class, () -> MaintenanceReset.execute(
+                    database, messaging, "test", postgres, rabbit, redis, material, qa, elasticsearch, searchPreview, request));
+            org.junit.jupiter.api.Assertions.assertTrue(failure.getMessage().contains("runtime login to the target vhost failed"));
+            org.junit.jupiter.api.Assertions.assertFalse(failure.getMessage().contains("synthetic stale password"));
+
+            verify(postgres).checkResetTarget();
+            verify(rabbit).checkResetTarget();
+            probe.verify(() -> MessagingProbe.verify(messaging));
+            verifyNoMoreInteractions(postgres, rabbit);
+            verifyNoInteractions(redis, material, qa, elasticsearch);
+            seed.verifyNoInteractions();
+        }
+    }
+
     @Test
     void confirmationManifestShowsManagementHostPostgresPortsAndRedisDatabase() {
         var database = new DatabaseSettings("jdbc:postgresql://db.internal:5544/kejian", "app",
@@ -94,16 +133,22 @@ class MaintenanceResetTest {
         props.setProperty("OSS_REGION", "cn-hangzhou");
         props.setProperty("OSS_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com");
         var oss = new ExternalSettings(props, "prod");
-        var redis = new ResetSettings("prod", "redis://:secret-redis@cache.internal:6380/4", "kejian");
-        String manifest = MaintenanceReset.targetManifest(database, messaging, redis, oss, "material", "qa");
+        var search = new ResetSettings.SearchTarget(URI.create("https://search.internal:9200"), 1000, "rag-chunks-gprod-");
+        var redis = new ResetSettings("prod", "redis://:secret-redis@cache.internal:6380/4", "kejian", search);
+        String manifest = MaintenanceReset.targetManifest(database, messaging, redis, oss, "material", "qa")
+                + "\n" + search.manifest("cluster-1", "es-admin");
         org.junit.jupiter.api.Assertions.assertTrue(manifest.contains("ports=[5544]"));
         org.junit.jupiter.api.Assertions.assertTrue(manifest.contains("Management=https://mgmt.internal:15671"));
         org.junit.jupiter.api.Assertions.assertTrue(manifest.contains("cache.internal:6380 db=4"));
+        org.junit.jupiter.api.Assertions.assertTrue(manifest.contains("cluster=cluster-1 index prefix=rag-chunks-gprod-"));
         org.junit.jupiter.api.Assertions.assertFalse(manifest.contains("secret-"));
+        String otherCluster = manifest.replace("cluster=cluster-1", "cluster=cluster-2");
+        assertThrows(IllegalArgumentException.class, () -> MaintenanceReset.requireConfirmation(
+                MaintenanceReset.confirmationFor("prod", otherCluster), MaintenanceReset.confirmationFor("prod", manifest)));
     }
 
     @Test
-    void resetsEveryComponentAndSeedsOnlyAfterBothBucketsAreEmpty() throws Exception {
+    void resetsEveryComponentAndSeedsOnlyAfterElasticsearchIsEmpty() throws Exception {
         var database = mock(DatabaseSettings.class);
         when(database.environment()).thenReturn("prod");
         var messaging = mock(MessagingSettings.class);
@@ -116,6 +161,8 @@ class MaintenanceResetTest {
         when(redis.scan(any(ScanCursor.class), any(ScanArgs.class))).thenReturn(scan);
         var material = mock(OssPurge.Inventory.class);
         var qa = mock(OssPurge.Inventory.class);
+        var elasticsearch = mock(ElasticsearchReset.class);
+        var searchPreview = new ElasticsearchReset.Preview("cluster", List.of("rag-chunks-gprod-first"));
         var object = new OssPurge.Entry("object", "version", false);
         var marker = new OssPurge.Entry("object", "marker", true);
         var empty = new OssPurge.Page(List.of(), null);
@@ -124,16 +171,16 @@ class MaintenanceResetTest {
 
         try (var probe = mockStatic(MessagingProbe.class); var seed = mockStatic(Maintenance.class)) {
             seed.when(() -> Maintenance.seedAsyncState(database)).thenAnswer(ignored -> {
-                verify(qa).delete(marker);
+                verify(elasticsearch).clear(searchPreview);
                 return true;
             });
-            MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis, material, qa);
-            var order = inOrder(postgres, rabbit, redis, material, qa);
+            MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis, material, qa, elasticsearch, searchPreview);
+            var order = inOrder(postgres, rabbit, redis, material, qa, elasticsearch);
             order.verify(postgres).resetData();
             order.verify(rabbit).resetAndProvision();
             order.verify(redis).scan(any(ScanCursor.class), any(ScanArgs.class));
             order.verify(material).delete(object);
-            order.verify(qa).delete(marker);
+            order.verify(elasticsearch).clear(searchPreview);
             probe.verify(() -> MessagingProbe.verify(messaging));
             seed.verify(() -> Maintenance.seedAsyncState(database));
         }
@@ -147,6 +194,8 @@ class MaintenanceResetTest {
         RedisCommands<String, String> redis = mock(RedisCommands.class);
         var material = mock(OssPurge.Inventory.class);
         var qa = mock(OssPurge.Inventory.class);
+        var elasticsearch = mock(ElasticsearchReset.class);
+        var searchPreview = new ElasticsearchReset.Preview("cluster", List.of("rag-chunks-gprod-first"));
         var database = mock(DatabaseSettings.class);
         when(database.environment()).thenReturn("prod");
         var messaging = mock(MessagingSettings.class);
@@ -154,10 +203,10 @@ class MaintenanceResetTest {
         try (var probe = mockStatic(MessagingProbe.class); var seed = mockStatic(Maintenance.class)) {
             assertEquals("Reset failed during RabbitMQ reconstruction. Earlier steps may have changed data. Keep the application stopped.",
                     assertThrows(IllegalStateException.class,
-                            () -> MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis, material, qa))
-                            .getMessage());
+                            () -> MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis, material, qa,
+                                    elasticsearch, searchPreview)).getMessage());
             verify(postgres).resetData();
-            verifyNoInteractions(redis, material, qa);
+            verifyNoInteractions(redis, material, qa, elasticsearch);
             probe.verifyNoInteractions();
             seed.verifyNoInteractions();
 
@@ -168,9 +217,16 @@ class MaintenanceResetTest {
             when(material.list(null)).thenReturn(empty);
             when(qa.list(null)).thenReturn(empty);
 
-            assertDoesNotThrow(() -> MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis, material, qa));
-            verify(postgres, times(2)).resetData();
-            verify(rabbit, times(2)).resetAndProvision();
+            when(elasticsearch.clear(searchPreview)).thenThrow(new IllegalStateException("test delete failure")).thenReturn(1);
+            assertEquals("Reset failed during Elasticsearch index cleanup. Earlier steps may have changed data. Keep the application stopped.",
+                    assertThrows(IllegalStateException.class, () -> MaintenanceReset.reset(database, messaging, "test",
+                            postgres, rabbit, redis, material, qa, elasticsearch, searchPreview)).getMessage());
+            seed.verifyNoInteractions();
+
+            assertDoesNotThrow(() -> MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis,
+                    material, qa, elasticsearch, searchPreview));
+            verify(postgres, times(3)).resetData();
+            verify(rabbit, times(3)).resetAndProvision();
             seed.verify(() -> Maintenance.seedAsyncState(database));
         }
     }

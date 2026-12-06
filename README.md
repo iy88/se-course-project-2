@@ -77,7 +77,7 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | --- | --- | --- |
 | 本地开发和测试，应用和维护工具共用 | [`.env.dev.example`](backend/.env.dev.example) | `backend/.env.dev` |
 | 生产应用（`APP_ENV=prod`） | [`.env.prod.example`](backend/.env.prod.example) | `backend/.env.prod` |
-| 生产数据库、RabbitMQ 和 OSS 维护（`APP_ENV=prod`） | [`.env.maintenance.example`](backend/.env.maintenance.example) | `backend/.env.maintenance` |
+| 生产数据库、RabbitMQ、OSS 和 Elasticsearch 维护（`APP_ENV=prod`） | [`.env.maintenance.example`](backend/.env.maintenance.example) | `backend/.env.maintenance` |
 
 | 配置项 | 何时填写 |
 | --- | --- |
@@ -85,10 +85,11 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 后端启动必填。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
 | `DATABASE_OWNER_USERNAME`、`DATABASE_OWNER_PASSWORD` | 使用 `db init` 或 `db migrate` 时填写。此账号与应用运行账号不同。 |
 | `REDIS_URL`、`REDIS_NAMESPACE` | 后端启动必填。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |
+| `ELASTICSEARCH_URL`、`ELASTICSEARCH_USERNAME`、`ELASTICSEARCH_PASSWORD`、`ELASTICSEARCH_TIMEOUT_MS` | 后端启动必填。启动时校验配置，执行检索操作时连接 Elasticsearch。同机回环允许认证 HTTP，跨主机使用 HTTPS。见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md)。 |
 | `RABBITMQ_HOST`、`RABBITMQ_PORT`、`RABBITMQ_VHOST` | RabbitMQ 运行连接。开发和测试使用隔离 vhost；生产使用 `/project2`。 |
 | `RABBITMQ_PUBLISHER_USERNAME`、`RABBITMQ_PUBLISHER_PASSWORD` | 只向登记交换机发布的运行账号。 |
 | `RABBITMQ_CONSUMER_USERNAME`、`RABBITMQ_CONSUMER_PASSWORD` | 只读取登记工作队列的运行账号。 |
-| `RABBITMQ_MANAGEMENT_URL`、`RABBITMQ_ADMIN_USERNAME`、`RABBITMQ_ADMIN_PASSWORD` | 仅供维护入口连接 RabbitMQ Management API 时填写；应用启动时从共享开发文件移除，生产运行文件不包含。 |
+| `RABBITMQ_MANAGEMENT_URL` | 仅供维护入口连接 RabbitMQ Management API；管理员通过命令和终端输入。 |
 | `RABBITMQ_TOPOLOGY_VERSION` | 仅供维护入口的 `db seed` 使用。数据库 `async_runtime_state` 是应用核对版本的事实源，生产应用文件不重复保存。 |
 | `APP_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
 
@@ -126,27 +127,34 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --en
 
 `db seed` 是生产初始化数据入口。该命令读取显式配置的 `RABBITMQ_TOPOLOGY_VERSION`，在异步运行时状态缺失时生成恢复代次并初始化为 `OPEN`。重跑保留已有状态，包括 `FENCED`。开发环境要加载 SK-02 的固定合成向量时，使用 `db seed-fixtures`。该命令要求显式设置 `APP_ENV=dev`，连接本机 PostgreSQL，重跑保留已有记录。
 
-RabbitMQ Management 插件启用后，同一维护入口会按环境文件幂等创建隔离 vhost、发布和消费两个账号、核心交换机及 quorum 死信队列。账号名、密码以及 AMQP 地址和 vhost 都来自环境文件；发布账号只有登记交换机的 write 权限，消费账号只有登记工作队列的 read 权限。创建后维护入口分别使用两个运行账号建立一次真实 AMQP 连接，认证失败时命令失败。该命令不授予应用账号拓扑修改或管理权限。
+首次初始化 RabbitMQ 和 Elasticsearch 时，分别传入各自的管理员用户名，并在终端无回显输入密码。
+
+RabbitMQ Management 插件启用后，`mq init` 按环境文件创建隔离 vhost、缺失的发布和消费账号、核心交换机及 quorum 死信队列。现有账号密码保留，命令用已配置凭据验证两个账号能连接目标 vhost。账号名、密码以及 AMQP 地址和 vhost 都来自环境文件；发布账号只有登记交换机的 write 权限，消费账号只有登记工作队列的 read 权限。账号认证失败时命令失败。该命令不授予应用账号拓扑修改或管理权限。
 
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq provision --env-file=backend/.env.maintenance
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq init --env-file=backend/.env.maintenance --admin-user "your-rabbitmq-admin"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.maintenance --admin-user "your-elasticsearch-admin"
 ```
 
-### 统一重置 PostgreSQL、RabbitMQ、Redis 和 OSS
+`es init` 为指定索引前缀创建缺失的运行账号及角色。运行账号可创建索引、批写、刷新和查询。重跑会验证现有角色及配置中的密码。 [Elasticsearch 初始化配置](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#账号初始化)
 
-`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性，以及两个私有 OSS 桶的 ACL 和列举权限。省略确认参数只预演。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 仍须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。进程环境可以提供数据库和消息服务密码及 OSS 凭据。
+### 统一重置 PostgreSQL、RabbitMQ、Redis、OSS 和 Elasticsearch
+
+`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个私有 OSS 桶的 ACL 和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。省略确认参数只预演。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。RabbitMQ 和 Elasticsearch 的管理员密码依次在终端输入。
 
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --confirm="RESET_DEV-目标指纹"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin" --confirm="RESET_DEV-目标指纹"
 
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --confirm="RESET_PROD-目标指纹"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin" --confirm="RESET_PROD-目标指纹"
 ```
 
-RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 核对临时 AMQP 连接的随机名称。如果接口只返回轻量连接记录，则核对该连接的本地与对端 IP、端口，并逐账号查询目标 vhost 的连接。两种校验方式都无法识别临时连接时，重置在写入前停止。默认 vhost 保留，目标业务 vhost 重建中断后仍可用同一份目标清单重试。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)
+RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 核对临时 AMQP 连接的随机名称。如果接口只返回轻量连接记录，则核对该连接的本地与对端 IP、端口，并逐账号查询目标 vhost 的连接。两种校验方式都无法识别临时连接时，重置在写入前停止。默认 vhost 保留。预演和确认执行均在写入前验证发布者和消费者能登录实际目标 vhost，重建后复验。若重建中断导致 vhost 或权限缺失，先用同一环境文件运行 `mq init` 补齐拓扑，再重试 reset。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)
 
-执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、账号和拓扑，清理 Redis 命名空间，清空两个 OSS 桶并保留桶配置。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
+为 Elasticsearch 设置该部署独占的 `ELASTICSEARCH_RESET_INDEX_PREFIX`，预演会列出匹配的具体索引，并将集群 UUID 与前缀纳入确认值。配置和权限见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#统一重置)。
+
+执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，清空两个 OSS 桶并保留桶配置，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env.dev
