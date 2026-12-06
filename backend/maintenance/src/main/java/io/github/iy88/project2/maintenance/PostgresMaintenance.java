@@ -62,19 +62,39 @@ final class PostgresMaintenance {
                 execute(connection, "CREATE DATABASE " + identifier(connection, database)
                         + " OWNER " + identifier(connection, settings.owner()));
             }
-            // Verify the configured owner can authenticate before changing the target schema.
-            try (Connection owner = connect(ownerSource)) {
-                requireOwner(owner);
-            }
             adminSource.setDatabaseName(database);
-            try (Connection target = connect(adminSource)) {
-                execute(target, "CREATE EXTENSION IF NOT EXISTS vector");
+            return initializeDatabase(adminSource);
+        }
+    }
+
+    private int initializeDatabase(PGSimpleDataSource adminSource) throws SQLException {
+        try (Connection owner = connect(ownerSource)) {
+            requireOwner(owner);
+            String app = identifier(owner, settings.username());
+            String target = identifier(owner, database);
+            boolean needsConnect = "false".equals(lookup(owner,
+                    "SELECT has_database_privilege(?, current_database(), 'CONNECT')::text", settings.username()));
+            if (needsConnect) {
+                execute(owner, "GRANT CONNECT ON DATABASE " + target + " TO " + app);
             }
-            int applied = migrate();
-            try (Connection owner = connect(ownerSource)) {
+            try {
+                requireApplicationConnection();
+                try (Connection admin = connect(adminSource)) {
+                    execute(admin, "CREATE EXTENSION IF NOT EXISTS vector");
+                }
+                int applied = applyMigrations(owner);
                 configureAccess(owner);
+                return applied;
+            } catch (SQLException | RuntimeException failure) {
+                if (needsConnect) {
+                    try (Connection cleanup = connect(ownerSource)) {
+                        execute(cleanup, "REVOKE CONNECT ON DATABASE " + target + " FROM " + app);
+                    } catch (SQLException | RuntimeException cleanupFailure) {
+                        failure.addSuppressed(cleanupFailure);
+                    }
+                }
+                throw failure;
             }
-            return applied;
         }
     }
 
@@ -82,19 +102,24 @@ final class PostgresMaintenance {
         try (Connection owner = connect(ownerSource)) {
             requireOwner(owner);
             requireUnprivilegedLogin(owner, settings.username());
-
-            // Check the application credentials before applying any schema migration.
-            try (Connection app = connect(settings.dataSource())) {
-                if (!app.isValid(5)) {
-                    throw new IllegalStateException("PostgreSQL application connection validation failed");
-                }
-            }
-
-            int applied = Flyway.configure().dataSource(ownerSource).defaultSchema("public")
-                    .load().migrate().migrationsExecuted;
-            grantApplicationAccess(owner);
-            return applied;
+            requireApplicationConnection();
+            return applyMigrations(owner);
         }
+    }
+
+    private void requireApplicationConnection() throws SQLException {
+        try (Connection app = connect(settings.dataSource())) {
+            if (!app.isValid(5)) {
+                throw new IllegalStateException("PostgreSQL application connection validation failed");
+            }
+        }
+    }
+
+    private int applyMigrations(Connection owner) throws SQLException {
+        int applied = Flyway.configure().dataSource(ownerSource).defaultSchema("public")
+                .load().migrate().migrationsExecuted;
+        grantApplicationAccess(owner);
+        return applied;
     }
 
     private void configureAccess(Connection owner) throws SQLException {
@@ -116,6 +141,7 @@ final class PostgresMaintenance {
         execute(owner, "REVOKE ALL ON TABLE public.flyway_schema_history FROM " + app);
         execute(owner, "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO " + app);
         owner.commit();
+        owner.setAutoCommit(true);
     }
 
     private void requireOwner(Connection connection) throws SQLException {

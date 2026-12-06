@@ -93,7 +93,7 @@ openssl rand -hex 32
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env --admin-user "your-postgres-admin"
 ```
 
-`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。数据库已由其他角色拥有时，命令会拒绝执行。生产发布时先执行迁移，再执行 seed，最后启动新版本。首次执行过 `db init` 时，迁移已完成，可直接执行 seed。
+`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布时先执行迁移，再执行 seed，最后启动新版本。首次执行过 `db init` 时，迁移已完成，可直接执行 seed。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env
@@ -113,6 +113,9 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixt
 ./backend/mvnw -f backend/pom.xml -pl maintenance -am verify -Pintegration "-Dit.envFile=/absolute/path/to/pg-test.env"
 ./backend/mvnw -f backend/pom.xml -pl adapter-redis verify -Pintegration "-Dit.envFile=/absolute/path/to/redis-test.env"
 ```
+
+首次初始化和接管已有库的集成测试，可在隔离 PostgreSQL 实例上额外传入 `-Dit.dbInitEnvFile=/absolute/path/to/admin.env`。该文件设置 `PROJECT2_ENV=dev`，`DATABASE_URL` 指向本机 `postgres` 维护库，`DATABASE_USERNAME` 和 `DATABASE_PASSWORD` 填写该临时实例的管理员凭据。用例会创建并清理自己生成的专用库和角色。
+
 
 ## 仓库导航
 
