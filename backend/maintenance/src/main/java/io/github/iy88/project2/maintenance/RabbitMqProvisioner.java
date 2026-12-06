@@ -1,6 +1,7 @@
 package io.github.iy88.project2.maintenance;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -15,6 +16,7 @@ import java.util.stream.StreamSupport;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Connection;
+import com.rabbitmq.client.impl.NetworkConnection;
 
 final class RabbitMqProvisioner {
 
@@ -79,11 +81,7 @@ final class RabbitMqProvisioner {
             throw new IllegalStateException("RabbitMQ reset requires a management administrator");
         }
         read(base.resolve("api/health/checks/port-listener/" + settings.port()));
-        for (JsonNode connection : readArray(base.resolve("api/connections"))) {
-            if (settings.vhost().equals(connection.path("vhost").asText())) {
-                throw new IllegalStateException("Stop all RabbitMQ connections to the target vhost before reset");
-            }
-        }
+        requireStopped(readArray(base.resolve("api/connections")));
         for (String username : List.of(settings.publisherUsername(), settings.consumerUsername())) {
             checkDedicatedUser(base, username);
         }
@@ -92,14 +90,27 @@ final class RabbitMqProvisioner {
 
     private void requireSameDeployment(URI base) throws IOException, InterruptedException {
         String nonce = "project2-reset-" + UUID.randomUUID();
-        URI connections = base.resolve("api/connections/username/" + encodePath(settings.adminUsername()));
+        URI connections = userConnections(base, settings.adminUsername());
         // Use the default vhost so retrying still works after the target vhost or its accounts were deleted.
         try (Connection probe = witness.open(settings, nonce)) {
             for (int attempt = 0; attempt < 12 && probe.isOpen(); attempt++) {
                 for (JsonNode connection : readArray(connections)) {
                     if ("/".equals(connection.path("vhost").asText())
                             && settings.adminUsername().equals(connection.path("user").asText())
-                            && nonce.equals(connection.path("client_properties").path("connection_name").asText())) {
+                            && matchesWitness(connection, probe, nonce)) {
+                        var allConnections = readArray(base.resolve("api/connections"));
+                        requireStopped(allConnections);
+                        if (StreamSupport.stream(allConnections.spliterator(), false)
+                                .noneMatch(value -> matchesWitness(value, probe, nonce))) {
+                            // Without management metrics the global list can be empty even while AMQP is connected.
+                            for (JsonNode user : readArray(base.resolve("api/users"))) {
+                                String username = user.path("name").asText();
+                                if (username.isBlank()) {
+                                    throw new IllegalStateException("RabbitMQ returned a user without a name");
+                                }
+                                requireStopped(readArray(userConnections(base, username)));
+                            }
+                        }
                         return;
                     }
                 }
@@ -107,6 +118,44 @@ final class RabbitMqProvisioner {
             }
         }
         throw new IllegalStateException("RabbitMQ Management API cannot see the AMQP reset witness");
+    }
+
+    private void requireStopped(JsonNode connections) {
+        for (JsonNode connection : connections) {
+            if (settings.vhost().equals(connection.path("vhost").asText())) {
+                throw new IllegalStateException("Stop all RabbitMQ connections to the target vhost before reset");
+            }
+        }
+    }
+
+    private static URI userConnections(URI base, String username) {
+        return base.resolve("api/connections/username/" + encodePath(username));
+    }
+
+    private static boolean matchesWitness(JsonNode entry, Connection probe, String nonce) {
+        String clientName = entry.path("client_properties").path("connection_name").asText();
+        if (!clientName.isEmpty()) {
+            return nonce.equals(clientName);
+        }
+        if (!(probe instanceof NetworkConnection network)) {
+            return false;
+        }
+        String[] endpoints = entry.path("name").asText().split(" -> ", -1);
+        return endpoints.length == 2
+                && matchesSocket(endpoints[0], network.getLocalAddress(), network.getLocalPort())
+                && matchesSocket(endpoints[1], network.getAddress(), network.getPort());
+    }
+
+    private static boolean matchesSocket(String endpoint, InetAddress address, int port) {
+        String suffix = ":" + port;
+        if (address == null || port <= 0 || !endpoint.endsWith(suffix)) {
+            return false;
+        }
+        try {
+            return address.equals(InetAddress.ofLiteral(endpoint.substring(0, endpoint.length() - suffix.length())));
+        } catch (IllegalArgumentException failure) {
+            return false;
+        }
     }
 
     private void checkDedicatedUser(URI base, String username) throws IOException, InterruptedException {

@@ -144,7 +144,7 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --confirm="RESET_PROD-目标指纹"
 ```
 
-RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 查找这条临时 AMQP 连接的随机标识，确认两种端点通向同一部署。默认 vhost 保留，目标业务 vhost 重建中断后仍可用同一份目标清单重试。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)
+RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 核对临时 AMQP 连接的随机名称。如果接口只返回轻量连接记录，则核对该连接的本地与对端 IP、端口，并逐账号查询目标 vhost 的连接。两种校验方式都无法识别临时连接时，重置在写入前停止。默认 vhost 保留，目标业务 vhost 重建中断后仍可用同一份目标清单重试。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)
 
 执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、账号和拓扑，清理 Redis 命名空间，清空两个 OSS 桶并保留桶配置。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
