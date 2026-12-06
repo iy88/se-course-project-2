@@ -5,83 +5,75 @@ Version-Datetime: 2026-12-05T17:00:00+08:00
 
 # 面向课程学习的智能问答与知识检索系统
 
-项目基于需求基线 RB-01 进入设计阶段，面向独立学生用户，不以学校或班级组织学习与访问权限，保留多课程与跨课程检索能力。现有范围来自袁尚峰此前决定；Q45—Q49 的三份组员反馈已收到并归纳，已确认保留轻量教师职责、学生学习优先定位、课程可平铺或按章、节组织及核心业务闭环；内容生成仍保留为扩展并暂缓细化。
+Project2 面向课程资料的组织与检索，为学生提供基于资料的问答，为教师和管理员提供维护与审核入口。当前处于工程骨架实施阶段，SK-01 提供可构建、可启动的后端和两个前端入口。后续工作与验收进度见 [Issue #43](https://github.com/iy88/se-course-project-2/issues/43) 和 [工程骨架实施计划](docs/design/implementation-plan/05-工程骨架实施计划.md)。
 
-## 阅读入口
+## 本地开发
 
-- [设计基线索引](docs/design/基线索引.md)：架构讨论与确认、接口设计、阶段任务及验收入口。
+安装 **JDK 27**、**Node.js 26.13.1** 和 **pnpm 12.21.0**。从仓库根目录执行以下命令。Maven Wrapper 会自动获取 Maven 3.10.1，`verify` 会运行后端测试并打包启动脚本所需的 JAR。也可使用已安装的 Maven 3.10.1 执行相同目标。
 
-- [需求规格说明书](docs/需求规格说明书.md)：由八章正文生成。
-- [需求基线与人机协作](docs/requirements/08-基线与人机协作.md)：工作范围、已确认依据、未决与当前版本。
-- [附录与附件索引](docs/appendices/index.md)：详细分析、模型、证据及 AI 档案的统一入口。
-- [用例分析索引](docs/appendices/use-cases/index.md)：9 份详细用例及追踪入口。
-- [定位反馈依据与范围复核](docs/appendices/evidence/E-04-定位反馈依据与范围复核.md)：成员意见性质、定位采纳关系及其他待定边界。
-- 需求分析剩余待办：[袁尚峰](bits/袁尚峰-需求分析待办.md)。
-- [A 需求分析质量验证报告](docs/需求分析质量验证报告.md) · [B AI 智能体使用验证报告](docs/AI智能体使用验证报告.md)。
-
-## 文档结构与编排逻辑
-
-| 位置 | 内容与关系 |
-|---|---|
-| docs/需求规格说明书.md | 整合报告入口；最终按01—08顺序组织，核心用例、类和场景及关键图须在正文展开 |
-| docs/requirements/ | 01项目概述、02用户需求、03领域与数据、04规则与权限、05行为与状态、06质量要求、07验收与验证、08基线与人机协作；维护核心正文 |
-| docs/appendices/user-stories/ | 7份独立用户故事、目标价值、验收条件与FR／SC／UC覆盖 |
-| docs/appendices/use-cases/ | 9 份详细主用例（UC-01—UC-09）及追踪矩阵 |
-| docs/appendices/scenarios/ | 3 组详细业务场景、29 项关键分支；原型人工观察见 W-01、W-03、W-04，独立业务走查未开展 |
-| docs/appendices/class-analysis/ | 领域类职责、必要属性行为、关系与数量约束；已有术语与候选组 B、C／D、E 说明，领域类已确认，编号见[正式 C 编号表](docs/appendices/class-analysis/术语与候选对象.md#正式领域类编号)；既有人工评审记录见 [A.4.4](docs/需求分析质量验证报告.md#a44-本轮袁尚峰人工评审材料) |
-| docs/appendices/models/ | 可编辑图源及模型索引；已渲染 ACT-01—03、UCD-01、CL-01—04；ST-01—04 已导出 PNG |
-| docs/appendices/rendered/ | 与图源对应的 PNG 及渲染说明；已导出 ACT-01—03、UCD-01、CL-01—04、ST-01—04（200 DPI） |
-| docs/appendices/prototype/ | 需求分析原型及说明；11 个内容页及 1 个目录页已制作，原型人工观察见 W-01、W-03、W-04 |
-| docs/appendices/evidence/ | E编号业务决定、修订关系及后续实际验证证据 |
-| docs/appendices/ai-usage/ | 17 份 AI 档案、103 个编号片段；源日志定位和审计缺口见 [AI 使用档案索引](docs/appendices/ai-usage/index.md) |
-| docs/需求分析质量验证报告.md | A报告，记录实际确认、检查、走查及问题复核 |
-| docs/AI智能体使用验证报告.md | B报告，汇总 AI 贡献、人工判断及依据 |
-| scripts/ | 从project1复制并适配的独立文档构建、PlantUML渲染、引用检查及PDF导出工具，见 [构建说明](scripts/README.md) |
-| docs-pdf/ | PDF导出副本及缓存，由Git忽略；当前未导出 |
-| bits/ | 仅保留成员职责及当前未决／复核事项；决定依据归入evidence |
-
-章节正文、独立详细分析及证据各有维护位置，附录索引只组织入口。详细材料完成后，正文选取关键内容展开并引用来源，主报告按八章形成连续可读文本；使用本项目独立的scripts同步章节并生成主报告，未完成的分析仍按实际状态标记。按实际分析确定用例、场景及领域类的数量。
-
-## 当前工作范围
-
-先明确系统目标、必做能力、主要角色与权限、核心业务闭环，再开展用例、场景与领域分析。Q41—Q44 扩展创作继续暂缓；已有细则保留作为依据，不继续逐项扩大。Q48已确认保留轻量教师职责：教师维护本人课程条目、介绍、资料组织及相关内容反馈；管理员负责审核、管理和维护兜底，见E-01 DEC-55。学生学习优先、轻量课程和核心闭环按 DEC-59—61 执行，平铺与章／节组织按 DEC-95 执行，详细边界继续按场景分析。
-
-当前架构输入为 [DB-01](docs/软件架构设计方案_基线版.md)。LLM／RAG 采用 Spring AI 自实现编排、百炼模型 API 与 Elasticsearch BM25／kNN 检索，真实集成按 [Q-01](docs/design/decisions/questions/Q-01-LLM与RAG选型.md)验证。各工作包与交接点见[任务索引](docs/design/tasks/索引.md)。
-
-## 文件及图稿规范
-
-成员待办见 bits，业务决定及依据见 evidence。
-
-业务模型图源一律为PlantUML `.puml`，统一在models，PNG集中在rendered；正文链接图源并展示实际存在的图片。已渲染图源与PNG同步；按分析决定暂不渲染的候选源文件标记 `Render-Status: candidate`，正文与索引注明未导出。原型属于需求分析交付内容，已有 11 个内容页及 1 个目录页；原型人工观察范围见 W-01、W-03、W-04 及 A 报告，页面演示不等于功能实现或系统验证，不因页面存在而视为验证通过。
-
-仅docs下文件及各目录README.md、AGENTS.md记录Version和带时区Version-Datetime；docs下二进制文档与图稿附同名.version。版本按每次提交的最终修改统一登记，同一提交前多轮编辑不反复递增。移动与更名同步目录入口及引用。详细操作及提交前规则统一见 [AGENTS.md](AGENTS.md)，仅在袁尚峰授权后提交。
-
-## 文档构建与检查
-
-在project2根目录执行；工具按自身位置定位项目，不依赖project1。
-
-```text
-python3 scripts/cli.py build
-python3 scripts/cli.py report
-python3 scripts/cli.py check
+```sh
+./backend/mvnw -f backend/pom.xml clean verify
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend typecheck
+pnpm --dir frontend build
 ```
 
-仅同步正文使用 `report` 子命令；仅渲染 `.puml` 使用 `render`。默认处理需求和设计文档；可用 `--documents requirements` 或 `--documents design` 单独处理。图源标记 `Render-Status: candidate` 时按候选处理、不要求生成 PNG；无图源或全部为候选时明确显示数量，不视为模型已完成。PDF 导出使用 `python3 scripts/cli.py pdf`，依赖和增量检查方式见 [scripts说明](scripts/README.md)。
+在 Windows 原生 PowerShell 中使用 `& ./backend/mvnw.cmd -f backend/pom.xml clean verify`，pnpm 命令相同。单独构建某一端时，执行 `pnpm --dir frontend --filter user-web build` 或 `pnpm --dir frontend --filter admin-web build`。产物位于各应用的 `dist/` 目录。
 
-AI关键任务在工作中途即起草并补齐prompt、输出、人工追问与取舍；原文直接放对应ai-usage，evidence保存业务决定，A／B报告分别按A.1—A.8、B.1—B.4组织。已有片段和静态检查不等于人工业务审核。
+生产拓扑沿用 Project1 的双域名模式。业务端和管理端各在自己的 HTTPS 主机名根路径部署，并将本域的 `/api/v1/` 转发至同一个后端。详见 [双端部署与路由](docs/design/detailed-design/key-designs/双端前端与质量门禁.md#部署与路由)。
 
-## 从既有项目复盘迁入的工作方法
+### 启动与停止
 
-执行规则统一见 [AGENTS：工作中的基线、变更传播与交接](AGENTS.md#工作中的基线变更传播与交接强制)。这里仅说明它们在project2的应用；来源是既有项目协作复盘，不将其历史问题或成员经历记为project2事实。
+默认配置可直接启动，SK-01 无需外部服务。需要覆盖后端配置时，将 [配置样例](backend/.env.example) 复制为 `backend/.env` 后编辑。后端配置优先使用进程环境变量，`backend/.env` 由 Git 忽略。
 
-| 预防方向 | project2的具体应用 |
-|---|---|
-| 输入基线包含未提交材料 | 当前需求稿已超出既有提交内容；后续任务要说明实际读取的工作稿与有关差异，不能只报HEAD或把当前版本冒充历史输入 |
-| 决定变化沿目标传播 | 三类反馈责任DEC-57沿FR-07、BR-44、US-07、SC-03、验收投影传播，后续UC／类／图及原型也按同一责任边界承接 |
-| 区分当前与历史 | DEC-58的历史原回答和引用版本保留，与当前资料更新、撤下和打开资格分别分析；历史依据存在不意味着可打开已撤下内容 |
-| 样本先明确表达方式 | 后续先选一个代表UC／类关系／.puml模型／原型页面核对粒度和含义，再按既有约定展开；样本通过只支持样本范围 |
-| 唯一源与完成状态一起同步 | 在独立源文件维护故事、场景、用例和模型，通过 report 同步正文并用 check 核对生成物 |
-| 汇总检查语义而非只看Git冲突 | 合入成员修改时对照角色、共享资料、审核和历史引用含义；协调共享编号及报告小节，保留实际贡献归属 |
-| 分开验证与证据 | 现有 7 份故事、29 项分支、9 份详细用例均纳入 RB-01；检查范围按 A／B 报告登记 |
+完成上面的构建后，从仓库根目录按需执行以下后台命令。
 
-项目依据 RB-01 进入设计阶段，后续变更由第 8 章的变更规则管理。
+**macOS**
+
+```sh
+./scripts/daemon.sh start   # 启动
+./scripts/daemon.sh status  # 查看状态
+./scripts/daemon.sh stop    # 停止
+```
+
+**Windows PowerShell**
+
+```powershell
+.\scripts\daemon.ps1 start   # 启动
+.\scripts\daemon.ps1 status  # 查看状态
+.\scripts\daemon.ps1 stop    # 停止
+```
+
+需要在终端直接查看日志时，可前台运行 `./scripts/dev.sh`（macOS）或 `.\scripts\dev.ps1`（Windows PowerShell），按 Ctrl+C 停止。
+
+后台启动在后端和两个 SPA 均能响应后返回，日志写入 `.project2/dev.log`。退出码 `0` 表示成功，`1` 表示失败，状态查询返回 `3` 表示已停止。若进程管理器被强制终止后遗留 `.project2/control-token`，确认该工作区的服务进程均已退出，再删除该文件并重启。
+
+前端安装、构建和独立启动均无需 `.env`。前端和本地进程管理的端口通过启动脚本的进程环境覆盖。开发脚本会将实际后端端口传给两端的开发代理。同一工作区的四个端口须互不相同，取值范围为 `1–65535`。
+
+| 默认入口 | 地址 | 端口变量 |
+| --- | --- | --- |
+| 后端健康检查 | `http://127.0.0.1:8080/actuator/health` | `PROJECT2_BACKEND_PORT` |
+| 业务端 | `http://127.0.0.1:3000/` | `PROJECT2_USER_WEB_PORT` |
+| 管理端 | `http://127.0.0.1:3001/` | `PROJECT2_ADMIN_WEB_PORT` |
+| 本地进程管理 | `127.0.0.1:3002` | `PROJECT2_CONTROL_PORT` |
+
+两个本地 SPA 共用 `127.0.0.1`，不同端口用于验证构建产物及启停。Cookie 的主机范围不含端口，主机级会话隔离在账号功能交付后用两个不同的 HTTPS 测试主机名按 TC-A-36 验收。
+
+
+## 仓库导航
+
+| 路径 | 内容 |
+| --- | --- |
+| `backend/` | Maven 多模块后端，`backend-app` 为应用启动模块 |
+| `frontend/apps/` | 独立构建的 `user-web` 和 `admin-web` |
+| `frontend/packages/` | 前端共享包，供应用依赖 |
+| `scripts/` | 本地启停入口和文档工具 |
+| `experiments/` | 独立构建的技术验证实验 |
+| `docs/` | 实施计划、设计基线、需求及附件 |
+
+## 协作与文档
+
+- 工作区、编码、验证与提交规则见 [AGENTS.md](AGENTS.md)。
+- 架构、接口契约、工作包与验收入口见 [设计基线索引](docs/design/基线索引.md)。
+- 产品范围、业务规则和原型索引见 [需求规格说明书](docs/需求规格说明书.md) 和 [附录与附件索引](docs/appendices/index.md)。
+- 修改文档后，可在仓库根目录执行 `python3 scripts/cli.py report` 更新汇编文档，再执行 `python3 scripts/cli.py check` 校验。渲染和导出见 [文档工具说明](scripts/README.md)。

@@ -8,7 +8,7 @@
 
 ## 应用组织
 
-按 PR #30 补充要求采用业务端和独立管理端。学生、待批教师、教师共用业务端，资格变化后重新读取身份并刷新路由。使用 pnpm workspace 共享身份、CSRF、API 客户端、类型和必要的 UI。两端独立路由、构建与测试，同源共享 Session。业务端提供 PWA 和完整移动端流程，管理端 Desktop First 并支持窄屏基本操作。部署、PWA 和构建门禁见[双端前端与质量门禁](../../detailed-design/key-designs/双端前端与质量门禁.md)。
+按 PR #30 补充要求采用业务端和独立管理端。学生、待批教师、教师共用业务端，资格变化后重新读取身份并刷新路由。使用 pnpm workspace 共享身份、CSRF、API 客户端、类型和必要的 UI。两端独立路由、构建与测试，各自通过独立 HTTPS 主机名的根路径发布。每端同源访问共享后端并持有本主机的 Session 与 CSRF Cookie。业务端提供 PWA 和完整移动端流程，管理端 Desktop First 并支持窄屏基本操作。部署、PWA 和构建门禁见[双端前端与质量门禁](../../detailed-design/key-designs/双端前端与质量门禁.md)。
 
 ## 路由
 
