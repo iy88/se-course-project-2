@@ -9,7 +9,7 @@ Project2 面向课程资料的组织与检索，为学生提供基于资料的�
 
 ## 本地开发
 
-安装 **JDK 27**、**Node.js 26.13.1** 和 **pnpm 12.21.0**。从仓库根目录执行以下命令。Maven `verify` 会运行后端测试并打包启动脚本所需的 JAR。
+安装 **JDK 27**、**Maven 3.10.1**、**Node.js 26.13.1** 和 **pnpm 12.21.0**。从仓库根目录执行以下命令。Maven `verify` 会运行后端测试并打包启动脚本所需的 JAR。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml clean verify
@@ -18,24 +18,13 @@ pnpm --dir frontend typecheck
 pnpm --dir frontend build
 ```
 
-在 Windows 原生 PowerShell 中使用 `& .\backend\mvnw.cmd -f backend/pom.xml clean verify`，pnpm 命令相同。单独构建某一端时，执行 `pnpm --dir frontend --filter user-web build` 或 `pnpm --dir frontend --filter admin-web build`。产物位于各应用的 `dist/` 目录。
+在 Windows 原生 PowerShell 中使用 `& ./backend/mvnw.cmd -f backend/pom.xml clean verify`，pnpm 命令相同。单独构建某一端时，执行 `pnpm --dir frontend --filter user-web build` 或 `pnpm --dir frontend --filter admin-web build`。产物位于各应用的 `dist/` 目录。
 
 生产拓扑沿用 Project1 的双域名模式。业务端和管理端各在自己的 HTTPS 主机名根路径部署，并将本域的 `/api/v1/` 转发至同一个后端。详见 [双端部署与路由](docs/design/detailed-design/key-designs/双端前端与质量门禁.md#部署与路由)。
 
 ### 启动与停止
 
 默认配置可直接启动，SK-01 无需外部服务。需要覆盖后端配置时，将 [配置样例](backend/.env.example) 复制为 `backend/.env` 后编辑。后端配置优先使用进程环境变量，`backend/.env` 由 Git 忽略。
-
-前端安装、构建和独立启动均无需 `.env`。前端和本地进程管理的端口通过启动脚本的进程环境覆盖。开发脚本会将实际后端端口传给两端的开发代理。同一工作区的四个端口须互不相同，取值范围为 `1–65535`。
-
-| 默认入口 | 地址 | 端口变量 |
-| --- | --- | --- |
-| 后端健康检查 | `http://127.0.0.1:8080/actuator/health` | `PROJECT2_BACKEND_PORT` |
-| 业务端 | `http://127.0.0.1:3000/` | `PROJECT2_USER_WEB_PORT` |
-| 管理端 | `http://127.0.0.1:3001/` | `PROJECT2_ADMIN_WEB_PORT` |
-| 本地进程管理 | `127.0.0.1:3002` | `PROJECT2_CONTROL_PORT` |
-
-两个本地 SPA 共用 `127.0.0.1`，不同端口用于验证构建产物及启停。Cookie 的主机范围不含端口，主机级会话隔离在账号功能交付后用两个不同的 HTTPS 测试主机名按 TC-A-36 验收。
 
 完成上面的构建后，从仓库根目录按需执行以下后台命令。
 
@@ -58,6 +47,18 @@ pnpm --dir frontend build
 需要在终端直接查看日志时，可前台运行 `./scripts/dev.sh`（macOS）或 `.\scripts\dev.ps1`（Windows PowerShell），按 Ctrl+C 停止。
 
 后台启动在后端和两个 SPA 均能响应后返回，日志写入 `.project2/dev.log`。退出码 `0` 表示成功，`1` 表示失败，状态查询返回 `3` 表示已停止。若进程管理器被强制终止后遗留 `.project2/control-token`，确认该工作区的服务进程均已退出，再删除该文件并重启。
+
+前端安装、构建和独立启动均无需 `.env`。前端和本地进程管理的端口通过启动脚本的进程环境覆盖。开发脚本会将实际后端端口传给两端的开发代理。同一工作区的四个端口须互不相同，取值范围为 `1–65535`。
+
+| 默认入口 | 地址 | 端口变量 |
+| --- | --- | --- |
+| 后端健康检查 | `http://127.0.0.1:8080/actuator/health` | `PROJECT2_BACKEND_PORT` |
+| 业务端 | `http://127.0.0.1:3000/` | `PROJECT2_USER_WEB_PORT` |
+| 管理端 | `http://127.0.0.1:3001/` | `PROJECT2_ADMIN_WEB_PORT` |
+| 本地进程管理 | `127.0.0.1:3002` | `PROJECT2_CONTROL_PORT` |
+
+两个本地 SPA 共用 `127.0.0.1`，不同端口用于验证构建产物及启停。Cookie 的主机范围不含端口，主机级会话隔离在账号功能交付后用两个不同的 HTTPS 测试主机名按 TC-A-36 验收。
+
 
 ## 仓库导航
 

@@ -1,10 +1,9 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -35,23 +34,26 @@ function services(ports) {
       port: ports.backend, path: "/actuator/health",
       env: { ...ports.backendEnvironment, PROJECT2_BACKEND_PORT: String(ports.backend) },
     },
-    ...applications.map(([name, port, path]) => {
-      const cwd = resolve(root, "frontend/apps", name);
-      const require = createRequire(join(cwd, "package.json"));
-      let cli;
-      try {
-        const manifestPath = require.resolve("@rsbuild/core/package.json");
-        const { bin } = require(manifestPath);
-        cli = resolve(manifestPath, "..", bin.rsbuild);
-      } catch (cause) {
-        throw new Error("Install the frontend with pnpm install --frozen-lockfile before starting", { cause });
-      }
-      return {
-        name, cwd, command: process.execPath, args: [cli, "dev"], port, path,
-        env: { ...process.env, PROJECT2_BACKEND_PORT: String(ports.backend) },
-      };
-    }),
+    ...applications.map(([name, port, path]) => ({
+      name, cwd: resolve(root, "frontend/apps", name), command: process.execPath,
+      args: ["--run", "dev"], port, path, processTree: true,
+      env: { ...process.env, PROJECT2_BACKEND_PORT: String(ports.backend) },
+    })),
   ];
+}
+
+function stopChild(child, processTree, signal) {
+  if (!processTree || !child.pid) {
+    child.kill(signal);
+  } else if (process.platform === "win32") {
+    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+  } else {
+    try {
+      process.kill(-child.pid, signal);
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
 }
 
 async function control(method = "GET") {
@@ -138,6 +140,7 @@ async function supervise(ports) {
       if (stopRequested) break;
       const child = spawn(app.command, app.args, {
         cwd: app.cwd, env: app.env, stdio: ["ignore", "inherit", "inherit"], windowsHide: true,
+        detached: app.processTree && process.platform !== "win32",
       });
       const exited = new Promise((done) => {
         child.once("error", (error) => {
@@ -148,7 +151,7 @@ async function supervise(ports) {
           done();
         });
       });
-      children.push({ child, exited });
+      children.push({ child, exited, processTree: app.processTree });
     }
     const deadline = Date.now() + startupTimeout;
     while (!stopRequested && !failure && Date.now() < deadline) {
@@ -167,13 +170,13 @@ async function supervise(ports) {
   } finally {
     state = "stopping";
     stopRequested = true;
-    for (const { child } of children) child.kill();
+    for (const { child, processTree } of children) stopChild(child, processTree, "SIGTERM");
     const allExited = Promise.all(children.map(({ exited }) => exited));
     const timeout = new AbortController();
     await Promise.race([allExited, delay(5_000, null, { signal: timeout.signal })]);
     timeout.abort();
-    for (const { child } of children) {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    for (const { child, processTree } of children) {
+      if (child.exitCode === null && child.signalCode === null) stopChild(child, processTree, "SIGKILL");
     }
     await allExited;
     server.closeAllConnections();
@@ -187,7 +190,7 @@ async function supervise(ports) {
 async function startDaemon() {
   if (await control()) throw new Error("Development services are already started");
   mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
-  const log = openSync(logFile, "a", 0o600);
+  const log = openSync(logFile, "w", 0o600);
   let child;
   try {
     child = spawn(process.execPath, [fileURLToPath(import.meta.url), "dev"], {
