@@ -21,6 +21,8 @@
 
     <modules>
         <module>backend-core</module>
+        <module>adapter-postgresql</module>
+        <module>adapter-redis</module>
         <module>database-migrations</module>
         <module>account</module>
         <module>course</module>
@@ -34,4 +36,25 @@
         <module>maintenance</module>
         <module>coverage-report</module>
     </modules>
+    <profiles>
+        <profile>
+            <id>integration</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-failsafe-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <goals>
+                                    <goal>integration-test</goal>
+                                    <goal>verify</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

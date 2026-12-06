@@ -24,7 +24,7 @@ pnpm --dir frontend build
 
 ### 启动与停止
 
-默认配置可直接启动，SK-01 无需外部服务。需要覆盖后端配置时，将 [配置样例](backend/.env.example) 复制为 `backend/.env` 后编辑。后端配置优先使用进程环境变量，`backend/.env` 由 Git 忽略。
+默认配置可直接启动。设置相应的连接 URL 后，后端分别启用 PostgreSQL 和 Redis 适配器。需要覆盖后端配置时，将 [配置样例](backend/.env.example) 复制为 `backend/.env` 后编辑。后端配置优先使用进程环境变量，`backend/.env` 由 Git 忽略。
 
 完成上面的构建后，从仓库根目录按需执行以下后台命令。
 
@@ -59,6 +59,28 @@ pnpm --dir frontend build
 
 两个本地 SPA 共用 `127.0.0.1`，不同端口用于验证构建产物及启停。Cookie 的主机范围不含端口，主机级会话隔离在账号功能交付后用两个不同的 HTTPS 测试主机名按 TC-A-36 验收。
 
+
+### 本地 PostgreSQL、Redis 和示例数据
+
+安装 PostgreSQL 18、pgvector 和 Redis 8，创建独立开发库，例如 `project2_dev`。使用具备建表和安装 `vector` 扩展权限的迁移账号。将连接配置写入 `backend/.env`，格式见 [配置样例](backend/.env.example)。维护 CLI 的文件使用无引号的 `KEY=value` 和独立的 `#` 注释行。密码含转义字符时通过进程环境传入。进程环境变量优先于文件。
+
+在仓库根目录构建维护 JAR 并显式执行迁移。迁移完成后，可手动插入固定的合成向量记录。
+
+```sh
+./backend/mvnw -f backend/pom.xml -pl maintenance -am package -DskipTests
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env
+```
+
+seed 仅接受 `PROJECT2_ENV=dev` 或 `test`、环回 IP、显式端口和对应的 `project2_dev` 或 `project2_test` 数据库名。数据库名可加下划线和小写字母或数字组成的后缀。重跑 seed 会保留已存在的记录。Flyway 由维护 CLI 单独执行。
+
+真实集成验证需要一份独立环境文件，设置 `PROJECT2_ENV=test`，指向空的 `project2_test_*` PostgreSQL 数据库及带显式端口的本地 Redis 8。每次重跑都使用新的空库。两个适配器也可单独运行。
+
+```sh
+./backend/mvnw -f backend/pom.xml verify -Pintegration "-Dit.envFile=/absolute/path/to/test.env"
+./backend/mvnw -f backend/pom.xml -pl maintenance -am verify -Pintegration "-Dit.envFile=/absolute/path/to/pg-test.env"
+./backend/mvnw -f backend/pom.xml -pl adapter-redis verify -Pintegration "-Dit.envFile=/absolute/path/to/redis-test.env"
+```
 
 ## 仓库导航
 

@@ -10,4 +10,11 @@
         <version>0.0.1-SNAPSHOT</version>
     </parent>
     <artifactId>database-migrations</artifactId>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+        </dependency>
+    </dependencies>
 </project>
