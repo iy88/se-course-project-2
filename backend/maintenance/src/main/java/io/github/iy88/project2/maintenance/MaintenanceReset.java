@@ -3,14 +3,19 @@ package io.github.iy88.project2.maintenance;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Set;
 
 import io.github.iy88.project2.redis.RedisStringCache;
 import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisURI;
 import io.lettuce.core.api.sync.RedisCommands;
 
 final class MaintenanceReset {
@@ -31,9 +36,6 @@ final class MaintenanceReset {
             }
         });
         var database = DatabaseSettings.load(file, overrides);
-        if (confirmation != null) {
-            requireConfirmation(database.environment(), confirmation);
-        }
         var messaging = MessagingSettings.load(file, overrides);
         var redisSettings = ResetSettings.load(file, overrides);
         var oss = ExternalSettings.load(file, overrides);
@@ -42,6 +44,11 @@ final class MaintenanceReset {
         database.requiredTopologyVersion();
         URI redisUri = URI.create(redisSettings.redisUrl());
         requireTargets(database, messaging, redisUri);
+        String targets = targetManifest(database, messaging, redisSettings, oss, materialBucket, qaBucket);
+        String expected = confirmationFor(database.environment(), targets);
+        if (confirmation != null) {
+            requireConfirmation(expected, confirmation);
+        }
 
         var postgres = new PostgresMaintenance(database);
         var rabbit = new RabbitMqProvisioner(messaging);
@@ -53,16 +60,16 @@ final class MaintenanceReset {
             var qa = new OssInventory(qaClient, qaBucket);
             var redis = connection.sync();
             var preview = preflight(postgres, rabbit, redis, material, qa);
-            var source = database.dataSource();
-            String targets = "PostgreSQL " + Arrays.toString(source.getServerNames()) + "/" + source.getDatabaseName()
-                    + ", RabbitMQ " + messaging.host() + ":" + messaging.port() + messaging.vhost()
-                    + ", Redis " + redisUri.getHost() + ":" + (redisUri.getPort() == -1 ? 6379 : redisUri.getPort())
-                    + " namespace=" + redisSettings.redisNamespace();
             if (confirmation == null) {
-                return "Reset preview for " + database.environment() + ": " + targets
-                        + "; OSS " + materialBucket + "=" + preview.material() + ", " + qaBucket + "=" + preview.qa();
+                return "Reset preview for " + database.environment() + "\n" + targets
+                        + "\nOSS objects: " + materialBucket + "=" + preview.material()
+                        + ", " + qaBucket + "=" + preview.qa() + "\nConfirm with --confirm=" + expected;
             }
-            return reset(database, messaging, redisSettings.redisNamespace(), postgres, rabbit, redis, material, qa);
+            try {
+                return reset(database, messaging, redisSettings.redisNamespace(), postgres, rabbit, redis, material, qa);
+            } catch (IllegalStateException failure) {
+                throw new IllegalStateException(failure.getMessage() + " Retry the same targets with --confirm=" + expected);
+            }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Component reset was interrupted");
@@ -118,14 +125,43 @@ final class MaintenanceReset {
         }
     }
 
-    static void requireConfirmation(String environment, String confirmation) {
-        String expected = switch (environment) {
+    static String targetManifest(DatabaseSettings database, MessagingSettings messaging, ResetSettings redisSettings,
+            ExternalSettings oss, String materialBucket, String qaBucket) {
+        var source = database.dataSource();
+        var redis = RedisURI.create(redisSettings.redisUrl());
+        var materialTarget = oss.ossTarget(materialBucket);
+        var qaTarget = oss.ossTarget(qaBucket);
+        return String.join("\n",
+                "PostgreSQL hosts=" + Arrays.toString(source.getServerNames())
+                        + " ports=" + Arrays.toString(source.getPortNumbers()) + " database=" + source.getDatabaseName()
+                        + " owner=" + database.owner() + " app=" + database.username(),
+                "RabbitMQ AMQP=" + messaging.host() + ":" + messaging.port() + " vhost=" + messaging.vhost(),
+                "RabbitMQ Management=" + messaging.managementUrl() + " admin=" + messaging.adminUsername()
+                        + " publisher=" + messaging.publisherUsername() + " consumer=" + messaging.consumerUsername()
+                        + " topology=" + database.requiredTopologyVersion(),
+                "Redis " + (redis.isSsl() ? "rediss://" : "redis://") + redis.getHost() + ":" + redis.getPort()
+                        + " db=" + redis.getDatabase() + " namespace=" + redisSettings.redisNamespace(),
+                "OSS material=" + materialTarget.endpoint() + "/" + materialBucket,
+                "OSS Q&A=" + qaTarget.endpoint() + "/" + qaBucket);
+    }
+
+    static String confirmationFor(String environment, String targets) {
+        String prefix = switch (environment) {
             case "dev" -> "RESET_DEV";
             case "prod" -> "RESET_PROD";
             default -> throw new IllegalArgumentException("Reset requires APP_ENV=dev or prod");
         };
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(targets.getBytes(StandardCharsets.UTF_8));
+            return prefix + "-" + HexFormat.of().formatHex(hash, 0, 16);
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("SHA-256 is unavailable", failure);
+        }
+    }
+
+    static void requireConfirmation(String expected, String confirmation) {
         if (!expected.equals(confirmation)) {
-            throw new IllegalArgumentException("reset for " + environment + " requires --confirm=" + expected);
+            throw new IllegalArgumentException("Reset confirmation does not match the configured targets; rerun the preview");
         }
     }
 

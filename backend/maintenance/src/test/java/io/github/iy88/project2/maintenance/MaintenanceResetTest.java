@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -28,10 +29,14 @@ class MaintenanceResetTest {
 
     @Test
     void requiresEnvironmentSpecificConfirmation() {
-        assertDoesNotThrow(() -> MaintenanceReset.requireConfirmation("dev", "RESET_DEV"));
-        assertThrows(IllegalArgumentException.class, () -> MaintenanceReset.requireConfirmation("dev", "RESET_PROD"));
-        assertDoesNotThrow(() -> MaintenanceReset.requireConfirmation("prod", "RESET_PROD"));
-        assertThrows(IllegalArgumentException.class, () -> MaintenanceReset.requireConfirmation("prod", "RESET_DEV"));
+        String dev = MaintenanceReset.confirmationFor("dev", "targets");
+        String prod = MaintenanceReset.confirmationFor("prod", "targets");
+        assertDoesNotThrow(() -> MaintenanceReset.requireConfirmation(dev, dev));
+        assertDoesNotThrow(() -> MaintenanceReset.requireConfirmation(prod, prod));
+        assertThrows(IllegalArgumentException.class, () -> MaintenanceReset.requireConfirmation(dev, prod));
+        assertThrows(IllegalArgumentException.class, () -> MaintenanceReset.requireConfirmation(prod, "RESET_PROD"));
+        assertThrows(IllegalArgumentException.class, () ->
+                MaintenanceReset.requireConfirmation(MaintenanceReset.confirmationFor("prod", "other targets"), prod));
     }
 
     @ParameterizedTest
@@ -78,6 +83,26 @@ class MaintenanceResetTest {
     }
 
     @Test
+    void confirmationManifestShowsManagementHostPostgresPortsAndRedisDatabase() {
+        var database = new DatabaseSettings("jdbc:postgresql://db.internal:5544/kejian", "app",
+                "secret-db", "prod", "owner", "secret-owner", "v1");
+        var messaging = new MessagingSettings("amqp.internal", 5672, "/kejian",
+                java.net.URI.create("https://mgmt.internal:15671"), "admin", "secret-mq",
+                "publisher", "secret-publisher", "consumer", "secret-consumer");
+        var props = new java.util.Properties();
+        props.setProperty("OSS_QA_BUCKET", "qa");
+        props.setProperty("OSS_REGION", "cn-hangzhou");
+        props.setProperty("OSS_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com");
+        var oss = new ExternalSettings(props, "prod");
+        var redis = new ResetSettings("prod", "redis://:secret-redis@cache.internal:6380/4", "kejian");
+        String manifest = MaintenanceReset.targetManifest(database, messaging, redis, oss, "material", "qa");
+        org.junit.jupiter.api.Assertions.assertTrue(manifest.contains("ports=[5544]"));
+        org.junit.jupiter.api.Assertions.assertTrue(manifest.contains("Management=https://mgmt.internal:15671"));
+        org.junit.jupiter.api.Assertions.assertTrue(manifest.contains("cache.internal:6380 db=4"));
+        org.junit.jupiter.api.Assertions.assertFalse(manifest.contains("secret-"));
+    }
+
+    @Test
     void resetsEveryComponentAndSeedsOnlyAfterBothBucketsAreEmpty() throws Exception {
         var database = mock(DatabaseSettings.class);
         when(database.environment()).thenReturn("prod");
@@ -115,20 +140,39 @@ class MaintenanceResetTest {
     }
 
     @Test
-    void reportsFailingStageAndLeavesLaterComponentsUntouched() throws Exception {
+    void stopsOnFailureAndCanRetryTheSameTargets() throws Exception {
         var postgres = mock(PostgresMaintenance.class);
         var rabbit = mock(RabbitMqProvisioner.class);
         @SuppressWarnings("unchecked")
         RedisCommands<String, String> redis = mock(RedisCommands.class);
         var material = mock(OssPurge.Inventory.class);
         var qa = mock(OssPurge.Inventory.class);
-        doThrow(new java.io.IOException("transport failed")).when(rabbit).resetAndProvision();
-        assertEquals("Reset failed during RabbitMQ reconstruction. Earlier steps may have changed data. Keep the application stopped.",
-                assertThrows(IllegalStateException.class,
-                        () -> MaintenanceReset.reset(null, null, "test", postgres, rabbit, redis, material, qa))
-                        .getMessage());
-        verify(postgres).resetData();
-        verifyNoInteractions(redis, material, qa);
+        var database = mock(DatabaseSettings.class);
+        when(database.environment()).thenReturn("prod");
+        var messaging = mock(MessagingSettings.class);
+        doThrow(new java.io.IOException("transport failed")).doNothing().when(rabbit).resetAndProvision();
+        try (var probe = mockStatic(MessagingProbe.class); var seed = mockStatic(Maintenance.class)) {
+            assertEquals("Reset failed during RabbitMQ reconstruction. Earlier steps may have changed data. Keep the application stopped.",
+                    assertThrows(IllegalStateException.class,
+                            () -> MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis, material, qa))
+                            .getMessage());
+            verify(postgres).resetData();
+            verifyNoInteractions(redis, material, qa);
+            probe.verifyNoInteractions();
+            seed.verifyNoInteractions();
+
+            var scan = new KeyScanCursor<String>();
+            scan.setFinished(true);
+            when(redis.scan(any(ScanCursor.class), any(ScanArgs.class))).thenReturn(scan);
+            var empty = new OssPurge.Page(List.of(), null);
+            when(material.list(null)).thenReturn(empty);
+            when(qa.list(null)).thenReturn(empty);
+
+            assertDoesNotThrow(() -> MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis, material, qa));
+            verify(postgres, times(2)).resetData();
+            verify(rabbit, times(2)).resetAndProvision();
+            seed.verify(() -> Maintenance.seedAsyncState(database));
+        }
     }
 
     private enum Dependency {

@@ -9,10 +9,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.StreamSupport;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rabbitmq.client.Connection;
 
 final class RabbitMqProvisioner {
 
@@ -26,6 +28,11 @@ final class RabbitMqProvisioner {
                 throws IOException, InterruptedException;
     }
 
+    @FunctionalInterface
+    interface ResetWitness {
+        Connection open(MessagingSettings settings, String name) throws IOException;
+    }
+
     record Response(int status, String body) {
 
         Response(int status) {
@@ -35,14 +42,20 @@ final class RabbitMqProvisioner {
 
     private final MessagingSettings settings;
     private final RequestSender sender;
+    private final ResetWitness witness;
 
     RabbitMqProvisioner(MessagingSettings settings) {
         this(settings, RabbitMqProvisioner::send);
     }
 
     RabbitMqProvisioner(MessagingSettings settings, RequestSender sender) {
+        this(settings, sender, MessagingProbe::openResetWitness);
+    }
+
+    RabbitMqProvisioner(MessagingSettings settings, RequestSender sender, ResetWitness witness) {
         this.settings = settings;
         this.sender = sender;
+        this.witness = witness;
     }
 
     void provision() throws IOException, InterruptedException {
@@ -74,6 +87,26 @@ final class RabbitMqProvisioner {
         for (String username : List.of(settings.publisherUsername(), settings.consumerUsername())) {
             checkDedicatedUser(base, username);
         }
+        requireSameDeployment(base);
+    }
+
+    private void requireSameDeployment(URI base) throws IOException, InterruptedException {
+        String nonce = "project2-reset-" + UUID.randomUUID();
+        URI connections = base.resolve("api/connections/username/" + encodePath(settings.adminUsername()));
+        // Use the default vhost so retrying still works after the target vhost or its accounts were deleted.
+        try (Connection probe = witness.open(settings, nonce)) {
+            for (int attempt = 0; attempt < 12 && probe.isOpen(); attempt++) {
+                for (JsonNode connection : readArray(connections)) {
+                    if ("/".equals(connection.path("vhost").asText())
+                            && settings.adminUsername().equals(connection.path("user").asText())
+                            && nonce.equals(connection.path("client_properties").path("connection_name").asText())) {
+                        return;
+                    }
+                }
+                Thread.sleep(500);
+            }
+        }
+        throw new IllegalStateException("RabbitMQ Management API cannot see the AMQP reset witness");
     }
 
     private void checkDedicatedUser(URI base, String username) throws IOException, InterruptedException {

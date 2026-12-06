@@ -94,6 +94,52 @@ class RabbitMqProvisionerTest {
         org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains(reason));
     }
 
+    @Test
+    void resetPreflightRequiresManagementToObserveTheAmqpConnection() throws Exception {
+        assertDeploymentWitness(true);
+        assertDeploymentWitness(false);
+    }
+
+    private void assertDeploymentWitness(boolean sameDeployment) throws Exception {
+        var nonce = new java.util.concurrent.atomic.AtomicReference<String>();
+        var connection = org.mockito.Mockito.mock(com.rabbitmq.client.Connection.class);
+        org.mockito.Mockito.when(connection.isOpen()).thenReturn(true, false);
+        var postgres = org.mockito.Mockito.mock(PostgresMaintenance.class);
+        @SuppressWarnings("unchecked")
+        io.lettuce.core.api.sync.RedisCommands<String, String> redis =
+                org.mockito.Mockito.mock(io.lettuce.core.api.sync.RedisCommands.class);
+        var material = org.mockito.Mockito.mock(OssPurge.Inventory.class);
+        var qa = org.mockito.Mockito.mock(OssPurge.Inventory.class);
+        var provisioner = new RabbitMqProvisioner(settings(), (method, uri, authorization, body) -> {
+            assertEquals("GET", method);
+            return switch (uri.getPath()) {
+                case "/api/whoami" -> new RabbitMqProvisioner.Response(200, "{\"tags\":[\"administrator\"]}");
+                case "/api/health/checks/port-listener/5672" -> new RabbitMqProvisioner.Response(200, "{}");
+                case "/api/connections" -> new RabbitMqProvisioner.Response(200, "[]");
+                case "/api/users/publisher", "/api/users/consumer" -> new RabbitMqProvisioner.Response(404);
+                case "/api/connections/username/admin" -> new RabbitMqProvisioner.Response(200, """
+                        [{"user":"admin","vhost":"/","client_properties":{"connection_name":"%s"}}]
+                        """.formatted(sameDeployment ? nonce.get() : "another-deployment"));
+                default -> throw new AssertionError(uri);
+            };
+        }, (settings, name) -> {
+            nonce.set(name);
+            return connection;
+        });
+
+        if (sameDeployment) {
+            org.junit.jupiter.api.Assertions.assertDoesNotThrow(provisioner::checkResetTarget);
+        } else {
+            var error = assertThrows(IllegalStateException.class,
+                    () -> MaintenanceReset.preflight(postgres, provisioner, redis, material, qa));
+            assertEquals("RabbitMQ Management API cannot see the AMQP reset witness", error.getMessage());
+            org.mockito.Mockito.verify(postgres).checkResetTarget();
+            org.mockito.Mockito.verifyNoMoreInteractions(postgres);
+            org.mockito.Mockito.verifyNoInteractions(redis, material, qa);
+        }
+        org.mockito.Mockito.verify(connection).close();
+    }
+
     private static MessagingSettings settings() {
         return new MessagingSettings("127.0.0.1", 5672, "/project2",
                 URI.create("http://127.0.0.1:15672"), "admin", "admin-secret",
