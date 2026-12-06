@@ -70,7 +70,11 @@ final class PostgresMaintenance {
             try (Connection target = connect(adminSource)) {
                 execute(target, "CREATE EXTENSION IF NOT EXISTS vector");
             }
-            return migrate();
+            int applied = migrate();
+            try (Connection owner = connect(ownerSource)) {
+                configureAccess(owner);
+            }
+            return applied;
         }
     }
 
@@ -78,7 +82,6 @@ final class PostgresMaintenance {
         try (Connection owner = connect(ownerSource)) {
             requireOwner(owner);
             requireUnprivilegedLogin(owner, settings.username());
-            configureAccess(owner);
 
             // Check the application credentials before applying any schema migration.
             try (Connection app = connect(settings.dataSource())) {

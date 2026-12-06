@@ -72,7 +72,7 @@ pnpm --dir frontend build
 | `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 启用 PostgreSQL 时填写。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
 | `DATABASE_OWNER_USERNAME`、`DATABASE_OWNER_PASSWORD` | 使用 `db init` 或 `db migrate` 时填写。此账号与应用运行账号不同。 |
 | `REDIS_URL`、`REDIS_NAMESPACE` | 启用 Redis 时填写。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |
-| `PROJECT2_ENV` | 执行 `db seed` 或 PostgreSQL 集成测试时填写 `dev`。 |
+| `PROJECT2_ENV` | 执行 `db seed-fixtures` 或运行 PostgreSQL 集成测试时填写 `dev`。 |
 
 PostgreSQL 和 Redis 可分别启用。将对应的 `DATABASE_URL=` 或 `REDIS_URL=` 留空即可关闭该适配器。双端前端不读取此文件。
 
@@ -93,16 +93,20 @@ openssl rand -hex 32
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env --admin-user "your-postgres-admin"
 ```
 
-`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。数据库已由其他角色拥有时，命令会拒绝执行。后续升级和手动加载示例数据使用以下命令。
+`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。数据库已由其他角色拥有时，命令会拒绝执行。生产发布时先执行迁移，再执行 seed，最后启动新版本。首次执行过 `db init` 时，迁移已完成，可直接执行 seed。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env
 ```
 
-seed 要求显式设置 `PROJECT2_ENV=dev`，并使用带显式端口和数据库名的环回 PostgreSQL URL。数据库名由使用者选择。重跑 seed 会保留已存在的记录。Flyway 由维护 CLI 单独执行。
+`db seed` 是生产初始化数据入口。SK-02 暂无需要预置的业务数据，命令报告无数据可初始化。开发环境要加载 SK-02 的固定合成向量时，使用 `db seed-fixtures`。该命令要求显式设置 `PROJECT2_ENV=dev`，连接本机 PostgreSQL，重跑保留已有记录。
 
-真实集成验证需要一份独立环境文件，设置 `PROJECT2_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。每次重跑都使用新的空库。两个适配器也可单独运行。
+```sh
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env
+```
+
+真实集成验证需要一份独立环境文件，设置 `PROJECT2_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。两个适配器也可单独运行。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml verify -Pintegration "-Dit.envFile=/absolute/path/to/test.env"

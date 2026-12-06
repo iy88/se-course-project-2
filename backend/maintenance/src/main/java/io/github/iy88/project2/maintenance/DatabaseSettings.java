@@ -47,11 +47,11 @@ record DatabaseSettings(String url, String username, String password, String env
 
     void requireLocalFixtureDatabase() {
         if (!"dev".equals(environment)) {
-            throw new IllegalArgumentException("Fixture operations require PROJECT2_ENV=dev");
+            throw new IllegalArgumentException("Fixture loading and PostgreSQL integration tests require PROJECT2_ENV=dev");
         }
         if (!url.matches("jdbc:postgresql://(?:127\\.0\\.0\\.1|\\[::1\\]):[0-9]+/[^/?#\\s]+")) {
             throw new IllegalArgumentException(
-                    "Fixture operations require a loopback PostgreSQL URL with an explicit port and no JDBC options");
+                    "Fixture loading and PostgreSQL integration tests require a loopback URL with an explicit port and no JDBC options");
         }
     }
 

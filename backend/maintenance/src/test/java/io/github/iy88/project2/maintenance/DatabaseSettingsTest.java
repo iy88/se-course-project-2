@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class DatabaseSettingsTest {
 
     @Test
-    void seedRequiresAnExplicitLocalDevelopmentOrTestDatabase() {
+    void fixturesAndIntegrationTestsRequireAnExplicitLocalDevelopmentDatabase() {
         String local = "jdbc:postgresql://127.0.0.1:5432/course_sandbox";
         assertDoesNotThrow(() -> settings(local, "dev").requireLocalFixtureDatabase());
         assertThrows(IllegalArgumentException.class, () -> settings(local, "prod").requireLocalFixtureDatabase());

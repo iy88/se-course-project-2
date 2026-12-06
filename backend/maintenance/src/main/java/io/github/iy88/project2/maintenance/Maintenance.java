@@ -17,7 +17,7 @@ public final class Maintenance {
 
     private static final String ENV_FILE = "--env-file=";
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
-            + " | db migrate|seed --env-file=<path>";
+            + " | db migrate|seed|seed-fixtures --env-file=<path>";
 
     private Maintenance() {}
 
@@ -37,7 +37,8 @@ public final class Maintenance {
         return switch (args[1]) {
             case "init" -> "Applied migrations: " + init(new PostgresMaintenance(settings), args[4]);
             case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
-            case "seed" -> seed(settings) ? "Inserted SK-02 fixture" : "SK-02 fixture already exists";
+            case "seed" -> "No production seed data in SK-02";
+            case "seed-fixtures" -> seedFixtures(settings) ? "Inserted SK-02 fixture" : "SK-02 fixture already exists";
             default -> throw new IllegalArgumentException(USAGE);
         };
     }
@@ -58,7 +59,7 @@ public final class Maintenance {
         }
     }
 
-    private static boolean seed(DatabaseSettings settings) {
+    private static boolean seedFixtures(DatabaseSettings settings) {
         settings.requireLocalFixtureDatabase();
         var jdbc = new JdbcTemplate(settings.dataSource());
         return new VectorFixtureStore(jdbc).insertIfAbsent(FIXTURE_ID, List.of(1f, 0f, 0f));

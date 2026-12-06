@@ -2,9 +2,11 @@ package io.github.iy88.project2.maintenance;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -15,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 
 import io.github.iy88.project2.postgresql.VectorFixtureStore;
+import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
@@ -34,6 +37,11 @@ class PostgresqlIT {
                 """, Integer.class), "Use a fresh integration database");
         assertEquals(18, owner.queryForObject("SHOW server_version_num", Integer.class) / 10000);
 
+        var permissionsBeforeAuthenticationFailure = databasePermissions(owner);
+        assertThrows(SQLException.class, () -> Maintenance.run(new String[]{"db", "migrate", "--env-file=" + file},
+                Map.of("DATABASE_PASSWORD", UUID.randomUUID().toString())));
+        assertEquals(permissionsBeforeAuthenticationFailure, databasePermissions(owner));
+
         assertTrue(execute("migrate", file).matches("Applied migrations: [1-9][0-9]*"));
         assertEquals("Applied migrations: 0", execute("migrate", file));
         assertFalse(jdbc.queryForObject("SELECT has_schema_privilege(current_user, 'public', 'CREATE')",
@@ -41,21 +49,52 @@ class PostgresqlIT {
         assertFalse(jdbc.queryForObject("""
                 SELECT has_table_privilege(current_user, 'public.flyway_schema_history', 'SELECT')
                 """, Boolean.class));
+        assertFlywayFailurePreservesPermissions(file, owner);
+
         var vectors = new VectorFixtureStore(jdbc);
         UUID missing = UUID.randomUUID();
         assertTrue(vectors.find(missing).isEmpty());
         assertTrue(vectors.distance(missing, List.of(0f, 0f, 0f)).isEmpty());
 
-        assertEquals("Inserted SK-02 fixture", execute("seed", file));
         var fixtureId = Maintenance.FIXTURE_ID;
+        assertEquals("No production seed data in SK-02", Maintenance.run(
+                new String[]{"db", "seed", "--env-file=" + file}, Map.of("PROJECT2_ENV", "prod")));
+        assertTrue(vectors.find(fixtureId).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> Maintenance.run(
+                new String[]{"db", "seed-fixtures", "--env-file=" + file}, Map.of("PROJECT2_ENV", "prod")));
+        assertTrue(vectors.find(fixtureId).isEmpty());
+
+        assertEquals("Inserted SK-02 fixture", execute("seed-fixtures", file));
         assertEquals(List.of(1f, 0f, 0f), vectors.find(fixtureId).orElseThrow());
         assertEquals(5d, vectors.distance(fixtureId, List.of(4f, 4f, 0f)).orElseThrow(), 0.000001);
 
         jdbc.update("UPDATE sk02_vector_fixture SET embedding = CAST(? AS vector) WHERE id = ?", "[2,0,0]", fixtureId);
-        assertEquals("SK-02 fixture already exists", execute("seed", file));
+        assertEquals("SK-02 fixture already exists", execute("seed-fixtures", file));
         assertFalse(vectors.insertIfAbsent(fixtureId, List.of(4f, 4f, 4f)));
         assertEquals(List.of(2f, 0f, 0f), vectors.find(fixtureId).orElseThrow());
         assertConcurrentInsert(settings.dataSource(), jdbc, vectors);
+    }
+
+    private void assertFlywayFailurePreservesPermissions(Path file, JdbcTemplate owner) {
+        owner.execute("GRANT CREATE ON SCHEMA public TO PUBLIC");
+        String permissions = databasePermissions(owner);
+        owner.update("UPDATE public.flyway_schema_history SET checksum = checksum + 1 WHERE checksum IS NOT NULL");
+        try {
+            assertThrows(FlywayValidateException.class, () -> execute("migrate", file));
+            assertEquals(permissions, databasePermissions(owner));
+        } finally {
+            owner.update("UPDATE public.flyway_schema_history SET checksum = checksum - 1 WHERE checksum IS NOT NULL");
+            owner.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC");
+        }
+    }
+
+    private String databasePermissions(JdbcTemplate owner) {
+        return owner.queryForObject("""
+                SELECT json_build_array(datacl, nspacl)::text
+                FROM pg_database
+                CROSS JOIN pg_namespace
+                WHERE datname = current_database() AND nspname = 'public'
+                """, String.class);
     }
 
     private void assertConcurrentInsert(DataSource source, JdbcTemplate jdbc, VectorFixtureStore vectors)
