@@ -20,7 +20,7 @@ public final class Maintenance {
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
             + " | db migrate|seed|seed-fixtures --env-file=<path>"
             + " | mq provision --env-file=<path>"
-            + " | reset --env-file=<path> --confirm=RESET_DEV|RESET_PROD";
+            + " | reset --env-file=<path> --confirm=RESET_DEV";
 
     private Maintenance() {}
 

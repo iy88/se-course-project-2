@@ -8,6 +8,11 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
+import java.util.stream.StreamSupport;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 final class RabbitMqProvisioner {
 
@@ -21,7 +26,12 @@ final class RabbitMqProvisioner {
                 throws IOException, InterruptedException;
     }
 
-    record Response(int status) {}
+    record Response(int status, String body) {
+
+        Response(int status) {
+            this(status, "");
+        }
+    }
 
     private final MessagingSettings settings;
     private final RequestSender sender;
@@ -46,6 +56,63 @@ final class RabbitMqProvisioner {
         putQueue("project2.dead.quarantine");
         putPermissions(settings.publisherUsername(), NONE, ALLOWED_EXCHANGES, NONE);
         putPermissions(settings.consumerUsername(), NONE, NONE, ALLOWED_QUEUES);
+    }
+
+    void checkResetTarget() throws IOException, InterruptedException {
+        URI base = baseUri(settings.managementUrl());
+        JsonNode tags = read(base.resolve("api/whoami")).path("tags");
+        if (!tags.isArray()
+                || StreamSupport.stream(tags.spliterator(), false).noneMatch(tag -> "administrator".equals(tag.asText()))) {
+            throw new IllegalStateException("RabbitMQ reset requires a management administrator");
+        }
+        read(base.resolve("api/health/checks/port-listener/" + settings.port()));
+        for (JsonNode connection : readArray(base.resolve("api/connections"))) {
+            if (settings.vhost().equals(connection.path("vhost").asText())) {
+                throw new IllegalStateException("Stop all RabbitMQ connections to the target vhost before reset");
+            }
+        }
+        for (String username : List.of(settings.publisherUsername(), settings.consumerUsername())) {
+            checkDedicatedUser(base, username);
+        }
+    }
+
+    private void checkDedicatedUser(URI base, String username) throws IOException, InterruptedException {
+        if (List.of(".", "..").contains(username)) {
+            throw new IllegalArgumentException("Reset requires dedicated RabbitMQ usernames");
+        }
+        URI user = base.resolve("api/users/" + encodePath(username));
+        Response response = request("GET", user, "");
+        if (response.status() == 404) {
+            return;
+        }
+        JsonNode tags = parseRead(response).path("tags");
+        if (!tags.isArray() || !tags.isEmpty()) {
+            throw new IllegalStateException("Reset requires unprivileged RabbitMQ runtime accounts");
+        }
+        for (JsonNode permission : readArray(URI.create(user + "/permissions"))) {
+            if (!settings.vhost().equals(permission.path("vhost").asText())) {
+                throw new IllegalStateException("RabbitMQ runtime accounts must be dedicated to the target vhost");
+            }
+        }
+    }
+
+    private JsonNode readArray(URI uri) throws IOException, InterruptedException {
+        JsonNode result = read(uri);
+        if (!result.isArray()) {
+            throw new IllegalStateException("RabbitMQ reset preflight expected an array");
+        }
+        return result;
+    }
+
+    private JsonNode read(URI uri) throws IOException, InterruptedException {
+        return parseRead(request("GET", uri, ""));
+    }
+
+    private static JsonNode parseRead(Response response) throws IOException {
+        if (response.status() != 200) {
+            throw new IllegalStateException("RabbitMQ reset preflight returned HTTP " + response.status());
+        }
+        return new ObjectMapper().readTree(response.body());
     }
 
     void reset() throws IOException, InterruptedException {
@@ -115,14 +182,15 @@ final class RabbitMqProvisioner {
                 .timeout(Duration.ofSeconds(10))
                 .header("Authorization", authorization)
                 .header("Content-Type", "application/json")
-                .method(method, HttpRequest.BodyPublishers.ofString(body))
+                .method(method, body.isEmpty() ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(body))
                 .build();
         var response = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .build()
-                .send(request, HttpResponse.BodyHandlers.discarding());
-        return new Response(response.statusCode());
+                .send(request, HttpResponse.BodyHandlers.ofString());
+        return new Response(response.statusCode(), response.body());
     }
 
     private static URI baseUri(URI configured) {

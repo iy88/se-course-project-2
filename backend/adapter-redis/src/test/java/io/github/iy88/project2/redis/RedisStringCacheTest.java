@@ -48,13 +48,14 @@ class RedisStringCacheTest {
     @Test
     void clearsOnlyKeysInsideTheConfiguredNamespace() {
         var batch = new KeyScanCursor<String>();
-        batch.getKeys().addAll(java.util.List.of("课笺:cache:one", "课笺:cache:two"));
+        batch.getKeys().addAll(java.util.List.of("课笺:cache[?]*:one", "课笺:cache[?]*:two",
+                "课笺:cache[?]*-other:one", "课笺:cachex:one"));
         batch.setFinished(true);
         when(commands.scan(any(ScanCursor.class), any(ScanArgs.class))).thenReturn(batch);
-        when(commands.unlink("课笺:cache:one", "课笺:cache:two")).thenReturn(2L);
+        when(commands.unlink("课笺:cache[?]*:one", "课笺:cache[?]*:two")).thenReturn(2L);
 
-        assertEquals(2, cache.clearNamespace());
+        assertEquals(2, new RedisStringCache(commands, "课笺:cache[?]*").clearNamespace());
         verify(commands).scan(any(ScanCursor.class), any(ScanArgs.class));
-        verify(commands).unlink("课笺:cache:one", "课笺:cache:two");
+        verify(commands).unlink("课笺:cache[?]*:one", "课笺:cache[?]*:two");
     }
 }

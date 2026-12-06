@@ -108,10 +108,17 @@ final class PostgresMaintenance {
         }
     }
 
-    int resetData() throws SQLException {
+    void checkResetTarget() throws SQLException {
+        requireApplicationConnection();
         try (Connection owner = connect(ownerSource)) {
+            requireOwner(owner);
+            requireUnprivilegedLogin(owner, settings.username());
             requireNoOtherApplicationSessions(owner);
         }
+    }
+
+    int resetData() throws SQLException {
+        checkResetTarget();
         int applied = migrate();
         try (Connection owner = connect(ownerSource)) {
             requireOwner(owner);

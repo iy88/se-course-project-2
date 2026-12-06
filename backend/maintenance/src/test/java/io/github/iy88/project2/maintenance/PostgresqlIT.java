@@ -41,8 +41,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class PostgresqlIT {
 
@@ -211,8 +212,8 @@ class PostgresqlIT {
                 UUID epoch = runtime.current().orElseThrow().recoveryEpoch();
                 var outbox = new JdbcOutboxStore(jdbc);
                 var receipts = new JdbcConsumerReceiptStore(jdbc);
-                var transactions = new SpringTransactionRunner(
-                        new DataSourceTransactionManager(jdbc.getDataSource()));
+                var manager = new DataSourceTransactionManager(jdbc.getDataSource());
+                var transactions = new SpringTransactionRunner(manager);
                 var idempotent = new IdempotentConsumer(runtime, receipts, transactions);
                 var codec = new MessageEnvelopeCodec();
 
@@ -246,12 +247,23 @@ class PostgresqlIT {
 
                     var consumer = new RabbitConsumer(rabbitClient(properties, "RABBITMQ_CONSUMER"));
                     var firstEffects = deliveryCount(jdbc, committed.envelope().eventOrTaskId());
-                    consumer.consumeOne(queue, timeout, received -> {
+                    assertThrows(IllegalStateException.class,
+                            () -> consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
+                                var envelope = codec.decode(received.body());
+                                assertEquals(committed.envelope().messageId(), envelope.messageId());
+                                return new TransactionTemplate(manager).execute(status -> {
+                                    status.setRollbackOnly();
+                                    return applyDelivery(idempotent, jdbc, envelope);
+                                });
+                            }));
+                    assertEquals(0, effectCount(jdbc, committed.envelope().eventOrTaskId()));
+                    assertEquals(firstEffects, deliveryCount(jdbc, committed.envelope().eventOrTaskId()));
+                    assertRecoveryDeferral(jdbc, idempotent, consumer, queue, timeout, codec);
+                    consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
+                        assertTrue(received.redelivered());
                         var envelope = codec.decode(received.body());
                         assertEquals(committed.envelope().messageId(), envelope.messageId());
-                        assertEquals(DeliveryDisposition.PROCESSED, idempotent.consumeOnce(
-                                envelope, "sk03-fixture", "root", Instant.now(),
-                                () -> applyEffect(jdbc, envelope.eventOrTaskId())));
+                        return applyDelivery(idempotent, jdbc, envelope);
                     });
                     assertEquals(firstEffects + 1, deliveryCount(jdbc, committed.envelope().eventOrTaskId()));
                     assertEquals(1, effectCount(jdbc, committed.envelope().eventOrTaskId()));
@@ -259,11 +271,11 @@ class PostgresqlIT {
                     byte[] duplicate = codec.encode(committed.envelope());
                     assertEquals(RabbitPublisher.Outcome.CONFIRMED,
                             rabbit.publish(exchange, routingKey, committed.envelope().messageId(), duplicate, timeout));
-                    consumer.consumeOne(queue, timeout, received -> {
+                    consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
                         var envelope = codec.decode(received.body());
-                        assertEquals(DeliveryDisposition.DUPLICATE, idempotent.consumeOnce(
-                                envelope, "sk03-fixture", "root", Instant.now(),
-                                () -> applyEffect(jdbc, envelope.eventOrTaskId())));
+                        var disposition = applyDelivery(idempotent, jdbc, envelope);
+                        assertEquals(DeliveryDisposition.DUPLICATE, disposition);
+                        return disposition;
                     });
                     assertEquals(1, effectCount(jdbc, committed.envelope().eventOrTaskId()));
 
@@ -271,7 +283,7 @@ class PostgresqlIT {
                     transactions.inTransaction(() -> outbox.persist(interrupted.intent()));
                     assertEquals(new OutboxPublisher.BatchResult(1, 0),
                             publisher.publishDue(epoch, 10, Instant.now()));
-                    assertThrows(SimulatedConsumerCrash.class, () -> consumer.consumeOne(queue, timeout,
+                    assertThrows(SimulatedConsumerCrash.class, () -> consumer.consumeOne(queue, timeout, idempotent::canReceive,
                             received -> {
                                 var envelope = codec.decode(received.body());
                                 assertEquals(DeliveryDisposition.PROCESSED, idempotent.consumeOnce(
@@ -281,12 +293,12 @@ class PostgresqlIT {
                             }));
                     assertEquals(1, effectCount(jdbc, interrupted.envelope().eventOrTaskId()));
 
-                    consumer.consumeOne(queue, timeout, received -> {
+                    consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
                         var envelope = codec.decode(received.body());
                         assertEquals(interrupted.envelope().messageId(), envelope.messageId());
-                        assertEquals(DeliveryDisposition.DUPLICATE, idempotent.consumeOnce(
-                                envelope, "sk03-fixture", "root", Instant.now(),
-                                () -> applyEffect(jdbc, envelope.eventOrTaskId())));
+                        var disposition = applyDelivery(idempotent, jdbc, envelope);
+                        assertEquals(DeliveryDisposition.DUPLICATE, disposition);
+                        return disposition;
                     });
                     assertEquals(1, effectCount(jdbc, interrupted.envelope().eventOrTaskId()));
                     assertEquals(2, jdbc.queryForObject("""
@@ -300,6 +312,33 @@ class PostgresqlIT {
                 topology.queueDelete(queue);
             }
         }
+    }
+
+    private static void assertRecoveryDeferral(JdbcTemplate jdbc, IdempotentConsumer idempotent,
+            RabbitConsumer consumer, String queue, Duration timeout, MessageEnvelopeCodec codec) throws Exception {
+        jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
+        consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
+            throw new AssertionError("Delivery started while recovery was fenced");
+        });
+
+        jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
+        try {
+            consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
+                assertTrue(received.redelivered(), "Delivery must survive the outer transaction rollback");
+                jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
+                var disposition = applyDelivery(idempotent, jdbc, codec.decode(received.body()));
+                assertEquals(DeliveryDisposition.DEFERRED, disposition);
+                return disposition;
+            });
+        } finally {
+            jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
+        }
+    }
+
+    private static DeliveryDisposition applyDelivery(IdempotentConsumer consumer, JdbcTemplate jdbc,
+            MessageEnvelope envelope) {
+        return consumer.consumeOnce(envelope, "sk03-fixture", "root", Instant.now(),
+                () -> applyEffect(jdbc, envelope.eventOrTaskId()));
     }
 
     private static TestMessage message(UUID recoveryEpoch, String routingKey) {

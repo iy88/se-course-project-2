@@ -36,12 +36,16 @@ public final class RedisStringCache {
 
     public long clearNamespace() {
         long deleted = 0;
-        var args = ScanArgs.Builder.matches(namespace + ":*").limit(500);
+        String prefix = namespace + ":";
+        String pattern = prefix.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
+                .replace("[", "\\[").replace("]", "\\]");
+        var args = ScanArgs.Builder.matches(pattern + "*").limit(500);
         var cursor = ScanCursor.INITIAL;
         do {
             var batch = commands.scan(cursor, args);
-            if (!batch.getKeys().isEmpty()) {
-                deleted += commands.unlink(batch.getKeys().toArray(String[]::new));
+            String[] keys = batch.getKeys().stream().filter(key -> key.startsWith(prefix)).toArray(String[]::new);
+            if (keys.length > 0) {
+                deleted += commands.unlink(keys);
             }
             cursor = batch;
         } while (!cursor.isFinished());

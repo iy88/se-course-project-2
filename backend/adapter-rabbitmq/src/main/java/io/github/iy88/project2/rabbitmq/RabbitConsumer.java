@@ -8,7 +8,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+
+import io.github.iy88.project2.core.async.DeliveryDisposition;
 
 public final class RabbitConsumer {
 
@@ -18,20 +21,33 @@ public final class RabbitConsumer {
         this.connectionFactory = connectionFactory;
     }
 
-    public void consumeOne(String queue, Duration timeout, Consumer<ReceivedMessage> work)
+    public void consumeOne(String queue, Duration timeout, BooleanSupplier canReceive,
+            Function<ReceivedMessage, DeliveryDisposition> work)
             throws IOException, TimeoutException, InterruptedException {
+        if (!canReceive.getAsBoolean()) {
+            return;
+        }
         var completed = new CompletableFuture<Void>();
         try (var connection = connectionFactory.newConnection(); var channel = connection.createChannel()) {
             channel.basicQos(1);
+            if (!canReceive.getAsBoolean()) {
+                return;
+            }
             channel.basicConsume(queue, false, (consumerTag, delivery) -> {
                 try {
+                    // Cancel before settling so prefetch cannot deliver a second message.
+                    channel.basicCancel(consumerTag);
                     var properties = delivery.getProperties();
                     String messageId = properties.getMessageId();
-                    work.accept(new ReceivedMessage(
+                    var disposition = work.apply(new ReceivedMessage(
                             messageId == null ? null : UUID.fromString(messageId),
                             delivery.getEnvelope().isRedeliver(),
                             delivery.getBody()));
-                    channel.basicAck(delivery.getEnvelope().getDeliveryTag(), false);
+                    long deliveryTag = delivery.getEnvelope().getDeliveryTag();
+                    switch (disposition) {
+                        case DEFERRED -> channel.basicNack(deliveryTag, false, true);
+                        case PROCESSED, DUPLICATE, STALE -> channel.basicAck(deliveryTag, false);
+                    }
                     completed.complete(null);
                 } catch (Throwable failure) {
                     // The transaction owner closes the channel unless work returns successfully.

@@ -21,14 +21,19 @@ public final class IdempotentConsumer {
         this.transactions = Objects.requireNonNull(transactions);
     }
 
+    public boolean canReceive() {
+        return currentState().gateState() == AsyncRuntimeState.GateState.OPEN;
+    }
+
     public DeliveryDisposition consumeOnce(MessageEnvelope envelope, String consumerName, String scopeKey,
             Instant now, ConsumerWork work) {
         return transactions.inTransaction(() -> {
-            AsyncRuntimeState state = runtimeState.current()
-                    .orElseThrow(() -> new IllegalStateException("Async runtime state is not initialized"));
-            if (state.gateState() != AsyncRuntimeState.GateState.OPEN
-                    || !state.recoveryEpoch().equals(envelope.recoveryEpoch())) {
+            AsyncRuntimeState state = currentState();
+            if (!state.recoveryEpoch().equals(envelope.recoveryEpoch())) {
                 return DeliveryDisposition.STALE;
+            }
+            if (state.gateState() != AsyncRuntimeState.GateState.OPEN) {
+                return DeliveryDisposition.DEFERRED;
             }
 
             var key = new ConsumerReceiptKey(envelope.eventOrTaskId(), consumerName, scopeKey);
@@ -39,5 +44,10 @@ public final class IdempotentConsumer {
             receipts.complete(key);
             return DeliveryDisposition.PROCESSED;
         });
+    }
+
+    private AsyncRuntimeState currentState() {
+        return runtimeState.current()
+                .orElseThrow(() -> new IllegalStateException("Async runtime state is not initialized"));
     }
 }

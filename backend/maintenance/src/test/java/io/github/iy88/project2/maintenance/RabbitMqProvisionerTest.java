@@ -70,6 +70,30 @@ class RabbitMqProvisionerTest {
                 requests.stream().map(request -> request.method() + " " + request.uri()).toList());
     }
 
+    @Test
+    void resetPreflightRejectsActiveConnectionsAndSharedAccountsUsingOnlyReads() throws Exception {
+        assertResetPreflightRejects("[{\"vhost\":\"/project2\"}]", "[]", "Stop all RabbitMQ connections");
+        assertResetPreflightRejects("[]", "[{\"vhost\":\"/another-app\"}]", "dedicated to the target vhost");
+    }
+
+    private void assertResetPreflightRejects(String connections, String permissions, String reason) {
+        var provisioner = new RabbitMqProvisioner(settings(), (method, uri, authorization, body) -> {
+            assertEquals("GET", method);
+            String response = switch (uri.getPath()) {
+                case "/api/whoami" -> "{\"tags\":[\"administrator\"]}";
+                case "/api/health/checks/port-listener/5672" -> "{\"status\":\"ok\"}";
+                case "/api/connections" -> connections;
+                case "/api/users/publisher" -> "{\"tags\":[]}";
+                case "/api/users/publisher/permissions" -> permissions;
+                default -> throw new AssertionError(uri);
+            };
+            return new RabbitMqProvisioner.Response(200, response);
+        });
+
+        var error = assertThrows(IllegalStateException.class, provisioner::checkResetTarget);
+        org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains(reason));
+    }
+
     private static MessagingSettings settings() {
         return new MessagingSettings("127.0.0.1", 5672, "/project2",
                 URI.create("http://127.0.0.1:15672"), "admin", "admin-secret",

@@ -38,6 +38,23 @@ class RedisIT {
 
             cache.put("key", "value", Duration.ofMillis(300));
             await().atMost(Duration.ofSeconds(5)).until(() -> cache.get("key").isEmpty());
+
+            var literal = new RedisStringCache(commands, namespace + "[?]*");
+            var globNeighbor = new RedisStringCache(commands, namespace + "?neighbor");
+            var prefixNeighbor = new RedisStringCache(commands, namespace + "[?]*-neighbor");
+            literal.put("key", "target", Duration.ofSeconds(30));
+            globNeighbor.put("key", "glob neighbor", Duration.ofSeconds(30));
+            prefixNeighbor.put("key", "prefix neighbor", Duration.ofSeconds(30));
+            try {
+                assertThat(literal.clearNamespace()).isEqualTo(1);
+                assertThat(literal.get("key")).isEmpty();
+                assertThat(globNeighbor.get("key")).contains("glob neighbor");
+                assertThat(prefixNeighbor.get("key")).contains("prefix neighbor");
+            } finally {
+                literal.delete("key");
+                globNeighbor.delete("key");
+                prefixNeighbor.delete("key");
+            }
         } finally {
             client.shutdown();
         }

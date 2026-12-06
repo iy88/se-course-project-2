@@ -132,14 +132,12 @@ RabbitMQ Management 插件启用后，同一维护入口会按环境文件幂等
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq provision --env-file=backend/.env.maintenance
 ```
 
-维护工具提供统一的组件重置入口。执行前必须停止应用，并显式确认环境：开发为 `RESET_DEV`，生产为 `RESET_PROD`。命令会删除对应 RabbitMQ vhost 和应用账号后按环境文件重建、清空目标 Redis namespace、保留 Flyway 历史但清空 PostgreSQL 公共表，再执行迁移、初始化运行时状态。任一步失败时命令失败；跨组件操作不是原子事务，排除故障后可从同一入口幂等重跑。
+组件重置仅对本机开发环境开放。先停止应用、消费者和发布器，再用 `RESET_DEV` 确认。命令先检查 PostgreSQL 目标身份和会话、RabbitMQ vhost 连接和账号范围，以及 Redis 连通性。检查通过后重建 RabbitMQ vhost 和运行账号、清空 PostgreSQL 公共业务表并保留 Flyway 历史、初始化异步运行时状态，以及清理目标 Redis 命名空间。跨组件操作分步执行，中途失败时需排除故障后重试。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar \
   reset --env-file=backend/.env.dev --confirm=RESET_DEV
 ```
-
-生产使用同样的命令和 `backend/.env.maintenance`，确认值改为 `RESET_PROD`。生产执行前还要确认应用、消费者和发布器均已停止；数据库连接检查发现其他应用或迁移账号会话时会拒绝重置。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env.dev
