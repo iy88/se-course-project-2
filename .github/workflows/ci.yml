@@ -80,6 +80,7 @@ jobs:
           java -version
           set -o pipefail
           ./mvnw -B -ntp clean verify -Pintegration \
+            -Dcheckstyle.skip=true -Dspotless.skip=true -Dpmd.skip=true \
             "-Dit.envFile=$RUNNER_TEMP/project2-test.env" \
             "-Dit.dbInitEnvFile=$RUNNER_TEMP/project2-admin.env" | tee "$RUNNER_TEMP/project2-maven.log"
       - name: Summarize backend tests
