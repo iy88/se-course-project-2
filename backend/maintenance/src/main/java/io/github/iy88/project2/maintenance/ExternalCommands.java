@@ -10,7 +10,6 @@ import java.util.UUID;
 import io.github.iy88.project2.llm.ChatModel;
 import io.github.iy88.project2.llm.DashScopeChatModel;
 import io.github.iy88.project2.oss.ObjectStorage;
-import io.github.iy88.project2.oss.OssConnection;
 import io.github.iy88.project2.oss.OssObjectStorage;
 import io.github.iy88.project2.smtp.MailDelivery;
 import io.github.iy88.project2.smtp.SmtpDelivery;
@@ -21,8 +20,7 @@ final class ExternalCommands {
     private static final String TO = "--to=";
     static final String USAGE = " | probe smtp --env-file=<path> --to=<test-address>"
             + " | probe oss --env-file=<path> --bucket=<name>"
-            + " | probe llm --env-file=<path>"
-            + " | oss purge --env-file=<path> --bucket=<name> [--confirm=<same-bucket>]";
+            + " | probe llm --env-file=<path>";
 
     private ExternalCommands() {}
 
@@ -31,36 +29,25 @@ final class ExternalCommands {
             throw new IllegalArgumentException(USAGE);
         }
         var config = ExternalSettings.load(Path.of(args[2].substring(ENV.length())), environment);
-        if ("probe".equals(args[0])) {
-            if ("prod".equals(config.mode())) {
-                throw new IllegalArgumentException("Acceptance probes require APP_ENV=dev or test");
-            }
-            if ("smtp".equals(args[1])) {
-                return smtp(config, recipient(args));
-            }
-            if ("oss".equals(args[1])) {
+        if (!"probe".equals(args[0]) || "prod".equals(config.mode())) {
+            throw new IllegalArgumentException("Acceptance probes require APP_ENV=dev or test");
+        }
+        return switch (args[1]) {
+            case "smtp" -> smtp(config, recipient(args));
+            case "oss" -> {
                 if (args.length != 4 || !args[3].startsWith(BUCKET)) {
                     throw new IllegalArgumentException("OSS probe requires --bucket=<name>");
                 }
-                String bucket = config.verifiedBucket(args[3].substring(BUCKET.length()));
-                return oss(config, bucket, false, false);
+                yield oss(config, config.verifiedBucket(args[3].substring(BUCKET.length())));
             }
-            if (args.length != 3) {
-                throw new IllegalArgumentException(USAGE);
+            case "llm" -> {
+                if (args.length != 3) {
+                    throw new IllegalArgumentException(USAGE);
+                }
+                yield llm(config);
             }
-            return switch (args[1]) {
-                case "llm" -> llm(config);
-                default -> throw new IllegalArgumentException(USAGE);
-            };
-        }
-        if (!"purge".equals(args[1]) || args.length < 4 || args.length > 5 || !args[3].startsWith(BUCKET)) {
-            throw new IllegalArgumentException(USAGE);
-        }
-        String bucket = config.verifiedBucket(args[3].substring(BUCKET.length()));
-        if (args.length == 5 && !("--confirm=" + bucket).equals(args[4])) {
-            throw new IllegalArgumentException("Confirmation must match the entire bucket name");
-        }
-        return oss(config, bucket, true, args.length == 5);
+            default -> throw new IllegalArgumentException(USAGE);
+        };
     }
 
     private static String recipient(String[] args) {
@@ -110,19 +97,12 @@ final class ExternalCommands {
         throw new IllegalStateException("DashScope accepted the invalid probe key");
     }
 
-    private static String oss(ExternalSettings c, String bucket, boolean purge, boolean confirmed) {
-        String scope = purge ? bucket : bucket + "/" + c.ossPrefix();
-        var target = c.ossTarget(bucket);
-        var client = OssConnection.open(target.region(), target.endpoint(),
-                c.required("OSS_ACCESS_KEY_ID"), c.required("OSS_ACCESS_KEY_SECRET"));
+    private static String oss(ExternalSettings c, String bucket) {
+        String scope = bucket + "/" + c.ossPrefix();
+        var client = c.openOss(bucket);
         String stage = "bucket preflight";
         try (client) {
             var inventory = new OssInventory(client, bucket);
-            if (purge) {
-                stage = confirmed ? "listing and deletion" : "listing";
-                var count = OssPurge.run(inventory, confirmed);
-                return (confirmed ? "Cleared " : "Dry run for ") + scope + ": " + count;
-            }
             if (inventory.versioned()) {
                 throw new IllegalStateException("The round-trip probe requires an unversioned bucket");
             }
@@ -146,9 +126,8 @@ final class ExternalCommands {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("OSS command interrupted");
         } catch (Exception failure) {
-            String operation = purge && confirmed ? "OSS purge failed and may have removed some entries"
-                    : "OSS " + (purge ? "preview" : "probe") + " failed";
-            throw new IllegalStateException(operation + " for " + scope + " during " + stage + safeServiceCode(failure));
+            throw new IllegalStateException("OSS probe failed for " + scope + " during " + stage
+                    + safeServiceCode(failure));
         }
     }
 

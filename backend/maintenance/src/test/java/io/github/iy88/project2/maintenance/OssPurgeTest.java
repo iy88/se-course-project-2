@@ -36,6 +36,14 @@ class OssPurgeTest {
         assertEquals(List.of(MARKER), inventory.remaining);
     }
 
+    @Test
+    void stopsWhenDeletedPageIsListedAgain() {
+        var inventory = org.mockito.Mockito.mock(OssPurge.Inventory.class);
+        org.mockito.Mockito.when(inventory.list(null)).thenReturn(new OssPurge.Page(List.of(VERSION), NEXT));
+        assertThrows(IllegalStateException.class, () -> OssPurge.run(inventory, true));
+        org.mockito.Mockito.verify(inventory).delete(VERSION);
+    }
+
     private static final class FakeInventory implements OssPurge.Inventory {
         private final List<OssPurge.Entry> remaining = new ArrayList<>(List.of(VERSION, MARKER));
         private boolean failOnMarker;

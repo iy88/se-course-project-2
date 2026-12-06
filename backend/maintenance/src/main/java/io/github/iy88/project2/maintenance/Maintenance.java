@@ -20,7 +20,7 @@ public final class Maintenance {
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
             + " | db migrate|seed|seed-fixtures --env-file=<path>"
             + " | mq provision --env-file=<path>"
-            + " | reset --env-file=<path> --confirm=RESET_DEV" + ExternalCommands.USAGE;
+            + " | reset --env-file=<path> [--confirm=RESET_DEV|RESET_PROD]" + ExternalCommands.USAGE;
 
     private Maintenance() {}
 
@@ -29,17 +29,21 @@ public final class Maintenance {
     }
 
     static String run(String[] args, Map<String, String> environment) throws IOException, SQLException {
-        if (args.length > 0 && (args[0].equals("probe") || args[0].equals("oss"))) {
+        if (args.length > 0 && args[0].equals("probe")) {
             return ExternalCommands.run(args, environment);
+        }
+        if (args.length >= 2 && args[0].equals("reset") && args[1].startsWith(ENV_FILE)
+                && !args[1].substring(ENV_FILE.length()).isBlank()) {
+            if (args.length == 2) {
+                return MaintenanceReset.run(Path.of(args[1].substring(ENV_FILE.length())), environment, null);
+            }
+            if (args.length == 3 && args[2].startsWith(CONFIRM)) {
+                return MaintenanceReset.run(Path.of(args[1].substring(ENV_FILE.length())), environment,
+                        args[2].substring(CONFIRM.length()));
+            }
         }
         if (args.length < 3) {
             throw new IllegalArgumentException(USAGE);
-        }
-        if (args[0].equals("reset") && args.length == 3 && args[1].startsWith(ENV_FILE)
-                && !args[1].substring(ENV_FILE.length()).isBlank()
-                && args[2].startsWith(CONFIRM) && !args[2].substring(CONFIRM.length()).isBlank()) {
-            return MaintenanceReset.run(Path.of(args[1].substring(ENV_FILE.length())), environment,
-                    args[2].substring(CONFIRM.length()));
         }
         if (args[0].equals("mq") && args.length == 3 && args[1].equals("provision")
                 && args[2].startsWith(ENV_FILE) && !args[2].substring(ENV_FILE.length()).isBlank()) {

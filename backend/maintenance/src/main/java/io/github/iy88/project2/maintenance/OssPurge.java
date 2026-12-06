@@ -17,8 +17,7 @@ final class OssPurge {
 
     static Count run(Inventory inventory, boolean confirmed) {
         Cursor cursor = null;
-        var visited = new HashSet<Cursor>();
-        var deleted = new HashSet<Entry>();
+        var previousPage = new HashSet<Entry>();
         long objects = 0;
         long markers = 0;
         while (true) {
@@ -26,10 +25,14 @@ final class OssPurge {
             if (page.next() != null && page.items().isEmpty()) {
                 throw new IllegalStateException("OSS returned an empty truncated page");
             }
+            if (confirmed && page.items().stream().anyMatch(previousPage::contains)) {
+                throw new IllegalStateException("OSS still lists a deleted entry from the previous page");
+            }
+            previousPage.clear();
             for (var entry : page.items()) {
                 if (confirmed) {
-                    if (!deleted.add(entry)) {
-                        throw new IllegalStateException("OSS still lists a deleted entry");
+                    if (!previousPage.add(entry)) {
+                        throw new IllegalStateException("OSS listed a duplicate entry");
                     }
                     inventory.delete(entry);
                 }
@@ -45,13 +48,14 @@ final class OssPurge {
                     return new Count(objects, markers);
                 }
             } else {
-                cursor = page.next();
-                if (cursor == null) {
+                var next = page.next();
+                if (next == null) {
                     return new Count(objects, markers);
                 }
-                if (!visited.add(cursor)) {
+                if (next.equals(cursor)) {
                     throw new IllegalStateException("OSS pagination did not advance");
                 }
+                cursor = next;
             }
         }
     }

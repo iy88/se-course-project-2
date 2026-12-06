@@ -6,6 +6,9 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Properties;
 
+import com.aliyun.sdk.service.oss2.OSSClient;
+import io.github.iy88.project2.oss.OssConnection;
+
 record ExternalSettings(Properties values, String mode) {
     static ExternalSettings load(Path file, Map<String, String> environment) throws IOException {
         var values = new Properties();
@@ -45,6 +48,12 @@ record ExternalSettings(Properties values, String mode) {
             return new OssTarget(required("OSS_QA_REGION"), required("OSS_QA_ENDPOINT"));
         }
         return new OssTarget(required("OSS_REGION"), required("OSS_ENDPOINT"));
+    }
+
+    OSSClient openOss(String bucket) {
+        var target = ossTarget(bucket);
+        return OssConnection.open(target.region(), target.endpoint(),
+                required("OSS_ACCESS_KEY_ID"), required("OSS_ACCESS_KEY_SECRET"));
     }
 
     String ossPrefix() {

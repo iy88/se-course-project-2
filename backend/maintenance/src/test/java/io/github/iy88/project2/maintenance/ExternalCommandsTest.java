@@ -66,7 +66,7 @@ class ExternalCommandsTest {
     }
 
     @Test
-    void requiresConfiguredProductionBucketAndExactConfirmationBeforeConnecting() throws IOException {
+    void rejectsStandaloneOssPurgeAndProductionProbes() throws IOException {
         Path prod = Files.writeString(temp.resolve("prod.env"), """
                 APP_ENV=prod
                 OSS_PREFIX=project2/prod
@@ -82,13 +82,9 @@ class ExternalCommandsTest {
         assertThrows(IllegalArgumentException.class, () -> config.verifiedBucket("project2-dev-sk04-example"));
         assertThrows(IllegalArgumentException.class, () -> ExternalSettings.load(prod, Map.of("APP_ENV", "dev")));
 
-        var error = assertThrows(IllegalArgumentException.class, () -> Maintenance.run(
+        assertThrows(IllegalArgumentException.class, () -> Maintenance.run(
                 new String[]{"oss", "purge", "--env-file=" + prod, "--bucket=project2-prod-material-example",
-                    "--confirm=yes"}, Map.of()));
-        assertEquals("Confirmation must match the entire bucket name", error.getMessage());
-        assertEquals("OSS_REGION is required", assertThrows(IllegalArgumentException.class, () -> Maintenance.run(
-                new String[]{"oss", "purge", "--env-file=" + prod, "--bucket=project2-prod-material-example",
-                    "--confirm=project2-prod-material-example"}, Map.of())).getMessage());
+                    "--confirm=project2-prod-material-example"}, Map.of()));
         assertThrows(IllegalArgumentException.class, () -> Maintenance.run(
                 new String[]{"probe", "oss", "--env-file=" + prod}, Map.of()));
     }

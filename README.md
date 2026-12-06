@@ -132,12 +132,19 @@ RabbitMQ Management 插件启用后，同一维护入口会按环境文件幂等
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq provision --env-file=backend/.env.maintenance
 ```
 
-组件重置仅对本机开发环境开放。先停止应用、消费者和发布器，再用 `RESET_DEV` 确认。命令先检查 PostgreSQL 目标身份和会话、RabbitMQ vhost 连接和账号范围，以及 Redis 连通性。检查通过后重建 RabbitMQ vhost 和运行账号、清空 PostgreSQL 公共业务表并保留 Flyway 历史、初始化异步运行时状态，以及清理目标 Redis 命名空间。跨组件操作分步执行，中途失败时需排除故障后重试。
+### 统一重置 PostgreSQL、RabbitMQ、Redis 和 OSS
+
+`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性，以及两个私有 OSS 桶的 ACL 和列举权限。省略确认参数只预演。开发使用 `RESET_DEV`，PostgreSQL、RabbitMQ、Redis 仍须指向本机。生产使用 `RESET_PROD`，目标从 `.env.maintenance` 读取。进程环境可以提供数据库和消息服务密码及 OSS 凭据。
 
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar \
-  reset --env-file=backend/.env.dev --confirm=RESET_DEV
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --confirm=RESET_DEV
+
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --confirm=RESET_PROD
 ```
+
+执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、账号和拓扑，清理 Redis 命名空间，清空两个 OSS 桶并保留桶配置。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env.dev

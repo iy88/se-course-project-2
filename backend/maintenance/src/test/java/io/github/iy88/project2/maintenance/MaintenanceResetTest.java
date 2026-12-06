@@ -2,13 +2,23 @@ package io.github.iy88.project2.maintenance;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
+
+import io.lettuce.core.KeyScanCursor;
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.ScanCursor;
 import io.lettuce.core.api.sync.RedisCommands;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -17,10 +27,11 @@ import org.junit.jupiter.params.provider.EnumSource;
 class MaintenanceResetTest {
 
     @Test
-    void requiresLocalDevelopmentConfirmation() {
+    void requiresEnvironmentSpecificConfirmation() {
         assertDoesNotThrow(() -> MaintenanceReset.requireConfirmation("dev", "RESET_DEV"));
         assertThrows(IllegalArgumentException.class, () -> MaintenanceReset.requireConfirmation("dev", "RESET_PROD"));
-        assertThrows(IllegalArgumentException.class, () -> MaintenanceReset.requireConfirmation("prod", "RESET_PROD"));
+        assertDoesNotThrow(() -> MaintenanceReset.requireConfirmation("prod", "RESET_PROD"));
+        assertThrows(IllegalArgumentException.class, () -> MaintenanceReset.requireConfirmation("prod", "RESET_DEV"));
     }
 
     @ParameterizedTest
@@ -30,27 +41,97 @@ class MaintenanceResetTest {
         var rabbit = mock(RabbitMqProvisioner.class);
         @SuppressWarnings("unchecked")
         RedisCommands<String, String> redis = mock(RedisCommands.class);
+        var material = mock(OssPurge.Inventory.class);
+        var qa = mock(OssPurge.Inventory.class);
         var failure = new IllegalStateException("Preflight failed");
+        if (failed == Dependency.MATERIAL || failed == Dependency.QA) {
+            when(redis.ping()).thenReturn("PONG");
+        }
         switch (failed) {
             case POSTGRES -> doThrow(failure).when(postgres).checkResetTarget();
             case RABBITMQ -> doThrow(failure).when(rabbit).checkResetTarget();
             case REDIS -> when(redis.ping()).thenThrow(failure);
+            case MATERIAL -> when(material.list(null)).thenThrow(failure);
+            case QA -> {
+                when(material.list(null)).thenReturn(new OssPurge.Page(List.of(), null));
+                when(qa.list(null)).thenThrow(failure);
+            }
         }
 
         assertSame(failure, assertThrows(IllegalStateException.class,
-                () -> MaintenanceReset.reset(null, null, "test", postgres, rabbit, redis)));
+                () -> MaintenanceReset.preflight(postgres, rabbit, redis, material, qa)));
 
         verify(postgres).checkResetTarget();
         if (failed != Dependency.POSTGRES) {
             verify(rabbit).checkResetTarget();
         }
-        if (failed == Dependency.REDIS) {
+        if (failed == Dependency.REDIS || failed == Dependency.MATERIAL || failed == Dependency.QA) {
             verify(redis).ping();
         }
-        verifyNoMoreInteractions(postgres, rabbit, redis);
+        if (failed == Dependency.MATERIAL || failed == Dependency.QA) {
+            verify(material).list(null);
+        }
+        if (failed == Dependency.QA) {
+            verify(qa).list(null);
+        }
+        verifyNoMoreInteractions(postgres, rabbit, redis, material, qa);
+    }
+
+    @Test
+    void resetsEveryComponentAndSeedsOnlyAfterBothBucketsAreEmpty() throws Exception {
+        var database = mock(DatabaseSettings.class);
+        when(database.environment()).thenReturn("prod");
+        var messaging = mock(MessagingSettings.class);
+        var postgres = mock(PostgresMaintenance.class);
+        var rabbit = mock(RabbitMqProvisioner.class);
+        @SuppressWarnings("unchecked")
+        RedisCommands<String, String> redis = mock(RedisCommands.class);
+        var scan = new KeyScanCursor<String>();
+        scan.setFinished(true);
+        when(redis.scan(any(ScanCursor.class), any(ScanArgs.class))).thenReturn(scan);
+        var material = mock(OssPurge.Inventory.class);
+        var qa = mock(OssPurge.Inventory.class);
+        var object = new OssPurge.Entry("object", "version", false);
+        var marker = new OssPurge.Entry("object", "marker", true);
+        var empty = new OssPurge.Page(List.of(), null);
+        when(material.list(null)).thenReturn(new OssPurge.Page(List.of(object), null), empty);
+        when(qa.list(null)).thenReturn(new OssPurge.Page(List.of(marker), null), empty);
+
+        try (var probe = mockStatic(MessagingProbe.class); var seed = mockStatic(Maintenance.class)) {
+            seed.when(() -> Maintenance.seedAsyncState(database)).thenAnswer(ignored -> {
+                verify(qa).delete(marker);
+                return true;
+            });
+            MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis, material, qa);
+            var order = inOrder(postgres, rabbit, redis, material, qa);
+            order.verify(postgres).resetData();
+            order.verify(rabbit).resetAndProvision();
+            order.verify(redis).scan(any(ScanCursor.class), any(ScanArgs.class));
+            order.verify(material).delete(object);
+            order.verify(qa).delete(marker);
+            probe.verify(() -> MessagingProbe.verify(messaging));
+            seed.verify(() -> Maintenance.seedAsyncState(database));
+        }
+    }
+
+    @Test
+    void reportsFailingStageAndLeavesLaterComponentsUntouched() throws Exception {
+        var postgres = mock(PostgresMaintenance.class);
+        var rabbit = mock(RabbitMqProvisioner.class);
+        @SuppressWarnings("unchecked")
+        RedisCommands<String, String> redis = mock(RedisCommands.class);
+        var material = mock(OssPurge.Inventory.class);
+        var qa = mock(OssPurge.Inventory.class);
+        doThrow(new java.io.IOException("transport failed")).when(rabbit).resetAndProvision();
+        assertEquals("Reset failed during RabbitMQ reconstruction. Earlier steps may have changed data. Keep the application stopped.",
+                assertThrows(IllegalStateException.class,
+                        () -> MaintenanceReset.reset(null, null, "test", postgres, rabbit, redis, material, qa))
+                        .getMessage());
+        verify(postgres).resetData();
+        verifyNoInteractions(redis, material, qa);
     }
 
     private enum Dependency {
-        POSTGRES, RABBITMQ, REDIS
+        POSTGRES, RABBITMQ, REDIS, MATERIAL, QA
     }
 }
