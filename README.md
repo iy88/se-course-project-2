@@ -72,9 +72,9 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate -
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env
 ```
 
-seed 仅接受 `PROJECT2_ENV=dev` 或 `test`、环回 IP、显式端口和对应的 `project2_dev` 或 `project2_test` 数据库名。数据库名可加下划线和小写字母或数字组成的后缀。重跑 seed 会保留已存在的记录。Flyway 由维护 CLI 单独执行。
+seed 要求显式设置 `PROJECT2_ENV=dev` 或 `test`，并使用带显式端口和数据库名的环回 PostgreSQL URL。数据库名由使用者选择。重跑 seed 会保留已存在的记录。Flyway 由维护 CLI 单独执行。
 
-真实集成验证需要一份独立环境文件，设置 `PROJECT2_ENV=test`，指向空的 `project2_test_*` PostgreSQL 数据库及带显式端口的本地 Redis 8。每次重跑都使用新的空库。两个适配器也可单独运行。
+真实集成验证需要一份独立环境文件，设置 `PROJECT2_ENV=test`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。每次重跑都使用新的空库。两个适配器也可单独运行。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml verify -Pintegration "-Dit.envFile=/absolute/path/to/test.env"

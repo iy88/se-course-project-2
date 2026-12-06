@@ -33,10 +33,9 @@ record DatabaseSettings(String url, String username, String password, String env
         if (!environment.equals("dev") && !environment.equals("test")) {
             throw new IllegalArgumentException("Fixture operations require PROJECT2_ENV=dev or test");
         }
-        if (!url.matches("jdbc:postgresql://(?:127\\.0\\.0\\.1|\\[::1\\]):[0-9]+/project2_"
-                + environment + "(?:_[a-z0-9_]+)?")) {
-            throw new IllegalArgumentException("Fixture operations require a local project2_" + environment
-                    + " database with an explicit port and no JDBC URL options");
+        if (!url.matches("jdbc:postgresql://(?:127\\.0\\.0\\.1|\\[::1\\]):[0-9]+/[^/?#\\s]+")) {
+            throw new IllegalArgumentException(
+                    "Fixture operations require a loopback PostgreSQL URL with an explicit port and no JDBC options");
         }
     }
 

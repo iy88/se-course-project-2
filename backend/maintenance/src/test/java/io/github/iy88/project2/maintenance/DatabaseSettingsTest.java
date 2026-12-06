@@ -9,14 +9,15 @@ class DatabaseSettingsTest {
 
     @Test
     void seedRequiresAnExplicitLocalDevelopmentOrTestDatabase() {
-        String local = "jdbc:postgresql://127.0.0.1:5432/project2_test";
+        String local = "jdbc:postgresql://127.0.0.1:5432/course_sandbox";
         assertDoesNotThrow(() -> settings(local, "test").requireLocalFixtureDatabase());
+        assertDoesNotThrow(() -> settings(local, "dev").requireLocalFixtureDatabase());
         assertThrows(IllegalArgumentException.class, () -> settings(local, "prod").requireLocalFixtureDatabase());
         assertThrows(IllegalArgumentException.class, () -> settings(local + "?service=prod", "test")
                 .requireLocalFixtureDatabase());
         assertThrows(IllegalArgumentException.class, () -> settings(local.replace("127.0.0.1", "db"), "test")
                 .requireLocalFixtureDatabase());
-        assertThrows(IllegalArgumentException.class, () -> settings(local.replace("project2_test", "project2"), "test")
+        assertThrows(IllegalArgumentException.class, () -> settings(local.replace("/course_sandbox", "/"), "test")
                 .requireLocalFixtureDatabase());
     }
 
