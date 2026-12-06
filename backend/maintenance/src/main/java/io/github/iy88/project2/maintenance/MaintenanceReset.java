@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeoutException;
 
 import io.github.iy88.project2.redis.RedisStringCache;
 import io.lettuce.core.RedisClient;
@@ -54,37 +55,26 @@ final class MaintenanceReset {
             if (confirmation != null) {
                 requireConfirmation(expected, confirmation);
             }
-            return runComponents(database, messaging, settings, oss, materialBucket, qaBucket, elasticsearch,
-                    searchPreview, targets, expected, confirmation != null);
+            return runComponents(database, messaging, settings, oss, elasticsearch,
+                    searchPreview, new ResetRequest(targets, expected, confirmation != null, materialBucket, qaBucket));
         }
     }
 
     private static String runComponents(DatabaseSettings database, MessagingSettings messaging, ResetSettings settings,
-            ExternalSettings oss, String materialBucket, String qaBucket, ElasticsearchReset elasticsearch,
-            ElasticsearchReset.Preview searchPreview, String targets, String expected, boolean confirmed)
+            ExternalSettings oss, ElasticsearchReset elasticsearch,
+            ElasticsearchReset.Preview searchPreview, ResetRequest request)
             throws IOException, SQLException {
         var postgres = new PostgresMaintenance(database);
         var rabbit = new RabbitMqProvisioner(messaging);
         var redisClient = RedisClient.create(settings.redisUrl());
         try (var connection = redisClient.connect();
-                var materialClient = oss.openOss(materialBucket);
-                var qaClient = oss.openOss(qaBucket)) {
-            var material = new OssInventory(materialClient, materialBucket);
-            var qa = new OssInventory(qaClient, qaBucket);
+                var materialClient = oss.openOss(request.materialBucket());
+                var qaClient = oss.openOss(request.qaBucket())) {
+            var material = new OssInventory(materialClient, request.materialBucket());
+            var qa = new OssInventory(qaClient, request.qaBucket());
             var redis = connection.sync();
-            var preview = preflight(postgres, rabbit, redis, material, qa);
-            if (!confirmed) {
-                return "Reset preview for " + database.environment() + "\n" + targets
-                        + "\nOSS objects: " + materialBucket + "=" + preview.material()
-                        + ", " + qaBucket + "=" + preview.qa() + "\nElasticsearch indexes: " + searchPreview.indexes()
-                        + "\nConfirm with --confirm=" + expected;
-            }
-            try {
-                return reset(database, messaging, settings.redisNamespace(), postgres, rabbit, redis, material, qa,
-                        elasticsearch, searchPreview);
-            } catch (IllegalStateException failure) {
-                throw new IllegalStateException(failure.getMessage() + " Retry the same targets with --confirm=" + expected);
-            }
+            return execute(database, messaging, settings.redisNamespace(), postgres, rabbit, redis, material, qa,
+                    elasticsearch, searchPreview, request);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Component reset was interrupted");
@@ -97,17 +87,50 @@ final class MaintenanceReset {
         }
     }
 
+    record ResetRequest(String targets, String expected, boolean confirmed, String materialBucket, String qaBucket) {}
+
     record OssPreview(OssPurge.Count material, OssPurge.Count qa) {}
 
-    static OssPreview preflight(PostgresMaintenance postgres, RabbitMqProvisioner rabbit,
+    static String execute(DatabaseSettings database, MessagingSettings messaging, String namespace,
+            PostgresMaintenance postgres, RabbitMqProvisioner rabbit, RedisCommands<String, String> redis,
+            OssPurge.Inventory material, OssPurge.Inventory qa, ElasticsearchReset elasticsearch,
+            ElasticsearchReset.Preview searchPreview, ResetRequest request)
+            throws SQLException, IOException, InterruptedException {
+        var preview = preflight(postgres, rabbit, messaging, redis, material, qa);
+        if (!request.confirmed()) {
+            return "Reset preview for " + database.environment() + "\n" + request.targets()
+                    + "\nOSS objects: " + request.materialBucket() + "=" + preview.material()
+                    + ", " + request.qaBucket() + "=" + preview.qa() + "\nElasticsearch indexes: " + searchPreview.indexes()
+                    + "\nConfirm with --confirm=" + request.expected();
+        }
+        try {
+            return reset(database, messaging, namespace, postgres, rabbit, redis, material, qa,
+                    elasticsearch, searchPreview);
+        } catch (IllegalStateException failure) {
+            throw new IllegalStateException(failure.getMessage() + " Retry the same targets with --confirm="
+                    + request.expected());
+        }
+    }
+
+    static OssPreview preflight(PostgresMaintenance postgres, RabbitMqProvisioner rabbit, MessagingSettings messaging,
             RedisCommands<String, String> redis, OssPurge.Inventory material, OssPurge.Inventory qa)
             throws SQLException, IOException, InterruptedException {
         postgres.checkResetTarget();
         rabbit.checkResetTarget();
+        verifyRuntimeAccounts(messaging);
         if (!"PONG".equals(redis.ping())) {
             throw new IllegalStateException("Redis reset target did not respond to PING");
         }
         return new OssPreview(OssPurge.run(material, false), OssPurge.run(qa, false));
+    }
+
+    private static void verifyRuntimeAccounts(MessagingSettings messaging) {
+        try {
+            MessagingProbe.verify(messaging);
+        } catch (IOException | TimeoutException failure) {
+            throw new IllegalStateException("RabbitMQ runtime login to the target vhost failed. "
+                    + "Check the configured passwords and permissions. If topology is incomplete, run mq init before retrying reset.");
+        }
     }
 
     static String reset(DatabaseSettings database, MessagingSettings messaging, String namespace,

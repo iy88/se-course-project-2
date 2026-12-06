@@ -152,7 +152,7 @@ class RabbitMqProvisionerTest {
             org.junit.jupiter.api.Assertions.assertDoesNotThrow(provisioner::checkResetTarget);
         } else {
             var error = assertThrows(IllegalStateException.class,
-                    () -> MaintenanceReset.preflight(postgres, provisioner, redis, material, qa));
+                    () -> MaintenanceReset.preflight(postgres, provisioner, settings(), redis, material, qa));
             assertEquals("RabbitMQ Management API cannot see the AMQP reset witness", error.getMessage());
             org.mockito.Mockito.verify(postgres).checkResetTarget();
             org.mockito.Mockito.verifyNoMoreInteractions(postgres);

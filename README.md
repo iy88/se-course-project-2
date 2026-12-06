@@ -85,7 +85,7 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 后端启动必填。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
 | `DATABASE_OWNER_USERNAME`、`DATABASE_OWNER_PASSWORD` | 使用 `db init` 或 `db migrate` 时填写。此账号与应用运行账号不同。 |
 | `REDIS_URL`、`REDIS_NAMESPACE` | 后端启动必填。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |
-| `ELASTICSEARCH_URL`、`ELASTICSEARCH_USERNAME`、`ELASTICSEARCH_PASSWORD`、`ELASTICSEARCH_TIMEOUT_MS` | 后端启动必填。启动时校验配置，执行检索操作时连接 Elasticsearch。见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md)。 |
+| `ELASTICSEARCH_URL`、`ELASTICSEARCH_USERNAME`、`ELASTICSEARCH_PASSWORD`、`ELASTICSEARCH_TIMEOUT_MS` | 后端启动必填。启动时校验配置，执行检索操作时连接 Elasticsearch。同机回环允许认证 HTTP，跨主机使用 HTTPS。见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md)。 |
 | `RABBITMQ_HOST`、`RABBITMQ_PORT`、`RABBITMQ_VHOST` | RabbitMQ 运行连接。开发和测试使用隔离 vhost；生产使用 `/project2`。 |
 | `RABBITMQ_PUBLISHER_USERNAME`、`RABBITMQ_PUBLISHER_PASSWORD` | 只向登记交换机发布的运行账号。 |
 | `RABBITMQ_CONSUMER_USERNAME`、`RABBITMQ_CONSUMER_PASSWORD` | 只读取登记工作队列的运行账号。 |
@@ -150,7 +150,7 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin" --confirm="RESET_PROD-目标指纹"
 ```
 
-RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 核对临时 AMQP 连接的随机名称。如果接口只返回轻量连接记录，则核对该连接的本地与对端 IP、端口，并逐账号查询目标 vhost 的连接。两种校验方式都无法识别临时连接时，重置在写入前停止。默认 vhost 保留，目标业务 vhost 重建中断后仍可用同一份目标清单重试。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)
+RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 核对临时 AMQP 连接的随机名称。如果接口只返回轻量连接记录，则核对该连接的本地与对端 IP、端口，并逐账号查询目标 vhost 的连接。两种校验方式都无法识别临时连接时，重置在写入前停止。默认 vhost 保留。预演和确认执行均在写入前验证发布者和消费者能登录实际目标 vhost，重建后复验。若重建中断导致 vhost 或权限缺失，先用同一环境文件运行 `mq init` 补齐拓扑，再重试 reset。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)
 
 为 Elasticsearch 设置该部署独占的 `ELASTICSEARCH_RESET_INDEX_PREFIX`，预演会列出匹配的具体索引，并将集群 UUID 与前缀纳入确认值。配置和权限见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#统一重置)。
 

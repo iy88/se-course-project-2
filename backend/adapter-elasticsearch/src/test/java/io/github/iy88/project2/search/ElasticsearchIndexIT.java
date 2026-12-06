@@ -22,7 +22,7 @@ class ElasticsearchIndexIT {
         String url = System.getenv("SK07_ES_TEST_URL");
         assumeTrue(url != null, "Set SK07_ES_TEST_URL to enable the local Elasticsearch probe");
         URI origin = URI.create(url);
-        assertThat(origin.getHost()).isIn("127.0.0.1", "localhost");
+        assertThat(origin.getHost()).isIn("127.0.0.1", "[::1]");
         String username = required("SK07_ES_TEST_USERNAME");
         String password = required("SK07_ES_TEST_PASSWORD");
         String index = "project2-sk07-it-" + UUID.randomUUID();

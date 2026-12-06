@@ -140,6 +140,17 @@ class ElasticsearchIndexTest {
         assertThat(received).isNull();
     }
 
+    @Test
+    void acceptsOnlyLiteralLoopbackOriginsOverHttp() throws IOException {
+        assertThatThrownBy(() -> new ElasticsearchRest(URI.create("http://search.internal:9200"), "a", "b", 1000))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("use HTTPS across hosts");
+        try (var ipv6 = new ElasticsearchRest(URI.create("http://[::1]:9200"), "a", "b", 1000);
+                var remote = new ElasticsearchRest(URI.create("https://search.internal:9200"), "a", "b", 1000)) {
+            assertThat(ipv6).isNotNull();
+            assertThat(remote).isNotNull();
+        }
+    }
+
     private void respond(int status, String body) {
         response = new Stub(status, body);
     }

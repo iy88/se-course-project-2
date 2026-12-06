@@ -15,6 +15,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.rabbitmq.client.AuthenticationFailureException;
 import java.net.URI;
 import java.util.List;
 
@@ -25,6 +26,7 @@ import io.lettuce.core.api.sync.RedisCommands;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class MaintenanceResetTest {
 
@@ -64,8 +66,12 @@ class MaintenanceResetTest {
             }
         }
 
-        assertSame(failure, assertThrows(IllegalStateException.class,
-                () -> MaintenanceReset.preflight(postgres, rabbit, redis, material, qa)));
+        var messaging = mock(MessagingSettings.class);
+        try (var probe = mockStatic(MessagingProbe.class)) {
+            probe.when(() -> MessagingProbe.verify(messaging)).thenAnswer(ignored -> null);
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                    () -> MaintenanceReset.preflight(postgres, rabbit, messaging, redis, material, qa)));
+        }
 
         verify(postgres).checkResetTarget();
         if (failed != Dependency.POSTGRES) {
@@ -81,6 +87,38 @@ class MaintenanceResetTest {
             verify(qa).list(null);
         }
         verifyNoMoreInteractions(postgres, rabbit, redis, material, qa);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void staleRabbitMqPasswordPreventsPreviewAndConfirmedReset(boolean confirmed) throws Exception {
+        var database = mock(DatabaseSettings.class);
+        var postgres = mock(PostgresMaintenance.class);
+        var rabbit = mock(RabbitMqProvisioner.class);
+        var messaging = mock(MessagingSettings.class);
+        @SuppressWarnings("unchecked")
+        RedisCommands<String, String> redis = mock(RedisCommands.class);
+        var material = mock(OssPurge.Inventory.class);
+        var qa = mock(OssPurge.Inventory.class);
+        var elasticsearch = mock(ElasticsearchReset.class);
+        var searchPreview = new ElasticsearchReset.Preview("cluster", List.of());
+        var request = new MaintenanceReset.ResetRequest("targets", "confirmation", confirmed, "material", "qa");
+
+        try (var probe = mockStatic(MessagingProbe.class); var seed = mockStatic(Maintenance.class)) {
+            probe.when(() -> MessagingProbe.verify(messaging))
+                    .thenThrow(new AuthenticationFailureException("synthetic stale password"));
+            var failure = assertThrows(IllegalStateException.class, () -> MaintenanceReset.execute(
+                    database, messaging, "test", postgres, rabbit, redis, material, qa, elasticsearch, searchPreview, request));
+            org.junit.jupiter.api.Assertions.assertTrue(failure.getMessage().contains("runtime login to the target vhost failed"));
+            org.junit.jupiter.api.Assertions.assertFalse(failure.getMessage().contains("synthetic stale password"));
+
+            verify(postgres).checkResetTarget();
+            verify(rabbit).checkResetTarget();
+            probe.verify(() -> MessagingProbe.verify(messaging));
+            verifyNoMoreInteractions(postgres, rabbit);
+            verifyNoInteractions(redis, material, qa, elasticsearch);
+            seed.verifyNoInteractions();
+        }
     }
 
     @Test

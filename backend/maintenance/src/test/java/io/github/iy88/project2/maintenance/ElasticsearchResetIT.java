@@ -23,7 +23,7 @@ class ElasticsearchResetIT {
         String url = System.getenv("SK07_ES_TEST_URL");
         assumeTrue(url != null, "Set SK07_ES_TEST_URL for the isolated Elasticsearch reset probe");
         URI endpoint = URI.create(url);
-        assertThat(endpoint.getHost()).isIn("localhost", "127.0.0.1");
+        assertThat(endpoint.getHost()).isIn("127.0.0.1", "[::1]");
         String username = System.getenv("SK07_ES_TEST_USERNAME");
         String password = System.getenv("SK07_ES_TEST_PASSWORD");
         String nonce = UUID.randomUUID().toString();

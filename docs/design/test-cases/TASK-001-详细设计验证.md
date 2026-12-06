@@ -82,7 +82,7 @@
 | TC-QA-23 | 分别让 Elasticsearch 不可达、认证失败、索引缺失、mapping/dimension 不匹配、投影 manifest 未验证和 PG 资格快照读取超时。材料型问答返回明确的依赖错误；非检索接口按依赖分别保持可用。恢复后先重新验证活动 generation/scope，再逐步恢复流量。 |
 | TC-QA-24 | 以两个同构实例共享 PG、Redis、ES 和 OSS，交替提交问答、SSE 重连和索引任务。任一实例都可返回同一活动路径和相同召回；终止一个实例不丢任务或流。滚动替换、健康/readiness 和唯一 Flyway 执行入口符合预期，不依赖本地索引卷或会话粘滞。 |
 | TC-QA-25 | 令 PG 恢复到较早时点而 ES/OSS 仍较新，推进 `searchRecoveryEpoch` 并隔离旧 Session、MQ 旧恢复代次、旧执行和投影验证。核对较新 ES 文档不能让已撤下资料复活，较旧 PG 不能错误清理仍被新权威绑定的 OSS 对象；完成对账、重建和恢复准入后才开放材料型问答。 |
-| TC-QA-26 | 在同机回环和受控容器网络分别验证 ES 认证、最小权限、9200/9300 公网隔离和日志脱敏。非回环 `--listen` 或关闭认证必须有显式安全复核；授权错误和 HTTP/TLS 环境变化不能沿用同机明文配置。 |
+| TC-QA-26 | 在同机回环 HTTP 和跨主机 HTTPS 环境验证 ES 认证、最小权限、9200/9300 公网隔离和日志脱敏；验证客户端拒绝非回环明文地址。 |
 | TC-QA-27 | Worker A 写入 buildAttempt A 时关闭 channel，Worker B 重投后在新执行代次写 attempt B 并激活。确认 A 在激活后到达的 Bulk manifest/切片只写 A scope，线上 B 文档、manifest 和查询结果不变。另验证同一 attempt 内重试幂等，换 attempt 后旧文档可按 scope 清理。 |
 | TC-QA-28 | 在恢复点之后提交资料撤下、会话删除、消息软删和账号停用，再恢复较早 PG。只有 OSS recovery ledger 中带 PG system identifier、timeline、transaction ID、提交 WAL 上界和摘要证明的 `COMMITTED` 对象可用于覆盖：资料不进 BM25/kNN、历史不显示、账号继续拒绝；`PREPARED` 未决、提交证明不足、head/连续序号/hash 链有缺口或 OSS 不可读时保持对应范围隔离，不能以恢复后的 PG 状态或未决意图恢复/永久删除资格。证明不足的 `COMMITTED` 仍按 committed 业务事实重放，但不得推进检查点下界。 |
 | TC-QA-29 | 活动 scope 超过 ES `terms` 上限时按互斥 cohort 查询，先分别合并 BM25 `search_after` 与 kNN 扩大的 `k/num_candidates` 全局排名，再做 RRF。确认 cohort 顺序不改变结果；只有少量合格候选返回“证据不足”，任一 cohort 失败/超时则返回依赖错误而不归因为资料不足。 |

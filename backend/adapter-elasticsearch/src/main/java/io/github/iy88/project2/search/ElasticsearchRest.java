@@ -8,6 +8,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.hc.core5.http.message.BasicHeader;
 import org.apache.hc.core5.util.Timeout;
 import tools.jackson.core.JacksonException;
@@ -19,11 +20,7 @@ public final class ElasticsearchRest implements AutoCloseable {
     private final JsonMapper json = JsonMapper.builder().build();
 
     public ElasticsearchRest(URI endpoint, String username, String password, int timeoutMillis) {
-        if (!("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme())) || endpoint.getHost() == null
-                || endpoint.getRawUserInfo() != null || endpoint.getRawQuery() != null
-                || endpoint.getRawFragment() != null || !endpoint.getPath().matches("/?")) {
-            throw new IllegalArgumentException("Elasticsearch endpoint must be an HTTP(S) origin");
-        }
+        validateEndpoint(endpoint);
         if (username.isBlank() || username.contains(":") || password.isBlank()) {
             throw new IllegalArgumentException("Elasticsearch requires valid Basic authentication settings");
         }
@@ -40,6 +37,17 @@ public final class ElasticsearchRest implements AutoCloseable {
                 .setRequestConfigCallback(config -> config.setConnectionRequestTimeout(timeout)
                         .setResponseTimeout(timeout).setRedirectsEnabled(false))
                 .build();
+    }
+
+    private static void validateEndpoint(URI endpoint) {
+        if (!("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme())) || endpoint.getHost() == null
+                || endpoint.getRawUserInfo() != null || endpoint.getRawQuery() != null
+                || endpoint.getRawFragment() != null || !endpoint.getPath().matches("/?")) {
+            throw new IllegalArgumentException("Elasticsearch endpoint must be an HTTP(S) origin");
+        }
+        if ("http".equals(endpoint.getScheme()) && !Set.of("127.0.0.1", "[::1]").contains(endpoint.getHost())) {
+            throw new IllegalArgumentException("Elasticsearch HTTP requires a loopback IP; use HTTPS across hosts");
+        }
     }
 
     public JsonNode send(Request request) {
