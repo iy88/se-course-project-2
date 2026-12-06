@@ -11,7 +11,8 @@ record MessagingSettings(String host, int port, String vhost,
         URI managementUrl, String adminUsername, String adminPassword,
         String publisherUsername, String publisherPassword, String consumerUsername, String consumerPassword) {
 
-    static MessagingSettings load(Path file, Map<String, String> environment) throws IOException {
+    static MessagingSettings load(Path file, Map<String, String> environment, String admin, String adminPassword)
+            throws IOException {
         var properties = new Properties();
         try (var reader = Files.newBufferedReader(file)) {
             properties.load(reader);
@@ -29,7 +30,9 @@ record MessagingSettings(String host, int port, String vhost,
         URI managementUrl = managementUrl(properties);
         String publisher = required(properties, "RABBITMQ_PUBLISHER_USERNAME");
         String consumer = required(properties, "RABBITMQ_CONSUMER_USERNAME");
-        String admin = required(properties, "RABBITMQ_ADMIN_USERNAME");
+        if (admin.isBlank() || admin.contains(":") || adminPassword.isBlank()) {
+            throw new IllegalArgumentException("RabbitMQ administrator login and password are required");
+        }
         if (publisher.equals(consumer) || publisher.equals(admin) || consumer.equals(admin)) {
             throw new IllegalArgumentException("RabbitMQ administrator, publisher, and consumer usernames must differ");
         }
@@ -37,9 +40,12 @@ record MessagingSettings(String host, int port, String vhost,
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException("RABBITMQ_PORT must be an integer from 1 to 65535");
         }
-        return new MessagingSettings(required(properties, "RABBITMQ_HOST"), port,
-                required(properties, "RABBITMQ_VHOST"), managementUrl,
-                admin, required(properties, "RABBITMQ_ADMIN_PASSWORD"),
+        String vhost = required(properties, "RABBITMQ_VHOST");
+        if (java.util.Set.of("/", ".", "..").contains(vhost)) {
+            throw new IllegalArgumentException("RabbitMQ maintenance requires a dedicated vhost");
+        }
+        return new MessagingSettings(required(properties, "RABBITMQ_HOST"), port, vhost, managementUrl,
+                admin, adminPassword,
                 publisher, required(properties, "RABBITMQ_PUBLISHER_PASSWORD"),
                 consumer, required(properties, "RABBITMQ_CONSUMER_PASSWORD"));
     }

@@ -62,9 +62,20 @@ final class RabbitMqProvisioner {
 
     void provision() throws IOException, InterruptedException {
         URI base = baseUri(settings.managementUrl());
+        boolean publisherExists = dedicatedUserExists(base, settings.publisherUsername());
+        boolean consumerExists = dedicatedUserExists(base, settings.consumerUsername());
+        if (!publisherExists) {
+            putUser(settings.publisherUsername(), settings.publisherPassword());
+        }
+        if (!consumerExists) {
+            putUser(settings.consumerUsername(), settings.consumerPassword());
+        }
+        provisionTopology();
+    }
+
+    private void provisionTopology() throws IOException, InterruptedException {
+        URI base = baseUri(settings.managementUrl());
         put(base.resolve("api/vhosts/" + encodePath(settings.vhost())), "{}");
-        putUser(settings.publisherUsername(), settings.publisherPassword());
-        putUser(settings.consumerUsername(), settings.consumerPassword());
         putExchange("project2.task", "direct");
         putExchange("project2.event", "topic");
         putExchange("project2.dead", "direct");
@@ -83,7 +94,9 @@ final class RabbitMqProvisioner {
         read(base.resolve("api/health/checks/port-listener/" + settings.port()));
         requireStopped(readArray(base.resolve("api/connections")));
         for (String username : List.of(settings.publisherUsername(), settings.consumerUsername())) {
-            checkDedicatedUser(base, username);
+            if (!dedicatedUserExists(base, username)) {
+                throw new IllegalStateException("RabbitMQ runtime accounts must exist before reset; run mq init");
+            }
         }
         requireSameDeployment(base);
     }
@@ -163,24 +176,25 @@ final class RabbitMqProvisioner {
         }
     }
 
-    private void checkDedicatedUser(URI base, String username) throws IOException, InterruptedException {
+    private boolean dedicatedUserExists(URI base, String username) throws IOException, InterruptedException {
         if (List.of(".", "..").contains(username)) {
-            throw new IllegalArgumentException("Reset requires dedicated RabbitMQ usernames");
+            throw new IllegalArgumentException("RabbitMQ requires dedicated runtime usernames");
         }
         URI user = base.resolve("api/users/" + encodePath(username));
         Response response = request("GET", user, "");
         if (response.status() == 404) {
-            return;
+            return false;
         }
         JsonNode tags = parseRead(response).path("tags");
         if (!tags.isArray() || !tags.isEmpty()) {
-            throw new IllegalStateException("Reset requires unprivileged RabbitMQ runtime accounts");
+            throw new IllegalStateException("RabbitMQ requires unprivileged runtime accounts");
         }
         for (JsonNode permission : readArray(URI.create(user + "/permissions"))) {
             if (!settings.vhost().equals(permission.path("vhost").asText())) {
                 throw new IllegalStateException("RabbitMQ runtime accounts must be dedicated to the target vhost");
             }
         }
+        return true;
     }
 
     private JsonNode readArray(URI uri) throws IOException, InterruptedException {
@@ -197,21 +211,19 @@ final class RabbitMqProvisioner {
 
     private static JsonNode parseRead(Response response) throws IOException {
         if (response.status() != 200) {
-            throw new IllegalStateException("RabbitMQ reset preflight returned HTTP " + response.status());
+            throw new IllegalStateException("RabbitMQ management API read returned HTTP " + response.status());
         }
         return new ObjectMapper().readTree(response.body());
     }
 
     void reset() throws IOException, InterruptedException {
         URI base = baseUri(settings.managementUrl());
-        delete(base.resolve("api/users/" + encodePath(settings.publisherUsername())));
-        delete(base.resolve("api/users/" + encodePath(settings.consumerUsername())));
         delete(base.resolve("api/vhosts/" + encodePath(settings.vhost())));
     }
 
     void resetAndProvision() throws IOException, InterruptedException {
         reset();
-        provision();
+        provisionTopology();
     }
 
     private void putUser(String username, String password) throws IOException, InterruptedException {

@@ -14,6 +14,10 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "ELASTICSEARCH_URL=http://127.0.0.1:1",
+        "ELASTICSEARCH_USERNAME=synthetic",
+        "ELASTICSEARCH_PASSWORD=synthetic",
+        "ELASTICSEARCH_TIMEOUT_MS=500",
         "DATABASE_URL=jdbc:postgresql://example.invalid/unused",
         "DATABASE_USERNAME=unused",
         "DATABASE_PASSWORD=placeholder",

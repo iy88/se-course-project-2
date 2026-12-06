@@ -14,6 +14,11 @@
     <dependencies>
         <dependency>
             <groupId>io.github.iy88.project2</groupId>
+            <artifactId>adapter-elasticsearch</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.iy88.project2</groupId>
             <artifactId>adapter-llm</artifactId>
             <version>${project.version}</version>
         </dependency>

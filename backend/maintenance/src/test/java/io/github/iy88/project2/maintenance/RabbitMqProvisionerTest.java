@@ -17,15 +17,17 @@ class RabbitMqProvisionerTest {
         var requests = new ArrayList<Request>();
         var provisioner = new RabbitMqProvisioner(settings(), (method, uri, authorization, body) -> {
             requests.add(new Request(method, uri, authorization, body));
-            return new RabbitMqProvisioner.Response(204);
+            return new RabbitMqProvisioner.Response(method.equals("GET") ? 404 : 204);
         });
 
         provisioner.provision();
 
         assertEquals(List.of(
-                "PUT http://127.0.0.1:15672/api/vhosts/%2Fproject2",
+                "GET http://127.0.0.1:15672/api/users/publisher",
+                "GET http://127.0.0.1:15672/api/users/consumer",
                 "PUT http://127.0.0.1:15672/api/users/publisher",
                 "PUT http://127.0.0.1:15672/api/users/consumer",
+                "PUT http://127.0.0.1:15672/api/vhosts/%2Fproject2",
                 "PUT http://127.0.0.1:15672/api/exchanges/%2Fproject2/project2.task",
                 "PUT http://127.0.0.1:15672/api/exchanges/%2Fproject2/project2.event",
                 "PUT http://127.0.0.1:15672/api/exchanges/%2Fproject2/project2.dead",
@@ -35,13 +37,29 @@ class RabbitMqProvisionerTest {
                 requests.stream().map(request -> request.method() + " " + request.uri()).toList());
         assertEquals("Basic " + Base64.getEncoder().encodeToString("admin:admin-secret".getBytes()),
                 requests.getFirst().authorization());
-        assertEquals("{\"password\":\"publisher-secret\",\"tags\":\"\"}", requests.get(1).body());
+        assertEquals("{\"password\":\"publisher-secret\",\"tags\":\"\"}", requests.get(2).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^(project2\\\\.task|project2\\\\.event)$\",\"read\":\"^$\"}",
-                requests.get(7).body());
+                requests.get(9).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^$\",\"read\":\"^project2\\\\.(task|event|dead)\\\\..+$\"}",
-                requests.get(8).body());
+                requests.get(10).body());
+    }
+
+    @Test
+    void initializationPreservesExistingUserPasswords() throws Exception {
+        var requests = new ArrayList<Request>();
+        var provisioner = new RabbitMqProvisioner(settings(), (method, uri, authorization, body) -> {
+            requests.add(new Request(method, uri, authorization, body));
+            if (method.equals("GET")) {
+                return new RabbitMqProvisioner.Response(200,
+                        uri.getPath().endsWith("/permissions") ? "[]" : "{\"tags\":[]}");
+            }
+            return new RabbitMqProvisioner.Response(204);
+        });
+        provisioner.provision();
+        org.junit.jupiter.api.Assertions.assertTrue(requests.stream().noneMatch(request ->
+                request.method().equals("PUT") && request.uri().getPath().startsWith("/api/users/")));
     }
 
     @Test
@@ -50,24 +68,24 @@ class RabbitMqProvisionerTest {
                 (method, uri, authorization, body) -> new RabbitMqProvisioner.Response(401));
 
         var error = assertThrows(IllegalStateException.class, provisioner::provision);
-        assertEquals("RabbitMQ management API rejected provisioning with HTTP 401", error.getMessage());
+        assertEquals("RabbitMQ management API read returned HTTP 401", error.getMessage());
     }
 
     @Test
-    void resetDeletesBothRuntimeAccountsAndTheVhostIdempotently() throws Exception {
+    void resetRebuildsTheVhostWithoutMutatingRuntimeAccounts() throws Exception {
         var requests = new ArrayList<Request>();
         var provisioner = new RabbitMqProvisioner(settings(), (method, uri, authorization, body) -> {
             requests.add(new Request(method, uri, authorization, body));
-            return new RabbitMqProvisioner.Response(404);
+            return new RabbitMqProvisioner.Response(method.equals("DELETE") ? 404 : 204);
         });
 
-        provisioner.reset();
+        provisioner.resetAndProvision();
 
-        assertEquals(List.of(
-                "DELETE http://127.0.0.1:15672/api/users/publisher",
-                "DELETE http://127.0.0.1:15672/api/users/consumer",
-                "DELETE http://127.0.0.1:15672/api/vhosts/%2Fproject2"),
-                requests.stream().map(request -> request.method() + " " + request.uri()).toList());
+        assertEquals("DELETE", requests.getFirst().method());
+        assertEquals("/api/vhosts//project2", requests.getFirst().uri().getPath());
+        org.junit.jupiter.api.Assertions.assertTrue(requests.stream()
+                .noneMatch(request -> request.uri().getPath().startsWith("/api/users/")));
+        assertEquals(8, requests.size());
     }
 
     @Test
@@ -118,7 +136,9 @@ class RabbitMqProvisionerTest {
                 case "/api/connections" -> new RabbitMqProvisioner.Response(200, nonce.get() == null || !sameDeployment
                         ? "[]" : witnessEntry(nonce.get()));
                 case "/api/users" -> throw new AssertionError("Full connection listing already contains the witness");
-                case "/api/users/publisher", "/api/users/consumer" -> new RabbitMqProvisioner.Response(404);
+                case "/api/users/publisher", "/api/users/consumer" -> new RabbitMqProvisioner.Response(200, "{\"tags\":[]}");
+                case "/api/users/publisher/permissions", "/api/users/consumer/permissions" ->
+                        new RabbitMqProvisioner.Response(200, "[]");
                 case "/api/connections/username/admin" -> new RabbitMqProvisioner.Response(200,
                         witnessEntry(sameDeployment ? nonce.get() : "another-deployment"));
                 default -> throw new AssertionError(uri);
@@ -166,7 +186,9 @@ class RabbitMqProvisionerTest {
                 case "/api/whoami" -> new RabbitMqProvisioner.Response(200, "{\"tags\":[\"administrator\"]}");
                 case "/api/health/checks/port-listener/5672" -> new RabbitMqProvisioner.Response(200, "{}");
                 case "/api/connections" -> new RabbitMqProvisioner.Response(200, "[]");
-                case "/api/users/publisher", "/api/users/consumer" -> new RabbitMqProvisioner.Response(404);
+                case "/api/users/publisher", "/api/users/consumer" -> new RabbitMqProvisioner.Response(200, "{\"tags\":[]}");
+                case "/api/users/publisher/permissions", "/api/users/consumer/permissions" ->
+                        new RabbitMqProvisioner.Response(200, "[]");
                 case "/api/users" -> new RabbitMqProvisioner.Response(200, "[{\"name\":\"publisher\"}]");
                 case "/api/connections/username/admin" -> new RabbitMqProvisioner.Response(200, """
                         [{"user":"admin","vhost":"/","name":"127.0.0.1:45678 -> 127.0.0.1:%d"}]

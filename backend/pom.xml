@@ -17,6 +17,7 @@
 
     <properties>
         <java.version>27</java.version>
+        <elasticsearch-client.version>9.5.0</elasticsearch-client.version>
     </properties>
 
     <modules>
@@ -27,6 +28,7 @@
         <module>adapter-smtp</module>
         <module>adapter-oss</module>
         <module>adapter-llm</module>
+        <module>adapter-elasticsearch</module>
         <module>database-migrations</module>
         <module>account</module>
         <module>course</module>
