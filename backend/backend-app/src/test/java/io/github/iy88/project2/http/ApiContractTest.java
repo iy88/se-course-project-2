@@ -63,7 +63,7 @@ class ApiContractTest {
                 .andReturn().getResponse();
         assertThat(UUID.fromString(result.getHeader("X-Request-Id"))).isNotNull();
         var actual = mapper.readTree(result.getContentAsByteArray());
-        try (var openApi = getClass().getResourceAsStream("/static/openapi.json")) {
+        try (var openApi = getClass().getResourceAsStream("/contracts/examples.openapi.json")) {
             var spec = mapper.readTree(openApi);
             assertThat(spec.at("/paths/~1skeleton~1examples/get/responses/200").isMissingNode()).isFalse();
             assertThat(actual.propertyNames()).containsExactlyInAnyOrderElementsOf(

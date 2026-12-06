@@ -46,7 +46,7 @@ class Project2ApplicationTest {
             var spec = HttpRequest.newBuilder(URI.create(address + "/openapi.json")).build();
             var doc = client.send(spec, HttpResponse.BodyHandlers.ofString());
             assertThat(doc.statusCode()).isEqualTo(200);
-            assertThat(doc.body()).contains("\"openapi\": \"3.1.0\"");
+            assertThat(doc.body()).contains("\"openapi\": \"3.1.0\"").doesNotContain("/skeleton/examples");
 
             var sample = HttpRequest.newBuilder(URI.create(address + "/api/v1/skeleton/examples")).build();
             var missing = client.send(sample, HttpResponse.BodyHandlers.ofString());

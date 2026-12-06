@@ -180,7 +180,7 @@ pnpm --dir frontend test
 ./backend/mvnw -f backend/pom.xml -pl backend-app -am test -Dtest=ApiContractTest -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-后端控制器默认要求有效 Session，通过 `@ApiAccess` 声明所需的最低能力或入口上下文校验。业务控制器负责对象级授权。账号模块通过 `SessionAccess` 提供会话与 CSRF 验证，组件缺失或认证依赖中断时受保护请求拒绝访问。网关需按部署约定向后端传递可信的外部请求协议、主机和端口，使同源写入可用。
+后端控制器默认要求有效 Session，通过 `@ApiAccess` 声明所需的最低能力或入口上下文校验。业务控制器负责对象级授权。账号模块通过 `SessionAccess` 提供会话与 CSRF 验证，组件缺失或认证依赖中断时受保护请求拒绝访问。生产同源写入所需的 Nginx 转发头和 Tomcat 回环信任配置见[双域 HTTPS 与 API 上游](docs/design/运行与部署说明.md#双域-https-与-api-上游)。
 
 样例路由只在契约测试中注册。测试使用会话替身覆盖分页、匿名拒绝、能力不足、CSRF 缺失和认证依赖中断。账号端点在 OpenAPI 中标明由 TASK-002 实现。
 
