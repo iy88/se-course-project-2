@@ -23,6 +23,7 @@
         <module>backend-core</module>
         <module>adapter-postgresql</module>
         <module>adapter-redis</module>
+        <module>adapter-rabbitmq</module>
         <module>database-migrations</module>
         <module>account</module>
         <module>course</module>

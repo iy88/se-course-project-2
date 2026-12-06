@@ -3,6 +3,7 @@ package io.github.iy88.project2.maintenance;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Set;
 
@@ -104,6 +105,62 @@ final class PostgresMaintenance {
             requireUnprivilegedLogin(owner, settings.username());
             requireApplicationConnection();
             return applyMigrations(owner);
+        }
+    }
+
+    void checkResetTarget() throws SQLException {
+        requireApplicationConnection();
+        try (Connection owner = connect(ownerSource)) {
+            requireOwner(owner);
+            requireUnprivilegedLogin(owner, settings.username());
+            requireNoOtherApplicationSessions(owner);
+        }
+    }
+
+    int resetData() throws SQLException {
+        checkResetTarget();
+        int applied = migrate();
+        try (Connection owner = connect(ownerSource)) {
+            requireOwner(owner);
+            var tables = new ArrayList<String>();
+            try (var statement = owner.prepareStatement("""
+                    SELECT format('%I.%I', schemaname, tablename)
+                    FROM pg_catalog.pg_tables
+                    WHERE schemaname = 'public' AND tablename <> 'flyway_schema_history'
+                    ORDER BY tablename
+                    """); var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    tables.add(rows.getString(1));
+                }
+            }
+            if (!tables.isEmpty()) {
+                try (var statement = owner.createStatement()) {
+                    statement.executeUpdate("TRUNCATE TABLE " + String.join(", ", tables)
+                            + " RESTART IDENTITY CASCADE");
+                }
+            }
+        }
+        return applied;
+    }
+
+    private void requireNoOtherApplicationSessions(Connection owner) throws SQLException {
+        try (var statement = owner.prepareStatement("""
+                SELECT count(*)
+                FROM pg_catalog.pg_stat_activity
+                WHERE datname = current_database()
+                  AND pid <> pg_backend_pid()
+                  AND usename IN (?, ?)
+                """)) {
+            statement.setString(1, settings.username());
+            statement.setString(2, settings.owner());
+            try (var rows = statement.executeQuery()) {
+                rows.next();
+                int sessions = rows.getInt(1);
+                if (sessions != 0) {
+                    throw new IllegalStateException(
+                            "Stop the application before reset; other database sessions remain: " + sessions);
+                }
+            }
         }
     }
 

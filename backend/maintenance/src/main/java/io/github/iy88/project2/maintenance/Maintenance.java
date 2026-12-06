@@ -16,8 +16,11 @@ public final class Maintenance {
     static final UUID FIXTURE_ID = UUID.fromString("00000000-0000-4000-8000-000000000002");
 
     private static final String ENV_FILE = "--env-file=";
+    private static final String CONFIRM = "--confirm=";
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
-            + " | db migrate|seed|seed-fixtures --env-file=<path>";
+            + " | db migrate|seed|seed-fixtures --env-file=<path>"
+            + " | mq provision --env-file=<path>"
+            + " | reset --env-file=<path> --confirm=RESET_DEV";
 
     private Maintenance() {}
 
@@ -26,7 +29,30 @@ public final class Maintenance {
     }
 
     static String run(String[] args, Map<String, String> environment) throws IOException, SQLException {
-        if (args.length < 3 || !args[0].equals("db") || !args[2].startsWith(ENV_FILE)
+        if (args.length < 3) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        if (args[0].equals("reset") && args.length == 3 && args[1].startsWith(ENV_FILE)
+                && !args[1].substring(ENV_FILE.length()).isBlank()
+                && args[2].startsWith(CONFIRM) && !args[2].substring(CONFIRM.length()).isBlank()) {
+            return MaintenanceReset.run(Path.of(args[1].substring(ENV_FILE.length())), environment,
+                    args[2].substring(CONFIRM.length()));
+        }
+        if (args[0].equals("mq") && args.length == 3 && args[1].equals("provision")
+                && args[2].startsWith(ENV_FILE) && !args[2].substring(ENV_FILE.length()).isBlank()) {
+            try {
+                var messaging = MessagingSettings.load(Path.of(args[2].substring(ENV_FILE.length())), environment);
+                new RabbitMqProvisioner(messaging).provision();
+                MessagingProbe.verify(messaging);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("RabbitMQ provisioning was interrupted", exception);
+            } catch (java.util.concurrent.TimeoutException exception) {
+                throw new IllegalStateException("RabbitMQ provisioning verification timed out", exception);
+            }
+            return "Provisioned RabbitMQ vhost, publisher, consumer, and permissions";
+        }
+        if (!args[0].equals("db") || !args[2].startsWith(ENV_FILE)
                 || args[2].substring(ENV_FILE.length()).isBlank()) {
             throw new IllegalArgumentException(USAGE);
         }
@@ -38,7 +64,7 @@ public final class Maintenance {
         return switch (args[1]) {
             case "init" -> "Applied migrations: " + init(new PostgresMaintenance(settings), args[4]);
             case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
-            case "seed" -> "No production seed data in SK-02";
+            case "seed" -> seedAsyncState(settings) ? "Initialized async runtime state" : "Async runtime state already exists";
             case "seed-fixtures" -> seedFixtures(settings) ? "Inserted SK-02 fixture" : "SK-02 fixture already exists";
             default -> throw new IllegalArgumentException(USAGE);
         };
@@ -58,6 +84,17 @@ public final class Maintenance {
         } finally {
             Arrays.fill(password, '\0');
         }
+    }
+
+    static boolean seedAsyncState(DatabaseSettings settings) {
+        String topologyVersion = settings.requiredTopologyVersion();
+        var jdbc = new JdbcTemplate(settings.dataSource());
+        // A single insert preserves the existing epoch and gate even when two seed commands race.
+        return jdbc.update("""
+                INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
+                VALUES (true, 'OPEN', ?, ?)
+                ON CONFLICT (singleton) DO NOTHING
+                """, UUID.randomUUID(), topologyVersion) == 1;
     }
 
     private static boolean seedFixtures(DatabaseSettings settings) {

@@ -57,9 +57,9 @@ D0 设计，关联 Issue #32 及 TASK-002 的账户启停功能。本文增加�
 生产 `.env` 包含：
 
 ```text
-PROJECT2_LLM_QUOTA_SEVEN_DAY_LIMIT=<cost-point>
-PROJECT2_LLM_QUOTA_FIVE_HOUR_LIMIT=<cost-point>
-PROJECT2_LLM_QUOTA_PRICING_VERSION=<version>
+APP_LLM_QUOTA_SEVEN_DAY_LIMIT=<cost-point>
+APP_LLM_QUOTA_FIVE_HOUR_LIMIT=<cost-point>
+APP_LLM_QUOTA_PRICING_VERSION=<version>
 ```
 
 启动时由 `account` 模块在单个事务中执行数据库策略初始化：

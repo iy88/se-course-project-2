@@ -18,6 +18,11 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <groupId>io.github.iy88.project2</groupId>
+            <artifactId>adapter-redis</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
@@ -25,6 +30,11 @@
         <dependency>
             <groupId>io.github.iy88.project2</groupId>
             <artifactId>database-migrations</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.iy88.project2</groupId>
+            <artifactId>adapter-rabbitmq</artifactId>
             <version>${project.version}</version>
         </dependency>
     </dependencies>

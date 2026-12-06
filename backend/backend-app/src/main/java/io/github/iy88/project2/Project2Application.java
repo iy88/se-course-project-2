@@ -24,7 +24,7 @@ public class Project2Application {
     WebServerFactoryCustomizer<ConfigurableWebServerFactory> configuredServerPort(Environment environment) {
         String port = environment.getProperty("server.port");
         if (!StringUtils.hasText(port)) {
-            throw new IllegalArgumentException("PROJECT2_BACKEND_PORT or server.port must not be blank");
+            throw new IllegalArgumentException("APP_BACKEND_PORT or server.port must not be blank");
         }
         int configuredPort = Integer.parseInt(port);
         return factory -> factory.setPort(configuredPort);

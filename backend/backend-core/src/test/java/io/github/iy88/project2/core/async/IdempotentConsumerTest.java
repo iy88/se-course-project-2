@@ -1,0 +1,73 @@
+package io.github.iy88.project2.core.async;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import org.junit.jupiter.api.Test;
+
+class IdempotentConsumerTest {
+
+    @Test
+    void commitsWorkAndReceiptOnlyOnceForDuplicateDelivery() {
+        UUID epoch = UUID.randomUUID();
+        var receipts = new InMemoryReceipts();
+        var effects = new int[] {0};
+        var consumer = new IdempotentConsumer(
+                () -> Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, epoch, "topology-1")),
+                receipts, directTransactions());
+        var envelope = envelope(epoch);
+
+        assertEquals(DeliveryDisposition.PROCESSED,
+                consumer.consumeOnce(envelope, "fixture", "root", Instant.now(), () -> effects[0]++));
+        assertEquals(DeliveryDisposition.DUPLICATE,
+                consumer.consumeOnce(envelope, "fixture", "root", Instant.now(), () -> effects[0]++));
+        assertEquals(1, effects[0]);
+    }
+
+    @Test
+    void acknowledgesRestoreMessagesWithoutRunningTheirEffect() {
+        UUID currentEpoch = UUID.randomUUID();
+        var consumer = new IdempotentConsumer(
+                () -> Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, currentEpoch, "topology-1")),
+                new InMemoryReceipts(), directTransactions());
+
+        assertEquals(DeliveryDisposition.STALE,
+                consumer.consumeOnce(envelope(UUID.randomUUID()), "fixture", "root", Instant.now(), () -> {
+                    throw new AssertionError("stale effect ran");
+                }));
+    }
+
+    private static MessageEnvelope envelope(UUID epoch) {
+        return new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.EVENT, "1", "test",
+                "fixture", UUID.randomUUID(), 1, UUID.randomUUID(), "project2.event",
+                "fixture.test.0", 1, "fixture:" + UUID.randomUUID(), UUID.randomUUID(), null);
+    }
+
+    private static TransactionRunner directTransactions() {
+        return new TransactionRunner() {
+            @Override
+            public <T> T inTransaction(Supplier<T> work) {
+                return work.get();
+            }
+        };
+    }
+
+    private static final class InMemoryReceipts implements ConsumerReceiptStore {
+
+        private final Set<ConsumerReceiptKey> claimed = new HashSet<>();
+
+        @Override
+        public boolean claim(ConsumerReceiptKey key, Instant claimedAt) {
+            return claimed.add(key);
+        }
+
+        @Override
+        public void complete(ConsumerReceiptKey key) {}
+    }
+}

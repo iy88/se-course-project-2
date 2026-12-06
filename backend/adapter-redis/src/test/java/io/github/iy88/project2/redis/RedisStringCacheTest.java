@@ -12,6 +12,9 @@ import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 
+import io.lettuce.core.KeyScanCursor;
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.ScanCursor;
 import io.lettuce.core.SetArgs;
 import io.lettuce.core.api.sync.RedisCommands;
 import org.junit.jupiter.api.Test;
@@ -40,5 +43,19 @@ class RedisStringCacheTest {
         assertThrows(IllegalArgumentException.class, () -> cache.get(" "));
         assertThrows(IllegalArgumentException.class, () -> cache.put("key", "value", Duration.ZERO));
         verifyNoInteractions(commands);
+    }
+
+    @Test
+    void clearsOnlyKeysInsideTheConfiguredNamespace() {
+        var batch = new KeyScanCursor<String>();
+        batch.getKeys().addAll(java.util.List.of("课笺:cache[?]*:one", "课笺:cache[?]*:two",
+                "课笺:cache[?]*-other:one", "课笺:cachex:one"));
+        batch.setFinished(true);
+        when(commands.scan(any(ScanCursor.class), any(ScanArgs.class))).thenReturn(batch);
+        when(commands.unlink("课笺:cache[?]*:one", "课笺:cache[?]*:two")).thenReturn(2L);
+
+        assertEquals(2, new RedisStringCache(commands, "课笺:cache[?]*").clearNamespace());
+        verify(commands).scan(any(ScanCursor.class), any(ScanArgs.class));
+        verify(commands).unlink("课笺:cache[?]*:one", "课笺:cache[?]*:two");
     }
 }

@@ -28,10 +28,13 @@ class ApplicationEnvFileTest {
     @Test
     void sharedDevelopmentFileExcludesOwnerCredentialsAndRespectsProcessEnvironment() throws IOException {
         var file = write("""
-                PROJECT2_ENV=dev
+                APP_ENV=dev
                 DATABASE_USERNAME=local_app
                 DATABASE_OWNER_USERNAME=local_owner
                 DATABASE_OWNER_PASSWORD=placeholder
+                RABBITMQ_MANAGEMENT_URL=http://127.0.0.1:15672
+                RABBITMQ_ADMIN_USERNAME=local_admin
+                RABBITMQ_ADMIN_PASSWORD=placeholder
                 REDIS_NAMESPACE=课程:开发
                 """);
 
@@ -44,11 +47,14 @@ class ApplicationEnvFileTest {
         assertThat(environment.getProperty("REDIS_NAMESPACE")).isEqualTo("课程:开发");
         assertThat(environment.containsProperty("DATABASE_OWNER_USERNAME")).isFalse();
         assertThat(environment.containsProperty("DATABASE_OWNER_PASSWORD")).isFalse();
+        assertThat(environment.containsProperty("RABBITMQ_MANAGEMENT_URL")).isFalse();
+        assertThat(environment.containsProperty("RABBITMQ_ADMIN_USERNAME")).isFalse();
+        assertThat(environment.containsProperty("RABBITMQ_ADMIN_PASSWORD")).isFalse();
     }
 
     @Test
     void rejectsMaintenanceSettingsInAProductionRuntimeFile() throws IOException {
-        var file = write("PROJECT2_ENV=prod\nDATABASE_OWNER_PASSWORD=placeholder\n");
+        var file = write("APP_ENV=prod\nRABBITMQ_ADMIN_PASSWORD=placeholder\n");
         assertThatThrownBy(() -> ApplicationEnvFile.load(new String[]{"--env-file=" + file}))
                 .hasMessageContaining("belongs in the maintenance environment file");
     }
@@ -57,9 +63,9 @@ class ApplicationEnvFileTest {
     void requiresExplicitModeAndRejectsConflictingProfile() throws IOException {
         var file = write("DATABASE_USERNAME=local_app\n");
         assertThatThrownBy(() -> ApplicationEnvFile.load(new String[]{"--env-file=" + file}))
-                .hasMessageContaining("Set PROJECT2_ENV");
+                .hasMessageContaining("Set APP_ENV");
 
-        var productionFile = write("PROJECT2_ENV=prod\n");
+        var productionFile = write("APP_ENV=prod\n");
         var production = ApplicationEnvFile.load(new String[]{"--env-file=" + productionFile});
         var environment = new StandardEnvironment();
         environment.setActiveProfiles("dev");

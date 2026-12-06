@@ -74,7 +74,7 @@ class PostgresqlInitIT {
             String owner, String ownerPassword) {
         var source = admin.dataSource();
         source.setDatabaseName(database);
-        return new DatabaseSettings(source.getUrl(), app, appPassword, "dev", owner, ownerPassword);
+        return new DatabaseSettings(source.getUrl(), app, appPassword, "dev", owner, ownerPassword, null);
     }
 
     private static boolean canConnect(JdbcTemplate admin, String user, String database) {
