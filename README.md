@@ -77,7 +77,7 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | --- | --- | --- |
 | 本地开发和测试，应用和维护工具共用 | [`.env.dev.example`](backend/.env.dev.example) | `backend/.env.dev` |
 | 生产应用（`APP_ENV=prod`） | [`.env.prod.example`](backend/.env.prod.example) | `backend/.env.prod` |
-| 生产数据库维护（`APP_ENV=prod`） | [`.env.maintenance.example`](backend/.env.maintenance.example) | `backend/.env.maintenance` |
+| 生产数据库、RabbitMQ 和 OSS 维护（`APP_ENV=prod`） | [`.env.maintenance.example`](backend/.env.maintenance.example) | `backend/.env.maintenance` |
 
 | 配置项 | 何时填写 |
 | --- | --- |
@@ -177,3 +177,7 @@ RabbitMQ 独立集成测试和 PostgreSQL＋RabbitMQ 组合测试使用本机 Br
 - 架构、接口契约、工作包与验收入口见 [设计基线索引](docs/design/基线索引.md)。
 - 产品范围、业务规则和原型索引见 [需求规格说明书](docs/需求规格说明书.md) 和 [附录与附件索引](docs/appendices/index.md)。
 - 修改文档后，可在仓库根目录执行 `python3 scripts/cli.py report` 更新汇编文档，再执行 `python3 scripts/cli.py check` 校验。渲染和导出见 [文档工具说明](scripts/README.md)。
+
+### SMTP、OSS 和百炼
+
+[SK-04 外部服务配置与验收](docs/design/implementation-plan/07-SK-04外部服务配置与验收.md)记录了各环境所需的 OSS Bucket、ACL、RAM、浏览器 CORS、百炼和 SMTP 配置，以及真实探针和手动整桶清空命令。

@@ -20,7 +20,7 @@ public final class Maintenance {
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
             + " | db migrate|seed|seed-fixtures --env-file=<path>"
             + " | mq provision --env-file=<path>"
-            + " | reset --env-file=<path> --confirm=RESET_DEV";
+            + " | reset --env-file=<path> --confirm=RESET_DEV" + ExternalCommands.USAGE;
 
     private Maintenance() {}
 
@@ -29,6 +29,9 @@ public final class Maintenance {
     }
 
     static String run(String[] args, Map<String, String> environment) throws IOException, SQLException {
+        if (args.length > 0 && (args[0].equals("probe") || args[0].equals("oss"))) {
+            return ExternalCommands.run(args, environment);
+        }
         if (args.length < 3) {
             throw new IllegalArgumentException(USAGE);
         }
