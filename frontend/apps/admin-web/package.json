@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node ../../dev.mjs",
-    "build": "rsbuild build --mode production",
+    "build": "rsbuild build --mode production --no-env",
     "typecheck": "tsc"
   },
   "dependencies": {

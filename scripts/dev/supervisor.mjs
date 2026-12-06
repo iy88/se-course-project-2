@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { host, loadConfig, logFile, root, stateDirectory, tokenFile } from "./config.mjs";
+import { controlPort, host, logFile, readBackendPort, root, spaPorts, stateDirectory, tokenFile } from "./config.mjs";
 
 const STOPPED = 3;
 const startupTimeout = 60_000;
@@ -16,28 +16,27 @@ function address(port, path = "") {
   return `http://${host}:${port}${path}`;
 }
 
-function services(ports) {
+function services(envFile, backendPort) {
   const jar = resolve(root, "backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar");
   if (!existsSync(jar)) throw new Error("Build the backend with Maven package before starting");
 
   const java = process.env.JAVA_HOME
     ? join(process.env.JAVA_HOME, "bin", process.platform === "win32" ? "java.exe" : "java")
     : "java";
-  const applications = [
-    ["user-web", ports.user, "/"],
-    ["admin-web", ports.admin, "/"],
-  ];
+  const backendEnvironment = { ...process.env };
+  delete backendEnvironment.DATABASE_OWNER_USERNAME;
+  delete backendEnvironment.DATABASE_OWNER_PASSWORD;
   return [
     {
       name: "backend", cwd: root, command: java,
-      args: ["-jar", jar, `--server.address=${host}`],
-      port: ports.backend, path: "/actuator/health",
-      env: { ...ports.backendEnvironment, PROJECT2_BACKEND_PORT: String(ports.backend) },
+      args: ["-jar", jar, envFile, `--server.address=${host}`, `--server.port=${backendPort}`],
+      port: backendPort, path: "/actuator/health",
+      env: backendEnvironment,
     },
-    ...applications.map(([name, port, path]) => ({
+    ...Object.entries(spaPorts).map(([name, port]) => ({
       name, cwd: resolve(root, "frontend/apps", name), command: process.execPath,
-      args: [resolve(root, "frontend/dev.mjs")], port, path,
-      env: { ...process.env, PROJECT2_BACKEND_PORT: String(ports.backend) },
+      args: [resolve(root, "frontend/dev.mjs")],
+      port, path: "/", env: process.env,
     })),
   ];
 }
@@ -115,7 +114,7 @@ async function healthy(service) {
   }
 }
 
-async function supervise(ports, background = false) {
+async function supervise(envFile, backendPort, background) {
   const token = randomUUID();
   const children = [];
   let state = "starting";
@@ -134,7 +133,7 @@ async function supervise(ports, background = false) {
 
   mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
   try {
-    writeFileSync(tokenFile, JSON.stringify({ token, controlPort: ports.control }), {
+    writeFileSync(tokenFile, JSON.stringify({ token, controlPort }), {
       flag: "wx", mode: 0o600,
     });
   } catch (error) {
@@ -147,8 +146,8 @@ async function supervise(ports, background = false) {
   process.on("SIGINT", onSignal);
   try {
     if (background) log = openSync(logFile, "w", 0o600);
-    await listen(server, ports.control);
-    const apps = services(ports);
+    await listen(server, controlPort);
+    const apps = services(envFile, backendPort);
     await Promise.all(apps.map(({ port }) => verifyAvailable(port)));
     for (const app of apps) {
       if (stopRequested) break;
@@ -204,9 +203,9 @@ async function supervise(ports, background = false) {
   }
 }
 
-async function startDaemon() {
+async function startDaemon(envFile) {
   if (await control()) throw new Error("Development services are already started");
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "background"], {
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "background", envFile], {
     cwd: root, detached: true, windowsHide: true, stdio: "ignore",
   });
   let error;
@@ -226,15 +225,23 @@ async function startDaemon() {
   throw new Error(`Development services failed to start. See ${logFile}`, { cause: error });
 }
 
-async function run(action) {
+async function run(action, ...args) {
   if (!["dev", "background", "start", "status", "stop"].includes(action)) {
-    throw new Error("Usage: dev or daemon {start|status|stop}");
+    throw new Error("Usage: dev --env-file=<path> or daemon start --env-file=<path> | status | stop");
   }
-  if (action === "dev" || action === "background") return supervise(loadConfig(), action === "background");
-  if (action === "start") {
-    loadConfig();
-    return startDaemon();
+  if (["dev", "background", "start"].includes(action)) {
+    const prefix = "--env-file=";
+    const file = args[0]?.startsWith(prefix) ? args[0].slice(prefix.length) : "";
+    if (args.length !== 1 || !file.trim()) throw new Error("Specify --env-file=<path>");
+    const backendPort = readBackendPort();
+    if ([...Object.values(spaPorts), controlPort].includes(backendPort)) {
+      throw new Error("PROJECT2_BACKEND_PORT conflicts with a local development port (3000–3002)");
+    }
+    const envFile = prefix + resolve(file);
+    if (action === "start") return startDaemon(envFile);
+    return supervise(envFile, backendPort, action === "background");
   }
+  if (args.length) throw new Error(`daemon ${action} takes no arguments`);
   const result = await control(action === "stop" ? "POST" : "GET");
   if (!result) {
     if (existsSync(tokenFile)) {
@@ -259,7 +266,7 @@ async function run(action) {
   throw new Error(`Could not confirm development services stopped. See ${logFile}`);
 }
 
-run(process.argv[2]).catch((error) => {
+run(...process.argv.slice(2)).catch((error) => {
   console.error(error.message);
   process.exitCode = 1;
 });

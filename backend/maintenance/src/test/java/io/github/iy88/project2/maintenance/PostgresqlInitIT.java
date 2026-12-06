@@ -1,0 +1,84 @@
+package io.github.iy88.project2.maintenance;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.iy88.project2.postgresql.VectorFixtureStore;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+@EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
+class PostgresqlInitIT {
+
+    @Test
+    void initializesMissingDatabaseAndTakesOverDatabaseWithoutPublicConnect() throws Exception {
+        var adminSettings = DatabaseSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")), Map.of());
+        adminSettings.requireLocalFixtureDatabase();
+        var adminSource = adminSettings.dataSource();
+        assertEquals("postgres", adminSource.getDatabaseName(), "Use the PostgreSQL maintenance database");
+
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        String fresh = "sk02_init_" + suffix;
+        String existing = "sk02_locked_" + suffix;
+        String app = "sk02_app_" + suffix;
+        String owner = "sk02_owner_" + suffix;
+        String appPassword = UUID.randomUUID().toString();
+        String ownerPassword = UUID.randomUUID().toString();
+        var admin = new JdbcTemplate(adminSource);
+        char[] adminPassword = adminSettings.password().toCharArray();
+
+        try {
+            var freshSettings = target(adminSettings, fresh, app, appPassword, owner, ownerPassword);
+            var initializer = new PostgresMaintenance(freshSettings);
+            assertTrue(initializer.initialize(adminSettings.username(), adminPassword) > 0);
+            var vectors = new VectorFixtureStore(new JdbcTemplate(freshSettings.dataSource()));
+            var row = UUID.randomUUID();
+            assertTrue(vectors.insertIfAbsent(row, List.of(1f, 2f, 3f)));
+            assertEquals(0, initializer.initialize(adminSettings.username(), adminPassword));
+            assertEquals(List.of(1f, 2f, 3f), vectors.find(row).orElseThrow());
+
+            // The generated names contain only fixed ASCII prefixes and UUID hex digits.
+            admin.execute("CREATE DATABASE " + existing + " OWNER " + owner);
+            admin.execute("REVOKE CONNECT ON DATABASE " + existing + " FROM PUBLIC");
+            var locked = target(adminSettings, existing, app, appPassword, owner, ownerPassword);
+            assertFalse(canConnect(admin, app, existing));
+
+            var wrongPassword = target(adminSettings, existing, app, UUID.randomUUID().toString(),
+                    owner, ownerPassword);
+            assertThrows(SQLException.class,
+                    () -> new PostgresMaintenance(wrongPassword).initialize(adminSettings.username(), adminPassword));
+            assertFalse(canConnect(admin, app, existing));
+
+            assertTrue(new PostgresMaintenance(locked).initialize(adminSettings.username(), adminPassword) > 0);
+            assertTrue(canConnect(admin, app, existing));
+            assertEquals(0, new PostgresMaintenance(locked).initialize(adminSettings.username(), adminPassword));
+        } finally {
+            Arrays.fill(adminPassword, '\0');
+            admin.execute("DROP DATABASE IF EXISTS " + existing);
+            admin.execute("DROP DATABASE IF EXISTS " + fresh);
+            admin.execute("DROP ROLE IF EXISTS " + app + ", " + owner);
+        }
+    }
+
+    private static DatabaseSettings target(DatabaseSettings admin, String database, String app, String appPassword,
+            String owner, String ownerPassword) {
+        var source = admin.dataSource();
+        source.setDatabaseName(database);
+        return new DatabaseSettings(source.getUrl(), app, appPassword, "dev", owner, ownerPassword);
+    }
+
+    private static boolean canConnect(JdbcTemplate admin, String user, String database) {
+        return Boolean.TRUE.equals(admin.queryForObject(
+                "SELECT has_database_privilege(?, ?, 'CONNECT')", Boolean.class, user, database));
+    }
+}

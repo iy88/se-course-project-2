@@ -3,9 +3,9 @@ Version: 0.1.28
 Version-Datetime: 2026-12-05T17:00:00+08:00
 -->
 
-# 面向课程学习的智能问答与知识检索系统
+# 课笺（Kejian）
 
-Project2 面向课程资料的组织与检索，为学生提供基于资料的问答，为教师和管理员提供维护与审核入口。当前处于工程骨架实施阶段，SK-01 提供可构建、可启动的后端和两个前端入口。后续工作与验收进度见 [Issue #43](https://github.com/iy88/se-course-project-2/issues/43) 和 [工程骨架实施计划](docs/design/implementation-plan/05-工程骨架实施计划.md)。
+课笺是面向课程学习的智能问答与知识检索系统，支持课程资料的组织与检索，为学生提供基于资料的问答，为教师和管理员提供维护与审核入口。当前处于工程骨架实施阶段，SK-01 提供可构建、可启动的后端和两个前端入口。后续工作与验收进度见 [Issue #43](https://github.com/iy88/se-course-project-2/issues/43) 和 [工程骨架实施计划](docs/design/implementation-plan/05-工程骨架实施计划.md)。
 
 ## 本地开发
 
@@ -24,14 +24,14 @@ pnpm --dir frontend build
 
 ### 启动与停止
 
-默认配置可直接启动，SK-01 无需外部服务。需要覆盖后端配置时，将 [配置样例](backend/.env.example) 复制为 `backend/.env` 后编辑。后端配置优先使用进程环境变量，`backend/.env` 由 Git 忽略。
+启动开发环境前，复制 [`backend/.env.dev.example`](backend/.env.dev.example) 为 `backend/.env.dev`，按[后端配置说明](#填写环境文件)替换示例值。启动前须按说明配置并启动 PostgreSQL 和 Redis。启动时显式传入 `--env-file`，本地启动脚本默认让后端监听 `8080`。
 
 完成上面的构建后，从仓库根目录按需执行以下后台命令。
 
 **macOS**
 
 ```sh
-./scripts/daemon.sh start   # 启动
+./scripts/daemon.sh start --env-file=backend/.env.dev
 ./scripts/daemon.sh status  # 查看状态
 ./scripts/daemon.sh stop    # 停止
 ```
@@ -39,25 +39,101 @@ pnpm --dir frontend build
 **Windows PowerShell**
 
 ```powershell
-.\scripts\daemon.ps1 start   # 启动
+.\scripts\daemon.ps1 start --env-file=backend/.env.dev
 .\scripts\daemon.ps1 status  # 查看状态
 .\scripts\daemon.ps1 stop    # 停止
 ```
 
-需要在终端直接查看日志时，可前台运行 `./scripts/dev.sh`（macOS）或 `.\scripts\dev.ps1`（Windows PowerShell），按 Ctrl+C 停止。
+需要在终端直接查看日志时，可前台运行 `./scripts/dev.sh --env-file=backend/.env.dev`（macOS）或 `.\scripts\dev.ps1 --env-file=backend/.env.dev`（Windows PowerShell），按 Ctrl+C 停止。
 
 后台启动在后端和两个 SPA 均能响应后返回，日志写入 `.project2/dev.log`。退出码 `0` 表示成功，`1` 表示失败，状态查询返回 `3` 表示已停止。若进程管理器被强制终止后遗留 `.project2/control-token`，确认该工作区的服务进程均已退出，再删除该文件并重启。
 
-前端安装、构建和独立启动均无需 `.env`。前端和本地进程管理的端口通过启动脚本的进程环境覆盖。开发脚本会将实际后端端口传给两端的开发代理。同一工作区的四个端口须互不相同，取值范围为 `1–65535`。
+前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列默认地址。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理默认转发到 `127.0.0.1:8080`。使用其他端口时，通过进程环境变量 `PROJECT2_BACKEND_PORT` 指定。整套启动会让后端和两个代理使用同一个端口。
 
-| 默认入口 | 地址 | 端口变量 |
-| --- | --- | --- |
-| 后端健康检查 | `http://127.0.0.1:8080/actuator/health` | `PROJECT2_BACKEND_PORT` |
-| 业务端 | `http://127.0.0.1:3000/` | `PROJECT2_USER_WEB_PORT` |
-| 管理端 | `http://127.0.0.1:3001/` | `PROJECT2_ADMIN_WEB_PORT` |
-| 本地进程管理 | `127.0.0.1:3002` | `PROJECT2_CONTROL_PORT` |
+```sh
+PROJECT2_BACKEND_PORT=8081 ./scripts/daemon.sh start --env-file=backend/.env.dev
+PROJECT2_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
+```
+
+单独启动某一端时，指定已经运行的后端端口。启动脚本与前端不会从后端环境文件读取端口。
+
+| 入口 | 本地地址 |
+| --- | --- |
+| 后端健康检查 | `http://127.0.0.1:8080/actuator/health` |
+| 业务端 | `http://127.0.0.1:3000/` |
+| 管理端 | `http://127.0.0.1:3001/` |
+| 本地进程管理 | `127.0.0.1:3002` |
 
 两个本地 SPA 共用 `127.0.0.1`，不同端口用于验证构建产物及启停。Cookie 的主机范围不含端口，主机级会话隔离在账号功能交付后用两个不同的 HTTPS 测试主机名按 TC-A-36 验收。
+
+
+### 本地 PostgreSQL、Redis 和示例数据
+
+#### 填写环境文件
+
+样例文件中的值用于展示填写格式。复制后，将地址、账号和凭据替换为实际值，保留无引号的 `KEY=value` 格式。含转义字符的密码通过进程环境传入。连接等配置由进程环境变量优先覆盖。启动模式由文件中显式填写的 `PROJECT2_ENV` 决定，应与进程环境中的同名变量一致。下列实际环境文件都由 Git 忽略。
+
+| 用途 | 样例文件 | 实际文件示例 |
+| --- | --- | --- |
+| 本地开发和测试，应用和维护工具共用 | [`.env.dev.example`](backend/.env.dev.example) | `backend/.env.dev` |
+| 生产应用（`PROJECT2_ENV=prod`） | [`.env.prod.example`](backend/.env.prod.example) | `backend/.env.prod` |
+| 生产数据库维护（`PROJECT2_ENV=prod`） | [`.env.maintenance.example`](backend/.env.maintenance.example) | `backend/.env.maintenance` |
+
+| 配置项 | 何时填写 |
+| --- | --- |
+| `PROJECT2_BACKEND_PORT` | 默认 `8080`。直接运行后端时可在指定的环境文件中填写。使用开发脚本或独立启动 SPA 时，通过进程环境覆盖。 |
+| `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 后端启动必填。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
+| `DATABASE_OWNER_USERNAME`、`DATABASE_OWNER_PASSWORD` | 使用 `db init` 或 `db migrate` 时填写。此账号与应用运行账号不同。 |
+| `REDIS_URL`、`REDIS_NAMESPACE` | 后端启动必填。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |
+| `PROJECT2_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
+
+后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `PROJECT2_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。
+
+直接运行后端时也必须指定文件，例如生产中运行：
+
+```sh
+java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar --env-file=backend/.env.prod
+```
+
+#### 初始化数据库
+
+安装 PostgreSQL 18 和 pgvector。使用 Redis 时另行启动 Redis 8。
+
+使用 OpenSSL 分别生成应用账号和迁移账号的随机密码，将两次输出依次填入 `DATABASE_PASSWORD` 和 `DATABASE_OWNER_PASSWORD`。
+
+```sh
+openssl rand -hex 32
+```
+
+从仓库根目录构建维护 JAR，首次用现有的 PostgreSQL 管理员执行 `db init`。管理员需要能创建角色、创建数据库并安装 `vector` 扩展，密码在终端无回显输入。
+
+```sh
+./backend/mvnw -f backend/pom.xml -pl maintenance -am package -DskipTests
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --admin-user "your-postgres-admin"
+```
+
+`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布使用 `backend/.env.maintenance`。先执行迁移，再执行 seed，最后用运行文件启动新版本。首次执行过 `db init` 时，迁移已完成，可直接执行 seed。
+
+```sh
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env.maintenance
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.maintenance
+```
+
+`db seed` 是生产初始化数据入口。SK-02 暂无需要预置的业务数据，命令报告无数据可初始化。开发环境要加载 SK-02 的固定合成向量时，使用 `db seed-fixtures`。该命令要求显式设置 `PROJECT2_ENV=dev`，连接本机 PostgreSQL，重跑保留已有记录。
+
+```sh
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env.dev
+```
+
+真实集成验证需要一份独立环境文件，设置 `PROJECT2_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。两个适配器也可单独运行。
+
+```sh
+./backend/mvnw -f backend/pom.xml verify -Pintegration "-Dit.envFile=/absolute/path/to/test.env"
+./backend/mvnw -f backend/pom.xml -pl maintenance -am verify -Pintegration "-Dit.envFile=/absolute/path/to/pg-test.env"
+./backend/mvnw -f backend/pom.xml -pl adapter-redis verify -Pintegration "-Dit.envFile=/absolute/path/to/redis-test.env"
+```
+
+首次初始化和接管已有库的集成测试，可在隔离 PostgreSQL 实例上额外传入 `-Dit.dbInitEnvFile=/absolute/path/to/admin.env`。该文件设置 `PROJECT2_ENV=dev`，`DATABASE_URL` 指向本机 `postgres` 维护库，`DATABASE_USERNAME` 和 `DATABASE_PASSWORD` 填写该临时实例的管理员凭据。用例会创建并清理自己生成的专用库和角色。
 
 
 ## 仓库导航
