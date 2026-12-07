@@ -35,9 +35,15 @@ test("captures the public entry and the sign-in states", async ({ page }) => {
   await page.goto("/");
   await capture(page, "01-home-anonymous");
   await capture(page, "02-home-anonymous-narrow", narrow);
-  await page.getByRole("button", { name: "探索" }).click();
-  await expect(page.getByRole("heading", { name: "课程分类" })).toBeVisible();
+  await page.getByRole("button", { name: "打开导航" }).click();
+  const menu = page.getByRole("dialog", { name: "导航" });
+  await menu.getByText("探索课程").click();
+  await expect.poll(async () => (await menu.boundingBox())?.x).toBe(0);
   await capture(page, "19-mobile-navigation", narrow, false);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "打开课程搜索" }).click();
+  await page.getByRole("searchbox").fill("数据结构");
+  await capture(page, "23-mobile-search", narrow, false);
   await page.keyboard.press("Escape");
 
   await page.setViewportSize(desktop);
@@ -151,6 +157,8 @@ test("captures the pending identity and both identity failure surfaces", async (
   await expect(notice).toContainText("暂时无法确认登录状态");
   await expect(page.locator(".app-header")).not.toContainText("暂时无法确认登录状态");
   await capture(page, "17-public-identity-unavailable");
+  await capture(page, "24-mobile-public-503", narrow, false);
+  await page.setViewportSize(desktop);
 
   // A guarded page keeps only the single body retry after a cross-tab re-check fails.
   account.clearFailures();

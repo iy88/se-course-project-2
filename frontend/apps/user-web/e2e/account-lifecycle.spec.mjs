@@ -264,6 +264,26 @@ test("checks the current password and returns to login after password update", a
   await expect(page.getByText("密码已修改，请重新登录。")).toBeVisible();
 });
 
+async function avatarFilePicker(page, avatar) {
+  const base64 = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 280;
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  return async function selectAvatar() {
+    const choice = page.waitForEvent("filechooser");
+    await avatar.click();
+    await (
+      await choice
+    ).setFiles({
+      name: "avatar.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(base64, "base64"),
+    });
+  };
+}
+
 test("binds an avatar only after signed upload and confirmation; delete sends the new revision", async ({
   page,
 }, info) => {
@@ -331,24 +351,8 @@ test("binds an avatar only after signed upload and confirmation; delete sends th
     }),
   );
   await page.goto("/account");
-  const base64 = await page.evaluate(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 400;
-    canvas.height = 280;
-    return canvas.toDataURL("image/png").split(",")[1];
-  });
   const avatar = page.getByRole("button", { name: "更换头像" });
-  async function selectAvatar() {
-    const choice = page.waitForEvent("filechooser");
-    await avatar.click();
-    await (
-      await choice
-    ).setFiles({
-      name: "avatar.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(base64, "base64"),
-    });
-  }
+  const selectAvatar = await avatarFilePicker(page, avatar);
 
   await selectAvatar();
   const cropper = page.getByRole("dialog", { name: "裁剪头像" });

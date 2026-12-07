@@ -7,3 +7,14 @@ export function IdentityFailure({ error, onRetry }: { error: unknown; onRetry: (
     <RetryPanel title="无法确认登录状态" message={identityErrorMessage(error)} onRetry={onRetry} />
   );
 }
+
+export function PublicIdentityNotice({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <div className="notice notice-error app-notice" role="alert">
+      {identityErrorMessage(error)}
+      <button type="button" className="link-button" onClick={onRetry}>
+        重试
+      </button>
+    </div>
+  );
+}

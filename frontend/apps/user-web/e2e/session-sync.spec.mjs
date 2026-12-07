@@ -72,7 +72,10 @@ test("a failing cross-tab re-check hides the old account and stays retryable", a
   await expect(first.locator(".app-header")).toContainText("示例学生");
 });
 
-test("a failed identity check moves the public entry notice out of the nav", async ({ page }) => {
+test("a mobile public 503 is retryable in the body while navigation stays usable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   const account = createAccountDouble();
   account.fail({
     session: { status: 503, code: "AUTHENTICATION_UNAVAILABLE", message: "身份服务暂不可用。" },
@@ -85,6 +88,13 @@ test("a failed identity check moves the public entry notice out of the nav", asy
   await expect(header).not.toContainText("暂时无法确认登录状态");
   await expect(header.getByRole("button", { name: "重试" })).toHaveCount(0);
   await expect(main.getByRole("alert")).toContainText("暂时无法确认登录状态");
+  await expect(header.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "重试" })).toHaveCount(1);
+  await header.getByRole("button", { name: "打开导航" }).click();
+  const menu = page.getByRole("dialog", { name: "导航" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("alert")).toHaveCount(0);
+  await menu.getByRole("button", { name: "关闭导航" }).click();
   await expect(main.getByRole("button", { name: "重试" })).toBeVisible();
   await expect(main.getByRole("link", { name: "登录" })).toBeVisible();
 

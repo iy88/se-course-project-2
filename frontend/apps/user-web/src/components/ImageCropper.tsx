@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent, type RefObject } from "react";
 import "./image-cropper.css";
 
 const outputSize = 256;
@@ -41,31 +41,16 @@ const directions: Record<string, Point> = {
   ArrowDown: { x: 0, y: 4 },
 };
 
-export function ImageCropper({ file, onConfirm, onCancel }: Props) {
-  const title = useId();
-  const instructions = useId();
-  const slider = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
+function useCropPreview(
+  file: File,
+  encoding: RefObject<boolean>,
+  setError: (message: string) => void,
+) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const cancelButton = useRef<HTMLButtonElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const crop = useRef<Crop>({ x: 0, y: 0, zoom: minZoom });
-  const pointers = useRef(new Map<number, Point>()).current;
-  const pinch = useRef<{ distance: number; zoom: number } | null>(null);
-  const encoding = useRef(false);
-  const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [zoom, setZoom] = useState(minZoom);
-  const [dragging, setDragging] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const modal = dialog.current;
-    if (!modal?.open) {
-      modal?.showModal();
-      cancelButton.current?.focus();
-    }
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -115,6 +100,30 @@ export function ImageCropper({ file, onConfirm, onCancel }: Props) {
     return () => target?.removeEventListener("wheel", wheel);
   }, []);
 
+  function reset() {
+    crop.current = { x: 0, y: 0, zoom: minZoom };
+    setZoom(minZoom);
+    redraw();
+  }
+
+  function pan(x: number, y: number) {
+    crop.current.x += x;
+    crop.current.y += y;
+    redraw();
+  }
+
+  return { canvas, image, crop, ready, zoom, applyZoom, pan, reset };
+}
+
+type Preview = ReturnType<typeof useCropPreview>;
+
+function useCropGestures(preview: Preview, encoding: RefObject<boolean>) {
+  const pointers = useRef(new Map<number, Point>()).current;
+  const pinch = useRef<{ distance: number; zoom: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const { image, crop, applyZoom, pan } = preview;
+
   function startPointer(event: PointerEvent<HTMLCanvasElement>) {
     if (!image.current || encoding.current || pointers.size >= 2 || event.button !== 0) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -139,9 +148,7 @@ export function ImageCropper({ file, onConfirm, onCancel }: Props) {
       applyZoom(pinch.current.zoom * (distance / pinch.current.distance) ** pinchSensitivity);
     } else if (!other) {
       const factor = previewSize / event.currentTarget.getBoundingClientRect().width;
-      crop.current.x += (point.x - previous.x) * factor;
-      crop.current.y += (point.y - previous.y) * factor;
-      redraw();
+      pan((point.x - previous.x) * factor, (point.y - previous.y) * factor);
     }
     pointers.set(event.pointerId, point);
   }
@@ -152,9 +159,98 @@ export function ImageCropper({ file, onConfirm, onCancel }: Props) {
     if (pointers.size === 0) setDragging(false);
   }
 
+  return { dragging, startPointer, movePointer, endPointer };
+}
+
+function CropStage({
+  preview,
+  encoding,
+  instructions,
+}: {
+  preview: Preview;
+  encoding: RefObject<boolean>;
+  instructions: string;
+}) {
+  const { canvas, image, pan } = preview;
+  const { dragging, startPointer, movePointer, endPointer } = useCropGestures(preview, encoding);
+  return (
+    <div className={dragging ? "cropper__stage cropper__stage--dragging" : "cropper__stage"}>
+      <canvas
+        ref={canvas}
+        width={previewSize}
+        height={previewSize}
+        aria-label="头像裁剪预览"
+        aria-describedby={instructions}
+        tabIndex={0}
+        onPointerDown={startPointer}
+        onPointerMove={movePointer}
+        onPointerUp={endPointer}
+        onPointerCancel={endPointer}
+        onLostPointerCapture={endPointer}
+        onKeyDown={(event) => {
+          const direction = directions[event.key];
+          if (!direction || !image.current || encoding.current) return;
+          event.preventDefault();
+          pan(direction.x, direction.y);
+        }}
+      />
+      <div
+        className="cropper__frame"
+        style={{ inset: `${(inset / previewSize) * 100}%` }}
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
+
+function CropZoom({ preview, busy }: { preview: Preview; busy: boolean }) {
+  const slider = useId();
+  const { zoom, ready, applyZoom, reset } = preview;
+  return (
+    <div className="cropper__zoom">
+      <label htmlFor={slider}>缩放</label>
+      <input
+        id={slider}
+        type="range"
+        min={minZoom}
+        max={maxZoom}
+        step="0.01"
+        value={zoom}
+        aria-valuetext={`${Math.round(zoom * 100)}%`}
+        disabled={!ready || busy}
+        onChange={(event) => applyZoom(event.currentTarget.valueAsNumber)}
+      />
+      <output htmlFor={slider} aria-hidden="true">
+        {Math.round(zoom * 100)}%
+      </output>
+      <button type="button" className="link-button" disabled={!ready || busy} onClick={reset}>
+        重置
+      </button>
+    </div>
+  );
+}
+
+export function ImageCropper({ file, onConfirm, onCancel }: Props) {
+  const title = useId();
+  const instructions = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const encoding = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const preview = useCropPreview(file, encoding, setError);
+
+  useEffect(() => {
+    const modal = dialog.current;
+    if (!modal?.open) {
+      modal?.showModal();
+      cancelButton.current?.focus();
+    }
+  }, []);
+
   async function confirm() {
-    const source = canvas.current;
-    if (!source || !image.current || encoding.current) return;
+    const source = preview.canvas.current;
+    if (!source || !preview.image.current || encoding.current) return;
     encoding.current = true;
     setBusy(true);
     setError("");
@@ -196,63 +292,8 @@ export function ImageCropper({ file, onConfirm, onCancel }: Props) {
       <p id={instructions} className="muted">
         拖动图片或按方向键移动。使用滑块、滚轮或双指捏合缩放。
       </p>
-      <div className={dragging ? "cropper__stage cropper__stage--dragging" : "cropper__stage"}>
-        <canvas
-          ref={canvas}
-          width={previewSize}
-          height={previewSize}
-          aria-label="头像裁剪预览"
-          aria-describedby={instructions}
-          tabIndex={0}
-          onPointerDown={startPointer}
-          onPointerMove={movePointer}
-          onPointerUp={endPointer}
-          onPointerCancel={endPointer}
-          onLostPointerCapture={endPointer}
-          onKeyDown={(event) => {
-            const direction = directions[event.key];
-            if (!direction || !image.current || encoding.current) return;
-            event.preventDefault();
-            crop.current.x += direction.x;
-            crop.current.y += direction.y;
-            redraw();
-          }}
-        />
-        <div
-          className="cropper__frame"
-          style={{ inset: `${(inset / previewSize) * 100}%` }}
-          aria-hidden="true"
-        />
-      </div>
-      <div className="cropper__zoom">
-        <label htmlFor={slider}>缩放</label>
-        <input
-          id={slider}
-          type="range"
-          min={minZoom}
-          max={maxZoom}
-          step="0.01"
-          value={zoom}
-          aria-valuetext={`${Math.round(zoom * 100)}%`}
-          disabled={!ready || busy}
-          onChange={(event) => applyZoom(event.currentTarget.valueAsNumber)}
-        />
-        <output htmlFor={slider} aria-hidden="true">
-          {Math.round(zoom * 100)}%
-        </output>
-        <button
-          type="button"
-          className="link-button"
-          disabled={!ready || busy}
-          onClick={() => {
-            crop.current = { x: 0, y: 0, zoom: minZoom };
-            setZoom(minZoom);
-            redraw();
-          }}
-        >
-          重置
-        </button>
-      </div>
+      <CropStage preview={preview} encoding={encoding} instructions={instructions} />
+      <CropZoom preview={preview} busy={busy} />
       <p className="muted">虚线框内为最终头像，输出 256 × 256。</p>
       {error ? (
         <p role="alert" className="notice notice-error">
@@ -272,7 +313,7 @@ export function ImageCropper({ file, onConfirm, onCancel }: Props) {
         <button
           type="button"
           className="button"
-          disabled={!ready || busy}
+          disabled={!preview.ready || busy}
           onClick={() => void confirm()}
         >
           {busy ? "处理中…" : "使用这张头像"}

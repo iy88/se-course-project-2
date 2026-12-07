@@ -1,12 +1,11 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { AppHeader } from "./components/AppHeader";
 import { SiteFooter } from "./components/SiteFrame";
-import { IdentityFailure } from "./components/IdentityFailure";
+import { IdentityFailure, PublicIdentityNotice } from "./components/IdentityFailure";
 import { LoadingScreen } from "./components/StatusPanel";
 import { useIdentitySync, type IdentityCheck } from "./hooks/use-identity-sync";
 import { useSignOut } from "./hooks/use-sign-out";
 import { isProtectedPath, useIdentity } from "./identity";
-import { identityErrorMessage } from "./messages";
 import { SessionContext, type SessionState } from "./session";
 
 type IdentityResult = ReturnType<typeof useIdentity>;
@@ -47,14 +46,7 @@ export function AppShell() {
       <div className="app">
         <AppHeader session={session} signOut={signOut} />
         <main className={accountEntry ? "app-main auth-main" : "app-main"}>
-          {publicFailure ? (
-            <div className="notice notice-error app-notice" role="alert">
-              {identityErrorMessage(session.error)}
-              <button type="button" className="link-button" onClick={verify}>
-                重试
-              </button>
-            </div>
-          ) : null}
+          {publicFailure ? <PublicIdentityNotice error={session.error} onRetry={verify} /> : null}
           {guarded && session.status === "checking" ? (
             <LoadingScreen label="正在确认登录状态…" />
           ) : guarded && session.status === "unavailable" ? (

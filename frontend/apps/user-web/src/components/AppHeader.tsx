@@ -3,6 +3,7 @@ import { canUse } from "../identity";
 import { sessionIdentity, type SessionState } from "../session";
 import { AccountMenu } from "./AccountMenu";
 import { CourseNavigation, CourseSearch } from "./CourseNavigation";
+import { MobileNavigation } from "./MobileNavigation";
 import { Brand } from "./SiteFrame";
 
 type Props = {
@@ -21,21 +22,24 @@ export function AppHeader({ session, signOut }: Props) {
   return (
     <header className="app-header">
       <div className="app-header-inner site-width">
+        <MobileNavigation teacher={teacher} />
         <Brand signedIn={student} />
         <CourseNavigation teacher={teacher} />
-        <CourseSearch />
-        <div className="account-bar">
-          {identity ? (
-            <AccountMenu
-              identity={identity}
-              signingOut={signOut.isPending}
-              onSignOut={signOut.start}
-            />
-          ) : session.status === "ready" ? (
-            <Link to="/login" search={{}} className="header-link">
-              登录
-            </Link>
-          ) : null}
+        <div className="header-actions">
+          <CourseSearch />
+          <div className="account-bar">
+            {identity ? (
+              <AccountMenu
+                identity={identity}
+                signingOut={signOut.isPending}
+                onSignOut={signOut.start}
+              />
+            ) : session.status === "ready" ? (
+              <Link to="/login" search={{}} className="header-link">
+                登录
+              </Link>
+            ) : null}
+          </div>
         </div>
       </div>
     </header>

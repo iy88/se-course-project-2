@@ -1,5 +1,5 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useId, useRef, useState } from "react";
+import { useId, useRef } from "react";
 import { courseCategories } from "../course-categories";
 
 export function CourseNavigation({ teacher }: { teacher: boolean }) {
@@ -82,12 +82,10 @@ function SearchForm({
   query,
   onSearch,
   focus,
-  onInput,
 }: {
   query: string;
   onSearch: (query: string) => void;
   focus?: boolean;
-  onInput?: (value: string) => void;
 }) {
   return (
     <form
@@ -106,7 +104,6 @@ function SearchForm({
         placeholder="搜索课程"
         defaultValue={query}
         autoFocus={focus}
-        onChange={onInput ? (event) => onInput(event.currentTarget.value) : undefined}
       />
       <button type="submit" aria-label="搜索" className="course-search-submit">
         <SearchIcon />
@@ -119,7 +116,7 @@ export function CourseSearch() {
   const navigate = useNavigate();
   const location = useRouterState({ select: (state) => state.location });
   const dialog = useRef<HTMLDialogElement>(null);
-  const [hasInput, setHasInput] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
   const query =
     location.pathname === "/courses" && typeof location.search.q === "string"
@@ -142,6 +139,7 @@ export function CourseSearch() {
         aria-label="打开课程搜索"
         aria-haspopup="dialog"
         aria-controls={id}
+        ref={trigger}
         onClick={() => dialog.current?.showModal()}
       >
         <SearchIcon />
@@ -151,29 +149,20 @@ export function CourseSearch() {
         ref={dialog}
         className="course-search-dialog"
         aria-label="搜索课程"
-        closedby={hasInput ? "none" : "any"}
-        onCancel={(event) => {
-          if (hasInput) event.preventDefault();
-        }}
-        onClick={(event) => {
-          if (!hasInput && event.target === event.currentTarget) event.currentTarget.close();
+        onKeyDownCapture={(event) => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          event.currentTarget.close();
         }}
         onClose={(event) => {
           event.currentTarget.querySelector("form")?.reset();
-          setHasInput(false);
+          trigger.current?.focus({ preventScroll: true });
         }}
       >
-        <SearchForm
-          key={location.href}
-          query=""
-          onSearch={search}
-          onInput={(value) => setHasInput(value.length > 0)}
-          focus
-        />
+        <SearchForm key={location.href} query="" onSearch={search} focus />
         <button
           type="button"
           className="button button-secondary"
-          disabled={hasInput}
           onClick={() => dialog.current?.close()}
         >
           取消

@@ -147,11 +147,33 @@ function useProfileUpdates(accountId: string) {
 function ProfileActions({ profile, identity }: { profile: Profile; identity: Identity }) {
   const [name, setName] = useState(profile.displayName);
   const [file, setFile] = useState<File>();
-  const picker = useRef<HTMLInputElement>(null);
   const [stage, setStage] = useState("");
   const action = useAction();
   const { client, save, refreshAfterConflict } = useProfileUpdates(profile.accountId);
   useEffect(() => setName(profile.displayName), [profile.displayName]);
+  function selectAvatar(selected: File) {
+    if (
+      !acceptedTypes.includes(selected.type) ||
+      selected.size < 1 ||
+      selected.size > 5 * 1024 * 1024
+    ) {
+      void action.run(async () => {
+        throw new FormProblem("请选择不超过 5 MB 的 JPG、PNG 或 WebP 图片。");
+      });
+      return;
+    }
+    setFile(selected);
+  }
+
+  function removeAvatar() {
+    void action.run(async () => {
+      await api.account.deleteAvatar(profile.revision);
+      await client.invalidateQueries({ queryKey: profileKey(profile.accountId) });
+      client.removeQueries({ queryKey: avatarPrefix(profile.accountId) });
+      return "已恢复默认头像。";
+    }, refreshAfterConflict);
+  }
+
   function uploadCropped(cropped: File) {
     setFile(undefined);
     void action.run(async () => {
@@ -167,68 +189,13 @@ function ProfileActions({ profile, identity }: { profile: Profile; identity: Ide
 
   return (
     <>
-      <div className="profile">
-        <div className="profile-avatar-controls">
-          <button
-            type="button"
-            className="profile-avatar-picker"
-            onClick={() => picker.current?.click()}
-            disabled={action.busy}
-            aria-label="更换头像"
-          >
-            <ProfileAvatar profile={profile} identity={identity} large />
-            <span className="profile-avatar-edit" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="m15 5 4 4M4 20l4-.8L20 7.2a2.8 2.8 0 0 0-4-4L4.8 15.2Z" />
-              </svg>
-            </span>
-          </button>
-          <input
-            ref={picker}
-            type="file"
-            aria-label="头像图片"
-            accept={acceptedTypes.join(",")}
-            hidden
-            onChange={(event) => {
-              const selected = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (!selected) return;
-              if (
-                !acceptedTypes.includes(selected.type) ||
-                selected.size < 1 ||
-                selected.size > 5 * 1024 * 1024
-              ) {
-                void action.run(async () => {
-                  throw new FormProblem("请选择不超过 5 MB 的 JPG、PNG 或 WebP 图片。");
-                });
-                return;
-              }
-              setFile(selected);
-            }}
-          />
-          {profile.hasAvatar ? (
-            <button
-              type="button"
-              className="link-button"
-              disabled={action.busy}
-              onClick={() => {
-                void action.run(async () => {
-                  await api.account.deleteAvatar(profile.revision);
-                  await client.invalidateQueries({ queryKey: profileKey(profile.accountId) });
-                  client.removeQueries({ queryKey: avatarPrefix(profile.accountId) });
-                  return "已恢复默认头像。";
-                }, refreshAfterConflict);
-              }}
-            >
-              恢复默认头像
-            </button>
-          ) : null}
-        </div>
-        <div className="profile-text">
-          <p className="profile-name">{profile.displayName}</p>
-          <p className="muted">{profile.email}</p>
-        </div>
-      </div>
+      <AvatarControls
+        profile={profile}
+        identity={identity}
+        busy={action.busy}
+        onSelect={selectAvatar}
+        onRemove={removeAvatar}
+      />
       {file ? (
         <ImageCropper file={file} onConfirm={uploadCropped} onCancel={() => setFile(undefined)} />
       ) : null}
@@ -263,5 +230,63 @@ function ProfileActions({ profile, identity }: { profile: Profile; identity: Ide
       </form>
       {stage ? <p role="status">{stage}</p> : null}
     </>
+  );
+}
+
+function AvatarControls({
+  profile,
+  identity,
+  busy,
+  onSelect,
+  onRemove,
+}: {
+  profile: Profile;
+  identity: Identity;
+  busy: boolean;
+  onSelect: (file: File) => void;
+  onRemove: () => void;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  return (
+    <div className="profile">
+      <div className="profile-avatar-controls">
+        <button
+          type="button"
+          className="profile-avatar-picker"
+          onClick={() => picker.current?.click()}
+          disabled={busy}
+          aria-label="更换头像"
+        >
+          <ProfileAvatar profile={profile} identity={identity} large />
+          <span className="profile-avatar-edit" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="m15 5 4 4M4 20l4-.8L20 7.2a2.8 2.8 0 0 0-4-4L4.8 15.2Z" />
+            </svg>
+          </span>
+        </button>
+        <input
+          ref={picker}
+          type="file"
+          aria-label="头像图片"
+          accept={acceptedTypes.join(",")}
+          hidden
+          onChange={(event) => {
+            const selected = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (!selected) return;
+            onSelect(selected);
+          }}
+        />
+        {profile.hasAvatar ? (
+          <button type="button" className="link-button" disabled={busy} onClick={onRemove}>
+            恢复默认头像
+          </button>
+        ) : null}
+      </div>
+      <div className="profile-text">
+        <p className="profile-name">{profile.displayName}</p>
+        <p className="muted">{profile.email}</p>
+      </div>
+    </div>
   );
 }
