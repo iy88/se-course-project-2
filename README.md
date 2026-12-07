@@ -11,7 +11,7 @@ Version-Datetime: 2026-12-07T10:50:00+08:00
 
 首次搭环境按[开发环境初始化 SOP](docs/design/implementation-plan/development-environment/SOP.md)选择本机、WSL 或 Docker 依赖，并完成维护命令与连通性验证。
 
-安装 **JDK 27**、**Node.js 26.13.1** 和 **pnpm 12.21.0**。从仓库根目录执行以下命令。Maven Wrapper 会自动获取 Maven 3.10.1，`verify` 会运行后端测试并打包启动脚本所需的 JAR。也可使用已安装的 Maven 3.10.1 执行相同目标。
+安装 **JDK 27**、**Node.js 26.13.1**（以 [`.node-version`](.node-version) 为准） 和 **pnpm 12.26.0**。从仓库根目录执行以下命令。Maven Wrapper 会自动获取 Maven 3.10.1，`verify` 会运行后端测试并打包启动脚本所需的 JAR。也可使用已安装的 Maven 3.10.1 执行相同目标。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml clean verify
