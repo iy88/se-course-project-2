@@ -24,7 +24,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import io.github.iy88.project2.core.async.OutboxStore;
 import io.github.iy88.project2.core.security.AccessLevel;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -123,7 +122,7 @@ class AccountPersistenceIT {
         context.register(JpaIntegrationConfiguration.class, AccountConfiguration.class, AccountLifecycleRepository.class,
                 TeacherApplicationRepository.class, AccountIdentityEvents.class, TeacherApplications.class,
                 AccountAdministration.class, OwnAccountProfile.class, AccountEnrollment.class, AvatarUploads.class);
-        context.registerBean(OutboxStore.class, () -> mock(OutboxStore.class));
+        context.registerBean(AccountIdentityOutbox.class, () -> mock(AccountIdentityOutbox.class));
         context.registerBean(AccountSessionRevoker.class, () -> mock(AccountSessionRevoker.class));
         context.registerBean(AccountEmailCodes.class, () -> mock(AccountEmailCodes.class));
         context.registerBean(AccountAvatarStorage.class, () -> mock(AccountAvatarStorage.class));

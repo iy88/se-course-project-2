@@ -65,7 +65,7 @@ public class TeacherApplications {
 
     @Transactional
     public Decision decide(UUID actorId, UUID applicationId, Long revision, String rawReason, boolean approve) {
-        String reason = approve ? null : AccountLifecycleRules.requiredText(rawReason, "reason", 1000);
+        String reason = approve ? null : AccountLifecycleRules.requiredText(rawReason, "reason", 500);
         UUID targetId = applications.owner(applicationId);
         LockedAccountPair pair = LockedAccountPair.load(accounts, actorId, targetId);
         AccountAdministration.requireAdmin(pair.actor());

@@ -57,9 +57,9 @@ public class AccountAdministration {
         if (previous == target) {
             return account.adminView();
         }
-        String auditReason = reason == null || reason.isBlank()
+        String auditReason = reason == null
                 ? (target == AccountStatus.DISABLED ? "账号停用" : "账号启用")
-                : AccountLifecycleRules.requiredText(reason, "reason", 1000);
+                : AccountLifecycleRules.requiredText(reason, "reason", 500);
         Instant now = Instant.now();
         account.changeStatus(target, now);
         if (target == AccountStatus.DISABLED) {

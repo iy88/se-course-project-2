@@ -1,18 +1,12 @@
 package io.github.iy88.project2.http;
 
 import java.util.Set;
-import java.util.UUID;
 
 import io.github.iy88.project2.account.AccountLifecycleFailure;
 import io.github.iy88.project2.account.AccountLifecycleViews.PageQuery;
-import io.github.iy88.project2.core.security.SessionAccess.Identity;
 
 final class AccountLifecycleRequests {
     private AccountLifecycleRequests() {}
-
-    static UUID caller(Identity identity) {
-        return identity.accountId();
-    }
 
     static PageQuery page(Integer page, Integer size, String value, Set<String> sortFields, String defaultSort) {
         int number = page == null ? 1 : page;

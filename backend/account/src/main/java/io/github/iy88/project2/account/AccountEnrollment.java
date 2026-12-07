@@ -32,7 +32,7 @@ public class AccountEnrollment {
         String email = AccountLifecycleRules.email(request.email());
         String displayName = AccountLifecycleRules.name(request.displayName());
         AccountLifecycleRules.requireCode(request.verificationCode());
-        limitingNonce(entry, email);
+        String entryNonce = limitingNonce(entry, email);
         String encodedPassword = AccountLifecycleRules.encodePassword(request.password());
         accounts.lockEmail(email);
         requireUnoccupied(email);
@@ -40,7 +40,7 @@ public class AccountEnrollment {
         if (accounts.activeInvitation(email, true, now).isPresent()) {
             throw AccountLifecycleRules.conflict("INVITATION_CONFLICT", "Use the invitation for this address.");
         }
-        consume(email, Purpose.REGISTER, null, entry, request.verificationCode());
+        consume(email, Purpose.REGISTER, null, entryNonce, request.verificationCode());
         return createAccount(email, displayName, encodedPassword, Role.STUDENT, now).summary();
     }
 
@@ -91,7 +91,7 @@ public class AccountEnrollment {
         var invitation = accounts.activeInvitation(email, true, now).filter(i -> i.id().equals(observed.id()))
                 .orElseThrow(AccountLifecycleRules::verificationInvalid);
         requireUnoccupied(email);
-        consume(email, purpose, invitation.id(), entry, request.verificationCode());
+        consume(email, purpose, invitation.id(), entryNonce, request.verificationCode());
         AccountEntity account = createAccount(email, displayName, encodedPassword, role, now);
         invitation.accept(account.id(), now);
         if (role == Role.TEACHER) {
@@ -122,14 +122,16 @@ public class AccountEnrollment {
         }
     }
 
-    private void limitingNonce(EntryContext entry, String email) {
+    private String limitingNonce(EntryContext entry, String email) {
         AccountEmailCodes port = codes();
-        port.checkEntryMutationLimit(port.entryNonce(entry.token(), entry.csrf()), entry.clientIp(), email);
+        String nonce = port.entryNonce(entry.token(), entry.csrf());
+        port.checkEntryMutationLimit(nonce, entry.clientIp(), email);
+        return nonce;
     }
 
-    private void consume(String email, Purpose purpose, UUID invitationId, EntryContext entry, String code) {
+    private void consume(String email, Purpose purpose, UUID invitationId, String entryNonce, String code) {
         AccountEmailCodes port = codes();
-        if (!port.consumeEntry(email, purpose, invitationId, port.entryNonce(entry.token(), entry.csrf()), code)) {
+        if (!port.consumeEntry(email, purpose, invitationId, entryNonce, code)) {
             throw AccountLifecycleRules.verificationInvalid();
         }
     }

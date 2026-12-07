@@ -1,7 +1,7 @@
 package io.github.iy88.project2.http;
 
 import io.github.iy88.project2.account.AccountAvatarStorage;
-import io.github.iy88.project2.core.async.OutboxStore;
+import io.github.iy88.project2.account.AccountIdentityOutbox;
 import io.github.iy88.project2.postgresql.JdbcOutboxStore;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
@@ -20,8 +20,8 @@ class AccountLifecycleConfiguration {
     }
 
     @Bean
-    @ConditionalOnMissingBean(OutboxStore.class)
-    OutboxStore accountOutboxStore(JdbcTemplate jdbc) {
-        return new JdbcOutboxStore(jdbc);
+    @ConditionalOnMissingBean(AccountIdentityOutbox.class)
+    AccountIdentityOutbox accountIdentityOutbox(JdbcTemplate jdbc) {
+        return new JdbcOutboxStore(jdbc)::persist;
     }
 }

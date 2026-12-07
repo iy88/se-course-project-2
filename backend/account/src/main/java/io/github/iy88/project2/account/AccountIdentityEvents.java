@@ -9,7 +9,6 @@ import io.github.iy88.project2.account.AccountSessionIdentity.AccountStatus;
 import io.github.iy88.project2.core.async.MessageEnvelope;
 import io.github.iy88.project2.core.async.MessageIntent;
 import io.github.iy88.project2.core.async.MessageKind;
-import io.github.iy88.project2.core.async.OutboxStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -17,9 +16,9 @@ import org.springframework.stereotype.Component;
 @Component
 class AccountIdentityEvents {
     private final JdbcTemplate jdbc;
-    private final ObjectProvider<OutboxStore> outboxes;
+    private final ObjectProvider<AccountIdentityOutbox> outboxes;
 
-    AccountIdentityEvents(JdbcTemplate jdbc, ObjectProvider<OutboxStore> outboxes) {
+    AccountIdentityEvents(JdbcTemplate jdbc, ObjectProvider<AccountIdentityOutbox> outboxes) {
         this.jdbc = jdbc;
         this.outboxes = outboxes;
     }
@@ -35,7 +34,7 @@ class AccountIdentityEvents {
     }
 
     void identityChange(AccountEntity account, String changeType, String reason, Instant now) {
-        OutboxStore outbox = outboxes.getIfAvailable();
+        AccountIdentityOutbox outbox = outboxes.getIfAvailable();
         if (outbox == null) {
             throw AccountLifecycleFailure.unavailable();
         }
@@ -56,7 +55,7 @@ class AccountIdentityEvents {
             var envelope = new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.EVENT, "1", "account",
                     "account", account.id(), account.revision(), changeId, "identity.changed." + destination,
                     "identity.changed." + destination + ".0", 1, changeId.toString(), null, null);
-            outbox.persist(new MessageIntent(envelope, changeId + ":" + consumer, now));
+            outbox.enqueue(new MessageIntent(envelope, changeId + ":" + consumer, now));
         }
     }
 }
