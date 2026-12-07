@@ -10,9 +10,12 @@ test.describe("教师邀请", () => {
     await page.getByLabel("教师邮箱").fill("new.teacher@example.test");
     await page.getByRole("button", { name: "提交邀请" }).click();
     // A-12 answers 202: the request is accepted, the mail is delivered asynchronously.
-    await expect(page.getByText("邀请已提交，邮件将异步送达。")).toBeVisible();
+    await expect(page.getByText("邀请已提交。")).toBeVisible();
     await expect(page.locator(".detail-row").filter({ hasText: "邀请状态" })).toContainText(
-      "PENDING",
+      "待激活",
+    );
+    await expect(page.locator(".detail-row").filter({ hasText: "到期时间" })).toContainText(
+      "(UTC+8)",
     );
   });
 

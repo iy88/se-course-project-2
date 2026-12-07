@@ -4,6 +4,7 @@ import { ListControls } from "../components/ListControls";
 import { Pagination } from "../components/Pagination";
 import { EmptyState, LoadingScreen } from "../components/StatusPanel";
 import { useAccounts, type AccountPage } from "../hooks/use-accounts";
+import { accountStatusLabels, qualificationLabels, roleLabels, sortLabel } from "../labels";
 import { apiErrorMessage } from "../messages";
 import { accountSorts, pageSizes, type AccountSearch } from "../search";
 
@@ -65,7 +66,7 @@ function AccountFilterForm({
           <option value="">全部</option>
           {roleOptions.map((value) => (
             <option key={value} value={value}>
-              {value}
+              {roleLabels[value]}
             </option>
           ))}
         </select>
@@ -79,7 +80,7 @@ function AccountFilterForm({
           <option value="">全部</option>
           {qualificationOptions.map((value) => (
             <option key={value} value={value}>
-              {value}
+              {qualificationLabels[value]}
             </option>
           ))}
         </select>
@@ -90,7 +91,7 @@ function AccountFilterForm({
           <option value="">全部</option>
           {accountStatusOptions.map((value) => (
             <option key={value} value={value}>
-              {value}
+              {accountStatusLabels[value]}
             </option>
           ))}
         </select>
@@ -128,9 +129,9 @@ function AccountRows({ page, onPage }: { page: AccountPage; onPage: (next: numbe
               <tr key={account.accountId}>
                 <td>{account.email}</td>
                 <td>{account.displayName}</td>
-                <td>{account.role}</td>
-                <td>{account.teacherQualificationStatus}</td>
-                <td>{account.accountStatus}</td>
+                <td>{roleLabels[account.role]}</td>
+                <td>{qualificationLabels[account.teacherQualificationStatus]}</td>
+                <td>{accountStatusLabels[account.accountStatus]}</td>
                 <td>{account.revision}</td>
                 <td>
                   <Link
@@ -183,6 +184,7 @@ export function AccountsPage({ search }: { search: AccountSearch }) {
         sorts={accountSorts}
         onSize={(size) => go({ page: 1, size })}
         onSort={(sort) => go({ page: 1, sort })}
+        sortLabelOf={sortLabel}
       />
       {accounts.isPending ? <LoadingScreen label="正在加载账号…" /> : null}
       {accounts.isError ? (

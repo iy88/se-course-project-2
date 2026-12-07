@@ -6,6 +6,7 @@ export function ListControls<T extends string>({
   sorts,
   onSize,
   onSort,
+  sortLabelOf,
 }: {
   size: number;
   sort: T;
@@ -13,6 +14,7 @@ export function ListControls<T extends string>({
   sorts: readonly T[];
   onSize: (next: number) => void;
   onSort: (next: T) => void;
+  sortLabelOf: (value: T) => string;
 }) {
   return (
     <div className="filters">
@@ -31,7 +33,7 @@ export function ListControls<T extends string>({
         <select value={sort} onChange={(event) => onSort(event.target.value as T)}>
           {sorts.map((value) => (
             <option key={value} value={value}>
-              {value}
+              {sortLabelOf(value)}
             </option>
           ))}
         </select>

@@ -24,10 +24,10 @@ test.describe("教师资格审批", () => {
     await page.goto(`/teacher-applications/${server.accountIds.pendingApplication}`);
     await page.getByRole("button", { name: "批准" }).click();
     await expect(page.getByText("已批准该申请。")).toBeVisible();
-    await expect(page.locator(".detail-row").filter({ hasText: "状态" })).toContainText("APPROVED");
+    await expect(page.locator(".detail-row").filter({ hasText: "状态" })).toContainText("已通过");
 
     await page.getByRole("link", { name: "返回申请列表" }).click();
-    await expect(page.locator("tbody tr").first()).toContainText("APPROVED");
+    await expect(page.locator("tbody tr").first()).toContainText("已通过");
   });
 
   test("驳回必须填写理由", async ({ page }) => {
@@ -36,7 +36,7 @@ test.describe("教师资格审批", () => {
     await page.goto(`/teacher-applications/${server.accountIds.pendingApplication}`);
     await page.getByRole("button", { name: "驳回" }).click();
     await expect(page.getByText("请填写驳回理由（1—500 字）。")).toBeVisible();
-    await expect(page.locator(".detail-row").filter({ hasText: "状态" })).toContainText("PENDING");
+    await expect(page.locator(".detail-row").filter({ hasText: "状态" })).toContainText("待审核");
   });
 
   test("带理由驳回后记录理由", async ({ page }) => {

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { components } from "@project2/api-client";
 import { Notice } from "../components/StatusPanel";
 import { useInviteTeacher } from "../hooks/use-invitation";
+import { formatDateTime, invitationStatusLabel } from "../labels";
 import { apiErrorMessage } from "../messages";
 
 type Invitation = components["schemas"]["TeacherInvitation"];
@@ -21,7 +22,7 @@ export function InviteTeacherPage() {
       const created = await invite.mutateAsync(email.trim());
       setInvitation(created);
       // A 202 means accepted: the invitation mail is delivered asynchronously by the server.
-      setNotice("邀请已提交，邮件将异步送达。");
+      setNotice("邀请已提交。");
     } catch (failure) {
       setError(failure);
     }
@@ -31,7 +32,7 @@ export function InviteTeacherPage() {
     <section className="panel">
       <div className="panel-heading">
         <h2>邀请教师</h2>
-        <p className="panel-hint">受邀人通过邮件中的邀请码在激活页设置密码。</p>
+        <p className="panel-hint">受邀教师通过邮件链接激活账号；邮件由服务端异步送达。</p>
       </div>
       {notice ? <Notice tone="info">{notice}</Notice> : null}
       {error ? <Notice>{apiErrorMessage(error)}</Notice> : null}
@@ -59,11 +60,11 @@ export function InviteTeacherPage() {
           </div>
           <div className="detail-row">
             <dt>邀请状态</dt>
-            <dd>{invitation.status}</dd>
+            <dd>{invitationStatusLabel(invitation.status)}</dd>
           </div>
           <div className="detail-row">
             <dt>到期时间</dt>
-            <dd>{invitation.expiresAt}</dd>
+            <dd>{formatDateTime(invitation.expiresAt)}</dd>
           </div>
         </dl>
       ) : null}

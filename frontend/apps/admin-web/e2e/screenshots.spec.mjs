@@ -128,7 +128,7 @@ test("教师邀请提交", async ({ page }) => {
   await page.goto("/invite-teacher");
   await page.getByLabel("教师邮箱").fill("new.teacher@example.test");
   await page.getByRole("button", { name: "提交邀请" }).click();
-  await page.getByText("邀请已提交，邮件将异步送达。").waitFor();
+  await page.getByText("邀请已提交。").waitFor();
   await shot(page, "18-invite-teacher-submitted");
 });
 

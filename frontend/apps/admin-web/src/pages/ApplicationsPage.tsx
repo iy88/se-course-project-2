@@ -4,6 +4,12 @@ import { ListControls } from "../components/ListControls";
 import { Pagination } from "../components/Pagination";
 import { EmptyState, LoadingScreen } from "../components/StatusPanel";
 import { useApplications, type ApplicationPage } from "../hooks/use-applications";
+import {
+  applicationSourceLabels,
+  applicationStatusLabels,
+  formatDateTime,
+  sortLabel,
+} from "../labels";
 import { apiErrorMessage } from "../messages";
 import { applicationSorts, pageSizes, type ApplicationSearch } from "../search";
 
@@ -36,7 +42,7 @@ function ApplicationFilterForm({
           <option value="">全部</option>
           {statusOptions.map((value) => (
             <option key={value} value={value}>
-              {value}
+              {applicationStatusLabels[value]}
             </option>
           ))}
         </select>
@@ -77,9 +83,9 @@ function ApplicationRows({
               <tr key={application.applicationId}>
                 <td>{application.applicant.displayName}</td>
                 <td>{application.applicant.email}</td>
-                <td>{application.source}</td>
-                <td>{application.applicationStatus}</td>
-                <td>{application.submittedAt}</td>
+                <td>{applicationSourceLabels[application.source]}</td>
+                <td>{applicationStatusLabels[application.applicationStatus]}</td>
+                <td>{formatDateTime(application.submittedAt)}</td>
                 <td>{application.revision}</td>
                 <td>
                   <Link
@@ -123,6 +129,7 @@ export function ApplicationsPage({ search }: { search: ApplicationSearch }) {
         sorts={applicationSorts}
         onSize={(size) => go({ page: 1, size })}
         onSort={(sort) => go({ page: 1, sort })}
+        sortLabelOf={sortLabel}
       />
       {applications.isPending ? <LoadingScreen label="正在加载申请…" /> : null}
       {applications.isError ? (

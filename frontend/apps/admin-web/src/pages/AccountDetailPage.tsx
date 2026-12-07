@@ -7,6 +7,13 @@ import {
   type AccountRecord,
   type AccountStatusAction,
 } from "../hooks/use-accounts";
+import {
+  accessLevelLabels,
+  accountStatusLabels,
+  formatDateTime,
+  qualificationLabels,
+  roleLabels,
+} from "../labels";
 import { apiErrorMessage } from "../messages";
 
 function row(label: string, value: string) {
@@ -23,13 +30,13 @@ function AccountFacts({ account }: { account: AccountRecord }) {
     <dl className="detail">
       {row("邮箱", account.email)}
       {row("昵称", account.displayName)}
-      {row("角色", account.role)}
-      {row("教师资格", account.teacherQualificationStatus)}
-      {row("账号状态", account.accountStatus)}
-      {row("权限层级", account.accessLevel)}
+      {row("角色", roleLabels[account.role])}
+      {row("教师资格", qualificationLabels[account.teacherQualificationStatus])}
+      {row("账号状态", accountStatusLabels[account.accountStatus])}
+      {row("权限层级", accessLevelLabels[account.accessLevel])}
       {row("修订号", String(account.revision))}
-      {row("创建时间", account.createdAt)}
-      {row("更新时间", account.updatedAt)}
+      {row("创建时间", formatDateTime(account.createdAt))}
+      {row("更新时间", formatDateTime(account.updatedAt))}
     </dl>
   );
 }

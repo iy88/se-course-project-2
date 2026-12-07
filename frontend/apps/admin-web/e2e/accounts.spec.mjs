@@ -41,7 +41,7 @@ test.describe("账号列表与启停", () => {
     await page.getByRole("button", { name: "停用账号" }).click();
     await expect(page.getByText("已停用该账号。")).toBeVisible();
     await expect(page.locator(".detail-row").filter({ hasText: "账号状态" })).toContainText(
-      "DISABLED",
+      "已停用",
     );
   });
 
@@ -65,7 +65,7 @@ test.describe("账号列表与启停", () => {
     await page.getByRole("button", { name: "停用账号" }).click();
     await expect(page.getByText("管理员账号不能被停用。")).toBeVisible();
     await expect(page.locator(".detail-row").filter({ hasText: "账号状态" })).toContainText(
-      "ENABLED",
+      "已启用",
     );
   });
 });

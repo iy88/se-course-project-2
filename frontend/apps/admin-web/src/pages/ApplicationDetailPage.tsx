@@ -7,6 +7,7 @@ import {
   type ApplicationRecord,
   type DecisionAction,
 } from "../hooks/use-applications";
+import { applicationSourceLabels, applicationStatusLabels, formatDateTime } from "../labels";
 import { apiErrorMessage } from "../messages";
 
 function row(label: string, value: string) {
@@ -23,11 +24,11 @@ function ApplicationFacts({ application }: { application: ApplicationRecord }) {
     <dl className="detail">
       {row("申请人", application.applicant.displayName)}
       {row("邮箱", application.applicant.email)}
-      {row("来源", application.source)}
-      {row("状态", application.applicationStatus)}
+      {row("来源", applicationSourceLabels[application.source])}
+      {row("状态", applicationStatusLabels[application.applicationStatus])}
       {application.statement ? row("申请说明", application.statement) : null}
-      {row("提交时间", application.submittedAt)}
-      {application.decidedAt ? row("决定时间", application.decidedAt) : null}
+      {row("提交时间", formatDateTime(application.submittedAt))}
+      {application.decidedAt ? row("决定时间", formatDateTime(application.decidedAt)) : null}
       {application.decidedBy ? row("决定人", application.decidedBy.displayName) : null}
       {application.rejectionReason ? row("驳回理由", application.rejectionReason) : null}
       {row("修订号", String(application.revision))}
