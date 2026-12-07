@@ -60,8 +60,23 @@ I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `Account
 
 - [OpenAPI](../../../../backend/backend-app/src/main/resources/static/openapi.json) 定义 A-00～A-28 的 28 个 HTTP 操作；A-17 为进程内交接。各任务按分工交付本轮操作。共同字段和请求规则包括角色、修订号、分页、错误、`Retry-After`、`Idempotency-Key` 和 `If-Match`。
 - 双端共用 `@project2/contracts`、`@project2/api-client` 的 `account`／`adminAccounts`，以及 `@project2/contracts/account-fixtures` 的合成样例。入口 CSRF 与会话 CSRF 分别使用；同一操作重试复用幂等键；头像使用签名 URL 直传。
-- A-13／A-14 交付账户基础视图与稳定分页，LLM 额度字段、筛选与排序随 A-29～A-32 交付。受控管理员开通由公共契约维护人对齐维护命令、投递和激活流程；演示账号由 seed 提供。
-- [账号任务](01-account-persistence.md)拥有账号写入与锁，[安全任务](02-session-api.md)拥有验证码、投递与会话撤销。注册／激活在原账号事务消费验证码；改密／重置／换绑在账号锁下同时更新凭据及撤销 guard；身份写入与 A-17 Outbox 同事务。各模块写入自己负责的表，端口随分工交付。
+- A-13／A-14 交付账户基础视图与稳定分页，LLM 额度字段、筛选与排序随 A-29～A-32 交付。正式管理员由 `account create-admin` 登记邀请，并通过管理端激活；演示账号由 seed 提供。
+- [账号任务](01-account-persistence.md)拥有账号写入与锁，[安全任务](02-session-api.md)拥有邮件凭证、投递与会话撤销。注册在原账号事务消费验证码；邀请激活在该事务消费一次性 `token`；改密／重置／换绑在账号锁下同时更新凭据及撤销 guard；身份写入与 A-17 Outbox 同事务。各模块写入自己负责的表，端口随分工交付。
+
+## 双端邀请激活
+
+| 受邀对象 | 邮件入口（History 路由） | A-19 固定字段 |
+| --- | --- | --- |
+| 教师 | 业务端 `/activate?token=<token>` | `inviteRole: "TEACHER"` |
+| 管理员 | 管理端 `/activate?token=<token>` | `inviteRole: "ADMIN"` |
+
+两端用各自配置的站点地址生成邮件链接，浏览器直达 `/activate` 由该 SPA 接管。URL 的参数只有 `token`。页面读取后保存在当前页面内存，并替换历史记录为干净的 `/activate`；再次从原邮件打开可恢复尚有效的凭证。页面只收昵称、密码与确认密码；密码一致后提交。成功后进入本站登录页。
+
+A-19 `POST /api/v1/account/invitations/activate` 接收 `{token, inviteRole, displayName, password}` 及 A-00 入口 CSRF。后端以有效邀请中的邮箱与角色创建账号，要求请求的 `inviteRole` 与邀请角色相同；角色不一致返回 422 `EMAIL_VERIFICATION_INVALID`，凭证仍可在对应端使用。入口 Origin 与 CSRF 沿用共享 HTTP 约定，授权依据是有效邀请。激活成功返回 201 `AccountSummary`，下一步由用户登录。
+
+A-12 登记教师邀请，受控 CLI 登记管理员邀请。邮件重发由收件人通过各端独立的重新获取链接流程申请，A-18 仍接收邮箱和固定用途（`INVITE_TEACHER` 或 `INVITE_ADMIN`）并发布最新一轮链接。激活提交与重发使用各自的表单和请求。凭证生成、有效期、事务与投递见[邮箱验证与账号资料](../../detailed-design/key-designs/邮箱验证与账号资料.md#邀请链接与凭证)。
+
+交付顺序：公共契约维护人同步 OpenAPI、生成类型、共享客户端和替身样例；I01-01 负责邀请事务、账号写入及角色匹配，I01-02 负责凭证、投递和重发，I01-03／04 按固定角色实现各端页面和独立用例，I01-05 汇合后验收真实邮件链路。
 
 ## Cookie、续期及撤销
 
