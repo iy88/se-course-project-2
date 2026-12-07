@@ -5,19 +5,26 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 
+import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class PostgresqlInitIT {
+
+    @TempDir
+    Path directory;
 
     @Test
     void initializesMissingDatabaseAndTakesOverDatabaseWithoutPublicConnect() throws Exception {
@@ -57,7 +64,9 @@ class PostgresqlInitIT {
             assertEquals(4, epoch.version());
             assertEquals("OPEN", jdbc.queryForObject("SELECT gate_state FROM public.async_runtime_state", String.class));
             jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
-            assertEquals(0, initializer.initialize(adminSettings.username(), adminPassword));
+            assertTrue(initializer.isInitialized());
+            assertEquals(0, initializer.initialize("unused-admin", new char[0]));
+            assertInitSkipsFlyway(freshSettings, initializer);
             assertEquals(Map.of("gate_state", "FENCED", "recovery_epoch", epoch, "topology_version", "sk03-init-test"),
                     jdbc.queryForMap("SELECT gate_state, recovery_epoch, topology_version FROM public.async_runtime_state"));
 
@@ -81,6 +90,36 @@ class PostgresqlInitIT {
             admin.execute("DROP DATABASE IF EXISTS " + existing);
             admin.execute("DROP DATABASE IF EXISTS " + fresh);
             admin.execute("DROP ROLE IF EXISTS " + app + ", " + owner);
+        }
+    }
+
+    private void assertInitSkipsFlyway(DatabaseSettings settings, PostgresMaintenance initializer) throws Exception {
+        var owner = new JdbcTemplate(settings.ownerDataSource());
+        var application = new JdbcTemplate(settings.dataSource());
+        assertFalse(application.queryForObject("""
+                SELECT has_schema_privilege(current_user, 'project2_maintenance', 'USAGE')
+                """, Boolean.class));
+
+        Path file = directory.resolve(".env.initialized");
+        var values = new Properties();
+        values.setProperty("APP_ENV", "dev");
+        values.setProperty("DATABASE_URL", settings.url());
+        values.setProperty("DATABASE_USERNAME", settings.username());
+        values.setProperty("DATABASE_PASSWORD", settings.password());
+        values.setProperty("DATABASE_OWNER_USERNAME", settings.owner());
+        values.setProperty("DATABASE_OWNER_PASSWORD", settings.ownerPassword());
+        try (var writer = Files.newBufferedWriter(file)) {
+            values.store(writer, null);
+        }
+
+        owner.update("UPDATE public.flyway_schema_history SET checksum = checksum + 1 WHERE checksum IS NOT NULL");
+        try {
+            assertEquals("Database already initialized; skipped initialization and migrations",
+                    Maintenance.run(new String[]{"db", "init", "--env-file=" + file, "--admin-user", "unused-admin"},
+                            Map.of()));
+            assertThrows(FlywayValidateException.class, initializer::migrate);
+        } finally {
+            owner.update("UPDATE public.flyway_schema_history SET checksum = checksum - 1 WHERE checksum IS NOT NULL");
         }
     }
 

@@ -113,7 +113,7 @@ java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar --env-file=b
 openssl rand -hex 32
 ```
 
-从仓库根目录构建维护 JAR，首次用现有的 PostgreSQL 管理员执行 `db init`。管理员需要能创建角色、创建数据库并安装 `vector` 扩展，密码在终端无回显输入。
+从仓库根目录构建维护 JAR，首次用现有的 PostgreSQL 管理员执行 `db init`。管理员需要能创建角色、创建数据库并安装 `vector` 扩展，密码在终端无回显输入。仅对非交互首次初始化，可由受控凭据临时注入进程环境 `POSTGRES_INIT_ADMIN_PASSWORD`；不写进环境文件或日志。已经初始化的库不读取或请求管理员密码。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml -pl maintenance -am package -DskipTests
@@ -126,7 +126,7 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --en
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env.maintenance
 ```
 
-`db init` 执行 Flyway 后初始化异步运行状态；重跑保留已有代次、拓扑版本和 `FENCED`。`db seed` 只写业务数据，本轮为演示账号。演示账号与正式管理员用不同入口：
+`db init` 首次执行 Flyway 后初始化异步运行状态，并写入仅迁移账号可访问的完成标记。再次运行时遇到标记直接跳过初始化与内部 Flyway，不更改已有代次、拓扑或 `FENCED`。升级时仍明确运行 `db migrate`；不要用重复的 `db init` 代替升级。`db seed` 只写业务数据，本轮为演示账号。演示账号与正式管理员用不同入口：
 
 - **演示或本地真实登录：** 对指定的开发／演示库直接执行 `db seed --env-file=<专用文件>`。它为新建的 `student@example.test` 和 `admin@example.test` 各自生成随机密码，只写入环境文件旁的 `.project2/demo-accounts-*.json`。终端只输出路径；manifest 含明文密码，保持私有，不提交也不公开分享。重跑不改已有密码，不覆盖旧 manifest。本项目的 `APP_ENV=prod` 教学部署也需要演示账号：迁移完成后由运维手动运行 `db seed --env-file=backend/.env.maintenance`，在演示前备好即可，不绑定启动或切换流量。本地真实测试用同一入口。不把 manifest 内容写进日志，也不上传为 CI／发布产物或提交到 Git；演示管理员凭据只交给有权操作的人。
 - **正式管理员：** 迁移后由受权操作员运行下方命令，输入已确认归属的邮箱和显示名，并在终端两次无回显输入密码。命令直接创建已启用管理员，不发邮件；同邮箱已有启用管理员时不改密码，普通或停用账号不会被提升或启用。

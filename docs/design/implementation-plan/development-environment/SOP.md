@@ -60,7 +60,7 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
    java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.dev --admin-user YOUR_ES_ADMIN
    ```
 
-   `db init` 会同时初始化异步运行状态，不需要再 seed 才能启动。准备本地真实测试时，初始化依赖后执行 `db seed --env-file=backend/.env.dev`；教学项目生产发布使用同一入口。账号为 `student@example.test`、`admin@example.test`，各自的随机密码只写到命令返回路径指向的私有 manifest。正式管理员命令见 [README](../../../../README.md#本地-postgresqlredis-和示例数据)。开发环境初始化无需执行统一 `reset`，不要指向正式生产库。
+   `db init` 会同时初始化异步运行状态；已有完成标记时直接跳过，包括内部 Flyway。需要升级已有库时用 `db migrate`，不靠重跑 `init`。准备本地真实测试时，初始化依赖后执行 `db seed --env-file=backend/.env.dev`；教学生产环境由运维手动用同一入口准备演示数据，Jenkins 不执行。账号为 `student@example.test`、`admin@example.test`，各自的随机密码只写到命令返回路径指向的私有 manifest。正式管理员命令见 [README](../../../../README.md#本地-postgresqlredis-和示例数据)。开发环境初始化无需执行统一 `reset`，不要指向正式生产库。
 
 ## 4. 最小验收
 

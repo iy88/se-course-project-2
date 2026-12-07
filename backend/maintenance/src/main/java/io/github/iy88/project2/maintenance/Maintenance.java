@@ -97,12 +97,32 @@ public final class Maintenance {
         Path file = envPath(args[2]);
         var settings = DatabaseSettings.load(file, environment);
         return switch (args[1]) {
-            case "init" -> withAdminPassword("PostgreSQL", password ->
-                    "Applied migrations: " + new PostgresMaintenance(settings).initialize(args[4], password));
+            case "init" -> initializeDatabase(settings, args[4], environment.get("POSTGRES_INIT_ADMIN_PASSWORD"));
             case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
             case "seed" -> AccountSetup.seedDemo(settings, file);
             default -> throw new IllegalArgumentException(USAGE);
         };
+    }
+
+    private static String initializeDatabase(DatabaseSettings settings, String admin, String injectedPassword)
+            throws IOException, SQLException {
+        var postgres = new PostgresMaintenance(settings);
+        if (postgres.isInitialized()) {
+            return "Database already initialized; skipped initialization and migrations";
+        }
+        if (injectedPassword == null) {
+            return withAdminPassword("PostgreSQL",
+                    password -> "Applied migrations: " + postgres.initialize(admin, password));
+        }
+        if (injectedPassword.isBlank()) {
+            throw new IllegalArgumentException("POSTGRES_INIT_ADMIN_PASSWORD must not be blank");
+        }
+        char[] password = injectedPassword.toCharArray();
+        try {
+            return "Applied migrations: " + postgres.initialize(admin, password);
+        } finally {
+            Arrays.fill(password, '\0');
+        }
     }
 
     private static String runAccount(String[] args, Map<String, String> environment) throws IOException {
