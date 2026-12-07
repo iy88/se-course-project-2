@@ -66,8 +66,12 @@ class AccountPersistenceIT {
             var owner = new JdbcTemplate(ownerSource);
             new JdbcTemplate(admin.source(database)).execute("CREATE EXTENSION IF NOT EXISTS vector");
 
-            assertThat(migrate(ownerSource)).isEqualTo(3);
+            assertThat(migrate(ownerSource)).isPositive();
             assertThat(migrate(ownerSource)).isZero();
+            assertThat(owner.queryForObject("""
+                    SELECT count(*) FROM public.flyway_schema_history
+                    WHERE version = '3' AND success
+                    """, Integer.class)).isEqualTo(1);
             assertThat(owner.queryForObject("SELECT count(*) FROM public.account", Integer.class)).isZero();
 
             grantApplicationAccess(owner, appRole);
