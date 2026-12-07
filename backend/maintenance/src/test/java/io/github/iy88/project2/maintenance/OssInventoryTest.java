@@ -18,19 +18,19 @@ import org.mockito.ArgumentCaptor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class OssInventoryTest {
     @Test
     void listsAndDeletesObjectsFromEveryPrefixInTheBucket() {
-        var client = mock(OSSClient.class);
-        var acl = mock(GetBucketAclResult.class);
-        when(acl.accessControlPolicy()).thenReturn(AccessControlPolicy.newBuilder()
-                .accessControlList(AccessControlList.newBuilder().grant("private").build()).build());
-        when(client.getBucketAcl(any(GetBucketAclRequest.class))).thenReturn(acl);
+        var client = privateBucket();
         when(client.getBucketVersioning(any(GetBucketVersioningRequest.class)))
                 .thenReturn(mock(GetBucketVersioningResult.class));
         var result = mock(ListObjectsV2Result.class);
@@ -43,15 +43,41 @@ class OssInventoryTest {
         var inventory = new OssInventory(client, "test-bucket");
         var entries = inventory.list(null).items();
         assertEquals(List.of("project2/dev/key", "project2/dev2/key", "root-key"),
-                entries.stream().map(OssPurge.Entry::key).toList());
+                entries);
         entries.forEach(inventory::delete);
 
         var request = ArgumentCaptor.forClass(ListObjectsV2Request.class);
         verify(client).listObjectsV2(request.capture());
         assertNull(request.getValue().prefix());
         var deletion = ArgumentCaptor.forClass(DeleteObjectRequest.class);
-        verify(client, org.mockito.Mockito.times(3)).deleteObject(deletion.capture());
+        verify(client, times(3)).deleteObject(deletion.capture());
         assertEquals(List.of("project2/dev/key", "project2/dev2/key", "root-key"),
                 deletion.getAllValues().stream().map(DeleteObjectRequest::key).toList());
+        deletion.getAllValues().forEach(requestValue -> assertNull(requestValue.versionId()));
+    }
+
+    @Test
+    void rejectsEnabledSuspendedAndUnknownVersioningBeforeAnyListingOrDeletion() {
+        for (String status : List.of("Enabled", "Suspended", "Unexpected")) {
+            var client = privateBucket();
+            var versioning = mock(GetBucketVersioningResult.class, RETURNS_DEEP_STUBS);
+            when(versioning.versioningConfiguration().status()).thenReturn(status);
+            when(client.getBucketVersioning(any(GetBucketVersioningRequest.class))).thenReturn(versioning);
+
+            var refusal = assertThrows(IllegalStateException.class, () -> new OssInventory(client, "test-bucket"));
+            assertEquals("OSS reset requires a bucket that has never enabled versioning: test-bucket (status: "
+                    + status + ")", refusal.getMessage());
+            verify(client, never()).listObjectsV2(any(ListObjectsV2Request.class));
+            verify(client, never()).deleteObject(any(DeleteObjectRequest.class));
+        }
+    }
+
+    private static OSSClient privateBucket() {
+        var client = mock(OSSClient.class);
+        var acl = mock(GetBucketAclResult.class);
+        when(acl.accessControlPolicy()).thenReturn(AccessControlPolicy.newBuilder()
+                .accessControlList(AccessControlList.newBuilder().grant("private").build()).build());
+        when(client.getBucketAcl(any(GetBucketAclRequest.class))).thenReturn(acl);
+        return client;
     }
 }

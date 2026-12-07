@@ -148,7 +148,7 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --en
 
 ### 统一重置 PostgreSQL、RabbitMQ、Redis、OSS 和 Elasticsearch
 
-`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个私有 OSS 桶的 ACL 和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。省略确认参数只预演。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。RabbitMQ 和 Elasticsearch 的管理员密码依次在终端输入。
+`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个 OSS 桶的私有 ACL、版本状态和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。任一 OSS 桶已开启或挂起版本控制，或返回未知状态时，预检会在清空任何组件前停止。省略确认参数只预演。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。RabbitMQ 和 Elasticsearch 的管理员密码依次在终端输入。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin"
