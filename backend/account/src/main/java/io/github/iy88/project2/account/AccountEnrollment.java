@@ -76,7 +76,7 @@ public class AccountEnrollment {
         String email = AccountLifecycleRules.email(request.email());
         String displayName = AccountLifecycleRules.name(request.displayName());
         AccountLifecycleRules.requireCode(request.verificationCode());
-        limitingNonce(entry, email);
+        String entryNonce = limitingNonce(entry, email);
         String encodedPassword = AccountLifecycleRules.encodePassword(request.password());
         if (purpose == Purpose.INVITE_ADMIN) {
             accounts.lockAdminSet();
