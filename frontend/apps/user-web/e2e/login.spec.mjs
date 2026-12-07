@@ -7,6 +7,8 @@ async function fillCredentials(page, email, password) {
   await page.getByRole("button", { name: "登录", exact: true }).click();
 }
 
+const refreshEntryButton = (page) => page.getByRole("button", { name: "重新获取登录信息" });
+
 test("a valid account signs in and lands on its entry page", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
@@ -30,6 +32,7 @@ test("wrong credentials show the credential error and keep the visitor on the fo
 
   await expect(page.getByRole("alert")).toContainText("邮箱或密码不正确。");
   await expect(page).toHaveURL(/\/login$/);
+  await expect(refreshEntryButton(page)).toHaveCount(0);
 });
 
 test("a disabled account is refused with its own message", async ({ page }) => {
@@ -41,6 +44,7 @@ test("a disabled account is refused with its own message", async ({ page }) => {
 
   await expect(page.getByRole("alert")).toContainText("该账号已停用，无法登录。");
   await expect(page).toHaveURL(/\/login$/);
+  await expect(refreshEntryButton(page)).toHaveCount(0);
 });
 
 test("an unavailable entry context keeps a retry control instead of a form", async ({ page }) => {
@@ -55,7 +59,26 @@ test("an unavailable entry context keeps a retry control instead of a form", asy
   await expect(page.getByRole("button", { name: "登录", exact: true })).toHaveCount(0);
 
   account.clearFailures();
-  await page.getByRole("button", { name: "重新获取登录信息" }).click();
+  await refreshEntryButton(page).click();
+  await expect(page.getByLabel("邮箱")).toBeVisible();
+});
+
+test("an expired entry token asks for fresh sign-in information", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+
+  await page.goto("/login");
+  account.fail({
+    signIn: { status: 403, code: "CSRF_INVALID", message: "入口校验已失效。" },
+  });
+  await fillCredentials(page, "student@example.test", "mock-pass-1234");
+
+  await expect(page.getByRole("alert")).toContainText("登录校验已失效");
+  await expect(refreshEntryButton(page)).toBeVisible();
+
+  account.clearFailures();
+  await refreshEntryButton(page).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByLabel("邮箱")).toBeVisible();
 });
 
@@ -76,6 +99,7 @@ test("a rate-limited sign-in shows the retry window without estimating it", asyn
 
   await expect(page.getByRole("alert")).toContainText("请 7 秒后再试。");
   await expect(page.getByRole("button", { name: "登录", exact: true })).toBeEnabled();
+  await expect(refreshEntryButton(page)).toHaveCount(0);
 });
 
 test("a sign-in dependency failure is retryable and not reported as wrong credentials", async ({

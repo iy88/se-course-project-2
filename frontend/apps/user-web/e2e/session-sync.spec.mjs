@@ -21,6 +21,72 @@ test("a sign-out in one tab re-verifies and clears the other tab", async ({ cont
   await expect(first.getByRole("main")).not.toContainText("示例学生");
 });
 
+test("a failing cross-tab re-check hides the old account and stays retryable", async ({
+  context,
+}) => {
+  const first = await context.newPage();
+  const second = await context.newPage();
+  const account = createAccountDouble();
+  await account.attach(first);
+  await account.attach(second);
+  account.signInAs("student@example.test");
+
+  await first.goto("/account");
+  await expect(first.getByRole("main").getByText("示例学生")).toBeVisible();
+
+  await second.goto("/");
+  account.fail({
+    session: {
+      status: 503,
+      code: "AUTHENTICATION_UNAVAILABLE",
+      message: "身份服务暂不可用。",
+      delayMs: 1000,
+    },
+  });
+  await second.evaluate(() => {
+    const channel = new BroadcastChannel("p2-identity");
+    channel.postMessage({ type: "signed-in", issuedAt: new Date().toISOString() });
+    channel.close();
+  });
+
+  // While the re-check is in flight the old account must already be off screen.
+  await expect(first.getByRole("main").getByRole("status")).toContainText("正在确认登录状态…");
+  await expect(first.getByRole("main")).not.toContainText("示例学生");
+
+  const panel = first
+    .locator("section.status-card")
+    .filter({ has: first.getByRole("heading", { name: "无法确认登录状态" }) });
+  await expect(panel).toBeVisible();
+  await expect(first).toHaveURL(/\/account$/);
+  await expect(first.getByRole("main")).not.toContainText("示例学生");
+  await expect(first.locator(".app-header")).not.toContainText("示例学生");
+  // Only the body explains the failure, so the page offers exactly one retry.
+  await expect(first.getByRole("button", { name: "重试" })).toHaveCount(1);
+
+  account.clearFailures();
+  await panel.getByRole("button", { name: "重试" }).click();
+  await expect(first.getByRole("heading", { name: "我的空间", level: 1 })).toBeVisible();
+  await expect(first.getByRole("main").getByText("示例学生")).toBeVisible();
+  await expect(first.locator(".app-header")).toContainText("示例学生");
+});
+
+test("a failed identity check keeps the public entry usable", async ({ page }) => {
+  const account = createAccountDouble();
+  account.fail({
+    session: { status: 503, code: "AUTHENTICATION_UNAVAILABLE", message: "身份服务暂不可用。" },
+  });
+  await account.attach(page);
+
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toContainText("暂时无法确认登录状态");
+  await expect(page.getByRole("main").getByRole("link", { name: "登录" })).toBeVisible();
+
+  account.clearFailures();
+  await page.getByRole("button", { name: "重试" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("link", { name: "登录" })).toBeVisible();
+});
+
 test("a late sign-out broadcast does not clear a newer identity", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);

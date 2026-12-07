@@ -53,6 +53,8 @@ test("an unavailable identity check keeps guarded content hidden and offers a re
   await expect(page.getByRole("heading", { name: "无法确认登录状态" })).toBeVisible();
   await expect(main(page)).not.toContainText("示例学生");
   await expect(page.getByRole("heading", { name: "我的空间", level: 1 })).toHaveCount(0);
+  // The header shows no second prompt or retry for the same failure.
+  await expect(page.getByRole("button", { name: "重试" })).toHaveCount(1);
 
   account.clearFailures();
   const panel = page

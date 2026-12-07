@@ -7,9 +7,9 @@ import {
   useRouter,
 } from "@tanstack/react-router";
 import { AppShell } from "./AppShell";
-import { LoadingScreen, RetryPanel } from "./components/StatusPanel";
+import { IdentityFailure } from "./components/IdentityFailure";
+import { LoadingScreen } from "./components/StatusPanel";
 import { canEnter, entryPathOf, identityQuery, type Identity } from "./identity";
-import { identityErrorMessage } from "./messages";
 import { AccountPage } from "./pages/AccountPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
@@ -31,17 +31,18 @@ async function requireIdentity(queryClient: QueryClient, pathname: string): Prom
   return identity;
 }
 
-function IdentityFailure({ error }: { error: unknown }) {
+/** Route-level fallback for a failed guard; the shell owns the identity check itself. */
+function RouteFailure({ error }: { error: unknown }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   return (
-    <RetryPanel
-      title="无法确认登录状态"
-      message={identityErrorMessage(error)}
+    <IdentityFailure
+      error={error}
       onRetry={() => {
         void queryClient
           .resetQueries({ queryKey: identityQuery.queryKey })
-          .then(() => router.invalidate());
+          .then(() => router.invalidate())
+          .catch(() => undefined);
       }}
     />
   );
@@ -49,7 +50,7 @@ function IdentityFailure({ error }: { error: unknown }) {
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: AppShell,
-  errorComponent: ({ error }) => <IdentityFailure error={error} />,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
 const homeRoute = createRoute({
@@ -83,7 +84,7 @@ const accountRoute = createRoute({
     return { identity };
   },
   component: AccountPage,
-  errorComponent: ({ error }) => <IdentityFailure error={error} />,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
 const teacherRoute = createRoute({
@@ -97,7 +98,7 @@ const teacherRoute = createRoute({
     return { identity };
   },
   component: TeacherPage,
-  errorComponent: ({ error }) => <IdentityFailure error={error} />,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
 const pendingRoute = createRoute({
@@ -108,7 +109,7 @@ const pendingRoute = createRoute({
     return { identity };
   },
   component: PendingPage,
-  errorComponent: ({ error }) => <IdentityFailure error={error} />,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
 export function createAppRouter(queryClient: QueryClient) {

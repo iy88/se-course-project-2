@@ -1,3 +1,4 @@
+import { ApiError } from "@project2/api-client";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
@@ -19,6 +20,7 @@ export function useSignInForm(redirectTo: string | undefined) {
   const [password, setPassword] = useState("");
   const [formError, setFormError] = useState<string | undefined>(undefined);
   const [signInError, setSignInError] = useState<string | undefined>(undefined);
+  const [entryExpired, setEntryExpired] = useState(false);
 
   const entryContext = useQuery(entryContextQuery);
   const limits = entryContext.data?.limits ?? {};
@@ -36,10 +38,14 @@ export function useSignInForm(redirectTo: string | undefined) {
       queryClient.setQueryData(identityQueryKey, identity);
       publishIdentityEvent({ type: "signed-in", issuedAt: identity.session.issuedAt });
       setSignInError(undefined);
+      setEntryExpired(false);
       void router.navigate({ to: resolvePostLoginPath(identity, redirectTo) });
     },
+    // Only an expired entry token has a useful next step; credential, disabled and rate-limit
+    // failures ask the visitor to act on the form itself.
     onError: (error) => {
       setSignInError(signInErrorMessage(error));
+      setEntryExpired(error instanceof ApiError && error.code === "CSRF_INVALID");
     },
   });
 
@@ -58,6 +64,7 @@ export function useSignInForm(redirectTo: string | undefined) {
     const message = validate();
     setFormError(message);
     setSignInError(undefined);
+    setEntryExpired(false);
     if (!message) {
       signIn.mutate();
     }
@@ -66,6 +73,7 @@ export function useSignInForm(redirectTo: string | undefined) {
   function refreshEntryContext() {
     queryClient.removeQueries({ queryKey: entryContextQuery.queryKey });
     setSignInError(undefined);
+    setEntryExpired(false);
     void entryContext.refetch();
   }
 
@@ -76,6 +84,7 @@ export function useSignInForm(redirectTo: string | undefined) {
     setPassword,
     formError,
     signInError,
+    entryExpired,
     entryContext,
     signingIn: signIn.isPending,
     submit,

@@ -1,7 +1,8 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { canUse, type Identity } from "../identity";
+import { canUse, isProtectedPath } from "../identity";
 import { accessLevelLabel, identityErrorMessage } from "../messages";
+import { sessionIdentity, type SessionState } from "../session";
 
 type SignOutState = {
   error: string | undefined;
@@ -10,9 +11,7 @@ type SignOutState = {
 };
 
 type Props = {
-  identity: Identity | null;
-  identityPending: boolean;
-  identityError: unknown;
+  session: SessionState;
   onRetryIdentity: () => void;
   signOut: SignOutState;
 };
@@ -42,15 +41,14 @@ function NavItem({
   );
 }
 
-export function AppHeader({
-  identity,
-  identityPending,
-  identityError,
-  onRetryIdentity,
-  signOut,
-}: Props) {
+export function AppHeader({ session, onRetryIdentity, signOut }: Props) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const showSignInAction = identity === null && !identityError && pathname !== "/login";
+  const identity = sessionIdentity(session);
+  const guarded = isProtectedPath(pathname);
+  const showSignIn = session.status === "ready" && identity === null && pathname !== "/login";
+  // A guarded page shows the same status in the body, so the header stays quiet there.
+  const showCheck = session.status === "checking" && !guarded;
+  const showUnavailable = session.status === "unavailable" && !guarded;
 
   return (
     <header className="app-header">
@@ -64,49 +62,49 @@ export function AppHeader({
         </Link>
         <nav aria-label="主导航" className="nav">
           <NavItem to="/">首页</NavItem>
-          {identity === null ? null : (
+          {identity ? (
             <>
               {canUse(identity, "student") ? <NavItem to="/account">我的空间</NavItem> : null}
               {canUse(identity, "teacher") ? <NavItem to="/teacher">教师工作区</NavItem> : null}
               {identity.accessLevel === "PENDING_TEACHER" ? (
-                <NavItem to="/pending">待批状态</NavItem>
+                <NavItem to="/pending">审核状态</NavItem>
               ) : null}
             </>
-          )}
+          ) : null}
         </nav>
         <div className="account-bar">
-          {identityPending ? (
-            <span className="identity-pending">
+          {showCheck ? (
+            <span className="identity-pending" role="status">
               <span className="spinner" aria-hidden="true" />
               正在确认登录状态…
             </span>
           ) : null}
           {identity ? (
-            <span className="account-chip">
-              <span className="avatar" aria-hidden="true">
-                {identity.displayName.slice(0, 1)}
+            <>
+              <span className="account-chip">
+                <span className="avatar" aria-hidden="true">
+                  {identity.displayName.slice(0, 1)}
+                </span>
+                <span className="account-name">{identity.displayName}</span>
+                <span className="account-level">{accessLevelLabel(identity.accessLevel)}</span>
               </span>
-              <span className="account-name">{identity.displayName}</span>
-              <span className="account-level">{accessLevelLabel(identity.accessLevel)}</span>
-            </span>
-          ) : null}
-          {identity ? (
-            <button
-              type="button"
-              className="button button-secondary button-sm"
-              onClick={signOut.start}
-              disabled={signOut.isPending}
-            >
-              {signOut.isPending ? "正在退出…" : "退出登录"}
-            </button>
-          ) : showSignInAction ? (
-            <Link to="/login" search={{}} className="button button-sm">
+              <button
+                type="button"
+                className="button button-secondary button-sm"
+                onClick={signOut.start}
+                disabled={signOut.isPending}
+              >
+                {signOut.isPending ? "正在退出…" : "退出登录"}
+              </button>
+            </>
+          ) : showSignIn ? (
+            <Link to="/login" search={{}} className="header-link">
               登录
             </Link>
           ) : null}
-          {identityError ? (
+          {showUnavailable ? (
             <span className="notice notice-error" role="alert">
-              {identityErrorMessage(identityError)}
+              {identityErrorMessage(session.error)}
               <button type="button" className="link-button" onClick={onRetryIdentity}>
                 重试
               </button>

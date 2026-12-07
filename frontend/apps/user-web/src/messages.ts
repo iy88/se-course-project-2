@@ -1,53 +1,29 @@
 import { ApiError, type components } from "@project2/api-client";
 
 type AccessLevel = components["schemas"]["AccessLevel"];
-type Role = components["schemas"]["IdentityView"]["role"];
 type TeacherQualificationStatus =
   components["schemas"]["IdentityView"]["teacherQualificationStatus"];
-type AccountStatus = components["schemas"]["IdentityView"]["accountStatus"];
 
 const accessLevelLabels: Record<AccessLevel, string> = {
   STUDENT: "学生",
-  PENDING_TEACHER: "教师资格待批",
-  TEACHER: "教师",
-  ADMIN: "管理员",
-};
-
-const roleLabels: Record<Role, string> = {
-  STUDENT: "学生",
+  PENDING_TEACHER: "教师资格审核中",
   TEACHER: "教师",
   ADMIN: "管理员",
 };
 
 const qualificationLabels: Record<TeacherQualificationStatus, string> = {
   NONE: "未申请",
-  PENDING: "待审核",
+  PENDING: "审核中",
   APPROVED: "已通过",
   REJECTED: "已驳回",
-};
-
-const accountStatusLabels: Record<AccountStatus, string> = {
-  ENABLED: "启用",
 };
 
 export function accessLevelLabel(value: AccessLevel): string {
   return accessLevelLabels[value];
 }
 
-export function roleLabel(value: Role): string {
-  return roleLabels[value];
-}
-
 export function qualificationLabel(value: TeacherQualificationStatus): string {
   return qualificationLabels[value];
-}
-
-export function accountStatusLabel(value: AccountStatus): string {
-  return accountStatusLabels[value];
-}
-
-export function formatTimestamp(value: string): string {
-  return new Date(value).toLocaleString("zh-CN", { hour12: false });
 }
 
 function rateLimitedMessage(error: ApiError): string {

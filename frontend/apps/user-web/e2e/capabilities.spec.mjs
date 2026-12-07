@@ -8,14 +8,20 @@ async function signIn(page, email) {
   await page.getByRole("button", { name: "登录", exact: true }).click();
 }
 
-test("a student keeps student capability and is refused the teacher area", async ({ page }) => {
+const nav = (page) => page.getByRole("navigation", { name: "主导航" });
+
+test("a student keeps the student entry and is refused the teacher area", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
 
   await signIn(page, "student@example.test");
   await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByText("学生能力：可用")).toBeVisible();
-  await expect(page.getByText("教师能力：不可用")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的空间", level: 1 })).toBeVisible();
+  await expect(nav(page).getByRole("link", { name: "教师工作区" })).toHaveCount(0);
+
+  await page.goto("/");
+  await expect(page.getByRole("main").getByRole("link", { name: "进入我的空间" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "教师工作区" })).toHaveCount(0);
 
   await page.goto("/teacher");
   await expect(page).toHaveURL(/\/account$/);
@@ -27,11 +33,15 @@ test("a teacher inherits student access and may open the teacher area", async ({
 
   await signIn(page, "teacher@example.test");
   await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByText("学生能力：可用")).toBeVisible();
-  await expect(page.getByText("教师能力：可用")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的空间", level: 1 })).toBeVisible();
+  await expect(nav(page).getByRole("link", { name: "教师工作区" })).toBeVisible();
+
+  await page.goto("/");
+  await expect(page.getByRole("main").getByRole("link", { name: "教师工作区" })).toBeVisible();
 
   await page.goto("/teacher");
   await expect(page.getByRole("heading", { name: "教师工作区", level: 1 })).toBeVisible();
+  await expect(page.getByText("暂无可管理的课程。")).toBeVisible();
 });
 
 test("a pending teacher only reaches the pending entry", async ({ page }) => {
@@ -40,7 +50,11 @@ test("a pending teacher only reaches the pending entry", async ({ page }) => {
 
   await signIn(page, "pending@example.test");
   await expect(page).toHaveURL(/\/pending$/);
-  await expect(page.getByRole("heading", { name: "教师资格待批", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "教师资格审核中", level: 1 })).toBeVisible();
+  await expect(nav(page).getByRole("link", { name: "审核状态" })).toBeVisible();
+
+  await page.goto("/");
+  await expect(page.getByRole("main").getByRole("link", { name: "查看审核状态" })).toBeVisible();
 
   await page.goto("/account");
   await expect(page).toHaveURL(/\/pending$/);

@@ -175,7 +175,11 @@ export function createAccountDouble() {
   };
 }
 
-function fail(route, failure) {
+async function fail(route, failure) {
+  // An optional delay keeps a response in flight so tests can observe the in-between state.
+  if (failure.delayMs) {
+    await new Promise((resolve) => setTimeout(resolve, failure.delayMs));
+  }
   return route.fulfill({
     status: failure.status,
     headers:
