@@ -163,11 +163,11 @@ class MaintenanceResetTest {
         var qa = mock(OssPurge.Inventory.class);
         var elasticsearch = mock(ElasticsearchReset.class);
         var searchPreview = new ElasticsearchReset.Preview("cluster", List.of("rag-chunks-gprod-first"));
-        var object = new OssPurge.Entry("object", "version", false);
-        var marker = new OssPurge.Entry("object", "marker", true);
+        String materialKey = "material-key";
+        String attachmentKey = "attachment-key";
         var empty = new OssPurge.Page(List.of(), null);
-        when(material.list(null)).thenReturn(new OssPurge.Page(List.of(object), null), empty);
-        when(qa.list(null)).thenReturn(new OssPurge.Page(List.of(marker), null), empty);
+        when(material.list(null)).thenReturn(new OssPurge.Page(List.of(materialKey), null), empty);
+        when(qa.list(null)).thenReturn(new OssPurge.Page(List.of(attachmentKey), null), empty);
 
         try (var probe = mockStatic(MessagingProbe.class); var runtime = mockStatic(AsyncRuntimeInitializer.class)) {
             runtime.when(() -> AsyncRuntimeInitializer.initialize(database)).thenAnswer(ignored -> {
@@ -179,7 +179,8 @@ class MaintenanceResetTest {
             order.verify(postgres).resetData();
             order.verify(rabbit).resetAndProvision();
             order.verify(redis).scan(any(ScanCursor.class), any(ScanArgs.class));
-            order.verify(material).delete(object);
+            order.verify(material).deleteBatch(List.of(materialKey));
+            order.verify(qa).deleteBatch(List.of(attachmentKey));
             order.verify(elasticsearch).clear(searchPreview);
             probe.verify(() -> MessagingProbe.verify(messaging));
             runtime.verify(() -> AsyncRuntimeInitializer.initialize(database));
