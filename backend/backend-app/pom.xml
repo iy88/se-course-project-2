@@ -14,6 +14,16 @@
     <dependencies>
         <dependency>
             <groupId>io.github.iy88.project2</groupId>
+            <artifactId>adapter-oss</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.twelvemonkeys.imageio</groupId>
+            <artifactId>imageio-webp</artifactId>
+            <version>3.12.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.iy88.project2</groupId>
             <artifactId>adapter-elasticsearch</artifactId>
             <version>${project.version}</version>
         </dependency>
