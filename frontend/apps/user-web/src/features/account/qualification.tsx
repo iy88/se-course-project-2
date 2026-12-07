@@ -5,9 +5,9 @@ import type { components } from "@project2/api-client";
 import { api } from "../../api";
 import { identityQuery, type Identity } from "../../identity";
 import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
-import { accountError, FormFeedback, FormProblem, submitValues, useAction, value } from "./form";
+import { accountError, FormProblem, submitValues, useAction, value } from "./form";
 
-type Props = { identity: Identity };
+type Props = { identity: Identity; showReviewStatus?: boolean };
 const pageSize = 10;
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 const statuses = { PENDING: "审核中", APPROVED: "已通过", REJECTED: "未通过" };
@@ -18,9 +18,10 @@ type HistoryProps = {
   history: UseQueryResult<ApplicationPage>;
   page: number;
   onPage: (page: number) => void;
+  showReviewStatus?: boolean;
 };
 
-export function Qualifications({ identity }: Props) {
+export function Qualifications({ identity, showReviewStatus }: Props) {
   const [page, setPage] = useState(1);
   const root = ["protected", identity.accountId, "qualifications"] as const;
   const client = useQueryClient();
@@ -71,8 +72,12 @@ export function Qualifications({ identity }: Props) {
           reapplying={identity.teacherQualificationStatus === "REJECTED"}
         />
       ) : null}
-      {!canApply ? <FormFeedback error={action.error} success={action.success} /> : null}
-      <ApplicationHistory history={history} page={page} onPage={setPage} />
+      <ApplicationHistory
+        history={history}
+        page={page}
+        onPage={setPage}
+        showReviewStatus={showReviewStatus}
+      />
     </>
   );
 }
@@ -103,7 +108,6 @@ function ApplicationForm({
             placeholder="介绍你的教学经历和计划开设的课程"
           />
         </div>
-        <FormFeedback error={action.error} success={action.success} />
         <button className="button account-inline-button" disabled={action.busy}>
           {action.busy ? "正在提交…" : button}
         </button>
@@ -112,11 +116,24 @@ function ApplicationForm({
   );
 }
 
-function ApplicationHistory({ history, page, onPage }: HistoryProps) {
+function ApplicationHistory({ history, page, onPage, showReviewStatus }: HistoryProps) {
   const result = history.data;
   return (
-    <section className="panel account-panel" aria-labelledby="qualification-history">
-      <h2 id="qualification-history">申请记录</h2>
+    <article
+      className="panel account-panel"
+      aria-labelledby={showReviewStatus ? "account-qualification-title" : "qualification-history"}
+    >
+      {showReviewStatus ? (
+        <>
+          <header className="qualification-review-summary">
+            <h2 id="account-qualification-title">教师资格审核中</h2>
+            <p className="muted">审核通过后，你可以进入教师工作区。</p>
+          </header>
+          <h3 id="qualification-history">申请记录</h3>
+        </>
+      ) : (
+        <h2 id="qualification-history">申请记录</h2>
+      )}
       {history.isPending ? <LoadingScreen label="正在加载申请记录…" /> : null}
       {history.isError ? (
         <RetryPanel
@@ -146,7 +163,7 @@ function ApplicationHistory({ history, page, onPage }: HistoryProps) {
           </button>
         </div>
       ) : null}
-    </section>
+    </article>
   );
 }
 

@@ -12,7 +12,7 @@ const ok = (route, json, status = 200) => route.fulfill({ status, json });
 
 async function fields(page) {
   await page.getByLabel("昵称").fill("小周");
-  await page.getByLabel("新密码", { exact: true }).fill(password);
+  await page.getByLabel("密码", { exact: true }).fill(password);
   await page.getByLabel("确认密码").fill(password);
   await page.getByLabel("验证码", { exact: true }).fill("123456");
 }
@@ -38,11 +38,13 @@ test("registers via entry CSRF, validates password confirmation, and returns to 
   await page.screenshot({ path: info.outputPath("registration.png"), fullPage: true });
   await page.getByLabel("邮箱").fill(email);
   await page.getByRole("button", { name: "发送验证码" }).click();
-  await expect(page.getByText("如该邮箱可用，验证码将发送至此地址。")).toBeVisible();
+  await expect(page.getByText("验证码发送请求已提交。若该邮箱可用，请查收邮件。")).toBeVisible();
   await fields(page);
   await page.getByLabel("确认密码").fill("different-pass");
   await page.getByRole("button", { name: "注册", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("两次输入的密码不一致。");
+  await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveText(
+    "两次输入的密码不一致。",
+  );
   expect(registration).toBeUndefined();
   await page.getByLabel("确认密码").fill(password);
   await page.getByRole("button", { name: "注册", exact: true }).click();
@@ -81,12 +83,14 @@ test("recovery uses the returned ID and preserves idempotency on transport retry
   await page.screenshot({ path: info.outputPath("recovery.png"), fullPage: true });
   await page.getByLabel("邮箱").fill(email);
   await page.getByRole("button", { name: "发送验证码" }).click();
-  await expect(page.getByText("如该邮箱可用，验证码将发送至此地址。")).toBeVisible();
+  await expect(page.getByText("验证码发送请求已提交。若该邮箱可用，请查收邮件。")).toBeVisible();
   await page.getByLabel("验证码").fill("123456");
   await page.getByLabel("新密码", { exact: true }).fill(password);
   await page.getByLabel("确认密码").fill(password);
   await page.getByRole("button", { name: "重置密码" }).click();
-  await expect(page.getByRole("alert")).toHaveText("服务暂不可用，请稍后重试。");
+  await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveText(
+    "服务暂不可用，请稍后重试。",
+  );
   await page.getByRole("button", { name: "重置密码" }).click();
   await expect(page.getByText("密码已重置，请使用新密码登录。")).toBeVisible();
   expect(keys).toHaveLength(2);
@@ -117,7 +121,7 @@ test("teacher activation fixes verification purpose on both entry writes", async
   await page.screenshot({ path: info.outputPath("activation.png"), fullPage: true });
   await page.getByLabel("邮箱").fill(email);
   await page.getByRole("button", { name: "发送验证码" }).click();
-  await expect(page.getByText("如该邮箱可用，验证码将发送至此地址。")).toBeVisible();
+  await expect(page.getByText("验证码发送请求已提交。若该邮箱可用，请查收邮件。")).toBeVisible();
   await fields(page);
   await page.getByRole("button", { name: "激活账号" }).click();
   await expect(page.getByText("教师账号已激活，请登录。")).toBeVisible();
@@ -159,7 +163,7 @@ test("shows rejection reason, accepts corrected application, and switches to the
     status = "PENDING";
     return ok(route, application(), 201);
   });
-  await page.goto("/qualification");
+  await page.goto("/teacher-qualification-applications");
   await expect(page.getByText("请补充授课经历。", { exact: false })).toBeVisible();
   await page.screenshot({ path: info.outputPath("qualification-rejected.png"), fullPage: true });
   await page.getByLabel("申请说明").fill("我有两年编程课助教经历。");
@@ -271,20 +275,21 @@ test("binds an avatar only after signed upload and confirmation; delete sends th
   await page.route("**/api/v1/account/profile", (route) => ok(route, current));
   await page.route("**/api/v1/account/profile/avatar-uploads", (route) => {
     const body = route.request().postDataJSON();
+    expect(body.mediaType).toBe("image/jpeg");
     expect(body.checksumAlgorithm).toBe("SHA-256");
     expect(body.checksum).toMatch(/^[a-f0-9]{64}$/);
     return ok(
       route,
       {
         uploadId: id,
-        putUrl: "https://upload.example.test/avatar.png",
-        requiredHeaders: { "content-type": "image/png" },
+        putUrl: "https://upload.example.test/avatar.jpg",
+        requiredHeaders: { "content-type": "image/jpeg" },
         expiresAt: expiry,
       },
       201,
     );
   });
-  await page.route("https://upload.example.test/avatar.png", (route) => {
+  await page.route("https://upload.example.test/avatar.jpg", (route) => {
     const headers = {
       "access-control-allow-origin": "*",
       "access-control-allow-methods": "PUT",
@@ -326,12 +331,34 @@ test("binds an avatar only after signed upload and confirmation; delete sends th
     }),
   );
   await page.goto("/account");
-  await page.getByLabel("头像图片").setInputFiles({
-    name: "avatar.png",
-    mimeType: "image/png",
-    buffer: Buffer.from("image-fixture"),
+  const base64 = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 280;
+    return canvas.toDataURL("image/png").split(",")[1];
   });
-  await page.getByRole("button", { name: "上传头像" }).click();
+  const avatar = page.getByRole("button", { name: "更换头像" });
+  async function selectAvatar() {
+    const choice = page.waitForEvent("filechooser");
+    await avatar.click();
+    await (
+      await choice
+    ).setFiles({
+      name: "avatar.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(base64, "base64"),
+    });
+  }
+
+  await selectAvatar();
+  const cropper = page.getByRole("dialog", { name: "裁剪头像" });
+  await expect(cropper).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(cropper).toHaveCount(0);
+  await expect(avatar).toBeFocused();
+  expect(uploaded).toBe(false);
+  await selectAvatar();
+  await cropper.getByRole("button", { name: "使用这张头像" }).click();
   await expect(page.getByText("头像已更新。")).toBeVisible();
   await page
     .getByRole("heading", { name: "账号资料" })

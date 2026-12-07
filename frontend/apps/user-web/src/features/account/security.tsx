@@ -14,9 +14,8 @@ import {
   CodeField,
   emailAddress,
   Field,
-  FormFeedback,
   FormProblem,
-  PasswordFields,
+  NewPasswordFields,
   readPassword,
   submitValues,
   useAction,
@@ -75,9 +74,8 @@ function PasswordSettings({ reauthenticate }: { reauthenticate: Reauthenticate }
             autoComplete="current-password"
             required
           />
-          <PasswordFields />
+          <NewPasswordFields />
           <p className="muted account-note">保存后需要重新登录。</p>
-          <FormFeedback error={action.error} success={action.success} />
           <button className="button account-inline-button">保存新密码</button>
         </fieldset>
       </form>
@@ -181,7 +179,6 @@ function EmailSettings({
               <button className="button account-inline-button">确认更换邮箱</button>
             </>
           ) : null}
-          <FormFeedback error={action.error} success={action.success} />
         </fieldset>
       </form>
     </section>

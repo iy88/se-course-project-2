@@ -30,7 +30,9 @@ test("wrong credentials show the credential error and keep the visitor on the fo
   await page.goto("/login");
   await fillCredentials(page, "student@example.test", "wrong-password-1");
 
-  await expect(page.getByRole("alert")).toContainText("邮箱或密码不正确。");
+  await expect(page.locator('[data-sonner-toast][data-type="error"]')).toContainText(
+    "邮箱或密码不正确。",
+  );
   await expect(page).toHaveURL(/\/login$/);
   await expect(refreshEntryButton(page)).toHaveCount(0);
 });
@@ -42,7 +44,9 @@ test("a disabled account is refused with its own message", async ({ page }) => {
   await page.goto("/login");
   await fillCredentials(page, "disabled@example.test", "mock-pass-1234");
 
-  await expect(page.getByRole("alert")).toContainText("该账号已停用，无法登录。");
+  await expect(page.locator('[data-sonner-toast][data-type="error"]')).toContainText(
+    "该账号已停用，无法登录。",
+  );
   await expect(page).toHaveURL(/\/login$/);
   await expect(refreshEntryButton(page)).toHaveCount(0);
 });
@@ -73,12 +77,14 @@ test("an expired entry token asks for fresh sign-in information", async ({ page 
   });
   await fillCredentials(page, "student@example.test", "mock-pass-1234");
 
-  await expect(page.getByRole("alert")).toContainText("登录校验已失效");
+  await expect(page.locator('[data-sonner-toast][data-type="error"]')).toContainText(
+    "登录校验已失效",
+  );
   await expect(refreshEntryButton(page)).toBeVisible();
 
   account.clearFailures();
   await refreshEntryButton(page).click();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0);
   await expect(page.getByLabel("邮箱")).toBeVisible();
 });
 
@@ -97,7 +103,9 @@ test("a rate-limited sign-in shows the retry window without estimating it", asyn
   await page.goto("/login");
   await fillCredentials(page, "student@example.test", "mock-pass-1234");
 
-  await expect(page.getByRole("alert")).toContainText("请 7 秒后再试。");
+  await expect(page.locator('[data-sonner-toast][data-type="error"]')).toContainText(
+    "请 7 秒后再试。",
+  );
   await expect(page.getByRole("button", { name: "登录", exact: true })).toBeEnabled();
   await expect(refreshEntryButton(page)).toHaveCount(0);
 });
@@ -118,6 +126,8 @@ test("a sign-in dependency failure is retryable and not reported as wrong creden
   await page.goto("/login");
   await fillCredentials(page, "student@example.test", "mock-pass-1234");
 
-  await expect(page.getByRole("alert")).toContainText("登录服务暂不可用，请稍后重试。");
+  await expect(page.locator('[data-sonner-toast][data-type="error"]')).toContainText(
+    "登录服务暂不可用，请稍后重试。",
+  );
   await expect(page.getByRole("button", { name: "登录", exact: true })).toBeEnabled();
 });

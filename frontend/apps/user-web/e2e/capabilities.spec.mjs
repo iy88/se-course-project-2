@@ -55,7 +55,7 @@ test("a pending teacher only reaches the pending entry", async ({ page }) => {
 
   await signIn(page, "pending@example.test");
   await expect(page).toHaveURL(/\/pending$/);
-  await expect(page.getByRole("heading", { name: "教师资格审核中", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "教师资格审核中", level: 2 })).toBeVisible();
   await expect(nav(page).getByRole("link", { name: "审核状态" })).toHaveCount(0);
 
   const menu = await openAccountMenu(page, "示例待批教师");

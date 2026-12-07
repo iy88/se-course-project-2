@@ -5,7 +5,7 @@ type PublicCourseCard = {
   coverUrl: string;
 };
 
-type PublicCourseGroup = {
+export type PublicCourseGroup = {
   id: string;
   title: string;
   courses: readonly PublicCourseCard[];
@@ -21,13 +21,19 @@ function CourseCard({ course }: { course: PublicCourseCard }) {
   );
 }
 
-export function Discovery({ groups = [] }: { groups?: readonly PublicCourseGroup[] }) {
+export function Discovery({
+  groups = [],
+  emptyMessage = "暂无公开课程。",
+}: {
+  groups?: readonly PublicCourseGroup[];
+  emptyMessage?: string;
+}) {
   const publishedGroups = groups.filter(({ courses }) => courses.length > 0);
   return (
     <section id="discover" className="discovery-section" aria-labelledby="discover-title">
       <h2 id="discover-title">发现课程</h2>
       {publishedGroups.length === 0 ? (
-        <p className="section-empty">暂无公开课程。</p>
+        <p className="section-empty">{emptyMessage}</p>
       ) : (
         publishedGroups.map((group) => (
           <div className="discovery-group" key={group.id}>

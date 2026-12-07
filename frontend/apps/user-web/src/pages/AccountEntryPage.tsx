@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { ApiError, type components } from "@project2/api-client";
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import { entryContextQuery } from "../identity";
+import { AccountCard } from "../components/SiteFrame";
 import { LoadingScreen, RetryPanel } from "../components/StatusPanel";
 import {
   accountError,
@@ -11,9 +12,9 @@ import {
   displayName,
   emailAddress,
   Field,
-  FormFeedback,
   FormProblem,
-  PasswordFields,
+  NewPasswordFields,
+  RegistrationPasswordFields,
   readPassword,
   submitValues,
   useAction,
@@ -39,7 +40,7 @@ const text = {
   },
   invite: {
     title: "激活教师账号",
-    intro: "使用收到邀请的邮箱和验证码。",
+    intro: "仅限收到管理员邀请的教师，请使用受邀邮箱完成验证。",
     button: "激活账号",
     done: "activated",
   },
@@ -54,19 +55,23 @@ const asLimit = (input: unknown) =>
 
 export function AccountEntryPage({ mode, redirectTo }: Props) {
   const entry = useQuery(entryContextQuery);
-  if (entry.isPending) return <LoadingScreen label="正在准备邮箱验证…" />;
-  if (entry.isError) {
-    return (
-      <RetryPanel
-        title="暂时无法验证"
-        message={accountError(entry.error)}
-        actionLabel="重试"
-        busy={entry.isFetching}
-        onRetry={() => void entry.refetch()}
-      />
-    );
-  }
-  return <EntryForm key={mode} mode={mode} redirectTo={redirectTo} entry={entry.data} />;
+  return (
+    <AccountCard returnToLogin={{ redirect: redirectTo }}>
+      {entry.isPending ? (
+        <LoadingScreen label="正在准备邮箱验证…" />
+      ) : entry.isError ? (
+        <RetryPanel
+          title="暂时无法验证"
+          message={accountError(entry.error)}
+          actionLabel="重试"
+          busy={entry.isFetching}
+          onRetry={() => void entry.refetch()}
+        />
+      ) : (
+        <EntryForm key={mode} mode={mode} redirectTo={redirectTo} entry={entry.data} />
+      )}
+    </AccountCard>
+  );
 }
 
 async function sendVerification(
@@ -151,7 +156,7 @@ function useEntryFlow({ mode, redirectTo, entry }: ReadyProps) {
         setReceipt(result.receipt);
         cooldown.start(result.seconds);
         setSent(true);
-        return "如该邮箱可用，验证码将发送至此地址。";
+        return "验证码发送请求已提交。若该邮箱可用，请查收邮件。";
       },
       (error) => {
         if (error instanceof ApiError && error.retryAfterSeconds)
@@ -180,55 +185,54 @@ function useEntryFlow({ mode, redirectTo, entry }: ReadyProps) {
 }
 
 function EntryForm(props: ReadyProps) {
-  const { mode, redirectTo, entry } = props;
+  const { mode, entry } = props;
   const { action, email, updateEmail, sendCode, sendLabel, cooling, submit } = useEntryFlow(props);
   const copy = text[mode];
   return (
-    <section className="auth">
-      <div className="auth-card auth-card-wide">
-        <header className="auth-head">
-          <h1>{copy.title}</h1>
-          <p className="lead">{copy.intro}</p>
-        </header>
-        <form className="form" onSubmit={submit}>
-          <fieldset disabled={action.busy} className="account-fields">
-            <Field
-              label="邮箱"
-              name="email"
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(event) => updateEmail(event.target.value)}
-              required
-            />
-            <div className="account-code-row">
-              <CodeField />
-              <button
-                type="button"
-                className="button button-secondary"
-                disabled={cooling}
-                onClick={sendCode}
-              >
-                {sendLabel}
-              </button>
-            </div>
-            {mode !== "recover" ? (
-              <Field label="昵称" name="displayName" autoComplete="nickname" required />
-            ) : null}
-            <PasswordFields
+    <>
+      <header className="auth-head">
+        <h1>{copy.title}</h1>
+        <p className="lead">{copy.intro}</p>
+      </header>
+      <form className="form" onSubmit={submit}>
+        <fieldset disabled={action.busy} className="account-fields">
+          <Field
+            label="邮箱"
+            name="email"
+            type="email"
+            autoComplete="username"
+            value={email}
+            onChange={(event) => updateEmail(event.target.value)}
+            required
+          />
+          <div className="account-code-row">
+            <CodeField />
+            <button
+              type="button"
+              className="button button-secondary"
+              disabled={cooling}
+              onClick={sendCode}
+            >
+              {sendLabel}
+            </button>
+          </div>
+          {mode !== "recover" ? (
+            <Field label="昵称" name="displayName" autoComplete="nickname" required />
+          ) : null}
+          {mode === "recover" ? (
+            <NewPasswordFields
               min={asLimit(entry.limits.passwordMinLength)}
               max={asLimit(entry.limits.passwordMaxLength)}
             />
-            <FormFeedback error={action.error} success={action.success} />
-            <button className="button button-block">{action.busy ? "处理中…" : copy.button}</button>
-          </fieldset>
-        </form>
-        <div className="account-entry-links">
-          <Link to="/login" search={{ redirect: redirectTo }}>
-            返回登录
-          </Link>
-        </div>
-      </div>
-    </section>
+          ) : (
+            <RegistrationPasswordFields
+              min={asLimit(entry.limits.passwordMinLength)}
+              max={asLimit(entry.limits.passwordMaxLength)}
+            />
+          )}
+          <button className="button button-block">{action.busy ? "处理中…" : copy.button}</button>
+        </fieldset>
+      </form>
+    </>
   );
 }

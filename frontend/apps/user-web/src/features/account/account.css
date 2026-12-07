@@ -2,23 +2,11 @@
   max-width: 480px;
 }
 
-.account-entry-links,
 .account-inline-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.55rem 1rem;
-}
-
-.account-entry-links {
-  padding-top: 0.85rem;
-  border-top: 1px solid var(--line);
-  font-size: 0.88rem;
-}
-
-.account-entry-links a,
-.account-page .page-head a {
-  text-underline-offset: 3px;
 }
 
 .account-fields {
@@ -45,6 +33,26 @@
 .account-page {
   max-width: 740px;
   margin-inline: auto;
+}
+
+.account-page.account-settings-page {
+  max-width: 1120px;
+}
+
+.account-settings-layout {
+  display: grid;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.account-settings-layout > * {
+  min-inline-size: 0;
+}
+
+@media (min-width: 850px) {
+  .account-settings-layout {
+    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
+  }
 }
 
 .account-panel h2 {
@@ -123,27 +131,53 @@
   }
 }
 
-.account-file-picker {
+.profile-avatar-controls {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+}
+
+.profile-avatar-picker {
   position: relative;
-}
-
-.account-file-picker input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
+  display: grid;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   cursor: pointer;
-  opacity: 0;
 }
 
-.account-file-picker:focus-within {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
+.profile-avatar-picker:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 
-.account-file-picker:has(:disabled) {
-  opacity: 0.6;
+.profile-avatar-edit {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  display: grid;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--brand);
+  color: #fff;
 }
 
-.account-file-name {
-  overflow-wrap: anywhere;
+.profile-avatar-edit svg {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+}
+
+.qualification-review-summary {
+  display: grid;
+  gap: 0.4rem;
+  padding-block-end: 0.85rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.qualification-review-summary + h3 {
+  font-size: 0.95rem;
 }

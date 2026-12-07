@@ -1,68 +1,65 @@
-import { Link } from "@tanstack/react-router";
-import { useRef } from "react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { useId, useRef, useState } from "react";
+import { courseCategories } from "../course-categories";
 
-type NavigationProps = {
-  home: "/" | "/dashboard";
-  teacher: boolean;
-};
-
-function ExploreLinks({ home, teacher, close }: NavigationProps & { close?: () => void }) {
-  return (
-    <>
-      {home === "/" ? (
-        <Link to="/" hash="discover" onClick={close}>
-          发现课程
-        </Link>
-      ) : (
-        <Link to="/account" onClick={close}>
-          账号设置
-        </Link>
-      )}
-      {home === "/" ? (
-        <Link to="/" hash="faq" onClick={close}>
-          常见问题
-        </Link>
-      ) : null}
-      {teacher ? (
-        <Link to="/teacher" onClick={close}>
-          教师工作区
-        </Link>
-      ) : null}
-    </>
-  );
-}
-
-export function DesktopNavigation({ home, teacher }: NavigationProps) {
-  const explore = useRef<HTMLDetailsElement>(null);
-  const close = () => explore.current?.removeAttribute("open");
+export function CourseNavigation({ teacher }: { teacher: boolean }) {
+  const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const close = () => panel.current?.hidePopover();
 
   return (
-    <nav aria-label="主导航" className="desktop-navigation">
-      {home === "/" ? (
-        <details
-          className="explore-menu"
-          ref={explore}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) close();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && explore.current?.open) {
-              close();
-              explore.current.querySelector("summary")?.focus();
-            }
-          }}
+    <nav aria-label="主导航" className="course-navigation">
+      <button
+        type="button"
+        className="explore-trigger"
+        popoverTarget={id}
+        onClick={(event) => {
+          const header = event.currentTarget.closest("header");
+          if (header)
+            panel.current?.style.setProperty(
+              "--explore-top",
+              `${header.getBoundingClientRect().bottom}px`,
+            );
+        }}
+      >
+        探索
+        <svg
+          viewBox="0 0 24 24"
+          width="20"
+          height="20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
         >
-          <summary>探索</summary>
-          <div className="explore-links">
-            <ExploreLinks home={home} teacher={false} close={close} />
-          </div>
-        </details>
-      ) : null}
-      {home === "/" ? (
-        <Link to="/" hash="questions" className="nav-link">
-          问答
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <div id={id} popover="auto" className="explore-panel" ref={panel}>
+        <h2>课程分类</h2>
+        <ul>
+          {courseCategories.map(({ id, title }) => (
+            <li key={id}>
+              <Link to="/courses" search={{ category: id }} onClick={close}>
+                {title}
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <Link
+          to="/courses"
+          search={{}}
+          onClick={close}
+          className="button button-secondary button-sm"
+        >
+          浏览全部课程
         </Link>
-      ) : null}
+      </div>
+      <Link to="/questions" className="nav-link" activeProps={{ className: "nav-link-active" }}>
+        问答
+      </Link>
       {teacher ? (
         <Link to="/teacher" className="nav-link" activeProps={{ className: "nav-link-active" }}>
           教师工作区
@@ -72,59 +69,115 @@ export function DesktopNavigation({ home, teacher }: NavigationProps) {
   );
 }
 
-export function MobileNavigation({ home, teacher }: NavigationProps) {
+function SearchIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <circle cx="10.5" cy="10.5" r="5.5" />
+      <path d="m15 15 4 4" />
+    </svg>
+  );
+}
+
+function SearchForm({
+  query,
+  onSearch,
+  focus,
+  onInput,
+}: {
+  query: string;
+  onSearch: (query: string) => void;
+  focus?: boolean;
+  onInput?: (value: string) => void;
+}) {
+  return (
+    <form
+      role="search"
+      aria-label="课程搜索"
+      className="course-search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSearch(String(new FormData(event.currentTarget).get("q") ?? "").trim());
+      }}
+    >
+      <input
+        type="search"
+        name="q"
+        aria-label="搜索课程"
+        placeholder="搜索课程"
+        defaultValue={query}
+        autoFocus={focus}
+        onChange={onInput ? (event) => onInput(event.currentTarget.value) : undefined}
+      />
+      <button type="submit" aria-label="搜索" className="course-search-submit">
+        <SearchIcon />
+      </button>
+    </form>
+  );
+}
+
+export function CourseSearch() {
+  const navigate = useNavigate();
+  const location = useRouterState({ select: (state) => state.location });
   const dialog = useRef<HTMLDialogElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const close = () => dialog.current?.close();
+  const [hasInput, setHasInput] = useState(false);
+  const id = useId();
+  const query =
+    location.pathname === "/courses" && typeof location.search.q === "string"
+      ? location.search.q
+      : "";
+
+  function search(q: string) {
+    dialog.current?.close();
+    void navigate({ to: "/courses", search: { q: q || undefined } });
+  }
 
   return (
-    <div className="mobile-navigation">
+    <div className="course-search-control">
+      <div className="course-search-desktop">
+        <SearchForm key={location.href} query={query} onSearch={search} />
+      </div>
       <button
-        className="navigation-icon"
         type="button"
-        aria-label="打开导航"
+        className="course-search-submit course-search-trigger"
+        aria-label="打开课程搜索"
         aria-haspopup="dialog"
-        ref={trigger}
+        aria-controls={id}
         onClick={() => dialog.current?.showModal()}
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          aria-hidden="true"
-        >
-          <path d="M3 6h18M3 12h18M3 18h18" />
-        </svg>
+        <SearchIcon />
       </button>
       <dialog
-        className="navigation-sheet"
-        aria-labelledby="mobile-nav-heading"
+        id={id}
         ref={dialog}
-        onClose={() => trigger.current?.focus({ preventScroll: true })}
+        className="course-search-dialog"
+        aria-label="搜索课程"
+        closedby={hasInput ? "none" : "any"}
+        onCancel={(event) => {
+          if (hasInput) event.preventDefault();
+        }}
+        onClick={(event) => {
+          if (!hasInput && event.target === event.currentTarget) event.currentTarget.close();
+        }}
+        onClose={(event) => {
+          event.currentTarget.querySelector("form")?.reset();
+          setHasInput(false);
+        }}
       >
-        <div className="navigation-sheet-header">
-          <h2 id="mobile-nav-heading">探索</h2>
-          <button className="navigation-icon" type="button" aria-label="关闭导航" onClick={close}>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <path d="m5 5 14 14M19 5 5 19" />
-            </svg>
-          </button>
-        </div>
-        <nav aria-label="移动导航" className="navigation-sheet-links">
-          <ExploreLinks home={home} teacher={teacher} close={close} />
-          {home === "/" ? (
-            <Link to="/" hash="questions" onClick={close}>
-              课程问答
-            </Link>
-          ) : null}
-        </nav>
+        <SearchForm
+          key={location.href}
+          query=""
+          onSearch={search}
+          onInput={(value) => setHasInput(value.length > 0)}
+          focus
+        />
+        <button
+          type="button"
+          className="button button-secondary"
+          disabled={hasInput}
+          onClick={() => dialog.current?.close()}
+        >
+          取消
+        </button>
       </dialog>
     </div>
   );

@@ -1,8 +1,8 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { AppHeader } from "./components/AppHeader";
-import { LoginHeader, SiteFooter } from "./components/SiteFrame";
+import { SiteFooter } from "./components/SiteFrame";
 import { IdentityFailure } from "./components/IdentityFailure";
-import { LoadingScreen, Notice } from "./components/StatusPanel";
+import { LoadingScreen } from "./components/StatusPanel";
 import { useIdentitySync, type IdentityCheck } from "./hooks/use-identity-sync";
 import { useSignOut } from "./hooks/use-sign-out";
 import { isProtectedPath, useIdentity } from "./identity";
@@ -37,14 +37,16 @@ export function AppShell() {
   const guarded = isProtectedPath(pathname);
   // Public pages keep their content: a failed identity check becomes a body notice, never a
   // header error, and the guarded panel stays the only prompt on guarded pages.
-  const login = ["/login", "/register", "/forgot-password", "/activate-teacher"].includes(pathname);
-  const publicFailure = !guarded && !login && session.status === "unavailable";
+  const accountEntry = ["/login", "/register", "/forgot-password", "/activate-teacher"].includes(
+    pathname.replace(/\/$/, ""),
+  );
+  const publicFailure = !guarded && !accountEntry && session.status === "unavailable";
 
   return (
     <SessionContext.Provider value={session}>
       <div className="app">
-        {login ? <LoginHeader /> : <AppHeader session={session} signOut={signOut} />}
-        <main className="app-main">
+        <AppHeader session={session} signOut={signOut} />
+        <main className={accountEntry ? "app-main auth-main" : "app-main"}>
           {publicFailure ? (
             <div className="notice notice-error app-notice" role="alert">
               {identityErrorMessage(session.error)}
@@ -53,7 +55,6 @@ export function AppShell() {
               </button>
             </div>
           ) : null}
-          {signOut.error ? <Notice tone="error">{signOut.error}</Notice> : null}
           {guarded && session.status === "checking" ? (
             <LoadingScreen label="正在确认登录状态…" />
           ) : guarded && session.status === "unavailable" ? (

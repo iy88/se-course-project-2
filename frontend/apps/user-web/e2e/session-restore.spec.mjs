@@ -76,6 +76,8 @@ test("a failed sign-out is not treated as success", async ({ page }) => {
 
   await page.goto("/account");
   await signOut(page, "示例学生");
-  await expect(page.getByRole("alert").first()).toContainText("退出未能确认，请重试。");
+  await expect(page.locator('[data-sonner-toast][data-type="error"]').first()).toContainText(
+    "退出未能确认，请重试。",
+  );
   await expect(page).toHaveURL(/\/account$/);
 });

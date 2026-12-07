@@ -1,14 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, type components } from "@project2/api-client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { identityQuery, type Identity } from "../../identity";
+import { ImageCropper } from "../../components/ImageCropper";
 import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
 import {
   accountError,
   displayName,
   Field,
-  FormFeedback,
   FormProblem,
   submitValues,
   useAction,
@@ -113,13 +113,6 @@ export function ProfileSettings({ identity }: { identity: Identity }) {
   return (
     <section className="panel account-panel" aria-labelledby="profile-title">
       <h2 id="profile-title">账号资料</h2>
-      <div className="profile">
-        <ProfileAvatar profile={query.data} identity={identity} large />
-        <div className="profile-text">
-          <p className="profile-name">{query.data?.displayName ?? identity.displayName}</p>
-          <p className="muted">{query.data?.email ?? identity.email}</p>
-        </div>
-      </div>
       {query.isPending ? <LoadingScreen label="正在加载账号资料…" /> : null}
       {query.isError ? (
         <RetryPanel
@@ -129,7 +122,9 @@ export function ProfileSettings({ identity }: { identity: Identity }) {
           busy={query.isFetching}
         />
       ) : null}
-      {query.data && !query.isError ? <ProfileActions profile={query.data} /> : null}
+      {query.data && !query.isError ? (
+        <ProfileActions profile={query.data} identity={identity} />
+      ) : null}
     </section>
   );
 }
@@ -149,15 +144,94 @@ function useProfileUpdates(accountId: string) {
   return { client, save, refreshAfterConflict };
 }
 
-function ProfileActions({ profile }: { profile: Profile }) {
+function ProfileActions({ profile, identity }: { profile: Profile; identity: Identity }) {
   const [name, setName] = useState(profile.displayName);
   const [file, setFile] = useState<File>();
+  const picker = useRef<HTMLInputElement>(null);
   const [stage, setStage] = useState("");
   const action = useAction();
   const { client, save, refreshAfterConflict } = useProfileUpdates(profile.accountId);
   useEffect(() => setName(profile.displayName), [profile.displayName]);
+  function uploadCropped(cropped: File) {
+    setFile(undefined);
+    void action.run(async () => {
+      try {
+        setStage("正在准备图片…");
+        save(await uploadAvatar(cropped, profile.revision, setStage));
+        return "头像已更新。";
+      } finally {
+        setStage("");
+      }
+    }, refreshAfterConflict);
+  }
+
   return (
     <>
+      <div className="profile">
+        <div className="profile-avatar-controls">
+          <button
+            type="button"
+            className="profile-avatar-picker"
+            onClick={() => picker.current?.click()}
+            disabled={action.busy}
+            aria-label="更换头像"
+          >
+            <ProfileAvatar profile={profile} identity={identity} large />
+            <span className="profile-avatar-edit" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="m15 5 4 4M4 20l4-.8L20 7.2a2.8 2.8 0 0 0-4-4L4.8 15.2Z" />
+              </svg>
+            </span>
+          </button>
+          <input
+            ref={picker}
+            type="file"
+            aria-label="头像图片"
+            accept={acceptedTypes.join(",")}
+            hidden
+            onChange={(event) => {
+              const selected = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (!selected) return;
+              if (
+                !acceptedTypes.includes(selected.type) ||
+                selected.size < 1 ||
+                selected.size > 5 * 1024 * 1024
+              ) {
+                void action.run(async () => {
+                  throw new FormProblem("请选择不超过 5 MB 的 JPG、PNG 或 WebP 图片。");
+                });
+                return;
+              }
+              setFile(selected);
+            }}
+          />
+          {profile.hasAvatar ? (
+            <button
+              type="button"
+              className="link-button"
+              disabled={action.busy}
+              onClick={() => {
+                void action.run(async () => {
+                  await api.account.deleteAvatar(profile.revision);
+                  await client.invalidateQueries({ queryKey: profileKey(profile.accountId) });
+                  client.removeQueries({ queryKey: avatarPrefix(profile.accountId) });
+                  return "已恢复默认头像。";
+                }, refreshAfterConflict);
+              }}
+            >
+              恢复默认头像
+            </button>
+          ) : null}
+        </div>
+        <div className="profile-text">
+          <p className="profile-name">{profile.displayName}</p>
+          <p className="muted">{profile.email}</p>
+        </div>
+      </div>
+      {file ? (
+        <ImageCropper file={file} onConfirm={uploadCropped} onCancel={() => setFile(undefined)} />
+      ) : null}
       <form
         className="form"
         onSubmit={(event) => {
@@ -187,64 +261,7 @@ function ProfileActions({ profile }: { profile: Profile }) {
           保存昵称
         </button>
       </form>
-      <form
-        className="form"
-        onSubmit={(event) => {
-          const { form } = submitValues(event);
-          if (!file) return;
-          void action.run(async () => {
-            try {
-              setStage("正在准备图片…");
-              save(await uploadAvatar(file, profile.revision, setStage));
-              form.reset();
-              setFile(undefined);
-              return "头像已更新。";
-            } finally {
-              setStage("");
-            }
-          }, refreshAfterConflict);
-        }}
-      >
-        <div className="account-inline-actions">
-          <label className="button button-secondary account-file-picker">
-            选择图片
-            <input
-              aria-label="头像图片"
-              name="avatar"
-              type="file"
-              accept={acceptedTypes.join(",")}
-              onChange={(event) => setFile(event.target.files?.[0])}
-              disabled={action.busy}
-            />
-          </label>
-          <span className="muted account-file-name">{file?.name ?? "未选择图片"}</span>
-        </div>
-        <small className="muted">JPG、PNG 或 WebP，最大 5 MB。</small>
-        <div className="account-inline-actions">
-          <button className="button account-inline-button" disabled={action.busy || !file}>
-            上传头像
-          </button>
-          {profile.hasAvatar ? (
-            <button
-              type="button"
-              className="button button-secondary"
-              disabled={action.busy}
-              onClick={() => {
-                void action.run(async () => {
-                  await api.account.deleteAvatar(profile.revision);
-                  await client.invalidateQueries({ queryKey: profileKey(profile.accountId) });
-                  client.removeQueries({ queryKey: avatarPrefix(profile.accountId) });
-                  return "已恢复默认头像。";
-                }, refreshAfterConflict);
-              }}
-            >
-              恢复默认头像
-            </button>
-          ) : null}
-        </div>
-      </form>
       {stage ? <p role="status">{stage}</p> : null}
-      <FormFeedback error={action.error} success={action.success} />
     </>
   );
 }

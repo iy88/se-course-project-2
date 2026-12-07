@@ -34,19 +34,3 @@ export function RetryPanel({
     </section>
   );
 }
-
-type NoticeProps = {
-  tone: "error" | "info";
-  children: React.ReactNode;
-};
-
-export function Notice({ tone, children }: NoticeProps) {
-  return (
-    <p
-      className={tone === "error" ? "notice notice-error" : "notice"}
-      role={tone === "error" ? "alert" : "status"}
-    >
-      {children}
-    </p>
-  );
-}

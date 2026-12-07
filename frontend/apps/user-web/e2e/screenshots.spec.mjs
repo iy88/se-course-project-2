@@ -35,10 +35,10 @@ test("captures the public entry and the sign-in states", async ({ page }) => {
   await page.goto("/");
   await capture(page, "01-home-anonymous");
   await capture(page, "02-home-anonymous-narrow", narrow);
-  await page.getByRole("button", { name: "打开导航" }).click();
-  await expect(page.getByRole("dialog", { name: "探索" })).toBeVisible();
+  await page.getByRole("button", { name: "探索" }).click();
+  await expect(page.getByRole("heading", { name: "课程分类" })).toBeVisible();
   await capture(page, "19-mobile-navigation", narrow, false);
-  await page.getByRole("button", { name: "关闭导航" }).click();
+  await page.keyboard.press("Escape");
 
   await page.setViewportSize(desktop);
   await page.goto("/login");
@@ -49,7 +49,7 @@ test("captures the public entry and the sign-in states", async ({ page }) => {
   await page.getByLabel("邮箱").fill("student@example.test");
   await page.getByLabel("密码").fill("wrong-password-1");
   await page.getByRole("button", { name: "登录", exact: true }).click();
-  await page.waitForSelector("[role=alert]");
+  await page.waitForSelector('[data-sonner-toast][data-type="error"]');
   await capture(page, "05-sign-in-invalid-credentials");
 
   await page.getByLabel("邮箱").fill("disabled@example.test");

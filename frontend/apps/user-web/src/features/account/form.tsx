@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type InputHTMLAttributes,
 } from "react";
-import { Notice } from "../../components/StatusPanel";
+import { toast } from "sonner";
 
 export function Field({
   label,
@@ -36,16 +36,22 @@ export function CodeField({ label = "验证码", name = "code" }: { label?: stri
   );
 }
 
-export function PasswordFields({ min = 12, max = 256 }: { min?: number; max?: number }) {
+export function RegistrationPasswordFields({
+  min = 12,
+  max = 256,
+}: {
+  min?: number;
+  max?: number;
+}) {
+  const hint = useId();
   return (
     <>
       <Field
-        label="新密码"
+        label="密码"
         name="password"
         type="password"
         autoComplete="new-password"
-        aria-label="新密码"
-        aria-describedby="account-password-hint"
+        aria-describedby={hint}
         required
       />
       <Field
@@ -55,7 +61,34 @@ export function PasswordFields({ min = 12, max = 256 }: { min?: number; max?: nu
         autoComplete="new-password"
         required
       />
-      <small id="account-password-hint" className="muted">
+      <small id={hint} className="muted">
+        使用 {min}–{max} 个字符。
+      </small>
+    </>
+  );
+}
+
+export function NewPasswordFields({ min = 12, max = 256 }: { min?: number; max?: number }) {
+  const hint = useId();
+  return (
+    <>
+      <Field
+        label="新密码"
+        name="password"
+        type="password"
+        autoComplete="new-password"
+        aria-label="新密码"
+        aria-describedby={hint}
+        required
+      />
+      <Field
+        label="确认密码"
+        name="confirmation"
+        type="password"
+        autoComplete="new-password"
+        required
+      />
+      <small id={hint} className="muted">
         使用 {min}–{max} 个字符。
       </small>
     </>
@@ -113,35 +146,26 @@ export function accountError(error: unknown) {
 export function useAction() {
   const inProgress = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const notification = useRef<string | number>(undefined);
 
   async function run(operation: () => Promise<string | void>, failed?: (error: unknown) => void) {
     if (inProgress.current) return;
     inProgress.current = true;
     setBusy(true);
-    setError("");
-    setSuccess("");
+    if (notification.current !== undefined) toast.dismiss(notification.current);
     try {
-      setSuccess((await operation()) ?? "");
+      const message = await operation();
+      if (message) notification.current = toast.info(message);
     } catch (cause) {
       failed?.(cause);
-      setError(accountError(cause));
+      notification.current = toast.error(accountError(cause));
     } finally {
       inProgress.current = false;
       setBusy(false);
     }
   }
 
-  return { busy, error, success, run };
-}
-
-export function FormFeedback({ error, success }: { error: string; success: string }) {
-  return error ? (
-    <Notice tone="error">{error}</Notice>
-  ) : success ? (
-    <Notice tone="info">{success}</Notice>
-  ) : null;
+  return { busy, run };
 }
 
 export function submitValues(event: FormEvent<HTMLFormElement>) {

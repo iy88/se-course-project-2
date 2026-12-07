@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { canUse } from "../identity";
 import { sessionIdentity, type SessionState } from "../session";
 import { AccountMenu } from "./AccountMenu";
-import { DesktopNavigation, MobileNavigation } from "./CourseNavigation";
+import { CourseNavigation, CourseSearch } from "./CourseNavigation";
 import { Brand } from "./SiteFrame";
 
 type Props = {
@@ -17,14 +17,13 @@ export function AppHeader({ session, signOut }: Props) {
   const identity = sessionIdentity(session);
   const student = identity !== null && canUse(identity, "student");
   const teacher = identity !== null && canUse(identity, "teacher");
-  const home = student ? "/dashboard" : "/";
 
   return (
     <header className="app-header">
       <div className="app-header-inner site-width">
-        <MobileNavigation home={home} teacher={teacher} />
         <Brand signedIn={student} />
-        <DesktopNavigation home={home} teacher={teacher} />
+        <CourseNavigation teacher={teacher} />
+        <CourseSearch />
         <div className="account-bar">
           {identity ? (
             <AccountMenu

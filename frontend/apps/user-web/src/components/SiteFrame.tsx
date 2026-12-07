@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 
 export function Brand({ signedIn = false }: { signedIn?: boolean }) {
@@ -20,10 +21,26 @@ export function SiteFooter() {
   );
 }
 
-export function LoginHeader() {
+type AccountCardProps = {
+  children: ReactNode;
+  returnToLogin?: { redirect?: string };
+};
+
+export function AccountCard({ children, returnToLogin }: AccountCardProps) {
+  const cardClass = returnToLogin ? "auth-card auth-card-wide" : "auth-card";
   return (
-    <header className="login-header site-width">
-      <Brand />
-    </header>
+    <section className="auth">
+      <div className={cardClass}>
+        {returnToLogin ? (
+          <div className="auth-card-navigation">
+            <Link to="/login" search={returnToLogin} className="auth-back-link">
+              <span aria-hidden="true">←</span>
+              返回登录
+            </Link>
+          </div>
+        ) : null}
+        {children}
+      </div>
+    </section>
   );
 }

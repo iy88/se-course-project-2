@@ -13,7 +13,7 @@ export type AppPath =
   | "/account"
   | "/teacher"
   | "/pending"
-  | "/qualification";
+  | "/teacher-qualification-applications";
 
 export type Capability = "student" | "teacher";
 
@@ -43,12 +43,17 @@ export const protectedPaths: readonly AppPath[] = [
   "/account",
   "/teacher",
   "/pending",
-  "/qualification",
+  "/teacher-qualification-applications",
 ];
 
 export function isProtectedPath(
   pathname: string,
-): pathname is "/dashboard" | "/account" | "/teacher" | "/pending" | "/qualification" {
+): pathname is
+  | "/dashboard"
+  | "/account"
+  | "/teacher"
+  | "/pending"
+  | "/teacher-qualification-applications" {
   return (protectedPaths as readonly string[]).includes(pathname);
 }
 
@@ -56,7 +61,7 @@ export function canEnter(identity: Identity, path: AppPath): boolean {
   switch (path) {
     case "/dashboard":
     case "/account":
-    case "/qualification":
+    case "/teacher-qualification-applications":
       return canUse(identity, "student");
     case "/teacher":
       return canUse(identity, "teacher");

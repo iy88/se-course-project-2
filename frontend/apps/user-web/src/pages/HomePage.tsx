@@ -1,4 +1,6 @@
 import { Link, Navigate } from "@tanstack/react-router";
+import courseQa from "../assets/landing-course-qa.webp";
+import studyProgress from "../assets/landing-study-progress.webp";
 import { Discovery } from "../components/Discovery";
 import { canUse } from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
@@ -16,15 +18,12 @@ function HomeHero({ pending }: { pending: boolean }) {
         <div className="hero-copy">
           <h1>选一门课，开始学</h1>
           <p>按课程找讲义和课件。遇到不懂的地方，也可以直接问。</p>
-          <Link to="/" hash="discover" className="button hero-action">
-            浏览课程
-          </Link>
           {pending ? (
-            <Link to="/pending" className="hero-secondary">
+            <Link to="/pending" className="button hero-action">
               查看审核状态
             </Link>
           ) : (
-            <Link to="/login" search={{}} className="hero-secondary">
+            <Link to="/login" search={{}} className="button hero-action">
               登录
             </Link>
           )}
@@ -35,32 +34,44 @@ function HomeHero({ pending }: { pending: boolean }) {
   );
 }
 
+function CourseQuestionsPreview() {
+  return (
+    <section id="questions" className="landing-feature">
+      <div>
+        <p className="feature-kicker">课程问答</p>
+        <h2>看不懂的地方，直接问</h2>
+        <p>课笺会标出参考章节，你可以点开看原文。</p>
+      </div>
+      <img
+        className="feature-example"
+        src={courseQa}
+        alt="课程问答示意：广度优先搜索从起点出发，按层访问节点，回答引用《数据结构》第 3 章。"
+        width={1080}
+        height={720}
+        loading="lazy"
+      />
+    </section>
+  );
+}
+
 function LandingFeatures() {
   return (
     <>
-      <section id="questions" className="landing-feature">
-        <div>
-          <p className="feature-kicker">课程问答</p>
-          <h2>看不懂的地方，直接问</h2>
-          <p>课笺会标出参考章节，你可以点开看原文。</p>
-        </div>
-        <div className="feature-example" aria-hidden="true">
-          <span>问</span>
-          <strong>什么是广度优先搜索？</strong>
-          <small>参考：数据结构 · 第 3 章</small>
-        </div>
-      </section>
+      <CourseQuestionsPreview />
       <section className="landing-feature feature-reverse">
         <div>
           <p className="feature-kicker">学习进度</p>
           <h2>上次学到哪，这次接着学</h2>
           <p>不用翻找，打开课程就能回到上次的位置。</p>
         </div>
-        <div className="feature-example" aria-hidden="true">
-          <span>学习目录</span>
-          <strong>图的遍历</strong>
-          <small>第 3 章 · 上次学习的位置</small>
-        </div>
+        <img
+          className="feature-example"
+          src={studyProgress}
+          alt="学习进度示意：《数据结构》目录标出上次学习的位置，可从第 3 章「图的遍历」继续。"
+          width={1080}
+          height={720}
+          loading="lazy"
+        />
       </section>
     </>
   );

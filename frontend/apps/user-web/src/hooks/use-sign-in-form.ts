@@ -1,5 +1,6 @@
+import { toast } from "sonner";
 import { ApiError } from "@project2/api-client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { api } from "../api";
@@ -18,8 +19,7 @@ export function useSignInForm(redirectTo: string | undefined) {
   const queryClient = useQueryClient();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [formError, setFormError] = useState<string | undefined>(undefined);
-  const [signInError, setSignInError] = useState<string | undefined>(undefined);
+  const errorToast = useRef<string | number>(undefined);
   const [entryExpired, setEntryExpired] = useState(false);
 
   const entryContext = useQuery(entryContextQuery);
@@ -37,14 +37,13 @@ export function useSignInForm(redirectTo: string | undefined) {
     onSuccess: (identity: Identity) => {
       queryClient.setQueryData(identityQueryKey, identity);
       publishIdentityEvent({ type: "signed-in", issuedAt: identity.session.issuedAt });
-      setSignInError(undefined);
       setEntryExpired(false);
       void router.navigate({ to: resolvePostLoginPath(identity, redirectTo) });
     },
     // Only an expired entry token has a useful next step; credential, disabled and rate-limit
     // failures ask the visitor to act on the form itself.
     onError: (error) => {
-      setSignInError(signInErrorMessage(error));
+      errorToast.current = toast.error(signInErrorMessage(error));
       setEntryExpired(error instanceof ApiError && error.code === "CSRF_INVALID");
     },
   });
@@ -59,21 +58,25 @@ export function useSignInForm(redirectTo: string | undefined) {
     return undefined;
   }
 
+  function clearError() {
+    if (errorToast.current !== undefined) toast.dismiss(errorToast.current);
+    setEntryExpired(false);
+  }
+
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    clearError();
     const message = validate();
-    setFormError(message);
-    setSignInError(undefined);
-    setEntryExpired(false);
-    if (!message) {
+    if (message) {
+      errorToast.current = toast.error(message);
+    } else {
       signIn.mutate();
     }
   }
 
   function refreshEntryContext() {
     queryClient.removeQueries({ queryKey: entryContextQuery.queryKey });
-    setSignInError(undefined);
-    setEntryExpired(false);
+    clearError();
     void entryContext.refetch();
   }
 
@@ -82,8 +85,6 @@ export function useSignInForm(redirectTo: string | undefined) {
     password,
     setEmail,
     setPassword,
-    formError,
-    signInError,
     entryExpired,
     entryContext,
     signingIn: signIn.isPending,
