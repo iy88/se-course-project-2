@@ -45,6 +45,7 @@ class PostgresqlInitIT {
                     """, Boolean.class));
             assertTrue(jdbc.queryForObject(
                     "SELECT to_regclass('public.async_runtime_state') IS NOT NULL", Boolean.class));
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
             assertEquals(0, initializer.initialize(adminSettings.username(), adminPassword));
 
             // The generated names contain only fixed ASCII prefixes and UUID hex digits.

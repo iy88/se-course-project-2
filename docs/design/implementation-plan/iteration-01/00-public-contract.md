@@ -30,12 +30,12 @@ I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`�
 
 | 顺序 | 归属 | 文件和跨任务约束 |
 | --- | --- | --- |
-| 1 | I01-01 | `V20261207040000__account_create_account.sql`，创建 `public.account`，主键为 `id uuid PRIMARY KEY`。 |
+| 1 | I01-00 | [`V20261207040000__account_create_account.sql`](../../../../backend/database-migrations/src/main/resources/db/migration/V20261207040000__account_create_account.sql) 是正式账号表迁移，创建 `public.account`，主键为 `id uuid PRIMARY KEY`，不插入账号。 |
 | 2 | I01-02 | `V20261207040100__account_create_session_tables.sql`，创建 `public.session_guard`、`public.session_revocation`；会话外键为 `session_guard.account_id uuid NOT NULL REFERENCES public.account(id)`。 |
 
-两个编号为本轮在共享 Flyway 预留的 UTC 版本。两项可并行实现；只有依赖外键的空库验收和会话迁移合入要等账号 SQL 先进入 `main`，不等待账号仓储或两端实现。启用正式会话端点的应用装配另有一个合入前置：I01-01 的生产 Bean 已进入 `main`。I01-02 在正式迁移后的隔离库从测试代码插入所需合成账号，账号接口仍用替身。默认迁移、应用启动和生产 `db seed` 都不装载测试对象或数据。
+两项使用同一份 I01-00 正式账号表。会话 SQL 版本排在账号表后是 Flyway 的执行顺序，不是两个子任务的合入顺序。I01-02 在隔离空库执行正式迁移，再从测试代码插入本用例所需账号数据；不依赖 I01-01 的实现，也不创建替代账号表。默认迁移、应用启动和生产 `db seed` 均不装载测试对象或数据。
 
-I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `AccountSessionIdentity` Bean，由账号模块自行装配仓储和数据库访问依赖。I01-02 只注入公开接口，不指定实现类、构造参数或仓储类型；账号 Bean 尚未合入时，接口和会话逻辑通过测试装配独立验收。测试替身不能成为正式应用的回退实现。
+I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `AccountSessionIdentity` Bean，由账号模块自行装配仓储和数据库访问。I01-02 通过 [AccountIdentityProvider](../../../../backend/backend-app/src/main/java/io/github/iy88/project2/http/AccountIdentityProvider.java) 按请求取得接口，不在启动或构造阶段强制解析，也不依赖具体类。A-02 和 A-03 在实际需要账号身份但 Bean 缺席或账号存储故障时返回 503 `DEPENDENCY_UNAVAILABLE`，不签发 Cookie、不返回身份；不依赖账号的入口／注销路径仍照各自规则执行。测试替身仅用于测试。两项合入并重新构建启动后由 Spring 自动装配，不需要第三个对接 PR。
 
 ## HTTP 契约
 
@@ -44,8 +44,8 @@ I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `Account
 | 操作 | 请求与权限 | 成功 | 拒绝／故障 |
 | --- | --- | --- | --- |
 | A-00 `GET /account/entry-context` | 公开入口，无请求体 | 200 `{csrfToken,expiresAt,limits:{passwordMinLength,passwordMaxLength,displayNameMaxLength}}`，设置入口 Cookie | 429 `ACCOUNT_ENTRY_RATE_LIMITED`；503 `DEPENDENCY_UNAVAILABLE` |
-| A-02 `POST /account/session` | JSON `{email,password}`、入口 Cookie、匹配的 Origin 与 `X-CSRF-Token` | 200 `IdentityView`，设置 Session、CSRF Cookie，清除入口 Cookie | 400 `INVALID_REQUEST`（JSON 语法错误）；401 `INVALID_CREDENTIALS`；403 `CSRF_INVALID`／`ACCOUNT_DISABLED`；422 `INPUT_INVALID`；429 `ACCOUNT_ENTRY_RATE_LIMITED`；503 `AUTHENTICATION_UNAVAILABLE`（Redis）／`DEPENDENCY_UNAVAILABLE`（PostgreSQL） |
-| A-03 `GET /account/session` | 有效 Session，无请求体 | 200 `IdentityView`，可按续期间隔更新空闲到期 | 401 `AUTHENTICATION_REQUIRED`；503 `AUTHENTICATION_UNAVAILABLE`（Redis）／`DEPENDENCY_UNAVAILABLE`（PostgreSQL） |
+| A-02 `POST /account/session` | JSON `{email,password}`、入口 Cookie、匹配的 Origin 与 `X-CSRF-Token` | 200 `IdentityView`，设置 Session、CSRF Cookie，清除入口 Cookie | 400 `INVALID_REQUEST`（JSON 语法错误）；401 `INVALID_CREDENTIALS`；403 `CSRF_INVALID`／`ACCOUNT_DISABLED`；422 `INPUT_INVALID`；429 `ACCOUNT_ENTRY_RATE_LIMITED`；503 `AUTHENTICATION_UNAVAILABLE`（Redis）／`DEPENDENCY_UNAVAILABLE`（PostgreSQL 或账号服务未接入） |
+| A-03 `GET /account/session` | 有效 Session，无请求体 | 200 `IdentityView`，可按续期间隔更新空闲到期 | 401 `AUTHENTICATION_REQUIRED`；503 `AUTHENTICATION_UNAVAILABLE`（Redis）／`DEPENDENCY_UNAVAILABLE`（PostgreSQL 或账号服务未接入） |
 | A-04 `DELETE /account/session` | 匿名或已登录，无请求体，校验 Origin | 204 空响应并清除 Session、CSRF Cookie；无会话或重复注销同样返回 204 | 403 `CSRF_INVALID`；无法确认持久撤销时 503 `DEPENDENCY_UNAVAILABLE` |
 
 入口签发默认每 IP 每分钟 60 次；登录默认每 10 分钟 IP 60 次、规范化邮箱及签名入口各 10 次，两端与实例共享 Redis 配额。A-02 先验证入口，语义校验和限流均须在凭据检查前完成；请求被限流时不会建立会话。429 返回整数秒 `Retry-After`，取触发限制中最晚解除的时间。共享客户端在 429 时将合法正整数秒数映射到 `ApiError.retryAfterSeconds`。响应头缺失或不合法时字段为 `undefined`，客户端只提示稍后手动重试，不估算等待时间或自动重放登录。
