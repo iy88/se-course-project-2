@@ -100,7 +100,7 @@ class ApiSecurity implements HandlerInterceptor {
         }
     }
 
-    private static String cookie(HttpServletRequest request, String name) {
+    static String cookie(HttpServletRequest request, String name) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) {
             return null;
@@ -110,7 +110,7 @@ class ApiSecurity implements HandlerInterceptor {
                 ? matches.getFirst().getValue() : null;
     }
 
-    private static String header(HttpServletRequest request, String name) {
+    static String header(HttpServletRequest request, String name) {
         var values = request.getHeaders(name);
         if (!values.hasMoreElements()) {
             return null;
