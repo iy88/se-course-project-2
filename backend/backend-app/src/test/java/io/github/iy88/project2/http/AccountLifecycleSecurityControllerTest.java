@@ -25,7 +25,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class AccountLifecycleSecurityControllerTest {
     private static final String ORIGIN = "https://user.example.test";
-    private static final String URL = ORIGIN + "/api/v1/account";
+    private static final String URL = ORIGIN + ":443/api/v1/account";
     private static final String EMAIL = "student@example.test";
     private static final String NEXT = "new@example.test";
     private static final String PASSWORD = "synthetic-test-password";
