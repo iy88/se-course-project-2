@@ -36,6 +36,7 @@ type Options = {
   csrf?: { entryToken: string } | "origin-only";
   signal?: AbortSignal;
   handleUnauthorized?: boolean;
+  headers?: { "Idempotency-Key"?: string; "If-Match"?: string };
 };
 
 const prefix = "/api/v1";
@@ -110,7 +111,7 @@ export function createApiClient(onUnauthorized?: () => void) {
         data: options.body,
         signal: options.signal,
         withXSRFToken: write && options.csrf === undefined,
-        headers: entry === undefined ? undefined : { [csrfHeader]: entry },
+        headers: { ...options.headers, ...(entry === undefined ? {} : { [csrfHeader]: entry }) },
       });
       return response.data;
     } catch (error) {
@@ -126,7 +127,9 @@ export function createApiClient(onUnauthorized?: () => void) {
 
   return {
     request,
+    adminAccounts: adminAccountMethods(request),
     account: {
+      ...accountLifecycleMethods(request),
       entryContext: () => request<components["schemas"]["EntryContext"]>("/account/entry-context"),
       session: () =>
         request<components["schemas"]["IdentityView"]>("/account/session", {
@@ -141,5 +144,141 @@ export function createApiClient(onUnauthorized?: () => void) {
         }),
       signOut: () => request<void>("/account/session", { method: "DELETE", csrf: "origin-only" }),
     },
+  };
+}
+
+type AccountRequest = <T>(path: string, options?: Options) => Promise<T>;
+type Schemas = components["schemas"];
+type PageQuery = { page?: number; size?: number; sort?: string };
+type AccountListQuery = PageQuery & {
+  query?: string;
+  role?: Schemas["AccountRole"];
+  teacherQualificationStatus?: Schemas["TeacherQualificationStatus"];
+  accountStatus?: Schemas["AccountStatus"];
+};
+type ApplicationListQuery = PageQuery & { applicationStatus?: Schemas["TeacherApplicationStatus"] };
+
+function entryWrite(body: unknown, token: string, idempotencyKey?: string): Options {
+  return {
+    body,
+    method: "POST",
+    csrf: { entryToken: token },
+    ...(idempotencyKey === undefined ? {} : { headers: { "Idempotency-Key": idempotencyKey } }),
+    handleUnauthorized: false,
+  };
+}
+
+function segment(id: string): string {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(id)) {
+    throw new TypeError("Expected a UUID resource identifier.");
+  }
+  return encodeURIComponent(id);
+}
+
+function revisionTag(revision: number): string {
+  if (!Number.isSafeInteger(revision) || revision < 1) throw new TypeError("Invalid revision.");
+  return `"${revision}"`;
+}
+
+function accountLifecycleMethods(request: AccountRequest) {
+  return {
+    register: (body: Schemas["RegisterAccountRequest"], token: string) =>
+      request<Schemas["AccountSummary"]>("/accounts", entryWrite(body, token)),
+    activateInvitation: (body: Schemas["ActivateInvitationRequest"], token: string) =>
+      request<Schemas["AccountSummary"]>("/account/invitations/activate", entryWrite(body, token)),
+    requestEntryCode: (body: Schemas["EntryVerificationRequest"], token: string) =>
+      request<Schemas["VerificationCooldown"]>(
+        "/account/email-verifications",
+        entryWrite(body, token),
+      ),
+    requestPasswordResetCode: (
+      body: Schemas["PasswordResetVerificationRequest"],
+      token: string,
+      key: string,
+    ) =>
+      request<Schemas["PasswordResetVerification"]>(
+        "/account/email-verifications",
+        entryWrite(body, token, key),
+      ),
+    requestEmailChangeCodes: (body: Schemas["EmailChangeVerificationRequest"], key: string) =>
+      request<Schemas["EmailChangeVerification"]>("/account/email-verifications", {
+        method: "POST",
+        body,
+        headers: { "Idempotency-Key": key },
+      }),
+    changePassword: (body: Schemas["ChangePasswordRequest"]) =>
+      request<void>("/account/password", { method: "PUT", body }),
+    resetPassword: (body: Schemas["ResetPasswordRequest"], token: string, key: string) =>
+      request<void>("/account/password-resets", entryWrite(body, token, key)),
+    changeEmail: (body: Schemas["ChangeEmailRequest"], key: string) =>
+      request<Schemas["ChangedEmail"]>("/account/email", {
+        method: "PUT",
+        body,
+        headers: { "Idempotency-Key": key },
+      }),
+    submitTeacherApplication: (body: Schemas["TeacherApplicationRequest"]) =>
+      request<Schemas["MyTeacherApplicationView"]>("/account/teacher-applications", {
+        method: "POST",
+        body,
+      }),
+    listTeacherApplications: (query?: PageQuery) =>
+      request<Schemas["MyTeacherApplicationViewPage"]>("/account/teacher-applications", { query }),
+    profile: () => request<Schemas["AccountProfile"]>("/account/profile"),
+    updateProfile: (body: Schemas["ChangeProfileRequest"]) =>
+      request<Schemas["AccountProfile"]>("/account/profile", { method: "PATCH", body }),
+    setAvatar: (body: Schemas["SetAvatarRequest"]) =>
+      request<Schemas["AccountProfile"]>("/account/profile/avatar", { method: "PUT", body }),
+    deleteAvatar: (revision: number) =>
+      request<void>("/account/profile/avatar", {
+        method: "DELETE",
+        headers: { "If-Match": revisionTag(revision) },
+      }),
+    avatarUrl: () => request<Schemas["AvatarUrl"]>("/account/profile/avatar"),
+    beginAvatarUpload: (body: Schemas["AvatarUploadRequest"]) =>
+      request<Schemas["AvatarUploadTicket"]>("/account/profile/avatar-uploads", {
+        method: "POST",
+        body,
+      }),
+    confirmAvatarUpload: (uploadId: string) =>
+      request<Schemas["AvatarUploadReceipt"]>(
+        `/account/profile/avatar-uploads/${segment(uploadId)}/confirm`,
+        { method: "POST" },
+      ),
+  };
+}
+
+function adminAccountMethods(request: AccountRequest) {
+  const accounts = "/admin/accounts";
+  const applications = "/admin/teacher-applications";
+  return {
+    list: (query?: AccountListQuery) =>
+      request<Schemas["AdminAccountViewPage"]>(accounts, { query }),
+    detail: (id: string) => request<Schemas["AdminAccountView"]>(`${accounts}/${segment(id)}`),
+    enable: (id: string, body: Schemas["ChangeAccountStatusRequest"]) =>
+      request<Schemas["AdminAccountView"]>(`${accounts}/${segment(id)}/enable`, {
+        method: "POST",
+        body,
+      }),
+    disable: (id: string, body: Schemas["ChangeAccountStatusRequest"]) =>
+      request<Schemas["AdminAccountView"]>(`${accounts}/${segment(id)}/disable`, {
+        method: "POST",
+        body,
+      }),
+    inviteTeacher: (body: Schemas["InviteTeacherRequest"]) =>
+      request<Schemas["TeacherInvitation"]>(`${accounts}/teachers`, { method: "POST", body }),
+    listApplications: (query?: ApplicationListQuery) =>
+      request<Schemas["AdminTeacherApplicationViewPage"]>(applications, { query }),
+    applicationDetail: (id: string) =>
+      request<Schemas["AdminTeacherApplicationView"]>(`${applications}/${segment(id)}`),
+    approveApplication: (id: string, body: Schemas["ApproveTeacherApplication"]) =>
+      request<Schemas["TeacherDecisionResult"]>(`${applications}/${segment(id)}/approve`, {
+        method: "POST",
+        body,
+      }),
+    rejectApplication: (id: string, body: Schemas["RejectTeacherApplication"]) =>
+      request<Schemas["TeacherDecisionResult"]>(`${applications}/${segment(id)}/reject`, {
+        method: "POST",
+        body,
+      }),
   };
 }
