@@ -1,0 +1,192 @@
+import { ApiError } from "@project2/api-client";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type InputHTMLAttributes,
+} from "react";
+import { Notice } from "../../components/StatusPanel";
+
+export function Field({
+  label,
+  ...props
+}: InputHTMLAttributes<HTMLInputElement> & { label: string }) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <input id={id} {...props} />
+    </div>
+  );
+}
+
+export function CodeField({ label = "验证码", name = "code" }: { label?: string; name?: string }) {
+  return (
+    <Field
+      label={label}
+      name={name}
+      inputMode="numeric"
+      autoComplete="one-time-code"
+      pattern="[0-9]{6}"
+      maxLength={6}
+      required
+    />
+  );
+}
+
+export function PasswordFields({ min = 12, max = 256 }: { min?: number; max?: number }) {
+  return (
+    <>
+      <Field
+        label="新密码"
+        name="password"
+        type="password"
+        autoComplete="new-password"
+        aria-label="新密码"
+        aria-describedby="account-password-hint"
+        required
+      />
+      <Field
+        label="确认密码"
+        name="confirmation"
+        type="password"
+        autoComplete="new-password"
+        required
+      />
+      <small id="account-password-hint" className="muted">
+        使用 {min}–{max} 个字符。
+      </small>
+    </>
+  );
+}
+
+export function value(data: FormData, name: string) {
+  return String(data.get(name) ?? "");
+}
+
+export function readPassword(data: FormData, min = 12, max = 256) {
+  const password = value(data, "password");
+  const length = [...password].length;
+  if (length < min || length > max) throw new FormProblem(`密码须为 ${min}–${max} 个字符。`);
+  if (password !== value(data, "confirmation")) throw new FormProblem("两次输入的密码不一致。");
+  return password;
+}
+
+export function emailAddress(raw: string) {
+  const email = raw.trim();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
+    throw new FormProblem("请输入有效的邮箱地址。");
+  }
+  return email;
+}
+
+export function displayName(raw: string, max = 64) {
+  const name = raw.trim();
+  if (name.length === 0 || [...name].length > max) {
+    throw new FormProblem(`昵称须为 1–${max} 个字符。`);
+  }
+  return name;
+}
+
+export class FormProblem extends Error {}
+
+export function accountError(error: unknown) {
+  if (error instanceof FormProblem) return error.message;
+  if (!(error instanceof ApiError)) return "暂时无法完成，请重试。";
+  if (error.status === 429) {
+    return error.retryAfterSeconds
+      ? `操作频繁，请在 ${error.retryAfterSeconds} 秒后重试。`
+      : "操作频繁，请稍后重试。";
+  }
+  if (error.code === "EMAIL_VERIFICATION_INVALID")
+    return "验证码不正确、已过期或已使用。请核对验证码，或重新发送。";
+  if (error.code === "CURRENT_PASSWORD_INVALID") return "当前密码不正确。";
+  if (error.code === "CSRF_INVALID") return "本次验证已失效，请刷新页面后重试。";
+  if (error.status === 503 || error.status === undefined) return "服务暂不可用，请稍后重试。";
+  if (error.status === 409 || error.status === 412)
+    return error.message || "账号信息已更新，请重新加载后重试。";
+  return error.message || "操作未完成，请核对后重试。";
+}
+
+export function useAction() {
+  const inProgress = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  async function run(operation: () => Promise<string | void>, failed?: (error: unknown) => void) {
+    if (inProgress.current) return;
+    inProgress.current = true;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      setSuccess((await operation()) ?? "");
+    } catch (cause) {
+      failed?.(cause);
+      setError(accountError(cause));
+    } finally {
+      inProgress.current = false;
+      setBusy(false);
+    }
+  }
+
+  return { busy, error, success, run };
+}
+
+export function FormFeedback({ error, success }: { error: string; success: string }) {
+  return error ? (
+    <Notice tone="error">{error}</Notice>
+  ) : success ? (
+    <Notice tone="info">{success}</Notice>
+  ) : null;
+}
+
+export function submitValues(event: FormEvent<HTMLFormElement>) {
+  event.preventDefault();
+  return { values: new FormData(event.currentTarget), form: event.currentTarget };
+}
+
+export function useCooldown() {
+  const [seconds, setSeconds] = useState(0);
+  const deadline = useRef(0);
+  useEffect(() => {
+    if (seconds <= 0) return;
+    const timeout = window.setTimeout(
+      () => setSeconds(Math.max(0, Math.ceil((deadline.current - Date.now()) / 1000))),
+      1000,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [seconds]);
+  return {
+    seconds,
+    start(duration: number) {
+      deadline.current = Date.now() + duration * 1000;
+      setSeconds(duration);
+    },
+  };
+}
+
+export function useRequestKeys() {
+  const keys = useRef(new Map<string, string>());
+  return {
+    async forAttempt(payload: string) {
+      const attempt = await requestFingerprint(payload);
+      const existing = keys.current.get(attempt);
+      if (existing) return existing;
+      const fresh = crypto.randomUUID();
+      keys.current.set(attempt, fresh);
+      return fresh;
+    },
+    async clear(payload: string) {
+      keys.current.delete(await requestFingerprint(payload));
+    },
+  };
+}
+
+async function requestFingerprint(payload: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}

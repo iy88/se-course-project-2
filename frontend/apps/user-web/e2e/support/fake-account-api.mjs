@@ -79,6 +79,28 @@ export const accounts = {
 
 export const csrfToken = "entry-csrf-token";
 
+async function attachProfileRoutes(page, state) {
+  await page.route("**/api/v1/account/profile", (route) => {
+    const identity = accounts[state.signedInEmail]?.identity;
+    if (!identity)
+      return fail(route, { status: 401, code: "AUTHENTICATION_REQUIRED", message: "需要登录。" });
+    const { accountId, displayName, email, revision } = identity;
+    return route.fulfill({
+      json: {
+        accountId,
+        displayName,
+        email,
+        revision,
+        hasAvatar: false,
+        emailVerifiedAt: session.issuedAt,
+      },
+    });
+  });
+  await page.route("**/api/v1/account/teacher-applications?**", (route) =>
+    route.fulfill({ json: { items: [], page: 1, size: 10, total: 0 } }),
+  );
+}
+
 export function createAccountDouble() {
   const state = {
     signedInEmail: null,
@@ -108,6 +130,7 @@ export function createAccountDouble() {
       });
     });
 
+    await attachProfileRoutes(page, state);
     await page.route("**/api/v1/account/session", async (route) => {
       const request = route.request();
       switch (request.method()) {

@@ -10,10 +10,12 @@ import { AppShell } from "./AppShell";
 import { IdentityFailure } from "./components/IdentityFailure";
 import { LoadingScreen } from "./components/StatusPanel";
 import { canEnter, entryPathOf, identityQuery, type Identity } from "./identity";
+import { AccountEntryPage } from "./pages/AccountEntryPage";
+import { QualificationPage } from "./pages/QualificationPage";
 import { AccountPage } from "./pages/AccountPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { HomePage } from "./pages/HomePage";
-import { LoginPage } from "./pages/LoginPage";
+import { LoginPage, loginNoticeOf } from "./pages/LoginPage";
 import { PendingPage } from "./pages/PendingPage";
 import { TeacherPage } from "./pages/TeacherPage";
 
@@ -63,16 +65,58 @@ const homeRoute = createRoute({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
-  validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
-    redirect: typeof search.redirect === "string" ? search.redirect : undefined,
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { redirect?: string; notice?: ReturnType<typeof loginNoticeOf> } => ({
+    redirect: redirectSearch(search).redirect,
+    notice: loginNoticeOf(search.notice),
   }),
   component: LoginRouteComponent,
 });
 
 function LoginRouteComponent() {
   const search = loginRoute.useSearch();
-  return <LoginPage redirectTo={search.redirect} />;
+  return <LoginPage redirectTo={search.redirect} notice={search.notice} />;
 }
+
+function redirectSearch(search: Record<string, unknown>): { redirect?: string } {
+  return { redirect: typeof search.redirect === "string" ? search.redirect : undefined };
+}
+
+const registrationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/register",
+  validateSearch: redirectSearch,
+  component: () => (
+    <AccountEntryPage mode="register" redirectTo={registrationRoute.useSearch().redirect} />
+  ),
+});
+const recoveryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/forgot-password",
+  validateSearch: redirectSearch,
+  component: () => (
+    <AccountEntryPage mode="recover" redirectTo={recoveryRoute.useSearch().redirect} />
+  ),
+});
+const invitationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/activate-teacher",
+  validateSearch: redirectSearch,
+  component: () => (
+    <AccountEntryPage mode="invite" redirectTo={invitationRoute.useSearch().redirect} />
+  ),
+});
+const qualificationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/qualification",
+  beforeLoad: async ({ context, location }) => {
+    const identity = await requireIdentity(context.queryClient, location.pathname);
+    if (!canEnter(identity, "/qualification")) throw redirect({ to: entryPathOf(identity) });
+  },
+  component: QualificationPage,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
 
 const dashboardRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -130,6 +174,10 @@ export function createAppRouter(queryClient: QueryClient) {
   const routeTree = rootRoute.addChildren([
     homeRoute,
     loginRoute,
+    registrationRoute,
+    recoveryRoute,
+    invitationRoute,
+    qualificationRoute,
     dashboardRoute,
     accountRoute,
     teacherRoute,

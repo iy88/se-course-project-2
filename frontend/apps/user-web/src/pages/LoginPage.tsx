@@ -1,11 +1,27 @@
+import { Link } from "@tanstack/react-router";
 import { useId } from "react";
 import { useSignInForm } from "../hooks/use-sign-in-form";
 import { entryContextErrorMessage } from "../messages";
 import { LoadingScreen, Notice, RetryPanel } from "../components/StatusPanel";
 
-type Props = { redirectTo: string | undefined };
+const loginNotices = {
+  registered: "注册成功，请登录。",
+  reset: "密码已重置，请使用新密码登录。",
+  activated: "教师账号已激活，请登录。",
+  password: "密码已修改，请重新登录。",
+  email: "邮箱已更新，请使用新邮箱登录。",
+} as const;
 
-export function LoginPage({ redirectTo }: Props) {
+type NoticeCode = keyof typeof loginNotices;
+export function loginNoticeOf(value: unknown): NoticeCode | undefined {
+  return typeof value === "string" && Object.hasOwn(loginNotices, value)
+    ? (value as NoticeCode)
+    : undefined;
+}
+
+type Props = { redirectTo: string | undefined; notice?: NoticeCode };
+
+export function LoginPage({ redirectTo, notice }: Props) {
   const form = useSignInForm(redirectTo);
   const emailId = useId();
   const passwordId = useId();
@@ -31,8 +47,9 @@ export function LoginPage({ redirectTo }: Props) {
       <div className="auth-card">
         <header className="auth-head">
           <h1>登录</h1>
-          <p className="lead">使用已开通的账号登录。</p>
+          <p className="lead">使用你的邮箱和密码登录。</p>
         </header>
+        {notice ? <Notice tone="info">{loginNotices[notice]}</Notice> : null}
         <form className="form" onSubmit={form.submit} noValidate>
           <div className="field">
             <label htmlFor={emailId}>邮箱</label>
@@ -73,6 +90,17 @@ export function LoginPage({ redirectTo }: Props) {
             ) : null}
           </div>
         </form>
+        <div className="account-entry-links">
+          <Link to="/register" search={{ redirect: redirectTo }}>
+            注册账号
+          </Link>
+          <Link to="/forgot-password" search={{ redirect: redirectTo }}>
+            忘记密码？
+          </Link>
+          <Link to="/activate-teacher" search={{ redirect: redirectTo }}>
+            激活教师账号
+          </Link>
+        </div>
       </div>
     </section>
   );

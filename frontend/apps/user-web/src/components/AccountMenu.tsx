@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 import { canUse, type Identity } from "../identity";
+import { ProfileAvatar, useAccountProfile } from "../features/account/profile";
 import { accessLevelLabel } from "../messages";
 
 type Props = {
@@ -178,6 +179,7 @@ function AccountPopover({
 
 export function AccountMenu({ identity, signingOut, onSignOut }: Props) {
   const menu = useAccountMenu();
+  const profile = useAccountProfile(identity.accountId);
 
   return (
     <div
@@ -197,9 +199,7 @@ export function AccountMenu({ identity, signingOut, onSignOut }: Props) {
         aria-controls={menu.open ? menu.menuId : undefined}
         onClick={menu.toggle}
       >
-        <span className="avatar" aria-hidden="true">
-          {identity.displayName.slice(0, 1)}
-        </span>
+        <ProfileAvatar profile={profile.data} identity={identity} />
         <span className="account-name">{identity.displayName}</span>
         <span className="account-chevron" aria-hidden="true">
           {chevron}

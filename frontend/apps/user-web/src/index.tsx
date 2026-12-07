@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { createAppRouter } from "./router";
 import "./styles.css";
 import "./site.css";
+import "./features/account/account.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {

@@ -6,7 +6,14 @@ export type Identity = components["schemas"]["IdentityView"];
 export type AccessLevel = components["schemas"]["AccessLevel"];
 
 /** In-app destinations this SPA can restore after a sign-in. */
-export type AppPath = "/" | "/login" | "/dashboard" | "/account" | "/teacher" | "/pending";
+export type AppPath =
+  | "/"
+  | "/login"
+  | "/dashboard"
+  | "/account"
+  | "/teacher"
+  | "/pending"
+  | "/qualification";
 
 export type Capability = "student" | "teacher";
 
@@ -36,11 +43,12 @@ export const protectedPaths: readonly AppPath[] = [
   "/account",
   "/teacher",
   "/pending",
+  "/qualification",
 ];
 
 export function isProtectedPath(
   pathname: string,
-): pathname is "/dashboard" | "/account" | "/teacher" | "/pending" {
+): pathname is "/dashboard" | "/account" | "/teacher" | "/pending" | "/qualification" {
   return (protectedPaths as readonly string[]).includes(pathname);
 }
 
@@ -48,6 +56,7 @@ export function canEnter(identity: Identity, path: AppPath): boolean {
   switch (path) {
     case "/dashboard":
     case "/account":
+    case "/qualification":
       return canUse(identity, "student");
     case "/teacher":
       return canUse(identity, "teacher");

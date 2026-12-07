@@ -1,0 +1,341 @@
+import { expect, test } from "@playwright/test";
+import { accounts, createAccountDouble, csrfToken } from "./support/fake-account-api.mjs";
+
+const password = "lifecycle-pass-123";
+const email = "student@example.test";
+const id = "10000000-0000-4000-8000-000000000001";
+const otherId = "10000000-0000-4000-8000-000000000002";
+const expiry = "2027-01-06T02:00:00Z";
+const cooldown = { resendAfterSeconds: 0 };
+const offer = { verificationId: id, expiresAt: expiry };
+const ok = (route, json, status = 200) => route.fulfill({ status, json });
+
+async function fields(page) {
+  await page.getByLabel("昵称").fill("小周");
+  await page.getByLabel("新密码", { exact: true }).fill(password);
+  await page.getByLabel("确认密码").fill(password);
+  await page.getByLabel("验证码", { exact: true }).fill("123456");
+}
+
+test("registers via entry CSRF, validates password confirmation, and returns to the deep link's login", async ({
+  page,
+}, info) => {
+  const server = createAccountDouble();
+  await server.attach(page);
+  let registration;
+  await page.route("**/api/v1/account/email-verifications", (route) => {
+    expect(route.request().headers()["x-csrf-token"]).toBe(csrfToken);
+    expect(route.request().postDataJSON()).toEqual({ purpose: "REGISTER", email });
+    return ok(route, cooldown, 202);
+  });
+  await page.route("**/api/v1/accounts", (route) => {
+    expect(route.request().headers()["x-csrf-token"]).toBe(csrfToken);
+    registration = route.request().postDataJSON();
+    return ok(route, { accountId: id, email }, 201);
+  });
+  await page.goto("/account");
+  await page.getByRole("link", { name: "注册账号" }).click();
+  await page.screenshot({ path: info.outputPath("registration.png"), fullPage: true });
+  await page.getByLabel("邮箱").fill(email);
+  await page.getByRole("button", { name: "发送验证码" }).click();
+  await expect(page.getByText("如该邮箱可用，验证码将发送至此地址。")).toBeVisible();
+  await fields(page);
+  await page.getByLabel("确认密码").fill("different-pass");
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("两次输入的密码不一致。");
+  expect(registration).toBeUndefined();
+  await page.getByLabel("确认密码").fill(password);
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await expect(page.getByText("注册成功，请登录。")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("redirect")).toBe("/account");
+  expect(registration).toEqual({
+    email,
+    verificationCode: "123456",
+    displayName: "小周",
+    password,
+  });
+});
+
+test("recovery uses the returned ID and preserves idempotency on transport retry", async ({
+  page,
+}, info) => {
+  const server = createAccountDouble();
+  await server.attach(page);
+  const keys = [];
+  await page.route("**/api/v1/account/email-verifications", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ purpose: "PASSWORD_RESET", email });
+    expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+    return ok(route, { purpose: "PASSWORD_RESET", requests: [offer], ...cooldown }, 202);
+  });
+  await page.route("**/api/v1/account/password-resets", (route) => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    expect(route.request().postDataJSON()).toEqual({
+      verificationId: id,
+      code: "123456",
+      newPassword: password,
+    });
+    return keys.length === 1 ? route.abort() : route.fulfill({ status: 204 });
+  });
+  await page.goto("/login");
+  await page.getByRole("link", { name: "忘记密码？" }).click();
+  await page.screenshot({ path: info.outputPath("recovery.png"), fullPage: true });
+  await page.getByLabel("邮箱").fill(email);
+  await page.getByRole("button", { name: "发送验证码" }).click();
+  await expect(page.getByText("如该邮箱可用，验证码将发送至此地址。")).toBeVisible();
+  await page.getByLabel("验证码").fill("123456");
+  await page.getByLabel("新密码", { exact: true }).fill(password);
+  await page.getByLabel("确认密码").fill(password);
+  await page.getByRole("button", { name: "重置密码" }).click();
+  await expect(page.getByRole("alert")).toHaveText("服务暂不可用，请稍后重试。");
+  await page.getByRole("button", { name: "重置密码" }).click();
+  await expect(page.getByText("密码已重置，请使用新密码登录。")).toBeVisible();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[0]).toBe(keys[1]);
+});
+
+test("teacher activation fixes verification purpose on both entry writes", async ({
+  page,
+}, info) => {
+  await createAccountDouble().attach(page);
+  await page.route("**/api/v1/account/email-verifications", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ purpose: "INVITE_TEACHER", email });
+    return ok(route, cooldown, 202);
+  });
+  await page.route("**/api/v1/account/invitations/activate", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      purpose: "INVITE_TEACHER",
+      email,
+      verificationCode: "123456",
+      displayName: "小周",
+      password,
+    });
+    return ok(route, { accountId: id, email }, 201);
+  });
+  await page.goto("/activate-teacher");
+  await expect(page.getByRole("heading", { name: "激活教师账号" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("activation.png"), fullPage: true });
+  await page.getByLabel("邮箱").fill(email);
+  await page.getByRole("button", { name: "发送验证码" }).click();
+  await expect(page.getByText("如该邮箱可用，验证码将发送至此地址。")).toBeVisible();
+  await fields(page);
+  await page.getByRole("button", { name: "激活账号" }).click();
+  await expect(page.getByText("教师账号已激活，请登录。")).toBeVisible();
+});
+
+async function signedIn(page) {
+  const server = createAccountDouble();
+  server.signInAs(email);
+  await server.attach(page);
+  return server;
+}
+
+test("shows rejection reason, accepts corrected application, and switches to the pending entry", async ({
+  page,
+}, info) => {
+  await signedIn(page);
+  let status = "REJECTED";
+  const base = accounts[email].identity;
+  const application = () => ({
+    applicationId: id,
+    applicationStatus: status,
+    statement: "我想开设编程课。",
+    rejectionReason: status === "REJECTED" ? "请补充授课经历。" : undefined,
+    submittedAt: expiry,
+    revision: 1,
+  });
+  await page.route("**/api/v1/account/session", (route) =>
+    ok(route, {
+      ...base,
+      teacherQualificationStatus: status,
+      accessLevel: status === "PENDING" ? "PENDING_TEACHER" : "STUDENT",
+    }),
+  );
+  await page.route("**/api/v1/account/teacher-applications?**", (route) =>
+    ok(route, { items: [application()], page: 1, size: 10, total: 1 }),
+  );
+  await page.route("**/api/v1/account/teacher-applications", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ statement: "我有两年编程课助教经历。" });
+    status = "PENDING";
+    return ok(route, application(), 201);
+  });
+  await page.goto("/qualification");
+  await expect(page.getByText("请补充授课经历。", { exact: false })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("qualification-rejected.png"), fullPage: true });
+  await page.getByLabel("申请说明").fill("我有两年编程课助教经历。");
+  await page.getByRole("button", { name: "提交补充申请" }).click();
+  await expect(page).toHaveURL(/\/pending$/);
+  await expect(page.getByRole("heading", { name: "教师资格审核中" })).toBeVisible();
+  await expect(page.getByText("我想开设编程课。")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("qualification-pending.png"), fullPage: true });
+});
+
+test("updates nickname and both email codes before requiring a new sign-in", async ({
+  page,
+}, info) => {
+  const server = await signedIn(page);
+  let profile = {
+    accountId: id,
+    displayName: "示例学生",
+    email,
+    emailVerifiedAt: expiry,
+    hasAvatar: false,
+    revision: 1,
+  };
+  await page.route("**/api/v1/account/profile", (route) => {
+    if (route.request().method() === "PATCH") {
+      expect(route.request().postDataJSON()).toEqual({ displayName: "小周", expectedRevision: 1 });
+      profile = { ...profile, displayName: "小周", revision: 2 };
+    }
+    return ok(route, profile);
+  });
+  await page.route("**/api/v1/account/email-verifications", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      email: "new@example.test",
+      purpose: "EMAIL_CHANGE",
+    });
+    expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+    return ok(
+      route,
+      {
+        purpose: "EMAIL_CHANGE",
+        requests: [
+          { ...offer, side: "NEW" },
+          { ...offer, verificationId: otherId, side: "OLD" },
+        ],
+        ...cooldown,
+      },
+      202,
+    );
+  });
+  await page.route("**/api/v1/account/email", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      newEmail: "new@example.test",
+      oldVerificationId: otherId,
+      oldCode: "112233",
+      newVerificationId: id,
+      newCode: "445566",
+    });
+    server.state.signedInEmail = null;
+    return ok(route, { accountId: id, email: "new@example.test" });
+  });
+  await page.goto("/account");
+  await expect(page.getByLabel("昵称")).toHaveValue("示例学生");
+  await page.screenshot({ path: info.outputPath("account-settings.png"), fullPage: true });
+  await page.getByLabel("昵称").fill("小周");
+  await page.getByRole("button", { name: "保存昵称" }).click();
+  await expect(page.getByText("昵称已更新。")).toBeVisible();
+  await page.getByLabel("新邮箱", { exact: true }).fill("new@example.test");
+  await page.getByRole("button", { name: "向两个邮箱发送验证码" }).click();
+  await page.getByLabel("当前邮箱验证码").fill("112233");
+  await page.getByLabel("新邮箱验证码").fill("445566");
+  await page
+    .locator('[aria-labelledby="email-settings-title"]')
+    .screenshot({ path: info.outputPath("change-email.png") });
+  await page.getByRole("button", { name: "确认更换邮箱" }).click();
+  await expect(page.getByText("邮箱已更新，请使用新邮箱登录。")).toBeVisible();
+});
+
+test("checks the current password and returns to login after password update", async ({
+  page,
+}, info) => {
+  const server = await signedIn(page);
+  await page.route("**/api/v1/account/password", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      currentPassword: "mock-pass-1234",
+      newPassword: password,
+    });
+    server.state.signedInEmail = null;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/account");
+  await page.getByLabel("当前密码").fill("mock-pass-1234");
+  await page.getByLabel("新密码", { exact: true }).fill(password);
+  await page.getByLabel("确认密码").fill(password);
+  await page
+    .locator('[aria-labelledby="password-settings-title"]')
+    .screenshot({ path: info.outputPath("change-password.png") });
+  await page.getByRole("button", { name: "保存新密码" }).click();
+  await expect(page.getByText("密码已修改，请重新登录。")).toBeVisible();
+});
+
+test("binds an avatar only after signed upload and confirmation; delete sends the new revision", async ({
+  page,
+}, info) => {
+  await signedIn(page);
+  const oldProfile = { ...accounts[email].identity, emailVerifiedAt: expiry, hasAvatar: false };
+  let current = oldProfile;
+  let uploaded = false;
+  let confirmed = false;
+  await page.route("**/api/v1/account/profile", (route) => ok(route, current));
+  await page.route("**/api/v1/account/profile/avatar-uploads", (route) => {
+    const body = route.request().postDataJSON();
+    expect(body.checksumAlgorithm).toBe("SHA-256");
+    expect(body.checksum).toMatch(/^[a-f0-9]{64}$/);
+    return ok(
+      route,
+      {
+        uploadId: id,
+        putUrl: "https://upload.example.test/avatar.png",
+        requiredHeaders: { "content-type": "image/png" },
+        expiresAt: expiry,
+      },
+      201,
+    );
+  });
+  await page.route("https://upload.example.test/avatar.png", (route) => {
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "PUT",
+      "access-control-allow-headers": "content-type",
+    };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().headers().cookie).toBeUndefined();
+    expect(route.request().headers()["x-csrf-token"]).toBeUndefined();
+    uploaded = true;
+    return route.fulfill({ status: 200, headers });
+  });
+  await page.route(`**/api/v1/account/profile/avatar-uploads/${id}/confirm`, (route) => {
+    expect(uploaded).toBe(true);
+    confirmed = true;
+    return ok(route, { uploadReceiptId: id });
+  });
+  await page.route("**/api/v1/account/profile/avatar", (route) => {
+    if (route.request().method() === "GET")
+      return ok(route, { url: "https://upload.example.test/view.png", expiresAt: expiry });
+    if (route.request().method() === "DELETE") {
+      expect(route.request().headers()["if-match"]).toBe('"2"');
+      current = { ...current, hasAvatar: false, revision: 3 };
+      return route.fulfill({ status: 204 });
+    }
+    expect(confirmed).toBe(true);
+    expect(route.request().postDataJSON()).toEqual({ uploadReceiptId: id, expectedRevision: 1 });
+    current = { ...current, hasAvatar: true, revision: 2 };
+    return ok(route, current);
+  });
+  await page.route("https://upload.example.test/view.png", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSfcAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    }),
+  );
+  await page.goto("/account");
+  await page.getByLabel("头像图片").setInputFiles({
+    name: "avatar.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("image-fixture"),
+  });
+  await page.getByRole("button", { name: "上传头像" }).click();
+  await expect(page.getByText("头像已更新。")).toBeVisible();
+  await page
+    .getByRole("heading", { name: "账号资料" })
+    .locator("..")
+    .screenshot({ path: info.outputPath("avatar.png") });
+  await page.getByRole("button", { name: "恢复默认头像" }).click();
+  await expect(page.getByText("已恢复默认头像。")).toBeVisible();
+});
