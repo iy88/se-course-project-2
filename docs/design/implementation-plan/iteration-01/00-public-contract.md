@@ -9,6 +9,7 @@
 | 凭据校验、账号身份读取 | I01-01，[AccountSessionIdentity](../../../../backend/account/src/main/java/io/github/iy88/project2/account/AccountSessionIdentity.java) | I01-02 会话实现 |
 | Session、入口上下文、CSRF 及 HTTP 映射 | I01-02，实现现有 `SessionAccess` 并接入 `ApiAccess` | 服务端受保护接口、I01-03／04 |
 | HTTP 类型、客户端与测试样例 | 袁尚峰维护 OpenAPI、`@project2/contracts`、`@project2/api-client` 及本契约 | I01-02／03／04 |
+| 双端开发与浏览器测试工具 | I01-00 维护人统一提交 TanStack Router／Query、Playwright、workspace 测试入口和锁文件 | I01-03／04，只在本端写实现和用例 |
 
 ## 账号模块边界
 
@@ -32,7 +33,9 @@ I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`�
 | 1 | I01-01 | `V20261207040000__account_create_account.sql`，创建 `public.account`，主键为 `id uuid PRIMARY KEY`。 |
 | 2 | I01-02 | `V20261207040100__account_create_session_tables.sql`，创建 `public.session_guard`、`public.session_revocation`；会话外键为 `session_guard.account_id uuid NOT NULL REFERENCES public.account(id)`。 |
 
-两个编号为本轮在共享 Flyway 预留的 UTC 版本。两项可并行实现；只有依赖外键的空库验收和会话迁移合入要等账号 SQL 先进入 `main`，不等待账号仓储或两端实现。I01-02 在正式迁移后的隔离库从测试代码插入所需合成账号，账号接口仍用替身。默认迁移、应用启动和生产 `db seed` 都不装载测试对象或数据。
+两个编号为本轮在共享 Flyway 预留的 UTC 版本。两项可并行实现；只有依赖外键的空库验收和会话迁移合入要等账号 SQL 先进入 `main`，不等待账号仓储或两端实现。启用正式会话端点的应用装配另有一个合入前置：I01-01 的生产 Bean 已进入 `main`。I01-02 在正式迁移后的隔离库从测试代码插入所需合成账号，账号接口仍用替身。默认迁移、应用启动和生产 `db seed` 都不装载测试对象或数据。
+
+I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `AccountSessionIdentity` Bean，由账号模块自行装配仓储和数据库访问依赖。I01-02 只注入公开接口，不指定实现类、构造参数或仓储类型；账号 Bean 尚未合入时，接口和会话逻辑通过测试装配独立验收。测试替身不能成为正式应用的回退实现。
 
 ## HTTP 契约
 
@@ -73,6 +76,10 @@ I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`�
 | `ADMIN` | 学生、教师能力 | 管理员能力 |
 
 一级公开页可匿名展示；调用业务服务或进入受保护深链时检查会话。登录后只恢复经本端路由器校验且身份有权访问的站内目标，否则进入本端可访问入口。成功登录的非管理员仍不得显示管理内容；服务端管理端点以当前身份独立拒绝，返回 403 `FORBIDDEN`。角色、密码、Cookie 凭据均不写入浏览器持久应用存储。
+
+## 双端共享工具的交付边界
+
+I01-00 负责人统一锁定两端使用的 TanStack Router／Query 版本及 Playwright，更新 workspace、两端依赖声明和 `frontend/pnpm-lock.yaml`。在公共基线提供根 `test:e2e` 及可分别运行两端的入口、两端的 Playwright 项目与本地启动配置，默认走同源假 API，不依赖 Java 后端、PG 或 Redis。入口随工具提交落地后，I01-03／04 各自在本端目录写用例；共享依赖升级或工具调整由维护人单独修改并同步，不在两个业务 PR 中分别处理。
 
 ## 公用样例与独立验收
 
