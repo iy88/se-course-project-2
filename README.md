@@ -120,16 +120,15 @@ openssl rand -hex 32
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --admin-user "your-postgres-admin"
 ```
 
-`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布使用 `backend/.env.maintenance`。首次执行 `db init`；已有库发布执行 `db migrate`。两条路径都在完成迁移后运行 `db seed`，再用运行文件启动新版本。首次执行 `db init` 时，迁移和运行状态初始化已完成，不需要再执行 seed。
+`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布使用 `backend/.env.maintenance`。首次执行 `db init`；已有库发布执行 `db migrate`。完成迁移后可用运行文件启动新版本。`db init` 已完成运行状态初始化；演示账号由运维手动准备，不是发布或启动条件。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env.maintenance
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.maintenance
 ```
 
 `db init` 执行 Flyway 后初始化异步运行状态；重跑保留已有代次、拓扑版本和 `FENCED`。`db seed` 只写业务数据，本轮为演示账号。演示账号与正式管理员用不同入口：
 
-- **演示或本地真实登录：** 对指定的开发／演示库直接执行 `db seed --env-file=<专用文件>`。它为新建的 `student@example.test` 和 `admin@example.test` 各自生成随机密码，只写入环境文件旁的 `.project2/demo-accounts-*.json`。终端只输出路径；manifest 含明文密码，保持私有，不提交也不公开分享。重跑不改已有密码，不覆盖旧 manifest。本项目的 `APP_ENV=prod` 教学部署发布也执行 seed，本地真实测试用同一入口。不把 manifest 内容写进日志，也不上传为 CI／发布产物或提交到 Git；演示管理员凭据只交给有权操作的人。
+- **演示或本地真实登录：** 对指定的开发／演示库直接执行 `db seed --env-file=<专用文件>`。它为新建的 `student@example.test` 和 `admin@example.test` 各自生成随机密码，只写入环境文件旁的 `.project2/demo-accounts-*.json`。终端只输出路径；manifest 含明文密码，保持私有，不提交也不公开分享。重跑不改已有密码，不覆盖旧 manifest。本项目的 `APP_ENV=prod` 教学部署也需要演示账号：迁移完成后由运维手动运行 `db seed --env-file=backend/.env.maintenance`，在演示前备好即可，不绑定启动或切换流量。本地真实测试用同一入口。不把 manifest 内容写进日志，也不上传为 CI／发布产物或提交到 Git；演示管理员凭据只交给有权操作的人。
 - **正式管理员：** 迁移后由受权操作员运行下方命令，输入已确认归属的邮箱和显示名，并在终端两次无回显输入密码。命令直接创建已启用管理员，不发邮件；同邮箱已有启用管理员时不改密码，普通或停用账号不会被提升或启用。
 
 ```sh
