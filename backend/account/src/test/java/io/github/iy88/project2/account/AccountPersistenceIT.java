@@ -3,6 +3,7 @@ package io.github.iy88.project2.account;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -24,10 +25,12 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import io.github.iy88.project2.core.async.MessageIntent;
 import io.github.iy88.project2.core.security.AccessLevel;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mockito.ArgumentCaptor;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -121,7 +124,8 @@ class AccountPersistenceIT {
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.register(JpaIntegrationConfiguration.class, AccountConfiguration.class, AccountLifecycleRepository.class,
                 TeacherApplicationRepository.class, AccountIdentityEvents.class, TeacherApplications.class,
-                AccountAdministration.class, OwnAccountProfile.class, AccountEnrollment.class, AvatarUploads.class);
+                AccountAdministration.class, OwnAccountProfile.class, AccountEnrollment.class, AvatarUploads.class,
+                PendingAdminInvitations.class);
         context.registerBean(AccountIdentityOutbox.class, () -> mock(AccountIdentityOutbox.class));
         context.registerBean(AccountSessionRevoker.class, () -> mock(AccountSessionRevoker.class));
         context.registerBean(AccountEmailCodes.class, () -> mock(AccountEmailCodes.class));
@@ -173,11 +177,24 @@ class AccountPersistenceIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
                 .isEqualTo(8);
         assertThat(profiles.update(student, "新昵称", enabled.revision()).displayName()).isEqualTo("新昵称");
-        assertEnrollment(context, admin);
+        assertEvents(context, student);
+        assertEnrollment(context, jdbc, admin);
         assertAvatar(context, student);
     }
 
-    private static void assertEnrollment(AnnotationConfigApplicationContext context, UUID admin) {
+    private static void assertEvents(AnnotationConfigApplicationContext context, UUID student) {
+        var event = ArgumentCaptor.forClass(MessageIntent.class);
+        verify(context.getBean(AccountIdentityOutbox.class), times(8)).enqueue(event.capture());
+        assertThat(event.getAllValues()).allSatisfy(intent -> {
+            assertThat(intent.envelope().sourceId()).isEqualTo(student);
+            assertThat(intent.envelope().payloadRef()).isEqualTo(intent.envelope().eventOrTaskId().toString());
+            assertThat(intent.envelope().routingKey()).isIn("identity.changed.course.0", "identity.changed.feedback.0");
+        });
+        assertThat(event.getAllValues().stream().map(intent -> intent.envelope().destination()))
+                .containsOnly("identity.changed.course", "identity.changed.feedback");
+    }
+
+    private static void assertEnrollment(AnnotationConfigApplicationContext context, JdbcTemplate jdbc, UUID admin) {
         var codes = context.getBean(AccountEmailCodes.class);
         var enrollment = context.getBean(AccountEnrollment.class);
         var entry = new AccountEnrollment.EntryContext("entry", "csrf", "127.0.0.1");
@@ -197,6 +214,34 @@ class AccountPersistenceIT {
         var teacher = enrollment.activate(new AccountEnrollment.CreationRequest("invite@example.test", "123456",
                 "新教师", FIXTURE_PASSWORD), AccountEmailCodes.Purpose.INVITE_TEACHER, entry);
         assertThat(teacher.accessLevel()).isEqualTo(AccessLevel.TEACHER);
+        assertControlledAdminInvite(context, jdbc, enrollment, codes, entry);
+    }
+
+    private static void assertControlledAdminInvite(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
+            AccountEnrollment enrollment, AccountEmailCodes codes, AccountEnrollment.EntryContext entry) {
+        String email = "new-admin@example.test";
+        var request = new AccountEnrollment.CreationRequest(email, "123456", "新管理员", FIXTURE_PASSWORD);
+        assertThatThrownBy(() -> enrollment.activate(request, AccountEmailCodes.Purpose.INVITE_ADMIN, entry))
+                .isInstanceOfSatisfying(AccountLifecycleFailure.class,
+                        error -> assertThat(error.code()).isEqualTo("EMAIL_VERIFICATION_INVALID"));
+        UUID invitationId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO public.account_invitation
+                    (id, email_normalized, role, invitation_status, created_at, expires_at)
+                VALUES (?, ?, 'ADMIN', 'PENDING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '1 day')
+                """, invitationId, email);
+        var poller = context.getBean(PendingAdminInvitations.class);
+        poller.enqueueOne();
+        poller.enqueueOne();
+        verify(codes).initialInvitation(org.mockito.ArgumentMatchers.eq(email),
+                org.mockito.ArgumentMatchers.eq(AccountEmailCodes.Purpose.INVITE_ADMIN),
+                org.mockito.ArgumentMatchers.eq(invitationId), org.mockito.ArgumentMatchers.any());
+        when(codes.consumeEntry(email, AccountEmailCodes.Purpose.INVITE_ADMIN, invitationId, "nonce", "123456"))
+                .thenReturn(true);
+        var activated = enrollment.activate(request, AccountEmailCodes.Purpose.INVITE_ADMIN, entry);
+        assertThat(activated.accessLevel()).isEqualTo(AccessLevel.ADMIN);
+        assertThat(jdbc.queryForObject("SELECT invitation_status FROM public.account_invitation WHERE id = ?",
+                String.class, invitationId)).isEqualTo("ACCEPTED");
     }
 
     private static void assertAvatar(AnnotationConfigApplicationContext context, UUID student) throws IOException {
