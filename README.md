@@ -129,7 +129,7 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate -
 `db init` 首次执行 Flyway 后初始化异步运行状态，并写入仅迁移账号可访问的完成标记。再次运行时遇到标记直接跳过初始化与内部 Flyway，不更改已有代次、拓扑或 `FENCED`。升级时仍明确运行 `db migrate`；不要用重复的 `db init` 代替升级。`db seed` 只写业务数据，本轮为演示账号。演示账号与正式管理员用不同入口：
 
 - **演示或本地真实登录：** 对指定的开发／演示库直接执行 `db seed --env-file=<专用文件>`。它为新建的 `student@example.test` 和 `admin@example.test` 各自生成随机密码，只写入环境文件旁的 `.project2/demo-accounts-*.json`。终端只输出路径；manifest 含明文密码，保持私有，不提交也不公开分享。重跑不改已有密码，不覆盖旧 manifest。本项目的 `APP_ENV=prod` 教学部署也需要演示账号：迁移完成后由运维手动运行 `db seed --env-file=backend/.env.maintenance`，在演示前备好即可，不绑定启动或切换流量。本地真实测试用同一入口。不把 manifest 内容写进日志，也不上传为 CI／发布产物或提交到 Git；演示管理员凭据只交给有权操作的人。
-- **正式管理员：** 迁移完成后，由受权操作员用已确认归属的邮箱登记管理员邀请。应用处理待投递的邀请；收件人在管理端使用邮件验证码、设置显示名与密码后激活并登录。重复登记同一待接受邀请返回原状态；已有启用管理员保持原凭据。
+- **正式管理员：** 迁移完成后，由受权操作员用已确认归属的邮箱登记管理员邀请。系统异步发送[管理端激活链接](docs/design/implementation-plan/iteration-01/00-public-contract.md#双端邀请激活)。收件人打开链接，填写显示名、密码和确认密码；激活成功后进入管理端登录页。重复登记同一待接受邀请返回原状态；已有启用管理员保持原凭据。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar account create-admin --env-file=backend/.env.maintenance --email admin@your-domain.example
