@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,13 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
-import javax.sql.DataSource;
-
+import io.github.iy88.project2.account.AccountPasswordHash;
 import io.github.iy88.project2.core.async.DeliveryDisposition;
 import io.github.iy88.project2.core.async.IdempotentConsumer;
 import io.github.iy88.project2.core.async.MessageEnvelope;
@@ -32,7 +29,6 @@ import io.github.iy88.project2.postgresql.JdbcConsumerReceiptStore;
 import io.github.iy88.project2.postgresql.JdbcOutboxStore;
 import io.github.iy88.project2.postgresql.JdbcRuntimeStateStore;
 import io.github.iy88.project2.postgresql.SpringTransactionRunner;
-import io.github.iy88.project2.postgresql.VectorFixtureStore;
 import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
 import io.github.iy88.project2.rabbitmq.RabbitConsumer;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
@@ -42,8 +38,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 class PostgresqlIT {
 
@@ -54,7 +50,7 @@ class PostgresqlIT {
     void migratesEmptyDatabaseAndPreservesExistingRowsOnSeedRetry() throws Exception {
         Path file = Path.of(System.getProperty("it.envFile"));
         var settings = DatabaseSettings.load(file, Map.of());
-        settings.requireLocalFixtureDatabase();
+        settings.requireLocalDevelopmentDatabase();
 
         var jdbc = new JdbcTemplate(settings.dataSource());
         var owner = new JdbcTemplate(settings.ownerDataSource());
@@ -77,41 +73,87 @@ class PostgresqlIT {
                 """, Boolean.class));
         assertFlywayFailurePreservesPermissions(file, owner);
 
-        var vectors = new VectorFixtureStore(jdbc);
-        UUID missing = UUID.randomUUID();
-        assertTrue(vectors.find(missing).isEmpty());
-        assertTrue(vectors.distance(missing, List.of(0f, 0f, 0f)).isEmpty());
-
-        var fixtureId = Maintenance.FIXTURE_ID;
         Path production = writeProductionEnv(settings);
-        assertAsyncStateSeed(production, jdbc);
-        assertTrue(vectors.find(fixtureId).isEmpty());
-        assertThrows(IllegalArgumentException.class, () -> execute("seed-fixtures", production));
-        assertTrue(vectors.find(fixtureId).isEmpty());
-
-        assertEquals("Inserted SK-02 fixture", execute("seed-fixtures", file));
-        assertEquals(List.of(1f, 0f, 0f), vectors.find(fixtureId).orElseThrow());
-        assertEquals(5d, vectors.distance(fixtureId, List.of(4f, 4f, 0f)).orElseThrow(), 0.000001);
-
-        jdbc.update("UPDATE sk02_vector_fixture SET embedding = CAST(? AS vector) WHERE id = ?", "[2,0,0]", fixtureId);
-        assertEquals("SK-02 fixture already exists", execute("seed-fixtures", file));
-        assertFalse(vectors.insertIfAbsent(fixtureId, List.of(4f, 4f, 4f)));
-        assertEquals(List.of(2f, 0f, 0f), vectors.find(fixtureId).orElseThrow());
-        assertConcurrentInsert(settings.dataSource(), jdbc, vectors);
+        assertAccountSetup(production, settings, jdbc);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.async_runtime_state", Integer.class));
+        assertAsyncRuntimeInitialization(production, jdbc);
         assertOutboxMessageClosure(file, settings, jdbc);
     }
 
-    private void assertAsyncStateSeed(Path production, JdbcTemplate jdbc) throws Exception {
-        assertEquals("Initialized async runtime state", execute("seed", production));
+    private void assertAsyncRuntimeInitialization(Path production, JdbcTemplate jdbc) throws Exception {
+        var runtimeSettings = DatabaseSettings.load(production, Map.of());
+        assertTrue(AsyncRuntimeInitializer.initialize(runtimeSettings));
         UUID epoch = jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state", UUID.class);
         assertEquals(4, epoch.version());
         assertEquals("OPEN", jdbc.queryForObject("SELECT gate_state FROM public.async_runtime_state", String.class));
         jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
-        assertEquals("Async runtime state already exists", Maintenance.run(
-                new String[]{"db", "seed", "--env-file=" + production},
-                Map.of("RABBITMQ_TOPOLOGY_VERSION", "sk03-other")));
+        assertFalse(AsyncRuntimeInitializer.initialize(runtimeSettings, "sk03-other"));
         assertEquals(Map.of("gate_state", "FENCED", "recovery_epoch", epoch, "topology_version", "sk03-test"),
                 jdbc.queryForMap("SELECT gate_state, recovery_epoch, topology_version FROM public.async_runtime_state"));
+    }
+
+    private void assertAccountSetup(Path production, DatabaseSettings settings, JdbcTemplate jdbc) throws Exception {
+        String demoPassword = UUID.randomUUID().toString();
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
+        Path outputDirectory = production.getParent().resolve(".project2");
+        Files.writeString(outputDirectory, "not a directory");
+        assertThrows(UncheckedIOException.class, () -> runDemoSeed(production));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
+        Files.delete(outputDirectory);
+
+        char[] password = UUID.randomUUID().toString().toCharArray();
+        assertTrue(AccountSetup.createAdministrator(settings, " Operator@example.test ", "Operator", password));
+        assertFalse(AccountSetup.createAdministrator(settings, "operator@example.test", "Other",
+                demoPassword.toCharArray()));
+        var saved = jdbc.queryForMap("""
+                SELECT password_hash, display_name, role, teacher_qualification_status
+                FROM public.account WHERE email_normalized = 'operator@example.test'
+                """);
+        assertEquals("Operator", saved.get("display_name"));
+        assertEquals("ADMIN", saved.get("role"));
+        assertEquals("APPROVED", saved.get("teacher_qualification_status"));
+        assertTrue(AccountPasswordHash.matches(password, (String) saved.get("password_hash")));
+        assertFalse(AccountPasswordHash.matches(demoPassword.toCharArray(), (String) saved.get("password_hash")));
+
+        Path local = production.resolveSibling(".env.local-demo");
+        Files.writeString(local, Files.readString(production).replace("APP_ENV=prod", "APP_ENV=dev"));
+        assertDemoManifest(local, production, jdbc);
+        assertEquals(List.of("ADMIN", "STUDENT"), jdbc.queryForList("""
+                SELECT role FROM public.account WHERE email_normalized IN (?, ?) ORDER BY role
+                """, String.class, AccountSetup.DEMO_ADMIN, AccountSetup.DEMO_STUDENT));
+        assertThrows(IllegalArgumentException.class, () -> AccountSetup.createAdministrator(
+                settings, AccountSetup.DEMO_STUDENT, "Do not promote", password));
+    }
+
+    private void assertDemoManifest(Path file, Path production, JdbcTemplate jdbc) throws Exception {
+        String result = runDemoSeed(file);
+        String prefix = "Demo accounts inserted: 2; credential manifest: ";
+        assertTrue(result.startsWith(prefix));
+        Path manifest = Path.of(result.substring(prefix.length()));
+        var accounts = JsonMapper.builder().build().readTree(Files.readString(manifest)).required("accounts");
+        assertEquals(2, accounts.size());
+        String first = accounts.get(0).required("password").asText();
+        String second = accounts.get(1).required("password").asText();
+        assertFalse(first.equals(second));
+        for (var account : accounts.valueStream().toList()) {
+            String email = account.required("email").asText();
+            String password = account.required("password").asText();
+            assertFalse(result.contains(password));
+            assertTrue(AccountPasswordHash.matches(password.toCharArray(), jdbc.queryForObject(
+                    "SELECT password_hash FROM public.account WHERE email_normalized = ?", String.class, email)));
+        }
+        if (Files.getFileStore(manifest).supportsFileAttributeView("posix")) {
+            assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(manifest));
+        }
+        assertEquals("No new demo accounts; existing credentials unchanged", runDemoSeed(production));
+        try (var files = Files.list(manifest.getParent())) {
+            assertEquals(List.of(manifest), files.toList());
+        }
+    }
+
+    private static String runDemoSeed(Path file) throws Exception {
+        return Maintenance.run(new String[]{"db", "seed", "--env-file=" + file},
+                Map.of("RABBITMQ_TOPOLOGY_VERSION", ""));
     }
 
     private Path writeProductionEnv(DatabaseSettings settings) throws Exception {
@@ -148,35 +190,6 @@ class PostgresqlIT {
                 CROSS JOIN pg_namespace
                 WHERE datname = current_database() AND nspname = 'public'
                 """, String.class);
-    }
-
-    private void assertConcurrentInsert(DataSource source, JdbcTemplate jdbc, VectorFixtureStore vectors)
-            throws Exception {
-        var id = UUID.randomUUID();
-        var firstVector = List.of(1f, 2f, 3f);
-        var secondVector = List.of(4f, 5f, 6f);
-        var start = new CyclicBarrier(2);
-
-        try (var executor = Executors.newFixedThreadPool(2)) {
-            var first = executor.submit(() -> insertConcurrently(source, start, id, firstVector));
-            var second = executor.submit(() -> insertConcurrently(source, start, id, secondVector));
-            boolean firstWon = first.get(15, TimeUnit.SECONDS);
-            boolean secondWon = second.get(15, TimeUnit.SECONDS);
-            assertTrue(firstWon ^ secondWon, "Exactly one writer must insert the vector");
-            assertEquals(firstWon ? firstVector : secondVector, vectors.find(id).orElseThrow());
-            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM sk02_vector_fixture WHERE id = ?",
-                    Integer.class, id));
-        }
-    }
-
-    private boolean insertConcurrently(DataSource source, CyclicBarrier start, UUID id, List<Float> vector)
-            throws Exception {
-        try (var connection = source.getConnection()) {
-            var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
-            jdbc.setQueryTimeout(5);
-            start.await(5, TimeUnit.SECONDS);
-            return new VectorFixtureStore(jdbc).insertIfAbsent(id, vector);
-        }
     }
 
     private void assertOutboxMessageClosure(Path file, DatabaseSettings settings, JdbcTemplate jdbc)

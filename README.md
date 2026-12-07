@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.28
-Version-Datetime: 2026-12-05T17:00:00+08:00
+Version: 0.1.29
+Version-Datetime: 2026-12-07T10:50:00+08:00
 -->
 
 # 课笺（Kejian）
@@ -9,7 +9,9 @@ Version-Datetime: 2026-12-05T17:00:00+08:00
 
 ## 本地开发
 
-安装 **JDK 27**、**Node.js 26.13.1** 和 **pnpm 12.21.0**。从仓库根目录执行以下命令。Maven Wrapper 会自动获取 Maven 3.10.1，`verify` 会运行后端测试并打包启动脚本所需的 JAR。也可使用已安装的 Maven 3.10.1 执行相同目标。
+首次搭环境按[开发环境初始化 SOP](docs/design/implementation-plan/development-environment/SOP.md)选择本机、WSL 或 Docker 依赖，并完成维护命令与连通性验证。
+
+安装 **JDK 27**、**Node.js 26.14.0**（以 [`.node-version`](.node-version) 为准）和 **pnpm 12.26.0**。从仓库根目录执行以下命令。Maven Wrapper 会自动获取 Maven 3.10.1，`verify` 会运行后端测试并打包启动脚本所需的 JAR。也可使用已安装的 Maven 3.10.1 执行相同目标。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml clean verify
@@ -64,7 +66,7 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | 管理端 | `http://127.0.0.1:3001/` |
 | 本地进程管理 | `127.0.0.1:3002` |
 
-两个本地 SPA 共用 `127.0.0.1`，不同端口用于验证构建产物及启停。Cookie 的主机范围不含端口，主机级会话隔离在账号功能交付后用两个不同的 HTTPS 测试主机名按 TC-A-36 验收。
+两个本地 SPA 共用 `127.0.0.1` 的不同端口。首轮真实登录任选一端验证；换端时清除该本地主机的 Cookie 或使用独立浏览器会话。Cookie 不按端口隔离，两个 HTTPS 主机名的隔离留到最终部署验证（TC-A-36），不作为本轮本地验收门槛。
 
 
 ### 本地 PostgreSQL、Redis 和示例数据
@@ -90,7 +92,7 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | `RABBITMQ_PUBLISHER_USERNAME`、`RABBITMQ_PUBLISHER_PASSWORD` | 只向登记交换机发布的运行账号。 |
 | `RABBITMQ_CONSUMER_USERNAME`、`RABBITMQ_CONSUMER_PASSWORD` | 只读取登记工作队列的运行账号。 |
 | `RABBITMQ_MANAGEMENT_URL` | 仅供维护入口连接 RabbitMQ Management API；管理员通过命令和终端输入。 |
-| `RABBITMQ_TOPOLOGY_VERSION` | 仅供维护入口的 `db seed` 使用。数据库 `async_runtime_state` 是应用核对版本的事实源，生产应用文件不重复保存。 |
+| `RABBITMQ_TOPOLOGY_VERSION` | 供维护入口的 `db init` 和统一 `reset` 使用。数据库 `async_runtime_state` 是应用核对版本的事实源，生产应用文件不重复保存。 |
 | `APP_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
 
 后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `APP_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。
@@ -111,21 +113,27 @@ java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar --env-file=b
 openssl rand -hex 32
 ```
 
-从仓库根目录构建维护 JAR，首次用现有的 PostgreSQL 管理员执行 `db init`。管理员需要能创建角色、创建数据库并安装 `vector` 扩展，密码在终端无回显输入。
+从仓库根目录构建维护 JAR，首次用现有的 PostgreSQL 管理员执行 `db init`。管理员需要能创建角色、创建数据库并安装 `vector` 扩展，密码在终端无回显输入。仅对非交互首次初始化，可由受控凭据临时注入进程环境 `POSTGRES_INIT_ADMIN_PASSWORD`；不写进环境文件或日志。已经初始化的库不读取或请求管理员密码。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml -pl maintenance -am package -DskipTests
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --admin-user "your-postgres-admin"
 ```
 
-`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布使用 `backend/.env.maintenance`。先执行迁移，再执行 seed，最后用运行文件启动新版本。首次执行过 `db init` 时，迁移已完成，可直接执行 seed。
+`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布使用 `backend/.env.maintenance`。首次执行 `db init`；已有库发布执行 `db migrate`。完成迁移后可用运行文件启动新版本。`db init` 已完成运行状态初始化；演示账号由运维手动准备，不是发布或启动条件。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env.maintenance
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.maintenance
 ```
 
-`db seed` 是生产初始化数据入口。该命令读取显式配置的 `RABBITMQ_TOPOLOGY_VERSION`，在异步运行时状态缺失时生成恢复代次并初始化为 `OPEN`。重跑保留已有状态，包括 `FENCED`。开发环境要加载 SK-02 的固定合成向量时，使用 `db seed-fixtures`。该命令要求显式设置 `APP_ENV=dev`，连接本机 PostgreSQL，重跑保留已有记录。
+`db init` 首次执行 Flyway 后初始化异步运行状态，并写入仅迁移账号可访问的完成标记。再次运行时遇到标记直接跳过初始化与内部 Flyway，不更改已有代次、拓扑或 `FENCED`。升级时仍明确运行 `db migrate`；不要用重复的 `db init` 代替升级。`db seed` 只写业务数据，本轮为演示账号。演示账号与正式管理员用不同入口：
+
+- **演示或本地真实登录：** 对指定的开发／演示库直接执行 `db seed --env-file=<专用文件>`。它为新建的 `student@example.test` 和 `admin@example.test` 各自生成随机密码，只写入环境文件旁的 `.project2/demo-accounts-*.json`。终端只输出路径；manifest 含明文密码，保持私有，不提交也不公开分享。重跑不改已有密码，不覆盖旧 manifest。本项目的 `APP_ENV=prod` 教学部署也需要演示账号：迁移完成后由运维手动运行 `db seed --env-file=backend/.env.maintenance`，在演示前备好即可，不绑定启动或切换流量。本地真实测试用同一入口。不把 manifest 内容写进日志，也不上传为 CI／发布产物或提交到 Git；演示管理员凭据只交给有权操作的人。
+- **正式管理员：** 迁移后由受权操作员运行下方命令，输入已确认归属的邮箱和显示名，并在终端两次无回显输入密码。命令直接创建已启用管理员，不发邮件；同邮箱已有启用管理员时不改密码，普通或停用账号不会被提升或启用。
+
+```sh
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar account create-admin --env-file=backend/.env.maintenance --email admin@your-domain.example --display-name "Administrator"
+```
 
 首次初始化 RabbitMQ 和 Elasticsearch 时，分别传入各自的管理员用户名，并在终端无回显输入密码。
 
@@ -156,9 +164,7 @@ RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Manage
 
 执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，清空两个 OSS 桶并保留桶配置，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
-```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env.dev
-```
+切换到顺序编号的 Flyway 基线时，旧专用开发库不保留。停应用后删除该库，沿用原 `DATABASE_URL` 运行 `db init` 重建空库；需要演示账号时才执行 `db seed`。不要只清表、修改 Flyway 历史，或运行会清理其他依赖的统一 `reset`。
 
 真实集成验证需要一份独立环境文件，设置 `APP_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。运行整个后端的真实集成测试时，把下文的 RabbitMQ 测试配置也放在同一份环境文件中。各适配器可单独运行。
 
@@ -192,6 +198,17 @@ pnpm --dir frontend test
 
 样例路由只在契约测试中注册。测试使用会话替身覆盖分页、匿名拒绝、能力不足、CSRF 缺失和认证依赖中断。账号端点在 OpenAPI 中标明由 TASK-002 实现。
 
+### 双端浏览器测试
+
+```sh
+pnpm --dir frontend exec playwright install chromium
+pnpm --dir frontend test:e2e
+pnpm --dir frontend --filter user-web test:e2e
+pnpm --dir frontend --filter admin-web test:e2e
+```
+
+运行单端命令只拉起该端的开发服务器，通过同源假 API 验证浏览器测试入口，不需要启动后端。真实登录冒烟仍按首轮实施计划，在正式账号和会话端点完成后任选一端验证。
+
 ## SK-06 质量门禁
 
 从干净工作区执行后端 Maven `verify`，会编译、测试并运行 Checkstyle、Spotless 和 PMD。前端从 workspace 根执行检查，覆盖双 SPA 和共享包。生成的 OpenAPI 类型通过 `check:contracts` 核对。
@@ -215,7 +232,7 @@ pnpm --dir frontend build
 python3 quality/check_coverage.py
 ```
 
-覆盖率门槛为行 85%、分支 65%。`maintenance` 仍构建、检查和测试，其用例执行适配器所得数据计入相应生产模块，维护代码本身不计入分母。真实 OSS、LLM 和 SMTP 探针单独执行，CI 测试使用替身。`experiments/` 独立运行。
+覆盖率门槛为行 85%、分支 65%。`maintenance` 仍构建、检查和测试，其用例执行适配器所得数据计入相应生产模块，维护代码本身不计入分母。CI 测试使用外部服务替身；SK-04 的临时真实服务探针已从维护 JAR 退役。`experiments/` 独立运行。
 
 源码度量使用 [`quality/limits.json`](quality/limits.json) 中的阈值与源码路径。安装依赖时使用 Python 3.13 虚拟环境。
 
@@ -247,4 +264,4 @@ python3 quality/check_metrics.py
 
 ### SMTP、OSS 和百炼
 
-[SK-04 外部服务配置与验收](docs/design/implementation-plan/07-SK-04外部服务配置与验收.md)记录了各环境所需的 OSS Bucket、ACL、RAM、浏览器 CORS、百炼和 SMTP 配置，以及真实探针和手动整桶清空命令。
+[SK-04 外部服务配置与验收](docs/design/implementation-plan/07-SK-04外部服务配置与验收.md)记录了各环境所需的 OSS Bucket、ACL、RAM、浏览器 CORS、百炼和 SMTP 配置，以及正式整桶清空的受控入口。

@@ -151,10 +151,10 @@ final class MaintenanceReset {
             var attachments = OssPurge.run(qa, true);
             stage = "Elasticsearch index cleanup";
             int indexes = elasticsearch.clear(searchPreview);
-            stage = "PostgreSQL runtime seed";
-            boolean seeded = Maintenance.seedAsyncState(database);
+            stage = "PostgreSQL runtime initialization";
+            boolean initialized = AsyncRuntimeInitializer.initialize(database);
             return "Reset " + database.environment() + " components: PostgreSQL migrations=" + applied
-                    + ", async runtime state " + (seeded ? "initialized" : "preserved")
+                    + ", async runtime state " + (initialized ? "initialized" : "preserved")
                     + "; RabbitMQ vhost recreated and runtime permissions restored; Redis keys deleted=" + deleted
                     + "; OSS material=" + materials + "; OSS Q&A=" + attachments
                     + "; Elasticsearch indexes deleted=" + indexes;
@@ -213,7 +213,7 @@ final class MaintenanceReset {
             throw new IllegalArgumentException("Reset requires a Redis or Redis TLS URL with a host");
         }
         if ("dev".equals(database.environment())) {
-            database.requireLocalFixtureDatabase();
+            database.requireLocalDevelopmentDatabase();
             if (!isLoopback(messaging.host()) || !isLoopback(messaging.managementUrl().getHost())
                     || !isLoopback(redis.getHost()) || !isLoopback(elasticsearch.getHost())) {
                 throw new IllegalArgumentException("Development reset requires loopback RabbitMQ, Redis and Elasticsearch endpoints");

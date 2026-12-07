@@ -12,9 +12,12 @@ __pycache__/
 !/backend/.env.dev.example
 !/backend/.env.maintenance.example
 !/backend/.env.prod.example
-/.project2/
+.project2/
 /backend/**/target/
 /frontend/**/node_modules/
 /frontend/apps/*/dist/
 
 /.vscode/
+
+/frontend/apps/*/test-results/
+/frontend/apps/*/playwright-report/

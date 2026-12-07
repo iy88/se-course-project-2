@@ -6,23 +6,18 @@ import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-
-import io.github.iy88.project2.postgresql.VectorFixtureStore;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 public final class Maintenance {
-
-    static final UUID FIXTURE_ID = UUID.fromString("00000000-0000-4000-8000-000000000002");
 
     private static final String ENV_FILE = "--env-file=";
     private static final String CONFIRM = "--confirm=";
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
-            + " | db migrate|seed|seed-fixtures --env-file=<path>"
+            + " | db migrate|seed --env-file=<path>"
+            + " | account create-admin --env-file=<path> --email <email> --display-name <name>"
             + " | mq init|provision --env-file=<path> --admin-user <login>"
             + " | es init --env-file=<path> --admin-user <login>"
             + " | reset --env-file=<path> --rabbitmq-admin-user <login>"
-            + " --elasticsearch-admin-user <login> [--confirm=<preview-token>]" + ExternalCommands.USAGE;
+            + " --elasticsearch-admin-user <login> [--confirm=<preview-token>]";
 
     private Maintenance() {}
 
@@ -31,8 +26,8 @@ public final class Maintenance {
     }
 
     static String run(String[] args, Map<String, String> environment) throws IOException, SQLException {
-        if (args.length > 0 && args[0].equals("probe")) {
-            return ExternalCommands.run(args, environment);
+        if (args.length > 0 && args[0].equals("account")) {
+            return runAccount(args, environment);
         }
         if (args.length > 0 && args[0].equals("reset")) {
             return runReset(args, environment);
@@ -95,18 +90,69 @@ public final class Maintenance {
             throw new IllegalArgumentException(USAGE);
         }
         boolean init = args[1].equals("init");
-        if (init ? args.length != 5 || !args[3].equals("--admin-user") || args[4].isBlank() : args.length != 3) {
+        if (init ? args.length != 5 || !args[3].equals("--admin-user") || args[4].isBlank()
+                : args.length != 3) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        Path file = envPath(args[2]);
+        var settings = DatabaseSettings.load(file, environment);
+        return switch (args[1]) {
+            case "init" -> initializeDatabase(settings, args[4], environment.get("POSTGRES_INIT_ADMIN_PASSWORD"));
+            case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
+            case "seed" -> AccountSetup.seedDemo(settings, file);
+            default -> throw new IllegalArgumentException(USAGE);
+        };
+    }
+
+    private static String initializeDatabase(DatabaseSettings settings, String admin, String injectedPassword)
+            throws IOException, SQLException {
+        var postgres = new PostgresMaintenance(settings);
+        if (postgres.isInitialized()) {
+            return "Database already initialized; skipped initialization and migrations";
+        }
+        if (injectedPassword == null) {
+            return withAdminPassword("PostgreSQL",
+                    password -> "Applied migrations: " + postgres.initialize(admin, password));
+        }
+        if (injectedPassword.isBlank()) {
+            throw new IllegalArgumentException("POSTGRES_INIT_ADMIN_PASSWORD must not be blank");
+        }
+        char[] password = injectedPassword.toCharArray();
+        try {
+            return "Applied migrations: " + postgres.initialize(admin, password);
+        } finally {
+            Arrays.fill(password, '\0');
+        }
+    }
+
+    private static String runAccount(String[] args, Map<String, String> environment) throws IOException {
+        if (args.length != 7 || !args[1].equals("create-admin")
+                || !args[3].equals("--email") || !args[5].equals("--display-name")) {
             throw new IllegalArgumentException(USAGE);
         }
         var settings = DatabaseSettings.load(envPath(args[2]), environment);
-        return switch (args[1]) {
-            case "init" -> withAdminPassword("PostgreSQL", password ->
-                    "Applied migrations: " + new PostgresMaintenance(settings).initialize(args[4], password));
-            case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
-            case "seed" -> seedAsyncState(settings) ? "Initialized async runtime state" : "Async runtime state already exists";
-            case "seed-fixtures" -> seedFixtures(settings) ? "Inserted SK-02 fixture" : "SK-02 fixture already exists";
-            default -> throw new IllegalArgumentException(USAGE);
-        };
+        var console = System.console();
+        if (console == null || !console.isTerminal()) {
+            throw new IllegalStateException("A terminal is required to enter the administrator password");
+        }
+        char[] password = console.readPassword("Administrator login password: ");
+        char[] confirmation = null;
+        try {
+            AccountSetup.requirePassword(password);
+            confirmation = console.readPassword("Confirm administrator login password: ");
+            if (!Arrays.equals(password, confirmation)) {
+                throw new IllegalArgumentException("Administrator passwords do not match");
+            }
+            return AccountSetup.createAdministrator(settings, args[4], args[6], password)
+                    ? "Created administrator" : "Administrator already exists; credentials unchanged";
+        } finally {
+            if (password != null) {
+                Arrays.fill(password, '\0');
+            }
+            if (confirmation != null) {
+                Arrays.fill(confirmation, '\0');
+            }
+        }
     }
 
     private static Path envPath(String argument) {
@@ -136,22 +182,5 @@ public final class Maintenance {
         } finally {
             Arrays.fill(password, '\0');
         }
-    }
-
-    static boolean seedAsyncState(DatabaseSettings settings) {
-        String topologyVersion = settings.requiredTopologyVersion();
-        var jdbc = new JdbcTemplate(settings.dataSource());
-        // A single insert preserves the existing epoch and gate even when two seed commands race.
-        return jdbc.update("""
-                INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
-                VALUES (true, 'OPEN', ?, ?)
-                ON CONFLICT (singleton) DO NOTHING
-                """, UUID.randomUUID(), topologyVersion) == 1;
-    }
-
-    private static boolean seedFixtures(DatabaseSettings settings) {
-        settings.requireLocalFixtureDatabase();
-        var jdbc = new JdbcTemplate(settings.dataSource());
-        return new VectorFixtureStore(jdbc).insertIfAbsent(FIXTURE_ID, List.of(1f, 0f, 0f));
     }
 }

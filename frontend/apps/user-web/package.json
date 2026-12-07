@@ -5,10 +5,13 @@
   "scripts": {
     "dev": "node ../../dev.mjs",
     "build": "rsbuild build --mode production --no-env",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@project2/api-client": "workspace:*",
+    "@tanstack/react-query": "5.108.4",
+    "@tanstack/react-router": "1.171.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

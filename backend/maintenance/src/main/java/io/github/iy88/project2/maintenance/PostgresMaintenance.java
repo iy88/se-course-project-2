@@ -30,7 +30,37 @@ final class PostgresMaintenance {
         }
     }
 
+    boolean isInitialized() throws SQLException {
+        try (Connection owner = connect(ownerSource)) {
+            requireOwner(owner);
+            if (!"true".equals(readFirstColumn(owner, """
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_catalog.pg_class c
+                        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = 'project2_maintenance' AND c.relname = 'db_init_state'
+                            AND c.relkind = 'r' AND c.relowner = CURRENT_USER::regrole
+                            AND n.nspowner = CURRENT_USER::regrole
+                    )::text
+                    """))) {
+                return false;
+            }
+            return "true".equals(readFirstColumn(owner, """
+                    SELECT EXISTS (SELECT 1 FROM project2_maintenance.db_init_state WHERE singleton)::text
+                    """));
+        } catch (SQLException failure) {
+            String sqlState = failure.getSQLState();
+            if (sqlState != null && Set.of("3D000", "28000", "28P01").contains(sqlState)) {
+                return false;
+            }
+            throw failure;
+        }
+    }
+
     int initialize(String admin, char[] password) throws SQLException {
+        if (isInitialized()) {
+            return 0;
+        }
         if (settings.username().equals(admin) || settings.owner().equals(admin)) {
             throw new IllegalArgumentException("PostgreSQL administrator, owner and application login must differ");
         }
@@ -51,6 +81,10 @@ final class PostgresMaintenance {
             if (currentOwner != null && !settings.owner().equals(currentOwner)) {
                 throw new IllegalStateException("The configured owner does not own the existing database");
             }
+            if (currentOwner != null && isInitialized()) {
+                return 0;
+            }
+            String topologyVersion = settings.requiredTopologyVersion();
             connection.setAutoCommit(false);
             createRoleIfMissing(connection, settings.owner(), settings.ownerPassword());
             createRoleIfMissing(connection, settings.username(), settings.password());
@@ -64,11 +98,11 @@ final class PostgresMaintenance {
                         + " OWNER " + identifier(connection, settings.owner()));
             }
             adminSource.setDatabaseName(database);
-            return initializeDatabase(adminSource);
+            return initializeDatabase(adminSource, topologyVersion);
         }
     }
 
-    private int initializeDatabase(PGSimpleDataSource adminSource) throws SQLException {
+    private int initializeDatabase(PGSimpleDataSource adminSource, String topologyVersion) throws SQLException {
         try (Connection owner = connect(ownerSource)) {
             requireOwner(owner);
             String app = identifier(owner, settings.username());
@@ -85,6 +119,8 @@ final class PostgresMaintenance {
                 }
                 int applied = applyMigrations(owner);
                 configureAccess(owner);
+                AsyncRuntimeInitializer.initialize(settings, topologyVersion);
+                markInitialized(owner);
                 return applied;
             } catch (SQLException | RuntimeException failure) {
                 if (needsConnect) {
@@ -97,6 +133,25 @@ final class PostgresMaintenance {
                 throw failure;
             }
         }
+    }
+
+    private void markInitialized(Connection owner) throws SQLException {
+        // The operations marker lives outside public so a business-data reset cannot remove it.
+        owner.setAutoCommit(false);
+        execute(owner, "CREATE SCHEMA IF NOT EXISTS project2_maintenance");
+        execute(owner, "REVOKE ALL ON SCHEMA project2_maintenance FROM PUBLIC");
+        execute(owner, """
+                CREATE TABLE IF NOT EXISTS project2_maintenance.db_init_state (
+                    singleton boolean PRIMARY KEY CHECK (singleton),
+                    completed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+                )
+                """);
+        execute(owner, """
+                INSERT INTO project2_maintenance.db_init_state (singleton) VALUES (true)
+                ON CONFLICT (singleton) DO NOTHING
+                """);
+        owner.commit();
+        owner.setAutoCommit(true);
     }
 
     int migrate() throws SQLException {
@@ -248,6 +303,12 @@ final class PostgresMaintenance {
         } catch (SQLException | RuntimeException error) {
             connection.close();
             throw error;
+        }
+    }
+
+    private static String readFirstColumn(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery(sql)) {
+            return rows.next() ? rows.getString(1) : null;
         }
     }
 

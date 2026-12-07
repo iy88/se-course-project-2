@@ -89,3 +89,44 @@ test("normalizes flat API errors and reports only protected 401s to the caller",
   await assert.rejects(api.request("/skeleton/examples"), { status: 503 });
   assert.equal(unauthorized.mock.callCount(), 1);
 });
+
+test("exposes positive Retry-After seconds on entry and login rate limits", async (t) => {
+  let status = 429;
+  let retryAfter;
+  const adapter = async (config) => {
+    throw new AxiosError("HTTP failure", undefined, config, undefined, {
+      status,
+      headers: retryAfter === undefined ? {} : { "Retry-After": retryAfter },
+      config,
+      data: { code: "ACCOUNT_ENTRY_RATE_LIMITED", message: "Try again later" },
+    });
+  };
+  t.mock.method(
+    axios,
+    "create",
+    (config) => new axios.Axios({ ...axios.defaults, ...config, adapter }),
+  );
+
+  const { account } = createApiClient();
+  retryAfter = " 23 ";
+  await assert.rejects(account.entryContext(), { status: 429, retryAfterSeconds: 23 });
+  await assert.rejects(
+    account.signIn({ email: "sample@example.test", password: "example" }, "entry-token"),
+    { status: 429, retryAfterSeconds: 23 },
+  );
+
+  for (const bad of [
+    undefined,
+    "0",
+    "-1",
+    "3.5",
+    "9007199254740992",
+    "Wed, 09 Dec 2026 10:00:00 GMT",
+  ]) {
+    retryAfter = bad;
+    await assert.rejects(account.entryContext(), { status: 429, retryAfterSeconds: undefined });
+  }
+  status = 503;
+  retryAfter = "23";
+  await assert.rejects(account.entryContext(), { status: 503, retryAfterSeconds: undefined });
+});

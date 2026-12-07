@@ -79,7 +79,7 @@ export interface components {
             /** @enum {string} */
             role: "STUDENT" | "TEACHER" | "ADMIN";
             /** @enum {string} */
-            qualificationStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
+            teacherQualificationStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
             /** @enum {string} */
             accountStatus: "ENABLED";
             revision: number;
@@ -118,6 +118,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntryContext"];
+                };
+            };
+            /** @description Entry context rate limit exceeded */
+            429: {
+                headers: {
+                    "X-Request-Id"?: string;
+                    /** @description Seconds until all triggered limits permit another attempt */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Entry context dependency temporarily unavailable */
+            503: {
+                headers: {
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
@@ -188,6 +210,16 @@ export interface operations {
                     "application/json": components["schemas"]["IdentityView"];
                 };
             };
+            /** @description Invalid request syntax */
+            400: {
+                headers: {
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             /** @description Invalid credentials */
             401: {
                 headers: {
@@ -222,6 +254,8 @@ export interface operations {
             429: {
                 headers: {
                     "X-Request-Id"?: string;
+                    /** @description Seconds until all triggered limits permit another attempt */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

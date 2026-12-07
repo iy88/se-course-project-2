@@ -2,7 +2,6 @@ package io.github.iy88.project2;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.github.iy88.project2.postgresql.VectorFixtureStore;
 import io.github.iy88.project2.redis.RedisStringCache;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -41,11 +40,6 @@ class StorageConfiguration {
     @Bean
     JdbcTemplate jdbcTemplate(HikariDataSource dataSource) {
         return new JdbcTemplate(dataSource);
-    }
-
-    @Bean
-    VectorFixtureStore vectorFixtureStore(JdbcTemplate jdbcTemplate) {
-        return new VectorFixtureStore(jdbcTemplate);
     }
 
     @Bean(destroyMethod = "shutdown")

@@ -5,25 +5,31 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 
-import io.github.iy88.project2.postgresql.VectorFixtureStore;
+import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class PostgresqlInitIT {
 
+    @TempDir
+    Path directory;
+
     @Test
     void initializesMissingDatabaseAndTakesOverDatabaseWithoutPublicConnect() throws Exception {
         var adminSettings = DatabaseSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")), Map.of());
-        adminSettings.requireLocalFixtureDatabase();
+        adminSettings.requireLocalDevelopmentDatabase();
         var adminSource = adminSettings.dataSource();
         assertEquals("postgres", adminSource.getDatabaseName(), "Use the PostgreSQL maintenance database");
 
@@ -41,11 +47,28 @@ class PostgresqlInitIT {
             var freshSettings = target(adminSettings, fresh, app, appPassword, owner, ownerPassword);
             var initializer = new PostgresMaintenance(freshSettings);
             assertTrue(initializer.initialize(adminSettings.username(), adminPassword) > 0);
-            var vectors = new VectorFixtureStore(new JdbcTemplate(freshSettings.dataSource()));
-            var row = UUID.randomUUID();
-            assertTrue(vectors.insertIfAbsent(row, List.of(1f, 2f, 3f)));
-            assertEquals(0, initializer.initialize(adminSettings.username(), adminPassword));
-            assertEquals(List.of(1f, 2f, 3f), vectors.find(row).orElseThrow());
+            var jdbc = new JdbcTemplate(freshSettings.dataSource());
+            assertTrue(jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')
+                    """, Boolean.class));
+            assertTrue(jdbc.queryForObject(
+                    "SELECT to_regclass('public.async_runtime_state') IS NOT NULL", Boolean.class));
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
+            assertEquals(List.of("account_status", "teacher_qualification_status"), jdbc.queryForList("""
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'account' AND column_name LIKE '%status'
+                    ORDER BY column_name
+                    """, String.class));
+            UUID epoch = jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state", UUID.class);
+            assertEquals(4, epoch.version());
+            assertEquals("OPEN", jdbc.queryForObject("SELECT gate_state FROM public.async_runtime_state", String.class));
+            jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
+            assertTrue(initializer.isInitialized());
+            assertEquals(0, initializer.initialize("unused-admin", new char[0]));
+            assertInitSkipsFlyway(freshSettings, initializer);
+            assertEquals(Map.of("gate_state", "FENCED", "recovery_epoch", epoch, "topology_version", "sk03-init-test"),
+                    jdbc.queryForMap("SELECT gate_state, recovery_epoch, topology_version FROM public.async_runtime_state"));
 
             // The generated names contain only fixed ASCII prefixes and UUID hex digits.
             admin.execute("CREATE DATABASE " + existing + " OWNER " + owner);
@@ -70,11 +93,41 @@ class PostgresqlInitIT {
         }
     }
 
+    private void assertInitSkipsFlyway(DatabaseSettings settings, PostgresMaintenance initializer) throws Exception {
+        var owner = new JdbcTemplate(settings.ownerDataSource());
+        var application = new JdbcTemplate(settings.dataSource());
+        assertFalse(application.queryForObject("""
+                SELECT has_schema_privilege(current_user, 'project2_maintenance', 'USAGE')
+                """, Boolean.class));
+
+        Path file = directory.resolve(".env.initialized");
+        var values = new Properties();
+        values.setProperty("APP_ENV", "dev");
+        values.setProperty("DATABASE_URL", settings.url());
+        values.setProperty("DATABASE_USERNAME", settings.username());
+        values.setProperty("DATABASE_PASSWORD", settings.password());
+        values.setProperty("DATABASE_OWNER_USERNAME", settings.owner());
+        values.setProperty("DATABASE_OWNER_PASSWORD", settings.ownerPassword());
+        try (var writer = Files.newBufferedWriter(file)) {
+            values.store(writer, null);
+        }
+
+        owner.update("UPDATE public.flyway_schema_history SET checksum = checksum + 1 WHERE checksum IS NOT NULL");
+        try {
+            assertEquals("Database already initialized; skipped initialization and migrations",
+                    Maintenance.run(new String[]{"db", "init", "--env-file=" + file, "--admin-user", "unused-admin"},
+                            Map.of()));
+            assertThrows(FlywayValidateException.class, initializer::migrate);
+        } finally {
+            owner.update("UPDATE public.flyway_schema_history SET checksum = checksum - 1 WHERE checksum IS NOT NULL");
+        }
+    }
+
     private static DatabaseSettings target(DatabaseSettings admin, String database, String app, String appPassword,
             String owner, String ownerPassword) {
         var source = admin.dataSource();
         source.setDatabaseName(database);
-        return new DatabaseSettings(source.getUrl(), app, appPassword, "dev", owner, ownerPassword, null);
+        return new DatabaseSettings(source.getUrl(), app, appPassword, "dev", owner, ownerPassword, "sk03-init-test");
     }
 
     private static boolean canConnect(JdbcTemplate admin, String user, String database) {
