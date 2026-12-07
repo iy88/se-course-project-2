@@ -101,7 +101,7 @@ I01-00 负责人统一锁定两端使用的 TanStack Router／Query 版本及 Pl
 }
 ```
 
-管理员样例使用不同账号 UUID 和邮箱，同时将 `role/accessLevel` 改为 `ADMIN`。入口替身返回字符串 CSRF 值、带时区到期时间及限制 `12/256/64`。错误替身返回对应 HTTP 状态及顶层 JSON，例如 `{"code":"AUTHENTICATION_UNAVAILABLE","message":"身份服务暂不可用，请重试。"}`。对 SPA 使用同源拦截或本地假 API，按端隔离会话状态；每个用例重置状态，登录成功后探测返回同一身份，退出后返回 401，可单独注入 503。真实 Cookie 和 CSRF 属性由后端测试验证。
+管理员样例使用不同账号 UUID 和邮箱，同时将 `role/accessLevel` 改为 `ADMIN`。入口替身返回字符串 CSRF 值、带时区到期时间及限制 `12/256/64`。错误替身返回对应 HTTP 状态及顶层 JSON，例如 `{"code":"AUTHENTICATION_UNAVAILABLE","message":"身份服务暂不可用，请重试。"}`。对 SPA 使用同源拦截或本地假 API，按端隔离会话状态；每个用例重置状态，登录成功后探测返回同一身份，退出后返回 401，可单独注入 503。真实 Cookie 和 CSRF 属性由 I01-02 的后端测试验证。SPA 各自用假 API 验收，管理端仍须验证非管理员被拒绝。账号和会话服务就绪后，本地真实浏览器冒烟任选一端即可：登录、刷新恢复身份、退出。切换另一端前清除本地主机的站点 Cookie，或使用隔离的浏览器会话；不要求搭建双本地 HTTPS 主机名或验收双端 Cookie 隔离。这不改变生产的独立 HTTPS 主机、Cookie 及 Origin／CSRF 约定。
 
 | 验收方 | 执行与通过条件 |
 | --- | --- |
