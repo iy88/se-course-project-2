@@ -12,7 +12,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 
-class JdbcAccountSessionIdentityTest {
+class RepositoryAccountSessionIdentityTest {
 
     private static final String EMAIL = "student@example.test";
     private static final String PASSWORD = "correct horse battery staple";
@@ -20,7 +20,7 @@ class JdbcAccountSessionIdentityTest {
     private static final UUID ACCOUNT_ID = UUID.randomUUID();
 
     private final FakeAccountRepository accounts = new FakeAccountRepository();
-    private final JdbcAccountSessionIdentity identity = new JdbcAccountSessionIdentity(accounts);
+    private final RepositoryAccountSessionIdentity identity = new RepositoryAccountSessionIdentity(accounts);
 
     @Test
     void verifiesAnEnabledAccountAndReturnsItsIdentityWithoutThePasswordHash() {
@@ -130,7 +130,8 @@ class JdbcAccountSessionIdentityTest {
         assertThatThrownBy(() -> identity.verifyForSession(EMAIL, PASSWORD))
                 .isInstanceOf(AccountSessionIdentity.Unavailable.class);
         assertThatThrownBy(() -> identity.findIdentity(ACCOUNT_ID))
-                .isInstanceOf(AccountSessionIdentity.Unavailable.class);    }
+                .isInstanceOf(AccountSessionIdentity.Unavailable.class);
+    }
 
     @Test
     void delegatesEmailNormalizationToTheAccountModule() {

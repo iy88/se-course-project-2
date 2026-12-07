@@ -5,9 +5,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.dao.DataAccessException;
-import org.springframework.jdbc.core.JdbcTemplate;
 
-final class JdbcAccountSessionIdentity implements AccountSessionIdentity {
+final class RepositoryAccountSessionIdentity implements AccountSessionIdentity {
 
     // Unknown emails still pay one password-hash verification so the response does not expose
     // whether an account exists through a timing difference.
@@ -16,12 +15,8 @@ final class JdbcAccountSessionIdentity implements AccountSessionIdentity {
 
     private final AccountRepository accounts;
 
-    JdbcAccountSessionIdentity(AccountRepository accounts) {
+    RepositoryAccountSessionIdentity(AccountRepository accounts) {
         this.accounts = accounts;
-    }
-
-    JdbcAccountSessionIdentity(JdbcTemplate jdbc) {
-        this(new JdbcAccountRepository(jdbc));
     }
 
     @Override
@@ -53,7 +48,7 @@ final class JdbcAccountSessionIdentity implements AccountSessionIdentity {
     @Override
     public Optional<AccountIdentity> findIdentity(UUID accountId) {
         try {
-            return accounts.findById(accountId).map(JdbcAccountSessionIdentity::identity);
+            return accounts.findById(accountId).map(RepositoryAccountSessionIdentity::identity);
         } catch (DataAccessException unavailable) {
             throw new Unavailable(unavailable);
         }

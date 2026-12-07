@@ -10,6 +10,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -25,9 +26,15 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.postgresql.ds.PGSimpleDataSource;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.orm.jpa.JpaTransactionManager;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
@@ -77,24 +84,60 @@ class AccountPersistenceIT {
             grantApplicationAccess(owner, appRole);
             var appSource = admin.source(database, appRole, appPassword);
             var app = new JdbcTemplate(appSource);
-            var identity = new JdbcAccountSessionIdentity(app);
-            var transactions = new TransactionTemplate(new DataSourceTransactionManager(appSource));
             UUID enabledId = insertFixture(app, ENABLED_EMAIL, "示例学生", "STUDENT", "NONE", "ENABLED");
             UUID disabledId = insertFixture(app, DISABLED_EMAIL, "停用学生", "STUDENT", "NONE", "DISABLED");
             UUID teacherId = insertFixture(app, TEACHER_EMAIL, "示例教师", "TEACHER", "APPROVED", "ENABLED");
             UUID adminId = insertFixture(app, ADMIN_EMAIL, "示例管理员", "ADMIN", "APPROVED", "ENABLED");
 
-            assertCredentialChecks(identity, transactions, enabledId, disabledId);
-            assertIdentityReads(identity, enabledId, disabledId, teacherId, adminId);
-            assertUniqueNormalizedEmail(app, identity);
-            assertStorageFailure(identity, transactions, owner, appRole, enabledId);
-            assertRowLockUntilCommit(identity, transactions, appSource, enabledId);
+            try (var context = accountContext(appSource)) {
+                var identity = context.getBean(AccountSessionIdentity.class);
+                var manager = context.getBean(PlatformTransactionManager.class);
+                assertThat(manager).isInstanceOf(JpaTransactionManager.class);
+                var transactions = new TransactionTemplate(manager);
+                assertThatThrownBy(() -> identity.verifyForSession(ENABLED_EMAIL, FIXTURE_PASSWORD))
+                        .isInstanceOf(IllegalTransactionStateException.class);
+                assertCredentialChecks(identity, transactions, enabledId, disabledId);
+                assertIdentityReads(identity, enabledId, disabledId, teacherId, adminId);
+                assertUniqueNormalizedEmail(app, identity);
+                assertStorageFailure(identity, transactions, owner, appRole, enabledId);
+                assertSharedRollback(identity, transactions, app, enabledId);
+                assertRowLockUntilCommit(identity, transactions, appSource, enabledId);
+            }
         } finally {
             dropDatabase(adminJdbc, database, ownerRole, appRole);
         }
     }
 
-    private static void assertCredentialChecks(JdbcAccountSessionIdentity identity, TransactionTemplate transactions,
+    private static AnnotationConfigApplicationContext accountContext(PGSimpleDataSource source) {
+        var context = new AnnotationConfigApplicationContext();
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("account-it", Map.of(
+                "spring.flyway.enabled", "false",
+                "spring.jpa.hibernate.ddl-auto", "none",
+                "spring.jpa.open-in-view", "false")));
+        context.registerBean(PGSimpleDataSource.class, () -> source);
+        context.register(JpaIntegrationConfiguration.class, AccountConfiguration.class);
+        context.refresh();
+        return context;
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    static class JpaIntegrationConfiguration {
+    }
+
+    private static void assertSharedRollback(AccountSessionIdentity identity, TransactionTemplate transactions,
+            JdbcTemplate jdbc, UUID accountId) {
+        transactions.executeWithoutResult(status -> {
+            jdbc.update("UPDATE public.account SET display_name = ? WHERE id = ?", "uncommitted", accountId);
+            assertThat(identity.findIdentity(accountId)).hasValueSatisfying(
+                    account -> assertThat(account.displayName()).isEqualTo("uncommitted"));
+            status.setRollbackOnly();
+        });
+        assertThat(identity.findIdentity(accountId)).hasValueSatisfying(
+                account -> assertThat(account.displayName()).isEqualTo("示例学生"));
+    }
+
+    private static void assertCredentialChecks(AccountSessionIdentity identity, TransactionTemplate transactions,
             UUID enabledId, UUID disabledId) {
         var verified = transactions.execute(
                 status -> identity.verifyForSession("  Student@Example.Test ", FIXTURE_PASSWORD));
@@ -122,7 +165,7 @@ class AccountPersistenceIT {
         assertThat(disabledWrongPassword).isEqualTo(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
     }
 
-    private static void assertIdentityReads(JdbcAccountSessionIdentity identity, UUID enabledId, UUID disabledId,
+    private static void assertIdentityReads(AccountSessionIdentity identity, UUID enabledId, UUID disabledId,
             UUID teacherId, UUID adminId) {
         assertThat(identity.findIdentity(enabledId)).hasValueSatisfying(account ->
                 assertThat(account.role()).isEqualTo(AccountSessionIdentity.Role.STUDENT));
@@ -139,13 +182,13 @@ class AccountPersistenceIT {
         assertThat(identity.findIdentity(UUID.randomUUID())).isEmpty();
     }
 
-    private static void assertUniqueNormalizedEmail(JdbcTemplate app, JdbcAccountSessionIdentity identity) {
+    private static void assertUniqueNormalizedEmail(JdbcTemplate app, AccountSessionIdentity identity) {
         assertThatThrownBy(() -> insertFixture(app, identity.normalizeEmail(" STUDENT@Example.Test "),
                 "重复学生", "STUDENT", "NONE", "ENABLED"))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
-    private static void assertStorageFailure(JdbcAccountSessionIdentity identity, TransactionTemplate transactions,
+    private static void assertStorageFailure(AccountSessionIdentity identity, TransactionTemplate transactions,
             JdbcTemplate owner, String appRole, UUID enabledId) {
         owner.execute("REVOKE SELECT ON public.account FROM " + appRole);
         try {
@@ -160,7 +203,7 @@ class AccountPersistenceIT {
         assertThat(identity.findIdentity(enabledId)).isPresent();
     }
 
-    private static void assertRowLockUntilCommit(JdbcAccountSessionIdentity identity,
+    private static void assertRowLockUntilCommit(AccountSessionIdentity identity,
             TransactionTemplate transactions, PGSimpleDataSource appSource, UUID enabledId) throws Exception {
         var locked = new CountDownLatch(1);
         var attempted = new CountDownLatch(1);
