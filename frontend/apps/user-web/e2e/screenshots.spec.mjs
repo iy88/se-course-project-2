@@ -9,6 +9,8 @@ const outputDirectory = resolve("test-results", "screens");
 async function capture(page, name) {
   mkdirSync(outputDirectory, { recursive: true });
   await page.setViewportSize({ width: 1280, height: 800 });
+  // Let the router settle so the active navigation item is painted in the screenshot.
+  await page.waitForTimeout(200);
   await page.screenshot({ path: resolve(outputDirectory, `${name}.png`), fullPage: true });
 }
 

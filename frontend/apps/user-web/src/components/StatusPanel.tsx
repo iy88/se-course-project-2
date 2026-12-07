@@ -2,7 +2,8 @@ type LoadingProps = { label: string };
 
 export function LoadingScreen({ label }: LoadingProps) {
   return (
-    <div className="status-card" role="status">
+    <div className="status-card loading-card" role="status">
+      <span className="spinner" aria-hidden="true" />
       <p>{label}</p>
     </div>
   );
@@ -27,7 +28,7 @@ export function RetryPanel({
     <section className="status-card" role="alert">
       <h2>{title}</h2>
       <p>{message}</p>
-      <button type="button" onClick={onRetry} disabled={busy}>
+      <button type="button" className="button" onClick={onRetry} disabled={busy}>
         {busy ? "正在重试…" : actionLabel}
       </button>
     </section>
