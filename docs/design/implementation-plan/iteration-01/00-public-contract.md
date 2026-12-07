@@ -18,7 +18,7 @@
 | `normalizeEmail(email: String) → String` | 使用账号模块同一规范化规则，输出供数据库唯一约束、凭据查找和入口限流使用。调用方先完成输入校验。 |
 | `verifyForSession(email: String, password: String) → CredentialCheck` | 在调用方已有的 PostgreSQL 读写事务中按规范化邮箱定位并锁定账号行，读取一致的凭据与身份；返回 `Verified(AccountIdentity)`、`Rejected.INVALID_CREDENTIALS` 或 `Rejected.DISABLED`。密码不裁剪、不改变大小写。未知邮箱、错误密码或未完成验证统一为 `Rejected.INVALID_CREDENTIALS`；仅凭据正确且邮箱已验证的停用账号返回 `Rejected.DISABLED`。存储异常抛 `AccountSessionIdentity.Unavailable`，由会话层映射 HTTP，事务回滚。 |
 | `findIdentity(accountId: UUID) → Optional<AccountIdentity>` | 读取当前账号身份，缺失返回空；停用仍返回当前状态供会话层拒绝。存储失败抛 `AccountSessionIdentity.Unavailable`。 |
-| `AccountIdentity` | `accountId: UUID`、`email/displayName: String`、`role/qualificationStatus/accountStatus/accessLevel` 为枚举、`revision/credentialVersion: long` 为正整数。停用快照的能力不得进入公开会话响应。凭据版本仅用于服务端比对。 |
+| `AccountIdentity` | `accountId: UUID`、`email/displayName: String`、`role/teacherQualificationStatus/accountStatus/accessLevel` 为枚举、`revision/credentialVersion: long` 为正整数。停用快照的能力不得进入公开会话响应。凭据版本仅用于服务端比对。 |
 
 I01-01 实现账号表、邮箱规范化与 PBKDF2-HMAC-SHA256 校验；同一模块的写入、查找与限流使用同一邮箱规范化规则。会话层使用账号模块公开接口获取该规范化值，不重复实现。邮箱大小写变体共享唯一约束与限流桶。密码散列、盐和原始密码只留在校验边界。测试账号分别预置已验证启用学生、启用管理员、停用账号，生产迁移无测试凭据。
 
@@ -37,6 +37,8 @@ I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`�
 
 I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `AccountSessionIdentity` Bean，由账号模块自行装配仓储和数据库访问。I01-02 通过 [AccountIdentityProvider](../../../../backend/backend-app/src/main/java/io/github/iy88/project2/http/AccountIdentityProvider.java) 按请求取得接口，不在启动或构造阶段强制解析，也不依赖具体类。A-02 和 A-03 在实际需要账号身份但 Bean 缺席或账号存储故障时返回 503 `DEPENDENCY_UNAVAILABLE`，不签发 Cookie、不返回身份；不依赖账号的入口／注销路径仍照各自规则执行。测试替身仅用于测试。两项合入并重新构建启动后由 Spring 自动装配，不需要第三个对接 PR。
 
+跨边界的状态字段写明对象：数据库 `teacher_qualification_status`／`account_status` 对应 Java 和 JSON 的 `teacherQualificationStatus`／`accountStatus`；前者是该账号的教师资格，后者是账号启停。独立的教师申请状态用 `applicationStatus`，不与账号的教师资格复用字段。同一字段在接口、样例和测试中不使用裸 `status` 代称。
+
 ## HTTP 契约
 
 前缀 `/api/v1`。成功 JSON 直接返回对象，错误为 `{code,message,details?,traceId?}`。四个端点及其失败响应均使用 `Cache-Control: no-store`。状态和稳定错误码驱动客户端分支；取消请求不转换为业务错误。
@@ -50,7 +52,7 @@ I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `Account
 
 入口签发默认每 IP 每分钟 60 次；登录默认每 10 分钟 IP 60 次、规范化邮箱及签名入口各 10 次，两端与实例共享 Redis 配额。A-02 先验证入口，语义校验和限流均须在凭据检查前完成；请求被限流时不会建立会话。429 返回整数秒 `Retry-After`，取触发限制中最晚解除的时间。共享客户端在 429 时将合法正整数秒数映射到 `ApiError.retryAfterSeconds`。响应头缺失或不合法时字段为 `undefined`，客户端只提示稍后手动重试，不估算等待时间或自动重放登录。
 
-`IdentityView` 的公共字段为 `accountId`（UUID 字符串）、`displayName`、`email`、`accessLevel`、`role`（`STUDENT/TEACHER/ADMIN`）、`qualificationStatus`（`NONE/PENDING/APPROVED/REJECTED`）、`accountStatus`（成功仅 `ENABLED`）、`revision`（正整数，依现有 OpenAPI）及 `session:{issuedAt,absoluteExpiresAt,idleExpiresAt}`（带时区时间戳）。响应排除凭据版本、内部会话 ID 和令牌。
+`IdentityView` 的公共字段为 `accountId`（UUID 字符串）、`displayName`、`email`、`accessLevel`、`role`（`STUDENT/TEACHER/ADMIN`）、`teacherQualificationStatus`（`NONE/PENDING/APPROVED/REJECTED`）、`accountStatus`（成功仅 `ENABLED`）、`revision`（正整数，依现有 OpenAPI）及 `session:{issuedAt,absoluteExpiresAt,idleExpiresAt}`（带时区时间戳）。响应排除凭据版本、内部会话 ID 和令牌。
 
 ## Cookie、续期及撤销
 
@@ -90,7 +92,7 @@ I01-00 负责人统一锁定两端使用的 TanStack Router／Query 版本及 Pl
   "email": "student@example.test",
   "accessLevel": "STUDENT",
   "role": "STUDENT",
-  "qualificationStatus": "NONE",
+  "teacherQualificationStatus": "NONE",
   "accountStatus": "ENABLED",
   "revision": 1,
   "session": {
@@ -101,7 +103,7 @@ I01-00 负责人统一锁定两端使用的 TanStack Router／Query 版本及 Pl
 }
 ```
 
-管理员样例使用不同账号 UUID 和邮箱，同时将 `role/accessLevel` 改为 `ADMIN`。入口替身返回字符串 CSRF 值、带时区到期时间及限制 `12/256/64`。错误替身返回对应 HTTP 状态及顶层 JSON，例如 `{"code":"AUTHENTICATION_UNAVAILABLE","message":"身份服务暂不可用，请重试。"}`。对 SPA 使用同源拦截或本地假 API，按端隔离会话状态；每个用例重置状态，登录成功后探测返回同一身份，退出后返回 401，可单独注入 503。真实 Cookie 和 CSRF 属性由 I01-02 的后端测试验证。SPA 各自用假 API 验收，管理端仍须验证非管理员被拒绝。账号和会话服务就绪后，本地真实浏览器冒烟任选一端即可：登录、刷新恢复身份、退出。切换另一端前清除本地主机的站点 Cookie，或使用隔离的浏览器会话；不要求搭建双本地 HTTPS 主机名或验收双端 Cookie 隔离。这不改变生产的独立 HTTPS 主机、Cookie 及 Origin／CSRF 约定。
+管理员样例使用不同账号 UUID 和邮箱，同时将 `role/accessLevel` 改为 `ADMIN`、`teacherQualificationStatus` 改为 `APPROVED`。入口替身返回字符串 CSRF 值、带时区到期时间及限制 `12/256/64`。错误替身返回对应 HTTP 状态及顶层 JSON，例如 `{"code":"AUTHENTICATION_UNAVAILABLE","message":"身份服务暂不可用，请重试。"}`。对 SPA 使用同源拦截或本地假 API，按端隔离会话状态；每个用例重置状态，登录成功后探测返回同一身份，退出后返回 401，可单独注入 503。真实 Cookie 和 CSRF 属性由 I01-02 的后端测试验证。SPA 各自用假 API 验收，管理端仍须验证非管理员被拒绝。账号和会话服务就绪后，本地真实浏览器冒烟任选一端即可：登录、刷新恢复身份、退出。切换另一端前清除本地主机的站点 Cookie，或使用隔离的浏览器会话；不要求搭建双本地 HTTPS 主机名或验收双端 Cookie 隔离。这不改变生产的独立 HTTPS 主机、Cookie 及 Origin／CSRF 约定。
 
 | 验收方 | 执行与通过条件 |
 | --- | --- |

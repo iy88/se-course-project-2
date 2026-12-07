@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -46,6 +47,12 @@ class PostgresqlInitIT {
             assertTrue(jdbc.queryForObject(
                     "SELECT to_regclass('public.async_runtime_state') IS NOT NULL", Boolean.class));
             assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
+            assertEquals(List.of("account_status", "teacher_qualification_status"), jdbc.queryForList("""
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'account' AND column_name LIKE '%status'
+                    ORDER BY column_name
+                    """, String.class));
             assertEquals(0, initializer.initialize(adminSettings.username(), adminPassword));
 
             // The generated names contain only fixed ASCII prefixes and UUID hex digits.

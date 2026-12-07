@@ -458,7 +458,7 @@
           "email",
           "accessLevel",
           "role",
-          "qualificationStatus",
+          "teacherQualificationStatus",
           "accountStatus",
           "revision",
           "session"
@@ -486,7 +486,7 @@
               "ADMIN"
             ]
           },
-          "qualificationStatus": {
+          "teacherQualificationStatus": {
             "type": "string",
             "enum": [
               "NONE",

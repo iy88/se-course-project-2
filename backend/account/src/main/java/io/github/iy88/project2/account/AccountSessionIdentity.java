@@ -25,7 +25,7 @@ public interface AccountSessionIdentity {
         STUDENT, TEACHER, ADMIN
     }
 
-    enum QualificationStatus {
+    enum TeacherQualificationStatus {
         NONE, PENDING, APPROVED, REJECTED
     }
 
@@ -34,7 +34,7 @@ public interface AccountSessionIdentity {
     }
 
     record AccountIdentity(UUID accountId, String email, String displayName, Role role,
-            QualificationStatus qualificationStatus, AccountStatus accountStatus, AccessLevel accessLevel,
+            TeacherQualificationStatus teacherQualificationStatus, AccountStatus accountStatus, AccessLevel accessLevel,
             long revision, long credentialVersion) { }
 
     final class Unavailable extends RuntimeException {

@@ -79,7 +79,7 @@ export interface components {
             /** @enum {string} */
             role: "STUDENT" | "TEACHER" | "ADMIN";
             /** @enum {string} */
-            qualificationStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
+            teacherQualificationStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
             /** @enum {string} */
             accountStatus: "ENABLED";
             revision: number;
