@@ -1,65 +1,52 @@
 package io.github.iy88.project2.maintenance;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 
 final class OssPurge {
 
     interface Inventory {
-        Page list(Cursor cursor);
-        void delete(Entry entry);
+        Page list(String continuationToken);
+        void deleteBatch(List<String> keys);
     }
 
-    record Entry(String key, String version, boolean deleteMarker) {}
-    record Cursor(String keyOrToken, String version) {}
-    record Page(List<Entry> items, Cursor next) {}
-    record Count(long objectsOrVersions, long deleteMarkers) {}
+    record Page(List<String> keys, String nextContinuationToken) {}
 
-    static Count run(Inventory inventory, boolean confirmed) {
-        Cursor cursor = null;
-        var previousPage = new HashSet<Entry>();
+    static long run(Inventory inventory, boolean confirmed) {
+        String token = null;
+        var previousPage = new HashSet<String>();
         long objects = 0;
-        long markers = 0;
         while (true) {
-            var page = inventory.list(cursor);
+            var page = inventory.list(token);
             requireCompletePage(page);
-            if (confirmed && page.items().stream().anyMatch(previousPage::contains)) {
-                throw new IllegalStateException("OSS still lists a deleted entry from the previous page");
-            }
-            previousPage.clear();
-            for (var entry : page.items()) {
-                if (confirmed) {
-                    deleteOnce(inventory, entry, previousPage);
+            if (confirmed && !page.keys().isEmpty()) {
+                if (!Collections.disjoint(previousPage, page.keys())) {
+                    throw new IllegalStateException("OSS still lists a deleted entry from the previous page");
                 }
-                if (entry.deleteMarker()) {
-                    markers++;
-                } else {
-                    objects++;
+                previousPage = new HashSet<>(page.keys());
+                if (previousPage.size() != page.keys().size()) {
+                    throw new IllegalStateException("OSS listed a duplicate entry");
                 }
+                inventory.deleteBatch(page.keys());
             }
-            // After deleting a batch, drain the first page again without using deleted cursor entries.
-            Cursor next = confirmed ? null : page.next();
-            if (confirmed ? page.items().isEmpty() : next == null) {
-                return new Count(objects, markers);
+            objects += page.keys().size();
+            // After deleting a batch, drain the first page again rather than following an old token.
+            String next = confirmed ? null : page.nextContinuationToken();
+            if (confirmed ? page.keys().isEmpty() : next == null) {
+                return objects;
             }
-            if (next != null && next.equals(cursor)) {
+            if (next != null && next.equals(token)) {
                 throw new IllegalStateException("OSS pagination did not advance");
             }
-            cursor = next;
+            token = next;
         }
     }
 
     private static void requireCompletePage(Page page) {
-        if (page.next() != null && page.items().isEmpty()) {
+        if (page.nextContinuationToken() != null && page.keys().isEmpty()) {
             throw new IllegalStateException("OSS returned an empty truncated page");
         }
-    }
-
-    private static void deleteOnce(Inventory inventory, Entry entry, HashSet<Entry> previousPage) {
-        if (!previousPage.add(entry)) {
-            throw new IllegalStateException("OSS listed a duplicate entry");
-        }
-        inventory.delete(entry);
     }
 
     private OssPurge() {}
