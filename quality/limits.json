@@ -4,6 +4,8 @@
     "frontend": [
       "frontend/apps/*/src/**/*",
       "frontend/apps/*/test/**/*",
+      "frontend/apps/*/e2e/**/*",
+      "frontend/e2e/**/*",
       "frontend/packages/*/src/**/*",
       "frontend/packages/*/test/**/*",
       "frontend/*.mjs",

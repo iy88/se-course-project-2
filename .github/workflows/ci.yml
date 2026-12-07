@@ -122,7 +122,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [build, lint, format:check, typecheck, test, check:contracts]
+        check: [build, lint, format:check, typecheck, test, check:contracts, test:e2e]
     defaults:
       run:
         working-directory: frontend
@@ -137,6 +137,8 @@ jobs:
         with:
           package_json_file: frontend/package.json
       - run: pnpm install --frozen-lockfile
+      - if: matrix.check == 'test:e2e'
+        run: pnpm exec playwright install --with-deps --only-shell chromium
       - run: pnpm run "${CHECK}"
         env:
           CHECK: ${{ matrix.check }}

@@ -9,9 +9,11 @@
     "test": "pnpm --filter @project2/api-client test",
     "lint": "oxlint --deny-warnings .",
     "format:check": "oxfmt --check .",
-    "format": "oxfmt --write ."
+    "format": "oxfmt --write .",
+    "test:e2e": "pnpm --recursive --parallel run test:e2e"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@rsbuild/core": "2.3.3",
     "@rsbuild/plugin-react": "2.1.1",
     "oxfmt": "0.81.0",
