@@ -1,7 +1,6 @@
 package io.github.iy88.project2.maintenance;
 
 import java.io.IOException;
-import java.nio.CharBuffer;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -9,6 +8,8 @@ import java.util.Base64;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+
+import org.springframework.jdbc.core.ResultSetExtractor;
 
 import io.github.iy88.project2.account.AccountEmail;
 import io.github.iy88.project2.account.AccountPasswordHash;
@@ -31,39 +32,55 @@ final class AccountSetup {
 
     private AccountSetup() {}
 
-    static void requirePassword(char[] password) {
-        if (password == null) {
-            throw new IllegalArgumentException("A password is required");
-        }
-        int length = Character.codePointCount(password, 0, password.length);
-        if (length < 12 || length > 256 || CharBuffer.wrap(password).chars().allMatch(Character::isWhitespace)) {
-            throw new IllegalArgumentException("Password must contain 12 to 256 Unicode characters and not be blank");
-        }
-    }
+    enum AdminInvitationResult { CREATED, ALREADY_PENDING, ALREADY_ACTIVE }
 
-    static boolean createAdministrator(DatabaseSettings settings, String email, String name, char[] password) {
-        requirePassword(password);
+    static AdminInvitationResult inviteAdministrator(DatabaseSettings settings, String email) {
         String normalized = AccountEmail.requireNormalized(email);
-        String displayName = name.strip();
-        if (displayName.isEmpty() || displayName.codePointCount(0, displayName.length()) > 64) {
-            throw new IllegalArgumentException("Administrator display name must contain 1 to 64 Unicode characters");
-        }
-        var jdbc = new JdbcTemplate(settings.dataSource());
-        if (insert(jdbc, normalized, displayName, password, "ADMIN", "APPROVED")) {
-            return true;
-        }
-        return existingAdministrator(jdbc, normalized);
+        var source = settings.dataSource();
+        var jdbc = new JdbcTemplate(source);
+        var transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
+        return transactions.execute(status -> inviteAdministrator(jdbc, normalized));
     }
 
-    private static boolean existingAdministrator(JdbcTemplate jdbc, String email) {
-        Boolean enabledAdmin = jdbc.queryForObject("""
+    private static AdminInvitationResult inviteAdministrator(JdbcTemplate jdbc, String email) {
+        lock(jdbc, "project2.account.admin-set");
+        lock(jdbc, "project2.account.email:" + email);
+        var accounts = jdbc.query("""
                 SELECT role = 'ADMIN' AND account_status = 'ENABLED'
-                FROM public.account WHERE email_normalized = ?
-                """, Boolean.class, email);
-        if (!Boolean.TRUE.equals(enabledAdmin)) {
+                FROM public.account WHERE email_normalized = ? FOR UPDATE
+                """, (row, index) -> row.getBoolean(1), email);
+        if (!accounts.isEmpty()) {
+            if (Boolean.TRUE.equals(accounts.getFirst())) {
+                return AdminInvitationResult.ALREADY_ACTIVE;
+            }
             throw new IllegalArgumentException("Email belongs to a different or disabled account");
         }
-        return false;
+        jdbc.update("""
+                UPDATE public.account_invitation SET invitation_status = 'EXPIRED'
+                WHERE email_normalized = ? AND invitation_status = 'PENDING' AND expires_at <= clock_timestamp()
+                """, email);
+        var pending = jdbc.query("""
+                SELECT role FROM public.account_invitation
+                WHERE email_normalized = ? AND invitation_status = 'PENDING' FOR UPDATE
+                """, (row, index) -> row.getString("role"), email);
+        if (!pending.isEmpty()) {
+            if ("ADMIN".equals(pending.getFirst())) {
+                return AdminInvitationResult.ALREADY_PENDING;
+            }
+            throw new IllegalArgumentException("Email has a pending invitation for a different role");
+        }
+        jdbc.update("""
+                INSERT INTO public.account_invitation (id, email_normalized, role, invitation_status,
+                    created_at, expires_at)
+                SELECT ?, ?, 'ADMIN', 'PENDING', instant, instant + interval '24 hours'
+                FROM (SELECT clock_timestamp() AS instant) time_source
+                """, UUID.randomUUID(), email);
+        return AdminInvitationResult.CREATED;
+    }
+
+    private static void lock(JdbcTemplate jdbc, String key) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                (ResultSetExtractor<Void>) row -> null, key);
     }
 
     static String seedDemo(DatabaseSettings settings, Path envFile) throws IOException {

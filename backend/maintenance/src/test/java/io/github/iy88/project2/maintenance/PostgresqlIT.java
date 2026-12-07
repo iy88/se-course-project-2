@@ -1,6 +1,7 @@
 package io.github.iy88.project2.maintenance;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -93,7 +94,6 @@ class PostgresqlIT {
     }
 
     private void assertAccountSetup(Path production, DatabaseSettings settings, JdbcTemplate jdbc) throws Exception {
-        String demoPassword = UUID.randomUUID().toString();
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
         Path outputDirectory = production.getParent().resolve(".project2");
         Files.writeString(outputDirectory, "not a directory");
@@ -101,19 +101,32 @@ class PostgresqlIT {
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
         Files.delete(outputDirectory);
 
-        char[] password = UUID.randomUUID().toString().toCharArray();
-        assertTrue(AccountSetup.createAdministrator(settings, " Operator@example.test ", "Operator", password));
-        assertFalse(AccountSetup.createAdministrator(settings, "operator@example.test", "Other",
-                demoPassword.toCharArray()));
-        var saved = jdbc.queryForMap("""
-                SELECT password_hash, display_name, role, teacher_qualification_status
-                FROM public.account WHERE email_normalized = 'operator@example.test'
-                """);
-        assertEquals("Operator", saved.get("display_name"));
-        assertEquals("ADMIN", saved.get("role"));
-        assertEquals("APPROVED", saved.get("teacher_qualification_status"));
-        assertTrue(AccountPasswordHash.matches(password, (String) saved.get("password_hash")));
-        assertFalse(AccountPasswordHash.matches(demoPassword.toCharArray(), (String) saved.get("password_hash")));
+        String operator = "operator@example.test";
+        assertEquals("Administrator invitation queued", Maintenance.run(
+                accountInviteArgs(production, " Operator@example.test "), Map.of()));
+        assertEquals("Administrator invitation already pending", Maintenance.run(
+                accountInviteArgs(production, operator), Map.of()));
+        var invitation = jdbc.queryForMap("""
+                SELECT role, invitation_status, inviter_account_id, initial_delivery_queued_at,
+                    expires_at - created_at = interval '24 hours' AS full_lifetime
+                FROM public.account_invitation WHERE email_normalized = ?
+                """, operator);
+        assertEquals("ADMIN", invitation.get("role"));
+        assertEquals("PENDING", invitation.get("invitation_status"));
+        assertNull(invitation.get("inviter_account_id"));
+        assertNull(invitation.get("initial_delivery_queued_at"));
+        assertEquals(Boolean.TRUE, invitation.get("full_lifetime"));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
+        jdbc.update("""
+                UPDATE public.account_invitation SET created_at = clock_timestamp() - interval '2 days',
+                    expires_at = clock_timestamp() - interval '1 day'
+                WHERE email_normalized = ?
+                """, operator);
+        assertEquals(AccountSetup.AdminInvitationResult.CREATED, AccountSetup.inviteAdministrator(settings, operator));
+        assertEquals(List.of("EXPIRED", "PENDING"), jdbc.queryForList("""
+                SELECT invitation_status FROM public.account_invitation
+                WHERE email_normalized = ? ORDER BY invitation_status
+                """, String.class, operator));
 
         Path local = production.resolveSibling(".env.local-demo");
         Files.writeString(local, Files.readString(production).replace("APP_ENV=prod", "APP_ENV=dev"));
@@ -121,8 +134,14 @@ class PostgresqlIT {
         assertEquals(List.of("ADMIN", "STUDENT"), jdbc.queryForList("""
                 SELECT role FROM public.account WHERE email_normalized IN (?, ?) ORDER BY role
                 """, String.class, AccountSetup.DEMO_ADMIN, AccountSetup.DEMO_STUDENT));
-        assertThrows(IllegalArgumentException.class, () -> AccountSetup.createAdministrator(
-                settings, AccountSetup.DEMO_STUDENT, "Do not promote", password));
+        assertEquals(AccountSetup.AdminInvitationResult.ALREADY_ACTIVE,
+                AccountSetup.inviteAdministrator(settings, AccountSetup.DEMO_ADMIN));
+        assertThrows(IllegalArgumentException.class, () -> AccountSetup.inviteAdministrator(
+                settings, AccountSetup.DEMO_STUDENT));
+    }
+
+    private static String[] accountInviteArgs(Path file, String email) {
+        return new String[]{"account", "create-admin", "--env-file=" + file, "--email", email};
     }
 
     private void assertDemoManifest(Path file, Path production, JdbcTemplate jdbc) throws Exception {

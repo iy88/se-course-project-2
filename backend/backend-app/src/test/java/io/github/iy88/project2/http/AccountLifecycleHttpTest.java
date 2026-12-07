@@ -52,7 +52,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class AccountLifecycleHttpTest {
     private static final String ORIGIN = "https://accounts.example.test";
-    private static final String API = ORIGIN + "/api/v1";
+    private static final String API = ORIGIN + ":443/api/v1";
     private static final UUID STUDENT = UUID.fromString("00000000-0000-4000-8000-000000000001");
     private static final UUID ADMIN = UUID.fromString("00000000-0000-4000-8000-000000000002");
     private static final UUID RECORD = UUID.fromString("00000000-0000-4000-8000-000000000003");

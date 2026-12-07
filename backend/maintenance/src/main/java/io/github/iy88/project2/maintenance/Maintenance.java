@@ -13,7 +13,7 @@ public final class Maintenance {
     private static final String CONFIRM = "--confirm=";
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
             + " | db migrate|seed --env-file=<path>"
-            + " | account create-admin --env-file=<path> --email <email> --display-name <name>"
+            + " | account create-admin --env-file=<path> --email <email>"
             + " | mq init|provision --env-file=<path> --admin-user <login>"
             + " | es init --env-file=<path> --admin-user <login>"
             + " | reset --env-file=<path> --rabbitmq-admin-user <login>"
@@ -126,33 +126,15 @@ public final class Maintenance {
     }
 
     private static String runAccount(String[] args, Map<String, String> environment) throws IOException {
-        if (args.length != 7 || !args[1].equals("create-admin")
-                || !args[3].equals("--email") || !args[5].equals("--display-name")) {
+        if (args.length != 5 || !args[1].equals("create-admin") || !args[3].equals("--email")) {
             throw new IllegalArgumentException(USAGE);
         }
         var settings = DatabaseSettings.load(envPath(args[2]), environment);
-        var console = System.console();
-        if (console == null || !console.isTerminal()) {
-            throw new IllegalStateException("A terminal is required to enter the administrator password");
-        }
-        char[] password = console.readPassword("Administrator login password: ");
-        char[] confirmation = null;
-        try {
-            AccountSetup.requirePassword(password);
-            confirmation = console.readPassword("Confirm administrator login password: ");
-            if (!Arrays.equals(password, confirmation)) {
-                throw new IllegalArgumentException("Administrator passwords do not match");
-            }
-            return AccountSetup.createAdministrator(settings, args[4], args[6], password)
-                    ? "Created administrator" : "Administrator already exists; credentials unchanged";
-        } finally {
-            if (password != null) {
-                Arrays.fill(password, '\0');
-            }
-            if (confirmation != null) {
-                Arrays.fill(confirmation, '\0');
-            }
-        }
+        return switch (AccountSetup.inviteAdministrator(settings, args[4])) {
+            case CREATED -> "Administrator invitation queued";
+            case ALREADY_PENDING -> "Administrator invitation already pending";
+            case ALREADY_ACTIVE -> "Administrator already active";
+        };
     }
 
     private static Path envPath(String argument) {
