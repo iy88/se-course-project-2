@@ -1,0 +1,84 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
+import { api } from "../api";
+import {
+  entryContextQuery,
+  identityQueryKey,
+  publishIdentityEvent,
+  resolvePostLoginPath,
+  type Identity,
+} from "../identity";
+import { signInErrorMessage } from "../messages";
+
+/** Form state, validation and the sign-in request for the login page. */
+export function useSignInForm(redirectTo: string | undefined) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [formError, setFormError] = useState<string | undefined>(undefined);
+  const [signInError, setSignInError] = useState<string | undefined>(undefined);
+
+  const entryContext = useQuery(entryContextQuery);
+  const limits = entryContext.data?.limits ?? {};
+  const passwordMinLength =
+    typeof limits.passwordMinLength === "number" ? limits.passwordMinLength : undefined;
+
+  const signIn = useMutation({
+    mutationFn: async () => {
+      if (!entryContext.data) {
+        throw new Error("Entry context is not available.");
+      }
+      return api.account.signIn({ email, password }, entryContext.data.csrfToken);
+    },
+    onSuccess: (identity: Identity) => {
+      queryClient.setQueryData(identityQueryKey, identity);
+      publishIdentityEvent({ type: "signed-in", issuedAt: identity.session.issuedAt });
+      setSignInError(undefined);
+      void router.navigate({ to: resolvePostLoginPath(identity, redirectTo) });
+    },
+    onError: (error) => {
+      setSignInError(signInErrorMessage(error));
+    },
+  });
+
+  function validate(): string | undefined {
+    if (email.trim().length === 0) return "请输入邮箱。";
+    if (!email.includes("@")) return "邮箱格式不正确。";
+    if (password.length === 0) return "请输入密码。";
+    if (passwordMinLength !== undefined && password.length < passwordMinLength) {
+      return `密码至少 ${passwordMinLength} 个字符。`;
+    }
+    return undefined;
+  }
+
+  function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const message = validate();
+    setFormError(message);
+    setSignInError(undefined);
+    if (!message) {
+      signIn.mutate();
+    }
+  }
+
+  function refreshEntryContext() {
+    queryClient.removeQueries({ queryKey: entryContextQuery.queryKey });
+    setSignInError(undefined);
+    void entryContext.refetch();
+  }
+
+  return {
+    email,
+    password,
+    setEmail,
+    setPassword,
+    formError,
+    signInError,
+    entryContext,
+    signingIn: signIn.isPending,
+    submit,
+    refreshEntryContext,
+  };
+}
