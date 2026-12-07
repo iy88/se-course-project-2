@@ -35,6 +35,27 @@ class SessionRedis {
             end
             return 0
             """;
+    private static final String VERIFICATION_LIMIT = """
+            local wait = 0
+            for i, key in ipairs(KEYS) do
+                local count = tonumber(redis.call('GET', key) or '0')
+                local maximum = tonumber(ARGV[2*i-1])
+                local ttl = redis.call('PTTL', key)
+                if count >= maximum and ttl >= 0 then
+                    wait = math.max(wait, ttl, 1)
+                end
+            end
+            if wait > 0 then
+                return wait
+            end
+            for i, key in ipairs(KEYS) do
+                local count = redis.call('INCR', key)
+                if count == 1 or redis.call('PTTL', key) < 0 then
+                    redis.call('PEXPIRE', key, ARGV[2*i])
+                end
+            end
+            return 0
+            """;
     private static final String RENEW = """
             if redis.call('GET', KEYS[1]) == ARGV[1] then
                 redis.call('PSETEX', KEYS[1], ARGV[3], ARGV[2])
@@ -61,6 +82,21 @@ class SessionRedis {
         }
         try {
             Long delay = commands.eval(RATE_LIMIT, ScriptOutputType.INTEGER, keys, inputs);
+            return Math.ceilDiv(delay, 1000);
+        } catch (RedisException failure) {
+            throw new SessionAccess.Unavailable(failure);
+        }
+    }
+
+    long verificationLimit(List<TimedQuota> quotas) {
+        String[] keys = quotas.stream().map(quota -> prefix + "limit:" + quota.name()).toArray(String[]::new);
+        String[] inputs = new String[quotas.size() * 2];
+        for (int index = 0; index < quotas.size(); index++) {
+            inputs[index * 2] = Integer.toString(quotas.get(index).maximum());
+            inputs[index * 2 + 1] = Long.toString(quotas.get(index).windowMillis());
+        }
+        try {
+            Long delay = commands.eval(VERIFICATION_LIMIT, ScriptOutputType.INTEGER, keys, inputs);
             return Math.ceilDiv(delay, 1000);
         } catch (RedisException failure) {
             throw new SessionAccess.Unavailable(failure);
@@ -104,6 +140,8 @@ class SessionRedis {
     private String key(String digest) {
         return prefix + "session:" + digest;
     }
+
+    record TimedQuota(String name, int maximum, long windowMillis) { }
 
     record Quota(String name, int maximum) { }
 

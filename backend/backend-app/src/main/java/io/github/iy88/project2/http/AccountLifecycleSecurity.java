@@ -1,0 +1,429 @@
+package io.github.iy88.project2.http;
+
+import io.github.iy88.project2.account.AccountEmail;
+import io.github.iy88.project2.account.AccountEmailCodes;
+import io.github.iy88.project2.account.AccountSecurityAccounts;
+import io.github.iy88.project2.account.AccountSecurityAccounts.CredentialState;
+import io.github.iy88.project2.account.AccountSessionRevoker;
+import io.github.iy88.project2.core.security.SessionAccess;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static io.github.iy88.project2.http.AccountSecurityFailures.BAD_CODE;
+import static io.github.iy88.project2.http.AccountSecurityFailures.IN_USE;
+import static io.github.iy88.project2.http.AccountSecurityFailures.UNCHANGED;
+
+@Service
+class AccountLifecycleSecurity implements AccountEmailCodes {
+    private static final long HOUR = 3_600_000;
+    private static final long CODE_LIFETIME = 600;
+    static final long COOLDOWN_SECONDS = 60;
+    private final ObjectProvider<AccountSecurityAccounts> accounts;
+    private final AccountVerificationStore codes;
+    private final AccountVerificationCrypto crypto;
+    private final AccountVerificationOutbox outbox;
+    private final SessionRedis redis;
+    private final SessionSettings settings;
+    private final AccountSessionService sessions;
+    private final AccountSessionRevoker revoker;
+    private final TransactionTemplate tx;
+    private final TransactionTemplate independent;
+
+    AccountLifecycleSecurity(ObjectProvider<AccountSecurityAccounts> accounts, AccountVerificationStore codes,
+            AccountVerificationCrypto crypto, AccountVerificationOutbox outbox, SessionRedis redis,
+            SessionSettings settings,
+            AccountSessionService sessions, AccountSessionRevoker revoker, PlatformTransactionManager manager) {
+        this.accounts = accounts;
+        this.codes = codes;
+        this.crypto = crypto;
+        this.outbox = outbox;
+        this.redis = redis;
+        this.settings = settings;
+        this.sessions = sessions;
+        this.revoker = revoker;
+        tx = new TransactionTemplate(manager);
+        independent = new TransactionTemplate(manager);
+        independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    @Override
+    public String entryNonce(String token, String csrf) {
+        return sessions.entryNonce(token, csrf);
+    }
+
+    @Override
+    public void checkEntryMutationLimit(String nonce, String ip, String email) {
+        limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(
+                quota("entry-write:ip", ip, 60, 600_000),
+                quota("entry-write:nonce", nonce, 10, 600_000),
+                quota("entry-write:email", email, 10, 600_000)));
+    }
+
+    @Override
+    public boolean consumeEntry(String email, Purpose purpose, UUID invitationId, String entryNonce, String code) {
+        requiresAccountTransaction();
+        if (purpose != Purpose.REGISTER && purpose != Purpose.INVITE_TEACHER && purpose != Purpose.INVITE_ADMIN) {
+            throw new IllegalArgumentException("Invalid entry verification purpose");
+        }
+        String normalized = AccountEmail.normalize(email);
+        String scope = scope(purpose, normalized);
+        Instant now = now();
+        var preview = codes.current(scope, now);
+        if (preview.isEmpty()) {
+            return false;
+        }
+        var selected = preview.get();
+        String entryDigest = entryDigest(entryNonce);
+        if (!entryProof(selected, invitationId, entryDigest)) {
+            return false;
+        }
+        if (!matches(selected, code)) {
+            independent.executeWithoutResult(status -> codes.incrementFailures(selected.id(), now));
+            return false;
+        }
+        var locked = codes.lock(selected.id(), now).orElse(null);
+        if (locked == null || !entryProof(locked, invitationId, entryDigest) || !matches(locked, code)) {
+            return false;
+        }
+        codes.consume(locked.id(), entryDigest, now);
+        return true;
+    }
+
+    @Override
+    public void initialInvitation(String email, Purpose purpose, UUID invitationId, Instant expiresAt) {
+        requiresAccountTransaction();
+        if (purpose != Purpose.INVITE_TEACHER && purpose != Purpose.INVITE_ADMIN) {
+            throw new IllegalArgumentException("Invalid invitation purpose");
+        }
+        String normalized = AccountEmail.normalize(email);
+        Instant now = now();
+        String scope = scope(purpose, normalized);
+        codes.retire(scope, now);
+        issue(UUID.randomUUID(), normalized, purpose, scope, invitationId, null, null, null, null,
+                earlier(now.plusSeconds(CODE_LIFETIME), expiresAt), now);
+    }
+
+    AccountVerificationStore.Outcome requestEntry(String email, Purpose purpose, String nonce, String ip, String key) {
+        String digest = entryDigest(nonce);
+        String scope = scope(purpose, email);
+        Function<Instant, AccountVerificationStore.Outcome> operation = now -> {
+            limit("EMAIL_VERIFICATION_RATE_LIMITED", List.of(quota("email-send:" + purpose, email, 5, HOUR),
+                    quota("email-send-ip", ip, 20, HOUR), quota("email-send-entry", nonce, 5, HOUR),
+                    quota("email-cooldown:" + purpose, email, 1, COOLDOWN_SECONDS * 1000)));
+            outbox.openEpoch().orElseThrow(AccountSecurityFailures::unavailable);
+            var provider = requireAccounts();
+            provider.lockEmail(email);
+            Instant expiresAt = now.plusSeconds(CODE_LIFETIME);
+            UUID id = UUID.randomUUID();
+            switch (purpose) {
+                case REGISTER -> {
+                    if (!provider.emailUnavailable(email)) {
+                        codes.retire(scope, now);
+                        issue(id, email, purpose, scope, null, null, null, null, digest, expiresAt, now);
+                    }
+                }
+                case INVITE_TEACHER, INVITE_ADMIN -> provider.findActiveInvitation(email, purpose)
+                        .filter(invitation -> invitation.expiresAt().isAfter(now)).ifPresent(invitation -> {
+                            codes.retire(scope, now);
+                            issue(id, email, purpose, scope, invitation.invitationId(), null, null, null, digest,
+                                    earlier(expiresAt, invitation.expiresAt()), now);
+                        });
+                case PASSWORD_RESET -> provider.findByEmail(email).filter(AccountLifecycleSecurity::eligible)
+                        .ifPresent(account -> {
+                            codes.retire(scope, now);
+                            issue(id, email, purpose, scope, null, account, null, null, digest, expiresAt, now);
+                        });
+                default -> throw new IllegalArgumentException("Email change uses an authenticated request");
+            }
+            return new AccountVerificationStore.Outcome(id, null, expiresAt, null);
+        };
+        return purpose == Purpose.PASSWORD_RESET
+                ? idempotent(digest, "REQUEST_PASSWORD_RESET", key, operation, email)
+                : transact(() -> operation.apply(now()));
+    }
+
+    AccountVerificationStore.Outcome requestEmailChange(AccountSessionService.Actor actor, String newEmail,
+            String ip, String key) {
+        return idempotent(actor.accountId().toString(), "REQUEST_EMAIL_CHANGE", key, now -> {
+            var provider = requireAccounts();
+            lockEmails(provider, actor.email(), newEmail);
+            var account = lockedActor(provider, actor);
+            String currentEmail = account.email();
+            if (currentEmail.equals(newEmail)) {
+                return AccountVerificationStore.Outcome.failure(UNCHANGED);
+            }
+            limit("EMAIL_VERIFICATION_RATE_LIMITED", List.of(quota("email-send-ip", ip, 20, HOUR),
+                    quota("email-change-owner", actor.accountId().toString(), 5, HOUR),
+                    quota("email-change-address", currentEmail, 5, HOUR),
+                    quota("email-change-address", newEmail, 5, HOUR),
+                    quota("email-cooldown:EMAIL_CHANGE", actor.accountId().toString(), 1, COOLDOWN_SECONDS * 1000)));
+            if (provider.emailUnavailable(newEmail)) {
+                return AccountVerificationStore.Outcome.failure(IN_USE);
+            }
+            String scope = scope(Purpose.EMAIL_CHANGE, actor.accountId().toString());
+            codes.retire(scope, now);
+            UUID pair = UUID.randomUUID();
+            UUID oldId = UUID.randomUUID();
+            UUID newId = UUID.randomUUID();
+            Instant expiresAt = now.plusSeconds(CODE_LIFETIME);
+            issue(oldId, currentEmail, Purpose.EMAIL_CHANGE, scope, null, account, pair, "OLD", null, expiresAt, now);
+            issue(newId, newEmail, Purpose.EMAIL_CHANGE, scope, null, account, pair, "NEW", null, expiresAt, now);
+            return new AccountVerificationStore.Outcome(oldId, newId, expiresAt, null);
+        }, newEmail);
+    }
+
+    void changePassword(AccountSessionService.Actor actor, String currentPassword, String newPassword) {
+        transact(() -> {
+            var provider = requireAccounts();
+            var account = lockedActor(provider, actor);
+            if (!provider.currentPasswordMatches(account.accountId(), currentPassword)) {
+                throw new ApiFailure(HttpStatus.UNPROCESSABLE_ENTITY, "CURRENT_PASSWORD_INVALID",
+                        "The current password is incorrect.");
+            }
+            provider.changePassword(account.accountId(), newPassword);
+            revokeAndAudit(account, "PASSWORD_CHANGE", now());
+            return null;
+        });
+    }
+
+    AccountVerificationStore.Outcome reset(String nonce, String ip, String key, UUID verificationId, String code,
+            String password) {
+        String entryDigest = entryDigest(nonce);
+        return idempotent(entryDigest, "PASSWORD_RESET", key, now -> {
+            var provider = requireAccounts();
+            var preview = codes.read(verificationId, now).filter(row ->
+                    row.purpose() == Purpose.PASSWORD_RESET && entryDigest.equals(row.entryDigest())).orElse(null);
+            limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(quota("entry-write:ip", ip, 60, 600_000),
+                    quota("entry-write:nonce", nonce, 10, 600_000)));
+            if (preview == null) {
+                return AccountVerificationStore.Outcome.failure(BAD_CODE);
+            }
+            limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(quota("entry-write:email", preview.email(), 10, 600_000)));
+            provider.lockEmail(preview.email());
+            var account = provider.lockByEmail(preview.email()).filter(AccountLifecycleSecurity::eligible).orElse(null);
+            var round = codes.lock(verificationId, now).orElse(null);
+            if (account == null || round == null || !bound(round, account) || !entryDigest.equals(round.entryDigest())
+                    || round.purpose() != Purpose.PASSWORD_RESET || !account.email().equals(round.email())
+                    || !matches(round, code)) {
+                if (round != null && account != null && bound(round, account) && entryDigest.equals(round.entryDigest())
+                        && round.purpose() == Purpose.PASSWORD_RESET && account.email().equals(round.email())) {
+                    codes.incrementFailures(round.id(), now);
+                }
+                return AccountVerificationStore.Outcome.failure(BAD_CODE);
+            }
+            codes.consume(round.id(), entryDigest, now);
+            provider.changePassword(account.accountId(), password);
+            revokeAndAudit(account, "PASSWORD_RESET", now);
+            return AccountVerificationStore.Outcome.success();
+        }, verificationId.toString(), code, password);
+    }
+
+    AccountVerificationStore.Outcome changeEmail(AccountSessionService.Actor actor, String email, String key,
+            UUID oldId, String oldCode, UUID newId, String newCode) {
+        try {
+            return idempotent(actor.accountId().toString(), "EMAIL_CHANGE", key, now -> {
+                var provider = requireAccounts();
+                lockEmails(provider, actor.email(), email);
+                var account = lockedActor(provider, actor);
+                limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(
+                        quota("email-change-submit", account.accountId().toString(), 10, 600_000)));
+                if (account.email().equals(email)) {
+                    return AccountVerificationStore.Outcome.failure(UNCHANGED);
+                }
+                if (oldId.equals(newId)) {
+                    return AccountVerificationStore.Outcome.failure(BAD_CODE);
+                }
+                var oldRound = codes.lock(oldId, now).orElse(null);
+                var newRound = codes.lock(newId, now).orElse(null);
+                if (!side(oldRound, account, "OLD", account.email()) || !side(newRound, account, "NEW", email)
+                        || !oldRound.pair().equals(newRound.pair())) {
+                    return AccountVerificationStore.Outcome.failure(BAD_CODE);
+                }
+                boolean oldMatches = matches(oldRound, oldCode);
+                boolean newMatches = matches(newRound, newCode);
+                if (!oldMatches || !newMatches) {
+                    if (!oldMatches) {
+                        codes.incrementFailures(oldRound.id(), now);
+                    }
+                    if (!newMatches) {
+                        codes.incrementFailures(newRound.id(), now);
+                    }
+                    return AccountVerificationStore.Outcome.failure(BAD_CODE);
+                }
+                if (provider.emailUnavailable(email)) {
+                    return AccountVerificationStore.Outcome.failure(IN_USE);
+                }
+                codes.consume(oldId, null, now);
+                codes.consume(newId, null, now);
+                provider.changeEmail(account.accountId(), email);
+                revokeAndAudit(account, "EMAIL_CHANGE", now);
+                return AccountVerificationStore.Outcome.success();
+            }, email, oldId.toString(), oldCode, newId.toString(), newCode);
+        } catch (DataIntegrityViolationException failure) {
+            if (isUniqueViolation(failure)) {
+                throw AccountSecurityFailures.result(IN_USE);
+            }
+            throw AccountSecurityFailures.unavailable();
+        }
+    }
+
+    private AccountVerificationStore.Outcome idempotent(String scope, String operation, String key,
+            Function<Instant, AccountVerificationStore.Outcome> action, String... payload) {
+        String digest = crypto.digest("idempotency-key", key);
+        String fingerprint = crypto.digest("idempotency-input:" + operation, payload);
+        return transact(() -> {
+            Instant now = now();
+            codes.lockRequest(scope, operation, digest);
+            var replay = codes.replay(scope, operation, digest, fingerprint, now);
+            if (replay.isPresent()) {
+                return replay.get();
+            }
+            var outcome = action.apply(now);
+            codes.remember(scope, operation, digest, fingerprint, outcome, now);
+            return outcome;
+        });
+    }
+
+    private void issue(UUID id, String email, Purpose purpose, String scope, UUID invitation,
+            CredentialState account, UUID pair, String side, String entry, Instant expiresAt, Instant now) {
+        String code = crypto.issueCode();
+        codes.create(new AccountVerificationStore.Code(id, email, purpose, scope, invitation,
+                account == null ? null : account.accountId(), account == null ? null : account.credentialVersion(),
+                pair, side, entry, codeDigest(id, code), expiresAt, 0), crypto.protect(id, code), now);
+        outbox.record(id, 1, now);
+    }
+
+    private void revokeAndAudit(CredentialState account, String operation, Instant now) {
+        revoker.revokeAll(account.accountId());
+        codes.audit(account.accountId(), operation, now);
+    }
+
+    private static CredentialState lockedActor(AccountSecurityAccounts provider, AccountSessionService.Actor actor) {
+        return provider.lockById(actor.accountId()).filter(AccountLifecycleSecurity::eligible).filter(account ->
+                account.email().equals(actor.email()) && account.credentialVersion() == actor.credentialVersion())
+                .orElseThrow(AccountSecurityFailures::authenticate);
+    }
+
+    private static void lockEmails(AccountSecurityAccounts provider, String oldEmail, String newEmail) {
+        if (oldEmail.compareTo(newEmail) <= 0) {
+            provider.lockEmail(oldEmail);
+            if (!oldEmail.equals(newEmail)) {
+                provider.lockEmail(newEmail);
+            }
+        } else {
+            provider.lockEmail(newEmail);
+            provider.lockEmail(oldEmail);
+        }
+    }
+
+    private static boolean side(AccountVerificationStore.Code round, CredentialState account, String side,
+            String email) {
+        return round != null && round.purpose() == Purpose.EMAIL_CHANGE && round.pair() != null
+                && side.equals(round.side()) && email.equals(round.email()) && bound(round, account);
+    }
+
+    private static boolean bound(AccountVerificationStore.Code round, CredentialState account) {
+        return account.accountId().equals(round.accountId()) && round.credentialVersion() != null
+                && round.credentialVersion() == account.credentialVersion();
+    }
+
+    private static boolean eligible(CredentialState account) {
+        return account.enabled() && account.verified();
+    }
+
+    private static boolean entryProof(AccountVerificationStore.Code row, UUID invitation, String entry) {
+        return row.failedAttempts() < 5 && Objects.equals(row.invitationId(), invitation)
+                && (entry.equals(row.entryDigest()) || row.entryDigest() == null && invitation != null);
+    }
+
+    private boolean matches(AccountVerificationStore.Code row, String code) {
+        return row.failedAttempts() < 5 && code != null && EntryTokenCodec.same(row.digest(), codeDigest(row.id(), code));
+    }
+
+    private String codeDigest(UUID id, String code) {
+        return crypto.digest("verification-code", id.toString(), code);
+    }
+
+    private String entryDigest(String nonce) {
+        return crypto.digest("verification-entry", nonce);
+    }
+
+    private String scope(Purpose purpose, String subject) {
+        return purpose.name() + ":" + crypto.digest("verification-scope", subject);
+    }
+
+    private SessionRedis.TimedQuota quota(String category, String subject, int count, long window) {
+        return new SessionRedis.TimedQuota(category + ":" + crypto.digest("rate-key", subject), count, window);
+    }
+
+    private void limit(String code, List<SessionRedis.TimedQuota> quotas) {
+        final long wait;
+        try {
+            wait = redis.verificationLimit(quotas);
+        } catch (SessionAccess.Unavailable failure) {
+            throw AccountSecurityFailures.unavailable();
+        }
+        if (wait > 0) {
+            throw new AccountRateLimited(wait, code);
+        }
+    }
+
+    private AccountSecurityAccounts requireAccounts() {
+        var port = accounts.getIfAvailable();
+        if (port == null) {
+            throw AccountSecurityFailures.unavailable();
+        }
+        return port;
+    }
+
+    private <T> T transact(Supplier<T> action) {
+        try {
+            return tx.execute(status -> action.get());
+        } catch (DataIntegrityViolationException failure) {
+            if (isUniqueViolation(failure)) {
+                throw failure;
+            }
+            throw AccountSecurityFailures.unavailable();
+        } catch (DataAccessException | TransactionException failure) {
+            throw AccountSecurityFailures.unavailable();
+        }
+    }
+
+    private static boolean isUniqueViolation(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void requiresAccountTransaction() {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Email verification requires the owning account transaction");
+        }
+    }
+
+    private static Instant earlier(Instant first, Instant second) {
+        return first.isBefore(second) ? first : second;
+    }
+
+    private Instant now() {
+        return settings.clock().instant().truncatedTo(ChronoUnit.MILLIS);
+    }
+}

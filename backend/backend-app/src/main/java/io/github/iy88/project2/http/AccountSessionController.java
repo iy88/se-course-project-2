@@ -87,7 +87,7 @@ class AccountSessionController {
         }
     }
 
-    private static String cookie(String name, String value, boolean httpOnly, Duration duration) {
+    static String cookie(String name, String value, boolean httpOnly, Duration duration) {
         return ResponseCookie.from(name, value).httpOnly(httpOnly).secure(true).path("/").sameSite("Lax")
                 .maxAge(duration).build().toString();
     }

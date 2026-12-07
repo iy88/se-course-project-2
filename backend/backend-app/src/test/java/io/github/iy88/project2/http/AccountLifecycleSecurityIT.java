@@ -1,0 +1,181 @@
+package io.github.iy88.project2.http;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.github.iy88.project2.account.AccountEmailCodes.Purpose;
+import io.github.iy88.project2.account.AccountSecurityAccounts;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
+class AccountLifecycleSecurityIT {
+    private static final String EMAIL = "student@example.test";
+    private static final String OTHER = "next@example.test";
+    private static final String NONCE = "isolated-entry";
+    private static final String IP = "127.0.0.10";
+    private static final String PASSWORD = "synthetic-new-secret";
+
+    @Test
+    void resetHasUniformResponsesAndIdempotentFailureAndSuccess() throws Exception {
+        try (var fixture = new SessionTestFixture()) {
+            var rig = new Rig(fixture);
+            var accepted = rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "real");
+            assertThat(rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "real")).isEqualTo(accepted);
+            var suppressed = rig.security.requestEntry(OTHER, Purpose.PASSWORD_RESET, NONCE, IP, "none");
+            assertThat(suppressed.first()).isNotEqualTo(accepted.first());
+            assertThat(suppressed.expiresAt()).isEqualTo(accepted.expiresAt());
+            assertThat(rig.verifications()).isEqualTo(1);
+            assertThatThrownBy(() -> rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "other"))
+                    .isInstanceOf(AccountRateLimited.class);
+            assertThatThrownBy(() -> rig.security.requestEntry(OTHER, Purpose.PASSWORD_RESET, NONCE, IP, "none-2"))
+                    .isInstanceOf(AccountRateLimited.class);
+            rig.deliver(EMAIL);
+            String code = rig.code(EMAIL);
+            var denied = rig.security.reset(NONCE, IP, "bad", accepted.first(), wrong(code), PASSWORD);
+            assertThat(denied.error()).isEqualTo(AccountSecurityFailures.BAD_CODE);
+            assertThat(rig.security.reset(NONCE, IP, "bad", accepted.first(), wrong(code), PASSWORD)).isEqualTo(denied);
+            assertThat(rig.failedAttempts(accepted.first())).isEqualTo(1);
+            assertThat(rig.security.reset(NONCE, IP, "valid", accepted.first(), code, PASSWORD).error()).isNull();
+            assertThat(rig.security.reset(NONCE, IP, "valid", accepted.first(), code, PASSWORD).error()).isNull();
+            assertThat(rig.port.currentPasswordMatches(fixture.id, PASSWORD)).isTrue();
+            assertThat(rig.audits()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void pairedChangeCountsOnlyWrongSideAndConsumesTogether() throws Exception {
+        try (var fixture = new SessionTestFixture()) {
+            var rig = new Rig(fixture);
+            var actor = new AccountSessionService.Actor(fixture.id, EMAIL, 1);
+            var issued = rig.security.requestEmailChange(actor, OTHER, IP, "pair");
+            rig.deliver(EMAIL);
+            rig.deliver(OTHER);
+            String oldCode = rig.code(EMAIL);
+            String newCode = rig.code(OTHER);
+            var outcome = rig.security.changeEmail(actor, OTHER, "bad-pair", issued.first(), oldCode,
+                    issued.second(), wrong(newCode));
+            assertThat(outcome.error()).isEqualTo(AccountSecurityFailures.BAD_CODE);
+            assertThat(rig.failedAttempts(issued.first())).isZero();
+            assertThat(rig.failedAttempts(issued.second())).isEqualTo(1);
+            assertThat(rig.security.changeEmail(actor, OTHER, "good-pair", issued.first(), oldCode,
+                    issued.second(), newCode).error()).isNull();
+            assertThat(rig.port.findByEmail(OTHER)).hasValueSatisfying(a -> {
+                assertThat(a.accountId()).isEqualTo(fixture.id);
+                assertThat(a.credentialVersion()).isEqualTo(2);
+            });
+            assertThat(rig.audits()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void registerConsumptionRollsBackButInvalidCodeAttemptPersists() throws Exception {
+        try (var fixture = new SessionTestFixture()) {
+            var rig = new Rig(fixture);
+            rig.security.requestEntry(OTHER, Purpose.REGISTER, NONCE, IP, null);
+            rig.deliver(OTHER);
+            String code = rig.code(OTHER);
+            var tx = new TransactionTemplate(fixture.transactions());
+            tx.executeWithoutResult(t -> {
+                assertThat(rig.security.consumeEntry(OTHER, Purpose.REGISTER, null, NONCE, code)).isTrue();
+                t.setRollbackOnly();
+            });
+            tx.executeWithoutResult(t -> {
+                assertThat(rig.security.consumeEntry(OTHER, Purpose.REGISTER, null, NONCE, wrong(code))).isFalse();
+                t.setRollbackOnly();
+            });
+            assertThat(fixture.jdbc().queryForObject("SELECT failed_attempts FROM public.account_email_verification",
+                    Integer.class)).isEqualTo(1);
+            tx.executeWithoutResult(t ->
+                    assertThat(rig.security.consumeEntry(OTHER, Purpose.REGISTER, null, NONCE, code)).isTrue());
+            tx.executeWithoutResult(t ->
+                    assertThat(rig.security.consumeEntry(OTHER, Purpose.REGISTER, null, NONCE, code)).isFalse());
+        }
+    }
+
+    @Test
+    void passwordChangeRevokesEverySessionInTheSameTransaction() throws Exception {
+        try (var fixture = new SessionTestFixture()) {
+            var rig = new Rig(fixture);
+            var actor = new AccountSessionService.Actor(fixture.id, EMAIL, 1);
+            var now = fixture.clock.instant();
+            var tx = new TransactionTemplate(fixture.transactions());
+            tx.executeWithoutResult(t -> {
+                for (int i = 0; i < 2; i++) {
+                    fixture.guards().insert(new SessionGuardEntity(UUID.randomUUID(), fixture.id,
+                            EntryTokenCodec.digest("token" + i), EntryTokenCodec.digest("csrf" + i),
+                            1, now, now.plusSeconds(3600)));
+                }
+            });
+            assertThatThrownBy(() -> rig.security.changePassword(actor, "wrong", PASSWORD))
+                    .isInstanceOf(ApiFailure.class);
+            assertThat(fixture.count("session_revocation")).isZero();
+            rig.security.changePassword(actor, "not-used", PASSWORD);
+            assertThat(fixture.count("session_revocation")).isEqualTo(2);
+            assertThat(rig.audits()).isEqualTo(1);
+        }
+    }
+
+    private static String wrong(String code) {
+        return code.equals("000000") ? "111111" : "000000";
+    }
+
+    private static final class Rig {
+        private final SessionTestFixture fixture;
+        private final AccountLifecycleSecurity security;
+        private final AccountVerificationDelivery delivery;
+        private final AccountSecurityTestPort port;
+        private final Map<String, String> inbox = new HashMap<>();
+
+        Rig(SessionTestFixture fixture) {
+            this.fixture = fixture;
+            port = new AccountSecurityTestPort(fixture.jdbc());
+            var beans = new StaticListableBeanFactory();
+            beans.addBean("securityAccounts", port);
+            var key = Base64.getUrlEncoder().encodeToString(new byte[32]);
+            var crypto = new AccountVerificationCrypto(key);
+            var store = new AccountVerificationStore(fixture.jdbc());
+            var settings = fixture.settings();
+            var outbox = new AccountVerificationOutbox(fixture.jdbc());
+            var revoker = new AccountSessionRevocation(fixture.guards(), fixture.redis, settings);
+            security = new AccountLifecycleSecurity(beans.getBeanProvider(AccountSecurityAccounts.class), store,
+                    crypto, outbox, fixture.redis, settings, fixture.service(fixture.redis, null), revoker,
+                    fixture.transactions());
+            delivery = new AccountVerificationDelivery(store, crypto, outbox, (recipient, subject, body) ->
+                    inbox.put(recipient, body.substring(body.length() - 6)), fixture.clock, fixture.transactions());
+        }
+
+        void deliver(String email) {
+            var id = fixture.jdbc().queryForObject(
+                    "SELECT id FROM public.account_email_verification WHERE email_normalized=?", UUID.class, email);
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT payload_ref FROM public.async_outbox WHERE event_or_task_id=? AND dispatch_no=1
+                    """, String.class, id)).isEqualTo(id.toString());
+            assertThat(delivery.deliver(id)).isEqualTo(io.github.iy88.project2.core.async.DeliveryDisposition.PROCESSED);
+        }
+
+        String code(String email) {
+            assertThat(inbox).containsKey(email);
+            return inbox.get(email);
+        }
+
+        Integer failedAttempts(UUID id) {
+            return fixture.jdbc().queryForObject("SELECT failed_attempts FROM public.account_email_verification "
+                    + "WHERE id=?", Integer.class, id);
+        }
+
+        Integer verifications() {
+            return fixture.jdbc().queryForObject("SELECT count(*) FROM public.account_email_verification", Integer.class);
+        }
+
+        Integer audits() {
+            return fixture.jdbc().queryForObject("SELECT count(*) FROM public.account_security_audit", Integer.class);
+        }
+    }
+}

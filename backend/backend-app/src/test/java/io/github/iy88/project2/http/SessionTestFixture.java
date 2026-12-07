@@ -93,14 +93,38 @@ final class SessionTestFixture implements AutoCloseable {
                 VALUES (?, 'student@example.test', 'Example student', 'not-used', now(),
                         'STUDENT', 'NONE', 'ENABLED')
                 """, id);
+        owner.update("""
+                INSERT INTO public.async_runtime_state (singleton,gate_state,recovery_epoch,topology_version)
+                VALUES (true,'OPEN',?,'account-security-it') ON CONFLICT DO NOTHING
+                """, UUID.randomUUID());
         owner.execute("GRANT USAGE ON SCHEMA public TO " + role);
-        owner.execute("GRANT SELECT ON public.account TO " + role);
+        owner.execute("GRANT SELECT ON public.async_runtime_state TO " + role);
+        owner.execute("GRANT SELECT, INSERT, UPDATE ON public.async_outbox TO " + role);
+        owner.execute("GRANT SELECT, UPDATE ON public.account TO " + role);
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.session_guard, public.session_revocation TO " + role);
+        owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_email_verification, "
+                + "public.account_security_request, public.account_security_audit TO " + role);
+    }
+
+    JdbcTemplate jdbc() {
+        return jdbc;
+    }
+
+    PlatformTransactionManager transactions() {
+        return context.getBean(PlatformTransactionManager.class);
+    }
+
+    SessionGuardStore guards() {
+        return context.getBean(SessionGuardStore.class);
+    }
+
+    SessionSettings settings() {
+        return new SessionSettings(clock, Duration.ofDays(30), Duration.ofDays(7), Duration.ofSeconds(60),
+                new EntryTokenCodec(Base64.getUrlEncoder().encodeToString(new byte[32])));
     }
 
     AccountSessionService service(SessionRedis cache, AccountSessionIdentity account) {
-        var settings = new SessionSettings(clock, Duration.ofDays(30), Duration.ofDays(7), Duration.ofSeconds(60),
-                new EntryTokenCodec(Base64.getUrlEncoder().encodeToString(new byte[32])));
+        var settings = settings();
         var beans = new StaticListableBeanFactory();
         if (account != null) {
             beans.addBean("account", account);

@@ -25,7 +25,7 @@ class ApiErrorAdvice extends ResponseEntityExceptionHandler {
     ResponseEntity<ErrorBody> rateLimited(AccountRateLimited failure, WebRequest request) {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(HttpHeaders.RETRY_AFTER, Long.toString(failure.retryAfter()))
-                .body(new ErrorBody("ACCOUNT_ENTRY_RATE_LIMITED", "Too many attempts. Try again later.",
+                .body(new ErrorBody(failure.code(), "Too many attempts. Try again later.",
                         null, traceId(request)));
     }
 

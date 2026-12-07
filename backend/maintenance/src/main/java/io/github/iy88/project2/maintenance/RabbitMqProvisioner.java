@@ -80,6 +80,8 @@ final class RabbitMqProvisioner {
         putExchange("project2.event", "topic");
         putExchange("project2.dead", "direct");
         putQueue("project2.dead.quarantine");
+        putQueue("project2.task.account.email-verification");
+        bindQueue("project2.task", "project2.task.account.email-verification", "account.email-verification");
         putPermissions(settings.publisherUsername(), NONE, ALLOWED_EXCHANGES, NONE);
         putPermissions(settings.consumerUsername(), NONE, NONE, ALLOWED_QUEUES);
     }
@@ -244,6 +246,15 @@ final class RabbitMqProvisioner {
                 "api/exchanges/" + encodePath(settings.vhost()) + "/" + encodePath(name));
         put(uri, "{\"type\":\"" + type + "\",\"durable\":true,\"auto_delete\":false,"
                 + "\"internal\":false,\"arguments\":{}}");
+    }
+
+    private void bindQueue(String exchange, String queue, String routingKey) throws IOException, InterruptedException {
+        URI uri = baseUri(settings.managementUrl()).resolve("api/bindings/" + encodePath(settings.vhost())
+                + "/e/" + encodePath(exchange) + "/q/" + encodePath(queue));
+        var response = request("POST", uri, "{\"routing_key\":\"" + json(routingKey) + "\",\"arguments\":{}}");
+        if (response.status() < 200 || response.status() >= 300) {
+            throw new IllegalStateException("RabbitMQ management API rejected binding with HTTP " + response.status());
+        }
     }
 
     private void putQueue(String name) throws IOException, InterruptedException {

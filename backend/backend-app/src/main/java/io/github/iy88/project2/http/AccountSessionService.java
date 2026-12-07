@@ -131,6 +131,18 @@ class AccountSessionService {
         }
     }
 
+    String entryNonce(String token, String csrf) {
+        return verifiedEntry(token, csrf).orElseThrow(AccountSessionService::csrfFailure);
+    }
+
+    Actor securityActor(String token) {
+        return authenticate(token, false).map(value ->
+                new Actor(value.identity().accountId(), value.identity().email(), value.guard().credentialVersion))
+                .orElseThrow(AccountSecurityFailures::authenticate);
+    }
+
+    record Actor(UUID accountId, String email, long credentialVersion) { }
+
     private Optional<String> verifiedEntry(String token, String csrf) {
         requireEntryKey();
         return settings.entry().verifiedNonce(token, csrf, now());
