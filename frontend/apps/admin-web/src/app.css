@@ -1,0 +1,308 @@
+/* Desktop-first management surface: the tables keep their row actions and scroll horizontally on
+   narrow screens instead of collapsing the columns away. */
+
+:root {
+  color: #1f2328;
+  background: #f4f6f8;
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 12px 24px;
+  background: #ffffff;
+  border-bottom: 1px solid #d7dce2;
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.app-nav {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+}
+
+.app-nav-link {
+  padding: 6px 12px;
+  border-radius: 6px;
+  color: #3a4149;
+  text-decoration: none;
+}
+
+.app-nav-link.is-active {
+  background: #e8eefc;
+  color: #1a4fd6;
+}
+
+.app-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+.app-identity-name {
+  color: #3a4149;
+}
+
+.app-main {
+  flex: 1;
+  width: min(1200px, 100%);
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.panel {
+  background: #ffffff;
+  border: 1px solid #d7dce2;
+  border-radius: 10px;
+  padding: 20px;
+}
+
+.panel-narrow {
+  max-width: 420px;
+  margin: 48px auto;
+}
+
+.panel-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.panel-heading h2,
+.panel h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.panel-hint {
+  margin: 8px 0 0;
+  color: #5b636d;
+  font-size: 13px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.filters-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: #3a4149;
+}
+
+.field-wide {
+  flex: 1 1 320px;
+}
+
+.field input,
+.field select,
+.field textarea {
+  padding: 7px 10px;
+  border: 1px solid #c4ccd6;
+  border-radius: 6px;
+  font: inherit;
+  color: #1f2328;
+  background: #ffffff;
+  min-width: 160px;
+}
+
+.field textarea {
+  resize: vertical;
+}
+
+.button {
+  padding: 7px 14px;
+  border: 1px solid #c4ccd6;
+  border-radius: 6px;
+  background: #ffffff;
+  font: inherit;
+  color: #1f2328;
+  cursor: pointer;
+}
+
+.button:disabled {
+  color: #8b939c;
+  cursor: not-allowed;
+}
+
+.button-primary {
+  background: #1a4fd6;
+  border-color: #1a4fd6;
+  color: #ffffff;
+}
+
+.button-primary:disabled {
+  background: #9db3ea;
+  border-color: #9db3ea;
+  color: #ffffff;
+}
+
+.link,
+.link-button {
+  color: #1a4fd6;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.link-button {
+  margin-left: 8px;
+  text-decoration: underline;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.notice {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.notice-error {
+  background: #fdeced;
+  border: 1px solid #f4b8bd;
+  color: #8f1d24;
+}
+
+.notice-info {
+  background: #eaf3ec;
+  border: 1px solid #b7d8c2;
+  color: #1f5132;
+}
+
+.status-panel {
+  padding: 32px 20px;
+  text-align: center;
+  color: #5b636d;
+}
+
+.status-panel h2 {
+  color: #1f2328;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th,
+.table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid #e3e7ec;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table th {
+  background: #f7f9fb;
+  font-weight: 600;
+  color: #3a4149;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: flex-end;
+  margin-top: 14px;
+  font-size: 13px;
+  color: #5b636d;
+}
+
+.detail {
+  display: grid;
+  gap: 2px;
+  margin: 16px 0;
+}
+
+.detail-row {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid #eef1f4;
+}
+
+.detail-row dt {
+  color: #5b636d;
+  font-size: 13px;
+}
+
+.detail-row dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+@media (max-width: 720px) {
+  .app-header {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .app-main {
+    padding: 16px;
+  }
+
+  .detail-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}

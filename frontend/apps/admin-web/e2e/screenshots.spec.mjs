@@ -1,0 +1,147 @@
+import { test } from "@playwright/test";
+import { mockAdminApi } from "./support/admin-api.mjs";
+import { DISABLED_EMAIL, signIn } from "./support/flow.mjs";
+
+// Captures the states this change adds, for the pull-request evidence. Files land in the ignored
+// test-results directory, so no screenshot becomes a repository artifact.
+test.use({ viewport: { width: 1280, height: 800 } });
+
+const shots = "test-results/shots";
+
+async function shot(page, name) {
+  await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
+}
+
+test("登录与错误状态", async ({ page }) => {
+  await mockAdminApi(page);
+  await page.goto("/sign-in");
+  await shot(page, "01-sign-in");
+  await signIn(page, { password: "definitely-wrong" });
+  await page.getByText("邮箱或密码不正确。").waitFor();
+  await shot(page, "02-sign-in-invalid-credentials");
+});
+
+test("停用与限流", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  await signIn(page, { email: DISABLED_EMAIL });
+  await page.getByText("该账号已停用，不能进入管理端。").waitFor();
+  await shot(page, "03-sign-in-account-disabled");
+
+  server.failOnce("signIn", {
+    status: 429,
+    code: "ACCOUNT_ENTRY_RATE_LIMITED",
+    message: "请求过于频繁。",
+    retryAfterSeconds: 30,
+  });
+  await page.goto("/sign-in");
+  await signIn(page);
+  await page.getByText(/约 30 秒后可重试/).waitFor();
+  await shot(page, "04-sign-in-rate-limited");
+});
+
+test("非管理员拒绝页", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("STUDENT");
+  await page.goto("/accounts");
+  await page.getByRole("heading", { name: "当前身份没有管理端权限" }).waitFor();
+  await shot(page, "05-forbidden");
+});
+
+test("身份依赖故障", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  server.failOnce("session", {
+    status: 503,
+    code: "AUTHENTICATION_UNAVAILABLE",
+    message: "身份服务暂不可用。",
+  });
+  await page.goto("/accounts");
+  await page.getByRole("heading", { name: "身份服务暂不可用" }).waitFor();
+  await shot(page, "06-identity-unavailable");
+});
+
+test("账号列表与筛选", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/accounts");
+  await page.locator("table.table").waitFor();
+  await shot(page, "07-accounts-list");
+
+  await page.getByLabel("账号状态").selectOption("DISABLED");
+  await page.getByRole("button", { name: "查询" }).click();
+  await page.locator("tbody tr").first().waitFor();
+  await shot(page, "08-accounts-filtered");
+});
+
+test("账号详情与启停", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto(`/accounts/${server.accountIds.student}`);
+  await page.getByRole("heading", { name: "账号详情" }).waitFor();
+  await shot(page, "09-account-detail");
+
+  await page.getByRole("button", { name: "停用账号" }).click();
+  await page.getByText("已停用该账号。").waitFor();
+  await shot(page, "10-account-disabled");
+
+  await page.goto(`/accounts/${server.accountIds.teacher}`);
+  await page.locator(".detail-row").filter({ hasText: "修订号" }).waitFor();
+  server.bumpAccountRevision(server.accountIds.teacher);
+  await page.getByRole("button", { name: "停用账号" }).click();
+  await page.getByText("数据已被其他操作更新，请刷新后重试。").waitFor();
+  await shot(page, "11-account-revision-conflict");
+
+  await page.goto(`/accounts/${server.accountIds.admin}`);
+  await page.getByRole("button", { name: "停用账号" }).click();
+  await page.getByText("管理员账号不能被停用。").waitFor();
+  await shot(page, "12-account-admin-target-refused");
+});
+
+test("教师资格审批", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/teacher-applications");
+  await page.locator("table.table").waitFor();
+  await shot(page, "13-applications-list");
+
+  await page.goto(`/teacher-applications/${server.accountIds.pendingApplication}`);
+  await page.getByRole("heading", { name: "申请详情" }).waitFor();
+  await shot(page, "14-application-detail");
+
+  await page.getByRole("button", { name: "驳回" }).click();
+  await page.getByText("请填写驳回理由（1—500 字）。").waitFor();
+  await shot(page, "15-application-reject-reason-required");
+
+  await page.getByLabel(/驳回理由/).fill("请补充任教情况");
+  await page.getByRole("button", { name: "驳回" }).click();
+  await page.getByText("已驳回该申请。").waitFor();
+  await shot(page, "16-application-rejected");
+
+  await page.goto(`/teacher-applications/${server.accountIds.decidedApplication}`);
+  await page.getByRole("heading", { name: "申请详情" }).waitFor();
+  await shot(page, "17-application-already-decided");
+});
+
+test("教师邀请与重发", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/invite-teacher");
+  await page.getByLabel("教师邮箱").fill("new.teacher@example.test");
+  await page.getByRole("button", { name: "发送邀请" }).click();
+  await page.getByText("邀请已发送到该邮箱。").waitFor();
+  await shot(page, "18-invite-teacher-sent");
+
+  await page.getByRole("button", { name: "重发邀请码" }).click();
+  await page.getByText("邀请码已重新发送。").waitFor();
+  await shot(page, "19-invite-teacher-resend");
+});
+
+test("退出后回到登录页", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/accounts");
+  await page.locator("table.table").waitFor();
+  await page.getByRole("button", { name: "退出" }).click();
+  await page.getByRole("heading", { name: "管理员登录" }).waitFor();
+  await shot(page, "22-signed-out");
+});
