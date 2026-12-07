@@ -3,7 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": "./src/generated.ts",
+  "exports": {
+    ".": "./src/generated.ts",
+    "./account-fixtures": "./src/account-fixtures.ts"
+  },
   "scripts": {
     "generate": "openapi-typescript ../../../backend/backend-app/src/main/resources/static/openapi.json -o src/generated.ts",
     "check:contracts": "pnpm run generate --check"
