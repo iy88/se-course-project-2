@@ -1,88 +1,82 @@
 package io.github.iy88.project2.maintenance;
 
-import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 
 import com.aliyun.sdk.service.oss2.OSSClient;
-import com.aliyun.sdk.service.oss2.models.DeleteObjectRequest;
+import com.aliyun.sdk.service.oss2.models.Delete;
+import com.aliyun.sdk.service.oss2.models.DeleteMultipleObjectsRequest;
+import com.aliyun.sdk.service.oss2.models.DeletedInfo;
 import com.aliyun.sdk.service.oss2.models.GetBucketAclRequest;
 import com.aliyun.sdk.service.oss2.models.GetBucketVersioningRequest;
-import com.aliyun.sdk.service.oss2.models.ListObjectVersionsRequest;
 import com.aliyun.sdk.service.oss2.models.ListObjectsV2Request;
+import com.aliyun.sdk.service.oss2.models.ObjectIdentifier;
 
 final class OssInventory implements OssPurge.Inventory {
+    private static final int MAX_OBJECTS_PER_BATCH = 1000;
+
     private final OSSClient client;
     private final String bucket;
-    private final boolean versioned;
 
     OssInventory(OSSClient client, String bucket) {
         this.client = client;
         this.bucket = bucket;
         var acl = client.getBucketAcl(GetBucketAclRequest.newBuilder().bucket(bucket).build()).accessControlPolicy();
         if (acl == null || acl.accessControlList() == null || !"private".equals(acl.accessControlList().grant())) {
-            throw new IllegalStateException("The SK-04 bucket must be private");
+            throw new IllegalStateException("OSS reset bucket must be private: " + bucket);
         }
         var versioning = client.getBucketVersioning(GetBucketVersioningRequest.newBuilder()
                 .bucket(bucket).build()).versioningConfiguration();
+        // OSS omits Status for a bucket that has never had versioning enabled.
         String status = versioning == null ? null : versioning.status();
-        this.versioned = switch (status == null ? "" : status) {
-            case "", "Off" -> false;
-            case "Enabled", "Suspended" -> true;
-            default -> throw new IllegalStateException("Unrecognized OSS versioning status");
-        };
-    }
-
-    boolean versioned() {
-        return versioned;
+        if (status != null && !status.isEmpty()) {
+            throw new IllegalStateException("OSS reset requires a bucket that has never enabled versioning: "
+                    + bucket + " (status: " + status + ")");
+        }
     }
 
     @Override
-    public OssPurge.Page list(OssPurge.Cursor cursor) {
-        var entries = new ArrayList<OssPurge.Entry>();
-        if (versioned) {
-            var request = ListObjectVersionsRequest.newBuilder().bucket(bucket).maxKeys(999L);
-            if (cursor != null) {
-                request.keyMarker(cursor.keyOrToken()).versionIdMarker(cursor.version());
-            }
-            var page = client.listObjectVersions(request.build());
-            if (page.versions() != null) {
-                page.versions().forEach(item -> entries.add(version(item.key(), item.versionId(), false)));
-            }
-            if (page.deleteMarkers() != null) {
-                page.deleteMarkers().forEach(item -> entries.add(version(item.key(), item.versionId(), true)));
-            }
-            return new OssPurge.Page(entries, next(page.isTruncated(), page.nextKeyMarker(), page.nextVersionIdMarker()));
-        }
-        var request = ListObjectsV2Request.newBuilder().bucket(bucket).maxKeys(1000L);
-        if (cursor != null) {
-            request.continuationToken(cursor.keyOrToken());
+    public OssPurge.Page list(String continuationToken) {
+        var request = ListObjectsV2Request.newBuilder().bucket(bucket).maxKeys((long) MAX_OBJECTS_PER_BATCH);
+        if (continuationToken != null) {
+            request.continuationToken(continuationToken);
         }
         var page = client.listObjectsV2(request.build());
-        if (page.contents() != null) {
-            page.contents().forEach(item -> entries.add(new OssPurge.Entry(require(item.key()), null, false)));
-        }
-        return new OssPurge.Page(entries, next(page.isTruncated(), page.nextContinuationToken(), null));
+        List<String> keys = page.contents() == null ? List.of()
+                : page.contents().stream().map(item -> require(item.key())).toList();
+        String next = Boolean.TRUE.equals(page.isTruncated()) ? require(page.nextContinuationToken()) : null;
+        return new OssPurge.Page(keys, next);
     }
 
     @Override
-    public void delete(OssPurge.Entry entry) {
-        var request = DeleteObjectRequest.newBuilder().bucket(bucket).key(require(entry.key()));
-        if (versioned) {
-            request.versionId(require(entry.version()));
+    public void deleteBatch(List<String> keys) {
+        if (keys.isEmpty() || keys.size() > MAX_OBJECTS_PER_BATCH) {
+            throw new IllegalArgumentException("OSS deletion batch must contain between 1 and 1000 keys");
         }
-        client.deleteObject(request.build());
+        var objects = keys.stream().map(key -> ObjectIdentifier.newBuilder().key(require(key)).build()).toList();
+        var result = client.deleteMultipleObjects(DeleteMultipleObjectsRequest.newBuilder().bucket(bucket)
+                .delete(Delete.newBuilder().quiet(false).objects(objects).build()).build());
+        verifyDeletion(keys, result.deletedObjects());
     }
 
-    private static OssPurge.Cursor next(Boolean truncated, String token, String version) {
-        return Boolean.TRUE.equals(truncated) ? new OssPurge.Cursor(require(token), version) : null;
-    }
-
-    private static OssPurge.Entry version(String key, String id, boolean marker) {
-        return new OssPurge.Entry(require(key), require(id), marker);
+    private void verifyDeletion(List<String> keys, List<DeletedInfo> deleted) {
+        var remaining = new HashSet<>(keys);
+        if (deleted != null) {
+            for (var item : deleted) {
+                if (Boolean.TRUE.equals(item.deleteMarker()) || !remaining.remove(item.key())) {
+                    throw new IllegalStateException("Unexpected OSS batch deletion result for bucket " + bucket);
+                }
+            }
+        }
+        if (!remaining.isEmpty()) {
+            throw new IllegalStateException("OSS batch deletion incomplete for bucket " + bucket + ": "
+                    + remaining.size() + " of " + keys.size() + " objects not confirmed");
+        }
     }
 
     private static String require(String value) {
         if (value == null || value.isEmpty()) {
-            throw new IllegalStateException("OSS returned a missing key, version or cursor");
+            throw new IllegalStateException("OSS returned a missing object key or continuation token");
         }
         return value;
     }

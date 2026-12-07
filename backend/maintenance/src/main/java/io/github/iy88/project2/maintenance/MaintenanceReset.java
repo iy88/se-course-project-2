@@ -89,7 +89,7 @@ final class MaintenanceReset {
 
     record ResetRequest(String targets, String expected, boolean confirmed, String materialBucket, String qaBucket) {}
 
-    record OssPreview(OssPurge.Count material, OssPurge.Count qa) {}
+    record OssPreview(long material, long qa) {}
 
     static String execute(DatabaseSettings database, MessagingSettings messaging, String namespace,
             PostgresMaintenance postgres, RabbitMqProvisioner rabbit, RedisCommands<String, String> redis,
@@ -146,9 +146,9 @@ final class MaintenanceReset {
             stage = "Redis namespace cleanup";
             long deleted = new RedisStringCache(redis, namespace).clearNamespace();
             stage = "OSS material bucket cleanup";
-            var materials = OssPurge.run(material, true);
+            long materials = OssPurge.run(material, true);
             stage = "OSS Q&A bucket cleanup";
-            var attachments = OssPurge.run(qa, true);
+            long attachments = OssPurge.run(qa, true);
             stage = "Elasticsearch index cleanup";
             int indexes = elasticsearch.clear(searchPreview);
             stage = "PostgreSQL runtime initialization";
