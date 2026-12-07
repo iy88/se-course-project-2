@@ -16,18 +16,18 @@ test("a student keeps the student entry and is refused the teacher area", async 
   await account.attach(page);
 
   await signIn(page, "student@example.test");
-  await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("heading", { name: "学习空间", level: 1 })).toBeVisible();
   await expect(nav(page).getByRole("link", { name: "教师工作区" })).toHaveCount(0);
 
   await page.goto("/");
   await expect(
-    page.getByRole("main").getByRole("heading", { name: "继续学习", level: 1 }),
+    page.getByRole("main").getByRole("heading", { name: "学习空间", level: 1 }),
   ).toBeVisible();
   await expect(page.getByRole("main").getByRole("link", { name: "教师工作区" })).toHaveCount(0);
 
   await page.goto("/teacher");
-  await expect(page).toHaveURL(/\/account$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
 });
 
 test("a teacher inherits student access and may open the teacher area", async ({ page }) => {
@@ -35,13 +35,13 @@ test("a teacher inherits student access and may open the teacher area", async ({
   await account.attach(page);
 
   await signIn(page, "teacher@example.test");
-  await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("heading", { name: "学习空间", level: 1 })).toBeVisible();
   await expect(nav(page).getByRole("link", { name: "教师工作区" })).toBeVisible();
 
   await page.goto("/");
   await expect(
-    page.getByRole("main").getByRole("heading", { name: "继续学习", level: 1 }),
+    page.getByRole("main").getByRole("heading", { name: "学习空间", level: 1 }),
   ).toBeVisible();
 
   await page.goto("/teacher");
@@ -65,6 +65,8 @@ test("a pending teacher only reaches the pending entry", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("main").getByRole("link", { name: "查看审核状态" })).toBeVisible();
 
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/pending$/);
   await page.goto("/account");
   await expect(page).toHaveURL(/\/pending$/);
   await page.goto("/teacher");
@@ -76,7 +78,7 @@ test("an administrator inherits student and teacher access", async ({ page }) =>
   await account.attach(page);
 
   await signIn(page, "admin@example.test");
-  await expect(page).toHaveURL(/\/account$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto("/teacher");
   await expect(page.getByRole("heading", { name: "教师工作区", level: 1 })).toBeVisible();
 });
@@ -103,5 +105,20 @@ test("sign-in does not restore an external redirect target", async ({ page }) =>
   await page.getByLabel("邮箱").fill("student@example.test");
   await page.getByLabel("密码").fill("mock-pass-1234");
   await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+});
+
+test("sign-in restores the distinct account settings route rather than the default dashboard", async ({
+  page,
+}) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  await page.goto("/account");
+  await expect(page).toHaveURL(/\/login\?redirect=%2Faccount$/);
+  await page.getByLabel("邮箱").fill("student@example.test");
+  await page.getByLabel("密码").fill("mock-pass-1234");
+  await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(/\/account$/);
+  await expect(page.getByRole("heading", { name: "账号设置", level: 1 })).toBeVisible();
+  await expect(page.getByRole("main").getByText("student@example.test")).toBeVisible();
 });

@@ -6,7 +6,7 @@ export type Identity = components["schemas"]["IdentityView"];
 export type AccessLevel = components["schemas"]["AccessLevel"];
 
 /** In-app destinations this SPA can restore after a sign-in. */
-export type AppPath = "/" | "/login" | "/account" | "/teacher" | "/pending";
+export type AppPath = "/" | "/login" | "/dashboard" | "/account" | "/teacher" | "/pending";
 
 export type Capability = "student" | "teacher";
 
@@ -25,22 +25,28 @@ export function canUse(identity: Identity, capability: Capability): boolean {
 
 /** The first in-app destination the identity may open; used when a requested target is refused. */
 export function entryPathOf(identity: Identity): AppPath {
-  return identity.accessLevel === "PENDING_TEACHER" ? "/pending" : "/account";
+  return identity.accessLevel === "PENDING_TEACHER" ? "/pending" : "/dashboard";
 }
 
 const publicPaths: readonly AppPath[] = ["/", "/login"];
 
 /** Paths that require a restored identity; the shell uses this to leave guarded content. */
-export const protectedPaths: readonly AppPath[] = ["/account", "/teacher", "/pending"];
+export const protectedPaths: readonly AppPath[] = [
+  "/dashboard",
+  "/account",
+  "/teacher",
+  "/pending",
+];
 
 export function isProtectedPath(
   pathname: string,
-): pathname is "/account" | "/teacher" | "/pending" {
+): pathname is "/dashboard" | "/account" | "/teacher" | "/pending" {
   return (protectedPaths as readonly string[]).includes(pathname);
 }
 
 export function canEnter(identity: Identity, path: AppPath): boolean {
   switch (path) {
+    case "/dashboard":
     case "/account":
       return canUse(identity, "student");
     case "/teacher":

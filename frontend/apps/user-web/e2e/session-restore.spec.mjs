@@ -10,7 +10,7 @@ test("refreshing a guarded page restores the identity", async ({ page }) => {
   await account.attach(page);
 
   await page.goto("/account");
-  await expect(page.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "账号设置", level: 1 })).toBeVisible();
 
   await page.reload();
   await expect(page).toHaveURL(/\/account$/);
@@ -27,7 +27,7 @@ test("signing out removes the identity and the guarded page cannot be reopened",
   await page.getByLabel("邮箱").fill("student@example.test");
   await page.getByLabel("密码").fill("mock-pass-1234");
   await page.getByRole("button", { name: "登录", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "我的空间" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "学习空间" })).toBeVisible();
 
   await signOut(page, "示例学生");
   await expect(page).toHaveURL(/\/$/);
@@ -53,7 +53,7 @@ test("an unavailable identity check keeps guarded content hidden and offers a re
   await page.goto("/account");
   await expect(page.getByRole("heading", { name: "无法确认登录状态" })).toBeVisible();
   await expect(main(page)).not.toContainText("示例学生");
-  await expect(page.getByRole("heading", { name: "继续学习", level: 1 })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "账号设置", level: 1 })).toHaveCount(0);
   // The header shows no second prompt or retry for the same failure.
   await expect(page.getByRole("button", { name: "重试" })).toHaveCount(1);
 
@@ -62,7 +62,7 @@ test("an unavailable identity check keeps guarded content hidden and offers a re
     .locator("section.status-card")
     .filter({ has: page.getByRole("heading", { name: "无法确认登录状态" }) });
   await panel.getByRole("button", { name: "重试" }).click();
-  await expect(page.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "账号设置", level: 1 })).toBeVisible();
   await expect(main(page).getByText("示例学生")).toBeVisible();
 });
 

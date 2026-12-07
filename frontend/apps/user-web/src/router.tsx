@@ -11,6 +11,7 @@ import { IdentityFailure } from "./components/IdentityFailure";
 import { LoadingScreen } from "./components/StatusPanel";
 import { canEnter, entryPathOf, identityQuery, type Identity } from "./identity";
 import { AccountPage } from "./pages/AccountPage";
+import { DashboardPage } from "./pages/DashboardPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { PendingPage } from "./pages/PendingPage";
@@ -73,6 +74,19 @@ function LoginRouteComponent() {
   return <LoginPage redirectTo={search.redirect} />;
 }
 
+const dashboardRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/dashboard",
+  beforeLoad: async ({ context, location }) => {
+    const identity = await requireIdentity(context.queryClient, location.pathname);
+    if (!canEnter(identity, "/dashboard")) {
+      throw redirect({ to: entryPathOf(identity) });
+    }
+  },
+  component: DashboardPage,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
 const accountRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/account",
@@ -116,6 +130,7 @@ export function createAppRouter(queryClient: QueryClient) {
   const routeTree = rootRoute.addChildren([
     homeRoute,
     loginRoute,
+    dashboardRoute,
     accountRoute,
     teacherRoute,
     pendingRoute,

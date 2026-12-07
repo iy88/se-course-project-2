@@ -2,7 +2,11 @@ import { Link } from "@tanstack/react-router";
 
 export function Brand({ signedIn = false }: { signedIn?: boolean }) {
   return (
-    <Link to={signedIn ? "/account" : "/"} className="site-wordmark" aria-label="课笺首页">
+    <Link
+      to={signedIn ? "/dashboard" : "/"}
+      className="site-wordmark"
+      aria-label={signedIn ? "课笺学习空间" : "课笺首页"}
+    >
       课笺
     </Link>
   );

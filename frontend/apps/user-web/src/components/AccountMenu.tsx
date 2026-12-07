@@ -152,7 +152,7 @@ function AccountPopover({
       <div className="account-links">
         {canUse(identity, "student") ? (
           <Link to="/account" className="account-link" onClick={onClose}>
-            我的空间
+            账号设置
           </Link>
         ) : null}
         {pending ? (

@@ -17,7 +17,7 @@ export function AppHeader({ session, signOut }: Props) {
   const identity = sessionIdentity(session);
   const student = identity !== null && canUse(identity, "student");
   const teacher = identity !== null && canUse(identity, "teacher");
-  const home = student ? "/account" : "/";
+  const home = student ? "/dashboard" : "/";
 
   return (
     <header className="app-header">

@@ -76,11 +76,11 @@ test("captures the signed-in home and the account menu", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
   await signIn(page, "student@example.test");
-  await page.waitForURL(/\/account$/);
+  await page.waitForURL(/\/dashboard$/);
 
   await page.goto("/");
   await expect(
-    page.getByRole("main").getByRole("heading", { name: "继续学习", level: 1 }),
+    page.getByRole("main").getByRole("heading", { name: "学习空间", level: 1 }),
   ).toBeVisible();
   await capture(page, "08-home-signed-in");
   await capture(page, "20-dashboard-narrow", narrow);
@@ -91,8 +91,9 @@ test("captures the signed-in home and the account menu", async ({ page }) => {
   await page.keyboard.press("Escape");
 
   await page.goto("/account");
-  await page.waitForSelector("h1");
+  await expect(page.getByRole("heading", { name: "账号设置", level: 1 })).toBeVisible();
   await capture(page, "10-account-student");
+  await capture(page, "21-account-student-narrow", narrow);
 
   await page.setViewportSize(narrow);
   await page.goto("/");
@@ -105,7 +106,7 @@ test("captures the teacher navigation and workspace", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
   await signIn(page, "teacher@example.test");
-  await page.waitForURL(/\/account$/);
+  await page.waitForURL(/\/dashboard$/);
 
   await page.goto("/");
   await expect(
@@ -114,8 +115,10 @@ test("captures the teacher navigation and workspace", async ({ page }) => {
   await capture(page, "12-home-teacher");
 
   await page.goto("/account");
-  await page.waitForSelector("h1");
+  await expect(page.getByRole("heading", { name: "账号设置", level: 1 })).toBeVisible();
   await capture(page, "13-account-teacher");
+  await capture(page, "22-account-teacher-narrow", narrow);
+  await page.setViewportSize(desktop);
 
   await page.goto("/teacher");
   await page.getByText("暂无可管理的课程。").waitFor();

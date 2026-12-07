@@ -52,11 +52,12 @@ test("the signed-in home goes to the personal dashboard without invented history
   account.signInAs("student@example.test");
   await account.attach(page);
   await page.goto("/");
-  await expect(page).toHaveURL(/\/account$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
   const main = page.getByRole("main");
-  await expect(main.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
-  await expect(main.getByText("暂无浏览记录。")).toBeVisible();
-  await expect(main.getByText("暂无公开课程。")).toBeVisible();
+  await expect(main.getByRole("heading", { name: "学习空间", level: 1 })).toBeVisible();
+  await expect(main.getByText("暂无学习记录。")).toBeVisible();
+  await expect(main.getByText("暂无公开课程。")).toHaveCount(0);
+  await expect(main.getByText("student@example.test")).toHaveCount(0);
   await expect(main.getByText("欢迎回来", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("contentinfo")).toHaveText("© 课笺");
 });

@@ -10,14 +10,14 @@ test("a sign-out in one tab re-verifies and clears the other tab", async ({ cont
   await account.attach(second);
   account.signInAs("student@example.test");
 
-  await first.goto("/account");
+  await first.goto("/dashboard");
   await second.goto("/account");
-  await expect(first.getByRole("main").getByText("示例学生")).toBeVisible();
+  await expect(first.getByRole("heading", { name: "学习空间", level: 1 })).toBeVisible();
   await expect(second.getByRole("main").getByText("示例学生")).toBeVisible();
 
   await signOut(second, "示例学生");
 
-  await expect(first).toHaveURL(/\/login\?redirect=%2Faccount$/);
+  await expect(first).toHaveURL(/\/login\?redirect=%2Fdashboard$/);
   await expect(first.getByRole("heading", { name: "登录", level: 1 })).toBeVisible();
   await expect(first.getByRole("main")).not.toContainText("示例学生");
 });
@@ -67,7 +67,7 @@ test("a failing cross-tab re-check hides the old account and stays retryable", a
 
   account.clearFailures();
   await panel.getByRole("button", { name: "重试" }).click();
-  await expect(first.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
+  await expect(first.getByRole("heading", { name: "账号设置", level: 1 })).toBeVisible();
   await expect(first.getByRole("main").getByText("示例学生")).toBeVisible();
   await expect(first.locator(".app-header")).toContainText("示例学生");
 });
@@ -102,7 +102,7 @@ test("a late sign-out broadcast does not clear a newer identity", async ({ page 
   await page.getByLabel("邮箱").fill("student@example.test");
   await page.getByLabel("密码").fill("mock-pass-1234");
   await page.getByRole("button", { name: "登录", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "我的空间" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "学习空间" })).toBeVisible();
   const firstIssuedAt = account.state.issuedAt;
 
   await signOut(page, "示例学生");
@@ -112,7 +112,7 @@ test("a late sign-out broadcast does not clear a newer identity", async ({ page 
   await page.getByLabel("邮箱").fill("student@example.test");
   await page.getByLabel("密码").fill("mock-pass-1234");
   await page.getByRole("button", { name: "登录", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "我的空间" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "学习空间" })).toBeVisible();
 
   await page.evaluate((issuedAt) => {
     const channel = new BroadcastChannel("p2-identity");
@@ -121,7 +121,7 @@ test("a late sign-out broadcast does not clear a newer identity", async ({ page 
   }, firstIssuedAt);
 
   await page.waitForTimeout(600);
-  await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByRole("heading", { name: "我的空间" })).toBeVisible();
-  await expect(page.getByRole("main").getByText("示例学生")).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("heading", { name: "学习空间" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "账号菜单：示例学生" })).toBeVisible();
 });

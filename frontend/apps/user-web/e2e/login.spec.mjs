@@ -16,9 +16,9 @@ test("a valid account signs in and lands on its entry page", async ({ page }) =>
   await page.goto("/login");
   await fillCredentials(page, "student@example.test", "mock-pass-1234");
 
-  await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
-  await expect(page.getByRole("main").getByText("示例学生")).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("heading", { name: "学习空间", level: 1 })).toBeVisible();
+  await expect(page.getByRole("button", { name: "账号菜单：示例学生" })).toBeVisible();
 });
 
 test("wrong credentials show the credential error and keep the visitor on the form", async ({

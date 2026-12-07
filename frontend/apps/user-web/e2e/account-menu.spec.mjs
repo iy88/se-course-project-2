@@ -12,29 +12,32 @@ async function signIn(page, email) {
   await page.getByRole("button", { name: "登录", exact: true }).click();
 }
 
-test("hovering the avatar opens the account menu and reaches the personal space", async ({
+test("hovering the avatar opens the account menu and reaches account settings", async ({
   page,
 }) => {
   const account = createAccountDouble();
   await account.attach(page);
   await signIn(page, "student@example.test");
-  await page.waitForURL(/\/account$/);
+  await page.waitForURL(/\/dashboard$/);
   await page.goto("/");
 
   const menu = await openAccountMenu(page, "示例学生");
   await expect(menu.getByText("student@example.test")).toBeVisible();
   await expect(menu.getByText("学生", { exact: true })).toBeVisible();
 
-  await menu.getByRole("link", { name: "我的空间" }).click();
+  await menu.getByRole("link", { name: "账号设置" }).click();
   await expect(page).toHaveURL(/\/account$/);
+  await expect(page.getByRole("heading", { name: "账号设置", level: 1 })).toBeVisible();
   await expect(page.locator(".account-popover")).toHaveCount(0);
+  await page.getByRole("link", { name: "课笺学习空间" }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
 });
 
 test("the account menu opens from the keyboard and Escape returns focus", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
   await signIn(page, "student@example.test");
-  await page.waitForURL(/\/account$/);
+  await page.waitForURL(/\/dashboard$/);
 
   const trigger = accountMenuTrigger(page, "示例学生");
   await trigger.focus();
@@ -51,7 +54,7 @@ test("the account menu opens and closes by tap on a narrow screen", async ({ pag
   const account = createAccountDouble();
   await account.attach(page);
   await signIn(page, "student@example.test");
-  await page.waitForURL(/\/account$/);
+  await page.waitForURL(/\/dashboard$/);
   await page.goto("/");
 
   await accountMenuTrigger(page, "示例学生").tap();
@@ -84,7 +87,7 @@ test("signing out from the account menu returns to the public entry", async ({ p
   const account = createAccountDouble();
   await account.attach(page);
   await signIn(page, "student@example.test");
-  await page.waitForURL(/\/account$/);
+  await page.waitForURL(/\/dashboard$/);
 
   await signOut(page, "示例学生");
   await expect(page).toHaveURL(/\/$/);

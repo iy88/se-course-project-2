@@ -4,8 +4,8 @@ import { canUse } from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
 
 const questions = [
-  ["不登录能看什么？", "可以浏览公开首页。进入个人空间或受保护的页面需要登录。"],
-  ["登录后去哪里？", "有权访问时，会回到你原来打开的页面。直接登录会进入个人空间。"],
+  ["不登录能看什么？", "可以浏览公开首页。进入学习空间或受保护的页面需要登录。"],
+  ["登录后去哪里？", "有权访问时，会回到你原来打开的页面。直接登录会进入学习空间。"],
   ["怎么查看教师审核状态？", "登录后打开右上角账号菜单，再选择「查看审核状态」。"],
 ] as const;
 
@@ -69,7 +69,7 @@ function LandingFeatures() {
 export function HomePage() {
   const identity = sessionIdentity(useSessionState());
   if (identity && canUse(identity, "student")) {
-    return <Navigate to="/account" replace />;
+    return <Navigate to="/dashboard" replace />;
   }
 
   return (

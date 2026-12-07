@@ -2,16 +2,22 @@ import { Link } from "@tanstack/react-router";
 import { useRef } from "react";
 
 type NavigationProps = {
-  home: "/" | "/account";
+  home: "/" | "/dashboard";
   teacher: boolean;
 };
 
 function ExploreLinks({ home, teacher, close }: NavigationProps & { close?: () => void }) {
   return (
     <>
-      <Link to={home} hash="discover" onClick={close}>
-        发现课程
-      </Link>
+      {home === "/" ? (
+        <Link to="/" hash="discover" onClick={close}>
+          发现课程
+        </Link>
+      ) : (
+        <Link to="/account" onClick={close}>
+          账号设置
+        </Link>
+      )}
       {home === "/" ? (
         <Link to="/" hash="faq" onClick={close}>
           常见问题
@@ -32,24 +38,26 @@ export function DesktopNavigation({ home, teacher }: NavigationProps) {
 
   return (
     <nav aria-label="主导航" className="desktop-navigation">
-      <details
-        className="explore-menu"
-        ref={explore}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) close();
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && explore.current?.open) {
-            close();
-            explore.current.querySelector("summary")?.focus();
-          }
-        }}
-      >
-        <summary>探索</summary>
-        <div className="explore-links">
-          <ExploreLinks home={home} teacher={false} close={close} />
-        </div>
-      </details>
+      {home === "/" ? (
+        <details
+          className="explore-menu"
+          ref={explore}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) close();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && explore.current?.open) {
+              close();
+              explore.current.querySelector("summary")?.focus();
+            }
+          }}
+        >
+          <summary>探索</summary>
+          <div className="explore-links">
+            <ExploreLinks home={home} teacher={false} close={close} />
+          </div>
+        </details>
+      ) : null}
       {home === "/" ? (
         <Link to="/" hash="questions" className="nav-link">
           问答
