@@ -2,7 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
-import { LoadingScreen, Notice } from "../components/StatusPanel";
+import { useNotify } from "../components/Notification";
+import { LoadingScreen } from "../components/StatusPanel";
 import {
   entryContextQuery,
   identityQueryKey,
@@ -45,10 +46,10 @@ function useRestoreNavigation() {
 export function SignInPage({ redirectTo }: { redirectTo?: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const notify = useNotify();
   const entry = useQuery(entryContextQuery);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<unknown>(undefined);
   const [submitting, setSubmitting] = useState(false);
   const restore = useRestoreNavigation();
 
@@ -59,7 +60,6 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
       return;
     }
     setSubmitting(true);
-    setError(undefined);
     try {
       const identity = await api.account.signIn({ email, password }, context.csrfToken);
       queryClient.setQueryData(identityQueryKey, identity);
@@ -71,7 +71,8 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
       }
       await restore(parseRestoreTarget(redirectTo));
     } catch (failure) {
-      setError(failure);
+      // The failure is announced in the shared floating notice, so the form keeps its values.
+      notify("error", apiErrorMessage(failure));
     } finally {
       setSubmitting(false);
     }
@@ -92,7 +93,6 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
           </button>
         </div>
       ) : null}
-      {error ? <Notice>{apiErrorMessage(error)}</Notice> : null}
       <form className="form" onSubmit={submit}>
         <label className="field">
           <span>邮箱</span>

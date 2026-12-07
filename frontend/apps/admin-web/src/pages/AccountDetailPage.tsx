@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { LoadingScreen, Notice } from "../components/StatusPanel";
+import { useNotify } from "../components/Notification";
+import { LoadingScreen } from "../components/StatusPanel";
 import {
   useAccount,
   useAccountStatusChange,
@@ -14,7 +15,7 @@ import {
   qualificationLabels,
   roleLabels,
 } from "../labels";
-import { apiErrorMessage } from "../messages";
+import { apiErrorMessage, isConflict } from "../messages";
 
 function row(label: string, value: string) {
   return (
@@ -44,17 +45,16 @@ function AccountFacts({ account }: { account: AccountRecord }) {
 export function AccountDetailPage({ accountId }: { accountId: string }) {
   const account = useAccount(accountId);
   const change = useAccountStatusChange();
+  const notify = useNotify();
   const [reason, setReason] = useState("");
-  const [error, setError] = useState<unknown>(undefined);
-  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
 
   async function apply(action: AccountStatusAction) {
     const current = account.data;
     if (!current) {
       return;
     }
-    setError(undefined);
-    setNotice(undefined);
+    setNeedsRefresh(false);
     try {
       await change.mutateAsync({
         accountId: current.accountId,
@@ -63,9 +63,12 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
         reason: reason.trim() === "" ? undefined : reason.trim(),
       });
       setReason("");
-      setNotice(action === "disable" ? "已停用该账号。" : "已启用该账号。");
+      notify("info", action === "disable" ? "已停用该账号。" : "已启用该账号。");
     } catch (failure) {
-      setError(failure);
+      notify("error", apiErrorMessage(failure));
+      if (isConflict(failure)) {
+        setNeedsRefresh(true);
+      }
     }
   }
 
@@ -80,7 +83,7 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
         <div className="notice notice-error" role="alert">
           {apiErrorMessage(account.error, "账号详情加载失败，请重试。")}
           <button type="button" className="link-button" onClick={() => void account.refetch()}>
-            重试
+            刷新详情
           </button>
         </div>
       </section>
@@ -101,10 +104,8 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
         </Link>
       </div>
       <AccountFacts account={value} />
-      {notice ? <Notice tone="info">{notice}</Notice> : null}
-      {error ? (
+      {needsRefresh ? (
         <div className="notice notice-error" role="alert">
-          {apiErrorMessage(error)}
           <button type="button" className="link-button" onClick={() => void account.refetch()}>
             刷新详情
           </button>

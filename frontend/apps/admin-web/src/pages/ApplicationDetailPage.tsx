@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { LoadingScreen, Notice } from "../components/StatusPanel";
+import { LoadingScreen } from "../components/StatusPanel";
+import { useNotify } from "../components/Notification";
 import {
   useApplication,
   useTeacherDecision,
@@ -8,7 +9,7 @@ import {
   type DecisionAction,
 } from "../hooks/use-applications";
 import { applicationSourceLabels, applicationStatusLabels, formatDateTime } from "../labels";
-import { apiErrorMessage } from "../messages";
+import { apiErrorMessage, isConflict } from "../messages";
 
 function row(label: string, value: string) {
   return (
@@ -19,14 +20,15 @@ function row(label: string, value: string) {
   );
 }
 
+/** Applicant, status and statement come first; supporting fields follow. */
 function ApplicationFacts({ application }: { application: ApplicationRecord }) {
   return (
     <dl className="detail">
       {row("申请人", application.applicant.displayName)}
-      {row("邮箱", application.applicant.email)}
-      {row("来源", applicationSourceLabels[application.source])}
       {row("状态", applicationStatusLabels[application.applicationStatus])}
       {application.statement ? row("申请说明", application.statement) : null}
+      {row("邮箱", application.applicant.email)}
+      {row("来源", applicationSourceLabels[application.source])}
       {row("提交时间", formatDateTime(application.submittedAt))}
       {application.decidedAt ? row("决定时间", formatDateTime(application.decidedAt)) : null}
       {application.decidedBy ? row("决定人", application.decidedBy.displayName) : null}
@@ -36,23 +38,26 @@ function ApplicationFacts({ application }: { application: ApplicationRecord }) {
   );
 }
 
-function DecisionPanel({
+/** The reason input only appears after the operator chooses to reject. */
+function RejectPanel({
   reason,
-  reasonError,
-  pendingAction,
+  error,
+  pending,
   onReasonChange,
-  onDecide,
+  onConfirm,
+  onCancel,
 }: {
   reason: string;
-  reasonError?: string;
-  pendingAction: boolean;
+  error?: string;
+  pending: boolean;
   onReasonChange: (next: string) => void;
-  onDecide: (action: DecisionAction) => void;
+  onConfirm: () => void;
+  onCancel: () => void;
 }) {
   return (
-    <>
+    <div className="reject-panel">
       <label className="field field-wide">
-        <span>驳回理由（驳回时必填，1—500 字）</span>
+        <span>驳回理由（1—500 字）</span>
         <textarea
           rows={3}
           maxLength={500}
@@ -60,36 +65,86 @@ function DecisionPanel({
           onChange={(event) => onReasonChange(event.target.value)}
         />
       </label>
-      {reasonError ? <Notice>{reasonError}</Notice> : null}
+      {error ? (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      ) : null}
       <div className="actions">
         <button
           type="button"
           className="button button-primary"
-          disabled={pendingAction}
-          onClick={() => onDecide("approve")}
+          disabled={pending}
+          onClick={onConfirm}
         >
-          批准
+          确认驳回
         </button>
-        <button
-          type="button"
-          className="button"
-          disabled={pendingAction}
-          onClick={() => onDecide("reject")}
-        >
-          驳回
+        <button type="button" className="button" disabled={pending} onClick={onCancel}>
+          取消
         </button>
       </div>
-    </>
+    </div>
+  );
+}
+
+function DecisionSection({
+  pending,
+  rejecting,
+  busy,
+  reason,
+  reasonError,
+  onApprove,
+  onStartReject,
+  onReasonChange,
+  onConfirmReject,
+  onCancelReject,
+}: {
+  pending: boolean;
+  rejecting: boolean;
+  busy: boolean;
+  reason: string;
+  reasonError?: string;
+  onApprove: () => void;
+  onStartReject: () => void;
+  onReasonChange: (next: string) => void;
+  onConfirmReject: () => void;
+  onCancelReject: () => void;
+}) {
+  if (!pending) {
+    return <p className="panel-hint">该申请已处理，不能再次决定。</p>;
+  }
+  if (rejecting) {
+    return (
+      <RejectPanel
+        reason={reason}
+        error={reasonError}
+        pending={busy}
+        onReasonChange={onReasonChange}
+        onConfirm={onConfirmReject}
+        onCancel={onCancelReject}
+      />
+    );
+  }
+  return (
+    <div className="actions">
+      <button type="button" className="button button-primary" disabled={busy} onClick={onApprove}>
+        批准
+      </button>
+      <button type="button" className="button" disabled={busy} onClick={onStartReject}>
+        驳回
+      </button>
+    </div>
   );
 }
 
 export function ApplicationDetailPage({ applicationId }: { applicationId: string }) {
   const application = useApplication(applicationId);
   const decision = useTeacherDecision();
+  const notify = useNotify();
+  const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [reasonError, setReasonError] = useState<string | undefined>(undefined);
-  const [error, setError] = useState<unknown>(undefined);
-  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
 
   async function decide(action: DecisionAction) {
     const current = application.data;
@@ -102,8 +157,7 @@ export function ApplicationDetailPage({ applicationId }: { applicationId: string
       return;
     }
     setReasonError(undefined);
-    setError(undefined);
-    setNotice(undefined);
+    setNeedsRefresh(false);
     try {
       await decision.mutateAsync({
         applicationId: current.applicationId,
@@ -112,9 +166,13 @@ export function ApplicationDetailPage({ applicationId }: { applicationId: string
         reason: action === "reject" ? reason.trim() : undefined,
       });
       setReason("");
-      setNotice(action === "approve" ? "已批准该申请。" : "已驳回该申请。");
+      setRejecting(false);
+      notify("info", action === "approve" ? "已批准该申请。" : "已驳回该申请。");
     } catch (failure) {
-      setError(failure);
+      notify("error", apiErrorMessage(failure));
+      if (isConflict(failure)) {
+        setNeedsRefresh(true);
+      }
     }
   }
 
@@ -129,7 +187,7 @@ export function ApplicationDetailPage({ applicationId }: { applicationId: string
         <div className="notice notice-error" role="alert">
           {apiErrorMessage(application.error, "申请详情加载失败，请重试。")}
           <button type="button" className="link-button" onClick={() => void application.refetch()}>
-            重试
+            刷新详情
           </button>
         </div>
       </section>
@@ -151,26 +209,28 @@ export function ApplicationDetailPage({ applicationId }: { applicationId: string
         </Link>
       </div>
       <ApplicationFacts application={value} />
-      {notice ? <Notice tone="info">{notice}</Notice> : null}
-      {error ? (
+      {needsRefresh ? (
         <div className="notice notice-error" role="alert">
-          {apiErrorMessage(error)}
           <button type="button" className="link-button" onClick={() => void application.refetch()}>
             刷新详情
           </button>
         </div>
       ) : null}
-      {pending ? (
-        <DecisionPanel
-          reason={reason}
-          reasonError={reasonError}
-          pendingAction={decision.isPending}
-          onReasonChange={setReason}
-          onDecide={(action) => void decide(action)}
-        />
-      ) : (
-        <p className="panel-hint">该申请已处理，不能再次决定。</p>
-      )}
+      <DecisionSection
+        pending={pending}
+        rejecting={rejecting}
+        busy={decision.isPending}
+        reason={reason}
+        reasonError={reasonError}
+        onApprove={() => void decide("approve")}
+        onStartReject={() => setRejecting(true)}
+        onReasonChange={setReason}
+        onConfirmReject={() => void decide("reject")}
+        onCancelReject={() => {
+          setRejecting(false);
+          setReasonError(undefined);
+        }}
+      />
     </section>
   );
 }

@@ -15,6 +15,7 @@ test.describe("教师资格审批", () => {
 
     await page.getByRole("link", { name: "详情" }).click();
     await expect(page.getByRole("heading", { name: "申请详情" })).toBeVisible();
+    await expect(page.locator(".detail-row").first()).toContainText("示例申请人");
     await expect(page.getByText("承担本学期的教学工作")).toBeVisible();
   });
 
@@ -30,23 +31,33 @@ test.describe("教师资格审批", () => {
     await expect(page.locator("tbody tr").first()).toContainText("已通过");
   });
 
-  test("驳回必须填写理由", async ({ page }) => {
+  test("驳回理由在展开后必填，取消回到只读状态", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
     await page.goto(`/teacher-applications/${server.accountIds.pendingApplication}`);
+    await expect(page.getByLabel(/驳回理由/)).toHaveCount(0);
+
     await page.getByRole("button", { name: "驳回" }).click();
+    await expect(page.getByLabel(/驳回理由/)).toBeVisible();
+    await page.getByRole("button", { name: "确认驳回" }).click();
     await expect(page.getByText("请填写驳回理由（1—500 字）。")).toBeVisible();
     await expect(page.locator(".detail-row").filter({ hasText: "状态" })).toContainText("待审核");
+
+    await page.getByRole("button", { name: "取消" }).click();
+    await expect(page.getByLabel(/驳回理由/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "批准" })).toBeVisible();
   });
 
   test("带理由驳回后记录理由", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
     await page.goto(`/teacher-applications/${server.accountIds.pendingApplication}`);
-    await page.getByLabel(/驳回理由/).fill("请补充任教情况");
     await page.getByRole("button", { name: "驳回" }).click();
+    await page.getByLabel(/驳回理由/).fill("请补充任教情况");
+    await page.getByRole("button", { name: "确认驳回" }).click();
     await expect(page.getByText("已驳回该申请。")).toBeVisible();
     await expect(page.getByText("请补充任教情况")).toBeVisible();
+    await expect(page.locator(".detail-row").filter({ hasText: "状态" })).toContainText("已驳回");
   });
 
   test("过期修订号提示刷新后重试", async ({ page }) => {

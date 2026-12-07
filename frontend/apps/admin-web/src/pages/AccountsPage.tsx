@@ -162,8 +162,13 @@ export function AccountsPage({ search }: { search: AccountSearch }) {
     <section className="panel">
       <div className="panel-heading">
         <h2>账号</h2>
-        <p className="panel-hint">按昵称或邮箱、角色、教师资格和账号状态筛选。</p>
+        <div className="panel-actions">
+          <Link to="/invite-teacher" className="button">
+            邀请教师
+          </Link>
+        </div>
       </div>
+      <p className="panel-hint">按昵称或邮箱、角色、教师资格和账号状态筛选。</p>
       <AccountFilterForm
         search={search}
         onApply={(values) => go({ ...values, page: 1 })}

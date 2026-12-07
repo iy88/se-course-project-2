@@ -1,12 +1,27 @@
-/* Desktop-first management surface: the tables keep their row actions and scroll horizontally on
-   narrow screens instead of collapsing the columns away. */
+/* Desktop-first management surface. Colours, type scale and control shapes mirror the business
+   SPA so both ends read as one product; the tables stay compact and scroll horizontally on narrow
+   screens instead of dropping their row actions. */
 
 :root {
-  color: #1f2328;
-  background: #f4f6f8;
-  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-  font-size: 15px;
-  line-height: 1.6;
+  color-scheme: light;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #17191f;
+  --ink-soft: #3b3f47;
+  --muted: #6b7280;
+  --line: #e2e4e9;
+  --line-strong: #cdd1d8;
+  --brand: #2454d6;
+  --brand-strong: #1c43ad;
+  --brand-50: #eef2fe;
+  --danger: #b42318;
+  --danger-bg: #fef3f2;
+  --danger-line: #f3c9c4;
+  --radius: 12px;
+  --header-height: 60px;
+  font-family: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
 }
 
 * {
@@ -15,46 +30,73 @@
 
 body {
   margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
 }
 
 .app {
-  min-height: 100vh;
   display: flex;
   flex-direction: column;
+  min-height: 100vh;
 }
 
 .app-header {
   display: flex;
   align-items: center;
   gap: 24px;
-  padding: 12px 24px;
-  background: #ffffff;
-  border-bottom: 1px solid #d7dce2;
+  height: var(--header-height);
+  padding: 0 28px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
 
-.app-header h1 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
+.app-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   white-space: nowrap;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.app-brand-scope {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .app-nav {
   display: flex;
-  gap: 8px;
+  gap: 4px;
   flex: 1;
 }
 
 .app-nav-link {
-  padding: 6px 12px;
-  border-radius: 6px;
-  color: #3a4149;
+  padding: 7px 14px;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  font-size: 15px;
   text-decoration: none;
 }
 
+.app-nav-link:hover {
+  background: var(--bg);
+}
+
 .app-nav-link.is-active {
-  background: #e8eefc;
-  color: #1a4fd6;
+  background: var(--brand-50);
+  color: var(--brand);
+  font-weight: 600;
 }
 
 .app-identity {
@@ -62,29 +104,34 @@ body {
   align-items: center;
   gap: 12px;
   white-space: nowrap;
-}
-
-.app-identity-name {
-  color: #3a4149;
+  font-size: 14px;
+  color: var(--muted);
 }
 
 .app-main {
   flex: 1;
   width: min(1200px, 100%);
   margin: 0 auto;
-  padding: 24px;
+  padding: 24px 28px 40px;
+}
+
+/* Public entries centre their card in the content area and scroll when the window is short. */
+.app-main-center {
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: 40px 24px;
 }
 
 .panel {
-  background: #ffffff;
-  border: 1px solid #d7dce2;
-  border-radius: 10px;
-  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 22px 24px;
 }
 
 .panel-narrow {
-  max-width: 420px;
-  margin: 48px auto;
+  width: min(420px, 100%);
 }
 
 .panel-heading {
@@ -92,33 +139,39 @@ body {
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .panel-heading h2,
 .panel h2 {
-  margin: 0;
-  font-size: 17px;
+  font-size: 19px;
+  font-weight: 650;
+}
+
+.panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .panel-hint {
   margin: 8px 0 0;
-  color: #5b636d;
-  font-size: 13px;
+  color: var(--muted);
+  font-size: 14px;
 }
 
 .form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin-top: 16px;
+  gap: 16px;
+  margin-top: 18px;
 }
 
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 12px;
+  gap: 14px;
   margin-bottom: 16px;
 }
 
@@ -130,9 +183,9 @@ body {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
-  color: #3a4149;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--ink-soft);
 }
 
 .field-wide {
@@ -142,95 +195,204 @@ body {
 .field input,
 .field select,
 .field textarea {
-  padding: 7px 10px;
-  border: 1px solid #c4ccd6;
-  border-radius: 6px;
+  min-width: 168px;
+  padding: 9px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
   font: inherit;
-  color: #1f2328;
-  background: #ffffff;
-  min-width: 160px;
+  font-size: 15px;
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  border-color: var(--brand);
+  outline: 2px solid var(--brand-50);
 }
 
 .field textarea {
+  min-height: 96px;
   resize: vertical;
 }
 
 .button {
-  padding: 7px 14px;
-  border: 1px solid #c4ccd6;
-  border-radius: 6px;
-  background: #ffffff;
+  padding: 9px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
   font: inherit;
-  color: #1f2328;
+  font-size: 15px;
   cursor: pointer;
 }
 
+.button:hover:not(:disabled) {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
 .button:disabled {
-  color: #8b939c;
+  color: var(--muted);
   cursor: not-allowed;
 }
 
 .button-primary {
-  background: #1a4fd6;
-  border-color: #1a4fd6;
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.button-primary:hover:not(:disabled) {
+  background: var(--brand-strong);
+  border-color: var(--brand-strong);
   color: #ffffff;
 }
 
 .button-primary:disabled {
-  background: #9db3ea;
-  border-color: #9db3ea;
-  color: #ffffff;
+  background: var(--brand-50);
+  border-color: var(--brand-50);
+  color: var(--muted);
 }
 
 .link,
 .link-button {
-  color: #1a4fd6;
-  background: none;
   border: none;
+  background: none;
   padding: 0;
   font: inherit;
+  font-size: 14px;
+  color: var(--brand);
   cursor: pointer;
   text-decoration: none;
 }
 
 .link-button {
-  margin-left: 8px;
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .actions {
   display: flex;
   gap: 10px;
-  margin-top: 12px;
+  margin-top: 16px;
+}
+
+.reject-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcfd;
 }
 
 .notice {
   margin: 12px 0;
-  padding: 10px 12px;
-  border-radius: 6px;
+  padding: 10px 14px;
+  border-radius: 10px;
   font-size: 14px;
 }
 
 .notice-error {
-  background: #fdeced;
-  border: 1px solid #f4b8bd;
-  color: #8f1d24;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-line);
+  color: var(--danger);
 }
 
 .notice-info {
-  background: #eaf3ec;
-  border: 1px solid #b7d8c2;
-  color: #1f5132;
+  background: var(--brand-50);
+  border: 1px solid #d6e0fb;
+  color: var(--brand-strong);
+}
+
+/* Floating results: submit outcomes and rate limits never move the form they came from. */
+.notification-layer {
+  position: fixed;
+  top: calc(var(--header-height) + 16px);
+  right: 24px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, calc(100vw - 48px));
+  /* The layer must not block the controls it floats over. */
+  pointer-events: none;
+}
+
+.notification {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(23 25 31 / 12%);
+  font-size: 14px;
+  /* Only the close control takes input, so a notice never blocks the control it floats over. */
+  pointer-events: none;
+  animation: notification-in 160ms ease-out;
+}
+
+.notification-info {
+  border-color: #d6e0fb;
+  background: var(--brand-50);
+  color: var(--brand-strong);
+}
+
+.notification-error {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.notification-text {
+  flex: 1;
+}
+
+.notification-close {
+  border: none;
+  background: none;
+  padding: 0 2px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0.65;
+}
+
+.notification-close:hover {
+  opacity: 1;
+}
+
+@keyframes notification-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .status-panel {
-  padding: 32px 20px;
+  padding: 36px 20px;
   text-align: center;
-  color: #5b636d;
+  color: var(--muted);
 }
 
 .status-panel h2 {
-  color: #1f2328;
+  margin-bottom: 6px;
+  color: var(--ink);
+  font-size: 18px;
 }
 
 .table-scroll {
@@ -245,56 +407,63 @@ body {
 
 .table th,
 .table td {
-  padding: 9px 12px;
-  border-bottom: 1px solid #e3e7ec;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
   text-align: left;
   white-space: nowrap;
 }
 
 .table th {
-  background: #f7f9fb;
+  background: #fbfcfd;
+  color: var(--ink-soft);
   font-weight: 600;
-  color: #3a4149;
+}
+
+.table tbody tr:hover {
+  background: #fbfcfd;
 }
 
 .pagination {
   display: flex;
   align-items: center;
-  gap: 12px;
   justify-content: flex-end;
-  margin-top: 14px;
-  font-size: 13px;
-  color: #5b636d;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 14px;
+  color: var(--muted);
 }
 
 .detail {
   display: grid;
   gap: 2px;
-  margin: 16px 0;
+  margin: 18px 0;
 }
 
 .detail-row {
   display: grid;
-  grid-template-columns: 140px 1fr;
+  grid-template-columns: 132px 1fr;
   gap: 12px;
-  padding: 7px 0;
-  border-bottom: 1px solid #eef1f4;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .detail-row dt {
-  color: #5b636d;
-  font-size: 13px;
+  color: var(--muted);
+  font-size: 14px;
 }
 
 .detail-row dd {
   margin: 0;
+  color: var(--ink);
   word-break: break-word;
 }
 
 @media (max-width: 720px) {
   .app-header {
+    height: auto;
+    padding: 12px 16px;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 10px;
   }
 
   .app-main {

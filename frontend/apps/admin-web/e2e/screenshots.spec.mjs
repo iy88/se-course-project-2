@@ -109,11 +109,12 @@ test("教师资格审批", async ({ page }) => {
   await shot(page, "14-application-detail");
 
   await page.getByRole("button", { name: "驳回" }).click();
+  await page.getByRole("button", { name: "确认驳回" }).click();
   await page.getByText("请填写驳回理由（1—500 字）。").waitFor();
   await shot(page, "15-application-reject-reason-required");
 
   await page.getByLabel(/驳回理由/).fill("请补充任教情况");
-  await page.getByRole("button", { name: "驳回" }).click();
+  await page.getByRole("button", { name: "确认驳回" }).click();
   await page.getByText("已驳回该申请。").waitFor();
   await shot(page, "16-application-rejected");
 

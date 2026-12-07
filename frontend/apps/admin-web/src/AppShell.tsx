@@ -60,7 +60,7 @@ export function AppShell() {
           pathname={pathname}
           signOut={signOut}
         />
-        <main className="app-main">
+        <main className={isPublicPath(pathname) ? "app-main app-main-center" : "app-main"}>
           {signOut.error ? <Notice>{signOut.error}</Notice> : null}
           {isPublicPath(pathname) ? <Outlet /> : guardedBody(session, verify)}
         </main>

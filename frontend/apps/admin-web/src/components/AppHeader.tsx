@@ -1,15 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import type { Identity } from "../identity";
 
-const links = [
-  { to: "/accounts" as const, label: "账号" },
-  { to: "/teacher-applications" as const, label: "教师资格" },
-  { to: "/invite-teacher" as const, label: "邀请教师" },
-];
+function linkClass(pathname: string, target: string): string {
+  return pathname.startsWith(target) ? "app-nav-link is-active" : "app-nav-link";
+}
 
 /**
  * The management entry is only navigable for an administrator, so the navigation is rendered from
- * the checked identity and never from a cached role value.
+ * the checked identity and never from a cached role value. The brand reads "课笺 · 管理端" so both
+ * ends of the product share one identity.
  */
 export function AppHeader({
   identity,
@@ -24,19 +23,27 @@ export function AppHeader({
 }) {
   return (
     <header className="app-header">
-      <h1>教学资料平台管理端</h1>
+      <h1 className="app-brand">
+        <span>课笺</span>
+        <span className="app-brand-scope">· 管理端</span>
+      </h1>
       {administrator && identity ? (
         <>
           <nav className="app-nav" aria-label="管理功能">
-            {links.map((link) => (
-              <Link
-                key={link.to}
-                to={link.to}
-                className={pathname.startsWith(link.to) ? "app-nav-link is-active" : "app-nav-link"}
-              >
-                {link.label}
-              </Link>
-            ))}
+            <Link
+              to="/accounts"
+              search={{ page: 1, size: 20, sort: "createdAt,desc" }}
+              className={linkClass(pathname, "/accounts")}
+            >
+              账号
+            </Link>
+            <Link
+              to="/teacher-applications"
+              search={{ page: 1, size: 20, sort: "submittedAt,asc" }}
+              className={linkClass(pathname, "/teacher-applications")}
+            >
+              教师资格
+            </Link>
           </nav>
           <div className="app-identity">
             <span className="app-identity-name">{identity.displayName}</span>

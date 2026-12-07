@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { components } from "@project2/api-client";
-import { Notice } from "../components/StatusPanel";
+import { useNotify } from "../components/Notification";
 import { useInviteTeacher } from "../hooks/use-invitation";
 import { formatDateTime, invitationStatusLabel } from "../labels";
 import { apiErrorMessage } from "../messages";
@@ -9,22 +9,19 @@ type Invitation = components["schemas"]["TeacherInvitation"];
 
 export function InviteTeacherPage() {
   const invite = useInviteTeacher();
+  const notify = useNotify();
   const [email, setEmail] = useState("");
   const [invitation, setInvitation] = useState<Invitation | undefined>(undefined);
-  const [error, setError] = useState<unknown>(undefined);
-  const [notice, setNotice] = useState<string | undefined>(undefined);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(undefined);
-    setNotice(undefined);
     try {
       const created = await invite.mutateAsync(email.trim());
       setInvitation(created);
       // A 202 means accepted: the invitation mail is delivered asynchronously by the server.
-      setNotice("邀请已提交。");
+      notify("info", "邀请已提交。");
     } catch (failure) {
-      setError(failure);
+      notify("error", apiErrorMessage(failure));
     }
   }
 
@@ -34,8 +31,6 @@ export function InviteTeacherPage() {
         <h2>邀请教师</h2>
         <p className="panel-hint">受邀教师通过邮件链接激活账号；邮件由服务端异步送达。</p>
       </div>
-      {notice ? <Notice tone="info">{notice}</Notice> : null}
-      {error ? <Notice>{apiErrorMessage(error)}</Notice> : null}
       <form className="filters" onSubmit={submit}>
         <label className="field field-wide">
           <span>教师邮箱</span>
