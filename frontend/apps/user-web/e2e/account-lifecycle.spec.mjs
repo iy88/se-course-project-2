@@ -227,11 +227,12 @@ test("updates nickname and both email codes before requiring a new sign-in", asy
   await expect(page.getByText("昵称已更新。")).toBeVisible();
   await page.getByLabel("新邮箱", { exact: true }).fill("new@example.test");
   await page.getByRole("button", { name: "向两个邮箱发送验证码" }).click();
-  await page.getByLabel("当前邮箱验证码").fill("112233");
-  await page.getByLabel("新邮箱验证码").fill("445566");
+  await expect(page.getByLabel("当前邮箱验证码")).toBeVisible();
   await page
     .locator('[aria-labelledby="email-settings-title"]')
     .screenshot({ path: info.outputPath("change-email.png") });
+  await page.getByLabel("当前邮箱验证码").fill("112233");
+  await page.getByLabel("新邮箱验证码").fill("445566");
   await page.getByRole("button", { name: "确认更换邮箱" }).click();
   await expect(page.getByText("邮箱已更新，请使用新邮箱登录。")).toBeVisible();
 });
@@ -249,12 +250,12 @@ test("checks the current password and returns to login after password update", a
     return route.fulfill({ status: 204 });
   });
   await page.goto("/account");
-  await page.getByLabel("当前密码").fill("mock-pass-1234");
-  await page.getByLabel("新密码", { exact: true }).fill(password);
-  await page.getByLabel("确认密码").fill(password);
   await page
     .locator('[aria-labelledby="password-settings-title"]')
     .screenshot({ path: info.outputPath("change-password.png") });
+  await page.getByLabel("当前密码").fill("mock-pass-1234");
+  await page.getByLabel("新密码", { exact: true }).fill(password);
+  await page.getByLabel("确认密码").fill(password);
   await page.getByRole("button", { name: "保存新密码" }).click();
   await expect(page.getByText("密码已修改，请重新登录。")).toBeVisible();
 });
