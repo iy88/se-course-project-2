@@ -69,35 +69,53 @@ public class AccountEnrollment {
     }
 
     @Transactional
-    public Summary activate(CreationRequest request, Purpose purpose, EntryContext entry) {
-        if (purpose != Purpose.INVITE_TEACHER && purpose != Purpose.INVITE_ADMIN) {
-            throw AccountLifecycleFailure.input("purpose");
+    public Summary activate(ActivationRequest request, EntryContext entry) {
+        AccountEmailCodes port = codes();
+        String nonce = port.entryNonce(entry.token(), entry.csrf());
+        port.checkInvitationEntryLimit(nonce, entry.clientIp());
+        Purpose expected = invitationPurpose(request.inviteRole());
+        var credential = port.findInvitation(request.token())
+                .orElseThrow(AccountLifecycleRules::invitationInvalid);
+        String email = credential.email();
+        port.checkInvitationEmailLimit(email);
+        if (credential.purpose() != expected) {
+            throw AccountLifecycleRules.invitationInvalid();
         }
-        String email = AccountLifecycleRules.email(request.email());
-        String displayName = AccountLifecycleRules.name(request.displayName());
-        AccountLifecycleRules.requireCode(request.verificationCode());
-        String entryNonce = limitingNonce(entry, email);
-        String encodedPassword = AccountLifecycleRules.encodePassword(request.password());
-        if (purpose == Purpose.INVITE_ADMIN) {
+        String name = AccountLifecycleRules.name(request.displayName());
+        String password = AccountLifecycleRules.encodePassword(request.password());
+        if (credential.purpose() == Purpose.INVITE_ADMIN) {
             accounts.lockAdminSet();
         }
         accounts.lockEmail(email);
         Instant now = Instant.now();
-        Role role = purpose == Purpose.INVITE_TEACHER ? Role.TEACHER : Role.ADMIN;
         // The email lock serializes invitation changes while the inviter account is locked first.
-        var observed = accounts.activeInvitation(email, false, now).filter(i -> i.role() == role)
-                .orElseThrow(AccountLifecycleRules::verificationInvalid);
+        var observed = accounts.activeInvitation(email, false, now)
+                .filter(invite -> invite.id().equals(credential.invitationId()) && invite.role() == request.inviteRole())
+                .orElseThrow(AccountLifecycleRules::invitationInvalid);
+        Role role = observed.role();
         AccountEntity inviter = lockInviter(observed, role);
         var invitation = accounts.activeInvitation(email, true, now).filter(i -> i.id().equals(observed.id()))
-                .orElseThrow(AccountLifecycleRules::verificationInvalid);
+                .orElseThrow(AccountLifecycleRules::invitationInvalid);
         requireUnoccupied(email);
-        consume(email, purpose, invitation.id(), entryNonce, request.verificationCode());
-        AccountEntity account = createAccount(email, displayName, encodedPassword, role, now);
+        if (!port.consumeInvitation(credential, nonce, request.token())) {
+            throw AccountLifecycleRules.invitationInvalid();
+        }
+        AccountEntity account = createAccount(email, name, password, invitation.role(), now);
         invitation.accept(account.id(), now);
-        if (role == Role.TEACHER) {
+        if (invitation.role() == Role.TEACHER) {
             teachers.recordTeacherInvitation(account, inviter, now);
         }
         return account.summary();
+    }
+
+    private static Purpose invitationPurpose(Role role) {
+        if (role == Role.TEACHER) {
+            return Purpose.INVITE_TEACHER;
+        }
+        if (role == Role.ADMIN) {
+            return Purpose.INVITE_ADMIN;
+        }
+        throw AccountLifecycleFailure.input("inviteRole");
     }
 
     private AccountEntity lockInviter(AccountInvitationEntity invitation, Role role) {
@@ -106,7 +124,7 @@ public class AccountEnrollment {
         }
         return accounts.account(invitation.inviterAccountId(), true).filter(AccountEntity::enabled)
                 .filter(account -> account.role() == Role.ADMIN)
-                .orElseThrow(AccountLifecycleRules::verificationInvalid);
+                .orElseThrow(AccountLifecycleRules::invitationInvalid);
     }
 
     private AccountEntity createAccount(String email, String name, String password, Role role, Instant now) {
@@ -145,6 +163,8 @@ public class AccountEnrollment {
     }
 
     public record CreationRequest(String email, String verificationCode, String displayName, String password) {}
+
+    public record ActivationRequest(String token, Role inviteRole, String displayName, String password) {}
 
     public record EntryContext(String token, String csrf, String clientIp) {}
 }

@@ -1,10 +1,12 @@
 package io.github.iy88.project2.http;
 
-import io.github.iy88.project2.account.AccountEmailCodes.Purpose;
 import io.github.iy88.project2.account.AccountEnrollment;
+import io.github.iy88.project2.account.AccountEnrollment.ActivationRequest;
 import io.github.iy88.project2.account.AccountEnrollment.CreationRequest;
 import io.github.iy88.project2.account.AccountEnrollment.EntryContext;
+import io.github.iy88.project2.account.AccountLifecycleFailure;
 import io.github.iy88.project2.account.AccountLifecycleViews.Summary;
+import io.github.iy88.project2.account.AccountSessionIdentity.Role;
 import io.github.iy88.project2.core.security.SessionAccess;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
@@ -37,10 +39,13 @@ class AccountEnrollmentController {
     @ResponseStatus(HttpStatus.CREATED)
     Summary activate(@RequestBody Activation input, HttpServletRequest request,
             @CookieValue(SessionAccess.ENTRY_COOKIE) String entry, @RequestHeader("X-CSRF-Token") String csrf) {
-        var purpose = AccountLifecycleRequests.filter(Purpose.class, input.purpose(), "purpose");
-        var creation = new CreationRequest(input.email(), input.verificationCode(), input.displayName(), input.password());
-        return enrollment.activate(creation, purpose, new EntryContext(entry, csrf, request.getRemoteAddr()));
+        Role role = AccountLifecycleRequests.filter(Role.class, input.inviteRole(), "inviteRole");
+        if (role != Role.TEACHER && role != Role.ADMIN) {
+            throw AccountLifecycleFailure.input("inviteRole");
+        }
+        var activation = new ActivationRequest(input.token(), role, input.displayName(), input.password());
+        return enrollment.activate(activation, new EntryContext(entry, csrf, request.getRemoteAddr()));
     }
 
-    record Activation(String email, String purpose, String verificationCode, String displayName, String password) {}
+    record Activation(String token, String inviteRole, String displayName, String password) {}
 }

@@ -3,6 +3,7 @@ package io.github.iy88.project2.http;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -66,6 +67,10 @@ class AccountLifecycleHttpTest {
             """
             {"email":"student@example.test","verificationCode":"123456","displayName":"Student",            "password":"synthetic-password"}
             """;
+    private static final String ACTIVATION = """
+            {"token":"fixture-invitation-token","inviteRole":"TEACHER",
+             "displayName":"Teacher","password":"synthetic-password"}
+            """;
     private final SessionAccess sessions = mock(SessionAccess.class);
     private final AccountEnrollment enrollment = mock(AccountEnrollment.class);
     private final AccountAdministration accounts = mock(AccountAdministration.class);
@@ -93,21 +98,33 @@ class AccountLifecycleHttpTest {
     }
 
     @Test
-    void registrationAndActivationUseEntryCsrfAndReturnAccountSummary() throws Exception {
+    void registrationUsesEntryCsrfAndReturnsAccountSummary() throws Exception {
         var summary = new Summary(STUDENT, EMAIL, "Student", Role.STUDENT, TeacherQualificationStatus.NONE,
                 AccountStatus.ENABLED, AccessLevel.STUDENT, 1, NOW);
         when(enrollment.register(any(), any())).thenReturn(summary);
-        when(enrollment.activate(any(), any(), any())).thenReturn(summary);
         mvc.perform(post(API + "/accounts").contentType("application/json").content(NEW_ACCOUNT))
                 .andExpect(status().isForbidden());
         mvc.perform(entry(post(API + "/accounts"), NEW_ACCOUNT)).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.accountId").value(STUDENT.toString()))
                 .andExpect(header().string("Cache-Control", "no-store"));
-        mvc.perform(entry(post(API + "/account/invitations/activate"),
-                NEW_ACCOUNT.replace("{", "{\"purpose\":\"INVITE_TEACHER\",")))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.role").value("STUDENT"));
-        mvc.perform(entry(post(API + "/account/invitations/activate"),
-                NEW_ACCOUNT.replace("{", "{\"purpose\":\"unrecognized\",")))
+    }
+
+    @Test
+    void activationAcceptsOnlyAnInvitationRoleAndRequiresEntryCsrf() throws Exception {
+        var summary = new Summary(STUDENT, EMAIL, "Teacher", Role.TEACHER, TeacherQualificationStatus.APPROVED,
+                AccountStatus.ENABLED, AccessLevel.TEACHER, 1, NOW);
+        when(enrollment.activate(any(), any())).thenReturn(summary);
+        String endpoint = API + "/account/invitations/activate";
+        mvc.perform(post(endpoint).contentType("application/json").content(ACTIVATION))
+                .andExpect(status().isForbidden());
+        mvc.perform(entry(post(endpoint), ACTIVATION)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("TEACHER"))
+                .andExpect(header().string("Cache-Control", "no-store"));
+        verify(enrollment).activate(eq(new AccountEnrollment.ActivationRequest("fixture-invitation-token",
+                Role.TEACHER, "Teacher", "synthetic-password")), any());
+        mvc.perform(entry(post(endpoint), ACTIVATION.replace("TEACHER", "STUDENT")))
+                .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("INPUT_INVALID"));
+        mvc.perform(entry(post(endpoint), NEW_ACCOUNT))
                 .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("INPUT_INVALID"));
     }
 

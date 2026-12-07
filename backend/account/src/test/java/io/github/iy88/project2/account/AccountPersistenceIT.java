@@ -3,6 +3,7 @@ package io.github.iy88.project2.account;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -15,6 +16,7 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -209,21 +211,36 @@ class AccountPersistenceIT {
                 .isEqualTo(invitation.invitationId());
         verify(codes).initialInvitation("invite@example.test", AccountEmailCodes.Purpose.INVITE_TEACHER,
                 invitation.invitationId(), invitation.expiresAt());
-        when(codes.consumeEntry("invite@example.test", AccountEmailCodes.Purpose.INVITE_TEACHER,
-                invitation.invitationId(), "nonce", "123456")).thenReturn(true);
-        var teacher = enrollment.activate(new AccountEnrollment.CreationRequest("invite@example.test", "123456",
-                "新教师", FIXTURE_PASSWORD), AccountEmailCodes.Purpose.INVITE_TEACHER, entry);
+        String token = "teacher-invitation-token";
+        var credential = new AccountEmailCodes.InvitationCredential("invite@example.test",
+                AccountEmailCodes.Purpose.INVITE_TEACHER, invitation.invitationId());
+        when(codes.findInvitation(token)).thenReturn(Optional.of(credential));
+        var wrongRole = new AccountEnrollment.ActivationRequest(token, AccountSessionIdentity.Role.ADMIN,
+                "不匹配的管理员", FIXTURE_PASSWORD);
+        assertInvalidInvitation(enrollment, wrongRole, entry);
+        verify(codes, never()).consumeInvitation(credential, "nonce", token);
+        when(codes.consumeInvitation(credential, "nonce", token)).thenReturn(true);
+        var teacher = enrollment.activate(new AccountEnrollment.ActivationRequest(token,
+                AccountSessionIdentity.Role.TEACHER, "新教师", FIXTURE_PASSWORD), entry);
         assertThat(teacher.accessLevel()).isEqualTo(AccessLevel.TEACHER);
+        assertThat(teacher.email()).isEqualTo("invite@example.test");
         assertControlledAdminInvite(context, jdbc, enrollment, codes, entry);
+    }
+
+    private static void assertInvalidInvitation(AccountEnrollment enrollment, AccountEnrollment.ActivationRequest request,
+            AccountEnrollment.EntryContext entry) {
+        assertThatThrownBy(() -> enrollment.activate(request, entry))
+                .isInstanceOfSatisfying(AccountLifecycleFailure.class,
+                        error -> assertThat(error.code()).isEqualTo("EMAIL_VERIFICATION_INVALID"));
     }
 
     private static void assertControlledAdminInvite(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
             AccountEnrollment enrollment, AccountEmailCodes codes, AccountEnrollment.EntryContext entry) {
         String email = "new-admin@example.test";
-        var request = new AccountEnrollment.CreationRequest(email, "123456", "新管理员", FIXTURE_PASSWORD);
-        assertThatThrownBy(() -> enrollment.activate(request, AccountEmailCodes.Purpose.INVITE_ADMIN, entry))
-                .isInstanceOfSatisfying(AccountLifecycleFailure.class,
-                        error -> assertThat(error.code()).isEqualTo("EMAIL_VERIFICATION_INVALID"));
+        String token = "administrator-invitation-token";
+        var request = new AccountEnrollment.ActivationRequest(token, AccountSessionIdentity.Role.ADMIN,
+                "新管理员", FIXTURE_PASSWORD);
+        assertInvalidInvitation(enrollment, request, entry);
         UUID invitationId = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO public.account_invitation
@@ -236,10 +253,17 @@ class AccountPersistenceIT {
         verify(codes).initialInvitation(org.mockito.ArgumentMatchers.eq(email),
                 org.mockito.ArgumentMatchers.eq(AccountEmailCodes.Purpose.INVITE_ADMIN),
                 org.mockito.ArgumentMatchers.eq(invitationId), org.mockito.ArgumentMatchers.any());
-        when(codes.consumeEntry(email, AccountEmailCodes.Purpose.INVITE_ADMIN, invitationId, "nonce", "123456"))
-                .thenReturn(true);
-        var activated = enrollment.activate(request, AccountEmailCodes.Purpose.INVITE_ADMIN, entry);
+        var credential = new AccountEmailCodes.InvitationCredential(email, AccountEmailCodes.Purpose.INVITE_ADMIN,
+                invitationId);
+        when(codes.findInvitation(token)).thenReturn(Optional.of(credential));
+        var wrongRole = new AccountEnrollment.ActivationRequest(token, AccountSessionIdentity.Role.TEACHER,
+                "不匹配的教师", FIXTURE_PASSWORD);
+        assertInvalidInvitation(enrollment, wrongRole, entry);
+        verify(codes, never()).consumeInvitation(credential, "nonce", token);
+        when(codes.consumeInvitation(credential, "nonce", token)).thenReturn(true);
+        var activated = enrollment.activate(request, entry);
         assertThat(activated.accessLevel()).isEqualTo(AccessLevel.ADMIN);
+        assertThat(activated.email()).isEqualTo(email);
         assertThat(jdbc.queryForObject("SELECT invitation_status FROM public.account_invitation WHERE id = ?",
                 String.class, invitationId)).isEqualTo("ACCEPTED");
     }

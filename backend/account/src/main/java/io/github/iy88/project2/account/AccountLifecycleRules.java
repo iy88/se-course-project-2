@@ -61,6 +61,10 @@ final class AccountLifecycleRules {
         return new AccountLifecycleFailure(422, "EMAIL_VERIFICATION_INVALID", "Check the verification code.");
     }
 
+    static AccountLifecycleFailure invitationInvalid() {
+        return new AccountLifecycleFailure(422, "EMAIL_VERIFICATION_INVALID", "Use a valid invitation link.");
+    }
+
     static AccountLifecycleFailure conflict(String code, String message) {
         return new AccountLifecycleFailure(409, code, message);
     }
