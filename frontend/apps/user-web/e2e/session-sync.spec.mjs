@@ -67,7 +67,7 @@ test("a failing cross-tab re-check hides the old account and stays retryable", a
 
   account.clearFailures();
   await panel.getByRole("button", { name: "重试" }).click();
-  await expect(first.getByRole("heading", { name: "我的空间", level: 1 })).toBeVisible();
+  await expect(first.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
   await expect(first.getByRole("main").getByText("示例学生")).toBeVisible();
   await expect(first.locator(".app-header")).toContainText("示例学生");
 });
@@ -106,7 +106,7 @@ test("a late sign-out broadcast does not clear a newer identity", async ({ page 
   const firstIssuedAt = account.state.issuedAt;
 
   await signOut(page, "示例学生");
-  await expect(page.getByRole("heading", { name: "教学资料平台", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "选一门课，开始学", level: 1 })).toBeVisible();
 
   await page.goto("/login");
   await page.getByLabel("邮箱").fill("student@example.test");

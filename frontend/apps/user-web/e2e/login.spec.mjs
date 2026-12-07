@@ -17,7 +17,7 @@ test("a valid account signs in and lands on its entry page", async ({ page }) =>
   await fillCredentials(page, "student@example.test", "mock-pass-1234");
 
   await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByRole("heading", { name: "我的空间", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
   await expect(page.getByRole("main").getByText("示例学生")).toBeVisible();
 });
 

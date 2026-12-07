@@ -17,11 +17,13 @@ test("a student keeps the student entry and is refused the teacher area", async 
 
   await signIn(page, "student@example.test");
   await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByRole("heading", { name: "我的空间", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
   await expect(nav(page).getByRole("link", { name: "教师工作区" })).toHaveCount(0);
 
   await page.goto("/");
-  await expect(page.getByRole("main").getByRole("link", { name: "进入我的空间" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "继续学习", level: 1 }),
+  ).toBeVisible();
   await expect(page.getByRole("main").getByRole("link", { name: "教师工作区" })).toHaveCount(0);
 
   await page.goto("/teacher");
@@ -34,11 +36,13 @@ test("a teacher inherits student access and may open the teacher area", async ({
 
   await signIn(page, "teacher@example.test");
   await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByRole("heading", { name: "我的空间", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "继续学习", level: 1 })).toBeVisible();
   await expect(nav(page).getByRole("link", { name: "教师工作区" })).toBeVisible();
 
   await page.goto("/");
-  await expect(page.getByRole("main").getByRole("link", { name: "进入我的空间" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "继续学习", level: 1 }),
+  ).toBeVisible();
 
   await page.goto("/teacher");
   await expect(page.getByRole("heading", { name: "教师工作区", level: 1 })).toBeVisible();

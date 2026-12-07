@@ -6,7 +6,7 @@ test("the public entry offers one primary sign-in and no unearned entries", asyn
   await account.attach(page);
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "教学资料平台", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "选一门课，开始学", level: 1 })).toBeVisible();
 
   const main = page.getByRole("main");
   await expect(main.getByRole("link", { name: "登录" })).toHaveCount(1);

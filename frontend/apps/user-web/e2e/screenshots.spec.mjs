@@ -9,12 +9,12 @@ const outputDirectory = resolve("test-results", "screens");
 const desktop = { width: 1280, height: 800 };
 const narrow = { width: 390, height: 844 };
 
-async function capture(page, name, viewport = desktop) {
+async function capture(page, name, viewport = desktop, fullPage = true) {
   mkdirSync(outputDirectory, { recursive: true });
   await page.setViewportSize(viewport);
   // Let the router settle so the active navigation item is painted in the screenshot.
   await page.waitForTimeout(200);
-  await page.screenshot({ path: resolve(outputDirectory, `${name}.png`), fullPage: true });
+  await page.screenshot({ path: resolve(outputDirectory, `${name}.png`), fullPage });
 }
 
 async function signIn(page, email) {
@@ -35,6 +35,10 @@ test("captures the public entry and the sign-in states", async ({ page }) => {
   await page.goto("/");
   await capture(page, "01-home-anonymous");
   await capture(page, "02-home-anonymous-narrow", narrow);
+  await page.getByRole("button", { name: "打开导航" }).click();
+  await expect(page.getByRole("dialog", { name: "探索" })).toBeVisible();
+  await capture(page, "19-mobile-navigation", narrow, false);
+  await page.getByRole("button", { name: "关闭导航" }).click();
 
   await page.setViewportSize(desktop);
   await page.goto("/login");
@@ -75,8 +79,12 @@ test("captures the signed-in home and the account menu", async ({ page }) => {
   await page.waitForURL(/\/account$/);
 
   await page.goto("/");
-  await expect(page.getByRole("main").getByRole("link", { name: "进入我的空间" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "继续学习", level: 1 }),
+  ).toBeVisible();
   await capture(page, "08-home-signed-in");
+  await capture(page, "20-dashboard-narrow", narrow);
+  await page.setViewportSize(desktop);
 
   await openAccountMenu(page, "示例学生");
   await capture(page, "09-account-menu");
