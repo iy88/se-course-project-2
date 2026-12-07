@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.account.AccountEmailCodes.Purpose;
 import io.github.iy88.project2.account.AccountSecurityAccounts;
+import io.github.iy88.project2.core.async.DeliveryDisposition;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -122,6 +125,72 @@ class AccountLifecycleSecurityIT {
         }
     }
 
+    @Test
+    void smtpFailureQueuesSameRoundThenClearsCiphertextAfterDelivery() throws Exception {
+        try (var fixture = new SessionTestFixture()) {
+            var rig = new Rig(fixture);
+            var issued = rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "retry");
+            var attempts = new ArrayList<String>();
+            var mailer = new AccountVerificationDelivery(rig.store, rig.crypto, rig.outbox,
+                    (recipient, subject, body) -> {
+                        attempts.add(body);
+                        if (attempts.size() == 1) {
+                            throw new IllegalStateException("Synthetic transport failure");
+                        }
+                    }, fixture.clock, fixture.transactions());
+            assertThat(mailer.deliver(issued.first())).isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(mailer.deliver(issued.first())).isEqualTo(DeliveryDisposition.DUPLICATE);
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT COUNT(*) FROM public.async_outbox WHERE event_or_task_id=? AND dispatch_no=2
+                    """, Integer.class, issued.first())).isEqualTo(1);
+            fixture.clock.tick(Duration.ofSeconds(31));
+            assertThat(mailer.deliver(issued.first())).isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(attempts).hasSize(2).containsOnly(attempts.getFirst());
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT protected_code FROM public.account_email_verification WHERE id=?
+                    """, String.class, issued.first())).isNull();
+        }
+    }
+
+    @Test
+    void firstInvitationProofBindsEntryAndCannotBeReused() throws Exception {
+        try (var fixture = new SessionTestFixture()) {
+            var rig = new Rig(fixture);
+            var invitation = UUID.randomUUID();
+            var tx = new TransactionTemplate(fixture.transactions());
+            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
+                    invitation, fixture.clock.instant().plusSeconds(120)));
+            rig.deliver(OTHER);
+            String code = rig.code(OTHER);
+            tx.executeWithoutResult(t -> {
+                assertThat(rig.security.consumeEntry(OTHER, Purpose.INVITE_ADMIN, invitation, NONCE, code)).isFalse();
+                assertThat(rig.security.consumeEntry(OTHER, Purpose.INVITE_TEACHER, UUID.randomUUID(), NONCE, code))
+                        .isFalse();
+                assertThat(rig.security.consumeEntry(OTHER, Purpose.INVITE_TEACHER, invitation, NONCE, code)).isTrue();
+            });
+            tx.executeWithoutResult(t ->
+                    assertThat(rig.security.consumeEntry(OTHER, Purpose.INVITE_TEACHER, invitation, "second", code))
+                            .isFalse());
+        }
+    }
+
+    @Test
+    void rejectsExpiredOrWrongEntryProofAndPreservesTheCurrentCredential() throws Exception {
+        try (var fixture = new SessionTestFixture()) {
+            var rig = new Rig(fixture);
+            var issued = rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "issue");
+            rig.deliver(EMAIL);
+            String code = rig.code(EMAIL);
+            assertThat(rig.security.reset("different-entry", IP, "wrong-entry", issued.first(), code, PASSWORD).error())
+                    .isEqualTo(AccountSecurityFailures.BAD_CODE);
+            fixture.clock.tick(Duration.ofMinutes(11));
+            assertThat(rig.security.reset(NONCE, IP, "expired", issued.first(), code, PASSWORD).error())
+                    .isEqualTo(AccountSecurityFailures.BAD_CODE);
+            assertThat(rig.port.currentPasswordMatches(fixture.id, "not-used")).isTrue();
+            assertThat(rig.audits()).isZero();
+        }
+    }
+
     private static String wrong(String code) {
         return code.equals("000000") ? "111111" : "000000";
     }
@@ -130,6 +199,9 @@ class AccountLifecycleSecurityIT {
         private final SessionTestFixture fixture;
         private final AccountLifecycleSecurity security;
         private final AccountVerificationDelivery delivery;
+        private final AccountVerificationOutbox outbox;
+        private final AccountVerificationStore store;
+        private final AccountVerificationCrypto crypto;
         private final AccountSecurityTestPort port;
         private final Map<String, String> inbox = new HashMap<>();
 
@@ -139,10 +211,10 @@ class AccountLifecycleSecurityIT {
             var beans = new StaticListableBeanFactory();
             beans.addBean("securityAccounts", port);
             var key = Base64.getUrlEncoder().encodeToString(new byte[32]);
-            var crypto = new AccountVerificationCrypto(key);
-            var store = new AccountVerificationStore(fixture.jdbc());
+            crypto = new AccountVerificationCrypto(key);
+            store = new AccountVerificationStore(fixture.jdbc());
             var settings = fixture.settings();
-            var outbox = new AccountVerificationOutbox(fixture.jdbc());
+            outbox = new AccountVerificationOutbox(fixture.jdbc());
             var revoker = new AccountSessionRevocation(fixture.guards(), fixture.redis, settings);
             security = new AccountLifecycleSecurity(beans.getBeanProvider(AccountSecurityAccounts.class), store,
                     crypto, outbox, fixture.redis, settings, fixture.service(fixture.redis, null), revoker,
@@ -157,7 +229,7 @@ class AccountLifecycleSecurityIT {
             assertThat(fixture.jdbc().queryForObject("""
                     SELECT payload_ref FROM public.async_outbox WHERE event_or_task_id=? AND dispatch_no=1
                     """, String.class, id)).isEqualTo(id.toString());
-            assertThat(delivery.deliver(id)).isEqualTo(io.github.iy88.project2.core.async.DeliveryDisposition.PROCESSED);
+            assertThat(delivery.deliver(id)).isEqualTo(DeliveryDisposition.PROCESSED);
         }
 
         String code(String email) {
