@@ -2,6 +2,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { accountMenuTrigger, openAccountMenu } from "./support/session.mjs";
 
 // Review evidence only: the PNG files stay in the git-ignored test-results directory.
 const outputDirectory = resolve("test-results", "screens");
@@ -35,6 +36,7 @@ test("captures the public entry and the sign-in states", async ({ page }) => {
   await capture(page, "01-home-anonymous");
   await capture(page, "02-home-anonymous-narrow", narrow);
 
+  await page.setViewportSize(desktop);
   await page.goto("/login");
   await capture(page, "03-sign-in");
   await capture(page, "04-sign-in-narrow", narrow);
@@ -66,45 +68,81 @@ test("captures the public entry and the sign-in states", async ({ page }) => {
   await capture(page, "07-sign-in-rate-limited");
 });
 
-test("captures the signed-in home and the student account panel", async ({ page }) => {
+test("captures the signed-in home and the account menu", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
   await signIn(page, "student@example.test");
   await page.waitForURL(/\/account$/);
 
   await page.goto("/");
-  await page.getByRole("main").getByRole("link", { name: "进入我的空间" }).waitFor();
+  await expect(page.getByRole("main").getByRole("link", { name: "进入我的空间" })).toBeVisible();
   await capture(page, "08-home-signed-in");
+
+  await openAccountMenu(page, "示例学生");
+  await capture(page, "09-account-menu");
+  await page.keyboard.press("Escape");
 
   await page.goto("/account");
   await page.waitForSelector("h1");
-  await capture(page, "09-account-student");
+  await capture(page, "10-account-student");
+
+  await page.setViewportSize(narrow);
+  await page.goto("/");
+  await accountMenuTrigger(page, "示例学生").hover();
+  await expect(page.locator(".account-popover")).toBeVisible();
+  await capture(page, "11-account-menu-narrow", narrow);
 });
 
-test("captures the teacher, pending and re-check failure states", async ({ context, page }) => {
+test("captures the teacher navigation and workspace", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
   await signIn(page, "teacher@example.test");
   await page.waitForURL(/\/account$/);
 
   await page.goto("/");
-  await page.getByRole("main").getByRole("link", { name: "教师工作区" }).waitFor();
-  await capture(page, "10-home-teacher");
+  await expect(
+    page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "教师工作区" }),
+  ).toBeVisible();
+  await capture(page, "12-home-teacher");
 
   await page.goto("/account");
   await page.waitForSelector("h1");
-  await capture(page, "11-account-teacher");
+  await capture(page, "13-account-teacher");
 
   await page.goto("/teacher");
   await page.getByText("暂无可管理的课程。").waitFor();
-  await capture(page, "12-teacher-workspace");
+  await capture(page, "14-teacher-workspace");
+});
+
+test("captures the pending identity and both identity failure surfaces", async ({
+  context,
+  page,
+}) => {
+  const account = createAccountDouble();
+  await account.attach(page);
 
   account.signInAs("pending@example.test");
   await page.goto("/pending");
   await expect(page.getByRole("heading", { name: "教师资格审核中" })).toBeVisible();
-  await capture(page, "13-pending-entry");
+  await capture(page, "15-pending-entry");
 
-  // A second tab triggers a re-check after protected content is already on screen.
+  await openAccountMenu(page, "示例待批教师");
+  await expect(page.locator(".account-popover").getByText("教师资格审核中")).toBeVisible();
+  await capture(page, "16-pending-menu");
+
+  // A public page keeps its content and shows the failure as a body notice, not in the nav.
+  await page.setViewportSize(desktop);
+  account.fail({
+    session: { status: 503, code: "AUTHENTICATION_UNAVAILABLE", message: "身份服务暂不可用。" },
+  });
+  await page.goto("/");
+  const notice = page.getByRole("main").getByRole("alert");
+  await expect(notice).toContainText("暂时无法确认登录状态");
+  await expect(page.locator(".app-header")).not.toContainText("暂时无法确认登录状态");
+  await capture(page, "17-public-identity-unavailable");
+
+  // A guarded page keeps only the single body retry after a cross-tab re-check fails.
+  account.clearFailures();
   account.signInAs("student@example.test");
   await page.goto("/account");
   await page.getByRole("main").getByText("示例学生").waitFor();
@@ -121,6 +159,6 @@ test("captures the teacher, pending and re-check failure states", async ({ conte
   });
   await page.getByRole("heading", { name: "无法确认登录状态" }).waitFor();
   await expect(page.getByRole("main")).not.toContainText("示例学生");
-  await capture(page, "14-identity-unavailable");
+  await capture(page, "18-protected-identity-unavailable");
   await other.close();
 });

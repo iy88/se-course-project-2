@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { signOut } from "./support/session.mjs";
 
 const main = (page) => page.getByRole("main");
 
@@ -28,7 +29,7 @@ test("signing out removes the identity and the guarded page cannot be reopened",
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.getByRole("heading", { name: "我的空间" })).toBeVisible();
 
-  await page.getByRole("button", { name: "退出登录" }).click();
+  await signOut(page, "示例学生");
   await expect(page).toHaveURL(/\/$/);
   await expect(main(page)).not.toContainText("示例学生");
 
@@ -74,7 +75,7 @@ test("a failed sign-out is not treated as success", async ({ page }) => {
   await account.attach(page);
 
   await page.goto("/account");
-  await page.getByRole("button", { name: "退出登录" }).click();
+  await signOut(page, "示例学生");
   await expect(page.getByRole("alert").first()).toContainText("退出未能确认，请重试。");
   await expect(page).toHaveURL(/\/account$/);
 });

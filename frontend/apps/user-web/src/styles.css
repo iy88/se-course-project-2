@@ -167,14 +167,131 @@ a {
   font-size: 0.86rem;
 }
 
-.account-chip {
+.account-menu {
+  position: relative;
+  flex: none;
+}
+
+.account-trigger {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
   max-width: 18rem;
-  padding: 0.2rem 0.6rem 0.2rem 0.25rem;
+  padding: 0.2rem 0.55rem 0.2rem 0.25rem;
   border: 1px solid var(--line);
   border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.account-trigger:hover {
+  border-color: var(--line-strong);
+}
+
+.account-trigger:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.account-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.account-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.account-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  width: min(19rem, calc(100vw - 2rem));
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 10px 24px -18px rgba(23, 25, 31, 0.45);
+}
+
+.account-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.account-identity-name {
+  font-weight: 650;
+}
+
+.account-identity-email {
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+}
+
+.account-tags {
+  margin-top: 0.35rem;
+}
+
+.tag {
+  display: inline-flex;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: var(--brand-50);
+  color: var(--brand-strong);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.account-links {
+  display: flex;
+  flex-direction: column;
+}
+
+.account-link {
+  padding: 0.45rem 0.5rem;
+  border-radius: 7px;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  text-decoration: none;
+}
+
+.account-link:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.account-signout {
+  margin-top: 0.15rem;
+  padding: 0.55rem 0.5rem 0.35rem;
+  border: none;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.account-signout:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.account-signout:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .avatar {
@@ -202,14 +319,6 @@ a {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.account-level {
-  flex: none;
-  padding-left: 0.45rem;
-  border-left: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.78rem;
 }
 
 .header-link {
@@ -283,17 +392,6 @@ a {
   flex-wrap: wrap;
   align-items: center;
   gap: 1rem;
-}
-
-.link-action {
-  color: var(--brand-strong);
-  font-size: 0.94rem;
-  text-decoration: none;
-}
-
-.link-action:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 /* ---------- buttons ---------- */
@@ -380,6 +478,12 @@ a {
 
 .notice-error .link-button {
   color: var(--danger);
+}
+
+.app-notice {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 1.5rem;
 }
 
 /* ---------- auth ---------- */
@@ -611,11 +715,7 @@ a {
     width: 100%;
   }
 
-  .link-action {
-    align-self: center;
-  }
-
-  .account-chip {
+  .account-trigger {
     max-width: 12rem;
   }
 }

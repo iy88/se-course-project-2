@@ -1,8 +1,8 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { canUse, isProtectedPath } from "../identity";
-import { accessLevelLabel, identityErrorMessage } from "../messages";
 import { sessionIdentity, type SessionState } from "../session";
+import { AccountMenu } from "./AccountMenu";
 
 type SignOutState = {
   error: string | undefined;
@@ -12,7 +12,6 @@ type SignOutState = {
 
 type Props = {
   session: SessionState;
-  onRetryIdentity: () => void;
   signOut: SignOutState;
 };
 
@@ -25,13 +24,7 @@ const mark = (
   </svg>
 );
 
-function NavItem({
-  to,
-  children,
-}: {
-  to: "/" | "/account" | "/teacher" | "/pending";
-  children: ReactNode;
-}) {
+function NavItem({ to, children }: { to: "/" | "/teacher"; children: ReactNode }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const active = to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`);
   return (
@@ -41,14 +34,13 @@ function NavItem({
   );
 }
 
-export function AppHeader({ session, onRetryIdentity, signOut }: Props) {
+export function AppHeader({ session, signOut }: Props) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const identity = sessionIdentity(session);
   const guarded = isProtectedPath(pathname);
   const showSignIn = session.status === "ready" && identity === null && pathname !== "/login";
-  // A guarded page shows the same status in the body, so the header stays quiet there.
+  // A guarded page shows the check in the body, so the header keeps only public status.
   const showCheck = session.status === "checking" && !guarded;
-  const showUnavailable = session.status === "unavailable" && !guarded;
 
   return (
     <header className="app-header">
@@ -62,14 +54,8 @@ export function AppHeader({ session, onRetryIdentity, signOut }: Props) {
         </Link>
         <nav aria-label="主导航" className="nav">
           <NavItem to="/">首页</NavItem>
-          {identity ? (
-            <>
-              {canUse(identity, "student") ? <NavItem to="/account">我的空间</NavItem> : null}
-              {canUse(identity, "teacher") ? <NavItem to="/teacher">教师工作区</NavItem> : null}
-              {identity.accessLevel === "PENDING_TEACHER" ? (
-                <NavItem to="/pending">审核状态</NavItem>
-              ) : null}
-            </>
+          {identity && canUse(identity, "teacher") ? (
+            <NavItem to="/teacher">教师工作区</NavItem>
           ) : null}
         </nav>
         <div className="account-bar">
@@ -80,35 +66,15 @@ export function AppHeader({ session, onRetryIdentity, signOut }: Props) {
             </span>
           ) : null}
           {identity ? (
-            <>
-              <span className="account-chip">
-                <span className="avatar" aria-hidden="true">
-                  {identity.displayName.slice(0, 1)}
-                </span>
-                <span className="account-name">{identity.displayName}</span>
-                <span className="account-level">{accessLevelLabel(identity.accessLevel)}</span>
-              </span>
-              <button
-                type="button"
-                className="button button-secondary button-sm"
-                onClick={signOut.start}
-                disabled={signOut.isPending}
-              >
-                {signOut.isPending ? "正在退出…" : "退出登录"}
-              </button>
-            </>
+            <AccountMenu
+              identity={identity}
+              signingOut={signOut.isPending}
+              onSignOut={signOut.start}
+            />
           ) : showSignIn ? (
             <Link to="/login" search={{}} className="header-link">
               登录
             </Link>
-          ) : null}
-          {showUnavailable ? (
-            <span className="notice notice-error" role="alert">
-              {identityErrorMessage(session.error)}
-              <button type="button" className="link-button" onClick={onRetryIdentity}>
-                重试
-              </button>
-            </span>
           ) : null}
         </div>
       </div>

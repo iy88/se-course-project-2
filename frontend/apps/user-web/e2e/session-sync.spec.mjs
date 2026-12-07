@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { signOut } from "./support/session.mjs";
 
 test("a sign-out in one tab re-verifies and clears the other tab", async ({ context }) => {
   const first = await context.newPage();
@@ -14,7 +15,7 @@ test("a sign-out in one tab re-verifies and clears the other tab", async ({ cont
   await expect(first.getByRole("main").getByText("示例学生")).toBeVisible();
   await expect(second.getByRole("main").getByText("示例学生")).toBeVisible();
 
-  await second.getByRole("button", { name: "退出登录" }).click();
+  await signOut(second, "示例学生");
 
   await expect(first).toHaveURL(/\/login\?redirect=%2Faccount$/);
   await expect(first.getByRole("heading", { name: "登录", level: 1 })).toBeVisible();
@@ -60,6 +61,7 @@ test("a failing cross-tab re-check hides the old account and stays retryable", a
   await expect(first).toHaveURL(/\/account$/);
   await expect(first.getByRole("main")).not.toContainText("示例学生");
   await expect(first.locator(".app-header")).not.toContainText("示例学生");
+  await expect(first.locator(".app-header")).not.toContainText("无法确认登录状态");
   // Only the body explains the failure, so the page offers exactly one retry.
   await expect(first.getByRole("button", { name: "重试" })).toHaveCount(1);
 
@@ -70,7 +72,7 @@ test("a failing cross-tab re-check hides the old account and stays retryable", a
   await expect(first.locator(".app-header")).toContainText("示例学生");
 });
 
-test("a failed identity check keeps the public entry usable", async ({ page }) => {
+test("a failed identity check moves the public entry notice out of the nav", async ({ page }) => {
   const account = createAccountDouble();
   account.fail({
     session: { status: 503, code: "AUTHENTICATION_UNAVAILABLE", message: "身份服务暂不可用。" },
@@ -78,13 +80,18 @@ test("a failed identity check keeps the public entry usable", async ({ page }) =
   await account.attach(page);
 
   await page.goto("/");
-  await expect(page.getByRole("alert")).toContainText("暂时无法确认登录状态");
-  await expect(page.getByRole("main").getByRole("link", { name: "登录" })).toBeVisible();
+  const header = page.locator(".app-header");
+  const main = page.getByRole("main");
+  await expect(header).not.toContainText("暂时无法确认登录状态");
+  await expect(header.getByRole("button", { name: "重试" })).toHaveCount(0);
+  await expect(main.getByRole("alert")).toContainText("暂时无法确认登录状态");
+  await expect(main.getByRole("button", { name: "重试" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "登录" })).toBeVisible();
 
   account.clearFailures();
-  await page.getByRole("button", { name: "重试" }).click();
+  await main.getByRole("button", { name: "重试" }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByRole("main").getByRole("link", { name: "登录" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "登录" })).toBeVisible();
 });
 
 test("a late sign-out broadcast does not clear a newer identity", async ({ page }) => {
@@ -98,7 +105,7 @@ test("a late sign-out broadcast does not clear a newer identity", async ({ page 
   await expect(page.getByRole("heading", { name: "我的空间" })).toBeVisible();
   const firstIssuedAt = account.state.issuedAt;
 
-  await page.getByRole("button", { name: "退出登录" }).click();
+  await signOut(page, "示例学生");
   await expect(page.getByRole("heading", { name: "教学资料平台", level: 1 })).toBeVisible();
 
   await page.goto("/login");

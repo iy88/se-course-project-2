@@ -5,6 +5,7 @@ import { LoadingScreen, Notice } from "./components/StatusPanel";
 import { useIdentitySync, type IdentityCheck } from "./hooks/use-identity-sync";
 import { useSignOut } from "./hooks/use-sign-out";
 import { isProtectedPath, useIdentity } from "./identity";
+import { identityErrorMessage } from "./messages";
 import { SessionContext, type SessionState } from "./session";
 
 type IdentityResult = ReturnType<typeof useIdentity>;
@@ -33,13 +34,24 @@ export function AppShell() {
   const signOut = useSignOut();
   const session = currentSession(identity, check);
   const guarded = isProtectedPath(pathname);
+  // Public pages keep their content: a failed identity check becomes a body notice, never a
+  // header error, and the guarded panel stays the only prompt on guarded pages.
+  const publicFailure = !guarded && session.status === "unavailable";
 
   return (
     <SessionContext.Provider value={session}>
       <div className="app">
-        <AppHeader session={session} onRetryIdentity={verify} signOut={signOut} />
-        {signOut.error ? <Notice tone="error">{signOut.error}</Notice> : null}
+        <AppHeader session={session} signOut={signOut} />
         <main className="app-main">
+          {publicFailure ? (
+            <div className="notice notice-error app-notice" role="alert">
+              {identityErrorMessage(session.error)}
+              <button type="button" className="link-button" onClick={verify}>
+                重试
+              </button>
+            </div>
+          ) : null}
+          {signOut.error ? <Notice tone="error">{signOut.error}</Notice> : null}
           {guarded && session.status === "checking" ? (
             <LoadingScreen label="正在确认登录状态…" />
           ) : guarded && session.status === "unavailable" ? (

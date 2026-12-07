@@ -1,5 +1,4 @@
 import { Link } from "@tanstack/react-router";
-import { canUse } from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
 
 export function HomePage() {
@@ -28,11 +27,6 @@ export function HomePage() {
             进入我的空间
           </Link>
         )}
-        {current && canUse(current, "teacher") ? (
-          <Link to="/teacher" className="link-action">
-            教师工作区
-          </Link>
-        ) : null}
       </div>
     </section>
   );

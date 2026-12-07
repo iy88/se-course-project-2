@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { openAccountMenu } from "./support/session.mjs";
 
 async function signIn(page, email) {
   await page.goto("/login");
@@ -37,7 +38,7 @@ test("a teacher inherits student access and may open the teacher area", async ({
   await expect(nav(page).getByRole("link", { name: "教师工作区" })).toBeVisible();
 
   await page.goto("/");
-  await expect(page.getByRole("main").getByRole("link", { name: "教师工作区" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "进入我的空间" })).toBeVisible();
 
   await page.goto("/teacher");
   await expect(page.getByRole("heading", { name: "教师工作区", level: 1 })).toBeVisible();
@@ -51,7 +52,11 @@ test("a pending teacher only reaches the pending entry", async ({ page }) => {
   await signIn(page, "pending@example.test");
   await expect(page).toHaveURL(/\/pending$/);
   await expect(page.getByRole("heading", { name: "教师资格审核中", level: 1 })).toBeVisible();
-  await expect(nav(page).getByRole("link", { name: "审核状态" })).toBeVisible();
+  await expect(nav(page).getByRole("link", { name: "审核状态" })).toHaveCount(0);
+
+  const menu = await openAccountMenu(page, "示例待批教师");
+  await expect(menu.getByText("教师资格审核中")).toBeVisible();
+  await expect(menu.getByRole("link", { name: "查看审核状态" })).toBeVisible();
 
   await page.goto("/");
   await expect(page.getByRole("main").getByRole("link", { name: "查看审核状态" })).toBeVisible();
