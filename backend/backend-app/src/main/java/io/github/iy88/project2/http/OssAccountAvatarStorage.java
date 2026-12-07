@@ -4,6 +4,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.aliyun.sdk.service.oss2.OSSClient;
@@ -37,7 +38,7 @@ final class OssAccountAvatarStorage implements AccountAvatarStorage, AutoCloseab
         } else {
             client = OssConnection.open(region, endpoint, id, secret);
             String browserEndpoint = "https://oss-" + region + ".aliyuncs.com";
-            signer = browserEndpoint.equals(endpoint) ? client : OssConnection.open(region, browserEndpoint, id, secret);
+            signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"));
         }
     }
 
@@ -50,7 +51,8 @@ final class OssAccountAvatarStorage implements AccountAvatarStorage, AutoCloseab
         available();
         try {
             var request = PutObjectRequest.newBuilder().bucket(bucket).key(key(object)).contentType(mediaType)
-                    .contentLength(sizeBytes).forbidOverwrite(true).build();
+                    .contentLength(sizeBytes).header("Content-Length", Integer.toString(sizeBytes)).forbidOverwrite(true)
+                    .build();
             var signed = signer.presign(request, expiry(expiresAt));
             var headers = new LinkedHashMap<String, String>();
             signed.signedHeaders().orElse(Map.of()).forEach((name, value) -> {
