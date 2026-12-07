@@ -127,7 +127,7 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate -
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.maintenance
 ```
 
-`db seed` 是生产初始化数据入口。该命令读取显式配置的 `RABBITMQ_TOPOLOGY_VERSION`，在异步运行时状态缺失时生成恢复代次并初始化为 `OPEN`。重跑保留已有状态，包括 `FENCED`。开发环境要加载 SK-02 的固定合成向量时，使用 `db seed-fixtures`。该命令要求显式设置 `APP_ENV=dev`，连接本机 PostgreSQL，重跑保留已有记录。
+`db seed` 是生产初始化数据入口。该命令读取显式配置的 `RABBITMQ_TOPOLOGY_VERSION`，在异步运行时状态缺失时生成恢复代次并初始化为 `OPEN`。重跑保留已有状态，包括 `FENCED`。
 
 首次初始化 RabbitMQ 和 Elasticsearch 时，分别传入各自的管理员用户名，并在终端无回显输入密码。
 
@@ -158,9 +158,7 @@ RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Manage
 
 执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，清空两个 OSS 桶并保留桶配置，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
-```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed-fixtures --env-file=backend/.env.dev
-```
+旧骨架开发库若已应用向量样例迁移 `V20261206052458`，保留旧库，改用新的 Project2 专用空库，更新 `DATABASE_URL` 后执行 `db init` 和 `db seed`。不要手改 Flyway 历史，也不必运行统一 `reset`。
 
 真实集成验证需要一份独立环境文件，设置 `APP_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。运行整个后端的真实集成测试时，把下文的 RabbitMQ 测试配置也放在同一份环境文件中。各适配器可单独运行。
 
@@ -217,7 +215,7 @@ pnpm --dir frontend build
 python3 quality/check_coverage.py
 ```
 
-覆盖率门槛为行 85%、分支 65%。`maintenance` 仍构建、检查和测试，其用例执行适配器所得数据计入相应生产模块，维护代码本身不计入分母。真实 OSS、LLM 和 SMTP 探针单独执行，CI 测试使用替身。`experiments/` 独立运行。
+覆盖率门槛为行 85%、分支 65%。`maintenance` 仍构建、检查和测试，其用例执行适配器所得数据计入相应生产模块，维护代码本身不计入分母。CI 测试使用外部服务替身；SK-04 的临时真实服务探针已从维护 JAR 退役。`experiments/` 独立运行。
 
 源码度量使用 [`quality/limits.json`](quality/limits.json) 中的阈值与源码路径。安装依赖时使用 Python 3.13 虚拟环境。
 
@@ -249,4 +247,4 @@ python3 quality/check_metrics.py
 
 ### SMTP、OSS 和百炼
 
-[SK-04 外部服务配置与验收](docs/design/implementation-plan/07-SK-04外部服务配置与验收.md)记录了各环境所需的 OSS Bucket、ACL、RAM、浏览器 CORS、百炼和 SMTP 配置，以及真实探针和手动整桶清空命令。
+[SK-04 外部服务配置与验收](docs/design/implementation-plan/07-SK-04外部服务配置与验收.md)记录了各环境所需的 OSS Bucket、ACL、RAM、浏览器 CORS、百炼和 SMTP 配置，以及正式整桶清空的受控入口。

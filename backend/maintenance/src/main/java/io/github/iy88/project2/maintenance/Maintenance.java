@@ -8,21 +8,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import io.github.iy88.project2.postgresql.VectorFixtureStore;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 public final class Maintenance {
 
-    static final UUID FIXTURE_ID = UUID.fromString("00000000-0000-4000-8000-000000000002");
-
     private static final String ENV_FILE = "--env-file=";
     private static final String CONFIRM = "--confirm=";
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
-            + " | db migrate|seed|seed-fixtures --env-file=<path>"
+            + " | db migrate|seed --env-file=<path>"
             + " | mq init|provision --env-file=<path> --admin-user <login>"
             + " | es init --env-file=<path> --admin-user <login>"
             + " | reset --env-file=<path> --rabbitmq-admin-user <login>"
-            + " --elasticsearch-admin-user <login> [--confirm=<preview-token>]" + ExternalCommands.USAGE;
+            + " --elasticsearch-admin-user <login> [--confirm=<preview-token>]";
 
     private Maintenance() {}
 
@@ -31,9 +28,6 @@ public final class Maintenance {
     }
 
     static String run(String[] args, Map<String, String> environment) throws IOException, SQLException {
-        if (args.length > 0 && args[0].equals("probe")) {
-            return ExternalCommands.run(args, environment);
-        }
         if (args.length > 0 && args[0].equals("reset")) {
             return runReset(args, environment);
         }
@@ -104,7 +98,6 @@ public final class Maintenance {
                     "Applied migrations: " + new PostgresMaintenance(settings).initialize(args[4], password));
             case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
             case "seed" -> seedAsyncState(settings) ? "Initialized async runtime state" : "Async runtime state already exists";
-            case "seed-fixtures" -> seedFixtures(settings) ? "Inserted SK-02 fixture" : "SK-02 fixture already exists";
             default -> throw new IllegalArgumentException(USAGE);
         };
     }
@@ -147,11 +140,5 @@ public final class Maintenance {
                 VALUES (true, 'OPEN', ?, ?)
                 ON CONFLICT (singleton) DO NOTHING
                 """, UUID.randomUUID(), topologyVersion) == 1;
-    }
-
-    private static boolean seedFixtures(DatabaseSettings settings) {
-        settings.requireLocalFixtureDatabase();
-        var jdbc = new JdbcTemplate(settings.dataSource());
-        return new VectorFixtureStore(jdbc).insertIfAbsent(FIXTURE_ID, List.of(1f, 0f, 0f));
     }
 }

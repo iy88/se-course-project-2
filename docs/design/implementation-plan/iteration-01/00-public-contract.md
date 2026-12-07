@@ -21,7 +21,18 @@
 
 I01-01 实现账号表、邮箱规范化与 PBKDF2-HMAC-SHA256 校验；同一模块的写入、查找与限流使用同一邮箱规范化规则。会话层使用账号模块公开接口获取该规范化值，不重复实现。邮箱大小写变体共享唯一约束与限流桶。密码散列、盐和原始密码只留在校验边界。测试账号分别预置已验证启用学生、启用管理员、停用账号，生产迁移无测试凭据。
 
-I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`），应用通过公开接口访问账号；数据库外键指向账号 UUID。两者使用同一个 PostgreSQL 事务管理器，登录在账号行锁持有期间写入 guard。提交后才写 Redis 和发送成功 Cookie；Redis 写入失败则在后续事务撤销 guard 并返回 503。单独测试 I01-02 时，替身提供账号接口结果；需要外键时通过测试专用迁移／fixture 建立最小账号表及根记录，生产环境依赖正式账号迁移。
+I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`），应用通过公开接口访问账号；数据库外键指向账号 UUID。两者使用同一个 PostgreSQL 事务管理器，登录在账号行锁持有期间写入 guard。提交后才写 Redis 和发送成功 Cookie；Redis 写入失败则在后续事务撤销 guard 并返回 503。账号服务的独立测试使用接口替身；数据库结构只执行下表约定的正式迁移，不使用测试专用账号表。
+
+### 正式 Flyway 迁移边界
+
+统一目录为 `backend/database-migrations/src/main/resources/db/migration/`，默认 schema 为 `public`。
+
+| 顺序 | 归属 | 文件和跨任务约束 |
+| --- | --- | --- |
+| 1 | I01-01 | `V20261207040000__account_create_account.sql`，创建 `public.account`，主键为 `id uuid PRIMARY KEY`。 |
+| 2 | I01-02 | `V20261207040100__account_create_session_tables.sql`，创建 `public.session_guard`、`public.session_revocation`；会话外键为 `session_guard.account_id uuid NOT NULL REFERENCES public.account(id)`。 |
+
+两个编号为本轮在共享 Flyway 预留的 UTC 版本。两项可并行实现；只有依赖外键的空库验收和会话迁移合入要等账号 SQL 先进入 `main`，不等待账号仓储或两端实现。I01-02 在正式迁移后的隔离库从测试代码插入所需合成账号，账号接口仍用替身。默认迁移、应用启动和生产 `db seed` 都不装载测试对象或数据。
 
 ## HTTP 契约
 
@@ -34,7 +45,7 @@ I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`�
 | A-03 `GET /account/session` | 有效 Session，无请求体 | 200 `IdentityView`，可按续期间隔更新空闲到期 | 401 `AUTHENTICATION_REQUIRED`；503 `AUTHENTICATION_UNAVAILABLE`（Redis）／`DEPENDENCY_UNAVAILABLE`（PostgreSQL） |
 | A-04 `DELETE /account/session` | 匿名或已登录，无请求体，校验 Origin | 204 空响应并清除 Session、CSRF Cookie；无会话或重复注销同样返回 204 | 403 `CSRF_INVALID`；无法确认持久撤销时 503 `DEPENDENCY_UNAVAILABLE` |
 
-入口签发默认每 IP 每分钟 60 次；登录默认每 10 分钟 IP 60 次、规范化邮箱及签名入口各 10 次，两端与实例共享 Redis 配额。A-02 先验证入口，语义校验和限流均须在凭据检查前完成；请求被限流时不会建立会话。429 返回整数秒 `Retry-After`，取触发限制中最晚解除的时间。客户端按提示重试，避免自动重放登录。
+入口签发默认每 IP 每分钟 60 次；登录默认每 10 分钟 IP 60 次、规范化邮箱及签名入口各 10 次，两端与实例共享 Redis 配额。A-02 先验证入口，语义校验和限流均须在凭据检查前完成；请求被限流时不会建立会话。429 返回整数秒 `Retry-After`，取触发限制中最晚解除的时间。共享客户端在 429 时将合法正整数秒数映射到 `ApiError.retryAfterSeconds`。响应头缺失或不合法时字段为 `undefined`，客户端只提示稍后手动重试，不估算等待时间或自动重放登录。
 
 `IdentityView` 的公共字段为 `accountId`（UUID 字符串）、`displayName`、`email`、`accessLevel`、`role`（`STUDENT/TEACHER/ADMIN`）、`qualificationStatus`（`NONE/PENDING/APPROVED/REJECTED`）、`accountStatus`（成功仅 `ENABLED`）、`revision`（正整数，依现有 OpenAPI）及 `session:{issuedAt,absoluteExpiresAt,idleExpiresAt}`（带时区时间戳）。响应排除凭据版本、内部会话 ID 和令牌。
 

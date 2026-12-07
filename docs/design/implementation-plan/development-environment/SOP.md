@@ -41,7 +41,7 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
 
 ### PostgreSQL 与 Redis（Windows 可用 WSL）
 
-- PostgreSQL 18：Ubuntu WSL 可用 [PGDG 官方源](https://www.postgresql.org/download/linux/ubuntu/)，安装 `postgresql-18` 和 `postgresql-18-pgvector`。已有旧主版本时，安装新版不会搬数据；先用 `pg_lsclusters` 确认预期实例、状态和端口。首次 Project2 专用库由 `db init` 建库、启用 `vector` 并运行 Flyway，不用先手工建空库。已有库先核对账号及所有者，不在此 SOP 中执行跨版本迁移。
+- PostgreSQL 18：Ubuntu WSL 可用 [PGDG 官方源](https://www.postgresql.org/download/linux/ubuntu/)，安装 `postgresql-18` 和 `postgresql-18-pgvector`。已有旧主版本时，安装新版不会搬数据；先用 `pg_lsclusters` 确认预期实例、状态和端口。首次 Project2 专用库由 `db init` 建库、启用 `vector` 并运行 Flyway，不用先手工建空库。若旧开发库已应用 SK-02 样例迁移 `V20261206052458`，保留旧库，改用新的专用空库并执行 `db init`／`db seed`；不从旧样例库演进，也不手改迁移历史。此 SOP 不执行 PostgreSQL 跨主版本迁移。
 - Redis 8：按 [Redis 官方安装说明](https://redis.io/docs/latest/operate/oss_and_stack/install/install-redis/) 启动选定实例。用 `redis-cli ping` 验证 `PONG`；给当前 checkout 设独立 `REDIS_NAMESPACE`，不使用 `FLUSHALL`。
 - 后端若跑在 Windows，用 `Test-NetConnection 127.0.0.1 -Port 5432` 和 `-Port 6379` 从 PowerShell 验证，使用真实端口；再验证登录与服务版本，防止连到另一个实例。WSL 关闭，里面的实例也会停；自动启动取决于服务配置及 WSL 生命周期。见 [WSL 网络](https://learn.microsoft.com/windows/wsl/networking) 和 [systemd](https://learn.microsoft.com/windows/wsl/systemd)。不为排障开放到公网。
 

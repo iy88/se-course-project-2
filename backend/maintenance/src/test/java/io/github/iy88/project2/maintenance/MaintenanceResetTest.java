@@ -132,7 +132,7 @@ class MaintenanceResetTest {
         props.setProperty("OSS_QA_BUCKET", "qa");
         props.setProperty("OSS_REGION", "cn-hangzhou");
         props.setProperty("OSS_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com");
-        var oss = new ExternalSettings(props, "prod");
+        var oss = new ExternalSettings(props);
         var search = new ResetSettings.SearchTarget(URI.create("https://search.internal:9200"), 1000, "rag-chunks-gprod-");
         var redis = new ResetSettings("prod", "redis://:secret-redis@cache.internal:6380/4", "kejian", search);
         String manifest = MaintenanceReset.targetManifest(database, messaging, redis, oss, "material", "qa")

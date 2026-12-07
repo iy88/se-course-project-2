@@ -9,7 +9,7 @@ import java.util.Properties;
 import com.aliyun.sdk.service.oss2.OSSClient;
 import io.github.iy88.project2.oss.OssConnection;
 
-record ExternalSettings(Properties values, String mode) {
+record ExternalSettings(Properties values) {
     static ExternalSettings load(Path file, Map<String, String> environment) throws IOException {
         var values = new Properties();
         try (var reader = Files.newBufferedReader(file)) {
@@ -17,7 +17,7 @@ record ExternalSettings(Properties values, String mode) {
         }
         String mode = values.getProperty("APP_ENV");
         if (!"dev".equals(mode) && !"test".equals(mode) && !"prod".equals(mode)) {
-            throw new IllegalArgumentException("External acceptance commands require APP_ENV=dev, test or prod");
+            throw new IllegalArgumentException("OSS maintenance requires APP_ENV=dev, test or prod");
         }
         if (!mode.equals(environment.getOrDefault("APP_ENV", mode))) {
             throw new IllegalArgumentException("APP_ENV conflicts with the environment file");
@@ -29,7 +29,7 @@ record ExternalSettings(Properties values, String mode) {
                 values.setProperty(key, value);
             }
         });
-        return new ExternalSettings(values, mode);
+        return new ExternalSettings(values);
     }
 
     String required(String key) {
@@ -54,14 +54,6 @@ record ExternalSettings(Properties values, String mode) {
         var target = ossTarget(bucket);
         return OssConnection.open(target.region(), target.endpoint(),
                 required("OSS_ACCESS_KEY_ID"), required("OSS_ACCESS_KEY_SECRET"));
-    }
-
-    String ossPrefix() {
-        String value = required("OSS_PREFIX");
-        if (value.length() > 128 || !value.matches("[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*")) {
-            throw new IllegalArgumentException("OSS_PREFIX must contain nonempty path segments and no trailing slash");
-        }
-        return value + "/";
     }
 
     String verifiedBucket(String bucket) {

@@ -8,11 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import io.github.iy88.project2.postgresql.VectorFixtureStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,7 +21,7 @@ class PostgresqlInitIT {
     @Test
     void initializesMissingDatabaseAndTakesOverDatabaseWithoutPublicConnect() throws Exception {
         var adminSettings = DatabaseSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")), Map.of());
-        adminSettings.requireLocalFixtureDatabase();
+        adminSettings.requireLocalDevelopmentDatabase();
         var adminSource = adminSettings.dataSource();
         assertEquals("postgres", adminSource.getDatabaseName(), "Use the PostgreSQL maintenance database");
 
@@ -41,11 +39,13 @@ class PostgresqlInitIT {
             var freshSettings = target(adminSettings, fresh, app, appPassword, owner, ownerPassword);
             var initializer = new PostgresMaintenance(freshSettings);
             assertTrue(initializer.initialize(adminSettings.username(), adminPassword) > 0);
-            var vectors = new VectorFixtureStore(new JdbcTemplate(freshSettings.dataSource()));
-            var row = UUID.randomUUID();
-            assertTrue(vectors.insertIfAbsent(row, List.of(1f, 2f, 3f)));
+            var jdbc = new JdbcTemplate(freshSettings.dataSource());
+            assertTrue(jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')
+                    """, Boolean.class));
+            assertTrue(jdbc.queryForObject(
+                    "SELECT to_regclass('public.async_runtime_state') IS NOT NULL", Boolean.class));
             assertEquals(0, initializer.initialize(adminSettings.username(), adminPassword));
-            assertEquals(List.of(1f, 2f, 3f), vectors.find(row).orElseThrow());
 
             // The generated names contain only fixed ASCII prefixes and UUID hex digits.
             admin.execute("CREATE DATABASE " + existing + " OWNER " + owner);

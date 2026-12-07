@@ -213,7 +213,7 @@ final class MaintenanceReset {
             throw new IllegalArgumentException("Reset requires a Redis or Redis TLS URL with a host");
         }
         if ("dev".equals(database.environment())) {
-            database.requireLocalFixtureDatabase();
+            database.requireLocalDevelopmentDatabase();
             if (!isLoopback(messaging.host()) || !isLoopback(messaging.managementUrl().getHost())
                     || !isLoopback(redis.getHost()) || !isLoopback(elasticsearch.getHost())) {
                 throw new IllegalArgumentException("Development reset requires loopback RabbitMQ, Redis and Elasticsearch endpoints");
