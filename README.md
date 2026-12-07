@@ -127,7 +127,14 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate -
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.maintenance
 ```
 
-`db seed` 是生产初始化数据入口。该命令读取显式配置的 `RABBITMQ_TOPOLOGY_VERSION`，在异步运行时状态缺失时生成恢复代次并初始化为 `OPEN`。重跑保留已有状态，包括 `FENCED`。
+默认 `db seed` 在开发和生产都只初始化异步运行状态；重跑保留已有代次和 `FENCED`。演示账号与正式管理员用不同入口：
+
+- **演示或本地真实登录：** 仅在独立演示／开发环境文件中写入 `DEMO_SEED_ENABLED=true`，从当前进程环境注入自选的 `DEMO_SEED_PASSWORD`（12–256 个 Unicode 码点），再执行 `db seed --env-file=<专用文件> --demo`。创建 `student@example.test` 和 `admin@example.test`，重跑不覆盖密码、角色或启停状态。隔离演示部署即使采用 `APP_ENV=prod` 也可显式开启；真实生产配置不得启用。
+- **正式管理员：** 迁移后由受权操作员运行下方命令，输入已确认归属的邮箱和显示名，并在终端两次无回显输入密码。命令直接创建已启用管理员，不发邮件；同邮箱已有启用管理员时不改密码，普通或停用账号不会被提升或启用。
+
+```sh
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar account create-admin --env-file=backend/.env.maintenance --email admin@your-domain.example --display-name "Administrator"
+```
 
 首次初始化 RabbitMQ 和 Elasticsearch 时，分别传入各自的管理员用户名，并在终端无回显输入密码。
 
@@ -191,6 +198,17 @@ pnpm --dir frontend test
 后端控制器默认要求有效 Session，通过 `@ApiAccess` 声明所需的最低能力或入口上下文校验。业务控制器负责对象级授权。账号模块通过 `SessionAccess` 提供会话与 CSRF 验证，组件缺失或认证依赖中断时受保护请求拒绝访问。生产同源写入所需的 Nginx 转发头和 Tomcat 回环信任配置见[双域 HTTPS 与 API 上游](docs/design/运行与部署说明.md#双域-https-与-api-上游)。
 
 样例路由只在契约测试中注册。测试使用会话替身覆盖分页、匿名拒绝、能力不足、CSRF 缺失和认证依赖中断。账号端点在 OpenAPI 中标明由 TASK-002 实现。
+
+### 双端浏览器测试
+
+```sh
+pnpm --dir frontend exec playwright install chromium
+pnpm --dir frontend test:e2e
+pnpm --dir frontend --filter user-web test:e2e
+pnpm --dir frontend --filter admin-web test:e2e
+```
+
+运行单端命令只拉起该端的开发服务器，通过同源假 API 验证浏览器测试入口，不需要启动后端。真实登录冒烟仍按首轮实施计划，在正式账号和会话端点完成后任选一端验证。
 
 ## SK-06 质量门禁
 

@@ -10,10 +10,12 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 
+import io.github.iy88.project2.account.AccountPasswordHash;
 import io.github.iy88.project2.core.async.DeliveryDisposition;
 import io.github.iy88.project2.core.async.IdempotentConsumer;
 import io.github.iy88.project2.core.async.MessageEnvelope;
@@ -68,7 +70,9 @@ class PostgresqlIT {
                 """, Boolean.class));
         assertFlywayFailurePreservesPermissions(file, owner);
 
-        assertAsyncStateSeed(writeProductionEnv(settings), jdbc);
+        Path production = writeProductionEnv(settings);
+        assertAsyncStateSeed(production, jdbc);
+        assertAccountSetup(production, settings, jdbc);
         assertOutboxMessageClosure(file, settings, jdbc);
     }
 
@@ -83,6 +87,42 @@ class PostgresqlIT {
                 Map.of("RABBITMQ_TOPOLOGY_VERSION", "sk03-other")));
         assertEquals(Map.of("gate_state", "FENCED", "recovery_epoch", epoch, "topology_version", "sk03-test"),
                 jdbc.queryForMap("SELECT gate_state, recovery_epoch, topology_version FROM public.async_runtime_state"));
+    }
+
+    private void assertAccountSetup(Path production, DatabaseSettings settings, JdbcTemplate jdbc) throws Exception {
+        String demoPassword = UUID.randomUUID().toString();
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
+        assertThrows(IllegalArgumentException.class, () -> runDemoSeed(production, demoPassword));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
+
+        char[] password = UUID.randomUUID().toString().toCharArray();
+        assertTrue(AccountSetup.createAdministrator(settings, " Operator@example.test ", "Operator", password));
+        assertFalse(AccountSetup.createAdministrator(settings, "operator@example.test", "Other",
+                demoPassword.toCharArray()));
+        var saved = jdbc.queryForMap("""
+                SELECT password_hash, display_name, role, teacher_qualification_status
+                FROM public.account WHERE email_normalized = 'operator@example.test'
+                """);
+        assertEquals("Operator", saved.get("display_name"));
+        assertEquals("ADMIN", saved.get("role"));
+        assertEquals("APPROVED", saved.get("teacher_qualification_status"));
+        assertTrue(AccountPasswordHash.matches(password, (String) saved.get("password_hash")));
+        assertFalse(AccountPasswordHash.matches(demoPassword.toCharArray(), (String) saved.get("password_hash")));
+
+        Path isolatedDemo = directory.resolve(".env.isolated-demo");
+        Files.writeString(isolatedDemo, Files.readString(production) + "\nDEMO_SEED_ENABLED=true\n");
+        assertTrue(runDemoSeed(isolatedDemo, demoPassword).endsWith("demo accounts inserted: 2"));
+        assertTrue(runDemoSeed(isolatedDemo, UUID.randomUUID().toString()).endsWith("demo accounts inserted: 0"));
+        assertEquals(List.of("ADMIN", "STUDENT"), jdbc.queryForList("""
+                SELECT role FROM public.account WHERE email_normalized IN (?, ?) ORDER BY role
+                """, String.class, AccountSetup.DEMO_ADMIN, AccountSetup.DEMO_STUDENT));
+        assertThrows(IllegalArgumentException.class, () -> AccountSetup.createAdministrator(
+                settings, AccountSetup.DEMO_STUDENT, "Do not promote", password));
+    }
+
+    private static String runDemoSeed(Path file, String password) throws Exception {
+        return Maintenance.run(new String[]{"db", "seed", "--env-file=" + file, "--demo"},
+                Map.of("DEMO_SEED_PASSWORD", password));
     }
 
     private Path writeProductionEnv(DatabaseSettings settings) throws Exception {

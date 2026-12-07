@@ -61,7 +61,7 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
    java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.dev
    ```
 
-   `db seed` 初始化正式运行时基线；合成数据按任务自己的 fixture 规则单独准备。开发环境初始化不要求执行 `maintenance reset`，也不要使用生产环境文件。
+   默认 `db seed` 只初始化运行状态。要做真实登录冒烟时，仅在独立开发／演示环境文件中设置 `DEMO_SEED_ENABLED=true`，从进程环境提供自选 `DEMO_SEED_PASSWORD`，再执行 `db seed --env-file=backend/.env.dev --demo`。账号是 `student@example.test`、`admin@example.test`；正式管理员的受控命令见 [README](../../../../README.md#本地-postgresqlredis-和示例数据)。开发环境初始化不要求执行 `maintenance reset`，也不要使用生产环境文件。
 
 ## 4. 最小验收
 

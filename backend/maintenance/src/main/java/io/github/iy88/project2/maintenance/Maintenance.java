@@ -15,7 +15,8 @@ public final class Maintenance {
     private static final String ENV_FILE = "--env-file=";
     private static final String CONFIRM = "--confirm=";
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
-            + " | db migrate|seed --env-file=<path>"
+            + " | db migrate|seed --env-file=<path> [--demo for seed only]"
+            + " | account create-admin --env-file=<path> --email <email> --display-name <name>"
             + " | mq init|provision --env-file=<path> --admin-user <login>"
             + " | es init --env-file=<path> --admin-user <login>"
             + " | reset --env-file=<path> --rabbitmq-admin-user <login>"
@@ -28,6 +29,9 @@ public final class Maintenance {
     }
 
     static String run(String[] args, Map<String, String> environment) throws IOException, SQLException {
+        if (args.length > 0 && args[0].equals("account")) {
+            return runAccount(args, environment);
+        }
         if (args.length > 0 && args[0].equals("reset")) {
             return runReset(args, environment);
         }
@@ -89,10 +93,16 @@ public final class Maintenance {
             throw new IllegalArgumentException(USAGE);
         }
         boolean init = args[1].equals("init");
-        if (init ? args.length != 5 || !args[3].equals("--admin-user") || args[4].isBlank() : args.length != 3) {
+        boolean demo = args.length == 4 && args[1].equals("seed") && args[3].equals("--demo");
+        if (init ? args.length != 5 || !args[3].equals("--admin-user") || args[4].isBlank()
+                : args.length != 3 && !demo) {
             throw new IllegalArgumentException(USAGE);
         }
-        var settings = DatabaseSettings.load(envPath(args[2]), environment);
+        Path file = envPath(args[2]);
+        var settings = DatabaseSettings.load(file, environment);
+        if (demo) {
+            return AccountSetup.seedDemo(settings, file, environment.get("DEMO_SEED_PASSWORD"));
+        }
         return switch (args[1]) {
             case "init" -> withAdminPassword("PostgreSQL", password ->
                     "Applied migrations: " + new PostgresMaintenance(settings).initialize(args[4], password));
@@ -100,6 +110,36 @@ public final class Maintenance {
             case "seed" -> seedAsyncState(settings) ? "Initialized async runtime state" : "Async runtime state already exists";
             default -> throw new IllegalArgumentException(USAGE);
         };
+    }
+
+    private static String runAccount(String[] args, Map<String, String> environment) throws IOException {
+        if (args.length != 7 || !args[1].equals("create-admin")
+                || !args[3].equals("--email") || !args[5].equals("--display-name")) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        var settings = DatabaseSettings.load(envPath(args[2]), environment);
+        var console = System.console();
+        if (console == null || !console.isTerminal()) {
+            throw new IllegalStateException("A terminal is required to enter the administrator password");
+        }
+        char[] password = console.readPassword("Administrator login password: ");
+        char[] confirmation = null;
+        try {
+            AccountSetup.requirePassword(password);
+            confirmation = console.readPassword("Confirm administrator login password: ");
+            if (!Arrays.equals(password, confirmation)) {
+                throw new IllegalArgumentException("Administrator passwords do not match");
+            }
+            return AccountSetup.createAdministrator(settings, args[4], args[6], password)
+                    ? "Created administrator" : "Administrator already exists; credentials unchanged";
+        } finally {
+            if (password != null) {
+                Arrays.fill(password, '\0');
+            }
+            if (confirmation != null) {
+                Arrays.fill(confirmation, '\0');
+            }
+        }
     }
 
     private static Path envPath(String argument) {
@@ -132,8 +172,10 @@ public final class Maintenance {
     }
 
     static boolean seedAsyncState(DatabaseSettings settings) {
-        String topologyVersion = settings.requiredTopologyVersion();
-        var jdbc = new JdbcTemplate(settings.dataSource());
+        return seedAsyncState(new JdbcTemplate(settings.dataSource()), settings.requiredTopologyVersion());
+    }
+
+    static boolean seedAsyncState(JdbcTemplate jdbc, String topologyVersion) {
         // A single insert preserves the existing epoch and gate even when two seed commands race.
         return jdbc.update("""
                 INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)

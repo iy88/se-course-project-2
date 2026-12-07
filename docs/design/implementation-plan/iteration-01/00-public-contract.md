@@ -20,7 +20,7 @@
 | `findIdentity(accountId: UUID) → Optional<AccountIdentity>` | 读取当前账号身份，缺失返回空；停用仍返回当前状态供会话层拒绝。存储失败抛 `AccountSessionIdentity.Unavailable`。 |
 | `AccountIdentity` | `accountId: UUID`、`email/displayName: String`、`role/teacherQualificationStatus/accountStatus/accessLevel` 为枚举、`revision/credentialVersion: long` 为正整数。停用快照的能力不得进入公开会话响应。凭据版本仅用于服务端比对。 |
 
-I01-01 实现账号表、邮箱规范化与 PBKDF2-HMAC-SHA256 校验；同一模块的写入、查找与限流使用同一邮箱规范化规则。会话层使用账号模块公开接口获取该规范化值，不重复实现。邮箱大小写变体共享唯一约束与限流桶。密码散列、盐和原始密码只留在校验边界。测试账号分别预置已验证启用学生、启用管理员、停用账号，生产迁移无测试凭据。
+I01-01 使用 I01-00 交付的账号表，实现邮箱规范化与密码校验；同一模块的写入、查找与限流使用同一邮箱规范化规则。复用账号模块的 `AccountEmail.normalize`（去除首尾空白，以 `Locale.ROOT` 转小写）；会话层使用账号模块公开接口获取规范化值，不重复实现。邮箱大小写变体共享唯一约束与限流桶。密码散列、盐和原始密码只留在校验边界。密码读写使用账号模块的 `AccountPasswordHash`：沿用 Project1 的 `pbkdf2-sha256$210000$<base64url 盐>$<base64url 摘要>`，随机盐 16 字节、摘要 32 字节，无 Base64 填充。I01-01 登录校验直接复用该实现。测试用例可另行创建停用账号；真实浏览器冒烟可用隔离库经 `db seed --demo` 创建的学生和管理员。默认 seed 与迁移不创建账号，正式管理员使用独立受控 `account create-admin`。
 
 I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`），应用通过公开接口访问账号；数据库外键指向账号 UUID。两者使用同一个 PostgreSQL 事务管理器，登录在账号行锁持有期间写入 guard。提交后才写 Redis 和发送成功 Cookie；Redis 写入失败则在后续事务撤销 guard 并返回 503。账号服务的独立测试使用接口替身；数据库结构只执行下表约定的正式迁移，不使用测试专用账号表。
 
@@ -81,7 +81,7 @@ I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `Account
 
 ## 双端共享工具的交付边界
 
-I01-00 负责人统一锁定两端使用的 TanStack Router／Query 版本及 Playwright，更新 workspace、两端依赖声明和 `frontend/pnpm-lock.yaml`。在公共基线提供根 `test:e2e` 及可分别运行两端的入口、两端的 Playwright 项目与本地启动配置，默认走同源假 API，不依赖 Java 后端、PG 或 Redis。入口随工具提交落地后，I01-03／04 各自在本端目录写用例；共享依赖升级或工具调整由维护人单独修改并同步，不在两个业务 PR 中分别处理。
+I01-00 负责人统一锁定两端使用的 TanStack Router／Query 版本及 Playwright，更新 workspace、两端依赖声明和 `frontend/pnpm-lock.yaml`。在公共基线提供根 `test:e2e` 及可分别运行两端的入口、两端的 Playwright 项目与本地启动配置，默认走同源假 API，不依赖 Java 后端、PG 或 Redis。已提供 `pnpm --dir frontend test:e2e` 和 `pnpm --dir frontend --filter <user-web|admin-web> test:e2e`。I01-03／04 各自在本端目录写用例；共享依赖升级或工具调整由维护人单独修改并同步，不在两个业务 PR 中分别处理。
 
 ## 公用样例与独立验收
 
