@@ -1,14 +1,20 @@
 package io.github.iy88.project2.maintenance;
 
+import java.util.HashSet;
 import java.util.List;
 
 import com.aliyun.sdk.service.oss2.OSSClient;
-import com.aliyun.sdk.service.oss2.models.DeleteObjectRequest;
+import com.aliyun.sdk.service.oss2.models.Delete;
+import com.aliyun.sdk.service.oss2.models.DeleteMultipleObjectsRequest;
+import com.aliyun.sdk.service.oss2.models.DeletedInfo;
 import com.aliyun.sdk.service.oss2.models.GetBucketAclRequest;
 import com.aliyun.sdk.service.oss2.models.GetBucketVersioningRequest;
 import com.aliyun.sdk.service.oss2.models.ListObjectsV2Request;
+import com.aliyun.sdk.service.oss2.models.ObjectIdentifier;
 
 final class OssInventory implements OssPurge.Inventory {
+    private static final int MAX_OBJECTS_PER_BATCH = 1000;
+
     private final OSSClient client;
     private final String bucket;
 
@@ -31,7 +37,7 @@ final class OssInventory implements OssPurge.Inventory {
 
     @Override
     public OssPurge.Page list(String continuationToken) {
-        var request = ListObjectsV2Request.newBuilder().bucket(bucket).maxKeys(1000L);
+        var request = ListObjectsV2Request.newBuilder().bucket(bucket).maxKeys((long) MAX_OBJECTS_PER_BATCH);
         if (continuationToken != null) {
             request.continuationToken(continuationToken);
         }
@@ -43,8 +49,29 @@ final class OssInventory implements OssPurge.Inventory {
     }
 
     @Override
-    public void delete(String key) {
-        client.deleteObject(DeleteObjectRequest.newBuilder().bucket(bucket).key(require(key)).build());
+    public void deleteBatch(List<String> keys) {
+        if (keys.isEmpty() || keys.size() > MAX_OBJECTS_PER_BATCH) {
+            throw new IllegalArgumentException("OSS deletion batch must contain between 1 and 1000 keys");
+        }
+        var objects = keys.stream().map(key -> ObjectIdentifier.newBuilder().key(require(key)).build()).toList();
+        var result = client.deleteMultipleObjects(DeleteMultipleObjectsRequest.newBuilder().bucket(bucket)
+                .delete(Delete.newBuilder().quiet(false).objects(objects).build()).build());
+        verifyDeletion(keys, result.deletedObjects());
+    }
+
+    private void verifyDeletion(List<String> keys, List<DeletedInfo> deleted) {
+        var remaining = new HashSet<>(keys);
+        if (deleted != null) {
+            for (var item : deleted) {
+                if (Boolean.TRUE.equals(item.deleteMarker()) || !remaining.remove(item.key())) {
+                    throw new IllegalStateException("Unexpected OSS batch deletion result for bucket " + bucket);
+                }
+            }
+        }
+        if (!remaining.isEmpty()) {
+            throw new IllegalStateException("OSS batch deletion incomplete for bucket " + bucket + ": "
+                    + remaining.size() + " of " + keys.size() + " objects not confirmed");
+        }
     }
 
     private static String require(String value) {

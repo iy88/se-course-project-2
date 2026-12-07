@@ -41,7 +41,7 @@ class OssPurgeTest {
         var inventory = org.mockito.Mockito.mock(OssPurge.Inventory.class);
         org.mockito.Mockito.when(inventory.list(null)).thenReturn(new OssPurge.Page(List.of(FIRST_KEY), NEXT));
         assertThrows(IllegalStateException.class, () -> OssPurge.run(inventory, true));
-        org.mockito.Mockito.verify(inventory).delete(FIRST_KEY);
+        org.mockito.Mockito.verify(inventory).deleteBatch(List.of(FIRST_KEY));
     }
 
     private static final class FakeInventory implements OssPurge.Inventory {
@@ -60,11 +60,11 @@ class OssPurgeTest {
         }
 
         @Override
-        public void delete(String key) {
-            if (failOnSecondKey && SECOND_KEY.equals(key)) {
+        public void deleteBatch(List<String> keys) {
+            if (failOnSecondKey && keys.contains(SECOND_KEY)) {
                 throw new IllegalStateException("AccessDenied");
             }
-            remaining.remove(key);
+            remaining.removeAll(keys);
         }
     }
 }

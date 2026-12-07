@@ -1,5 +1,6 @@
 package io.github.iy88.project2.maintenance;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 
@@ -7,7 +8,7 @@ final class OssPurge {
 
     interface Inventory {
         Page list(String continuationToken);
-        void delete(String key);
+        void deleteBatch(List<String> keys);
     }
 
     record Page(List<String> keys, String nextContinuationToken) {}
@@ -19,16 +20,17 @@ final class OssPurge {
         while (true) {
             var page = inventory.list(token);
             requireCompletePage(page);
-            if (confirmed && page.keys().stream().anyMatch(previousPage::contains)) {
-                throw new IllegalStateException("OSS still lists a deleted entry from the previous page");
-            }
-            previousPage.clear();
-            for (String key : page.keys()) {
-                if (confirmed) {
-                    deleteOnce(inventory, key, previousPage);
+            if (confirmed && !page.keys().isEmpty()) {
+                if (!Collections.disjoint(previousPage, page.keys())) {
+                    throw new IllegalStateException("OSS still lists a deleted entry from the previous page");
                 }
-                objects++;
+                previousPage = new HashSet<>(page.keys());
+                if (previousPage.size() != page.keys().size()) {
+                    throw new IllegalStateException("OSS listed a duplicate entry");
+                }
+                inventory.deleteBatch(page.keys());
             }
+            objects += page.keys().size();
             // After deleting a batch, drain the first page again rather than following an old token.
             String next = confirmed ? null : page.nextContinuationToken();
             if (confirmed ? page.keys().isEmpty() : next == null) {
@@ -45,13 +47,6 @@ final class OssPurge {
         if (page.nextContinuationToken() != null && page.keys().isEmpty()) {
             throw new IllegalStateException("OSS returned an empty truncated page");
         }
-    }
-
-    private static void deleteOnce(Inventory inventory, String key, HashSet<String> previousPage) {
-        if (!previousPage.add(key)) {
-            throw new IllegalStateException("OSS listed a duplicate entry");
-        }
-        inventory.delete(key);
     }
 
     private OssPurge() {}

@@ -179,8 +179,8 @@ class MaintenanceResetTest {
             order.verify(postgres).resetData();
             order.verify(rabbit).resetAndProvision();
             order.verify(redis).scan(any(ScanCursor.class), any(ScanArgs.class));
-            order.verify(material).delete(materialKey);
-            order.verify(qa).delete(attachmentKey);
+            order.verify(material).deleteBatch(List.of(materialKey));
+            order.verify(qa).deleteBatch(List.of(attachmentKey));
             order.verify(elasticsearch).clear(searchPreview);
             probe.verify(() -> MessagingProbe.verify(messaging));
             runtime.verify(() -> AsyncRuntimeInitializer.initialize(database));
