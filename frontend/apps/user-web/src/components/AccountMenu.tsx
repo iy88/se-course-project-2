@@ -15,11 +15,13 @@ const chevron = (
   </svg>
 );
 
+const closeDelay = 160;
+
 /**
- * Account entry: the avatar and display name open the personal menu. Hover opens it on desktop,
- * click or tap toggles it elsewhere, and Escape returns focus to the trigger.
+ * Open state and pointer/focus behaviour for the account menu. Hover opens it on desktop, click
+ * or tap toggles it elsewhere, and Escape returns focus to the trigger.
  */
-export function AccountMenu({ identity, signingOut, onSignOut }: Props) {
+function useAccountMenu() {
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -57,6 +59,21 @@ export function AccountMenu({ identity, signingOut, onSignOut }: Props) {
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [open]);
 
+  function close() {
+    cancelClose();
+    openedByHover.current = false;
+    setOpen(false);
+  }
+
+  function toggle() {
+    if (openedByHover.current) {
+      // The hover that preceded this click already opened the menu; keep it open.
+      openedByHover.current = false;
+      return;
+    }
+    setOpen((current) => !current);
+  }
+
   function handlePointerEnter(event: React.PointerEvent) {
     if (event.pointerType !== "mouse") {
       return;
@@ -76,22 +93,7 @@ export function AccountMenu({ identity, signingOut, onSignOut }: Props) {
     closeTimer.current = window.setTimeout(() => {
       openedByHover.current = false;
       setOpen(false);
-    }, 160);
-  }
-
-  function handleClick() {
-    if (openedByHover.current) {
-      // The hover that preceded this click already opened the menu; keep it open.
-      openedByHover.current = false;
-      return;
-    }
-    setOpen((current) => !current);
-  }
-
-  function close() {
-    cancelClose();
-    openedByHover.current = false;
-    setOpen(false);
+    }, closeDelay);
   }
 
   function handleKeyDown(event: React.KeyboardEvent) {
@@ -108,25 +110,92 @@ export function AccountMenu({ identity, signingOut, onSignOut }: Props) {
     }
   }
 
+  return {
+    open,
+    menuId,
+    root,
+    trigger,
+    close,
+    toggle,
+    handlePointerEnter,
+    handlePointerLeave,
+    handleKeyDown,
+    handleBlur,
+  };
+}
+
+function AccountPopover({
+  identity,
+  menuId,
+  signingOut,
+  onClose,
+  onSignOut,
+}: {
+  identity: Identity;
+  menuId: string;
+  signingOut: boolean;
+  onClose: () => void;
+  onSignOut: () => void;
+}) {
   const pending = identity.accessLevel === "PENDING_TEACHER";
+  return (
+    <div className="account-popover" id={menuId}>
+      <div className="account-identity">
+        <p className="account-identity-name">{identity.displayName}</p>
+        <p className="muted account-identity-email">{identity.email}</p>
+        <p className="account-tags">
+          <span className="tag">
+            {pending ? "教师资格审核中" : accessLevelLabel(identity.accessLevel)}
+          </span>
+        </p>
+      </div>
+      <div className="account-links">
+        {canUse(identity, "student") ? (
+          <Link to="/account" className="account-link" onClick={onClose}>
+            我的空间
+          </Link>
+        ) : null}
+        {pending ? (
+          <Link to="/pending" className="account-link" onClick={onClose}>
+            查看审核状态
+          </Link>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        className="account-signout"
+        onClick={() => {
+          onClose();
+          onSignOut();
+        }}
+        disabled={signingOut}
+      >
+        {signingOut ? "正在退出…" : "退出登录"}
+      </button>
+    </div>
+  );
+}
+
+export function AccountMenu({ identity, signingOut, onSignOut }: Props) {
+  const menu = useAccountMenu();
 
   return (
     <div
       className="account-menu"
-      ref={root}
-      onPointerEnter={handlePointerEnter}
-      onPointerLeave={handlePointerLeave}
-      onKeyDown={handleKeyDown}
-      onBlur={handleBlur}
+      ref={menu.root}
+      onPointerEnter={menu.handlePointerEnter}
+      onPointerLeave={menu.handlePointerLeave}
+      onKeyDown={menu.handleKeyDown}
+      onBlur={menu.handleBlur}
     >
       <button
-        ref={trigger}
+        ref={menu.trigger}
         type="button"
         className="account-trigger"
         aria-label={`账号菜单：${identity.displayName}`}
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        onClick={handleClick}
+        aria-expanded={menu.open}
+        aria-controls={menu.open ? menu.menuId : undefined}
+        onClick={menu.toggle}
       >
         <span className="avatar" aria-hidden="true">
           {identity.displayName.slice(0, 1)}
@@ -136,41 +205,14 @@ export function AccountMenu({ identity, signingOut, onSignOut }: Props) {
           {chevron}
         </span>
       </button>
-      {open ? (
-        <div className="account-popover" id={menuId}>
-          <div className="account-identity">
-            <p className="account-identity-name">{identity.displayName}</p>
-            <p className="muted account-identity-email">{identity.email}</p>
-            <p className="account-tags">
-              <span className="tag">
-                {pending ? "教师资格审核中" : accessLevelLabel(identity.accessLevel)}
-              </span>
-            </p>
-          </div>
-          <div className="account-links">
-            {canUse(identity, "student") ? (
-              <Link to="/account" className="account-link" onClick={close}>
-                我的空间
-              </Link>
-            ) : null}
-            {pending ? (
-              <Link to="/pending" className="account-link" onClick={close}>
-                查看审核状态
-              </Link>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            className="account-signout"
-            onClick={() => {
-              close();
-              onSignOut();
-            }}
-            disabled={signingOut}
-          >
-            {signingOut ? "正在退出…" : "退出登录"}
-          </button>
-        </div>
+      {menu.open ? (
+        <AccountPopover
+          identity={identity}
+          menuId={menu.menuId}
+          signingOut={signingOut}
+          onClose={menu.close}
+          onSignOut={onSignOut}
+        />
       ) : null}
     </div>
   );
