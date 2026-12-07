@@ -41,7 +41,7 @@ class OssInventoryTest {
         when(client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(result);
 
         var inventory = new OssInventory(client, "test-bucket");
-        var entries = inventory.list(null).items();
+        var entries = inventory.list(null).keys();
         assertEquals(List.of("project2/dev/key", "project2/dev2/key", "root-key"),
                 entries);
         entries.forEach(inventory::delete);
