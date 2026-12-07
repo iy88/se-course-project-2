@@ -36,7 +36,7 @@ export function AppShell() {
   const guarded = isProtectedPath(pathname);
   // Public pages keep their content: a failed identity check becomes a body notice, never a
   // header error, and the guarded panel stays the only prompt on guarded pages.
-  const accountEntry = ["/login", "/register", "/forgot-password", "/activate-teacher"].includes(
+  const accountEntry = ["/login", "/register", "/forgot-password", "/activate"].includes(
     pathname.replace(/\/$/, ""),
   );
   const publicFailure = !guarded && !accountEntry && session.status === "unavailable";

@@ -19,6 +19,7 @@ import { HomePage } from "./pages/HomePage";
 import { LoginPage, loginNoticeOf } from "./pages/LoginPage";
 import { PendingPage } from "./pages/PendingPage";
 import { TeacherPage } from "./pages/TeacherPage";
+import { TeacherActivationPage } from "./pages/TeacherActivationPage";
 
 type RouterContext = { queryClient: QueryClient };
 
@@ -128,12 +129,17 @@ const recoveryRoute = createRoute({
 });
 const invitationRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/activate-teacher",
-  validateSearch: redirectSearch,
-  component: () => (
-    <AccountEntryPage mode="invite" redirectTo={invitationRoute.useSearch().redirect} />
-  ),
+  path: "/activate",
+  validateSearch: (search: Record<string, unknown>): { token?: string } => ({
+    token: typeof search.token === "string" ? search.token : undefined,
+  }),
+  component: InvitationRouteComponent,
 });
+
+function InvitationRouteComponent() {
+  return <TeacherActivationPage incomingToken={invitationRoute.useSearch().token} />;
+}
+
 const qualificationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/teacher-qualification-applications",

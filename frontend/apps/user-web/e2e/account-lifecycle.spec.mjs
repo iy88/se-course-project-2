@@ -98,35 +98,6 @@ test("recovery uses the returned ID and preserves idempotency on transport retry
   expect(keys[0]).toBe(keys[1]);
 });
 
-test("teacher activation fixes verification purpose on both entry writes", async ({
-  page,
-}, info) => {
-  await createAccountDouble().attach(page);
-  await page.route("**/api/v1/account/email-verifications", (route) => {
-    expect(route.request().postDataJSON()).toEqual({ purpose: "INVITE_TEACHER", email });
-    return ok(route, cooldown, 202);
-  });
-  await page.route("**/api/v1/account/invitations/activate", (route) => {
-    expect(route.request().postDataJSON()).toEqual({
-      purpose: "INVITE_TEACHER",
-      email,
-      verificationCode: "123456",
-      displayName: "小周",
-      password,
-    });
-    return ok(route, { accountId: id, email }, 201);
-  });
-  await page.goto("/activate-teacher");
-  await expect(page.getByRole("heading", { name: "激活教师账号" })).toBeVisible();
-  await page.screenshot({ path: info.outputPath("activation.png"), fullPage: true });
-  await page.getByLabel("邮箱").fill(email);
-  await page.getByRole("button", { name: "发送验证码" }).click();
-  await expect(page.getByText("验证码发送请求已提交。若该邮箱可用，请查收邮件。")).toBeVisible();
-  await fields(page);
-  await page.getByRole("button", { name: "激活账号" }).click();
-  await expect(page.getByText("教师账号已激活，请登录。")).toBeVisible();
-});
-
 async function signedIn(page) {
   const server = createAccountDouble();
   server.signInAs(email);

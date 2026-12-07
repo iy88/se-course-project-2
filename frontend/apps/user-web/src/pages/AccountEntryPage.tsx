@@ -8,6 +8,7 @@ import { AccountCard } from "../components/SiteFrame";
 import { LoadingScreen, RetryPanel } from "../components/StatusPanel";
 import {
   accountError,
+  asLimit,
   CodeField,
   displayName,
   emailAddress,
@@ -23,7 +24,7 @@ import {
   value,
 } from "../features/account/form";
 
-type EntryMode = "register" | "recover" | "invite";
+type EntryMode = "register" | "recover";
 type Props = { mode: EntryMode; redirectTo?: string };
 const text = {
   register: {
@@ -38,20 +39,12 @@ const text = {
     button: "重置密码",
     done: "reset",
   },
-  invite: {
-    title: "激活教师账号",
-    intro: "仅限收到管理员邀请的教师，请使用受邀邮箱完成验证。",
-    button: "激活账号",
-    done: "activated",
-  },
 } as const;
 
 type EntryContext = components["schemas"]["EntryContext"];
 type Receipt = { email: string; verificationId: string };
 type RequestKeys = ReturnType<typeof useRequestKeys>;
 type ReadyProps = Props & { entry: EntryContext };
-const asLimit = (input: unknown) =>
-  typeof input === "number" && Number.isSafeInteger(input) && input > 0 ? input : undefined;
 
 export function AccountEntryPage({ mode, redirectTo }: Props) {
   const entry = useQuery(entryContextQuery);
@@ -95,8 +88,10 @@ async function sendVerification(
       receipt: { email: address, verificationId: item.verificationId },
     };
   }
-  const purpose = mode === "invite" ? "INVITE_TEACHER" : "REGISTER";
-  const result = await api.account.requestEntryCode({ email: address, purpose }, csrfToken);
+  const result = await api.account.requestEntryCode(
+    { email: address, purpose: "REGISTER" },
+    csrfToken,
+  );
   return { seconds: result.resendAfterSeconds };
 }
 
@@ -129,8 +124,7 @@ async function completeEntry(
     displayName: displayName(value(values, "displayName"), asLimit(limits.displayNameMaxLength)),
     password,
   };
-  if (mode === "register") await api.account.register(body, csrfToken);
-  else await api.account.activateInvitation({ ...body, purpose: "INVITE_TEACHER" }, csrfToken);
+  await api.account.register(body, csrfToken);
 }
 
 function useEntryFlow({ mode, redirectTo, entry }: ReadyProps) {

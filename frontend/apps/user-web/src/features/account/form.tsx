@@ -99,6 +99,10 @@ export function value(data: FormData, name: string) {
   return String(data.get(name) ?? "");
 }
 
+export function asLimit(input: unknown) {
+  return typeof input === "number" && Number.isSafeInteger(input) && input > 0 ? input : undefined;
+}
+
 export function readPassword(data: FormData, min = 12, max = 256) {
   const password = value(data, "password");
   const length = [...password].length;

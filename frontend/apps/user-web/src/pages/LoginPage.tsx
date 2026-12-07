@@ -108,7 +108,7 @@ function LoginForm({ redirectTo }: Pick<Props, "redirectTo">) {
         <Link to="/register" search={{ redirect: redirectTo }} className="button button-secondary">
           注册账号
         </Link>
-        <Link to="/activate-teacher" search={{ redirect: redirectTo }} className="login-invite">
+        <Link to="/activate" search={{}} className="login-invite">
           已收到教师邀请？去激活
         </Link>
       </div>
