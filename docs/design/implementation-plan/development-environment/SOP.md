@@ -41,7 +41,7 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
 
 ### PostgreSQL 与 Redis（Windows 可用 WSL）
 
-- PostgreSQL 18：Ubuntu WSL 可用 [PGDG 官方源](https://www.postgresql.org/download/linux/ubuntu/)，安装 `postgresql-18` 和 `postgresql-18-pgvector`。已有旧主版本时，安装新版不会搬数据；先用 `pg_lsclusters` 确认预期实例、状态和端口。首次 Project2 专用库由 `db init` 建库、启用 `vector` 并运行 Flyway，不用先手工建空库。切换到顺序编号的 Flyway 基线时，不保留旧专用开发库；停应用后删除该库，沿用原 `DATABASE_URL` 执行 `db init`，仅需要演示数据时再执行 `db seed`。不要手改 Flyway 历史或使用统一 `reset`。此步骤仅适用于可丢弃的本机专用开发库，不用于生产或共享库。
+- PostgreSQL 18：Ubuntu WSL 可用 [PGDG 官方源](https://www.postgresql.org/download/linux/ubuntu/)，安装 `postgresql-18` 和 `postgresql-18-pgvector`。已有旧主版本时，安装新版不会搬数据；先用 `pg_lsclusters` 确认预期实例、状态和端口。首次 Project2 专用库由 `db init` 建库、启用 `vector` 并运行 Flyway，不用先手工建空库。切换到顺序编号的 Flyway 基线时，不保留旧专用开发库；停应用后删除该库，沿用原 `DATABASE_URL` 执行 `db init`，接着执行 `db seed`，作为本地真实测试的共同起点。不要手改 Flyway 历史或使用统一 `reset`。此步骤仅适用于可丢弃的本机专用开发库，不用于生产或共享库。
 - Redis 8：按 [Redis 官方安装说明](https://redis.io/docs/latest/operate/oss_and_stack/install/install-redis/) 启动选定实例。用 `redis-cli ping` 验证 `PONG`；给当前 checkout 设独立 `REDIS_NAMESPACE`，不使用 `FLUSHALL`。
 - 后端若跑在 Windows，用 `Test-NetConnection 127.0.0.1 -Port 5432` 和 `-Port 6379` 从 PowerShell 验证，使用真实端口；再验证登录与服务版本，防止连到另一个实例。WSL 关闭，里面的实例也会停；自动启动取决于服务配置及 WSL 生命周期。见 [WSL 网络](https://learn.microsoft.com/windows/wsl/networking) 和 [systemd](https://learn.microsoft.com/windows/wsl/systemd)。不为排障开放到公网。
 
@@ -60,9 +60,11 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
    java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.dev --admin-user YOUR_ES_ADMIN
    ```
 
-   `db init` 会同时初始化异步运行状态，不需要再 seed 才能启动。需要真实登录演示时，另执行 `db seed --env-file=backend/.env.dev`。账号为 `student@example.test`、`admin@example.test`，各自的随机密码只写到命令返回路径指向的私有 manifest。正式管理员命令见 [README](../../../../README.md#本地-postgresqlredis-和示例数据)。开发环境初始化无需执行统一 `reset`，不要指向正式生产库。
+   `db init` 会同时初始化异步运行状态，不需要再 seed 才能启动。准备本地真实测试时，初始化依赖后执行 `db seed --env-file=backend/.env.dev`；教学项目生产发布使用同一入口。账号为 `student@example.test`、`admin@example.test`，各自的随机密码只写到命令返回路径指向的私有 manifest。正式管理员命令见 [README](../../../../README.md#本地-postgresqlredis-和示例数据)。开发环境初始化无需执行统一 `reset`，不要指向正式生产库。
 
 ## 4. 最小验收
+
+真实登录用本次 seed 的私有 manifest，不用假 API 响应代替。账号与会话端点完成后，任选一端跑通登录 → 刷新恢复身份 → 退出 → 再访问受保护入口被拒。若选择管理端，用演示管理员账号；换端调试前清除本地 Cookie 或使用独立浏览器会话。两端的假 API 浏览器测试仍各自执行。
 
 - 用 [README 的开发启动方式](../../../../README.md#本地开发)：macOS 执行 `./scripts/daemon.sh start --env-file=backend/.env.dev`，Windows 执行 `.\scripts\daemon.ps1 start --env-file=backend/.env.dev`。核对后端 `http://127.0.0.1:8080/actuator/health` 为 UP，双端 `3000`／`3001` 能访问。健康接口通过不能代替 RabbitMQ、ES 的独立验证。
 - 在实际启动后端的环境记录测试提交、各依赖版本、地址与端口、原生／WSL／容器方式及 ES 堆，不记密码。退出用对应脚本 `stop`，保留依赖数据；隔离集成测试用自己的测试库、前缀、vhost 或测试节点，不直接指向当前日常开发数据。

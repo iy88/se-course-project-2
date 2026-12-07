@@ -115,7 +115,9 @@ class PostgresqlIT {
         assertTrue(AccountPasswordHash.matches(password, (String) saved.get("password_hash")));
         assertFalse(AccountPasswordHash.matches(demoPassword.toCharArray(), (String) saved.get("password_hash")));
 
-        assertDemoManifest(production, jdbc);
+        Path local = production.resolveSibling(".env.local-demo");
+        Files.writeString(local, Files.readString(production).replace("APP_ENV=prod", "APP_ENV=dev"));
+        assertDemoManifest(local, production, jdbc);
         assertEquals(List.of("ADMIN", "STUDENT"), jdbc.queryForList("""
                 SELECT role FROM public.account WHERE email_normalized IN (?, ?) ORDER BY role
                 """, String.class, AccountSetup.DEMO_ADMIN, AccountSetup.DEMO_STUDENT));
@@ -123,7 +125,7 @@ class PostgresqlIT {
                 settings, AccountSetup.DEMO_STUDENT, "Do not promote", password));
     }
 
-    private void assertDemoManifest(Path file, JdbcTemplate jdbc) throws Exception {
+    private void assertDemoManifest(Path file, Path production, JdbcTemplate jdbc) throws Exception {
         String result = runDemoSeed(file);
         String prefix = "Demo accounts inserted: 2; credential manifest: ";
         assertTrue(result.startsWith(prefix));
@@ -143,7 +145,7 @@ class PostgresqlIT {
         if (Files.getFileStore(manifest).supportsFileAttributeView("posix")) {
             assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(manifest));
         }
-        assertEquals("No new demo accounts; existing credentials unchanged", runDemoSeed(file));
+        assertEquals("No new demo accounts; existing credentials unchanged", runDemoSeed(production));
         try (var files = Files.list(manifest.getParent())) {
             assertEquals(List.of(manifest), files.toList());
         }
