@@ -19,10 +19,6 @@ const capabilitiesByAccessLevel: Record<AccessLevel, readonly Capability[]> = {
   ADMIN: ["student", "teacher"],
 };
 
-export function capabilitiesOf(identity: Identity): readonly Capability[] {
-  return capabilitiesByAccessLevel[identity.accessLevel];
-}
-
 export function canUse(identity: Identity, capability: Capability): boolean {
   return capabilitiesByAccessLevel[identity.accessLevel].includes(capability);
 }
