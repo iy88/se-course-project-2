@@ -71,7 +71,7 @@ public class AccountEnrollment {
     @Transactional
     public Summary activate(CreationRequest request, Purpose purpose, EntryContext entry) {
         if (purpose != Purpose.INVITE_TEACHER && purpose != Purpose.INVITE_ADMIN) {
-            throw AccountLifecycleRules.input("purpose");
+            throw AccountLifecycleFailure.input("purpose");
         }
         String email = AccountLifecycleRules.email(request.email());
         String displayName = AccountLifecycleRules.name(request.displayName());
