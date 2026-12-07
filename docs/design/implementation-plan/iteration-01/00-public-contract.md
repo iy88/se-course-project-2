@@ -1,8 +1,8 @@
 # I01-00 首轮账号与会话公共契约
 
-> 本页定义首批账号与会话的事务边界。全生命周期的接口、生成类型、客户端和测试样例见[共同输入与覆盖表](06-account-lifecycle.md#公共契约先行四人仍可并行)。
+> 本页定义账号与会话的公共事务边界、HTTP 接口和双端消费约定。
 
-维护人袁尚峰。输入为 Issue #43 验收的 `main@0c457d3`、[账号与身份接口](../../detailed-design/interfaces/账号与身份.md)、[共享接口约定](../../detailed-design/02-共享接口约定.md)及[账号资格与身份接入](../../detailed-design/key-designs/账号资格与身份接入.md)。范围为已存在账号的 A-00、A-02、A-03、A-04，以及两端入口和服务端权限检查。
+维护人袁尚峰。输入为 Issue #43 验收的 `main@0c457d3`、[账号与身份接口](../../detailed-design/interfaces/账号与身份.md)、[共享接口约定](../../detailed-design/02-共享接口约定.md)及[账号资格与身份接入](../../detailed-design/key-designs/账号资格与身份接入.md)。首批提供 A-00、A-02～A-04。完整操作见下方共同输入；实现归属见 01～04 任务卡。
 
 ## 提供方与消费方
 
@@ -55,6 +55,13 @@ I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `Account
 入口签发默认每 IP 每分钟 60 次；登录默认每 10 分钟 IP 60 次、规范化邮箱及签名入口各 10 次，两端与实例共享 Redis 配额。A-02 先验证入口，语义校验和限流均须在凭据检查前完成；请求被限流时不会建立会话。429 返回整数秒 `Retry-After`，取触发限制中最晚解除的时间。共享客户端在 429 时将合法正整数秒数映射到 `ApiError.retryAfterSeconds`。响应头缺失或不合法时字段为 `undefined`，客户端只提示稍后手动重试，不估算等待时间或自动重放登录。
 
 `IdentityView` 的公共字段为 `accountId`（UUID 字符串）、`displayName`、`email`、`accessLevel`、`role`（`STUDENT/TEACHER/ADMIN`）、`teacherQualificationStatus`（`NONE/PENDING/APPROVED/REJECTED`）、`accountStatus`（成功仅 `ENABLED`）、`revision`（正整数，依现有 OpenAPI）及 `session:{issuedAt,absoluteExpiresAt,idleExpiresAt}`（带时区时间戳）。响应排除凭据版本、内部会话 ID 和令牌。
+
+## 全生命周期共同输入
+
+- [OpenAPI](../../../../backend/backend-app/src/main/resources/static/openapi.json) 定义 A-00～A-28 的 28 个 HTTP 操作；A-17 为进程内交接。扩展操作随各任务实现。共同字段和请求规则包括角色、修订号、分页、错误、`Retry-After`、`Idempotency-Key` 和 `If-Match`。
+- 双端共用 `@project2/contracts`、`@project2/api-client` 的 `account`／`adminAccounts`，以及 `@project2/contracts/account-fixtures` 的合成样例。入口 CSRF 与会话 CSRF 分别使用；同一操作重试复用幂等键；头像使用签名 URL 直传。
+- A-13／A-14 交付账户基础视图与稳定分页，LLM 额度字段、筛选与排序随 A-29～A-32 交付。受控管理员开通由公共契约维护人对齐维护命令、投递和激活流程；演示账号由 seed 提供。
+- [账号任务](01-account-persistence.md)拥有账号写入与锁，[安全任务](02-session-api.md)拥有验证码、投递与会话撤销。注册／激活在原账号事务消费验证码；改密／重置／换绑在账号锁下同时更新凭据及撤销 guard；身份写入与 A-17 Outbox 同事务。各模块写入自己负责的表，端口随分工交付。
 
 ## Cookie、续期及撤销
 
