@@ -82,3 +82,67 @@ export function parseApplicationSearch(search: Record<string, unknown>): Applica
     applicationStatus: oneOf(search.applicationStatus, applicationStatuses),
   };
 }
+
+const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
+
+/** A management entry this SPA serves, together with the list filters in its address. */
+export type RestoreTarget =
+  | { kind: "accounts"; search: AccountSearch }
+  | { kind: "account-detail"; accountId: string }
+  | { kind: "applications"; search: ApplicationSearch }
+  | { kind: "application-detail"; applicationId: string }
+  | { kind: "invite-teacher" };
+
+function pathOf(target: string): string {
+  const index = target.indexOf("?");
+  return index < 0 ? target : target.slice(0, index);
+}
+
+function queryOf(target: string): Record<string, unknown> {
+  const index = target.indexOf("?");
+  return index < 0 ? {} : Object.fromEntries(new URLSearchParams(target.slice(index + 1)));
+}
+
+/**
+ * Restores only a management entry this SPA serves, with the filters that were in the address.
+ * Anything else (external address, unknown route, malformed object id) falls back to the account
+ * list, so a requested target can never point outside this application.
+ */
+export function parseRestoreTarget(requested: string | undefined): RestoreTarget {
+  const fallback: RestoreTarget = { kind: "accounts", search: parseAccountSearch({}) };
+  if (!requested || !requested.startsWith("/") || requested.startsWith("//")) {
+    return fallback;
+  }
+  const path = pathOf(requested);
+  const query = queryOf(requested);
+  if (path === "/accounts") {
+    return { kind: "accounts", search: parseAccountSearch(query) };
+  }
+  if (path === "/teacher-applications") {
+    return { kind: "applications", search: parseApplicationSearch(query) };
+  }
+  if (path === "/invite-teacher") {
+    return { kind: "invite-teacher" };
+  }
+  const account = /^\/accounts\/([^/]+)$/u.exec(path);
+  if (account && uuidPattern.test(account[1])) {
+    return { kind: "account-detail", accountId: account[1] };
+  }
+  const application = /^\/teacher-applications\/([^/]+)$/u.exec(path);
+  if (application && uuidPattern.test(application[1])) {
+    return { kind: "application-detail", applicationId: application[1] };
+  }
+  return fallback;
+}
+
+/** Address of the guarded entry a visitor asked for, kept for the post sign-in restore. */
+export function targetOf(pathname: string, search: Record<string, unknown>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(search)) {
+    if (typeof value === "string" || typeof value === "number") {
+      params.set(key, String(value));
+    }
+  }
+  const query = params.toString();
+  return query === "" ? pathname : `${pathname}?${query}`;
+}

@@ -11,32 +11,33 @@ import {
 } from "../identity";
 import { apiErrorMessage } from "../messages";
 import { limitOf } from "../limits";
+import { parseRestoreTarget, type RestoreTarget } from "../search";
 
-const managementEntries = ["/accounts", "/teacher-applications", "/invite-teacher"] as const;
-
-type ManagementEntry = (typeof managementEntries)[number];
-
-/** Restores only a management entry this SPA knows; anything else falls back to the account list. */
-function restoreTarget(requested: string | undefined): ManagementEntry {
-  return managementEntries.find((entry) => entry === requested) ?? "/accounts";
-}
-
-/** Opens the restored entry with the default list state of that entry. */
+/** Opens the restored management entry, keeping the object and list filters of the address. */
 function useRestoreNavigation() {
   const navigate = useNavigate();
-  return async (target: ManagementEntry) => {
-    switch (target) {
-      case "/teacher-applications":
+  return async (target: RestoreTarget) => {
+    switch (target.kind) {
+      case "account-detail":
         await navigate({
-          to: "/teacher-applications",
-          search: { page: 1, size: 20, sort: "submittedAt,asc" },
+          to: "/accounts/$accountId",
+          params: { accountId: target.accountId },
         });
         return;
-      case "/invite-teacher":
+      case "applications":
+        await navigate({ to: "/teacher-applications", search: target.search });
+        return;
+      case "application-detail":
+        await navigate({
+          to: "/teacher-applications/$applicationId",
+          params: { applicationId: target.applicationId },
+        });
+        return;
+      case "invite-teacher":
         await navigate({ to: "/invite-teacher" });
         return;
       default:
-        await navigate({ to: "/accounts", search: { page: 1, size: 20, sort: "createdAt,desc" } });
+        await navigate({ to: "/accounts", search: target.search });
     }
   };
 }
@@ -68,7 +69,7 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
         await navigate({ to: "/forbidden" });
         return;
       }
-      await restore(restoreTarget(redirectTo));
+      await restore(parseRestoreTarget(redirectTo));
     } catch (failure) {
       setError(failure);
     } finally {

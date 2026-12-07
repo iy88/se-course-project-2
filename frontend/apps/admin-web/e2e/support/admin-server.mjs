@@ -304,12 +304,6 @@ function signOut(state) {
   return { status: 204 };
 }
 
-function requestEntryCode(state) {
-  const injected = takeFailure(state, "resend");
-  if (injected) return injectedResponse(injected);
-  return ok(202, { resendAfterSeconds: 60 });
-}
-
 function listAccounts(state, request) {
   const admin = requireAdmin(state);
   if (isFailure(admin)) return admin;
@@ -456,7 +450,6 @@ const routes = [
   ["POST", /^\/account\/session$/, signIn],
   ["GET", /^\/account\/session$/, currentSession],
   ["DELETE", /^\/account\/session$/, signOut],
-  ["POST", /^\/account\/email-verifications$/, requestEntryCode],
   ["GET", /^\/admin\/accounts$/, listAccounts],
   ["POST", /^\/admin\/accounts\/teachers$/, inviteTeacher],
   ["GET", /^\/admin\/accounts\/([0-9a-f-]+)$/, accountDetail],

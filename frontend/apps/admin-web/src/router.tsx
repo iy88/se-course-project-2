@@ -18,24 +18,44 @@ import { ApplicationsPage } from "./pages/ApplicationsPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { InviteTeacherPage } from "./pages/InviteTeacherPage";
 import { SignInPage } from "./pages/SignInPage";
-import { parseAccountSearch, parseApplicationSearch } from "./search";
+import { parseAccountSearch, parseApplicationSearch, parseRestoreTarget, targetOf } from "./search";
+import type { RestoreTarget } from "./search";
 
 type RouterContext = { queryClient: QueryClient };
 
 /**
  * Waits for the identity check before a management route renders. An anonymous visitor is sent to
- * the sign-in page with the requested in-app target; a signed-in non-administrator is sent to the
- * refusal page, so no management view is ever rendered for that session.
+ * the sign-in page with the requested in-app target, filters included; a signed-in non-administrator
+ * is sent to the refusal page, so no management view is ever rendered for that session.
  */
-async function requireAdministrator(queryClient: QueryClient, pathname: string): Promise<Identity> {
+async function requireAdministrator(queryClient: QueryClient, target: string): Promise<Identity> {
   const identity = await queryClient.ensureQueryData(identityQuery);
   if (!identity) {
-    throw redirect({ to: "/sign-in", search: { redirect: pathname } });
+    throw redirect({ to: "/sign-in", search: { redirect: target } });
   }
   if (!isAdministrator(identity)) {
     throw redirect({ to: "/forbidden" });
   }
   return identity;
+}
+
+/** Sends the visitor back to the entry the address asked for, defaulting to the account list. */
+function redirectFor(target: RestoreTarget) {
+  switch (target.kind) {
+    case "account-detail":
+      return redirect({ to: "/accounts/$accountId", params: { accountId: target.accountId } });
+    case "applications":
+      return redirect({ to: "/teacher-applications", search: target.search });
+    case "application-detail":
+      return redirect({
+        to: "/teacher-applications/$applicationId",
+        params: { applicationId: target.applicationId },
+      });
+    case "invite-teacher":
+      return redirect({ to: "/invite-teacher" });
+    default:
+      return redirect({ to: "/accounts", search: target.search });
+  }
 }
 
 function RouteFailure({ error }: ErrorComponentProps) {
@@ -87,10 +107,11 @@ const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in",
   validateSearch: signInSearch,
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, search }) => {
     const identity = await context.queryClient.ensureQueryData(identityQuery);
+    // An administrator who opens the sign-in entry still lands on the requested management target.
     if (identity && isAdministrator(identity)) {
-      throw redirect({ to: "/accounts", search: { page: 1, size: 20, sort: "createdAt,desc" } });
+      throw redirectFor(parseRestoreTarget(search.redirect));
     }
   },
   component: SignInRoute,
@@ -112,7 +133,7 @@ const accountsRoute = createRoute({
   path: "/accounts",
   validateSearch: parseAccountSearch,
   beforeLoad: async ({ context, location }) => {
-    await requireAdministrator(context.queryClient, location.pathname);
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
   },
   component: AccountsRoute,
   errorComponent: RouteFailure,
@@ -127,7 +148,7 @@ const accountDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/accounts/$accountId",
   beforeLoad: async ({ context, location }) => {
-    await requireAdministrator(context.queryClient, location.pathname);
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
   },
   component: AccountDetailRoute,
   errorComponent: RouteFailure,
@@ -142,7 +163,7 @@ const applicationsRoute = createRoute({
   path: "/teacher-applications",
   validateSearch: parseApplicationSearch,
   beforeLoad: async ({ context, location }) => {
-    await requireAdministrator(context.queryClient, location.pathname);
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
   },
   component: ApplicationsRoute,
   errorComponent: RouteFailure,
@@ -157,7 +178,7 @@ const applicationDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/teacher-applications/$applicationId",
   beforeLoad: async ({ context, location }) => {
-    await requireAdministrator(context.queryClient, location.pathname);
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
   },
   component: ApplicationDetailRoute,
   errorComponent: RouteFailure,
@@ -167,7 +188,7 @@ const inviteTeacherRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/invite-teacher",
   beforeLoad: async ({ context, location }) => {
-    await requireAdministrator(context.queryClient, location.pathname);
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
   },
   component: InviteTeacherPage,
   errorComponent: RouteFailure,

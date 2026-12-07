@@ -122,18 +122,26 @@ test("教师资格审批", async ({ page }) => {
   await shot(page, "17-application-already-decided");
 });
 
-test("教师邀请与重发", async ({ page }) => {
+test("教师邀请提交", async ({ page }) => {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
   await page.goto("/invite-teacher");
   await page.getByLabel("教师邮箱").fill("new.teacher@example.test");
-  await page.getByRole("button", { name: "发送邀请" }).click();
-  await page.getByText("邀请已发送到该邮箱。").waitFor();
-  await shot(page, "18-invite-teacher-sent");
+  await page.getByRole("button", { name: "提交邀请" }).click();
+  await page.getByText("邀请已提交，邮件将异步送达。").waitFor();
+  await shot(page, "18-invite-teacher-submitted");
+});
 
-  await page.getByRole("button", { name: "重发邀请码" }).click();
-  await page.getByText("邀请码已重新发送。").waitFor();
-  await shot(page, "19-invite-teacher-resend");
+test("登录恢复原账号详情深链", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  await page.goto(`/accounts/${server.accountIds.student}`);
+  await page.getByRole("heading", { name: "管理员登录" }).waitFor();
+  await shot(page, "23-deep-link-sign-in");
+  await page.getByLabel("邮箱").fill("admin@example.test");
+  await page.getByLabel("密码").fill("mock-pass-1234");
+  await page.getByRole("button", { name: "登录" }).click();
+  await page.getByRole("heading", { name: "账号详情" }).waitFor();
+  await shot(page, "24-deep-link-restored-account");
 });
 
 test("退出后回到登录页", async ({ page }) => {

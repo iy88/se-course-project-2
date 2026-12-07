@@ -1,31 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { components } from "@project2/api-client";
-import { LoadingScreen, Notice } from "../components/StatusPanel";
-import { entryContextQuery } from "../identity";
-import { useInviteTeacher, useResendInvitationCode } from "../hooks/use-invitation";
+import { Notice } from "../components/StatusPanel";
+import { useInviteTeacher } from "../hooks/use-invitation";
 import { apiErrorMessage } from "../messages";
 
 type Invitation = components["schemas"]["TeacherInvitation"];
 
 export function InviteTeacherPage() {
-  const entry = useQuery(entryContextQuery);
   const invite = useInviteTeacher();
-  const resend = useResendInvitationCode();
   const [email, setEmail] = useState("");
   const [invitation, setInvitation] = useState<Invitation | undefined>(undefined);
-  const [cooldown, setCooldown] = useState(0);
   const [error, setError] = useState<unknown>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
-
-  // The server publishes the remaining cooldown; the page only counts it down for the operator.
-  useEffect(() => {
-    if (cooldown <= 0) {
-      return;
-    }
-    const timer = window.setTimeout(() => setCooldown((value) => Math.max(0, value - 1)), 1000);
-    return () => window.clearTimeout(timer);
-  }, [cooldown]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,31 +20,11 @@ export function InviteTeacherPage() {
     try {
       const created = await invite.mutateAsync(email.trim());
       setInvitation(created);
-      setNotice("邀请已发送到该邮箱。");
+      // A 202 means accepted: the invitation mail is delivered asynchronously by the server.
+      setNotice("邀请已提交，邮件将异步送达。");
     } catch (failure) {
       setError(failure);
     }
-  }
-
-  async function resendCode() {
-    const token = entry.data?.csrfToken;
-    setError(undefined);
-    setNotice(undefined);
-    if (!token) {
-      setError(new Error("缺少入口上下文"));
-      return;
-    }
-    try {
-      const cooldownResult = await resend.mutateAsync({ email: email.trim(), entryToken: token });
-      setCooldown(cooldownResult.resendAfterSeconds);
-      setNotice("邀请码已重新发送。");
-    } catch (failure) {
-      setError(failure);
-    }
-  }
-
-  if (entry.isPending) {
-    return <LoadingScreen label="正在准备邀请…" />;
   }
 
   return (
@@ -81,15 +47,7 @@ export function InviteTeacherPage() {
         </label>
         <div className="filters-actions">
           <button type="submit" className="button button-primary" disabled={invite.isPending}>
-            发送邀请
-          </button>
-          <button
-            type="button"
-            className="button"
-            disabled={resend.isPending || cooldown > 0 || email.trim() === ""}
-            onClick={() => void resendCode()}
-          >
-            {cooldown > 0 ? `重发（${cooldown} 秒后）` : "重发邀请码"}
+            提交邀请
           </button>
         </div>
       </form>

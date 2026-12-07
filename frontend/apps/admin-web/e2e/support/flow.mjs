@@ -8,9 +8,17 @@ export const PASSWORD = "mock-pass-1234";
 export const APPLICATION_BASE = "/teacher-applications";
 export const ACCOUNTS_BASE = "/accounts";
 
-/** Fills and submits the management sign-in form. */
-export async function signIn(page, { email = ADMIN_EMAIL, password = PASSWORD } = {}) {
-  await page.goto("/sign-in");
+/**
+ * Fills and submits the management sign-in form. `navigate: false` keeps the address the browser
+ * already opened, which is required when the test checks the post sign-in restore of that address.
+ */
+export async function signIn(
+  page,
+  { email = ADMIN_EMAIL, password = PASSWORD, navigate = true } = {},
+) {
+  if (navigate) {
+    await page.goto("/sign-in");
+  }
   await page.getByLabel("邮箱").fill(email);
   await page.getByLabel("密码").fill(password);
   await page.getByRole("button", { name: "登录" }).click();
