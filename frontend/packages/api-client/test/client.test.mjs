@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { accountLifecycleFixtures } from "@project2/contracts/account-fixtures";
 import { test } from "node:test";
 import axios, { AxiosError } from "axios";
 import { ApiError, createApiClient } from "../src/index.ts";
@@ -129,4 +131,86 @@ test("exposes positive Retry-After seconds on entry and login rate limits", asyn
   status = 503;
   retryAfter = "23";
   await assert.rejects(account.entryContext(), { status: 503, retryAfterSeconds: undefined });
+});
+
+test("lifecycle requests keep entry and session CSRF separate and carry conditional headers", async (t) => {
+  t.mock.method(
+    axios,
+    "create",
+    (config) =>
+      new axios.Axios({
+        ...axios.defaults,
+        ...config,
+        adapter: async (c) => ({ data: c, status: 200, headers: {}, config: c }),
+      }),
+  );
+  const { account, adminAccounts } = createApiClient();
+  const entry = await account.requestPasswordResetCode(
+    { email: "learner@example.test", purpose: "PASSWORD_RESET" },
+    "entry-token",
+    "reset-request",
+  );
+  assert.equal(entry.headers.get("Idempotency-Key"), "reset-request");
+  assert.equal(entry.headers.get("X-CSRF-Token"), "entry-token");
+  assert.equal(entry.withXSRFToken, false);
+  const change = await account.requestEmailChangeCodes(
+    { email: "new@example.test", purpose: "EMAIL_CHANGE" },
+    "change-request",
+  );
+  assert.equal(change.headers.get("Idempotency-Key"), "change-request");
+  assert.equal(change.headers.has("X-CSRF-Token"), false);
+  assert.equal(change.withXSRFToken, true);
+  const remove = await account.deleteAvatar(8);
+  assert.equal(remove.headers.get("If-Match"), '"8"');
+  assert.equal(remove.withXSRFToken, true);
+  const status = await adminAccounts.disable("321b7460-5544-409a-9766-1618f40760cd", {
+    expectedRevision: 9,
+  });
+  assert.equal(status.url, "/admin/accounts/321b7460-5544-409a-9766-1618f40760cd/disable");
+  assert.equal(status.withXSRFToken, true);
+  assert.deepEqual(JSON.parse(status.data), { expectedRevision: 9 });
+  const list = await adminAccounts.list({ accountStatus: "DISABLED", page: 1 });
+  assert.equal(list.url, "/admin/accounts");
+  assert.deepEqual(list.params, { accountStatus: "DISABLED", page: 1 });
+  assert.throws(() => adminAccounts.detail(".."), TypeError);
+  assert.throws(() => account.deleteAvatar(1.5), TypeError);
+});
+
+test("the published lifecycle contract covers I01 without quota or internal handoff routes", () => {
+  const doc = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../../backend/backend-app/src/main/resources/static/openapi.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const operations = Object.values(doc.paths).flatMap((item) => Object.values(item));
+  assert.equal(operations.length, 28);
+  assert.equal(new Set(operations.map((operation) => operation.operationId)).size, 28);
+  for (const number of [
+    1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+  ]) {
+    const id = "A-" + String(number).padStart(2, "0") + " ";
+    assert.ok(
+      operations.some(
+        (operation) =>
+          operation.summary?.startsWith(id) && operation["x-implementation-status"] === "planned",
+      ),
+      id,
+    );
+  }
+  assert.equal(
+    Object.keys(doc.paths).some((path) => path.includes("llm-quota")),
+    false,
+  );
+  assert.equal(
+    Object.hasOwn(accountLifecycleFixtures.adminAccounts.items[0], "quotaSummary"),
+    false,
+  );
+  assert.deepEqual(
+    accountLifecycleFixtures.emailVerification.requests.map((item) => item.side),
+    ["OLD", "NEW"],
+  );
 });
