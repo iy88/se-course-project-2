@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.28
-Version-Datetime: 2026-12-05T17:00:00+08:00
+Version: 0.1.29
+Version-Datetime: 2026-12-07T10:50:00+08:00
 -->
 
 # 课笺（Kejian）
@@ -8,6 +8,8 @@ Version-Datetime: 2026-12-05T17:00:00+08:00
 课笺是面向课程学习的智能问答与知识检索系统，支持课程资料的组织与检索，为学生提供基于资料的问答，为教师和管理员提供维护与审核入口。当前处于工程骨架实施阶段，SK-01 提供可构建、可启动的后端和两个前端入口。后续工作与验收进度见 [Issue #43](https://github.com/iy88/se-course-project-2/issues/43) 和 [工程骨架实施计划](docs/design/implementation-plan/05-工程骨架实施计划.md)。
 
 ## 本地开发
+
+首次搭环境按[开发环境初始化 SOP](docs/design/implementation-plan/development-environment/SOP.md)选择本机、WSL 或 Docker 依赖，并完成维护命令与连通性验证。
 
 安装 **JDK 27**、**Node.js 26.13.1** 和 **pnpm 12.21.0**。从仓库根目录执行以下命令。Maven Wrapper 会自动获取 Maven 3.10.1，`verify` 会运行后端测试并打包启动脚本所需的 JAR。也可使用已安装的 Maven 3.10.1 执行相同目标。
 
