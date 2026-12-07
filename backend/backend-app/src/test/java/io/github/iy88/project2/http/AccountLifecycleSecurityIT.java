@@ -3,10 +3,12 @@ package io.github.iy88.project2.http;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.iy88.project2.account.AccountEmailCodes;
 import io.github.iy88.project2.account.AccountEmailCodes.Purpose;
 import io.github.iy88.project2.account.AccountSecurityAccounts;
 import io.github.iy88.project2.core.async.DeliveryDisposition;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -137,7 +139,7 @@ class AccountLifecycleSecurityIT {
                         if (attempts.size() == 1) {
                             throw new IllegalStateException("Synthetic transport failure");
                         }
-                    }, fixture.clock, fixture.transactions());
+                    }, fixture.clock, fixture.transactions(), Rig.LINKS);
             assertThat(mailer.deliver(issued.first())).isEqualTo(DeliveryDisposition.PROCESSED);
             assertThat(mailer.deliver(issued.first())).isEqualTo(DeliveryDisposition.DUPLICATE);
             assertThat(fixture.jdbc().queryForObject("""
@@ -153,24 +155,53 @@ class AccountLifecycleSecurityIT {
     }
 
     @Test
-    void firstInvitationProofBindsEntryAndCannotBeReused() throws Exception {
+    void teacherLinkIsRoleBoundAndConsumptionRollsBackWithTheAccountTransaction() throws Exception {
         try (var fixture = new SessionTestFixture()) {
             var rig = new Rig(fixture);
-            var invitation = UUID.randomUUID();
             var tx = new TransactionTemplate(fixture.transactions());
+            var invitation = UUID.randomUUID();
             tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
                     invitation, fixture.clock.instant().plusSeconds(120)));
             rig.deliver(OTHER);
-            String code = rig.code(OTHER);
+            assertThat(rig.inbox.get(OTHER)).contains("https://learn.example.test/activate?token=");
+            String token = rig.token(OTHER);
+            var credential = rig.security.findInvitation(token).orElseThrow();
+            assertThat(credential.invitationId()).isEqualTo(invitation);
+            assertThat(credential.purpose()).isEqualTo(Purpose.INVITE_TEACHER);
+            var wrongRole = new AccountEmailCodes.InvitationCredential(OTHER, Purpose.INVITE_ADMIN, invitation);
             tx.executeWithoutResult(t -> {
-                assertThat(rig.security.consumeEntry(OTHER, Purpose.INVITE_ADMIN, invitation, NONCE, code)).isFalse();
-                assertThat(rig.security.consumeEntry(OTHER, Purpose.INVITE_TEACHER, UUID.randomUUID(), NONCE, code))
-                        .isFalse();
-                assertThat(rig.security.consumeEntry(OTHER, Purpose.INVITE_TEACHER, invitation, NONCE, code)).isTrue();
+                assertThat(rig.security.consumeInvitation(wrongRole, NONCE, token)).isFalse();
+                assertThat(rig.security.consumeInvitation(credential, NONCE, token)).isTrue();
+                t.setRollbackOnly();
             });
             tx.executeWithoutResult(t ->
-                    assertThat(rig.security.consumeEntry(OTHER, Purpose.INVITE_TEACHER, invitation, "second", code))
-                            .isFalse());
+                    assertThat(rig.security.consumeInvitation(credential, "recipient-entry", token)).isTrue());
+            assertThat(rig.security.findInvitation(token)).isEmpty();
+        }
+    }
+
+    @Test
+    void adminResendReplacesTheLinkAndRecipientCanOpenInAnotherBrowser() throws Exception {
+        try (var fixture = new SessionTestFixture()) {
+            var rig = new Rig(fixture);
+            var tx = new TransactionTemplate(fixture.transactions());
+            var invitation = UUID.randomUUID();
+            Instant expires = fixture.clock.instant().plusSeconds(120);
+            rig.port.invite(OTHER, Purpose.INVITE_ADMIN, invitation, expires);
+            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_ADMIN,
+                    invitation, expires));
+            rig.deliver(OTHER);
+            String oldToken = rig.token(OTHER);
+            var issued = rig.security.requestEntry(OTHER, Purpose.INVITE_ADMIN, "request-entry", IP, null);
+            assertThat(rig.security.findInvitation(oldToken)).isEmpty();
+            assertThat(rig.delivery.deliver(issued.first())).isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(rig.inbox.get(OTHER)).contains("https://admin.example.test/activate?token=");
+            String token = rig.token(OTHER);
+            assertThat(token).isNotEqualTo(oldToken);
+            var credential = rig.security.findInvitation(token).orElseThrow();
+            tx.executeWithoutResult(t ->
+                    assertThat(rig.security.consumeInvitation(credential, "different-entry", token)).isTrue());
+            assertThat(rig.security.findInvitation(token)).isEmpty();
         }
     }
 
@@ -196,6 +227,8 @@ class AccountLifecycleSecurityIT {
     }
 
     private static final class Rig {
+        private static final AccountInvitationLinks LINKS = AccountInvitationLinks.configured(
+                "https://learn.example.test", "https://admin.example.test");
         private final SessionTestFixture fixture;
         private final AccountLifecycleSecurity security;
         private final AccountVerificationDelivery delivery;
@@ -220,7 +253,7 @@ class AccountLifecycleSecurityIT {
                     crypto, outbox, fixture.redis, settings, fixture.service(fixture.redis, null), revoker,
                     fixture.transactions());
             delivery = new AccountVerificationDelivery(store, crypto, outbox, (recipient, subject, body) ->
-                    inbox.put(recipient, body.substring(body.length() - 6)), fixture.clock, fixture.transactions());
+                    inbox.put(recipient, body), fixture.clock, fixture.transactions(), LINKS);
         }
 
         void deliver(String email) {
@@ -234,7 +267,14 @@ class AccountLifecycleSecurityIT {
 
         String code(String email) {
             assertThat(inbox).containsKey(email);
-            return inbox.get(email);
+            String message = inbox.get(email);
+            return message.substring(message.length() - 6);
+        }
+
+        String token(String email) {
+            assertThat(inbox).containsKey(email);
+            String message = inbox.get(email);
+            return message.substring(message.indexOf("?token=") + "?token=".length());
         }
 
         Integer failedAttempts(UUID id) {

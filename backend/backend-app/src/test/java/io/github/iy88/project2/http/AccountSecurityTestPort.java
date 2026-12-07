@@ -2,12 +2,16 @@ package io.github.iy88.project2.http;
 
 import io.github.iy88.project2.account.AccountEmailCodes.Purpose;
 import io.github.iy88.project2.account.AccountSecurityAccounts;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 final class AccountSecurityTestPort implements AccountSecurityAccounts {
     private final JdbcTemplate jdbc;
+    private final Map<String, Invitation> invitations = new HashMap<>();
 
     AccountSecurityTestPort(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -60,9 +64,13 @@ final class AccountSecurityTestPort implements AccountSecurityAccounts {
                 """, email, id);
     }
 
+    void invite(String email, Purpose purpose, UUID id, Instant expiresAt) {
+        invitations.put(purpose + ":" + email, new Invitation(id, expiresAt));
+    }
+
     @Override
     public Optional<Invitation> findActiveInvitation(String email, Purpose purpose) {
-        return Optional.empty();
+        return Optional.ofNullable(invitations.get(purpose + ":" + email));
     }
 
     @Override

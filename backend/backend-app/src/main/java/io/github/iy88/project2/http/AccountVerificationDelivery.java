@@ -15,15 +15,18 @@ class AccountVerificationDelivery {
     private final AccountVerificationOutbox outbox;
     private final MailDelivery smtp;
     private final Clock clock;
+    private final AccountInvitationLinks links;
     private final TransactionTemplate transactions;
 
     AccountVerificationDelivery(AccountVerificationStore store, AccountVerificationCrypto crypto,
-            AccountVerificationOutbox outbox, MailDelivery smtp, Clock clock, PlatformTransactionManager manager) {
+            AccountVerificationOutbox outbox, MailDelivery smtp, Clock clock, PlatformTransactionManager manager,
+            AccountInvitationLinks links) {
         this.store = store;
         this.crypto = crypto;
         this.outbox = outbox;
         this.smtp = smtp;
         this.clock = clock;
+        this.links = links;
         transactions = new TransactionTemplate(manager);
     }
 
@@ -45,8 +48,13 @@ class AccountVerificationDelivery {
 
     private boolean send(AccountVerificationStore.Delivery item) {
         try {
-            String code = crypto.unprotect(item.id(), item.protectedCode());
-            smtp.send(item.email(), "Your verification code", "Verification code: " + code);
+            String secret = crypto.unprotect(item.id(), item.protectedCode());
+            switch (item.purpose()) {
+                case INVITE_TEACHER, INVITE_ADMIN -> smtp.send(item.email(), "Activate your account",
+                        "Open your invitation link to set your display name and password:\n"
+                        + links.url(item.purpose(), secret));
+                default -> smtp.send(item.email(), "Your verification code", "Verification code: " + secret);
+            }
             return true;
         } catch (RuntimeException failure) {
             LoggerFactory.getLogger(AccountVerificationDelivery.class).warn("Account verification delivery failed");

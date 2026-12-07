@@ -45,7 +45,9 @@ class AccountVerificationDeliveryConfiguration {
         publisher.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
         publisher.setPublisherReturns(true);
         var consumer = rabbit(environment, "RABBITMQ_CONSUMER");
-        var delivery = new AccountVerificationDelivery(store, crypto, outbox, smtp, settings.clock(), manager);
+        var links = AccountInvitationLinks.configured(required(environment, "ACCOUNT_TEACHER_ACTIVATION_ORIGIN"),
+                required(environment, "ACCOUNT_ADMIN_ACTIVATION_ORIGIN"));
+        var delivery = new AccountVerificationDelivery(store, crypto, outbox, smtp, settings.clock(), manager, links);
         return new AccountVerificationMessaging(outbox, store, delivery, publisher, consumer, settings.clock());
     }
 

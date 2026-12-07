@@ -57,6 +57,13 @@ class AccountVerificationStore {
                 AccountVerificationStore::code, scope, ts(now)).stream().findFirst();
     }
 
+    Optional<Code> invitation(String digest, Instant now) {
+        return jdbc.query("""
+                SELECT * FROM public.account_email_verification
+                WHERE code_digest=? AND purpose IN ('INVITE_TEACHER', 'INVITE_ADMIN') AND
+                """ + ACTIVE, AccountVerificationStore::code, digest, ts(now)).stream().findFirst();
+    }
+
     void incrementFailures(UUID id, Instant now) {
         jdbc.update("""
                 UPDATE public.account_email_verification SET failed_attempts = failed_attempts + 1,
@@ -114,9 +121,10 @@ class AccountVerificationStore {
                 WHERE id=? AND protected_code IS NOT NULL AND consumed_at IS NULL AND revoked_at IS NULL
                   AND expires_at > ? AND next_delivery_at <= ? AND delivery_attempts < 3
                   AND (delivery_deadline IS NULL OR delivery_deadline <= ?)
-                RETURNING id,email_normalized,protected_code,delivery_attempts,expires_at
+                RETURNING id,email_normalized,purpose,protected_code,delivery_attempts,expires_at
                 """, (row, index) -> new Delivery(uuid(row, "id"), row.getString("email_normalized"),
-                row.getString("protected_code"), row.getInt("delivery_attempts"), instant(row, "expires_at")),
+                Purpose.valueOf(row.getString("purpose")), row.getString("protected_code"),
+                row.getInt("delivery_attempts"), instant(row, "expires_at")),
                 attempt, ts(now.plusSeconds(60)), id, ts(now), ts(now), ts(now)).stream().findFirst();
     }
 
@@ -191,5 +199,5 @@ class AccountVerificationStore {
         }
     }
 
-    record Delivery(UUID id, String email, String protectedCode, int attempts, Instant expiresAt) { }
+    record Delivery(UUID id, String email, Purpose purpose, String protectedCode, int attempts, Instant expiresAt) { }
 }

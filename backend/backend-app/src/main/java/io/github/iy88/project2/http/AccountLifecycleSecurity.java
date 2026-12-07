@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -75,9 +76,51 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
     }
 
     @Override
+    public void checkInvitationEntryLimit(String nonce, String ip) {
+        limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(
+                quota("entry-write:ip", ip, 60, 600_000), quota("entry-write:nonce", nonce, 10, 600_000)));
+    }
+
+    @Override
+    public void checkInvitationEmailLimit(String email) {
+        limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(quota("entry-write:email", email, 10, 600_000)));
+    }
+
+    @Override
+    public Optional<InvitationCredential> findInvitation(String token) {
+        return invitationCode(token).map(AccountLifecycleSecurity::invitationCredential);
+    }
+
+    @Override
+    public boolean consumeInvitation(InvitationCredential credential, String entryNonce, String token) {
+        requiresAccountTransaction();
+        var candidate = invitationCode(token).orElse(null);
+        if (candidate == null || !credential.equals(invitationCredential(candidate))) {
+            return false;
+        }
+        Instant now = now();
+        var locked = codes.lock(candidate.id(), now).orElse(null);
+        if (locked == null || !credential.equals(invitationCredential(locked))
+                || !EntryTokenCodec.same(locked.digest(), candidate.digest())) {
+            return false;
+        }
+        codes.consume(locked.id(), entryDigest(entryNonce), now);
+        return true;
+    }
+
+    private Optional<AccountVerificationStore.Code> invitationCode(String token) {
+        return AccountVerificationCrypto.isInvitationToken(token)
+                ? codes.invitation(crypto.invitationDigest(token), now()) : Optional.empty();
+    }
+
+    private static InvitationCredential invitationCredential(AccountVerificationStore.Code row) {
+        return new InvitationCredential(row.email(), row.purpose(), row.invitationId());
+    }
+
+    @Override
     public boolean consumeEntry(String email, Purpose purpose, UUID invitationId, String entryNonce, String code) {
         requiresAccountTransaction();
-        if (purpose != Purpose.REGISTER && purpose != Purpose.INVITE_TEACHER && purpose != Purpose.INVITE_ADMIN) {
+        if (purpose != Purpose.REGISTER || invitationId != null) {
             throw new IllegalArgumentException("Invalid entry verification purpose");
         }
         String normalized = AccountEmail.normalize(email);
@@ -114,7 +157,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         Instant now = now();
         String scope = scope(purpose, normalized);
         codes.retire(scope, now);
-        issue(UUID.randomUUID(), normalized, purpose, scope, invitationId, null, null, null, null,
+        issueInvitation(UUID.randomUUID(), normalized, purpose, scope, invitationId,
                 earlier(now.plusSeconds(CODE_LIFETIME), expiresAt), now);
     }
 
@@ -140,7 +183,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
                 case INVITE_TEACHER, INVITE_ADMIN -> provider.findActiveInvitation(email, purpose)
                         .filter(invitation -> invitation.expiresAt().isAfter(now)).ifPresent(invitation -> {
                             codes.retire(scope, now);
-                            issue(id, email, purpose, scope, invitation.invitationId(), null, null, null, digest,
+                            issueInvitation(id, email, purpose, scope, invitation.invitationId(),
                                     earlier(expiresAt, invitation.expiresAt()), now);
                         });
                 case PASSWORD_RESET -> provider.findByEmail(email).filter(AccountLifecycleSecurity::eligible)
@@ -297,6 +340,14 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
             codes.remember(scope, operation, digest, fingerprint, outcome, now);
             return outcome;
         });
+    }
+
+    private void issueInvitation(UUID id, String email, Purpose purpose, String scope, UUID invitation,
+            Instant expiresAt, Instant now) {
+        String token = crypto.issueInvitationToken();
+        codes.create(new AccountVerificationStore.Code(id, email, purpose, scope, invitation, null, null,
+                null, null, null, crypto.invitationDigest(token), expiresAt, 0), crypto.protect(id, token), now);
+        outbox.record(id, 1, now);
     }
 
     private void issue(UUID id, String email, Purpose purpose, String scope, UUID invitation,

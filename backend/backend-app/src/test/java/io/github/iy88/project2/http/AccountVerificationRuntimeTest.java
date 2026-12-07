@@ -44,6 +44,10 @@ class AccountVerificationRuntimeTest {
         var id = java.util.UUID.randomUUID();
         var key = Base64.getUrlEncoder().encodeToString(new byte[32]);
         var crypto = new AccountVerificationCrypto(key);
+        String token = crypto.issueInvitationToken();
+        assertThat(token).matches("[A-Za-z0-9_-]{43}");
+        assertThat(crypto.unprotect(id, crypto.protect(id, token))).isEqualTo(token);
+        assertThat(crypto.invitationDigest(token)).hasSize(64).isNotEqualTo(token);
         String protectedCode = crypto.protect(id, "654321");
         assertThat(crypto.unprotect(id, protectedCode)).isEqualTo("654321");
         assertThatThrownBy(() -> crypto.unprotect(java.util.UUID.randomUUID(), protectedCode))
@@ -58,6 +62,8 @@ class AccountVerificationRuntimeTest {
                 .withProperty("SMTP_PORT", "587").withProperty("SMTP_SECURITY", "STARTTLS")
                 .withProperty("SMTP_USERNAME", "synthetic-user").withProperty("SMTP_PASSWORD", "synthetic-password")
                 .withProperty("SMTP_FROM", "sender@example.test")
+                .withProperty("ACCOUNT_TEACHER_ACTIVATION_ORIGIN", "https://learn.example.test")
+                .withProperty("ACCOUNT_ADMIN_ACTIVATION_ORIGIN", "https://admin.example.test")
                 .withProperty("RABBITMQ_HOST", "127.0.0.1").withProperty("RABBITMQ_PORT", "5672")
                 .withProperty("RABBITMQ_VHOST", "/synthetic")
                 .withProperty("RABBITMQ_PUBLISHER_USERNAME", "synthetic-publisher")

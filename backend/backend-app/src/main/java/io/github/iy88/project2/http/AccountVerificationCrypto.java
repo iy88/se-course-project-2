@@ -54,6 +54,20 @@ final class AccountVerificationCrypto {
         return String.format(Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
     }
 
+    String issueInvitationToken() {
+        byte[] secret = new byte[32];
+        RANDOM.nextBytes(secret);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
+    }
+
+    static boolean isInvitationToken(String token) {
+        return token != null && token.length() == 43 && token.matches("[A-Za-z0-9_-]+");
+    }
+
+    String invitationDigest(String token) {
+        return digest("account-invitation-token-v1", token);
+    }
+
     String protect(UUID id, String code) {
         byte[] nonce = new byte[NONCE_BYTES];
         RANDOM.nextBytes(nonce);
@@ -64,7 +78,7 @@ final class AccountVerificationCrypto {
 
     String unprotect(UUID id, String value) {
         byte[] ciphertext = Base64.getUrlDecoder().decode(value);
-        if (ciphertext.length != NONCE_BYTES + 6 + 16) {
+        if (ciphertext.length != NONCE_BYTES + 6 + 16 && ciphertext.length != NONCE_BYTES + 43 + 16) {
             throw new IllegalArgumentException("Invalid verification payload");
         }
         byte[] nonce = java.util.Arrays.copyOfRange(ciphertext, 0, NONCE_BYTES);
