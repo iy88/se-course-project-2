@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.16
-Version-Datetime: 2026-12-07T11:46:27+08:00
+Version: 0.1.18
+Version-Datetime: 2026-12-07T20:08:41+08:00
 -->
 
 # Project2 开发协作规范
@@ -16,7 +16,7 @@ Version-Datetime: 2026-12-07T11:46:27+08:00
 工具及可执行阈值以 [Project2 双端前端与质量门禁](docs/design/detailed-design/key-designs/双端前端与质量门禁.md)为准。
 
 - 前后端代码复用现有框架和成熟第三方库，项目代码聚焦业务规则和集成。
-- 后端新增或调整数据访问时，优先复用现有仓储或框架查询能力。确需手写原生 SQL 时，在变更记录中说明原因，并用参数绑定和相关测试验证。
+- 后端业务持久化默认用 Spring Data JPA（Hibernate），优先复用仓储或使用 JPQL。已有手写业务查写按 [ADR-08](docs/design/decisions/adr/ADR-08-JPA业务持久化与原生SQL边界.md) 分模块迁移；确需原生 SQL 时在 PR 说明理由、使用参数绑定并验证行为。
 - 共享字段名必须独立说明「对象 + 含义」。API（含筛选参数）、跨模块 DTO／事件、持久化列及其设计文档中，业务状态不使用裸 `status`／`state`；例如 API／Java 用 `teacherQualificationStatus`、`accountStatus`、`applicationStatus`，SQL 对应用 `teacher_qualification_status`、`account_status`、`application_status`。不同对象的状态不得用同一泛名。标准 HTTP／第三方固定字段和作用域内的局部变量不按业务字段改名。命名变更同步迁移、OpenAPI、生成类型、实现、示例和测试；已发布字段按兼容规则演进。
 - 界面和接口文案只表达操作、结果和错误，通过布局、控件和必要标签引导用户。
 - 需要解释契约、约束或实现选择时，用英文编写代码注释。注释和文档保持简洁、基于事实。
@@ -36,7 +36,7 @@ Version-Datetime: 2026-12-07T11:46:27+08:00
 ## Git 与评审
 
 - 业务实现 PR 在**首批实现提交推送后**，由作者按[业务实现 PR 提交 SOP](docs/design/implementation-plan/06-业务实现PR提交SOP.md)发一条 GitHub Conversation 普通顶层评论：按**对象 + 行为**说明改动、定义名词并给出可复现验证。涉及前端时，逐项把所有新增页面和受影响区域的实际截图内嵌到评论正文，Preview 可直接见图，不以文件附件或链接代替。
-- 后续变更保持评论与当前提交一致；证据不完整时不要标记 Ready 或请求 Review。合并冲突先保留现场、列出冲突文件并核对双方意图；不能自行决定的取舍明确登记。
+- 后续改了用户可见 UI，须新发普通顶层评论，注明提交短 SHA、变更和复验方式，并内嵌新截图；不只编辑旧评论。证据不完整时不要标记 Ready 或请求 Review。合并冲突先保留现场、列出冲突文件并核对双方意图；不能自行决定的取舍明确登记。
 
 <a id="工作中的基线变更传播与交接强制"></a>
 
