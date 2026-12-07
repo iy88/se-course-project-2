@@ -2,6 +2,9 @@ package io.github.iy88.project2.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -21,6 +24,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import io.github.iy88.project2.core.async.OutboxStore;
 import io.github.iy88.project2.core.security.AccessLevel;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -102,6 +106,7 @@ class AccountPersistenceIT {
                 assertStorageFailure(identity, transactions, owner, appRole, enabledId);
                 assertSharedRollback(identity, transactions, app, enabledId);
                 assertRowLockUntilCommit(identity, transactions, appSource, enabledId);
+                assertLifecycle(context, app, enabledId, adminId);
             }
         } finally {
             dropDatabase(adminJdbc, database, ownerRole, appRole);
@@ -115,7 +120,13 @@ class AccountPersistenceIT {
                 "spring.jpa.hibernate.ddl-auto", "none",
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
-        context.register(JpaIntegrationConfiguration.class, AccountConfiguration.class);
+        context.register(JpaIntegrationConfiguration.class, AccountConfiguration.class, AccountLifecycleRepository.class,
+                TeacherApplicationRepository.class, AccountIdentityEvents.class, TeacherApplications.class,
+                AccountAdministration.class, OwnAccountProfile.class, AccountEnrollment.class, AvatarUploads.class);
+        context.registerBean(OutboxStore.class, () -> mock(OutboxStore.class));
+        context.registerBean(AccountSessionRevoker.class, () -> mock(AccountSessionRevoker.class));
+        context.registerBean(AccountEmailCodes.class, () -> mock(AccountEmailCodes.class));
+        context.registerBean(AccountAvatarStorage.class, () -> mock(AccountAvatarStorage.class));
         context.refresh();
         return context;
     }
@@ -123,6 +134,92 @@ class AccountPersistenceIT {
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     static class JpaIntegrationConfiguration {
+    }
+
+    private static void assertLifecycle(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
+            UUID student, UUID admin) throws IOException {
+        jdbc.update("""
+                INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
+                VALUES (true, 'OPEN', ?, 'test')
+                """, UUID.randomUUID());
+        var teachers = context.getBean(TeacherApplications.class);
+        var accounts = context.getBean(AccountAdministration.class);
+        var profiles = context.getBean(OwnAccountProfile.class);
+        var page = new AccountLifecycleViews.PageQuery(1, 10, "submittedAt", true);
+        var first = teachers.submit(student, "我希望维护课程");
+        assertThatThrownBy(() -> teachers.submit(student, "重复申请"))
+                .isInstanceOfSatisfying(AccountLifecycleFailure.class,
+                        error -> assertThat(error.code()).isEqualTo("TEACHER_APPLICATION_PENDING"));
+        assertThat(teachers.mine(student, page).total()).isEqualTo(1);
+        assertThat(teachers.queue(AccountLifecycleViews.ApplicationStatus.PENDING, page).items())
+                .singleElement().satisfies(value -> assertThat(value.applicationId()).isEqualTo(first.applicationId()));
+        var rejected = teachers.decide(admin, first.applicationId(), first.revision(), "请补充课件计划", false);
+        assertThat(rejected.application().rejectionReason()).isEqualTo("请补充课件计划");
+        var second = teachers.submit(student, "已补充课件计划");
+        var approved = teachers.decide(admin, second.applicationId(), second.revision(), null, true);
+        assertThat(approved.account().role()).isEqualTo(AccountSessionIdentity.Role.TEACHER);
+        var found = accounts.search("student@", AccountSessionIdentity.Role.TEACHER, null, null,
+                new AccountLifecycleViews.PageQuery(1, 20, "createdAt", true));
+        assertThat(found.items()).singleElement().satisfies(value -> assertThat(value.accountId()).isEqualTo(student));
+        var disabled = accounts.setStatus(admin, student, AccountSessionIdentity.AccountStatus.DISABLED,
+                approved.account().revision(), null);
+        assertThat(disabled.accessLevel()).isEqualTo("DISABLED");
+        verify(context.getBean(AccountSessionRevoker.class)).revokeAll(student);
+        var enabled = accounts.setStatus(admin, student, AccountSessionIdentity.AccountStatus.ENABLED,
+                disabled.revision(), null);
+        assertThat(enabled.accessLevel()).isEqualTo("TEACHER");
+        assertThatThrownBy(() -> accounts.setStatus(admin, admin, AccountSessionIdentity.AccountStatus.DISABLED,
+                1L, "invalid")).isInstanceOfSatisfying(AccountLifecycleFailure.class,
+                        error -> assertThat(error.code()).isEqualTo("ADMIN_ACCOUNT_DISABLE_FORBIDDEN"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
+                .isEqualTo(8);
+        assertThat(profiles.update(student, "新昵称", enabled.revision()).displayName()).isEqualTo("新昵称");
+        assertEnrollment(context, admin);
+        assertAvatar(context, student);
+    }
+
+    private static void assertEnrollment(AnnotationConfigApplicationContext context, UUID admin) {
+        var codes = context.getBean(AccountEmailCodes.class);
+        var enrollment = context.getBean(AccountEnrollment.class);
+        var entry = new AccountEnrollment.EntryContext("entry", "csrf", "127.0.0.1");
+        when(codes.entryNonce("entry", "csrf")).thenReturn("nonce");
+        when(codes.consumeEntry("new@example.test", AccountEmailCodes.Purpose.REGISTER,
+                null, "nonce", "123456")).thenReturn(true);
+        var student = enrollment.register(new AccountEnrollment.CreationRequest(" New@Example.Test ", "123456",
+                "新学生", FIXTURE_PASSWORD), entry);
+        assertThat(student.role()).isEqualTo(AccountSessionIdentity.Role.STUDENT);
+        var invitation = enrollment.inviteTeacher(admin, "invite@example.test");
+        assertThat(enrollment.inviteTeacher(admin, "Invite@Example.Test").invitationId())
+                .isEqualTo(invitation.invitationId());
+        verify(codes).initialInvitation("invite@example.test", AccountEmailCodes.Purpose.INVITE_TEACHER,
+                invitation.invitationId(), invitation.expiresAt());
+        when(codes.consumeEntry("invite@example.test", AccountEmailCodes.Purpose.INVITE_TEACHER,
+                invitation.invitationId(), "nonce", "123456")).thenReturn(true);
+        var teacher = enrollment.activate(new AccountEnrollment.CreationRequest("invite@example.test", "123456",
+                "新教师", FIXTURE_PASSWORD), AccountEmailCodes.Purpose.INVITE_TEACHER, entry);
+        assertThat(teacher.accessLevel()).isEqualTo(AccessLevel.TEACHER);
+    }
+
+    private static void assertAvatar(AnnotationConfigApplicationContext context, UUID student) throws IOException {
+        var avatars = context.getBean(AvatarUploads.class);
+        var profiles = context.getBean(OwnAccountProfile.class);
+        var storage = context.getBean(AccountAvatarStorage.class);
+        var bytes = AvatarContentTest.samplePng();
+        when(storage.signUpload(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("image/png"),
+                org.mockito.ArgumentMatchers.eq(bytes.length), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new AccountAvatarStorage.SignedUpload("https://oss.example.test/put", Map.of()));
+        var request = new AvatarUploads.UploadRequest(UUID.randomUUID(), bytes.length, "image/png", "SHA-256",
+                AvatarContentTest.checksum(bytes));
+        var ticket = avatars.begin(student, request);
+        assertThat(avatars.begin(student, request).uploadId()).isEqualTo(ticket.uploadId());
+        when(storage.readBounded(org.mockito.ArgumentMatchers.endsWith(ticket.uploadId().toString()),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(bytes);
+        var confirmed = avatars.confirm(student, ticket.uploadId());
+        assertThat(confirmed.uploadReceiptId()).isEqualTo(ticket.uploadId());
+        var bound = avatars.bind(student, confirmed.uploadReceiptId(), profiles.get(student).revision());
+        assertThat(bound.hasAvatar()).isTrue();
+        avatars.delete(student, bound.revision());
+        assertThat(profiles.get(student).hasAvatar()).isFalse();
     }
 
     private static void assertSharedRollback(AccountSessionIdentity identity, TransactionTemplate transactions,
