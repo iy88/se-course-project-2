@@ -41,7 +41,7 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
 
 ### PostgreSQL 与 Redis（Windows 可用 WSL）
 
-- PostgreSQL 18：Ubuntu WSL 可用 [PGDG 官方源](https://www.postgresql.org/download/linux/ubuntu/)，安装 `postgresql-18` 和 `postgresql-18-pgvector`。已有旧主版本时，安装新版不会搬数据；先用 `pg_lsclusters` 确认预期实例、状态和端口。首次 Project2 专用库由 `db init` 建库、启用 `vector` 并运行 Flyway，不用先手工建空库。切换到顺序编号的 Flyway 基线时，不保留旧专用开发库；停应用后删除该库，沿用原 `DATABASE_URL` 执行 `db init`／`db seed`。不要手改 Flyway 历史或使用统一 `reset`。此步骤仅适用于可丢弃的本机专用开发库，不用于生产或共享库。
+- PostgreSQL 18：Ubuntu WSL 可用 [PGDG 官方源](https://www.postgresql.org/download/linux/ubuntu/)，安装 `postgresql-18` 和 `postgresql-18-pgvector`。已有旧主版本时，安装新版不会搬数据；先用 `pg_lsclusters` 确认预期实例、状态和端口。首次 Project2 专用库由 `db init` 建库、启用 `vector` 并运行 Flyway，不用先手工建空库。切换到顺序编号的 Flyway 基线时，不保留旧专用开发库；停应用后删除该库，沿用原 `DATABASE_URL` 执行 `db init`，仅需要演示数据时再执行 `db seed`。不要手改 Flyway 历史或使用统一 `reset`。此步骤仅适用于可丢弃的本机专用开发库，不用于生产或共享库。
 - Redis 8：按 [Redis 官方安装说明](https://redis.io/docs/latest/operate/oss_and_stack/install/install-redis/) 启动选定实例。用 `redis-cli ping` 验证 `PONG`；给当前 checkout 设独立 `REDIS_NAMESPACE`，不使用 `FLUSHALL`。
 - 后端若跑在 Windows，用 `Test-NetConnection 127.0.0.1 -Port 5432` 和 `-Port 6379` 从 PowerShell 验证，使用真实端口；再验证登录与服务版本，防止连到另一个实例。WSL 关闭，里面的实例也会停；自动启动取决于服务配置及 WSL 生命周期。见 [WSL 网络](https://learn.microsoft.com/windows/wsl/networking) 和 [systemd](https://learn.microsoft.com/windows/wsl/systemd)。不为排障开放到公网。
 
@@ -58,10 +58,9 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
    java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --admin-user YOUR_PG_ADMIN
    java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq init --env-file=backend/.env.dev --admin-user YOUR_MQ_ADMIN
    java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.dev --admin-user YOUR_ES_ADMIN
-   java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.dev
    ```
 
-   默认 `db seed` 只初始化运行状态。要做真实登录冒烟时，仅在独立开发／演示环境文件中设置 `DEMO_SEED_ENABLED=true`，从进程环境提供自选 `DEMO_SEED_PASSWORD`，再执行 `db seed --env-file=backend/.env.dev --demo`。账号是 `student@example.test`、`admin@example.test`；正式管理员的受控命令见 [README](../../../../README.md#本地-postgresqlredis-和示例数据)。开发环境初始化不要求执行 `maintenance reset`，也不要使用生产环境文件。
+   `db init` 会同时初始化异步运行状态，不需要再 seed 才能启动。需要真实登录演示时，另执行 `db seed --env-file=backend/.env.dev`。账号为 `student@example.test`、`admin@example.test`，各自的随机密码只写到命令返回路径指向的私有 manifest。正式管理员命令见 [README](../../../../README.md#本地-postgresqlredis-和示例数据)。开发环境初始化无需执行统一 `reset`，不要指向正式生产库。
 
 ## 4. 最小验收
 

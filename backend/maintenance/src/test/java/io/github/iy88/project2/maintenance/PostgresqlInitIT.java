@@ -53,7 +53,13 @@ class PostgresqlInitIT {
                     WHERE table_schema = 'public' AND table_name = 'account' AND column_name LIKE '%status'
                     ORDER BY column_name
                     """, String.class));
+            UUID epoch = jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state", UUID.class);
+            assertEquals(4, epoch.version());
+            assertEquals("OPEN", jdbc.queryForObject("SELECT gate_state FROM public.async_runtime_state", String.class));
+            jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
             assertEquals(0, initializer.initialize(adminSettings.username(), adminPassword));
+            assertEquals(Map.of("gate_state", "FENCED", "recovery_epoch", epoch, "topology_version", "sk03-init-test"),
+                    jdbc.queryForMap("SELECT gate_state, recovery_epoch, topology_version FROM public.async_runtime_state"));
 
             // The generated names contain only fixed ASCII prefixes and UUID hex digits.
             admin.execute("CREATE DATABASE " + existing + " OWNER " + owner);
@@ -82,7 +88,7 @@ class PostgresqlInitIT {
             String owner, String ownerPassword) {
         var source = admin.dataSource();
         source.setDatabaseName(database);
-        return new DatabaseSettings(source.getUrl(), app, appPassword, "dev", owner, ownerPassword, null);
+        return new DatabaseSettings(source.getUrl(), app, appPassword, "dev", owner, ownerPassword, "sk03-init-test");
     }
 
     private static boolean canConnect(JdbcTemplate admin, String user, String database) {

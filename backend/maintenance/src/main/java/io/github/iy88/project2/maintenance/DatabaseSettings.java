@@ -33,7 +33,7 @@ record DatabaseSettings(String url, String username, String password, String env
 
     String requiredTopologyVersion() {
         if (topologyVersion == null || topologyVersion.isBlank()) {
-            throw new IllegalArgumentException("RABBITMQ_TOPOLOGY_VERSION is required for db seed");
+            throw new IllegalArgumentException("RABBITMQ_TOPOLOGY_VERSION is required for db init and reset");
         }
         return topologyVersion;
     }

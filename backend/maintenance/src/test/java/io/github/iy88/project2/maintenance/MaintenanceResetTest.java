@@ -104,7 +104,7 @@ class MaintenanceResetTest {
         var searchPreview = new ElasticsearchReset.Preview("cluster", List.of());
         var request = new MaintenanceReset.ResetRequest("targets", "confirmation", confirmed, "material", "qa");
 
-        try (var probe = mockStatic(MessagingProbe.class); var seed = mockStatic(Maintenance.class)) {
+        try (var probe = mockStatic(MessagingProbe.class); var runtime = mockStatic(AsyncRuntimeInitializer.class)) {
             probe.when(() -> MessagingProbe.verify(messaging))
                     .thenThrow(new AuthenticationFailureException("synthetic stale password"));
             var failure = assertThrows(IllegalStateException.class, () -> MaintenanceReset.execute(
@@ -117,7 +117,7 @@ class MaintenanceResetTest {
             probe.verify(() -> MessagingProbe.verify(messaging));
             verifyNoMoreInteractions(postgres, rabbit);
             verifyNoInteractions(redis, material, qa, elasticsearch);
-            seed.verifyNoInteractions();
+            runtime.verifyNoInteractions();
         }
     }
 
@@ -169,8 +169,8 @@ class MaintenanceResetTest {
         when(material.list(null)).thenReturn(new OssPurge.Page(List.of(object), null), empty);
         when(qa.list(null)).thenReturn(new OssPurge.Page(List.of(marker), null), empty);
 
-        try (var probe = mockStatic(MessagingProbe.class); var seed = mockStatic(Maintenance.class)) {
-            seed.when(() -> Maintenance.seedAsyncState(database)).thenAnswer(ignored -> {
+        try (var probe = mockStatic(MessagingProbe.class); var runtime = mockStatic(AsyncRuntimeInitializer.class)) {
+            runtime.when(() -> AsyncRuntimeInitializer.initialize(database)).thenAnswer(ignored -> {
                 verify(elasticsearch).clear(searchPreview);
                 return true;
             });
@@ -182,7 +182,7 @@ class MaintenanceResetTest {
             order.verify(material).delete(object);
             order.verify(elasticsearch).clear(searchPreview);
             probe.verify(() -> MessagingProbe.verify(messaging));
-            seed.verify(() -> Maintenance.seedAsyncState(database));
+            runtime.verify(() -> AsyncRuntimeInitializer.initialize(database));
         }
     }
 
@@ -200,7 +200,7 @@ class MaintenanceResetTest {
         when(database.environment()).thenReturn("prod");
         var messaging = mock(MessagingSettings.class);
         doThrow(new java.io.IOException("transport failed")).doNothing().when(rabbit).resetAndProvision();
-        try (var probe = mockStatic(MessagingProbe.class); var seed = mockStatic(Maintenance.class)) {
+        try (var probe = mockStatic(MessagingProbe.class); var runtime = mockStatic(AsyncRuntimeInitializer.class)) {
             assertEquals("Reset failed during RabbitMQ reconstruction. Earlier steps may have changed data. Keep the application stopped.",
                     assertThrows(IllegalStateException.class,
                             () -> MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis, material, qa,
@@ -208,7 +208,7 @@ class MaintenanceResetTest {
             verify(postgres).resetData();
             verifyNoInteractions(redis, material, qa, elasticsearch);
             probe.verifyNoInteractions();
-            seed.verifyNoInteractions();
+            runtime.verifyNoInteractions();
 
             var scan = new KeyScanCursor<String>();
             scan.setFinished(true);
@@ -221,13 +221,13 @@ class MaintenanceResetTest {
             assertEquals("Reset failed during Elasticsearch index cleanup. Earlier steps may have changed data. Keep the application stopped.",
                     assertThrows(IllegalStateException.class, () -> MaintenanceReset.reset(database, messaging, "test",
                             postgres, rabbit, redis, material, qa, elasticsearch, searchPreview)).getMessage());
-            seed.verifyNoInteractions();
+            runtime.verifyNoInteractions();
 
             assertDoesNotThrow(() -> MaintenanceReset.reset(database, messaging, "test", postgres, rabbit, redis,
                     material, qa, elasticsearch, searchPreview));
             verify(postgres, times(3)).resetData();
             verify(rabbit, times(3)).resetAndProvision();
-            seed.verify(() -> Maintenance.seedAsyncState(database));
+            runtime.verify(() -> AsyncRuntimeInitializer.initialize(database));
         }
     }
 

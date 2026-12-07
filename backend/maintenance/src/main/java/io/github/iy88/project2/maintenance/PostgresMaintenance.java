@@ -31,6 +31,7 @@ final class PostgresMaintenance {
     }
 
     int initialize(String admin, char[] password) throws SQLException {
+        String topologyVersion = settings.requiredTopologyVersion();
         if (settings.username().equals(admin) || settings.owner().equals(admin)) {
             throw new IllegalArgumentException("PostgreSQL administrator, owner and application login must differ");
         }
@@ -64,11 +65,11 @@ final class PostgresMaintenance {
                         + " OWNER " + identifier(connection, settings.owner()));
             }
             adminSource.setDatabaseName(database);
-            return initializeDatabase(adminSource);
+            return initializeDatabase(adminSource, topologyVersion);
         }
     }
 
-    private int initializeDatabase(PGSimpleDataSource adminSource) throws SQLException {
+    private int initializeDatabase(PGSimpleDataSource adminSource, String topologyVersion) throws SQLException {
         try (Connection owner = connect(ownerSource)) {
             requireOwner(owner);
             String app = identifier(owner, settings.username());
@@ -85,6 +86,7 @@ final class PostgresMaintenance {
                 }
                 int applied = applyMigrations(owner);
                 configureAccess(owner);
+                AsyncRuntimeInitializer.initialize(settings, topologyVersion);
                 return applied;
             } catch (SQLException | RuntimeException failure) {
                 if (needsConnect) {

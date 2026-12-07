@@ -6,16 +6,13 @@ import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-
-import org.springframework.jdbc.core.JdbcTemplate;
 
 public final class Maintenance {
 
     private static final String ENV_FILE = "--env-file=";
     private static final String CONFIRM = "--confirm=";
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
-            + " | db migrate|seed --env-file=<path> [--demo for seed only]"
+            + " | db migrate|seed --env-file=<path>"
             + " | account create-admin --env-file=<path> --email <email> --display-name <name>"
             + " | mq init|provision --env-file=<path> --admin-user <login>"
             + " | es init --env-file=<path> --admin-user <login>"
@@ -93,21 +90,17 @@ public final class Maintenance {
             throw new IllegalArgumentException(USAGE);
         }
         boolean init = args[1].equals("init");
-        boolean demo = args.length == 4 && args[1].equals("seed") && args[3].equals("--demo");
         if (init ? args.length != 5 || !args[3].equals("--admin-user") || args[4].isBlank()
-                : args.length != 3 && !demo) {
+                : args.length != 3) {
             throw new IllegalArgumentException(USAGE);
         }
         Path file = envPath(args[2]);
         var settings = DatabaseSettings.load(file, environment);
-        if (demo) {
-            return AccountSetup.seedDemo(settings, file, environment.get("DEMO_SEED_PASSWORD"));
-        }
         return switch (args[1]) {
             case "init" -> withAdminPassword("PostgreSQL", password ->
                     "Applied migrations: " + new PostgresMaintenance(settings).initialize(args[4], password));
             case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
-            case "seed" -> seedAsyncState(settings) ? "Initialized async runtime state" : "Async runtime state already exists";
+            case "seed" -> AccountSetup.seedDemo(settings, file);
             default -> throw new IllegalArgumentException(USAGE);
         };
     }
@@ -169,18 +162,5 @@ public final class Maintenance {
         } finally {
             Arrays.fill(password, '\0');
         }
-    }
-
-    static boolean seedAsyncState(DatabaseSettings settings) {
-        return seedAsyncState(new JdbcTemplate(settings.dataSource()), settings.requiredTopologyVersion());
-    }
-
-    static boolean seedAsyncState(JdbcTemplate jdbc, String topologyVersion) {
-        // A single insert preserves the existing epoch and gate even when two seed commands race.
-        return jdbc.update("""
-                INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
-                VALUES (true, 'OPEN', ?, ?)
-                ON CONFLICT (singleton) DO NOTHING
-                """, UUID.randomUUID(), topologyVersion) == 1;
     }
 }

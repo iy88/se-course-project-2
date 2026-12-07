@@ -2,10 +2,12 @@ package io.github.iy88.project2.maintenance;
 
 import java.io.IOException;
 import java.nio.CharBuffer;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Arrays;
-import java.util.Properties;
+import java.util.List;
 import java.util.UUID;
 
 import io.github.iy88.project2.account.AccountEmail;
@@ -19,6 +21,7 @@ final class AccountSetup {
     static final String DEMO_ADMIN = "admin@example.test";
     static final String DEMO_STUDENT = "student@example.test";
 
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final String INSERT = """
             INSERT INTO public.account (id, email_normalized, display_name, password_hash, email_verified_at,
                     role, teacher_qualification_status, account_status)
@@ -63,31 +66,36 @@ final class AccountSetup {
         return false;
     }
 
-    static String seedDemo(DatabaseSettings settings, Path file, String suppliedPassword) throws IOException {
-        var properties = new Properties();
-        try (var reader = Files.newBufferedReader(file)) {
-            properties.load(reader);
-        }
-        if (!"true".equals(properties.getProperty("DEMO_SEED_ENABLED"))) {
-            throw new IllegalArgumentException("Demo seed requires DEMO_SEED_ENABLED=true in the selected env file");
-        }
-        char[] password = suppliedPassword == null ? null : suppliedPassword.toCharArray();
-        try {
-            requirePassword(password);
-            var source = settings.dataSource();
-            var jdbc = new JdbcTemplate(source);
-            var transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
-            return transactions.execute(status -> {
-                boolean runtime = Maintenance.seedAsyncState(jdbc, settings.requiredTopologyVersion());
-                boolean student = insert(jdbc, DEMO_STUDENT, "示例学生", password, "STUDENT", "NONE");
-                boolean admin = insert(jdbc, DEMO_ADMIN, "示例管理员", password, "ADMIN", "APPROVED");
-                return (runtime ? "Initialized async runtime state" : "Async runtime state already exists")
-                        + "; demo accounts inserted: " + ((student ? 1 : 0) + (admin ? 1 : 0));
+    static String seedDemo(DatabaseSettings settings, Path envFile) throws IOException {
+        var source = settings.dataSource();
+        var jdbc = new JdbcTemplate(source);
+        var transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
+        try (var manifest = new DemoAccountManifest(envFile)) {
+            Integer count = transactions.execute(status -> {
+                var accounts = new ArrayList<DemoAccountManifest.Credential>();
+                insertDemo(jdbc, accounts, DEMO_STUDENT, "示例学生", "STUDENT", "NONE");
+                insertDemo(jdbc, accounts, DEMO_ADMIN, "示例管理员", "ADMIN", "APPROVED");
+                if (!accounts.isEmpty()) {
+                    manifest.write(accounts);
+                }
+                return accounts.size();
             });
-        } finally {
-            if (password != null) {
-                Arrays.fill(password, '\0');
+            return manifest.complete(count);
+        }
+    }
+
+    private static void insertDemo(JdbcTemplate jdbc, List<DemoAccountManifest.Credential> accounts,
+            String email, String name, String role, String qualification) {
+        var random = new byte[24];
+        RANDOM.nextBytes(random);
+        String password = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+        char[] chars = password.toCharArray();
+        try {
+            if (insert(jdbc, email, name, chars, role, qualification)) {
+                accounts.add(new DemoAccountManifest.Credential(email, name, role, password));
             }
+        } finally {
+            Arrays.fill(chars, '\0');
         }
     }
 

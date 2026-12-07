@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -37,6 +39,7 @@ import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 class PostgresqlIT {
 
@@ -71,20 +74,20 @@ class PostgresqlIT {
         assertFlywayFailurePreservesPermissions(file, owner);
 
         Path production = writeProductionEnv(settings);
-        assertAsyncStateSeed(production, jdbc);
         assertAccountSetup(production, settings, jdbc);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.async_runtime_state", Integer.class));
+        assertAsyncRuntimeInitialization(production, jdbc);
         assertOutboxMessageClosure(file, settings, jdbc);
     }
 
-    private void assertAsyncStateSeed(Path production, JdbcTemplate jdbc) throws Exception {
-        assertEquals("Initialized async runtime state", execute("seed", production));
+    private void assertAsyncRuntimeInitialization(Path production, JdbcTemplate jdbc) throws Exception {
+        var runtimeSettings = DatabaseSettings.load(production, Map.of());
+        assertTrue(AsyncRuntimeInitializer.initialize(runtimeSettings));
         UUID epoch = jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state", UUID.class);
         assertEquals(4, epoch.version());
         assertEquals("OPEN", jdbc.queryForObject("SELECT gate_state FROM public.async_runtime_state", String.class));
         jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
-        assertEquals("Async runtime state already exists", Maintenance.run(
-                new String[]{"db", "seed", "--env-file=" + production},
-                Map.of("RABBITMQ_TOPOLOGY_VERSION", "sk03-other")));
+        assertFalse(AsyncRuntimeInitializer.initialize(runtimeSettings, "sk03-other"));
         assertEquals(Map.of("gate_state", "FENCED", "recovery_epoch", epoch, "topology_version", "sk03-test"),
                 jdbc.queryForMap("SELECT gate_state, recovery_epoch, topology_version FROM public.async_runtime_state"));
     }
@@ -92,8 +95,11 @@ class PostgresqlIT {
     private void assertAccountSetup(Path production, DatabaseSettings settings, JdbcTemplate jdbc) throws Exception {
         String demoPassword = UUID.randomUUID().toString();
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
-        assertThrows(IllegalArgumentException.class, () -> runDemoSeed(production, demoPassword));
+        Path outputDirectory = production.getParent().resolve(".project2");
+        Files.writeString(outputDirectory, "not a directory");
+        assertThrows(UncheckedIOException.class, () -> runDemoSeed(production));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
+        Files.delete(outputDirectory);
 
         char[] password = UUID.randomUUID().toString().toCharArray();
         assertTrue(AccountSetup.createAdministrator(settings, " Operator@example.test ", "Operator", password));
@@ -109,10 +115,7 @@ class PostgresqlIT {
         assertTrue(AccountPasswordHash.matches(password, (String) saved.get("password_hash")));
         assertFalse(AccountPasswordHash.matches(demoPassword.toCharArray(), (String) saved.get("password_hash")));
 
-        Path isolatedDemo = directory.resolve(".env.isolated-demo");
-        Files.writeString(isolatedDemo, Files.readString(production) + "\nDEMO_SEED_ENABLED=true\n");
-        assertTrue(runDemoSeed(isolatedDemo, demoPassword).endsWith("demo accounts inserted: 2"));
-        assertTrue(runDemoSeed(isolatedDemo, UUID.randomUUID().toString()).endsWith("demo accounts inserted: 0"));
+        assertDemoManifest(production, jdbc);
         assertEquals(List.of("ADMIN", "STUDENT"), jdbc.queryForList("""
                 SELECT role FROM public.account WHERE email_normalized IN (?, ?) ORDER BY role
                 """, String.class, AccountSetup.DEMO_ADMIN, AccountSetup.DEMO_STUDENT));
@@ -120,9 +123,35 @@ class PostgresqlIT {
                 settings, AccountSetup.DEMO_STUDENT, "Do not promote", password));
     }
 
-    private static String runDemoSeed(Path file, String password) throws Exception {
-        return Maintenance.run(new String[]{"db", "seed", "--env-file=" + file, "--demo"},
-                Map.of("DEMO_SEED_PASSWORD", password));
+    private void assertDemoManifest(Path file, JdbcTemplate jdbc) throws Exception {
+        String result = runDemoSeed(file);
+        String prefix = "Demo accounts inserted: 2; credential manifest: ";
+        assertTrue(result.startsWith(prefix));
+        Path manifest = Path.of(result.substring(prefix.length()));
+        var accounts = JsonMapper.builder().build().readTree(Files.readString(manifest)).required("accounts");
+        assertEquals(2, accounts.size());
+        String first = accounts.get(0).required("password").asText();
+        String second = accounts.get(1).required("password").asText();
+        assertFalse(first.equals(second));
+        for (var account : accounts.valueStream().toList()) {
+            String email = account.required("email").asText();
+            String password = account.required("password").asText();
+            assertFalse(result.contains(password));
+            assertTrue(AccountPasswordHash.matches(password.toCharArray(), jdbc.queryForObject(
+                    "SELECT password_hash FROM public.account WHERE email_normalized = ?", String.class, email)));
+        }
+        if (Files.getFileStore(manifest).supportsFileAttributeView("posix")) {
+            assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(manifest));
+        }
+        assertEquals("No new demo accounts; existing credentials unchanged", runDemoSeed(file));
+        try (var files = Files.list(manifest.getParent())) {
+            assertEquals(List.of(manifest), files.toList());
+        }
+    }
+
+    private static String runDemoSeed(Path file) throws Exception {
+        return Maintenance.run(new String[]{"db", "seed", "--env-file=" + file},
+                Map.of("RABBITMQ_TOPOLOGY_VERSION", ""));
     }
 
     private Path writeProductionEnv(DatabaseSettings settings) throws Exception {

@@ -92,7 +92,7 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | `RABBITMQ_PUBLISHER_USERNAME`、`RABBITMQ_PUBLISHER_PASSWORD` | 只向登记交换机发布的运行账号。 |
 | `RABBITMQ_CONSUMER_USERNAME`、`RABBITMQ_CONSUMER_PASSWORD` | 只读取登记工作队列的运行账号。 |
 | `RABBITMQ_MANAGEMENT_URL` | 仅供维护入口连接 RabbitMQ Management API；管理员通过命令和终端输入。 |
-| `RABBITMQ_TOPOLOGY_VERSION` | 仅供维护入口的 `db seed` 使用。数据库 `async_runtime_state` 是应用核对版本的事实源，生产应用文件不重复保存。 |
+| `RABBITMQ_TOPOLOGY_VERSION` | 供维护入口的 `db init` 和统一 `reset` 使用。数据库 `async_runtime_state` 是应用核对版本的事实源，生产应用文件不重复保存。 |
 | `APP_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
 
 后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `APP_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。
@@ -120,16 +120,15 @@ openssl rand -hex 32
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --admin-user "your-postgres-admin"
 ```
 
-`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布使用 `backend/.env.maintenance`。先执行迁移，再执行 seed，最后用运行文件启动新版本。首次执行过 `db init` 时，迁移已完成，可直接执行 seed。
+`db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布使用 `backend/.env.maintenance`。首次直接执行 `db init`；已有库发布只执行 `db migrate`，然后用运行文件启动新版本。首次执行 `db init` 时，迁移和运行状态初始化已完成，不需要再执行 seed。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env.maintenance
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.maintenance
 ```
 
-默认 `db seed` 在开发和生产都只初始化异步运行状态；重跑保留已有代次和 `FENCED`。演示账号与正式管理员用不同入口：
+`db init` 执行 Flyway 后初始化异步运行状态；重跑保留已有代次、拓扑版本和 `FENCED`。`db seed` 只写业务数据，本轮为演示账号。演示账号与正式管理员用不同入口：
 
-- **演示或本地真实登录：** 仅在独立演示／开发环境文件中写入 `DEMO_SEED_ENABLED=true`，从当前进程环境注入自选的 `DEMO_SEED_PASSWORD`（12–256 个 Unicode 码点），再执行 `db seed --env-file=<专用文件> --demo`。创建 `student@example.test` 和 `admin@example.test`，重跑不覆盖密码、角色或启停状态。隔离演示部署即使采用 `APP_ENV=prod` 也可显式开启；真实生产配置不得启用。
+- **演示或本地真实登录：** 对指定的开发／演示库直接执行 `db seed --env-file=<专用文件>`。它为新建的 `student@example.test` 和 `admin@example.test` 各自生成随机密码，只写入环境文件旁的 `.project2/demo-accounts-*.json`。终端只输出路径；manifest 含明文密码，保持私有，不提交也不公开分享。重跑不改已有密码，不覆盖旧 manifest。隔离演示部署可以采用 `APP_ENV=prod`；正式生产发布不执行 seed。
 - **正式管理员：** 迁移后由受权操作员运行下方命令，输入已确认归属的邮箱和显示名，并在终端两次无回显输入密码。命令直接创建已启用管理员，不发邮件；同邮箱已有启用管理员时不改密码，普通或停用账号不会被提升或启用。
 
 ```sh
@@ -165,7 +164,7 @@ RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Manage
 
 执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，清空两个 OSS 桶并保留桶配置，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
-切换到顺序编号的 Flyway 基线时，旧专用开发库不保留。停应用后删除该库，沿用原 `DATABASE_URL` 运行 `db init` 重建空库，再运行 `db seed`。不要只清表、修改 Flyway 历史，或运行会清理其他依赖的统一 `reset`。
+切换到顺序编号的 Flyway 基线时，旧专用开发库不保留。停应用后删除该库，沿用原 `DATABASE_URL` 运行 `db init` 重建空库；需要演示账号时才执行 `db seed`。不要只清表、修改 Flyway 历史，或运行会清理其他依赖的统一 `reset`。
 
 真实集成验证需要一份独立环境文件，设置 `APP_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。运行整个后端的真实集成测试时，把下文的 RabbitMQ 测试配置也放在同一份环境文件中。各适配器可单独运行。
 

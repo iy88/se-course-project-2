@@ -20,7 +20,7 @@
 | `findIdentity(accountId: UUID) → Optional<AccountIdentity>` | 读取当前账号身份，缺失返回空；停用仍返回当前状态供会话层拒绝。存储失败抛 `AccountSessionIdentity.Unavailable`。 |
 | `AccountIdentity` | `accountId: UUID`、`email/displayName: String`、`role/teacherQualificationStatus/accountStatus/accessLevel` 为枚举、`revision/credentialVersion: long` 为正整数。停用快照的能力不得进入公开会话响应。凭据版本仅用于服务端比对。 |
 
-I01-01 使用 I01-00 交付的账号表，实现邮箱规范化与密码校验；同一模块的写入、查找与限流使用同一邮箱规范化规则。复用账号模块的 `AccountEmail.normalize`（去除首尾空白，以 `Locale.ROOT` 转小写）；会话层使用账号模块公开接口获取规范化值，不重复实现。邮箱大小写变体共享唯一约束与限流桶。密码散列、盐和原始密码只留在校验边界。密码读写使用账号模块的 `AccountPasswordHash`：沿用 Project1 的 `pbkdf2-sha256$210000$<base64url 盐>$<base64url 摘要>`，随机盐 16 字节、摘要 32 字节，无 Base64 填充。I01-01 登录校验直接复用该实现。测试用例可另行创建停用账号；真实浏览器冒烟可用隔离库经 `db seed --demo` 创建的学生和管理员。默认 seed 与迁移不创建账号，正式管理员使用独立受控 `account create-admin`。
+I01-01 使用 I01-00 交付的账号表，实现邮箱规范化与密码校验；同一模块的写入、查找与限流使用同一邮箱规范化规则。复用账号模块的 `AccountEmail.normalize`（去除首尾空白，以 `Locale.ROOT` 转小写）；会话层使用账号模块公开接口获取规范化值，不重复实现。邮箱大小写变体共享唯一约束与限流桶。密码散列、盐和原始密码只留在校验边界。密码读写使用账号模块的 `AccountPasswordHash`：沿用 Project1 的 `pbkdf2-sha256$210000$<base64url 盐>$<base64url 摘要>`，随机盐 16 字节、摘要 32 字节，无 Base64 填充。I01-01 登录校验直接复用该实现。测试用例可另行创建停用账号；真实浏览器冒烟可用隔离库经 `db seed` 创建的学生和管理员。`db init` 与迁移不创建账号，正式管理员使用独立受控 `account create-admin`。
 
 I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`），应用通过公开接口访问账号；数据库外键指向账号 UUID。两者使用同一个 PostgreSQL 事务管理器，登录在账号行锁持有期间写入 guard。提交后才写 Redis 和发送成功 Cookie；Redis 写入失败则在后续事务撤销 guard 并返回 503。账号服务的独立测试使用接口替身；数据库结构只执行下表约定的正式迁移，不使用测试专用账号表。
 
@@ -33,7 +33,7 @@ I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`�
 | 1 | I01-00 | [`V3__account_create_account.sql`](../../../../backend/database-migrations/src/main/resources/db/migration/V3__account_create_account.sql) 是正式账号表迁移，创建 `public.account`，主键为 `id uuid PRIMARY KEY`，不插入账号。 |
 | 2 | I01-02 | `V4__account_create_session_tables.sql`，创建 `public.session_guard`、`public.session_revocation`；会话外键为 `session_guard.account_id uuid NOT NULL REFERENCES public.account(id)`。 |
 
-两项使用同一份 I01-00 正式账号表。会话 SQL 版本排在账号表后是 Flyway 的执行顺序，不是两个子任务的合入顺序。I01-02 在隔离空库执行正式迁移，再从测试代码插入本用例所需账号数据；不依赖 I01-01 的实现，也不创建替代账号表。默认迁移、应用启动和生产 `db seed` 均不装载测试对象或数据。
+两项使用同一份 I01-00 正式账号表。会话 SQL 版本排在账号表后是 Flyway 的执行顺序，不是两个子任务的合入顺序。I01-02 在隔离空库执行正式迁移，再从测试代码插入本用例所需账号数据；不依赖 I01-01 的实现，也不创建替代账号表。默认迁移、`db init` 和应用启动均不装载测试对象或数据；正式生产不执行面向演示的 `db seed`。
 
 I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `AccountSessionIdentity` Bean，由账号模块自行装配仓储和数据库访问。I01-02 通过 [AccountIdentityProvider](../../../../backend/backend-app/src/main/java/io/github/iy88/project2/http/AccountIdentityProvider.java) 按请求取得接口，不在启动或构造阶段强制解析，也不依赖具体类。A-02 和 A-03 在实际需要账号身份但 Bean 缺席或账号存储故障时返回 503 `DEPENDENCY_UNAVAILABLE`，不签发 Cookie、不返回身份；不依赖账号的入口／注销路径仍照各自规则执行。测试替身仅用于测试。两项合入并重新构建启动后由 Spring 自动装配，不需要第三个对接 PR。
 
