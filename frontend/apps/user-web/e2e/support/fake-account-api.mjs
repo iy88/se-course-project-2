@@ -1,0 +1,187 @@
+// Same-origin test double for the account endpoints used by the user SPA.
+// It models the published A-00/A-02/A-03/A-04 contract: entry context with a CSRF token,
+// identity recovery, sign-in, sign-out, and injectable failures. Sessions live in memory only,
+// so every scenario starts anonymous and no cookie or token is persisted.
+
+const session = {
+  issuedAt: "2026-12-07T02:00:00Z",
+  absoluteExpiresAt: "2027-01-06T02:00:00Z",
+  idleExpiresAt: "2026-12-14T02:00:00Z",
+};
+
+function identity(overrides) {
+  return {
+    accountStatus: "ENABLED",
+    revision: 1,
+    session,
+    ...overrides,
+  };
+}
+
+export const accounts = {
+  "student@example.test": {
+    password: "mock-pass-1234",
+    identity: identity({
+      accountId: "00000000-0000-4000-8000-000000000001",
+      displayName: "示例学生",
+      email: "student@example.test",
+      accessLevel: "STUDENT",
+      role: "STUDENT",
+      teacherQualificationStatus: "NONE",
+    }),
+  },
+  "teacher@example.test": {
+    password: "mock-pass-1234",
+    identity: identity({
+      accountId: "00000000-0000-4000-8000-000000000002",
+      displayName: "示例教师",
+      email: "teacher@example.test",
+      accessLevel: "TEACHER",
+      role: "TEACHER",
+      teacherQualificationStatus: "APPROVED",
+    }),
+  },
+  "pending@example.test": {
+    password: "mock-pass-1234",
+    identity: identity({
+      accountId: "00000000-0000-4000-8000-000000000003",
+      displayName: "示例待批教师",
+      email: "pending@example.test",
+      accessLevel: "PENDING_TEACHER",
+      role: "STUDENT",
+      teacherQualificationStatus: "PENDING",
+    }),
+  },
+  "admin@example.test": {
+    password: "mock-pass-1234",
+    identity: identity({
+      accountId: "00000000-0000-4000-8000-000000000004",
+      displayName: "示例管理员",
+      email: "admin@example.test",
+      accessLevel: "ADMIN",
+      role: "ADMIN",
+      teacherQualificationStatus: "APPROVED",
+    }),
+  },
+  "disabled@example.test": {
+    password: "mock-pass-1234",
+    disabled: true,
+    identity: identity({
+      accountId: "00000000-0000-4000-8000-000000000005",
+      displayName: "示例停用账号",
+      email: "disabled@example.test",
+      accessLevel: "STUDENT",
+      role: "STUDENT",
+      teacherQualificationStatus: "NONE",
+    }),
+  },
+};
+
+export const csrfToken = "entry-csrf-token";
+
+export function createAccountDouble() {
+  const state = {
+    signedInEmail: null,
+    issuedAt: null,
+    failure: { entry: null, session: null, signIn: null, signOut: null },
+  };
+
+  function withSession(identityView) {
+    return {
+      ...identityView,
+      session: {
+        ...identityView.session,
+        issuedAt: state.issuedAt ?? identityView.session.issuedAt,
+      },
+    };
+  }
+
+  async function attach(page) {
+    await page.route("**/api/v1/account/entry-context", (route) => {
+      if (state.failure.entry) return fail(route, state.failure.entry);
+      return route.fulfill({
+        json: {
+          csrfToken,
+          expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+          limits: { passwordMinLength: 12, passwordMaxLength: 256, displayNameMaxLength: 64 },
+        },
+      });
+    });
+
+    await page.route("**/api/v1/account/session", async (route) => {
+      const request = route.request();
+      switch (request.method()) {
+        case "POST": {
+          if (state.failure.signIn) return fail(route, state.failure.signIn);
+          if (request.headers()["x-csrf-token"] !== csrfToken) {
+            return route.fulfill({
+              status: 403,
+              json: { code: "CSRF_INVALID", message: "入口校验已失效。" },
+            });
+          }
+          const body = request.postDataJSON();
+          const account = accounts[body.email];
+          if (!account || account.password !== body.password) {
+            return route.fulfill({
+              status: 401,
+              json: { code: "INVALID_CREDENTIALS", message: "邮箱或密码不正确。" },
+            });
+          }
+          if (account.disabled) {
+            return route.fulfill({
+              status: 403,
+              json: { code: "ACCOUNT_DISABLED", message: "账号已停用。" },
+            });
+          }
+          state.signedInEmail = body.email;
+          state.issuedAt = new Date().toISOString();
+          return route.fulfill({ json: withSession(account.identity) });
+        }
+        case "DELETE": {
+          if (state.failure.signOut) return fail(route, state.failure.signOut);
+          state.signedInEmail = null;
+          state.issuedAt = null;
+          return route.fulfill({ status: 204 });
+        }
+        default: {
+          if (state.failure.session) return fail(route, state.failure.session);
+          const email = state.signedInEmail;
+          if (!email) {
+            return route.fulfill({
+              status: 401,
+              json: { code: "AUTHENTICATION_REQUIRED", message: "需要登录。" },
+            });
+          }
+          return route.fulfill({ json: withSession(accounts[email].identity) });
+        }
+      }
+    });
+  }
+
+  return {
+    state,
+    attach,
+    /** Makes the tab look like it already has a live session, without driving the form. */
+    signInAs(email) {
+      state.signedInEmail = email;
+      state.issuedAt = new Date().toISOString();
+    },
+    fail(next) {
+      Object.assign(state.failure, next);
+    },
+    clearFailures() {
+      state.failure = { entry: null, session: null, signIn: null, signOut: null };
+    },
+  };
+}
+
+function fail(route, failure) {
+  return route.fulfill({
+    status: failure.status,
+    headers:
+      failure.retryAfterSeconds === undefined
+        ? {}
+        : { "retry-after": String(failure.retryAfterSeconds) },
+    json: { code: failure.code, message: failure.message },
+  });
+}

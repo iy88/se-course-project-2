@@ -1,0 +1,136 @@
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  redirect,
+  useRouter,
+} from "@tanstack/react-router";
+import { AppShell } from "./AppShell";
+import { LoadingScreen, RetryPanel } from "./components/StatusPanel";
+import { canEnter, entryPathOf, identityQuery, type Identity } from "./identity";
+import { identityErrorMessage } from "./messages";
+import { AccountPage } from "./pages/AccountPage";
+import { HomePage } from "./pages/HomePage";
+import { LoginPage } from "./pages/LoginPage";
+import { PendingPage } from "./pages/PendingPage";
+import { TeacherPage } from "./pages/TeacherPage";
+
+type RouterContext = { queryClient: QueryClient };
+
+/**
+ * Waits for the identity check and only then lets a guarded route render. An anonymous visitor is
+ * sent to the sign-in page with the requested in-app target; a failing check throws so the route
+ * shows its retry state instead of guarded content.
+ */
+async function requireIdentity(queryClient: QueryClient, pathname: string): Promise<Identity> {
+  const identity = await queryClient.ensureQueryData(identityQuery);
+  if (!identity) {
+    throw redirect({ to: "/login", search: { redirect: pathname } });
+  }
+  return identity;
+}
+
+function IdentityFailure({ error }: { error: unknown }) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  return (
+    <RetryPanel
+      title="无法确认登录状态"
+      message={identityErrorMessage(error)}
+      onRetry={() => {
+        void queryClient
+          .resetQueries({ queryKey: identityQuery.queryKey })
+          .then(() => router.invalidate());
+      }}
+    />
+  );
+}
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
+  component: AppShell,
+  errorComponent: ({ error }) => <IdentityFailure error={error} />,
+});
+
+const homeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  component: HomePage,
+});
+
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/login",
+  validateSearch: (search: Record<string, unknown>): { redirect?: string } => ({
+    redirect: typeof search.redirect === "string" ? search.redirect : undefined,
+  }),
+  component: LoginRouteComponent,
+});
+
+function LoginRouteComponent() {
+  const search = loginRoute.useSearch();
+  return <LoginPage redirectTo={search.redirect} />;
+}
+
+const accountRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/account",
+  beforeLoad: async ({ context, location }) => {
+    const identity = await requireIdentity(context.queryClient, location.pathname);
+    if (!canEnter(identity, "/account")) {
+      throw redirect({ to: entryPathOf(identity) });
+    }
+    return { identity };
+  },
+  component: AccountPage,
+  errorComponent: ({ error }) => <IdentityFailure error={error} />,
+});
+
+const teacherRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/teacher",
+  beforeLoad: async ({ context, location }) => {
+    const identity = await requireIdentity(context.queryClient, location.pathname);
+    if (!canEnter(identity, "/teacher")) {
+      throw redirect({ to: entryPathOf(identity) });
+    }
+    return { identity };
+  },
+  component: TeacherPage,
+  errorComponent: ({ error }) => <IdentityFailure error={error} />,
+});
+
+const pendingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/pending",
+  beforeLoad: async ({ context, location }) => {
+    const identity = await requireIdentity(context.queryClient, location.pathname);
+    return { identity };
+  },
+  component: PendingPage,
+  errorComponent: ({ error }) => <IdentityFailure error={error} />,
+});
+
+export function createAppRouter(queryClient: QueryClient) {
+  const routeTree = rootRoute.addChildren([
+    homeRoute,
+    loginRoute,
+    accountRoute,
+    teacherRoute,
+    pendingRoute,
+  ]);
+  return createRouter({
+    routeTree,
+    context: { queryClient },
+    defaultPreload: false,
+    defaultPendingComponent: () => <LoadingScreen label="正在确认登录状态…" />,
+  });
+}
+
+export type AppRouter = ReturnType<typeof createAppRouter>;
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: AppRouter;
+  }
+}
