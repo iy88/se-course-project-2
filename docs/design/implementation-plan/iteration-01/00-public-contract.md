@@ -1,0 +1,95 @@
+# I01-00 首轮账号与会话公共契约
+
+维护人袁尚峰。输入为 Issue #43 验收的 `main@0c457d3`、[账号与身份接口](../../detailed-design/interfaces/账号与身份.md)、[共享接口约定](../../detailed-design/02-共享接口约定.md)及[账号资格与身份接入](../../detailed-design/key-designs/账号资格与身份接入.md)。范围为已存在账号的 A-00、A-02、A-03、A-04，以及两端入口和服务端权限检查。
+
+## 提供方与消费方
+
+| 边界 | 提供方 | 消费方 |
+| --- | --- | --- |
+| 凭据校验、账号身份读取 | I01-01，[AccountSessionIdentity](../../../../backend/account/src/main/java/io/github/iy88/project2/account/AccountSessionIdentity.java) | I01-02 会话实现 |
+| Session、入口上下文、CSRF 及 HTTP 映射 | I01-02，实现现有 `SessionAccess` 并接入 `ApiAccess` | 服务端受保护接口、I01-03／04 |
+| HTTP 类型、客户端与测试样例 | 袁尚峰维护 OpenAPI、`@project2/contracts`、`@project2/api-client` 及本契约 | I01-02／03／04 |
+
+## 账号模块边界
+
+| 操作 | 类型与语义 |
+| --- | --- |
+| `normalizeEmail(email: String) → String` | 使用账号模块同一规范化规则，输出供数据库唯一约束、凭据查找和入口限流使用。调用方先完成输入校验。 |
+| `verifyForSession(email: String, password: String) → CredentialCheck` | 在调用方已有的 PostgreSQL 读写事务中按规范化邮箱定位并锁定账号行，读取一致的凭据与身份；返回 `Verified(AccountIdentity)`、`Rejected.INVALID_CREDENTIALS` 或 `Rejected.DISABLED`。密码不裁剪、不改变大小写。未知邮箱、错误密码或未完成验证统一为 `Rejected.INVALID_CREDENTIALS`；仅凭据正确且邮箱已验证的停用账号返回 `Rejected.DISABLED`。存储异常抛 `AccountSessionIdentity.Unavailable`，由会话层映射 HTTP，事务回滚。 |
+| `findIdentity(accountId: UUID) → Optional<AccountIdentity>` | 读取当前账号身份，缺失返回空；停用仍返回当前状态供会话层拒绝。存储失败抛 `AccountSessionIdentity.Unavailable`。 |
+| `AccountIdentity` | `accountId: UUID`、`email/displayName: String`、`role/qualificationStatus/accountStatus/accessLevel` 为枚举、`revision/credentialVersion: long` 为正整数。停用快照的能力不得进入公开会话响应。凭据版本仅用于服务端比对。 |
+
+I01-01 实现账号表、邮箱规范化与 PBKDF2-HMAC-SHA256 校验；同一模块的写入、查找与限流使用同一邮箱规范化规则。会话层使用账号模块公开接口获取该规范化值，不重复实现。邮箱大小写变体共享唯一约束与限流桶。密码散列、盐和原始密码只留在校验边界。测试账号分别预置已验证启用学生、启用管理员、停用账号，生产迁移无测试凭据。
+
+I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`），应用通过公开接口访问账号；数据库外键指向账号 UUID。两者使用同一个 PostgreSQL 事务管理器，登录在账号行锁持有期间写入 guard。提交后才写 Redis 和发送成功 Cookie；Redis 写入失败则在后续事务撤销 guard 并返回 503。单独测试 I01-02 时，替身提供账号接口结果；需要外键时通过测试专用迁移／fixture 建立最小账号表及根记录，生产环境依赖正式账号迁移。
+
+## HTTP 契约
+
+前缀 `/api/v1`。成功 JSON 直接返回对象，错误为 `{code,message,details?,traceId?}`。四个端点及其失败响应均使用 `Cache-Control: no-store`。状态和稳定错误码驱动客户端分支；取消请求不转换为业务错误。
+
+| 操作 | 请求与权限 | 成功 | 拒绝／故障 |
+| --- | --- | --- | --- |
+| A-00 `GET /account/entry-context` | 公开入口，无请求体 | 200 `{csrfToken,expiresAt,limits:{passwordMinLength,passwordMaxLength,displayNameMaxLength}}`，设置入口 Cookie | 429 `ACCOUNT_ENTRY_RATE_LIMITED`；503 `DEPENDENCY_UNAVAILABLE` |
+| A-02 `POST /account/session` | JSON `{email,password}`、入口 Cookie、匹配的 Origin 与 `X-CSRF-Token` | 200 `IdentityView`，设置 Session、CSRF Cookie，清除入口 Cookie | 400 `INVALID_REQUEST`（JSON 语法错误）；401 `INVALID_CREDENTIALS`；403 `CSRF_INVALID`／`ACCOUNT_DISABLED`；422 `INPUT_INVALID`；429 `ACCOUNT_ENTRY_RATE_LIMITED`；503 `AUTHENTICATION_UNAVAILABLE`（Redis）／`DEPENDENCY_UNAVAILABLE`（PostgreSQL） |
+| A-03 `GET /account/session` | 有效 Session，无请求体 | 200 `IdentityView`，可按续期间隔更新空闲到期 | 401 `AUTHENTICATION_REQUIRED`；503 `AUTHENTICATION_UNAVAILABLE`（Redis）／`DEPENDENCY_UNAVAILABLE`（PostgreSQL） |
+| A-04 `DELETE /account/session` | 匿名或已登录，无请求体，校验 Origin | 204 空响应并清除 Session、CSRF Cookie；无会话或重复注销同样返回 204 | 403 `CSRF_INVALID`；无法确认持久撤销时 503 `DEPENDENCY_UNAVAILABLE` |
+
+入口签发默认每 IP 每分钟 60 次；登录默认每 10 分钟 IP 60 次、规范化邮箱及签名入口各 10 次，两端与实例共享 Redis 配额。A-02 先验证入口，语义校验和限流均须在凭据检查前完成；请求被限流时不会建立会话。429 返回整数秒 `Retry-After`，取触发限制中最晚解除的时间。客户端按提示重试，避免自动重放登录。
+
+`IdentityView` 的公共字段为 `accountId`（UUID 字符串）、`displayName`、`email`、`accessLevel`、`role`（`STUDENT/TEACHER/ADMIN`）、`qualificationStatus`（`NONE/PENDING/APPROVED/REJECTED`）、`accountStatus`（成功仅 `ENABLED`）、`revision`（正整数，依现有 OpenAPI）及 `session:{issuedAt,absoluteExpiresAt,idleExpiresAt}`（带时区时间戳）。响应排除凭据版本、内部会话 ID 和令牌。
+
+## Cookie、续期及撤销
+
+| Cookie | 属性与用途 |
+| --- | --- |
+| `__Host-p2_entry` | `Secure; HttpOnly; SameSite=Lax; Path=/`；带版本的签名入口上下文，默认 30 分钟。前端从 A-00 响应体取得配对 CSRF 值。 |
+| `__Host-p2_session` | 同入口 Cookie 属性；随机、不透明的服务端会话凭据。 |
+| `__Host-p2_csrf` | `Secure; SameSite=Lax; Path=/`；可由共享 Axios 读取。用于已登录写请求。 |
+
+三个 Cookie 均省略 `Domain`；清除使用同名、同路径及主机范围并立即过期。两端各自 HTTPS、本域反代 `/api/v1`，浏览器不会把另一端 Cookie 发给当前入口。写请求要求唯一 Origin 并与可信外部请求的 scheme、host、port 一致；A-02 用入口 CSRF，普通已登录写操作用 Session CSRF，A-04 只查 Origin。客户端依赖浏览器自动生成 Origin。
+
+认证先按令牌摘要查 Redis，再从 PostgreSQL 复核 guard、账号状态和凭据版本。默认绝对 30 天、空闲 7 天、超过 60 秒才续期；TTL 不超过两种期限的剩余时间。失效、过期或已撤销返回 401；存储故障拒绝授权并返回 503。A-04 可按令牌摘要定位 guard 并持久化撤销，Redis 删除失败仍可返回 204，由撤销记录和原 TTL 兜底。Redis 中残留的记录不得使旧会话恢复。注销作用于本次会话，无账号身份变更事件。
+
+## 双端消费
+
+调用共享客户端 `account.entryContext()`、`account.signIn(body, csrfToken)`、`account.session()`、`account.signOut()`。使用生成类型、同源 Cookie 和 `ApiError.status/code`。每端各自维护 `['identity']`；检查当前身份期间不渲染受保护内容。业务请求 401 清除该端身份及受保护缓存并引导登录，登录 401 直接展示凭据错误；身份恢复 503 保留可重试状态并阻止放行。A-04 成功后清除身份及受保护缓存，再回到本端公开入口。失败时显示可重试状态并等待服务端确认。
+
+| `accessLevel` | 业务端 | 管理端 |
+| --- | --- | --- |
+| `STUDENT` | 学生能力 | 拒绝管理入口 |
+| `PENDING_TEACHER` | 最低访问入口 | 拒绝管理入口 |
+| `TEACHER` | 学生、教师能力 | 拒绝管理入口 |
+| `ADMIN` | 学生、教师能力 | 管理员能力 |
+
+一级公开页可匿名展示；调用业务服务或进入受保护深链时检查会话。登录后只恢复经本端路由器校验且身份有权访问的站内目标，否则进入本端可访问入口。成功登录的非管理员仍不得显示管理内容；服务端管理端点以当前身份独立拒绝，返回 403 `FORBIDDEN`。角色、密码、Cookie 凭据均不写入浏览器持久应用存储。
+
+## 公用样例与独立验收
+
+```json
+{
+  "accountId": "00000000-0000-4000-8000-000000000001",
+  "displayName": "示例学生",
+  "email": "student@example.test",
+  "accessLevel": "STUDENT",
+  "role": "STUDENT",
+  "qualificationStatus": "NONE",
+  "accountStatus": "ENABLED",
+  "revision": 1,
+  "session": {
+    "issuedAt": "2026-12-07T02:00:00Z",
+    "absoluteExpiresAt": "2027-01-06T02:00:00Z",
+    "idleExpiresAt": "2026-12-14T02:00:00Z"
+  }
+}
+```
+
+管理员样例使用不同账号 UUID 和邮箱，同时将 `role/accessLevel` 改为 `ADMIN`。入口替身返回字符串 CSRF 值、带时区到期时间及限制 `12/256/64`。错误替身返回对应 HTTP 状态及顶层 JSON，例如 `{"code":"AUTHENTICATION_UNAVAILABLE","message":"身份服务暂不可用，请重试。"}`。对 SPA 使用同源拦截或本地假 API，按端隔离会话状态；每个用例重置状态，登录成功后探测返回同一身份，退出后返回 401，可单独注入 503。真实 Cookie 和 CSRF 属性由后端测试验证。
+
+| 验收方 | 执行与通过条件 |
+| --- | --- |
+| I01-01 | 隔离 PG 验证迁移、邮箱唯一性及正常／错误／停用／故障分支；两连接验证邮箱唯一性和账号行锁语义。 |
+| I01-02 | 账号替身覆盖各结果及 PostgreSQL 故障；HTTP 用例断言请求、状态、错误体、Cookie、缓存、权限。隔离 PostgreSQL／Redis 验证 guard、续期边界、Redis 写入失败后的撤销、旧令牌与重复退出。 |
+| I01-03／04 | 同一套公开样例覆盖匿名深链、登录、刷新、权限不足、503、退出后回退。管理端追加非管理员有效会话拒绝；业务端验证待批入口及教师／管理员的继承能力。 |
+| 公共契约维护人 | 比对 [OpenAPI](../../../../backend/backend-app/src/main/resources/static/openapi.json) 与上表，校验生成类型与共享客户端。以 `pnpm --dir frontend check:contracts` 校验生成类型和 OpenAPI 一致。 |
+
+每方记录输入提交、实际命令、真实依赖与替身的范围、未执行项；公用样例是对接输入，测试通过须有实际运行结果。

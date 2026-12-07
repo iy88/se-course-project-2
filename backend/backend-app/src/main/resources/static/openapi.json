@@ -32,6 +32,49 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Entry context rate limit exceeded",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds until all triggered limits permit another attempt",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Entry context dependency temporarily unavailable",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         },
         "description": "Account module contract. Implementation is scheduled in TASK-002."
@@ -129,6 +172,24 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid request syntax",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Invalid credentials",
             "headers": {
@@ -190,6 +251,13 @@
                 "schema": {
                   "type": "string",
                   "format": "uuid"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds until all triggered limits permit another attempt",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
                 }
               }
             },

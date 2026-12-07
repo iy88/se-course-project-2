@@ -8,7 +8,7 @@ Version-Datetime: 2026-12-07T10:50:00+08:00
 | 项目 | 约定 |
 | --- | --- |
 | 唯一负责人 | 金婉怡，对本任务的实现细节、测试及结果负责 |
-| 开工输入 | 本轮公共契约已合入的 `main`；[账号身份设计](../../detailed-design/key-designs/账号资格与身份接入.md)；[账号与身份接口](../../detailed-design/interfaces/账号与身份.md) |
+| 开工输入 | [I01-00 首轮公共契约](00-public-contract.md)已合入的 `main`；[账号身份设计](../../detailed-design/key-designs/账号资格与身份接入.md)；[账号与身份接口](../../detailed-design/interfaces/账号与身份.md) |
 | 编辑边界 | `backend/account/`；该模块拥有的 Flyway 迁移及测试资源；不改其他模块私有表、共享接口或应用端点 |
 
 **开工门槛：**先核对当前已合入的设计和实现。若跨任务约定缺失且无法明确推导，一律开 GitHub Issue，并暂缓开始本任务；由约定归属人明确并落入基线后再开工。见[不可推导的跨任务约定](README.md#不可推导的跨任务约定)。
