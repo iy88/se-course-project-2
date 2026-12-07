@@ -30,8 +30,8 @@ I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`�
 
 | 顺序 | 归属 | 文件和跨任务约束 |
 | --- | --- | --- |
-| 1 | I01-00 | [`V20261207040000__account_create_account.sql`](../../../../backend/database-migrations/src/main/resources/db/migration/V20261207040000__account_create_account.sql) 是正式账号表迁移，创建 `public.account`，主键为 `id uuid PRIMARY KEY`，不插入账号。 |
-| 2 | I01-02 | `V20261207040100__account_create_session_tables.sql`，创建 `public.session_guard`、`public.session_revocation`；会话外键为 `session_guard.account_id uuid NOT NULL REFERENCES public.account(id)`。 |
+| 1 | I01-00 | [`V3__account_create_account.sql`](../../../../backend/database-migrations/src/main/resources/db/migration/V3__account_create_account.sql) 是正式账号表迁移，创建 `public.account`，主键为 `id uuid PRIMARY KEY`，不插入账号。 |
+| 2 | I01-02 | `V4__account_create_session_tables.sql`，创建 `public.session_guard`、`public.session_revocation`；会话外键为 `session_guard.account_id uuid NOT NULL REFERENCES public.account(id)`。 |
 
 两项使用同一份 I01-00 正式账号表。会话 SQL 版本排在账号表后是 Flyway 的执行顺序，不是两个子任务的合入顺序。I01-02 在隔离空库执行正式迁移，再从测试代码插入本用例所需账号数据；不依赖 I01-01 的实现，也不创建替代账号表。默认迁移、应用启动和生产 `db seed` 均不装载测试对象或数据。
 
