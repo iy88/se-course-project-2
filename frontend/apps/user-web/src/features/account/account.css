@@ -1,0 +1,183 @@
+.auth-card-wide {
+  max-width: 480px;
+}
+
+.account-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 1rem;
+}
+
+.account-fields {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.account-code-row,
+.account-code-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.65rem;
+}
+
+.account-code-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.account-page {
+  max-width: 740px;
+  margin-inline: auto;
+}
+
+.account-page.account-settings-page {
+  max-width: 1120px;
+}
+
+.account-settings-layout {
+  display: grid;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.account-settings-layout > * {
+  min-inline-size: 0;
+}
+
+@media (min-width: 850px) {
+  .account-settings-layout {
+    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
+  }
+}
+
+.account-panel h2 {
+  color: var(--ink);
+  font-size: 1.08rem;
+}
+
+.account-inline-button {
+  justify-self: start;
+  align-self: flex-start;
+}
+
+.account-note {
+  font-size: 0.88rem;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+.field textarea {
+  min-width: 0;
+  min-height: 8rem;
+  resize: vertical;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.field textarea:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.qualification-history {
+  display: grid;
+  gap: 0.8rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.qualification-history li {
+  display: grid;
+  gap: 0.4rem;
+  overflow-wrap: anywhere;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--line);
+  white-space: pre-wrap;
+}
+
+.application-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.application-heading time,
+.application-reason {
+  font-size: 0.88rem;
+}
+
+@media (max-width: 460px) {
+  .account-code-pair {
+    grid-template-columns: 1fr;
+  }
+
+  .account-code-row .button {
+    padding-inline: 0.7rem;
+  }
+}
+
+.profile-avatar-controls {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+}
+
+.profile-avatar-picker {
+  position: relative;
+  display: grid;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.profile-avatar-picker:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.profile-avatar-edit {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  display: grid;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--brand);
+  color: #fff;
+}
+
+.profile-avatar-edit svg {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+}
+
+.qualification-review-summary {
+  display: grid;
+  gap: 0.4rem;
+  padding-block-end: 0.85rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.qualification-review-summary + h3 {
+  font-size: 0.95rem;
+}
