@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.10
-Version-Datetime: 2026-12-07T20:51:41+08:00
+Version: 0.1.11
+Version-Datetime: 2026-12-08T13:50:00+08:00
 -->
 
 # 第一轮业务实施：账户全生命周期
@@ -41,6 +41,20 @@ Version-Datetime: 2026-12-07T20:51:41+08:00
 | [I01-03 业务端账户生命周期](03-user-spa.md) | 张新悦 | 业务端账户页面、Dashboard 与账号设置，本端浏览器测试 | 公共契约 |
 | [I01-04 管理端账户生命周期](04-admin-spa.md) | 孙含佳 | 管理端账户、资格与邀请页面，本端浏览器测试 | 公共契约 |
 | [I01-05 Jenkins CI/CD 与发布准备](05-jenkins-cicd.md) | 袁尚峰 | 独立串行的流水线和发布任务 | I01-01～04 全部账户能力合入和独立验收，账户闭环通过 |
+
+## Issue #57 后端包组织纯重构（账户内核、backend-core、maintenance）
+
+输入为 `integration/issue-57@f1b7e1ed90a071a9fcea5ed89bb8fa0bfdd9db9d`（包含 PR #58、#64、#59、#67）。该重构只调整 Java 包、可见性和装配位置，不改变 HTTP 路径、JSON、状态码、Cookie／CSRF、权限、数据库结构与 Flyway、事件契约或业务行为，也不新增原生 SQL、无职责转发层或功能。
+
+包职责固定为：`account.session` 登录、会话与撤销；`account.security` 改密、找回与换邮箱；`account.verification` 验证码生成／校验、存储与邮件投递；`account.enrollment` 注册与邀请；`account.profile` 资料与头像；`account.teacher` 教师资格；`account.admin` 账号管理；共享账号实体、仓储、视图、规则和会话身份端口放 `account.kernel`，`account` 主源码根包不保留 Java 文件。`account.support` 只放账户侧请求、错误映射与装配，`http` 只保留通用异常映射、追踪、分页和 Web 配置。`backend-core` 按 `core.async.message`、`core.async.outbox`、`core.async.consumer`、`core.async.runtime`、`core.async.transaction`、`core.security.access`、`core.security.session` 分包；`maintenance` 按 `cli`、`config`、`database`、`messaging`、`search`、`storage`、`reset` 分包，CLI 入口固定在 `maintenance.cli`。跨包只暴露端口、DTO、仓储、内核类型与入口等真实契约。
+
+实施与验收顺序：
+
+1. I01-01～04 四切片各自实现、独立验收并合入；每片只对自己的输入、替身和边界负责，不以其他切片未合入为由跳过检查。
+2. 四切片汇合到同一 `main` 后，由 I01-05 在隔离环境执行[账户端到端验收](05-jenkins-cicd.md#账户端到端验收)；这是汇合门，不能由分包重构替代。
+3. Issue #57 在汇合后的输入上以**独立纯重构 PR** 完成，不夹带业务修改；前端、OpenAPI、迁移、工作流、Jenkins 和部署脚本保持原样。
+4. 重构 PR 在**同一 SHA** 重跑后端 `verify`、受影响的会话／鉴权／账户生命周期回归和设计文档检查。真实 PostgreSQL／Redis／邮件、双端 E2E 与 Jenkins 只在具备对应环境时执行，分别登记实际命令、环境和未执行项。
+5. 同 SHA 回归通过后，才按 I01-05 形成后续发布候选；纯重构本身不授权部署、发布或更新人工确认的架构基线版。
 
 ## 后端持久化落地
 
