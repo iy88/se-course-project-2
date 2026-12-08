@@ -79,6 +79,7 @@ function makeAccount(seed) {
     teacherQualificationStatus: seed.teacherQualificationStatus,
     accountStatus,
     accessLevel: accessLevelFor(seed.role, seed.teacherQualificationStatus, accountStatus),
+    hasAvatar: seed.hasAvatar ?? false,
     revision: seed.revision ?? 1,
     createdAt: CREATED_AT,
     updatedAt: CREATED_AT,
@@ -122,6 +123,7 @@ const SEED_ACCOUNTS = [
     displayName: "示例申请人",
     role: "STUDENT",
     teacherQualificationStatus: "PENDING",
+    hasAvatar: true,
   },
 ];
 
@@ -161,6 +163,41 @@ function seedApplications() {
       decidedAt: "2026-11-12T02:00:00Z",
       decidedBy: { accountId: ADMIN_ID, displayName: "示例管理员", role: "ADMIN" },
       revision: 2,
+    },
+  ];
+}
+
+function seedInvitations() {
+  return [
+    {
+      invitationId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+      email: "pending.teacher@example.test",
+      invitationStatus: "PENDING",
+      createdAt: "2026-12-06T02:00:00Z",
+      expiresAt: "2026-12-07T08:00:00Z",
+    },
+    {
+      invitationId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
+      email: "teacher.invited@example.test",
+      invitationStatus: "ACCEPTED",
+      createdAt: "2026-11-20T02:00:00Z",
+      expiresAt: "2026-11-21T02:00:00Z",
+      acceptedAt: "2026-11-20T03:00:00Z",
+      acceptedAccountId: TEACHER_ID,
+    },
+    {
+      invitationId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000003",
+      email: "expired.teacher@example.test",
+      invitationStatus: "EXPIRED",
+      createdAt: "2026-11-18T02:00:00Z",
+      expiresAt: "2026-11-19T02:00:00Z",
+    },
+    {
+      invitationId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000004",
+      email: "cancelled.teacher@example.test",
+      invitationStatus: "CANCELLED",
+      createdAt: "2026-11-17T02:00:00Z",
+      expiresAt: "2026-11-18T02:00:00Z",
     },
   ];
 }
@@ -217,6 +254,7 @@ function applicationView(accounts, application) {
       accountId: applicant.accountId,
       displayName: applicant.displayName,
       email: applicant.email,
+      hasAvatar: applicant.hasAvatar,
     },
     source: application.source,
     applicationStatus: application.applicationStatus,
@@ -296,6 +334,26 @@ function currentSession(state) {
     : failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
 }
 
+function ownProfile(state) {
+  const account = sessionAccount(state);
+  if (!account) return failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
+  return ok(200, {
+    accountId: account.accountId,
+    displayName: account.displayName,
+    email: account.email,
+    emailVerifiedAt: now(),
+    hasAvatar: account.hasAvatar,
+    revision: account.revision,
+  });
+}
+
+function ownAvatarUrl(state) {
+  const account = sessionAccount(state);
+  if (!account) return failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
+  if (!account.hasAvatar) return failure(404, "AVATAR_NOT_FOUND", "头像不存在。");
+  return ok(200, { url: "https://storage.example.test/avatar.png", expiresAt: now() });
+}
+
 function signOut(state) {
   const injected = takeFailure(state, "signOut");
   if (injected) return injectedResponse(injected);
@@ -327,6 +385,15 @@ function accountDetail(state, request, params) {
   if (isFailure(admin)) return admin;
   const account = accountById(state, params[0]);
   return account ? ok(200, account) : failure(404, "ACCOUNT_NOT_FOUND", "账号不存在。");
+}
+
+function accountAvatarUrl(state, request, params) {
+  const admin = requireAdmin(state);
+  if (isFailure(admin)) return admin;
+  const account = accountById(state, params[0]);
+  if (!account) return failure(404, "ACCOUNT_NOT_FOUND", "账号不存在。");
+  if (!account.hasAvatar) return failure(404, "AVATAR_NOT_FOUND", "头像不存在。");
+  return ok(200, { url: "https://storage.example.test/avatar.png", expiresAt: now() });
 }
 
 function changeStatus(state, request, params) {
@@ -362,11 +429,35 @@ function inviteTeacher(state, request) {
   if (accountByEmail(state, email)) return failure(409, "EMAIL_IN_USE", "该邮箱已有账号。");
   const invitation = {
     invitationId: `aaaaaaaa-aaaa-4aaa-8aaa-00000000000${state.invitations.length + 1}`,
-    status: "PENDING",
+    email,
+    invitationStatus: "PENDING",
+    createdAt: now(),
     expiresAt: new Date(Date.parse(now()) + INVITATION_TTL_MS).toISOString(),
   };
-  state.invitations.push({ email, ...invitation });
+  state.invitations.push(invitation);
   return ok(202, invitation);
+}
+
+function listTeacherInvitations(state, request) {
+  const admin = requireAdmin(state);
+  if (isFailure(admin)) return admin;
+  const query = request.query ?? {};
+  const rows = query.invitationStatus
+    ? state.invitations.filter(
+        (invitation) => invitation.invitationStatus === query.invitationStatus,
+      )
+    : state.invitations;
+  const [field = "createdAt", direction = "desc"] = String(query.sort ?? "createdAt,desc").split(
+    ",",
+  );
+  const factor = direction === "asc" ? 1 : -1;
+  const sorted = [...rows].sort((left, right) => {
+    if (left[field] === right[field]) {
+      return left.invitationId.localeCompare(right.invitationId);
+    }
+    return left[field] < right[field] ? -factor : factor;
+  });
+  return ok(200, paginate(sorted, query));
 }
 
 function listApplications(state, request) {
@@ -377,7 +468,7 @@ function listApplications(state, request) {
   if (query.applicationStatus) {
     rows = rows.filter((application) => application.applicationStatus === query.applicationStatus);
   }
-  const descending = (query.sort ?? "submittedAt,asc") === "submittedAt,desc";
+  const descending = (query.sort ?? "submittedAt,desc") === "submittedAt,desc";
   const sorted = [...rows].sort((left, right) =>
     descending
       ? right.submittedAt.localeCompare(left.submittedAt)
@@ -450,9 +541,13 @@ const routes = [
   ["POST", /^\/account\/session$/, signIn],
   ["GET", /^\/account\/session$/, currentSession],
   ["DELETE", /^\/account\/session$/, signOut],
+  ["GET", /^\/account\/profile$/, ownProfile],
+  ["GET", /^\/account\/profile\/avatar$/, ownAvatarUrl],
   ["GET", /^\/admin\/accounts$/, listAccounts],
+  ["GET", /^\/admin\/accounts\/teachers$/, listTeacherInvitations],
   ["POST", /^\/admin\/accounts\/teachers$/, inviteTeacher],
   ["GET", /^\/admin\/accounts\/([0-9a-f-]+)$/, accountDetail],
+  ["GET", /^\/admin\/accounts\/([0-9a-f-]+)\/avatar$/, accountAvatarUrl],
   ["POST", /^\/admin\/accounts\/([0-9a-f-]+)\/(enable|disable)$/, changeStatus],
   ["GET", /^\/admin\/teacher-applications$/, listApplications],
   ["GET", /^\/admin\/teacher-applications\/([0-9a-f-]+)$/, applicationDetail],
@@ -479,7 +574,7 @@ export function createAdminServer() {
   const state = {
     accounts: seedAccounts(),
     applications: seedApplications(),
-    invitations: [],
+    invitations: seedInvitations(),
     session: null,
     issuedAt: null,
     failure: undefined,
