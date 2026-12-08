@@ -222,6 +222,18 @@ const inviteTeacherRoute = createRoute({
   errorComponent: RouteFailure,
 });
 
+const fallbackRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/$",
+  component: () => (
+    <NotFoundPage>
+      <Link to="/" className="not-found-link">
+        返回
+      </Link>
+    </NotFoundPage>
+  ),
+});
+
 export function createAppRouter(queryClient: QueryClient) {
   const routeTree = rootRoute.addChildren([
     indexRoute,
@@ -234,18 +246,11 @@ export function createAppRouter(queryClient: QueryClient) {
     applicationsRoute,
     applicationDetailRoute,
     inviteTeacherRoute,
+    fallbackRoute,
   ]);
   return createRouter({
     routeTree,
     context: { queryClient },
-    notFoundMode: "root",
-    defaultNotFoundComponent: () => (
-      <NotFoundPage>
-        <Link to="/" className="not-found-link">
-          返回
-        </Link>
-      </NotFoundPage>
-    ),
     defaultPreload: false,
     defaultPendingComponent: () => <LoadingScreen label="正在确认登录状态…" />,
   });

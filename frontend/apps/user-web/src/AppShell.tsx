@@ -1,4 +1,4 @@
-import { Outlet, useRouterState } from "@tanstack/react-router";
+import { Outlet, useMatch, useRouterState } from "@tanstack/react-router";
 import { SiteFooter } from "@project2/ui/site-footer";
 import { AppHeader } from "./components/AppHeader";
 import { IdentityFailure, PublicIdentityNotice } from "./components/IdentityFailure";
@@ -31,7 +31,7 @@ export function AppShell() {
   const pathname = useRouterState({
     select: (state) => normalizeEntryPath(state.location.pathname),
   });
-  const noMatch = useRouterState({ select: (state) => state.matches[0]?._notFound === true });
+  const noMatch = useMatch({ from: "/$", shouldThrow: false }) !== undefined;
   const identity = useIdentity();
   const { check, verify } = useIdentitySync();
   const signOut = useSignOut();

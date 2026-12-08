@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Outlet, useRouterState } from "@tanstack/react-router";
+import { Outlet, useMatch, useRouterState } from "@tanstack/react-router";
 import { SiteFooter } from "@project2/ui/site-footer";
 import type { ReactElement } from "react";
 import { AppHeader } from "./components/AppHeader";
@@ -52,7 +52,7 @@ function guardedBody(session: SessionState, retry: () => void): ReactElement {
 
 export function AppShell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const noMatch = useRouterState({ select: (state) => state.matches[0]?._notFound === true });
+  const noMatch = useMatch({ from: "/$", shouldThrow: false }) !== undefined;
   const identityResult = useQuery(identityQuery);
   const { check, verify } = useIdentitySync();
   const signOut = useSignOut();
