@@ -52,6 +52,22 @@ const decidedBy = {
   role: "ADMIN",
 } satisfies NonNullable<Schema["AdminTeacherApplicationView"]["decidedBy"]>;
 
+// Synthetic requests for the two invitation activation entry points.
+export const invitationActivationFixtures = {
+  teacher: {
+    token: "t".repeat(43),
+    inviteRole: "TEACHER",
+    displayName: "示例教师",
+    password: "synthetic-password",
+  },
+  admin: {
+    token: "a".repeat(43),
+    inviteRole: "ADMIN",
+    displayName: "示例管理员",
+    password: "synthetic-password",
+  },
+} satisfies Record<"teacher" | "admin", Schema["ActivateInvitationRequest"]>;
+
 // Synthetic response samples. These are for tests and contract examples, not runtime data.
 export const accountLifecycleFixtures = {
   registered: account,

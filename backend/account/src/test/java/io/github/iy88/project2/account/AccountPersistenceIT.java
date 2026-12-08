@@ -2,6 +2,7 @@ package io.github.iy88.project2.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -15,6 +16,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
@@ -142,7 +144,7 @@ class AccountPersistenceIT {
     }
 
     private static void assertLifecycle(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
-            UUID student, UUID admin) throws IOException {
+            UUID student, UUID admin) throws Exception {
         jdbc.update("""
                 INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
                 VALUES (true, 'OPEN', ?, 'test')
@@ -173,6 +175,7 @@ class AccountPersistenceIT {
         var enabled = accounts.setStatus(admin, student, AccountSessionIdentity.AccountStatus.ENABLED,
                 disabled.revision(), null);
         assertThat(enabled.accessLevel()).isEqualTo("TEACHER");
+        assertStatusReplay(accounts, jdbc, admin, student, disabled.revision(), enabled);
         assertThatThrownBy(() -> accounts.setStatus(admin, admin, AccountSessionIdentity.AccountStatus.DISABLED,
                 1L, "invalid")).isInstanceOfSatisfying(AccountLifecycleFailure.class,
                         error -> assertThat(error.code()).isEqualTo("ADMIN_ACCOUNT_DISABLE_FORBIDDEN"));
@@ -181,7 +184,24 @@ class AccountPersistenceIT {
         assertThat(profiles.update(student, "新昵称", enabled.revision()).displayName()).isEqualTo("新昵称");
         assertEvents(context, student);
         assertEnrollment(context, jdbc, admin);
-        assertAvatar(context, student);
+        assertAvatar(context, student, admin);
+    }
+
+    private static void assertStatusReplay(AccountAdministration accounts, JdbcTemplate jdbc, UUID admin, UUID student,
+            long staleRevision, AccountLifecycleViews.AdminAccount enabled) {
+        assertThatThrownBy(() -> accounts.setStatus(admin, student, AccountSessionIdentity.AccountStatus.DISABLED,
+                staleRevision, null)).isInstanceOfSatisfying(AccountLifecycleFailure.class, error -> {
+                    assertThat(error.code()).isEqualTo("REVISION_CONFLICT");
+                    assertThat(error.details().get("revision")).isEqualTo(enabled.revision());
+                });
+        var replay = accounts.setStatus(admin, student, AccountSessionIdentity.AccountStatus.ENABLED,
+                enabled.revision(), null);
+        assertThat(replay.revision()).isEqualTo(enabled.revision());
+        assertThat(replay.accountStatus()).isEqualTo(enabled.accountStatus());
+        assertThat(jdbc.queryForList("""
+                SELECT to_account_status FROM public.account_status_change
+                WHERE account_id = ?
+                """, String.class, student)).containsExactlyInAnyOrder("DISABLED", "ENABLED");
     }
 
     private static void assertEvents(AnnotationConfigApplicationContext context, UUID student) {
@@ -196,7 +216,8 @@ class AccountPersistenceIT {
                 .containsOnly("identity.changed.course", "identity.changed.feedback");
     }
 
-    private static void assertEnrollment(AnnotationConfigApplicationContext context, JdbcTemplate jdbc, UUID admin) {
+    private static void assertEnrollment(AnnotationConfigApplicationContext context, JdbcTemplate jdbc, UUID admin)
+            throws Exception {
         var codes = context.getBean(AccountEmailCodes.class);
         var enrollment = context.getBean(AccountEnrollment.class);
         var entry = new AccountEnrollment.EntryContext("entry", "csrf", "127.0.0.1");
@@ -219,12 +240,59 @@ class AccountPersistenceIT {
                 "不匹配的管理员", FIXTURE_PASSWORD);
         assertInvalidInvitation(enrollment, wrongRole, entry);
         verify(codes, never()).consumeInvitation(credential, "nonce", token);
-        when(codes.consumeInvitation(credential, "nonce", token)).thenReturn(true);
-        var teacher = enrollment.activate(new AccountEnrollment.ActivationRequest(token,
-                AccountSessionIdentity.Role.TEACHER, "新教师", FIXTURE_PASSWORD), entry);
-        assertThat(teacher.accessLevel()).isEqualTo(AccessLevel.TEACHER);
-        assertThat(teacher.email()).isEqualTo("invite@example.test");
+        var request = new AccountEnrollment.ActivationRequest(token, AccountSessionIdentity.Role.TEACHER,
+                "新教师", FIXTURE_PASSWORD);
+        when(codes.consumeInvitation(credential, "nonce", token)).thenReturn(false, true);
+        assertInvalidInvitation(enrollment, request, entry);
+        assertActivationRollback(context, jdbc, enrollment, request, entry, invitation.invitationId());
+        assertSingleActivation(enrollment, request, entry, codes, credential);
+        verify(codes, times(3)).consumeInvitation(credential, "nonce", token);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.account WHERE email_normalized = ?",
+                Integer.class, "invite@example.test")).isEqualTo(1);
         assertControlledAdminInvite(context, jdbc, enrollment, codes, entry);
+    }
+
+    private static void assertActivationRollback(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
+            AccountEnrollment enrollment, AccountEnrollment.ActivationRequest request,
+            AccountEnrollment.EntryContext entry, UUID invitationId) {
+        var outbox = context.getBean(AccountIdentityOutbox.class);
+        doThrow(AccountLifecycleFailure.unavailable()).doNothing()
+                .when(outbox).enqueue(org.mockito.ArgumentMatchers.any());
+        assertThatThrownBy(() -> enrollment.activate(request, entry))
+                .isInstanceOfSatisfying(AccountLifecycleFailure.class,
+                        error -> assertThat(error.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));
+        assertThat(jdbc.queryForObject("SELECT invitation_status FROM public.account_invitation WHERE id = ?",
+                String.class, invitationId)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.account WHERE email_normalized = ?",
+                Integer.class, "invite@example.test")).isZero();
+    }
+
+    private static void assertSingleActivation(AccountEnrollment enrollment, AccountEnrollment.ActivationRequest request,
+            AccountEnrollment.EntryContext entry, AccountEmailCodes codes,
+            AccountEmailCodes.InvitationCredential credential) throws Exception {
+        var lookups = new CountDownLatch(2);
+        when(codes.findInvitation(request.token())).thenAnswer(call -> {
+            lookups.countDown();
+            await(lookups);
+            return Optional.of(credential);
+        });
+        try (var attempts = Executors.newFixedThreadPool(2)) {
+            var first = attempts.submit(() -> activationResult(enrollment, request, entry));
+            var second = attempts.submit(() -> activationResult(enrollment, request, entry));
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("TEACHER", "EMAIL_VERIFICATION_INVALID");
+        }
+    }
+
+    private static String activationResult(AccountEnrollment enrollment, AccountEnrollment.ActivationRequest request,
+            AccountEnrollment.EntryContext entry) {
+        try {
+            var account = enrollment.activate(request, entry);
+            assertThat(account.email()).isEqualTo("invite@example.test");
+            return account.accessLevel().name();
+        } catch (AccountLifecycleFailure denied) {
+            return denied.code();
+        }
     }
 
     private static void assertInvalidInvitation(AccountEnrollment enrollment, AccountEnrollment.ActivationRequest request,
@@ -268,7 +336,8 @@ class AccountPersistenceIT {
                 String.class, invitationId)).isEqualTo("ACCEPTED");
     }
 
-    private static void assertAvatar(AnnotationConfigApplicationContext context, UUID student) throws IOException {
+    private static void assertAvatar(AnnotationConfigApplicationContext context, UUID student, UUID anotherAccount)
+            throws IOException {
         var avatars = context.getBean(AvatarUploads.class);
         var profiles = context.getBean(OwnAccountProfile.class);
         var storage = context.getBean(AccountAvatarStorage.class);
@@ -280,14 +349,25 @@ class AccountPersistenceIT {
                 AvatarContentTest.checksum(bytes));
         var ticket = avatars.begin(student, request);
         assertThat(avatars.begin(student, request).uploadId()).isEqualTo(ticket.uploadId());
+        assertThatThrownBy(() -> avatars.confirm(anotherAccount, ticket.uploadId()))
+                .isInstanceOfSatisfying(AccountLifecycleFailure.class,
+                        error -> assertThat(error.code()).isEqualTo("AVATAR_NOT_FOUND"));
         when(storage.readBounded(org.mockito.ArgumentMatchers.endsWith(ticket.uploadId().toString()),
                 org.mockito.ArgumentMatchers.anyInt())).thenReturn(bytes);
         var confirmed = avatars.confirm(student, ticket.uploadId());
         assertThat(confirmed.uploadReceiptId()).isEqualTo(ticket.uploadId());
         var bound = avatars.bind(student, confirmed.uploadReceiptId(), profiles.get(student).revision());
         assertThat(bound.hasAvatar()).isTrue();
+        when(storage.signRead(org.mockito.ArgumentMatchers.endsWith(ticket.uploadId() + ".png"),
+                org.mockito.ArgumentMatchers.any())).thenReturn("https://oss.example.test/avatar");
+        assertThat(avatars.read(student).url()).isEqualTo("https://oss.example.test/avatar");
         avatars.delete(student, bound.revision());
-        assertThat(profiles.get(student).hasAvatar()).isFalse();
+        var fallback = profiles.get(student);
+        assertThat(fallback.hasAvatar()).isFalse();
+        assertThatThrownBy(() -> avatars.read(student)).isInstanceOfSatisfying(AccountLifecycleFailure.class,
+                error -> assertThat(error.code()).isEqualTo("AVATAR_NOT_FOUND"));
+        avatars.delete(student, fallback.revision());
+        assertThat(profiles.get(student).revision()).isEqualTo(fallback.revision());
     }
 
     private static void assertSharedRollback(AccountSessionIdentity identity, TransactionTemplate transactions,

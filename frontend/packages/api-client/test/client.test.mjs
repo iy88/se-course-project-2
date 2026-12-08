@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { accountLifecycleFixtures } from "@project2/contracts/account-fixtures";
+import {
+  accountLifecycleFixtures,
+  invitationActivationFixtures,
+} from "@project2/contracts/account-fixtures";
 import { test } from "node:test";
 import axios, { AxiosError } from "axios";
 import { ApiError, createApiClient } from "../src/index.ts";
@@ -176,6 +179,33 @@ test("lifecycle requests keep entry and session CSRF separate and carry conditio
   assert.throws(() => account.deleteAvatar(1.5), TypeError);
 });
 
+test("A-19 submits the invitation token and role while A-18 resends by email", async (t) => {
+  t.mock.method(
+    axios,
+    "create",
+    (config) =>
+      new axios.Axios({
+        ...axios.defaults,
+        ...config,
+        adapter: async (c) => ({ data: c, status: 200, headers: {}, config: c }),
+      }),
+  );
+  const { account } = createApiClient();
+  for (const body of Object.values(invitationActivationFixtures)) {
+    const request = await account.activateInvitation(body, "entry-csrf");
+    assert.equal(request.method, "post");
+    assert.equal(request.url, "/account/invitations/activate");
+    assert.equal(request.headers.get("X-CSRF-Token"), "entry-csrf");
+    assert.equal(request.withXSRFToken, false);
+    assert.deepEqual(JSON.parse(request.data), body);
+    assert.deepEqual(Object.keys(body), ["token", "inviteRole", "displayName", "password"]);
+  }
+  const body = { email: "admin@example.test", purpose: "INVITE_ADMIN" };
+  const resend = await account.requestEntryCode(body, "entry-csrf");
+  assert.equal(resend.url, "/account/email-verifications");
+  assert.deepEqual(JSON.parse(resend.data), body);
+});
+
 test("the published lifecycle contract covers I01 without quota or internal handoff routes", () => {
   const doc = JSON.parse(
     readFileSync(
@@ -186,6 +216,14 @@ test("the published lifecycle contract covers I01 without quota or internal hand
       "utf8",
     ),
   );
+  const activation = doc.components.schemas.ActivateInvitationRequest;
+  assert.deepEqual(activation.required, ["token", "inviteRole", "displayName", "password"]);
+  assert.deepEqual(activation.properties.inviteRole.enum, ["TEACHER", "ADMIN"]);
+  assert.equal(activation.properties.token.writeOnly, true);
+  for (const fixture of Object.values(invitationActivationFixtures)) {
+    assert.match(fixture.token, new RegExp(activation.properties.token.pattern));
+  }
+
   const operations = Object.values(doc.paths).flatMap((item) => Object.values(item));
   assert.equal(operations.length, 28);
   assert.equal(new Set(operations.map((operation) => operation.operationId)).size, 28);
