@@ -270,8 +270,8 @@ python3 quality/check_metrics.py
 
 - 运行环境设置 `SESSION_ENTRY_SIGNING_KEY`：至少 32 字节随机值的 Base64URL 编码，同一部署的实例使用同一密钥。不要把真实值提交仓库或放到前端环境。未设置时应用可以启动，但入口签发和登录按依赖故障拒绝。改密钥会使旧入口上下文失效。
 - 会话绝对有效期、空闲有效期和续期间隔默认为 30 天、7 天和 60 秒；可分别用 ISO-8601 时长 `SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` 配置。新库由维护工具 `db init` 初始化，已有库用 `db migrate` 应用 V4～V7。
-- 邮件验证设置 `ACCOUNT_VERIFICATION_KEY`（32 个随机字节的 Base64URL 编码）。启用投递前先执行 `mq init` 建立邮箱验证队列，配置样例中的 RabbitMQ 发布／消费账号和 `SMTP_*`，再设置 `ACCOUNT_VERIFICATION_DELIVERY_ENABLED=true`。`ACCOUNT_TEACHER_ACTIVATION_ORIGIN` 和 `ACCOUNT_ADMIN_ACTIVATION_ORIGIN` 对应两端站点；生产用 HTTPS，独立开发环境可用样例中的 HTTP 回环地址。首次邀请及通过 A-18 重发时，系统把最新一轮链接发送至受邀邮箱；注册、找回和换绑继续发送验证码。
-- 独立安全集成测试使用正式迁移、隔离 PostgreSQL 和 Redis、账号接口与 SMTP 收件箱替身：
+- 邮件验证与投递是后端的必备能力。启动前设置 `ACCOUNT_VERIFICATION_KEY`（32 个随机字节的 Base64URL 编码），运行 `mq init` 建立邮箱验证队列，并按环境样例配置 RabbitMQ 发布／消费账号及 `SMTP_*`。`ACCOUNT_TEACHER_ACTIVATION_ORIGIN` 和 `ACCOUNT_ADMIN_ACTIVATION_ORIGIN` 对应两端站点；生产用 HTTPS，独立开发环境可用样例中的 HTTP 回环地址。首次邀请及通过 A-18 重发时，系统把最新一轮链接发送至受邀邮箱；注册、找回和换绑继续发送验证码。
+- 独立安全集成测试使用正式迁移、隔离 PostgreSQL 和 Redis、账号接口与 SMTP 收件箱替身。启动与网关测试显式替换邮件传输 Bean：
 
   ```sh
   ./backend/mvnw -B -ntp -f backend/pom.xml -pl backend-app -am verify -Pintegration \

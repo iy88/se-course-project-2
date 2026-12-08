@@ -1,0 +1,13 @@
+package io.github.iy88.project2.http;
+
+import io.github.iy88.project2.smtp.MailDelivery;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@MockitoBean(types = {MailDelivery.class, AccountVerificationMessaging.class}, enforceOverride = true)
+public @interface MockAccountDelivery { }

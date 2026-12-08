@@ -7,14 +7,40 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.core.async.OutboxStore;
 import io.github.iy88.project2.smtp.MailDelivery;
+import io.github.iy88.project2.smtp.SmtpDelivery;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class AccountVerificationRuntimeTest {
+    private static final String TEST_KEY = Base64.getUrlEncoder().encodeToString(new byte[32]);
+
+    @Test
+    void registersDeliveryWithoutAnEnableFlag() {
+        runtimeContext(environment(), TEST_KEY).run(context -> {
+            assertThat(context).hasSingleBean(AccountVerificationMessaging.class).hasSingleBean(MailDelivery.class);
+            assertThat(context.getBean(MailDelivery.class)).isInstanceOf(SmtpDelivery.class);
+        });
+    }
+
+    @Test
+    void missingRequiredDeliveryConfigurationFailsStartup() {
+        runtimeContext(environment().withProperty("SMTP_HOST", ""), TEST_KEY).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasRootCauseMessage("SMTP_HOST must be configured");
+        });
+        runtimeContext(environment(), "").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                    "ACCOUNT_VERIFICATION_KEY is required for verification delivery");
+        });
+    }
+
     @Test
     void createsSeparateRabbitConnectionsAndSmtpWithoutOpeningTransport() {
         var config = new AccountVerificationDeliveryConfiguration();
@@ -55,6 +81,22 @@ class AccountVerificationRuntimeTest {
         assertThatThrownBy(() -> crypto.unprotect(id, "AAAA")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountVerificationCrypto("AAAA")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountVerificationCrypto("").digest("test")).isInstanceOf(ApiFailure.class);
+    }
+
+    private static ApplicationContextRunner runtimeContext(MockEnvironment environment, String verificationKey) {
+        var outbox = mock(AccountVerificationOutbox.class);
+        when(outbox.store()).thenReturn(mock(OutboxStore.class));
+        when(outbox.openEpoch()).thenReturn(Optional.empty());
+        return new ApplicationContextRunner()
+                .withInitializer(context -> environment.getPropertySources()
+                        .forEach(context.getEnvironment().getPropertySources()::addFirst))
+                .withUserConfiguration(AccountVerificationDeliveryConfiguration.class)
+                .withBean(AccountVerificationOutbox.class, () -> outbox)
+                .withBean(AccountVerificationStore.class, () -> mock(AccountVerificationStore.class))
+                .withBean(AccountVerificationCrypto.class, () -> new AccountVerificationCrypto(verificationKey))
+                .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
+                .withBean(SessionSettings.class, () -> new SessionSettings(Clock.systemUTC(), Duration.ofDays(2),
+                        Duration.ofDays(1), Duration.ofMinutes(1), new EntryTokenCodec(TEST_KEY)));
     }
 
     private static MockEnvironment environment() {
