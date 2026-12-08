@@ -1,8 +1,8 @@
+import { toast } from "@project2/ui/notifications";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
-import { useNotify } from "../components/Notification";
 import { LoadingScreen } from "../components/StatusPanel";
 import {
   entryContextQuery,
@@ -46,7 +46,6 @@ function useRestoreNavigation() {
 export function SignInPage({ redirectTo }: { redirectTo?: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const notify = useNotify();
   const entry = useQuery(entryContextQuery);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -72,7 +71,7 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
       await restore(parseRestoreTarget(redirectTo));
     } catch (failure) {
       // The failure is announced in the shared floating notice, so the form keeps its values.
-      notify("error", apiErrorMessage(failure));
+      toast.error(apiErrorMessage(failure));
     } finally {
       setSubmitting(false);
     }

@@ -2319,21 +2319,17 @@
       "ActivateInvitationRequest": {
         "type": "object",
         "properties": {
-          "email": {
+          "token": {
             "type": "string",
-            "format": "email"
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "writeOnly": true
           },
-          "purpose": {
+          "inviteRole": {
             "type": "string",
             "enum": [
-              "INVITE_TEACHER",
-              "INVITE_ADMIN"
+              "TEACHER",
+              "ADMIN"
             ]
-          },
-          "verificationCode": {
-            "type": "string",
-            "pattern": "^[0-9]{6}$",
-            "writeOnly": true
           },
           "displayName": {
             "type": "string"
@@ -2345,9 +2341,8 @@
           }
         },
         "required": [
-          "email",
-          "purpose",
-          "verificationCode",
+          "token",
+          "inviteRole",
           "displayName",
           "password"
         ]

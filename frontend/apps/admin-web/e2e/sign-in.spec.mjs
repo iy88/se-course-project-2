@@ -13,8 +13,15 @@ test.describe("管理端登录", () => {
 
   test("错误密码停留在登录页并显示凭据错误", async ({ page }) => {
     await mockAdminApi(page);
+    await page.goto("/sign-in");
+    const form = page.locator("form");
+    await expect(form).toBeVisible();
+    const position = await form.boundingBox();
     await signIn(page, { password: "definitely-wrong" });
-    await expect(page.getByText("邮箱或密码不正确。")).toBeVisible();
+    const notification = page.getByRole("region", { name: "通知" });
+    await expect(notification.getByText("邮箱或密码不正确。")).toBeVisible();
+    await expect(page.getByLabel("密码")).toHaveValue("definitely-wrong");
+    await expect.poll(() => form.boundingBox()).toEqual(position);
     await expect(page.getByRole("heading", { name: "管理员登录" })).toBeVisible();
     await expect(page.locator("table.table")).toHaveCount(0);
   });

@@ -1,6 +1,6 @@
+import { toast } from "@project2/ui/notifications";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { useNotify } from "../components/Notification";
 import { LoadingScreen } from "../components/StatusPanel";
 import {
   useAccount,
@@ -45,7 +45,6 @@ function AccountFacts({ account }: { account: AccountRecord }) {
 export function AccountDetailPage({ accountId }: { accountId: string }) {
   const account = useAccount(accountId);
   const change = useAccountStatusChange();
-  const notify = useNotify();
   const [reason, setReason] = useState("");
   const [needsRefresh, setNeedsRefresh] = useState(false);
 
@@ -63,9 +62,9 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
         reason: reason.trim() === "" ? undefined : reason.trim(),
       });
       setReason("");
-      notify("info", action === "disable" ? "已停用该账号。" : "已启用该账号。");
+      toast.success(action === "disable" ? "已停用该账号。" : "已启用该账号。");
     } catch (failure) {
-      notify("error", apiErrorMessage(failure));
+      toast.error(apiErrorMessage(failure));
       if (isConflict(failure)) {
         setNeedsRefresh(true);
       }

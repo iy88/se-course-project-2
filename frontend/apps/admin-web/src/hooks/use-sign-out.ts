@@ -1,6 +1,6 @@
+import { toast } from "@project2/ui/notifications";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { useState } from "react";
 import { api } from "../api";
 import {
   clearProtectedCaches,
@@ -14,7 +14,6 @@ import { apiErrorMessage } from "../messages";
 export function useSignOut() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string | undefined>(undefined);
 
   const mutation = useMutation({
     mutationFn: () => api.account.signOut(),
@@ -26,17 +25,15 @@ export function useSignOut() {
       if (current) {
         publishIdentityEvent({ type: "signed-out", issuedAt: current.session.issuedAt });
       }
-      setError(undefined);
       void router.navigate({ to: "/sign-in", search: {} });
     },
     onError: (failure: unknown) => {
       // A failed sign-out is not reported as success: the identity stays until the server answers.
-      setError(apiErrorMessage(failure, "退出未完成，请重试。"));
+      toast.error(apiErrorMessage(failure, "退出未完成，请重试。"));
     },
   });
 
   return {
-    error,
     isPending: mutation.isPending,
     start: () => mutation.mutate(),
   };

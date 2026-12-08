@@ -11,6 +11,7 @@ import { AppShell } from "./AppShell";
 import { IdentityFailure } from "./components/IdentityFailure";
 import { LoadingScreen } from "./components/StatusPanel";
 import { identityQuery, identityQueryKey, isAdministrator, type Identity } from "./identity";
+import { AdminActivationPage } from "./pages/AdminActivationPage";
 import { AccountDetailPage } from "./pages/AccountDetailPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { ApplicationDetailPage } from "./pages/ApplicationDetailPage";
@@ -118,6 +119,19 @@ const signInRoute = createRoute({
   errorComponent: RouteFailure,
 });
 
+function ActivationRoute() {
+  const { token } = activationRoute.useSearch();
+  return <AdminActivationPage incomingToken={token} />;
+}
+
+const activationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/activate",
+  validateSearch: (search: Record<string, unknown>): { token?: string } =>
+    typeof search.token === "string" ? { token: search.token } : {},
+  component: ActivationRoute,
+});
+
 const forbiddenRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forbidden",
@@ -198,6 +212,7 @@ export function createAppRouter(queryClient: QueryClient) {
   const routeTree = rootRoute.addChildren([
     indexRoute,
     signInRoute,
+    activationRoute,
     forbiddenRoute,
     accountsRoute,
     accountDetailRoute,

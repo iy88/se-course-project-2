@@ -1,8 +1,8 @@
+import { NotificationHost } from "@project2/ui/notifications";
 import { StrictMode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
-import { NotificationProvider } from "./components/Notification";
 import { createAppRouter } from "./router";
 import "./app.css";
 
@@ -26,9 +26,8 @@ if (!container) {
 createRoot(container).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <NotificationProvider>
-        <RouterProvider router={router} />
-      </NotificationProvider>
+      <RouterProvider router={router} />
+      <NotificationHost />
     </QueryClientProvider>
   </StrictMode>,
 );

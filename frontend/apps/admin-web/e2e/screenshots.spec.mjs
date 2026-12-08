@@ -1,6 +1,8 @@
 import { test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 import { DISABLED_EMAIL, signIn } from "./support/flow.mjs";
+import { MOCK_PASSWORD } from "./support/admin-server.mjs";
+import { ADMIN_TOKEN, INVITEE, createInvitationFlow } from "./support/invitation-flow.mjs";
 
 // Captures the states this change adds, for the pull-request evidence. Files land in the ignored
 // test-results directory, so no screenshot becomes a repository artifact.
@@ -153,4 +155,27 @@ test("退出后回到登录页", async ({ page }) => {
   await page.getByRole("button", { name: "退出" }).click();
   await page.getByRole("heading", { name: "管理员登录" }).waitFor();
   await shot(page, "22-signed-out");
+});
+
+test("管理员激活与重新获取链接", async ({ page }) => {
+  const invitations = createInvitationFlow();
+  await mockAdminApi(page, { invitations });
+  await page.goto(`/activate?token=${ADMIN_TOKEN}`);
+  await page.getByLabel("昵称").waitFor();
+  await shot(page, "25-activate-admin");
+
+  await page.getByRole("button", { name: "重新获取邀请链接" }).click();
+  await page.getByLabel("受邀邮箱").fill(INVITEE);
+  await page.getByRole("button", { name: "发送邀请链接" }).click();
+  await page.getByText(/若该邮箱有有效邀请/).waitFor();
+  await shot(page, "26-resend-admin-invitation");
+
+  await page.goto(`/activate?token=${invitations.currentToken}`);
+  await page.getByLabel("昵称").fill("新管理员");
+  await page.getByLabel("密码", { exact: true }).fill(MOCK_PASSWORD);
+  await page.getByLabel("确认密码").fill(MOCK_PASSWORD);
+  await page.getByRole("button", { name: "激活账号" }).click();
+  await page.getByText("管理员账号已激活，请登录。").waitFor();
+  await page.getByRole("heading", { name: "管理员登录" }).waitFor();
+  await shot(page, "27-admin-activated");
 });

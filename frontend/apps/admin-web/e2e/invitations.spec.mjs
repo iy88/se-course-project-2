@@ -28,11 +28,11 @@ test.describe("教师邀请", () => {
     await expect(page.getByText("该邮箱已有账号，不能重复邀请。")).toBeVisible();
   });
 
-  test("管理端不提供代收件人重发验证码", async ({ page }) => {
+  test("教师邀请页不替收件人重发链接", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
     await page.goto("/invite-teacher");
-    // The entry context that authorises A-18 belongs to the browser that activates the invitation.
+    // A-18 is a public recipient action; operators do not replace a pending link.
     await expect(page.getByRole("button", { name: /重发/ })).toHaveCount(0);
   });
 });

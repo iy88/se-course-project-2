@@ -1,7 +1,7 @@
+import { toast } from "@project2/ui/notifications";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { LoadingScreen } from "../components/StatusPanel";
-import { useNotify } from "../components/Notification";
 import {
   useApplication,
   useTeacherDecision,
@@ -140,7 +140,6 @@ function DecisionSection({
 export function ApplicationDetailPage({ applicationId }: { applicationId: string }) {
   const application = useApplication(applicationId);
   const decision = useTeacherDecision();
-  const notify = useNotify();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [reasonError, setReasonError] = useState<string | undefined>(undefined);
@@ -167,9 +166,9 @@ export function ApplicationDetailPage({ applicationId }: { applicationId: string
       });
       setReason("");
       setRejecting(false);
-      notify("info", action === "approve" ? "已批准该申请。" : "已驳回该申请。");
+      toast.success(action === "approve" ? "已批准该申请。" : "已驳回该申请。");
     } catch (failure) {
-      notify("error", apiErrorMessage(failure));
+      toast.error(apiErrorMessage(failure));
       if (isConflict(failure)) {
         setNeedsRefresh(true);
       }

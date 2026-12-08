@@ -19,7 +19,7 @@ const messagesByCode: Record<string, string> = {
   ADMIN_ACCOUNT_DISABLE_FORBIDDEN: "管理员账号不能被停用。",
   EMAIL_IN_USE: "该邮箱已有账号，不能重复邀请。",
   INVITATION_CONFLICT: "该邮箱已有其他未完成的邀请。",
-  EMAIL_VERIFICATION_INVALID: "验证码或邀请已失效，请重新获取。",
+  EMAIL_VERIFICATION_INVALID: "邀请链接无效、已过期或已使用。请重新获取链接。",
   NETWORK_ERROR: "网络连接失败，请重试。",
 };
 

@@ -3,7 +3,7 @@ import { Outlet, useRouterState } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { AppHeader } from "./components/AppHeader";
 import { IdentityFailure } from "./components/IdentityFailure";
-import { LoadingScreen, Notice } from "./components/StatusPanel";
+import { LoadingScreen } from "./components/StatusPanel";
 import { useIdentitySync, type IdentityCheck } from "./hooks/use-identity-sync";
 import { useSignOut } from "./hooks/use-sign-out";
 import { identityQuery, isAdministrator, isPublicPath, type Identity } from "./identity";
@@ -61,7 +61,6 @@ export function AppShell() {
           signOut={signOut}
         />
         <main className={isPublicPath(pathname) ? "app-main app-main-center" : "app-main"}>
-          {signOut.error ? <Notice>{signOut.error}</Notice> : null}
           {isPublicPath(pathname) ? <Outlet /> : guardedBody(session, verify)}
         </main>
       </div>

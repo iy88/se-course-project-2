@@ -1,6 +1,6 @@
+import { toast } from "@project2/ui/notifications";
 import { useState, type FormEvent } from "react";
 import type { components } from "@project2/api-client";
-import { useNotify } from "../components/Notification";
 import { useInviteTeacher } from "../hooks/use-invitation";
 import { formatDateTime, invitationStatusLabel } from "../labels";
 import { apiErrorMessage } from "../messages";
@@ -9,7 +9,6 @@ type Invitation = components["schemas"]["TeacherInvitation"];
 
 export function InviteTeacherPage() {
   const invite = useInviteTeacher();
-  const notify = useNotify();
   const [email, setEmail] = useState("");
   const [invitation, setInvitation] = useState<Invitation | undefined>(undefined);
 
@@ -19,9 +18,9 @@ export function InviteTeacherPage() {
       const created = await invite.mutateAsync(email.trim());
       setInvitation(created);
       // A 202 means accepted: the invitation mail is delivered asynchronously by the server.
-      notify("info", "邀请已提交。");
+      toast.info("邀请已提交。");
     } catch (failure) {
-      notify("error", apiErrorMessage(failure));
+      toast.error(apiErrorMessage(failure));
     }
   }
 
