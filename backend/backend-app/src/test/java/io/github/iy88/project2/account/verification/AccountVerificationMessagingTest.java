@@ -5,11 +5,13 @@ import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
@@ -25,8 +27,8 @@ import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 class AccountVerificationMessagingTest {
     @Test
     void consumesOnlyCurrentVerificationReferencesMatchingTransportId() {
-        var outbox = mock(AccountVerificationOutbox.class);
-        when(outbox.store()).thenReturn(mock(OutboxStore.class));
+        var state = mock(RuntimeStateStore.class);
+        var outbox = new AccountVerificationOutbox(state, mock(OutboxStore.class));
         var delivery = mock(AccountVerificationDelivery.class);
         var publisher = mock(CachingConnectionFactory.class);
         var consumer = mock(CachingConnectionFactory.class);
@@ -42,10 +44,17 @@ class AccountVerificationMessagingTest {
                     .isEqualTo(DeliveryDisposition.STALE);
             assertThat(runtime.process(new ReceivedMessage(UUID.randomUUID(), false, body)))
                     .isEqualTo(DeliveryDisposition.STALE);
-            assertThat(runtime.process(new ReceivedMessage(id, false, body))).isEqualTo(DeliveryDisposition.STALE);
-            when(outbox.isCurrent(message)).thenReturn(true);
+            var received = new ReceivedMessage(id, false, body);
+            when(state.current()).thenReturn(Optional.empty());
+            assertThat(runtime.process(received)).isEqualTo(DeliveryDisposition.DEFERRED);
+            when(state.current()).thenReturn(Optional.of(new AsyncRuntimeState(
+                    AsyncRuntimeState.GateState.FENCED, message.recoveryEpoch(), "1")));
+            assertThat(runtime.process(received)).isEqualTo(DeliveryDisposition.DEFERRED);
+            verifyNoInteractions(delivery);
+            when(state.current()).thenReturn(Optional.of(new AsyncRuntimeState(
+                    AsyncRuntimeState.GateState.OPEN, message.recoveryEpoch(), "1")));
             when(delivery.deliver(event)).thenReturn(DeliveryDisposition.PROCESSED);
-            assertThat(runtime.process(new ReceivedMessage(id, false, body)))
+            assertThat(runtime.process(new ReceivedMessage(id, true, body)))
                     .isEqualTo(DeliveryDisposition.PROCESSED);
             verify(delivery).deliver(event);
         }
@@ -76,18 +85,20 @@ class AccountVerificationMessagingTest {
 
     @Test
     void validatesReferenceShapeAndFencesAnOldRecoveryEpoch() {
-        var outbox = mock(AccountVerificationOutbox.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        var state = mock(RuntimeStateStore.class);
+        var outbox = new AccountVerificationOutbox(state, mock(OutboxStore.class));
         UUID id = UUID.randomUUID();
         UUID epoch = UUID.randomUUID();
-        doReturn(Optional.of(epoch)).when(outbox).openEpoch();
-        assertThat(outbox.isCurrent(valid(id, epoch))).isTrue();
-        assertThat(outbox.isCurrent(valid(id, UUID.randomUUID()))).isFalse();
-        assertThat(outbox.isCurrent(new MessageEnvelope(id, epoch, MessageKind.EVENT, "1", "account",
+        when(state.current()).thenReturn(Optional.of(new AsyncRuntimeState(
+                AsyncRuntimeState.GateState.FENCED, epoch, "1")));
+        assertThat(outbox.deliveryFence(valid(id, epoch))).contains(DeliveryDisposition.DEFERRED);
+        assertThat(outbox.deliveryFence(valid(id, UUID.randomUUID()))).contains(DeliveryDisposition.STALE);
+        assertThat(outbox.deliveryFence(new MessageEnvelope(id, epoch, MessageKind.EVENT, "1", "account",
                 AccountVerificationOutbox.EVENT_TYPE, id, 1, id, AccountVerificationOutbox.EXCHANGE,
-                AccountVerificationOutbox.ROUTING_KEY, 1, id.toString(), null, null))).isFalse();
-        assertThat(outbox.isCurrent(new MessageEnvelope(id, epoch, MessageKind.TASK, "1", "account",
+                AccountVerificationOutbox.ROUTING_KEY, 1, id.toString(), null, null))).contains(DeliveryDisposition.STALE);
+        assertThat(outbox.deliveryFence(new MessageEnvelope(id, epoch, MessageKind.TASK, "1", "account",
                 AccountVerificationOutbox.EVENT_TYPE, id, 1, id, AccountVerificationOutbox.EXCHANGE,
-                AccountVerificationOutbox.ROUTING_KEY, 1, UUID.randomUUID().toString(), null, null))).isFalse();
+                AccountVerificationOutbox.ROUTING_KEY, 1, UUID.randomUUID().toString(), null, null))).contains(DeliveryDisposition.STALE);
     }
 
     private static MessageEnvelope valid(UUID id, UUID epoch) {

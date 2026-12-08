@@ -2,6 +2,7 @@ package io.github.iy88.project2.account.verification;
 
 import io.github.iy88.project2.account.session.EntryTokenCodec;
 import io.github.iy88.project2.account.support.AccountSecurityFailures;
+import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageIntent;
@@ -46,12 +47,26 @@ public class AccountVerificationOutbox {
                 EntryTokenCodec.digest(verificationId + ":" + dispatchNo), when));
     }
 
-    public boolean isCurrent(MessageEnvelope envelope) {
+    Optional<DeliveryDisposition> deliveryFence(MessageEnvelope envelope) {
+        if (!isVerificationTask(envelope)) {
+            return Optional.of(DeliveryDisposition.STALE);
+        }
+        var state = runtime.current();
+        if (state.isEmpty()) {
+            return Optional.of(DeliveryDisposition.DEFERRED);
+        }
+        if (!state.get().recoveryEpoch().equals(envelope.recoveryEpoch())) {
+            return Optional.of(DeliveryDisposition.STALE);
+        }
+        return state.get().gateState() == AsyncRuntimeState.GateState.OPEN
+                ? Optional.empty() : Optional.of(DeliveryDisposition.DEFERRED);
+    }
+
+    private static boolean isVerificationTask(MessageEnvelope envelope) {
         return envelope.kind() == MessageKind.TASK && "1".equals(envelope.schemaVersion())
                 && "account".equals(envelope.producer()) && EVENT_TYPE.equals(envelope.sourceType())
                 && EXCHANGE.equals(envelope.destination()) && ROUTING_KEY.equals(envelope.routingKey())
                 && envelope.eventOrTaskId().equals(envelope.sourceId())
-                && envelope.eventOrTaskId().toString().equals(envelope.payloadRef())
-                && openEpoch().filter(envelope.recoveryEpoch()::equals).isPresent();
+                && envelope.eventOrTaskId().toString().equals(envelope.payloadRef());
     }
 }

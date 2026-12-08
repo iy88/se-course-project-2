@@ -40,21 +40,13 @@ Version-Datetime: 2026-12-08T13:50:00+08:00
 | [I01-02 会话、鉴权与账号安全](02-session-api.md) | 袁尚峰 | 会话、鉴权、邮件验证、改密／找回／换邮箱及撤销，隔离 PostgreSQL／Redis 测试 | 公共契约 |
 | [I01-03 业务端账户生命周期](03-user-spa.md) | 张新悦 | 业务端账户页面、Dashboard 与账号设置，本端浏览器测试 | 公共契约 |
 | [I01-04 管理端账户生命周期](04-admin-spa.md) | 孙含佳 | 管理端账户、资格与邀请页面，本端浏览器测试 | 公共契约 |
-| [I01-05 Jenkins CI/CD 与发布准备](05-jenkins-cicd.md) | 袁尚峰 | 独立串行的流水线和发布任务 | I01-01～04 全部账户能力合入和独立验收，账户闭环通过 |
+| [I01-05 Jenkins CI/CD 与发布准备](05-jenkins-cicd.md) | 袁尚峰 | 独立串行的流水线和发布任务 | PR #71 集成验收及实际合入 SHA 复验通过 |
 
-## Issue #57 后端包组织纯重构（账户内核、backend-core、maintenance）
+## Issue #57 账户集成与后端包组织
 
-输入为 `integration/issue-57@f1b7e1ed90a071a9fcea5ed89bb8fa0bfdd9db9d`（包含 PR #58、#64、#59、#67）。该重构只调整 Java 包、可见性和装配位置，不改变 HTTP 路径、JSON、状态码、Cookie／CSRF、权限、数据库结构与 Flyway、事件契约或业务行为，也不新增原生 SQL、无职责转发层或功能。
+[PR #71](https://github.com/iy88/se-course-project-2/pull/71) 采用替代集成方案，以 `integration/issue-57@f1b7e1e` 汇合四个切片，并在同一 PR 交付后端包组织、双端账户生命周期、OpenAPI 与 Flyway 迁移。切片来源、独立验收、同 SHA 真实业务链和合入后复验见 [I01-05 任务卡](05-jenkins-cicd.md#四切片汇合与候选发布顺序)。
 
 包职责固定为：`account.session` 登录、会话与撤销；`account.security` 改密、找回与换邮箱；`account.verification` 验证码生成／校验、存储与邮件投递；`account.enrollment` 注册与邀请；`account.profile` 资料与头像；`account.teacher` 教师资格；`account.admin` 账号管理；共享账号实体、仓储、视图、规则和会话身份端口放 `account.kernel`，`account` 主源码根包不保留 Java 文件。`account.support` 只放账户侧请求、错误映射与装配，`http` 只保留通用异常映射、追踪、分页和 Web 配置。`backend-core` 按 `core.async.message`、`core.async.outbox`、`core.async.consumer`、`core.async.runtime`、`core.async.transaction`、`core.security.access`、`core.security.session` 分包；`maintenance` 按 `cli`、`config`、`database`、`messaging`、`search`、`storage`、`reset` 分包，CLI 入口固定在 `maintenance.cli`。跨包只暴露端口、DTO、仓储、内核类型与入口等真实契约。
-
-实施与验收顺序：
-
-1. I01-01～04 四切片各自实现、独立验收并合入；每片只对自己的输入、替身和边界负责，不以其他切片未合入为由跳过检查。
-2. 四切片汇合到同一 `main` 后，由 I01-05 在隔离环境执行[账户端到端验收](05-jenkins-cicd.md#账户端到端验收)；这是汇合门，不能由分包重构替代。
-3. Issue #57 在汇合后的输入上以**独立纯重构 PR** 完成，不夹带业务修改；前端、OpenAPI、迁移、工作流、Jenkins 和部署脚本保持原样。
-4. 重构 PR 在**同一 SHA** 重跑后端 `verify`、受影响的会话／鉴权／账户生命周期回归和设计文档检查。真实 PostgreSQL／Redis／邮件、双端 E2E 与 Jenkins 只在具备对应环境时执行，分别登记实际命令、环境和未执行项。
-5. 同 SHA 回归通过后，才按 I01-05 形成后续发布候选；纯重构本身不授权部署、发布或更新人工确认的架构基线版。
 
 ## 后端持久化落地
 
@@ -74,4 +66,4 @@ Version-Datetime: 2026-12-08T13:50:00+08:00
 - 建议一个父 Issue 加四个并行实现子 Issue；Jenkins 单列为串行任务。发布本计划不等于创建实现 Issue、分支或开始部署。每个子任务原则上一个小 PR，明确文件边界、输入提交和验证结果。
 - 每项仅验自身边界：真实依赖是自己负责的依赖，跨任务输入使用契约指定替身。不得要求与其他实现联调作为合并条件；不得把替身结果描述成真实业务集成通过。
 - 首批实现提交后按 [业务实现 PR 提交 SOP](../06-业务实现PR提交SOP.md) 发普通评论，写清改动对象和行为、名词、验证命令与结果、未跑项；有 UI 的须内嵌实际截图，Preview 可直接见图。之后每次改动用户可见 UI，由作者在同一 PR 的 Conversation 新发顶层评论，写明对应提交、变更及复验结果，并内嵌受影响页面和状态的新截图，不只改旧评论。开发阶段不归档正式测试证据。
-- 本轮包含注册、邮件验证、找回、改密、换邮箱、资料与头像、教师资格和邀请、账户启停与管理。课程、资料业务、问答、反馈、统计、LLM 额度和其他对象安排在后续轮次。单个 PR 沿用 GitHub Actions 门禁；全部账户能力合入后跑完[账户业务链](05-jenkins-cicd.md#账户端到端验收)，再按串行卡安排 Jenkins。
+- 本轮包含注册、邮件验证、找回、改密、换邮箱、资料与头像、教师资格和邀请、账户启停与管理。课程、资料业务、问答、反馈、统计、LLM 额度和其他对象安排在后续轮次。单个 PR 沿用 GitHub Actions 门禁；PR #71 合入前跑完[账户业务链](05-jenkins-cicd.md#账户端到端验收)，合入后复验实际提交，再按串行卡安排 Jenkins。

@@ -74,12 +74,11 @@ public class AccountVerificationMessaging implements AutoCloseable {
         } catch (IllegalArgumentException invalid) {
             return DeliveryDisposition.STALE;
         }
-        if (!envelope.messageId().equals(message.messageId())
-                || !outbox.isCurrent(envelope)) {
+        if (!envelope.messageId().equals(message.messageId())) {
             return DeliveryDisposition.STALE;
         }
         try {
-            return delivery.deliver(envelope.eventOrTaskId());
+            return outbox.deliveryFence(envelope).orElseGet(() -> delivery.deliver(envelope.eventOrTaskId()));
         } catch (RuntimeException failure) {
             LoggerFactory.getLogger(AccountVerificationMessaging.class)
                     .warn("Account verification delivery will retry");
