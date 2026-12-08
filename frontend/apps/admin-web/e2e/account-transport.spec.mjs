@@ -1,3 +1,4 @@
 import { accountTransportSmoke } from "../../../e2e/support/smoke.mjs";
 
-accountTransportSmoke("教学资料平台管理端", "ADMIN");
+// The smoke asserts the served shell renders this heading, so it follows the management brand.
+accountTransportSmoke("课笺 · 管理端", "ADMIN");
