@@ -32,6 +32,9 @@ class RabbitMqProvisionerTest {
                 "PUT http://127.0.0.1:15672/api/exchanges/%2Fproject2/project2.event",
                 "PUT http://127.0.0.1:15672/api/exchanges/%2Fproject2/project2.dead",
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.dead.quarantine",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.account.email-verification",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.account.email-verification",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/publisher",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/consumer"),
                 requests.stream().map(request -> request.method() + " " + request.uri()).toList());
@@ -40,10 +43,10 @@ class RabbitMqProvisionerTest {
         assertEquals("{\"password\":\"publisher-secret\",\"tags\":\"\"}", requests.get(2).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^(project2\\\\.task|project2\\\\.event)$\",\"read\":\"^$\"}",
-                requests.get(9).body());
+                requests.get(11).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^$\",\"read\":\"^project2\\\\.(task|event|dead)\\\\..+$\"}",
-                requests.get(10).body());
+                requests.get(12).body());
     }
 
     @Test
@@ -85,7 +88,7 @@ class RabbitMqProvisionerTest {
         assertEquals("/api/vhosts//project2", requests.getFirst().uri().getPath());
         org.junit.jupiter.api.Assertions.assertTrue(requests.stream()
                 .noneMatch(request -> request.uri().getPath().startsWith("/api/users/")));
-        assertEquals(8, requests.size());
+        assertEquals(10, requests.size());
     }
 
     @Test

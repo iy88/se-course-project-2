@@ -59,7 +59,7 @@ class ApiSecurity implements HandlerInterceptor {
         return true;
     }
 
-    private void checkSession(HttpServletRequest request, boolean write, AccessLevel minimum) {
+    void checkSession(HttpServletRequest request, boolean write, AccessLevel minimum) {
         String token = cookie(request, SessionAccess.SESSION_COOKIE);
         if (token == null) {
             throw unauthenticated();
@@ -87,7 +87,7 @@ class ApiSecurity implements HandlerInterceptor {
         return sessions;
     }
 
-    private static void checkOrigin(HttpServletRequest request) {
+    static void checkOrigin(HttpServletRequest request) {
         // The deployment gateway supplies the trusted external scheme, host and port.
         URI target = new ServletServerHttpRequest(request).getURI();
         String authority = target.getRawAuthority();
@@ -100,7 +100,7 @@ class ApiSecurity implements HandlerInterceptor {
         }
     }
 
-    private static String cookie(HttpServletRequest request, String name) {
+    static String cookie(HttpServletRequest request, String name) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) {
             return null;
@@ -110,7 +110,7 @@ class ApiSecurity implements HandlerInterceptor {
                 ? matches.getFirst().getValue() : null;
     }
 
-    private static String header(HttpServletRequest request, String name) {
+    static String header(HttpServletRequest request, String name) {
         var values = request.getHeaders(name);
         if (!values.hasMoreElements()) {
             return null;

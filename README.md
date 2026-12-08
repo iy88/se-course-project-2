@@ -196,7 +196,7 @@ pnpm --dir frontend test
 
 后端控制器默认要求有效 Session，通过 `@ApiAccess` 声明所需的最低能力或入口上下文校验。业务控制器负责对象级授权。账号模块通过 `SessionAccess` 提供会话与 CSRF 验证，组件缺失或认证依赖中断时受保护请求拒绝访问。生产同源写入所需的 Nginx 转发头和 Tomcat 回环信任配置见[双域 HTTPS 与 API 上游](docs/design/运行与部署说明.md#双域-https-与-api-上游)。
 
-样例路由只在契约测试中注册。测试使用会话替身覆盖分页、匿名拒绝、能力不足、CSRF 缺失和认证依赖中断。账号端点在 OpenAPI 中标明由 TASK-002 实现。
+样例路由只在契约测试中注册。测试使用会话替身覆盖分页、匿名拒绝、能力不足、CSRF 缺失和认证依赖中断。A-00／A-02～A-05／A-18／A-27／A-28 提供入口、会话、改密、邮件验证、找回密码与换绑邮箱。邮件验证和凭据更新通过公共账号端口完成。
 
 ### 双端浏览器测试
 
@@ -265,3 +265,18 @@ python3 quality/check_metrics.py
 ### SMTP、OSS 和百炼
 
 [SK-04 外部服务配置与验收](docs/design/implementation-plan/07-SK-04外部服务配置与验收.md)记录了各环境所需的 OSS Bucket、ACL、RAM、浏览器 CORS、百炼和 SMTP 配置，以及正式整桶清空的受控入口。
+
+## 会话与邮件验证配置
+
+- 运行环境设置 `SESSION_ENTRY_SIGNING_KEY`：至少 32 字节随机值的 Base64URL 编码，同一部署的实例使用同一密钥。不要把真实值提交仓库或放到前端环境。未设置时应用可以启动，但入口签发和登录按依赖故障拒绝。改密钥会使旧入口上下文失效。
+- 会话绝对有效期、空闲有效期和续期间隔默认为 30 天、7 天和 60 秒；可分别用 ISO-8601 时长 `SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` 配置。新库由维护工具 `db init` 初始化，已有库用 `db migrate` 应用 V4～V7。
+- 邮件验证与投递是后端的必备能力。启动前设置 `ACCOUNT_VERIFICATION_KEY`（32 个随机字节的 Base64URL 编码），运行 `mq init` 建立邮箱验证队列，并按环境样例配置 RabbitMQ 发布／消费账号及 `SMTP_*`。`ACCOUNT_TEACHER_ACTIVATION_ORIGIN` 和 `ACCOUNT_ADMIN_ACTIVATION_ORIGIN` 对应两端站点；生产用 HTTPS，独立开发环境可用样例中的 HTTP 回环地址。首次邀请及通过 A-18 重发时，系统把最新一轮链接发送至受邀邮箱；注册、找回和换绑继续发送验证码。
+- 独立安全集成测试使用正式迁移、隔离 PostgreSQL 和 Redis、账号接口与 SMTP 收件箱替身。启动与网关测试显式替换邮件传输 Bean：
+
+  ```sh
+  ./backend/mvnw -B -ntp -f backend/pom.xml -pl backend-app -am verify -Pintegration \
+    -Dit.test=AccountSessionIT,AccountLifecycleSecurityIT -Dfailsafe.failIfNoSpecifiedTests=false \
+    "-Dit.dbInitEnvFile=/absolute/path/to/admin.env" "-Dit.envFile=/absolute/path/to/test.env"
+  ```
+
+  管理测试环境文件指向独立开发 PostgreSQL 的 `postgres` 数据库，运行测试环境文件提供隔离 Redis 的 `REDIS_URL`。只创建和清理测试自己的库及命名空间。用例覆盖入口与会话、全会话撤销、验证与重发、双邮箱证明和凭据操作回滚。真实 RabbitMQ → SMTP 投递和双端激活由 [I01-05 账户端到端验收](docs/design/implementation-plan/iteration-01/05-jenkins-cicd.md#账户端到端验收)覆盖。
