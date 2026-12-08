@@ -432,3 +432,64 @@ body:has(.mobile-menu[open]) {
     font-size: 1.3rem;
   }
 }
+
+.app-main.not-found-main {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  box-sizing: border-box;
+  padding-block: clamp(1.5rem, 5vw, 3rem);
+  padding-inline: var(--shell-gutter);
+}
+
+.not-found-page {
+  display: grid;
+  justify-items: center;
+  gap: 0.875rem;
+  inline-size: min(100%, 42rem);
+  text-align: center;
+}
+
+.not-found-page :is(h1, p) {
+  margin: 0;
+}
+
+.not-found-code {
+  color: var(--brand);
+  font-size: clamp(4.5rem, 15vw, 9rem);
+  font-weight: 760;
+  line-height: 0.95;
+  font-variant-numeric: tabular-nums;
+}
+
+.not-found-page h1 {
+  color: var(--ink);
+  font-size: clamp(1.5rem, 5vw, 2.25rem);
+  line-height: 1.25;
+}
+
+.not-found-description {
+  color: var(--ink-soft);
+}
+
+.not-found-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  margin-block-start: 0.5rem;
+  padding-inline: 1.25rem;
+  border-radius: 0.5rem;
+  background: var(--brand);
+  color: white;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.not-found-link:hover {
+  background: var(--brand-strong);
+}
+
+.not-found-link:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}

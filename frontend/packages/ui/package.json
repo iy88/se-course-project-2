@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./not-found-page": "./src/not-found-page.tsx",
     "./notifications": "./src/notifications.tsx",
     "./shell": "./src/shell.tsx",
     "./shell.css": "./src/shell.css",

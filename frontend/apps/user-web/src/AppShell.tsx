@@ -31,22 +31,27 @@ export function AppShell() {
   const pathname = useRouterState({
     select: (state) => normalizeEntryPath(state.location.pathname),
   });
+  const noMatch = useRouterState({ select: (state) => state.matches[0]?._notFound === true });
   const identity = useIdentity();
   const { check, verify } = useIdentitySync();
   const signOut = useSignOut();
   const session = currentSession(identity, check);
-  const guarded = isProtectedPath(pathname);
+  const guarded = !noMatch && isProtectedPath(pathname);
   // Public pages keep their content: a failed identity check becomes a body notice, never a
   // header error, and the guarded panel stays the only prompt on guarded pages.
   const accountEntry =
     isGuestOnlyPath(pathname) || pathname === "/activate" || pathname === "/forbidden";
-  const publicFailure = !guarded && !accountEntry && session.status === "unavailable";
+  const publicFailure = !noMatch && !guarded && !accountEntry && session.status === "unavailable";
 
   return (
     <SessionContext.Provider value={session}>
       <div className="app">
         <AppHeader session={session} signOut={signOut} />
-        <main className={accountEntry ? "app-main auth-main" : "app-main"}>
+        <main
+          className={
+            noMatch ? "app-main not-found-main" : accountEntry ? "app-main auth-main" : "app-main"
+          }
+        >
           {publicFailure ? <PublicIdentityNotice error={session.error} onRetry={verify} /> : null}
           {guarded && session.status === "checking" ? (
             <LoadingScreen label="正在确认登录状态…" />

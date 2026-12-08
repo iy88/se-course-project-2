@@ -1,8 +1,10 @@
+import { NotFoundPage } from "@project2/ui/not-found-page";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  Link,
   redirect,
   useRouter,
 } from "@tanstack/react-router";
@@ -235,6 +237,14 @@ export function createAppRouter(queryClient: QueryClient) {
   return createRouter({
     routeTree,
     context: { queryClient },
+    notFoundMode: "root",
+    defaultNotFoundComponent: () => (
+      <NotFoundPage>
+        <Link to="/" className="not-found-link">
+          返回
+        </Link>
+      </NotFoundPage>
+    ),
     defaultPreload: false,
     defaultPendingComponent: () => <LoadingScreen label="正在确认登录状态…" />,
   });

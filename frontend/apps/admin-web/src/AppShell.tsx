@@ -52,6 +52,7 @@ function guardedBody(session: SessionState, retry: () => void): ReactElement {
 
 export function AppShell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const noMatch = useRouterState({ select: (state) => state.matches[0]?._notFound === true });
   const identityResult = useQuery(identityQuery);
   const { check, verify } = useIdentitySync();
   const signOut = useSignOut();
@@ -67,8 +68,16 @@ export function AppShell() {
           pathname={pathname}
           signOut={signOut}
         />
-        <main className={isCenteredPath(pathname) ? "app-main app-main-center" : "app-main"}>
-          {isPublicPath(pathname) ? <Outlet /> : guardedBody(session, verify)}
+        <main
+          className={
+            noMatch
+              ? "app-main not-found-main"
+              : isCenteredPath(pathname)
+                ? "app-main app-main-center"
+                : "app-main"
+          }
+        >
+          {noMatch || isPublicPath(pathname) ? <Outlet /> : guardedBody(session, verify)}
         </main>
         <SiteFooter />
       </div>
