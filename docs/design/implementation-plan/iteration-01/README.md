@@ -40,11 +40,11 @@ Version-Datetime: 2026-12-08T13:50:00+08:00
 | [I01-02 会话、鉴权与账号安全](02-session-api.md) | 袁尚峰 | 会话、鉴权、邮件验证、改密／找回／换邮箱及撤销，隔离 PostgreSQL／Redis 测试 | 公共契约 |
 | [I01-03 业务端账户生命周期](03-user-spa.md) | 张新悦 | 业务端账户页面、Dashboard 与账号设置，本端浏览器测试 | 公共契约 |
 | [I01-04 管理端账户生命周期](04-admin-spa.md) | 孙含佳 | 管理端账户、资格与邀请页面，本端浏览器测试 | 公共契约 |
-| [I01-05 Jenkins CI/CD 与发布准备](05-jenkins-cicd.md) | 袁尚峰 | 独立串行的流水线和发布任务 | PR #71 集成验收及实际合入 SHA 复验通过 |
+| [I01-05 Jenkins CI/CD 与发布准备](05-jenkins-cicd.md) | 袁尚峰 | Issue #57 第二阶段，独立 Jenkins PR | PR #71 集成验收及实际合入 SHA 复验通过 |
 
 ## Issue #57 账户集成与后端包组织
 
-[PR #71](https://github.com/iy88/se-course-project-2/pull/71) 采用替代集成方案，以 `integration/issue-57@f1b7e1e` 汇合四个切片，并在同一 PR 交付后端包组织、双端账户生命周期、OpenAPI 与 Flyway 迁移。切片来源、独立验收、同 SHA 真实业务链和合入后复验见 [I01-05 任务卡](05-jenkins-cicd.md#四切片汇合与候选发布顺序)。
+[PR #71](https://github.com/iy88/se-course-project-2/pull/71) 采用替代集成方案，以 `integration/issue-57@f1b7e1e` 汇合四个切片，并在同一 PR 交付后端包组织、双端账户生命周期、OpenAPI 与 Flyway 迁移。负责人 review 并合入 #71 后，从 `main` 建立独立 Jenkins PR。两个 PR 均归属 Issue #57。切片来源、独立验收、同 SHA 真实业务链和合入后复验见 [I01-05 任务卡](05-jenkins-cicd.md#四切片汇合与候选发布顺序)。
 
 包职责固定为：`account.session` 登录、会话与撤销；`account.security` 改密、找回与换邮箱；`account.verification` 验证码生成／校验、存储与邮件投递；`account.enrollment` 注册与邀请；`account.profile` 资料与头像；`account.teacher` 教师资格；`account.admin` 账号管理；共享账号实体、仓储、视图、规则和会话身份端口放 `account.kernel`，`account` 主源码根包不保留 Java 文件。`account.support` 只放账户侧请求、错误映射与装配，`http` 只保留通用异常映射、追踪、分页和 Web 配置。`backend-core` 按 `core.async.message`、`core.async.outbox`、`core.async.consumer`、`core.async.runtime`、`core.async.transaction`、`core.security.access`、`core.security.session` 分包；`maintenance` 按 `cli`、`config`、`database`、`messaging`、`search`、`storage`、`reset` 分包，CLI 入口固定在 `maintenance.cli`。跨包只暴露端口、DTO、仓储、内核类型与入口等真实契约。
 

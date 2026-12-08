@@ -8,7 +8,7 @@ Version-Datetime: 2026-12-08T13:50:00+08:00
 | 项目 | 约定 |
 | --- | --- |
 | 唯一负责人 | 袁尚峰，对流水线设计、实现、验证和发布判断负责 |
-| 开始条件 | PR #71 的全部账户能力已合入 `main`；四切片独立验收及[同 SHA 回归](#四切片汇合与候选发布顺序)已完成，实际合入提交已复验 |
+| 开始条件 | 账户集成 PR #71 已完成[同 SHA 验收](#四切片汇合与候选发布顺序)，经负责人 review 合入 `main`；核对实际合入 SHA 后，从 `main` 建立 Issue #57 的独立 Jenkins PR |
 | 输入 | 完整账户业务链通过的候选 SHA、当前 GitHub Actions 门禁、[运行与部署说明](../../运行与部署说明.md)、[最终部署验收安排](../04-最终部署验收安排.md) |
 | 编辑边界 | Jenkinsfile、发布脚本和操作说明；不回头分派跨任务联调，不在发布脚本中修改业务逻辑 |
 
@@ -31,14 +31,15 @@ Version-Datetime: 2026-12-08T13:50:00+08:00
 
 ## 四切片汇合与候选发布顺序
 
-2026-12-08，Issue #57 采用 [PR #71](https://github.com/iy88/se-course-project-2/pull/71) 作为替代集成方案。集成输入为 `f1b7e1e`，包含 [I01-01 / #58](https://github.com/iy88/se-course-project-2/pull/58) 的账号业务与持久化、[I01-02 / #64](https://github.com/iy88/se-course-project-2/pull/64) 的会话／鉴权／账号安全、[I01-03 / #59](https://github.com/iy88/se-course-project-2/pull/59) 的业务端及 [I01-04 / #67](https://github.com/iy88/se-course-project-2/pull/67) 的管理端。#71 还包含后端包组织调整、双端账户流程、OpenAPI（含 A-12A）与 Flyway 迁移。各负责人仍须提交各自切片的独立验收结果，四个源 PR 的纳入和收尾由集成负责人逐项核对。
+2026-12-08，Issue #57 分两个 PR 交付。第一阶段采用账户验证与集成 [PR #71](https://github.com/iy88/se-course-project-2/pull/71) 作为替代集成方案。集成输入为 `f1b7e1e`，包含 [I01-01 / #58](https://github.com/iy88/se-course-project-2/pull/58) 的账号业务与持久化、[I01-02 / #64](https://github.com/iy88/se-course-project-2/pull/64) 的会话／鉴权／账号安全、[I01-03 / #59](https://github.com/iy88/se-course-project-2/pull/59) 的业务端及 [I01-04 / #67](https://github.com/iy88/se-course-project-2/pull/67) 的管理端。#71 还包含后端包组织调整、双端账户流程、OpenAPI（含 A-12A）与 Flyway 迁移。各负责人仍须提交各自切片的独立验收结果，四个源 PR 的纳入和收尾由集成负责人逐项核对。第二阶段在 #71 经负责人 review 并合入后，从 `main` 建立独立 Jenkins PR，交付 Jenkinsfile、发布脚本及操作说明。两个 PR 均关联 #57，全部验收后再关闭 Issue。
 
 | 顺序 | 门禁 | 通过判据 |
 | --- | --- | --- |
 | 1. 四切片独立验收 | 各自的输入 SHA、约定替身和测试 | 各片的正常、拒绝、故障和回归用例通过，登记环境、命令、结果和未跑项。 |
 | 2. 集成候选同 SHA 验收 | PR #71 同一候选 SHA | 正式 Flyway、真实后端及隔离依赖跑通[账户端到端验收](#账户端到端验收)。全量后端 `verify`、会话／鉴权／账户回归、包组织核对、设计文档检查和 GitHub Actions 全部通过。登记真实依赖与替身及各自覆盖范围。 |
 | 3. 合入后复验 | 实际合入 `main` 的 SHA | 核对合入内容及候选证据；实际合入 SHA 与已验候选不同则在实际合入 SHA 复跑同一门禁。 |
-| 4. 固定 Jenkins 候选 | 已复验通过的 `main` SHA | 固定该 SHA 后进入受控非生产演练。任何真实账户链路或必要门禁缺项时暂缓固定候选。 |
+| 4. Jenkins 实现与验证 | 从 #71 合入后的 `main` 建立独立 PR | 验证稀疏检出、前后端并行检查、失败阻断发布及串行发布。记录非生产演练结果。 |
+| 5. 固定发布候选 | 两个 PR 均合入后通过门禁的 `main` SHA | 固定实际待发布 SHA；真实账户链路、必要门禁或受控演练缺项时暂缓发布。 |
 
 ## 先设计，再决定是否部署
 
