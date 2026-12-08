@@ -570,11 +570,9 @@ export interface components {
             password: string;
         };
         ActivateInvitationRequest: {
-            /** Format: email */
-            email: string;
+            token: string;
             /** @enum {string} */
-            purpose: "INVITE_TEACHER" | "INVITE_ADMIN";
-            verificationCode: string;
+            inviteRole: "TEACHER" | "ADMIN";
             displayName: string;
             /** Format: password */
             password: string;
