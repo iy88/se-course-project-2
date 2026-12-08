@@ -149,14 +149,12 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --en
 
 ### 统一重置 PostgreSQL、RabbitMQ、Redis、OSS 和 Elasticsearch
 
-`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个 OSS 桶的私有 ACL、版本状态和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。任一 OSS 桶已开启或挂起版本控制，或返回未知状态时，预检会在清空任何组件前停止。省略确认参数只预演。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。RabbitMQ 和 Elasticsearch 的管理员密码依次在终端输入。
+`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个 OSS 桶的私有 ACL、版本状态和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。任一 OSS 桶已开启或挂起版本控制，或返回未知状态时，预检会在清空任何组件前停止。省略确认参数只预演。使用 `--interactive` 时在同一次命令内预演并输入完整确认值。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。使用 `--interactive` 可在终端依次输入 PostgreSQL、RabbitMQ 和 Elasticsearch 各自的管理员账号与密码。工具先验证上一项凭据，再询问下一项。也可用对应的 `--*-admin-user` 参数显式传入用户名。PostgreSQL 管理员用于验证目标和活动会话，迁移和清理仍用配置中的数据库所有者。开发 OSS 清理限于 `OSS_PREFIX/`，生产清理范围为维护配置指定的两个专用桶。
 
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin"
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin" --confirm="RESET_DEV-目标指纹"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --interactive
 
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin"
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin" --confirm="RESET_PROD-目标指纹"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --interactive
 ```
 
 RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 核对临时 AMQP 连接的随机名称。如果接口只返回轻量连接记录，则核对该连接的本地与对端 IP、端口，并逐账号查询目标 vhost 的连接。两种校验方式都无法识别临时连接时，重置在写入前停止。默认 vhost 保留。预演和确认执行均在写入前验证发布者和消费者能登录实际目标 vhost，重建后复验。若重建中断导致 vhost 或权限缺失，先用同一环境文件运行 `mq init` 补齐拓扑，再重试 reset。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)

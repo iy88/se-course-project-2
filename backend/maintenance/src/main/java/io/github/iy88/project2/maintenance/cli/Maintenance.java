@@ -9,6 +9,7 @@ import io.github.iy88.project2.maintenance.messaging.RabbitMqProvisioner;
 import io.github.iy88.project2.maintenance.reset.MaintenanceReset;
 import io.github.iy88.project2.maintenance.search.ElasticsearchProvisioner;
 
+import java.io.Console;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.SQLException;
@@ -25,8 +26,9 @@ public final class Maintenance {
             + " | account create-admin --env-file=<path> --email <email>"
             + " | mq init|provision --env-file=<path> --admin-user <login>"
             + " | es init --env-file=<path> --admin-user <login>"
-            + " | reset --env-file=<path> --rabbitmq-admin-user <login>"
-            + " --elasticsearch-admin-user <login> [--confirm=<preview-token>]";
+            + " | reset --env-file=<path> --postgres-admin-user <login> --rabbitmq-admin-user <login>"
+            + " --elasticsearch-admin-user <login> [--interactive | --confirm=<preview-token>]"
+            + " | reset --env-file=<path> --interactive";
 
     private Maintenance() {}
 
@@ -66,16 +68,68 @@ public final class Maintenance {
 
     private static String runReset(String[] args, Map<String, String> environment)
             throws IOException, SQLException {
-        if (args.length < 6 || args.length > 7 || !"--rabbitmq-admin-user".equals(args[2]) || args[3].isBlank()
-                || !"--elasticsearch-admin-user".equals(args[4]) || args[5].isBlank()
-                || (args.length == 7 && (!args[6].startsWith(CONFIRM) || args[6].length() == CONFIRM.length()))) {
+        if (args.length == 3 && "--interactive".equals(args[2])) {
+            return resetWithAdministrators(envPath(args[1]), environment, interactiveConfirmation(),
+                    null, null, null);
+        }
+        if (args.length < 8 || args.length > 9 || !"--postgres-admin-user".equals(args[2]) || args[3].isBlank()
+                || !"--rabbitmq-admin-user".equals(args[4]) || args[5].isBlank()
+                || !"--elasticsearch-admin-user".equals(args[6]) || args[7].isBlank()) {
             throw new IllegalArgumentException(USAGE);
         }
-        Path file = envPath(args[1]);
-        String confirmation = args.length == 7 ? args[6].substring(CONFIRM.length()) : null;
-        return withAdminPassword("RabbitMQ", rabbitPassword ->
-                withAdminPassword("Elasticsearch", searchPassword -> MaintenanceReset.run(file, environment,
-                        confirmation, args[3], new String(rabbitPassword), args[5], new String(searchPassword))));
+        return resetWithAdministrators(envPath(args[1]), environment, resetConfirmation(args),
+                args[3], args[5], args[7]);
+    }
+
+    private static String resetWithAdministrators(Path file, Map<String, String> environment,
+            MaintenanceReset.Confirmation confirmation, String configuredPostgres, String configuredRabbit,
+            String configuredSearch) throws IOException, SQLException {
+        String postgres = administrator("PostgreSQL", configuredPostgres);
+        return withAdminPassword("PostgreSQL", postgresPassword -> {
+            MaintenanceReset.checkPostgresAdministrator(file, environment, postgres, postgresPassword);
+            String rabbit = administrator("RabbitMQ", configuredRabbit);
+            return withAdminPassword("RabbitMQ", rabbitPassword -> {
+                String rabbitSecret = new String(rabbitPassword);
+                MaintenanceReset.checkRabbitAdministrator(file, environment, rabbit, rabbitSecret);
+                String search = administrator("Elasticsearch", configuredSearch);
+                return withAdminPassword("Elasticsearch", searchPassword ->
+                        MaintenanceReset.run(file, environment, confirmation, postgres, postgresPassword,
+                                rabbit, rabbitSecret, search, new String(searchPassword)));
+            });
+        });
+    }
+
+    private static String administrator(String service, String configured) {
+        if (configured != null) {
+            return configured;
+        }
+        String username = terminal(service).readLine("%s administrator username: ", service);
+        if (username == null || username.isBlank()) {
+            throw new IllegalArgumentException(service + " administrator username is required");
+        }
+        return username.strip();
+    }
+
+    private static MaintenanceReset.Confirmation interactiveConfirmation() {
+        return preview -> {
+            var console = terminal("reset confirmation");
+            console.printf("%s%n", preview);
+            return console.readLine("Enter the full confirmation token to reset, or press Enter to cancel: ");
+        };
+    }
+
+    private static MaintenanceReset.Confirmation resetConfirmation(String[] args) {
+        if (args.length == 8) {
+            return null;
+        }
+        String option = args[8];
+        if ("--interactive".equals(option)) {
+            return interactiveConfirmation();
+        }
+        if (!option.startsWith(CONFIRM) || option.length() == CONFIRM.length()) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        return preview -> option.substring(CONFIRM.length());
     }
 
     private static String provisionMessaging(Path file, Map<String, String> environment, String admin,
@@ -158,12 +212,17 @@ public final class Maintenance {
         String run(char[] password) throws IOException, SQLException;
     }
 
-    private static String withAdminPassword(String service, AdministratorOperation operation)
-            throws IOException, SQLException {
+    private static Console terminal(String service) {
         var console = System.console();
         if (console == null || !console.isTerminal()) {
-            throw new IllegalStateException("A terminal is required to enter the " + service + " administrator password");
+            throw new IllegalStateException("A terminal is required for " + service);
         }
+        return console;
+    }
+
+    private static String withAdminPassword(String service, AdministratorOperation operation)
+            throws IOException, SQLException {
+        var console = terminal(service);
         char[] password = console.readPassword("%s administrator password: ", service);
         if (password == null || password.length == 0) {
             throw new IllegalArgumentException(service + " administrator password is required");

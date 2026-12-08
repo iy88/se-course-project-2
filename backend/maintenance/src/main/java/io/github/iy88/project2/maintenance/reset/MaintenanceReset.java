@@ -40,41 +40,94 @@ public final class MaintenanceReset {
 
     private MaintenanceReset() {}
 
-    public static String run(Path file, Map<String, String> environment, String confirmation,
-            String rabbitAdmin, String rabbitPassword, String searchAdmin, String searchPassword)
-            throws IOException, SQLException {
+    @FunctionalInterface
+    public interface Confirmation {
+        String read(String preview);
+    }
+
+    public static void checkPostgresAdministrator(Path file, Map<String, String> environment,
+            String administrator, char[] password) throws IOException, SQLException {
+        var database = DatabaseSettings.load(file, resetOverrides(environment));
+        if ("dev".equals(database.environment())) {
+            database.requireLocalDevelopmentDatabase();
+        }
+        new PostgresMaintenance(database).checkResetAdministrator(administrator, password);
+    }
+
+    public static void checkRabbitAdministrator(Path file, Map<String, String> environment,
+            String administrator, String password) throws IOException {
+        var overrides = resetOverrides(environment);
+        var database = DatabaseSettings.load(file, overrides);
+        var messaging = MessagingSettings.load(file, overrides, administrator, password);
+        var settings = ResetSettings.load(file, overrides);
+        requireTargets(database, messaging, URI.create(settings.redisUrl()), settings.search().endpoint());
+        try {
+            new RabbitMqProvisioner(messaging).checkResetTarget();
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("RabbitMQ reset preflight was interrupted", failure);
+        }
+    }
+
+    private static Map<String, String> resetOverrides(Map<String, String> environment) {
         Map<String, String> overrides = new HashMap<>();
         environment.forEach((key, value) -> {
             if ("APP_ENV".equals(key) || SECRET_OVERRIDES.contains(key)) {
                 overrides.put(key, value);
             }
         });
+        return overrides;
+    }
+
+    public static String run(Path file, Map<String, String> environment, Confirmation confirmation,
+            String postgresAdmin, char[] postgresPassword, String rabbitAdmin, String rabbitPassword,
+            String searchAdmin, String searchPassword)
+            throws IOException, SQLException {
+        var overrides = resetOverrides(environment);
         var database = DatabaseSettings.load(file, overrides);
         var messaging = MessagingSettings.load(file, overrides, rabbitAdmin, rabbitPassword);
         var settings = ResetSettings.load(file, overrides);
         var oss = ExternalSettings.load(file, overrides);
         String materialBucket = oss.verifiedBucket(oss.required("OSS_MATERIAL_BUCKET"));
         String qaBucket = oss.verifiedBucket(oss.required("OSS_QA_BUCKET"));
+        String prefix = "dev".equals(database.environment()) ? oss.required("OSS_PREFIX") + "/" : null;
         database.requiredTopologyVersion();
         var search = settings.search();
         requireTargets(database, messaging, URI.create(settings.redisUrl()), search.endpoint());
+        var postgres = new PostgresMaintenance(database);
+        postgres.checkResetAdministrator(postgresAdmin, postgresPassword);
         try (var rest = search.connect(searchAdmin, searchPassword)) {
             var elasticsearch = new ElasticsearchReset(rest, search.prefix());
             var searchPreview = elasticsearch.preview();
             String targets = targetManifest(database, messaging, settings, oss, materialBucket, qaBucket)
+                    + "\nPostgreSQL administrator=" + postgresAdmin
+                    + (prefix == null ? "\nOSS object scope=whole buckets" : "\nOSS object prefix=" + prefix)
                     + "\n" + search.manifest(searchPreview.clusterUuid(), searchAdmin);
             String expected = confirmationFor(database.environment(), targets);
-            if (confirmation != null) {
-                requireConfirmation(expected, confirmation);
+            var request = new ResetRequest(targets, expected, false, materialBucket, qaBucket);
+            String preview = runComponents(database, messaging, settings, oss, elasticsearch, searchPreview,
+                    request, prefix);
+            if (confirmation == null) {
+                return preview;
             }
-            return runComponents(database, messaging, settings, oss, elasticsearch,
-                    searchPreview, new ResetRequest(targets, expected, confirmation != null, materialBucket, qaBucket));
+            String response = confirmation.read(preview);
+            if (response == null || response.isBlank()) {
+                return "Reset cancelled";
+            }
+            requireConfirmation(expected, response);
+            postgres.checkResetAdministrator(postgresAdmin, postgresPassword);
+            var executionPreview = elasticsearch.preview();
+            if (!searchPreview.clusterUuid().equals(executionPreview.clusterUuid())) {
+                throw new IllegalStateException("Elasticsearch cluster changed after preview");
+            }
+            var execution = new ResetRequest(targets, expected, true, materialBucket, qaBucket);
+            return runComponents(database, messaging, settings, oss, elasticsearch, executionPreview, execution, prefix);
         }
     }
 
     private static String runComponents(DatabaseSettings database, MessagingSettings messaging, ResetSettings settings,
             ExternalSettings oss, ElasticsearchReset elasticsearch,
-            ElasticsearchReset.Preview searchPreview, ResetRequest request)
+            ElasticsearchReset.Preview searchPreview, ResetRequest request, String prefix)
             throws IOException, SQLException {
         var postgres = new PostgresMaintenance(database);
         var rabbit = new RabbitMqProvisioner(messaging);
@@ -82,8 +135,8 @@ public final class MaintenanceReset {
         try (var connection = redisClient.connect();
                 var materialClient = oss.openOss(request.materialBucket());
                 var qaClient = oss.openOss(request.qaBucket())) {
-            var material = new OssInventory(materialClient, request.materialBucket());
-            var qa = new OssInventory(qaClient, request.qaBucket());
+            var material = new OssInventory(materialClient, request.materialBucket(), prefix);
+            var qa = new OssInventory(qaClient, request.qaBucket(), prefix);
             var redis = connection.sync();
             return execute(database, messaging, settings.redisNamespace(), postgres, rabbit, redis, material, qa,
                     elasticsearch, searchPreview, request);

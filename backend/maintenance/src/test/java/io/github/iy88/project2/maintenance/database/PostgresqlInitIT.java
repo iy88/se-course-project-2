@@ -50,6 +50,12 @@ class PostgresqlInitIT {
             var freshSettings = target(adminSettings, fresh, app, appPassword, owner, ownerPassword);
             var initializer = new PostgresMaintenance(freshSettings);
             assertTrue(initializer.initialize(adminSettings.username(), adminPassword) > 0);
+            initializer.checkResetAdministrator(adminSettings.username(), adminPassword);
+            assertThrows(IllegalArgumentException.class,
+                    () -> initializer.checkResetAdministrator(owner, ownerPassword.toCharArray()));
+            assertThrows(SQLException.class,
+                    () -> initializer.checkResetAdministrator(adminSettings.username(), UUID.randomUUID()
+                            .toString().toCharArray()));
             var jdbc = new JdbcTemplate(freshSettings.dataSource());
             assertTrue(jdbc.queryForObject("""
                     SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')

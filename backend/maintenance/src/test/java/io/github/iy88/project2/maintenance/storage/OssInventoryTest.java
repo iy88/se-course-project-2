@@ -63,6 +63,26 @@ class OssInventoryTest {
     }
 
     @Test
+    void developmentPrefixRejectsAdjacentObjectsBeforeDeletion() {
+        var client = privateBucket();
+        when(client.getBucketVersioning(any(GetBucketVersioningRequest.class)))
+                .thenReturn(mock(GetBucketVersioningResult.class));
+        var result = mock(ListObjectsV2Result.class);
+        when(result.contents()).thenReturn(List.of(ObjectSummary.newBuilder().key("project2/dev-other/object").build()));
+        when(client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(result);
+
+        var inventory = new OssInventory(client, "test-bucket", "project2/dev/");
+        assertThrows(IllegalStateException.class, () -> inventory.list(null));
+        var request = ArgumentCaptor.forClass(ListObjectsV2Request.class);
+        verify(client).listObjectsV2(request.capture());
+        assertEquals("project2/dev/", request.getValue().prefix());
+
+        assertThrows(IllegalStateException.class,
+                () -> inventory.deleteBatch(List.of("project2/dev/object", "project2/dev-other/object")));
+        verify(client, never()).deleteMultipleObjects(any(DeleteMultipleObjectsRequest.class));
+    }
+
+    @Test
     void rejectsEnabledSuspendedAndUnknownVersioningBeforeAnyListingOrDeletion() {
         for (String status : List.of("Enabled", "Suspended", "Unexpected")) {
             var client = privateBucket();

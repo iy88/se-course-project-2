@@ -17,10 +17,16 @@ public final class OssInventory implements OssPurge.Inventory {
 
     private final OSSClient client;
     private final String bucket;
+    private final String prefix;
 
     public OssInventory(OSSClient client, String bucket) {
+        this(client, bucket, null);
+    }
+
+    public OssInventory(OSSClient client, String bucket, String prefix) {
         this.client = client;
         this.bucket = bucket;
+        this.prefix = prefix;
         var acl = client.getBucketAcl(GetBucketAclRequest.newBuilder().bucket(bucket).build()).accessControlPolicy();
         if (acl == null || acl.accessControlList() == null || !"private".equals(acl.accessControlList().grant())) {
             throw new IllegalStateException("OSS reset bucket must be private: " + bucket);
@@ -38,12 +44,15 @@ public final class OssInventory implements OssPurge.Inventory {
     @Override
     public OssPurge.Page list(String continuationToken) {
         var request = ListObjectsV2Request.newBuilder().bucket(bucket).maxKeys((long) MAX_OBJECTS_PER_BATCH);
+        if (prefix != null) {
+            request.prefix(prefix);
+        }
         if (continuationToken != null) {
             request.continuationToken(continuationToken);
         }
         var page = client.listObjectsV2(request.build());
         List<String> keys = page.contents() == null ? List.of()
-                : page.contents().stream().map(item -> require(item.key())).toList();
+                : page.contents().stream().map(item -> scopedKey(item.key())).toList();
         String next = Boolean.TRUE.equals(page.isTruncated()) ? require(page.nextContinuationToken()) : null;
         return new OssPurge.Page(keys, next);
     }
@@ -53,7 +62,7 @@ public final class OssInventory implements OssPurge.Inventory {
         if (keys.isEmpty() || keys.size() > MAX_OBJECTS_PER_BATCH) {
             throw new IllegalArgumentException("OSS deletion batch must contain between 1 and 1000 keys");
         }
-        var objects = keys.stream().map(key -> ObjectIdentifier.newBuilder().key(require(key)).build()).toList();
+        var objects = keys.stream().map(key -> ObjectIdentifier.newBuilder().key(scopedKey(key)).build()).toList();
         var result = client.deleteMultipleObjects(DeleteMultipleObjectsRequest.newBuilder().bucket(bucket)
                 .delete(Delete.newBuilder().quiet(false).objects(objects).build()).build());
         verifyDeletion(keys, result.deletedObjects());
@@ -72,6 +81,14 @@ public final class OssInventory implements OssPurge.Inventory {
             throw new IllegalStateException("OSS batch deletion incomplete for bucket " + bucket + ": "
                     + remaining.size() + " of " + keys.size() + " objects not confirmed");
         }
+    }
+
+    private String scopedKey(String key) {
+        String value = require(key);
+        if (prefix != null && !value.startsWith(prefix)) {
+            throw new IllegalStateException("OSS returned an object outside the reset prefix for bucket " + bucket);
+        }
+        return value;
     }
 
     private static String require(String value) {

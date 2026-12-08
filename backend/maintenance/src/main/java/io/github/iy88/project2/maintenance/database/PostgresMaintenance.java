@@ -174,6 +174,23 @@ public final class PostgresMaintenance {
         }
     }
 
+    public void checkResetAdministrator(String administrator, char[] password) throws SQLException {
+        if (settings.username().equals(administrator) || settings.owner().equals(administrator)) {
+            throw new IllegalArgumentException("PostgreSQL reset administrator, owner and application login must differ");
+        }
+        var source = settings.dataSource(administrator, new String(password));
+        try (Connection connection = connect(source)) {
+            if (!"true".equals(readFirstColumn(connection, """
+                    SELECT EXISTS (
+                        SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = CURRENT_USER AND rolsuper
+                    )::text
+                    """))) {
+                throw new IllegalStateException("PostgreSQL reset requires a superuser on the target database");
+            }
+            requireNoOtherApplicationSessions(connection);
+        }
+    }
+
     public int resetData() throws SQLException {
         checkResetTarget();
         int applied = migrate();
