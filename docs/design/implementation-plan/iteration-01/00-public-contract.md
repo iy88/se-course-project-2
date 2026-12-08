@@ -107,6 +107,12 @@ A-12 登记教师邀请，受控 CLI 登记管理员邀请。邮件重发由收�
 
 I01-00 负责人统一锁定两端使用的 TanStack Router／Query 版本及 Playwright，更新 workspace、两端依赖声明和 `frontend/pnpm-lock.yaml`。在公共基线提供根 `test:e2e` 及可分别运行两端的入口、两端的 Playwright 项目与本地启动配置，默认走同源假 API，不依赖 Java 后端、PG 或 Redis。已提供 `pnpm --dir frontend test:e2e` 和 `pnpm --dir frontend --filter <user-web|admin-web> test:e2e`。I01-03／04 各自在本端目录写用例；共享依赖升级或工具调整由维护人单独修改并同步，不在两个业务 PR 中分别处理。
 
+### 双端浮层通知
+
+`@project2/ui/notifications` 提供 `NotificationHost` 和 `toast`。业务端与管理端分别在各自 SPA 根部挂载一个 `NotificationHost`，用 `toast.success`、`toast.error` 或 `toast.info` 提示操作结果和限流。通知显示在页面上方，可手动关闭并自动消失；表单位置和输入保持原样。字段校验就地显示，身份恢复 503 由页面内的重试状态呈现。
+
+I01-03 把业务端现有的 Sonner 入口与调用迁到共享模块；I01-04 用共享模块接入管理端，统一通知外观与行为。共享依赖及锁文件由 I01-00 维护。
+
 ## 公用样例与独立验收
 
 ```json

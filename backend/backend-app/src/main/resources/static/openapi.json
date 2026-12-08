@@ -445,7 +445,6 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -1249,7 +1248,6 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -1818,7 +1816,6 @@
             "entry": []
           }
         ],
-        "x-implementation-status": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -1883,7 +1880,6 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
