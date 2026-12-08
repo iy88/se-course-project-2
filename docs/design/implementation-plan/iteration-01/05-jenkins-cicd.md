@@ -29,7 +29,7 @@ Version-Datetime: 2026-12-08T13:50:00+08:00
 
 按[账号测试设计](../../test-cases/账号与公共工程骨架.md)执行本轮 TC-A 用例；跨对象场景验收账户侧契约与事件交接。注册、邀请激活和重发须由实际后端驱动，通过测试邮箱取件。另验证邮件任务在同一恢复代次暂停、重新开放后仍能发送，并核对旧代次消息被丢弃。
 
-邮件回归 `AccountMailDeliveryIT` 仅在提供 `it.mailEnvFile` 时执行。使用专用 PostgreSQL、Redis、已初始化的 RabbitMQ 邮件拓扑及隔离 Mailpit。数据库与 Redis 环境文件沿用 README 的真实集成测试配置。邮件环境文件提供 `APP_ENV=dev`、RabbitMQ 发布／消费配置、`SMTP_*`、两端激活 origin、`MAIL_INBOX_URL` 和测试地址模板 `MAIL_TEST_ADDRESS=acceptance+{tag}@example.test`。本地 TLS 证书须加入测试 JVM 的 truststore。回归用例生成独立测试地址，外部收件实测单独登记。
+邮件回归 `AccountMailDeliveryIT` 仅在提供 `it.mailEnvFile` 时执行。使用专用 PostgreSQL、Redis、隔离 Mailpit，以及在 `sk03-mail-it-<本次唯一标识>` 专用 RabbitMQ vhost 中初始化的邮件拓扑。该 vhost 只用于本轮测试，保持队列初始为空。数据库与 Redis 环境文件沿用 README 的真实集成测试配置。邮件环境文件提供 `APP_ENV=dev`、RabbitMQ 发布／消费配置、`SMTP_*`、两端激活 origin、`MAIL_INBOX_URL` 和测试地址模板 `MAIL_TEST_ADDRESS=acceptance+{tag}@example.test`。本地 TLS 证书须加入测试 JVM 的 truststore。回归用例生成独立测试地址，外部收件实测单独登记。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml -pl backend-app -am verify -Pintegration \

@@ -25,7 +25,11 @@ public final class MailAcceptanceEnvironment {
         if (!"dev".equals(values.getProperty("APP_ENV"))) {
             throw new IllegalArgumentException("Mail acceptance requires a disposable dev environment");
         }
-        return new MailAcceptanceEnvironment(values);
+        var environment = new MailAcceptanceEnvironment(values);
+        if (!environment.required("RABBITMQ_VHOST").matches("sk03-mail-it-[a-z0-9][a-z0-9-]*")) {
+            throw new IllegalArgumentException("Mail acceptance requires a dedicated RabbitMQ vhost (sk03-mail-it-...)");
+        }
+        return environment;
     }
 
     public String address(String tag) {

@@ -30,6 +30,7 @@ import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import io.github.iy88.project2.smtp.MailDelivery;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -53,6 +54,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -280,6 +282,12 @@ class AccountMailDeliveryIT {
         int before = rig.count(student, CODE_SUBJECT);
         var envelope = envelope(fixture, verification, 1);
         assertThat(rig.publish(envelope)).isEqualTo(RabbitPublisher.Outcome.CONFIRMED);
+        UUID unrelated = UUID.randomUUID();
+        assertThatThrownBy(() -> rig.consumeOne(unrelated))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Unexpected RabbitMQ delivery")
+                .hasMessageContaining(envelope.messageId().toString())
+                .hasMessageContaining(unrelated.toString());
         rig.consumeOne(envelope.messageId());
         assertThat(rig.count(student, CODE_SUBJECT)).isEqualTo(before);
         assertThat(rig.sends()).isEqualTo(2);
@@ -611,12 +619,19 @@ class AccountMailDeliveryIT {
 
         void consume(Set<UUID> expected) {
             var remaining = new HashSet<>(expected);
+            long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
             try {
                 while (!remaining.isEmpty()) {
-                    consumer.consumeOne(AccountVerificationOutbox.QUEUE, Duration.ofSeconds(20), () -> true,
+                    long budget = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                    if (budget <= 0) {
+                        throw new TimeoutException();
+                    }
+                    consumer.consumeOne(AccountVerificationOutbox.QUEUE, Duration.ofMillis(budget), () -> true,
                             message -> {
                                 if (!remaining.contains(message.messageId())) {
-                                    return DeliveryDisposition.STALE;
+                                    // Closing the channel without settling the delivery preserves the message.
+                                    throw new IllegalStateException("Unexpected RabbitMQ delivery " + message.messageId()
+                                            + "; waiting for " + remaining);
                                 }
                                 var disposition = messaging.process(message);
                                 if (disposition != DeliveryDisposition.DEFERRED) {
@@ -625,38 +640,18 @@ class AccountMailDeliveryIT {
                                 return disposition;
                             });
                 }
+            } catch (TimeoutException timeout) {
+                throw new IllegalStateException("RabbitMQ delivery timed out; still waiting for " + remaining, timeout);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                throw new IllegalStateException("RabbitMQ delivery was interrupted");
-            } catch (Exception failure) {
-                throw new IllegalStateException("RabbitMQ delivery failed", failure);
+                throw new IllegalStateException("RabbitMQ delivery was interrupted; waiting for " + remaining, interrupted);
+            } catch (IOException failure) {
+                throw new IllegalStateException("RabbitMQ delivery failed; waiting for " + remaining, failure);
             }
         }
 
         void consumeOne(UUID expected) {
-            long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-            try {
-                while (System.nanoTime() < deadline) {
-                    boolean[] matched = {false};
-                    consumer.consumeOne(AccountVerificationOutbox.QUEUE, Duration.ofSeconds(20), () -> true,
-                            message -> {
-                                if (!message.messageId().equals(expected)) {
-                                    return DeliveryDisposition.STALE;
-                                }
-                                matched[0] = true;
-                                return messaging.process(message);
-                            });
-                    if (matched[0]) {
-                        return;
-                    }
-                }
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("RabbitMQ redelivery was interrupted");
-            } catch (Exception failure) {
-                throw new IllegalStateException("RabbitMQ redelivery failed", failure);
-            }
-            throw new IllegalStateException("RabbitMQ redelivery was not observed");
+            consume(Set.of(expected));
         }
 
         MailpitInbox.Mail await(String recipient, String subject) throws Exception {
