@@ -7,6 +7,7 @@ import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.message.MessageKind;
+import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 
@@ -21,6 +22,7 @@ public class AccountVerificationOutbox {
     static final String ROUTING_KEY = "account.email-verification";
     static final String QUEUE = "project2.task.account.email-verification";
     static final String EVENT_TYPE = "account_email_verification";
+    static final OutboxRoute ROUTE = new OutboxRoute(EXCHANGE, ROUTING_KEY);
     private final RuntimeStateStore runtime;
     private final OutboxStore store;
 

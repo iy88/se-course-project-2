@@ -6,6 +6,7 @@ import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.message.MessageKind;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
@@ -52,10 +53,35 @@ class OutboxPublisherTest {
         assertEquals("UNROUTABLE", store.errorCode);
     }
 
+    @Test
+    void publishesOnlyTheRequestedRouteAndLeavesOtherDestinationsUntouched() throws Exception {
+        UUID epoch = UUID.randomUUID();
+        var route = new OutboxRoute("project2.task", "account.email-verification");
+        var matching = record(epoch, route.destination(), route.routingKey());
+        var other = record(epoch, "identity.changed.course", "identity.changed.course.0");
+        var store = new RecordingStore(List.of(other, matching));
+        var published = new ArrayList<UUID>();
+        var publisher = new OutboxPublisher(store, (envelope, body) -> {
+            published.add(envelope.messageId());
+            return PublishOutcome.CONFIRMED;
+        }, new MessageEnvelopeCodec());
+
+        var result = publisher.publishDue(epoch, route, 1, Instant.now());
+
+        assertEquals(new OutboxPublisher.BatchResult(1, 0), result);
+        assertEquals(List.of(matching.envelope().messageId()), published);
+        assertTrue(store.confirmed.contains(matching.envelope().messageId()));
+        assertFalse(store.confirmed.contains(other.envelope().messageId()));
+    }
+
     private static OutboxRecord record(UUID epoch) {
+        return record(epoch, "project2.event", "fixture.test.0");
+    }
+
+    private static OutboxRecord record(UUID epoch, String destination, String routingKey) {
         var envelope = new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.EVENT, "1", "test",
-                "fixture", UUID.randomUUID(), 1, UUID.randomUUID(), "project2.event",
-                "fixture.test.0", 1, "fixture:" + UUID.randomUUID(), UUID.randomUUID(), null);
+                "fixture", UUID.randomUUID(), 1, UUID.randomUUID(), destination,
+                routingKey, 1, "fixture:" + UUID.randomUUID(), UUID.randomUUID(), null);
         return new OutboxRecord(envelope, 0);
     }
 
@@ -78,6 +104,12 @@ class OutboxPublisherTest {
         @Override
         public List<OutboxRecord> due(UUID recoveryEpoch, int limit, Instant now) {
             return records;
+        }
+
+        @Override
+        public List<OutboxRecord> due(UUID recoveryEpoch, OutboxRoute route, int limit, Instant now) {
+            return records.stream().filter(record -> route.destination().equals(record.envelope().destination())
+                    && route.routingKey().equals(record.envelope().routingKey())).toList();
         }
 
         @Override

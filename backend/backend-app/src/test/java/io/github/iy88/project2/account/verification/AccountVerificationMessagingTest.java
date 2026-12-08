@@ -71,7 +71,7 @@ class AccountVerificationMessagingTest {
         UUID epoch = UUID.randomUUID();
         when(outbox.store()).thenReturn(persisted);
         when(outbox.openEpoch()).thenReturn(Optional.empty(), Optional.of(epoch));
-        when(persisted.due(epoch, 10, now)).thenReturn(List.of());
+        when(persisted.due(epoch, AccountVerificationOutbox.ROUTE, 10, now)).thenReturn(List.of());
         try (var runtime = new AccountVerificationMessaging(outbox, store, mock(AccountVerificationDelivery.class),
                 publisher, consumer,
                 Clock.fixed(now, ZoneOffset.UTC))) {
@@ -79,7 +79,7 @@ class AccountVerificationMessagingTest {
             runtime.publishDue();
             runtime.cleanup();
         }
-        verify(persisted).due(epoch, 10, now);
+        verify(persisted).due(epoch, AccountVerificationOutbox.ROUTE, 10, now);
         verify(store).cleanExpired(now);
     }
 

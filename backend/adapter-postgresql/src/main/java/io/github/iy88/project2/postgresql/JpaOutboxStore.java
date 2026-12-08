@@ -9,6 +9,7 @@ import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.outbox.OutboxRecord;
+import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import jakarta.persistence.EntityManager;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -93,9 +94,7 @@ public class JpaOutboxStore implements OutboxStore {
 
     @Override
     public List<OutboxRecord> due(UUID recoveryEpoch, int limit, Instant now) {
-        if (limit < 1 || limit > 1000) {
-            throw new IllegalArgumentException("Outbox batch limit must be between 1 and 1000");
-        }
+        requireLimit(limit);
         return entities.createQuery("""
                 SELECT entity FROM AsyncOutboxEntity entity
                 WHERE entity.recoveryEpoch = :recoveryEpoch AND entity.publishState = 'PENDING'
@@ -108,6 +107,32 @@ public class JpaOutboxStore implements OutboxStore {
                 .getResultList().stream()
                 .map(JpaOutboxStore::record)
                 .toList();
+    }
+
+    @Override
+    public List<OutboxRecord> due(UUID recoveryEpoch, OutboxRoute route, int limit, Instant now) {
+        requireLimit(limit);
+        return entities.createQuery("""
+                SELECT entity FROM AsyncOutboxEntity entity
+                WHERE entity.recoveryEpoch = :recoveryEpoch AND entity.publishState = 'PENDING'
+                  AND entity.destination = :destination AND entity.routingKey = :routingKey
+                  AND entity.nextPublishAt <= :now
+                ORDER BY entity.nextPublishAt, entity.messageId
+                """, AsyncOutboxEntity.class)
+                .setParameter("recoveryEpoch", recoveryEpoch)
+                .setParameter("destination", route.destination())
+                .setParameter("routingKey", route.routingKey())
+                .setParameter("now", now)
+                .setMaxResults(limit)
+                .getResultList().stream()
+                .map(JpaOutboxStore::record)
+                .toList();
+    }
+
+    private static void requireLimit(int limit) {
+        if (limit < 1 || limit > 1000) {
+            throw new IllegalArgumentException("Outbox batch limit must be between 1 and 1000");
+        }
     }
 
     private static OutboxRecord record(AsyncOutboxEntity entity) {

@@ -54,7 +54,7 @@ public class AccountVerificationMessaging implements AutoCloseable {
             return;
         }
         try {
-            publisher.publishDue(epoch.get(), 10, clock.instant());
+            publisher.publishDue(epoch.get(), AccountVerificationOutbox.ROUTE, 10, clock.instant());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }

@@ -7,17 +7,24 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.iy88.project2.core.async.consumer.ConsumerReceiptKey;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
+import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.message.MessageKind;
+import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
 import io.github.iy88.project2.core.async.outbox.OutboxRecord;
+import io.github.iy88.project2.core.async.outbox.OutboxRoute;
+import io.github.iy88.project2.core.async.outbox.PublishOutcome;
 import jakarta.persistence.EntityManagerFactory;
 import org.flywaydb.core.Flyway;
 import org.hibernate.jpa.HibernatePersistenceProvider;
@@ -138,9 +145,75 @@ class PostgresqlPersistenceIT {
 
         var retried = transactions.execute(status -> outbox.due(epoch, 10, NOW.plusSeconds(60)));
         assertThat(retried).extracting(OutboxRecord::publishAttempts).containsExactly(1);
+
+        assertRouteFiltering(outbox, transactions, app, UUID.randomUUID());
         } finally {
             listener.close();
         }
+    }
+
+    private static void assertRouteFiltering(JpaOutboxStore outbox, TransactionTemplate transactions,
+            JdbcTemplate app, UUID epoch) throws InterruptedException {
+        var route = new OutboxRoute("project2.task", "account.email-verification");
+        var older = new ArrayList<TestMessage>();
+        for (int index = 0; index < 5; index++) {
+            older.add(message(epoch, NOW.plusSeconds(index), "identity.changed.course",
+                    "identity.changed.course.0"));
+        }
+        var firstEmail = message(epoch, NOW.plusSeconds(10), route.destination(), route.routingKey());
+        var secondEmail = message(epoch, NOW.plusSeconds(11), route.destination(), route.routingKey());
+        var retryEmail = message(epoch, NOW.plusSeconds(30), route.destination(), route.routingKey());
+        transactions.executeWithoutResult(status -> {
+            older.forEach(item -> outbox.persist(item.intent()));
+            outbox.persist(firstEmail.intent());
+            outbox.persist(secondEmail.intent());
+            outbox.persist(retryEmail.intent());
+        });
+
+        var unfiltered = transactions.execute(status -> outbox.due(epoch, 5, NOW.plusSeconds(20)));
+        assertThat(unfiltered).extracting(record -> record.envelope().messageId())
+                .containsExactlyElementsOf(older.stream().map(item -> item.envelope().messageId()).toList());
+        List<OutboxRecord> stale = transactions.execute(
+                status -> outbox.due(UUID.randomUUID(), route, 10, NOW.plusSeconds(20)));
+        assertThat(stale).isEmpty();
+        var filtered = transactions.execute(status -> outbox.due(epoch, route, 1, NOW.plusSeconds(20)));
+        assertThat(filtered).singleElement().satisfies(record ->
+                assertThat(record.envelope().messageId()).isEqualTo(firstEmail.envelope().messageId()));
+
+        var published = new ArrayList<UUID>();
+        var publisher = new OutboxPublisher(outbox, (envelope, body) -> {
+            published.add(envelope.messageId());
+            return PublishOutcome.CONFIRMED;
+        }, new MessageEnvelopeCodec());
+        assertThat(publisher.publishDue(epoch, route, 2, NOW.plusSeconds(20)))
+                .isEqualTo(new OutboxPublisher.BatchResult(2, 0));
+        assertThat(published).containsExactly(firstEmail.envelope().messageId(),
+                secondEmail.envelope().messageId());
+        assertThat(app.queryForObject("""
+                SELECT count(*) FROM public.async_outbox
+                WHERE recovery_epoch = ? AND destination = 'identity.changed.course'
+                  AND publish_state = 'PENDING' AND publish_attempts = 0 AND last_error_code IS NULL
+                """, Integer.class, epoch)).isEqualTo(5);
+
+        var failOnce = new AtomicBoolean(true);
+        var retryPublisher = new OutboxPublisher(outbox, (envelope, body) -> {
+            if (envelope.messageId().equals(retryEmail.envelope().messageId()) && failOnce.getAndSet(false)) {
+                return PublishOutcome.UNROUTABLE;
+            }
+            return PublishOutcome.CONFIRMED;
+        }, new MessageEnvelopeCodec());
+        assertThat(retryPublisher.publishDue(epoch, route, 10, NOW.plusSeconds(30)))
+                .isEqualTo(new OutboxPublisher.BatchResult(0, 1));
+        List<OutboxRecord> notYetRetried = transactions.execute(
+                status -> outbox.due(epoch, route, 10, NOW.plusSeconds(30)));
+        assertThat(notYetRetried).isEmpty();
+        var retryDue = transactions.execute(status -> outbox.due(epoch, route, 10, NOW.plusSeconds(31)));
+        assertThat(retryDue).singleElement().satisfies(record -> {
+            assertThat(record.envelope().messageId()).isEqualTo(retryEmail.envelope().messageId());
+            assertThat(record.publishAttempts()).isEqualTo(1);
+        });
+        assertThat(retryPublisher.publishDue(epoch, route, 10, NOW.plusSeconds(31)))
+                .isEqualTo(new OutboxPublisher.BatchResult(1, 0));
     }
 
     private static void assertReceipts(JpaConsumerReceiptStore receipts, TransactionTemplate transactions,
@@ -176,10 +249,14 @@ class PostgresqlPersistenceIT {
     }
 
     private static TestMessage message(UUID epoch, Instant availableAt) {
+        return message(epoch, availableAt, "project2.event", "adapter.it.0");
+    }
+
+    private static TestMessage message(UUID epoch, Instant availableAt, String destination, String routingKey) {
         UUID messageId = UUID.randomUUID();
         UUID eventId = UUID.randomUUID();
         var envelope = new MessageEnvelope(messageId, epoch, MessageKind.EVENT, "1", "adapter-it", "fixture",
-                UUID.randomUUID(), 1, eventId, "project2.event", "adapter.it.0", 1, eventId.toString(), null, null);
+                UUID.randomUUID(), 1, eventId, destination, routingKey, 1, eventId.toString(), null, null);
         return new TestMessage(envelope, new MessageIntent(envelope, "digest:" + messageId, availableAt));
     }
 

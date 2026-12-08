@@ -6,6 +6,7 @@ import io.github.iy88.project2.core.async.message.MessagePublisher;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -33,9 +34,19 @@ public final class OutboxPublisher {
     }
 
     public BatchResult publishDue(UUID recoveryEpoch, int limit, Instant now) throws InterruptedException {
+        return publish(outbox.due(recoveryEpoch, limit, now), recoveryEpoch, now);
+    }
+
+    public BatchResult publishDue(UUID recoveryEpoch, OutboxRoute route, int limit, Instant now)
+            throws InterruptedException {
+        return publish(outbox.due(recoveryEpoch, route, limit, now), recoveryEpoch, now);
+    }
+
+    private BatchResult publish(List<OutboxRecord> records, UUID recoveryEpoch, Instant now)
+            throws InterruptedException {
         int published = 0;
         int retried = 0;
-        for (OutboxRecord record : outbox.due(recoveryEpoch, limit, now)) {
+        for (OutboxRecord record : records) {
             var envelope = record.envelope();
             if (!recoveryEpoch.equals(envelope.recoveryEpoch())) {
                 continue;

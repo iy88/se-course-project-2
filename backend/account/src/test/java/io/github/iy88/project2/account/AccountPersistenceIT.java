@@ -30,9 +30,6 @@ import io.github.iy88.project2.account.teacher.TeacherApplicationRepository;
 import io.github.iy88.project2.account.teacher.TeacherApplications;
 import io.github.iy88.project2.account.verification.AccountEmailCodes;
 import io.github.iy88.project2.account.verification.AccountVerificationSettings;
-import io.github.iy88.project2.core.async.message.MessageIntent;
-import io.github.iy88.project2.core.async.outbox.OutboxStore;
-import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +40,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -71,14 +69,13 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.mockito.ArgumentCaptor;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.JpaTransactionManager;
@@ -151,7 +148,7 @@ class AccountPersistenceIT {
                 assertStorageFailure(identity, transactions, owner, appRole, enabledId);
                 assertSharedRollback(identity, transactions, app, enabledId);
                 assertRowLockUntilCommit(identity, transactions, appSource, enabledId);
-                assertLifecycle(context, app, enabledId, adminId);
+                assertLifecycle(context, app, owner, appRole, enabledId, adminId);
             }
         } finally {
             dropDatabase(adminJdbc, database, ownerRole, appRole);
@@ -189,7 +186,7 @@ class AccountPersistenceIT {
     }
 
     private static void assertLifecycle(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
-            UUID student, UUID admin) throws Exception {
+            JdbcTemplate owner, String appRole, UUID student, UUID admin) throws Exception {
         jdbc.update("""
                 INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
                 VALUES (true, 'OPEN', ?, 'test')
@@ -230,11 +227,12 @@ class AccountPersistenceIT {
         assertThatThrownBy(() -> accounts.setStatus(admin, admin, AccountSessionIdentity.AccountStatus.DISABLED,
                 1L, "invalid")).isInstanceOfSatisfying(AccountLifecycleFailure.class,
                         error -> assertThat(error.code()).isEqualTo("ADMIN_ACCOUNT_DISABLE_FORBIDDEN"));
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
-                .isEqualTo(8);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM public.identity_change_delivery
+                """, Integer.class)).isZero();
         assertThat(profiles.update(student, "新昵称", enabled.revision()).displayName()).isEqualTo("新昵称");
-        assertEvents(context, student);
-        assertEnrollment(context, jdbc, admin);
+        assertEvents(context, jdbc, student);
+        assertEnrollment(context, jdbc, admin, owner, appRole);
         assertTeacherInvitationList(context, jdbc, admin);
         assertAvatar(context, student, admin);
         assertConcurrentInvitationCreation(context, jdbc, admin);
@@ -399,11 +397,7 @@ class AccountPersistenceIT {
     private static void assertJpaBusinessAndOutboxAtomicity(AnnotationConfigApplicationContext context,
             JdbcTemplate jdbc, UUID student, UUID admin) {
         var entities = context.getBean(jakarta.persistence.EntityManager.class);
-        var outboxStore = context.getBean(OutboxStore.class);
-        var beans = new StaticListableBeanFactory();
-        beans.addBean("outbox", (AccountIdentityOutbox) outboxStore::persist);
-        var events = new AccountIdentityEvents(entities, context.getBean(RuntimeStateStore.class),
-                beans.getBeanProvider(AccountIdentityOutbox.class));
+        var events = new AccountIdentityEvents(entities);
         var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         int statusChanges = jdbc.queryForObject("SELECT count(*) FROM public.account_status_change", Integer.class);
         int identityChanges = jdbc.queryForObject("SELECT count(*) FROM public.identity_change", Integer.class);
@@ -416,10 +410,16 @@ class AccountPersistenceIT {
                 .isEqualTo(statusChanges + 1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change", Integer.class))
                 .isEqualTo(identityChanges + 1);
+        assertThat(jdbc.queryForObject("SELECT reason FROM public.account_status_change "
+                + "WHERE account_id = ? ORDER BY occurred_at DESC LIMIT 1", String.class, student))
+                .isEqualTo("committed together");
+        assertThat(jdbc.queryForObject("SELECT change_type FROM public.identity_change "
+                + "WHERE account_id = ? ORDER BY occurred_at DESC LIMIT 1", String.class, student))
+                .isEqualTo("ACCOUNT_ENABLED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
-                .isEqualTo(deliveries + 2);
+                .isEqualTo(deliveries);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.async_outbox", Integer.class))
-                .isEqualTo(outbox + 2);
+                .isEqualTo(outbox);
         transactions.executeWithoutResult(status -> {
             events.statusChange(entities.find(AccountEntity.class, student),
                     entities.find(AccountEntity.class, admin), AccountSessionIdentity.AccountStatus.DISABLED,
@@ -431,9 +431,9 @@ class AccountPersistenceIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change", Integer.class))
                 .isEqualTo(identityChanges + 1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
-                .isEqualTo(deliveries + 2);
+                .isEqualTo(deliveries);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.async_outbox", Integer.class))
-                .isEqualTo(outbox + 2);
+                .isEqualTo(outbox);
     }
 
     private static void assertStatusReplay(AccountAdministration accounts, JdbcTemplate jdbc, UUID admin, UUID student,
@@ -453,20 +453,17 @@ class AccountPersistenceIT {
                 """, String.class, student)).containsExactlyInAnyOrder("DISABLED", "ENABLED");
     }
 
-    private static void assertEvents(AnnotationConfigApplicationContext context, UUID student) {
-        var event = ArgumentCaptor.forClass(MessageIntent.class);
-        verify(context.getBean(AccountIdentityOutbox.class), times(8)).enqueue(event.capture());
-        assertThat(event.getAllValues()).allSatisfy(intent -> {
-            assertThat(intent.envelope().sourceId()).isEqualTo(student);
-            assertThat(intent.envelope().payloadRef()).isEqualTo(intent.envelope().eventOrTaskId().toString());
-            assertThat(intent.envelope().routingKey()).isIn("identity.changed.course.0", "identity.changed.feedback.0");
-        });
-        assertThat(event.getAllValues().stream().map(intent -> intent.envelope().destination()))
-                .containsOnly("identity.changed.course", "identity.changed.feedback");
+    private static void assertEvents(AnnotationConfigApplicationContext context, JdbcTemplate jdbc, UUID student) {
+        assertThat(jdbc.queryForList("""
+                SELECT change_type FROM public.identity_change WHERE account_id = ?
+                """, String.class, student)).containsExactlyInAnyOrder(
+                "QUALIFICATION_REJECTED", "QUALIFICATION_APPROVED", "ACCOUNT_DISABLED", "ACCOUNT_ENABLED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class)).isZero();
+        verifyNoInteractions(context.getBean(AccountIdentityOutbox.class));
     }
 
-    private static void assertEnrollment(AnnotationConfigApplicationContext context, JdbcTemplate jdbc, UUID admin)
-            throws Exception {
+    private static void assertEnrollment(AnnotationConfigApplicationContext context, JdbcTemplate jdbc, UUID admin,
+            JdbcTemplate owner, String appRole) throws Exception {
         var codes = context.getBean(AccountEmailCodes.class);
         var enrollment = context.getBean(AccountEnrollment.class);
         var entry = new AccountEnrollment.EntryContext("entry", "csrf", "127.0.0.1");
@@ -493,7 +490,7 @@ class AccountPersistenceIT {
                 "新教师", FIXTURE_PASSWORD);
         when(codes.consumeInvitation(credential, "nonce", token)).thenReturn(false, true);
         assertInvalidInvitation(enrollment, request, entry);
-        assertActivationRollback(context, jdbc, enrollment, request, entry, invitation.invitationId());
+        assertActivationRollback(jdbc, owner, appRole, enrollment, request, entry, invitation.invitationId());
         assertSingleActivation(enrollment, request, entry, codes, credential);
         verify(codes, times(3)).consumeInvitation(credential, "nonce", token);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.account WHERE email_normalized = ?",
@@ -501,15 +498,17 @@ class AccountPersistenceIT {
         assertControlledAdminInvite(context, jdbc, enrollment, codes, entry);
     }
 
-    private static void assertActivationRollback(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
+    private static void assertActivationRollback(JdbcTemplate jdbc, JdbcTemplate owner, String appRole,
             AccountEnrollment enrollment, AccountEnrollment.ActivationRequest request,
             AccountEnrollment.EntryContext entry, UUID invitationId) {
-        var outbox = context.getBean(AccountIdentityOutbox.class);
-        doThrow(AccountLifecycleFailure.unavailable()).doNothing()
-                .when(outbox).enqueue(org.mockito.ArgumentMatchers.any());
-        assertThatThrownBy(() -> enrollment.activate(request, entry))
-                .isInstanceOfSatisfying(AccountLifecycleFailure.class,
-                        error -> assertThat(error.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));
+        // Fail the identity fact write after the account and invitation changes, then prove that
+        // all three writes still share one transaction.
+        owner.execute("REVOKE INSERT ON public.identity_change FROM " + appRole);
+        try {
+            assertThatThrownBy(() -> enrollment.activate(request, entry)).isInstanceOf(DataAccessException.class);
+        } finally {
+            owner.execute("GRANT INSERT ON public.identity_change TO " + appRole);
+        }
         assertThat(jdbc.queryForObject("SELECT invitation_status FROM public.account_invitation WHERE id = ?",
                 String.class, invitationId)).isEqualTo("PENDING");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.account WHERE email_normalized = ?",

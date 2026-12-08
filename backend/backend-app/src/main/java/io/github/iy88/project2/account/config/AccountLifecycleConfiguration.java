@@ -1,6 +1,5 @@
 package io.github.iy88.project2.account.config;
 
-import io.github.iy88.project2.account.kernel.AccountIdentityOutbox;
 import io.github.iy88.project2.account.profile.AccountAvatarStorage;
 import io.github.iy88.project2.account.profile.OssAccountAvatarStorage;
 import io.github.iy88.project2.account.verification.AccountVerificationSettings;
@@ -13,8 +12,8 @@ import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 
 import jakarta.persistence.EntityManager;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -56,11 +55,5 @@ class AccountLifecycleConfiguration {
     @Bean
     ConsumerReceiptStore consumerReceiptStore(EntityManager entities) {
         return new JpaConsumerReceiptStore(entities);
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(AccountIdentityOutbox.class)
-    AccountIdentityOutbox accountIdentityOutbox(OutboxStore outbox) {
-        return outbox::persist;
     }
 }
