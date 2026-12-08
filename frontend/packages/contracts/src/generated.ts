@@ -191,10 +191,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * A-12A 教师邀请列表
+         * @description Lists teacher invitations across pending, accepted, cancelled and expired states. Only current administrators may call this operation.
+         */
+        get: operations["listTeacherInvitations"];
         put?: never;
         /**
-         * A-12 教师邀请
+         * A-12B 教师邀请
          * @description Only current administrators may call this operation.
          */
         post: operations["inviteTeacher"];
@@ -236,6 +240,26 @@ export interface paths {
          * @description Only current administrators may call this operation.
          */
         get: operations["getAdminAccount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/accounts/{accountId}/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A-14 账号头像地址
+         * @description Only current administrators may call this operation.
+         */
+        get: operations["getAdminAccountAvatar"];
         put?: never;
         post?: never;
         delete?: never;
@@ -295,7 +319,7 @@ export interface paths {
         put?: never;
         /**
          * A-18 发码或重发
-         * @description Entry cookie and entry CSRF for REGISTER, INVITE_TEACHER, INVITE_ADMIN and PASSWORD_RESET; session cookie and session CSRF for EMAIL_CHANGE. Idempotency-Key is required for PASSWORD_RESET and EMAIL_CHANGE only.
+         * @description Entry cookie and entry CSRF for REGISTER, INVITE_TEACHER, INVITE_ADMIN and PASSWORD_RESET; session cookie and session CSRF for EMAIL_CHANGE. Idempotency-Key is required for PASSWORD_RESET and EMAIL_CHANGE only. An existing account email produces 409 EMAIL_IN_USE for REGISTER or EMAIL_CHANGE. A missing account email produces 404 EMAIL_NOT_REGISTERED for PASSWORD_RESET.
          */
         post: operations["requestEmailVerification"];
         delete?: never;
@@ -318,6 +342,46 @@ export interface paths {
          * @description Account lifecycle contract; runtime delivery follows I01.
          */
         post: operations["activateInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/invitations/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A-19A 检查邀请链接
+         * @description Checks the retained invitation token before showing the activation form. ACTIVE and EXPIRED identify the invitation role; an unknown, consumed or revoked token is INVALID. Requires the entry cookie and entry CSRF token. Responses are never cached.
+         */
+        post: operations["inspectInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/invitations/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A-19B 补发邀请链接
+         * @description Issues a fresh invitation link only for an expired invitation token whose normalized recipient address matches the submitted address and whose invitation is still PENDING. Unknown, consumed, revoked, still-active or mismatched tokens receive the generic invalid-verification failure and no mail is queued. Requires the entry cookie and entry CSRF token. Responses are never cached.
+         */
+        post: operations["resendInvitation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -542,6 +606,7 @@ export interface components {
             accountStatus: components["schemas"]["AccountStatus"];
             /** @enum {string} */
             accessLevel: "STUDENT" | "PENDING_TEACHER" | "TEACHER" | "ADMIN" | "DISABLED";
+            hasAvatar: boolean;
             /** Format: int64 */
             revision: number;
             /** Format: date-time */
@@ -577,6 +642,23 @@ export interface components {
             /** Format: password */
             password: string;
         };
+        InvitationStatusRequest: {
+            token: string;
+        };
+        InvitationStatusResponse: {
+            /** @enum {string} */
+            status: "ACTIVE" | "EXPIRED" | "INVALID";
+            /** @enum {string|null} */
+            inviteRole: "TEACHER" | "ADMIN" | null;
+        };
+        InvitationResendRequest: {
+            token: string;
+            /** Format: email */
+            email: string;
+        };
+        InvitationResendResponse: {
+            resendAfterSeconds: number;
+        };
         ChangePasswordRequest: {
             /** Format: password */
             currentPassword: string;
@@ -584,20 +666,26 @@ export interface components {
             newPassword: string;
         };
         ResetPasswordRequest: {
+            /**
+             * Format: email
+             * @description Required when verificationId is omitted. The verification remains bound to the entry cookie.
+             */
+            email?: string;
             /** Format: uuid */
-            verificationId: string;
+            verificationId?: string;
             code: string;
             /** Format: password */
             newPassword: string;
         };
+        /** @description Supply both verification references or omit both to use the active pair for the requested email. */
         ChangeEmailRequest: {
             /** Format: email */
             newEmail: string;
             /** Format: uuid */
-            oldVerificationId: string;
+            oldVerificationId?: string;
             oldCode: string;
             /** Format: uuid */
-            newVerificationId: string;
+            newVerificationId?: string;
             newCode: string;
         };
         ChangedEmail: {
@@ -649,6 +737,8 @@ export interface components {
             /** @enum {string} */
             purpose: "EMAIL_CHANGE";
             requests: components["schemas"]["SidedVerificationReference"][];
+            /** @description True when the existing active verification pair was reused without sending more mail. */
+            reused?: boolean;
             resendAfterSeconds: number;
         };
         TeacherApplicationRequest: {
@@ -676,6 +766,7 @@ export interface components {
                 displayName: string;
                 /** Format: email */
                 email: string;
+                hasAvatar: boolean;
             };
             /** @enum {string} */
             source: "SELF_APPLIED" | "ADMIN_CREATED";
@@ -715,10 +806,20 @@ export interface components {
         TeacherInvitation: {
             /** Format: uuid */
             invitationId: string;
-            status: string;
+            /** Format: email */
+            email: string;
+            invitationStatus: components["schemas"]["TeacherInvitationStatus"];
+            /** Format: date-time */
+            createdAt: string;
             /** Format: date-time */
             expiresAt: string;
+            /** Format: date-time */
+            acceptedAt?: string;
+            /** Format: uuid */
+            acceptedAccountId?: string;
         };
+        /** @enum {string} */
+        TeacherInvitationStatus: "PENDING" | "ACCEPTED" | "CANCELLED" | "EXPIRED";
         ChangeAccountStatusRequest: {
             /** Format: int64 */
             expectedRevision: number;
@@ -779,6 +880,12 @@ export interface components {
         };
         AdminAccountViewPage: {
             items: components["schemas"]["AdminAccountView"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        TeacherInvitationViewPage: {
+            items: components["schemas"]["TeacherInvitation"][];
             page: number;
             size: number;
             total: number;
@@ -1379,6 +1486,37 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    listTeacherInvitations: {
+        parameters: {
+            query?: {
+                invitationStatus?: components["schemas"]["TeacherInvitationStatus"];
+                page?: components["parameters"]["Page"];
+                size?: components["parameters"]["PageSize"];
+                sort?: components["parameters"]["Sort"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeacherInvitationViewPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     inviteTeacher: {
         parameters: {
             query?: never;
@@ -1468,6 +1606,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminAccountView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAdminAccountAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarUrl"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -1583,6 +1749,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
@@ -1619,6 +1786,74 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    inspectInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Invitation token status and role when identifiable */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationStatusResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    resendInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationResendRequest"];
+            };
+        };
+        responses: {
+            /** @description Replacement invitation accepted for asynchronous delivery */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationResendResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             503: components["responses"]["Unavailable"];

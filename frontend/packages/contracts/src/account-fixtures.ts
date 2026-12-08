@@ -36,9 +36,18 @@ const application = {
 const adminApplication = {
   ...application,
   source: "SELF_APPLIED",
-  applicant: { accountId, email: account.email, displayName: account.displayName },
+  applicant: {
+    accountId,
+    email: account.email,
+    displayName: account.displayName,
+    hasAvatar: false,
+  },
 } satisfies Schema["AdminTeacherApplicationView"];
-const adminAccount = { ...account, updatedAt: createdAt } satisfies Schema["AdminAccountView"];
+const adminAccount = {
+  ...account,
+  hasAvatar: false,
+  updatedAt: createdAt,
+} satisfies Schema["AdminAccountView"];
 const decidedAccount = {
   ...adminAccount,
   revision: 2,
@@ -121,7 +130,9 @@ export const accountLifecycleFixtures = {
   } satisfies Schema["AdminAccountView"],
   teacherInvitation: {
     invitationId: "76d32f83-17b1-41fa-9d57-c29bb92ce104",
-    status: "PENDING",
+    email: "teacher.new@example.test",
+    invitationStatus: "PENDING",
+    createdAt,
     expiresAt,
   } satisfies Schema["TeacherInvitation"],
   activatedTeacher: {
