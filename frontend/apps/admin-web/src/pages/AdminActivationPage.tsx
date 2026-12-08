@@ -34,6 +34,14 @@ function useActivationToken(incomingToken?: string) {
   return token;
 }
 
+function FieldError({ id, message }: { id: string; message: string }) {
+  return (
+    <p id={id} className="notice notice-error" role="alert">
+      {message}
+    </p>
+  );
+}
+
 function ActivationForm({
   token,
   entry,
@@ -89,14 +97,12 @@ function ActivationForm({
           autoComplete="nickname"
           required
           maxLength={nameMax}
+          aria-describedby={blankName ? "activation-name-required" : undefined}
+          aria-invalid={blankName}
           onChange={() => setBlankName(false)}
         />
       </label>
-      {blankName ? (
-        <p className="notice notice-error" role="alert">
-          请填写昵称。
-        </p>
-      ) : null}
+      {blankName ? <FieldError id="activation-name-required" message="请填写昵称。" /> : null}
       <label className="field">
         <span>密码</span>
         <input
@@ -124,9 +130,7 @@ function ActivationForm({
         />
       </label>
       {mismatch ? (
-        <p id="activation-password-mismatch" className="notice notice-error" role="alert">
-          两次输入的密码不一致。
-        </p>
+        <FieldError id="activation-password-mismatch" message="两次输入的密码不一致。" />
       ) : null}
       <button className="button button-primary" type="submit" disabled={pending}>
         {pending ? "正在激活…" : "激活账号"}
