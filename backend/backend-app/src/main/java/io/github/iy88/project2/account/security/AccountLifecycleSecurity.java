@@ -337,11 +337,8 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
             provider.lockEmail(preview.email());
             var account = provider.lockByEmail(preview.email()).filter(AccountLifecycleSecurity::eligible).orElse(null);
             var round = codes.lock(preview.id(), now).orElse(null);
-            if (account == null || round == null || !bound(round, account) || !entryDigest.equals(round.entryDigest())
-                    || round.purpose() != Purpose.PASSWORD_RESET || !account.email().equals(round.email())
-                    || !matches(round, code)) {
-                if (round != null && account != null && bound(round, account) && entryDigest.equals(round.entryDigest())
-                        && round.purpose() == Purpose.PASSWORD_RESET && account.email().equals(round.email())) {
+            if (!resetMatches(round, account, entryDigest, code)) {
+                if (resetTarget(round, account, entryDigest)) {
                     codes.incrementFailures(round.id(), now);
                 }
                 return AccountVerificationStore.Outcome.failure(BAD_CODE);
@@ -358,49 +355,9 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
     AccountVerificationStore.Outcome changeEmail(AccountSessionService.Actor actor, String email, String key,
             UUID oldId, String oldCode, UUID newId, String newCode) {
         try {
-            return idempotent(actor.accountId().toString(), "EMAIL_CHANGE", key, now -> {
-                var provider = requireAccounts();
-                lockEmails(provider, actor.email(), email);
-                var account = lockedActor(provider, actor);
-                limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(
-                        quota("email-change-submit", account.accountId().toString(), 10, 600_000)));
-                if (account.email().equals(email)) {
-                    return AccountVerificationStore.Outcome.failure(UNCHANGED);
-                }
-                var recovered = oldId == null && newId == null
-                        ? codes.activeEmailChange(account.accountId(), account.credentialVersion(), account.email(),
-                                email, now).orElse(null) : null;
-                UUID oldReference = recovered == null ? oldId : recovered.first();
-                UUID newReference = recovered == null ? newId : recovered.second();
-                if (oldReference == null || newReference == null || oldReference.equals(newReference)) {
-                    return AccountVerificationStore.Outcome.failure(BAD_CODE);
-                }
-                var oldRound = codes.lock(oldReference, now).orElse(null);
-                var newRound = codes.lock(newReference, now).orElse(null);
-                if (!side(oldRound, account, "OLD", account.email()) || !side(newRound, account, "NEW", email)
-                        || !oldRound.pair().equals(newRound.pair())) {
-                    return AccountVerificationStore.Outcome.failure(BAD_CODE);
-                }
-                boolean oldMatches = matches(oldRound, oldCode);
-                boolean newMatches = matches(newRound, newCode);
-                if (!oldMatches || !newMatches) {
-                    if (!oldMatches) {
-                        codes.incrementFailures(oldRound.id(), now);
-                    }
-                    if (!newMatches) {
-                        codes.incrementFailures(newRound.id(), now);
-                    }
-                    return AccountVerificationStore.Outcome.failure(BAD_CODE);
-                }
-                if (provider.emailUnavailable(email)) {
-                    return emailConflict(provider, email);
-                }
-                codes.consume(oldReference, null, now);
-                codes.consume(newReference, null, now);
-                provider.changeEmail(account.accountId(), email);
-                revokeAndAudit(account, "EMAIL_CHANGE", now);
-                return AccountVerificationStore.Outcome.success();
-            }, email, Objects.toString(oldId, ""), oldCode, Objects.toString(newId, ""), newCode);
+            return idempotent(actor.accountId().toString(), "EMAIL_CHANGE", key,
+                    now -> applyEmailChange(actor, email, oldId, oldCode, newId, newCode, now),
+                    email, Objects.toString(oldId, ""), oldCode, Objects.toString(newId, ""), newCode);
         } catch (DataIntegrityViolationException failure) {
             if (isUniqueViolation(failure)) {
                 throw AccountSecurityFailures.result(IN_USE);
@@ -408,6 +365,63 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
             throw AccountSecurityFailures.unavailable();
         }
     }
+
+    private AccountVerificationStore.Outcome applyEmailChange(AccountSessionService.Actor actor, String email,
+            UUID oldId, String oldCode, UUID newId, String newCode, Instant now) {
+        var provider = requireAccounts();
+        lockEmails(provider, actor.email(), email);
+        var account = lockedActor(provider, actor);
+        limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(
+                quota("email-change-submit", account.accountId().toString(), 10, 600_000)));
+        if (account.email().equals(email)) {
+            return AccountVerificationStore.Outcome.failure(UNCHANGED);
+        }
+        var rounds = lockedEmailChange(account, email, oldId, newId, now);
+        if (rounds == null || !matchesEmailChange(rounds, oldCode, newCode, now)) {
+            return AccountVerificationStore.Outcome.failure(BAD_CODE);
+        }
+        if (provider.emailUnavailable(email)) {
+            return emailConflict(provider, email);
+        }
+        codes.consume(rounds.oldRound().id(), null, now);
+        codes.consume(rounds.newRound().id(), null, now);
+        provider.changeEmail(account.accountId(), email);
+        revokeAndAudit(account, "EMAIL_CHANGE", now);
+        return AccountVerificationStore.Outcome.success();
+    }
+
+    private EmailChangeRound lockedEmailChange(CredentialState account, String email, UUID oldId, UUID newId,
+            Instant now) {
+        var recovered = oldId == null && newId == null
+                ? codes.activeEmailChange(account.accountId(), account.credentialVersion(), account.email(),
+                        email, now).orElse(null) : null;
+        UUID oldReference = recovered == null ? oldId : recovered.first();
+        UUID newReference = recovered == null ? newId : recovered.second();
+        if (oldReference == null || newReference == null || oldReference.equals(newReference)) {
+            return null;
+        }
+        var oldRound = codes.lock(oldReference, now).orElse(null);
+        var newRound = codes.lock(newReference, now).orElse(null);
+        if (!side(oldRound, account, "OLD", account.email()) || !side(newRound, account, "NEW", email)
+                || !oldRound.pair().equals(newRound.pair())) {
+            return null;
+        }
+        return new EmailChangeRound(oldRound, newRound);
+    }
+
+    private boolean matchesEmailChange(EmailChangeRound rounds, String oldCode, String newCode, Instant now) {
+        boolean oldMatches = matches(rounds.oldRound(), oldCode);
+        boolean newMatches = matches(rounds.newRound(), newCode);
+        if (!oldMatches) {
+            codes.incrementFailures(rounds.oldRound().id(), now);
+        }
+        if (!newMatches) {
+            codes.incrementFailures(rounds.newRound().id(), now);
+        }
+        return oldMatches && newMatches;
+    }
+
+    private record EmailChangeRound(AccountVerificationStore.Code oldRound, AccountVerificationStore.Code newRound) {}
 
     private AccountVerificationStore.Outcome idempotent(String scope, String operation, String key,
             Function<Instant, AccountVerificationStore.Outcome> action, String... payload) {
@@ -472,6 +486,17 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
             String email) {
         return round != null && round.purpose() == Purpose.EMAIL_CHANGE && round.pair() != null
                 && side.equals(round.side()) && email.equals(round.email()) && bound(round, account);
+    }
+
+    private static boolean resetTarget(AccountVerificationStore.Code round, CredentialState account, String entryDigest) {
+        return round != null && account != null && bound(round, account)
+                && entryDigest.equals(round.entryDigest()) && round.purpose() == Purpose.PASSWORD_RESET
+                && account.email().equals(round.email());
+    }
+
+    private boolean resetMatches(AccountVerificationStore.Code round, CredentialState account, String entryDigest,
+            String code) {
+        return resetTarget(round, account, entryDigest) && matches(round, code);
     }
 
     private static boolean bound(AccountVerificationStore.Code round, CredentialState account) {
