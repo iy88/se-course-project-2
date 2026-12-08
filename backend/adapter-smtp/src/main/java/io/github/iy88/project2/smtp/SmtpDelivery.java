@@ -1,36 +1,39 @@
 package io.github.iy88.project2.smtp;
 
-import org.springframework.mail.SimpleMailMessage;
+import jakarta.mail.MessagingException;
+import java.nio.charset.StandardCharsets;
 import org.springframework.mail.MailException;
-import org.springframework.mail.MailSender;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
+import org.springframework.mail.javamail.MimeMessageHelper;
 
 public final class SmtpDelivery implements MailDelivery {
 
     public enum Security { STARTTLS, SMTPS }
 
-    private final MailSender sender;
+    private final JavaMailSender sender;
     private final String from;
 
     public SmtpDelivery(String host, int port, Security security, String username, String password, String from) {
         this(configure(host, port, security, username, password), from);
     }
 
-    SmtpDelivery(MailSender sender, String from) {
+    SmtpDelivery(JavaMailSender sender, String from) {
         this.sender = sender;
         this.from = from;
     }
 
     @Override
-    public void send(String recipient, String subject, String body) {
-        var message = new SimpleMailMessage();
-        message.setFrom(from);
-        message.setTo(recipient);
-        message.setSubject(subject);
-        message.setText(body);
+    public void sendHtml(String recipient, String subject, String html) {
         try {
+            var message = sender.createMimeMessage();
+            var helper = new MimeMessageHelper(message, StandardCharsets.UTF_8.name());
+            helper.setFrom(from);
+            helper.setTo(recipient);
+            helper.setSubject(subject);
+            helper.setText(html, true);
             sender.send(message);
-        } catch (MailException failure) {
+        } catch (MessagingException | MailException failure) {
             throw new IllegalStateException("SMTP delivery failed");
         }
     }

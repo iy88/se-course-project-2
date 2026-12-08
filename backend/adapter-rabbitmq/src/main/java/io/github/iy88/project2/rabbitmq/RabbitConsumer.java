@@ -11,7 +11,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
-import io.github.iy88.project2.core.async.DeliveryDisposition;
+import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 
 public final class RabbitConsumer {
 

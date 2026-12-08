@@ -3,9 +3,9 @@ package io.github.iy88.project2.rabbitmq;
 import java.time.Duration;
 import java.util.Objects;
 
-import io.github.iy88.project2.core.async.MessageEnvelope;
-import io.github.iy88.project2.core.async.MessagePublisher;
-import io.github.iy88.project2.core.async.PublishOutcome;
+import io.github.iy88.project2.core.async.message.MessageEnvelope;
+import io.github.iy88.project2.core.async.message.MessagePublisher;
+import io.github.iy88.project2.core.async.outbox.PublishOutcome;
 
 public final class OutboxRabbitTransport implements MessagePublisher {
 
