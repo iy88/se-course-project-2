@@ -4,6 +4,8 @@ import io.github.iy88.project2.account.session.SessionSettings;
 import io.github.iy88.project2.smtp.MailDelivery;
 import io.github.iy88.project2.smtp.SmtpDelivery;
 
+import java.util.Locale;
+
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -19,7 +21,7 @@ class AccountVerificationDeliveryConfiguration {
     MailDelivery accountSmtpDelivery(Environment environment) {
         return new SmtpDelivery(required(environment, "SMTP_HOST"),
                 Integer.parseInt(required(environment, "SMTP_PORT")),
-                SmtpDelivery.Security.valueOf(required(environment, "SMTP_SECURITY")),
+                smtpSecurity(environment),
                 required(environment, "SMTP_USERNAME"), required(environment, "SMTP_PASSWORD"),
                 required(environment, "SMTP_FROM"));
     }
@@ -59,6 +61,16 @@ class AccountVerificationDeliveryConfiguration {
         client.setAutomaticRecoveryEnabled(false);
         client.setConnectionTimeout(3000);
         return new CachingConnectionFactory(client);
+    }
+
+    private static SmtpDelivery.Security smtpSecurity(Environment environment) {
+        var security = SmtpDelivery.Security.valueOf(
+                required(environment, "SMTP_SECURITY").toUpperCase(Locale.ROOT));
+        if (security == SmtpDelivery.Security.PLAINTEXT
+                && !"dev".equals(environment.getProperty("APP_ENV"))) {
+            throw new IllegalArgumentException("PLAINTEXT SMTP is only allowed in development");
+        }
+        return security;
     }
 
     private static String required(Environment environment, String key) {

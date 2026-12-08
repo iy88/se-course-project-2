@@ -87,6 +87,18 @@ class AccountVerificationRuntimeTest {
         assertThatThrownBy(() -> new AccountVerificationCrypto("").digest("test")).isInstanceOf(ApiFailure.class);
     }
 
+    @Test
+    void plaintextSmtpIsRejectedOutsideDevelopment() {
+        var config = new AccountVerificationDeliveryConfiguration();
+        var plaintext = environment().withProperty("SMTP_HOST", "127.0.0.1")
+                .withProperty("SMTP_SECURITY", "PLAINTEXT");
+        assertThat(config.accountSmtpDelivery(plaintext)).isInstanceOf(SmtpDelivery.class);
+        assertThatThrownBy(() -> config.accountSmtpDelivery(
+                plaintext.withProperty("APP_ENV", "prod")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("PLAINTEXT SMTP is only allowed in development");
+    }
+
     private static ApplicationContextRunner runtimeContext(MockEnvironment environment, String verificationKey) {
         var outbox = mock(AccountVerificationOutbox.class);
         when(outbox.store()).thenReturn(mock(OutboxStore.class));
@@ -104,7 +116,7 @@ class AccountVerificationRuntimeTest {
     }
 
     private static MockEnvironment environment() {
-        return new MockEnvironment().withProperty("SMTP_HOST", "example.test")
+        return new MockEnvironment().withProperty("APP_ENV", "dev").withProperty("SMTP_HOST", "example.test")
                 .withProperty("SMTP_PORT", "587").withProperty("SMTP_SECURITY", "STARTTLS")
                 .withProperty("SMTP_USERNAME", "synthetic-user").withProperty("SMTP_PASSWORD", "synthetic-password")
                 .withProperty("SMTP_FROM", "sender@example.test")
