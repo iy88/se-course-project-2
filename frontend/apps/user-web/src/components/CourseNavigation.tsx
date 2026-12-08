@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { SiteNavigation } from "@project2/ui/shell";
 import { useId, useRef } from "react";
 import { courseCategories } from "../course-categories";
 
@@ -8,10 +9,10 @@ export function CourseNavigation({ teacher }: { teacher: boolean }) {
   const close = () => panel.current?.hidePopover();
 
   return (
-    <nav aria-label="主导航" className="course-navigation">
+    <SiteNavigation label="主导航">
       <button
         type="button"
-        className="explore-trigger"
+        className="site-navigation-link explore-trigger"
         popoverTarget={id}
         onClick={(event) => {
           const header = event.currentTarget.closest("header");
@@ -57,11 +58,22 @@ export function CourseNavigation({ teacher }: { teacher: boolean }) {
           浏览全部课程
         </Link>
       </div>
+      <Link
+        to="/questions"
+        className="site-navigation-link"
+        activeProps={{ "aria-current": "page" }}
+      >
+        问答
+      </Link>
       {teacher ? (
-        <Link to="/teacher" className="nav-link" activeProps={{ className: "nav-link-active" }}>
+        <Link
+          to="/teacher"
+          className="site-navigation-link"
+          activeProps={{ "aria-current": "page" }}
+        >
           教师工作区
         </Link>
       ) : null}
-    </nav>
+    </SiteNavigation>
   );
 }

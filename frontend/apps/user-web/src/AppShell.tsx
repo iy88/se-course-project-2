@@ -1,11 +1,11 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
+import { SiteFooter } from "@project2/ui/site-footer";
 import { AppHeader } from "./components/AppHeader";
-import { Brand, SiteFooter } from "./components/SiteFrame";
 import { IdentityFailure, PublicIdentityNotice } from "./components/IdentityFailure";
 import { LoadingScreen } from "./components/StatusPanel";
 import { useIdentitySync, type IdentityCheck } from "./hooks/use-identity-sync";
 import { useSignOut } from "./hooks/use-sign-out";
-import { isProtectedPath, normalizeEntryPath, useIdentity } from "./identity";
+import { isGuestOnlyPath, isProtectedPath, normalizeEntryPath, useIdentity } from "./identity";
 import { SessionContext, type SessionState } from "./session";
 
 type IdentityResult = ReturnType<typeof useIdentity>;
@@ -38,21 +38,14 @@ export function AppShell() {
   const guarded = isProtectedPath(pathname);
   // Public pages keep their content: a failed identity check becomes a body notice, never a
   // header error, and the guarded panel stays the only prompt on guarded pages.
-  const accountEntry = ["/login", "/register", "/forgot-password", "/activate"].includes(pathname);
+  const accountEntry =
+    isGuestOnlyPath(pathname) || pathname === "/activate" || pathname === "/forbidden";
   const publicFailure = !guarded && !accountEntry && session.status === "unavailable";
 
   return (
     <SessionContext.Provider value={session}>
       <div className="app">
-        {accountEntry ? (
-          <header className="app-header">
-            <div className="app-header-inner site-width">
-              <Brand />
-            </div>
-          </header>
-        ) : (
-          <AppHeader session={session} signOut={signOut} />
-        )}
+        <AppHeader session={session} signOut={signOut} />
         <main className={accountEntry ? "app-main auth-main" : "app-main"}>
           {publicFailure ? <PublicIdentityNotice error={session.error} onRetry={verify} /> : null}
           {guarded && session.status === "checking" ? (

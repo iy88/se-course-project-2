@@ -22,7 +22,7 @@ import {
   useCooldown,
   useRequestKeys,
   value,
-} from "../features/account/form";
+} from "@project2/account-ui";
 
 type EntryMode = "register" | "recover";
 type Props = { mode: EntryMode; redirectTo?: string };
@@ -111,8 +111,9 @@ async function completeEntry(
     asLimit(limits.passwordMaxLength),
   );
   if (mode === "recover") {
-    if (receipt?.email !== address) throw new FormProblem("请为此邮箱重新获取验证码。");
-    const body = { verificationId: receipt.verificationId, code, newPassword: password };
+    const reference =
+      receipt?.email === address ? { verificationId: receipt.verificationId } : { email: address };
+    const body = { ...reference, code, newPassword: password };
     const attempt = `reset:${JSON.stringify(body)}`;
     await api.account.resetPassword(body, csrfToken, await keys.forAttempt(attempt));
     await keys.clear(attempt);
@@ -146,7 +147,22 @@ function useEntryFlow({ mode, redirectTo, entry }: ReadyProps) {
   function sendCode() {
     void action.run(
       async () => {
-        const result = await sendVerification(mode, emailAddress(email), entry.csrfToken, keys);
+        const result = await sendVerification(
+          mode,
+          emailAddress(email),
+          entry.csrfToken,
+          keys,
+        ).catch((error: unknown) => {
+          if (
+            mode === "recover" &&
+            error instanceof ApiError &&
+            error.code === "EMAIL_VERIFICATION_RATE_LIMITED"
+          ) {
+            if (error.retryAfterSeconds) cooldown.start(error.retryAfterSeconds);
+            throw new FormProblem("暂时无法重发。若已获取验证码，请查收已发送的邮件并继续填写。");
+          }
+          throw error;
+        });
         setReceipt(result.receipt);
         cooldown.start(result.seconds);
         setSent(true);

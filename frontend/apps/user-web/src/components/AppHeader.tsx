@@ -1,7 +1,10 @@
 import { Link } from "@tanstack/react-router";
+import { AccountMenu } from "@project2/account-ui";
+import { ProductHeader } from "@project2/ui/shell";
+import { api } from "../api";
 import { canUse } from "../identity";
+import { accessLevelLabel } from "../messages";
 import { sessionIdentity, type SessionState } from "../session";
-import { AccountMenu } from "./AccountMenu";
 import { CourseNavigation } from "./CourseNavigation";
 import { MobileNavigation } from "./MobileNavigation";
 import { Brand } from "./SiteFrame";
@@ -16,31 +19,38 @@ type Props = {
 
 export function AppHeader({ session, signOut }: Props) {
   const identity = sessionIdentity(session);
-  const student = identity !== null && canUse(identity, "student");
   const teacher = identity !== null && canUse(identity, "teacher");
 
   return (
-    <header className="app-header">
-      <div className="app-header-inner site-width">
-        <MobileNavigation teacher={teacher} />
-        <Brand signedIn={student} />
-        <CourseNavigation teacher={teacher} />
-        <div className="header-actions">
-          <div className="account-bar">
-            {identity ? (
-              <AccountMenu
-                identity={identity}
-                signingOut={signOut.isPending}
-                onSignOut={signOut.start}
-              />
-            ) : session.status === "ready" ? (
-              <Link to="/login" search={{}} className="header-link">
-                登录
+    <ProductHeader
+      brand={<Brand signedIn={identity !== null} />}
+      mobileNavigation={<MobileNavigation teacher={teacher} />}
+      navigation={<CourseNavigation teacher={teacher} />}
+      actions={
+        identity ? (
+          <AccountMenu
+            identity={identity}
+            accountApi={api.account}
+            accountTag={accessLevelLabel(identity.accessLevel)}
+            accountSettings={(close) => (
+              <Link
+                to="/account"
+                className="account-link"
+                activeOptions={{ exact: true }}
+                onClick={close}
+              >
+                账号设置
               </Link>
-            ) : null}
-          </div>
-        </div>
-      </div>
-    </header>
+            )}
+            signingOut={signOut.isPending}
+            onSignOut={signOut.start}
+          />
+        ) : session.status === "ready" ? (
+          <Link to="/login" search={{}} className="header-link">
+            登录
+          </Link>
+        ) : null
+      }
+    />
   );
 }

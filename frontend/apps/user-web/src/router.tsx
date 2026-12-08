@@ -9,15 +9,15 @@ import {
 import { AppShell } from "./AppShell";
 import { IdentityFailure } from "./components/IdentityFailure";
 import { LoadingScreen } from "./components/StatusPanel";
-import { canEnter, entryPathOf, identityQuery, type Identity } from "./identity";
+import { canEnter, hasFullAccess, identityQuery, type Identity } from "./identity";
 import { AccountEntryPage } from "./pages/AccountEntryPage";
 import { QualificationPage } from "./pages/QualificationPage";
 import { AccountPage } from "./pages/AccountPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { CoursesPage } from "./pages/CoursesPage";
-import { HomePage } from "./pages/HomePage";
+import { ForbiddenPage } from "./pages/ForbiddenPage";
+import { HomePage, QuestionsPage } from "./pages/HomePage";
 import { LoginPage, loginNoticeOf } from "./pages/LoginPage";
-import { PendingPage } from "./pages/PendingPage";
 import { TeacherPage } from "./pages/TeacherPage";
 import { TeacherActivationPage } from "./pages/TeacherActivationPage";
 
@@ -32,6 +32,25 @@ async function requireIdentity(queryClient: QueryClient, pathname: string): Prom
   const identity = await queryClient.ensureQueryData(identityQuery);
   if (!identity) {
     throw redirect({ to: "/login", search: { redirect: pathname } });
+  }
+  return identity;
+}
+
+async function requireGuest(queryClient: QueryClient): Promise<void> {
+  const identity = await queryClient.ensureQueryData(identityQuery);
+  if (identity) {
+    throw redirect({ to: "/" });
+  }
+}
+
+async function requireEntry(
+  queryClient: QueryClient,
+  target: string,
+  path: Parameters<typeof canEnter>[1],
+): Promise<Identity> {
+  const identity = await requireIdentity(queryClient, target);
+  if (!canEnter(identity, path)) {
+    throw redirect({ to: "/forbidden" });
   }
   return identity;
 }
@@ -78,6 +97,12 @@ function CourseResults() {
   return <CoursesPage category={search.category} />;
 }
 
+const questionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/questions",
+  component: QuestionsPage,
+});
+
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
@@ -87,7 +112,9 @@ const loginRoute = createRoute({
     redirect: redirectSearch(search).redirect,
     notice: loginNoticeOf(search.notice),
   }),
+  beforeLoad: async ({ context }) => requireGuest(context.queryClient),
   component: LoginRouteComponent,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
 function LoginRouteComponent() {
@@ -103,17 +130,21 @@ const registrationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/register",
   validateSearch: redirectSearch,
+  beforeLoad: async ({ context }) => requireGuest(context.queryClient),
   component: () => (
     <AccountEntryPage mode="register" redirectTo={registrationRoute.useSearch().redirect} />
   ),
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 const recoveryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forgot-password",
   validateSearch: redirectSearch,
+  beforeLoad: async ({ context }) => requireGuest(context.queryClient),
   component: () => (
     <AccountEntryPage mode="recover" redirectTo={recoveryRoute.useSearch().redirect} />
   ),
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 const invitationRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -132,9 +163,11 @@ const qualificationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/teacher-qualification-applications",
   beforeLoad: async ({ context, location }) => {
-    const identity = await requireIdentity(context.queryClient, location.pathname);
-    if (!canEnter(identity, "/teacher-qualification-applications"))
-      throw redirect({ to: entryPathOf(identity) });
+    await requireEntry(
+      context.queryClient,
+      location.pathname,
+      "/teacher-qualification-applications",
+    );
   },
   component: QualificationPage,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
@@ -144,10 +177,7 @@ const dashboardRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/dashboard",
   beforeLoad: async ({ context, location }) => {
-    const identity = await requireIdentity(context.queryClient, location.pathname);
-    if (!canEnter(identity, "/dashboard")) {
-      throw redirect({ to: entryPathOf(identity) });
-    }
+    await requireEntry(context.queryClient, location.pathname, "/dashboard");
   },
   component: DashboardPage,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
@@ -158,9 +188,6 @@ const accountRoute = createRoute({
   path: "/account",
   beforeLoad: async ({ context, location }) => {
     const identity = await requireIdentity(context.queryClient, location.pathname);
-    if (!canEnter(identity, "/account")) {
-      throw redirect({ to: entryPathOf(identity) });
-    }
     return { identity };
   },
   component: AccountPage,
@@ -171,24 +198,22 @@ const teacherRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/teacher",
   beforeLoad: async ({ context, location }) => {
-    const identity = await requireIdentity(context.queryClient, location.pathname);
-    if (!canEnter(identity, "/teacher")) {
-      throw redirect({ to: entryPathOf(identity) });
-    }
-    return { identity };
+    return { identity: await requireEntry(context.queryClient, location.pathname, "/teacher") };
   },
   component: TeacherPage,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
-const pendingRoute = createRoute({
+const forbiddenRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/pending",
+  path: "/forbidden",
   beforeLoad: async ({ context, location }) => {
     const identity = await requireIdentity(context.queryClient, location.pathname);
-    return { identity };
+    if (hasFullAccess(identity)) {
+      throw redirect({ to: "/" });
+    }
   },
-  component: PendingPage,
+  component: ForbiddenPage,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
@@ -196,6 +221,7 @@ export function createAppRouter(queryClient: QueryClient) {
   const routeTree = rootRoute.addChildren([
     homeRoute,
     coursesRoute,
+    questionsRoute,
     loginRoute,
     registrationRoute,
     recoveryRoute,
@@ -204,7 +230,7 @@ export function createAppRouter(queryClient: QueryClient) {
     dashboardRoute,
     accountRoute,
     teacherRoute,
-    pendingRoute,
+    forbiddenRoute,
   ]);
   return createRouter({
     routeTree,

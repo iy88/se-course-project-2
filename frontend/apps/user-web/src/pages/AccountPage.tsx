@@ -1,12 +1,34 @@
-import { Link } from "@tanstack/react-router";
-import { Qualifications } from "../features/account/qualification";
-import { ProfileSettings } from "../features/account/profile";
-import { SecuritySettings } from "../features/account/security";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { AccountSettings } from "@project2/account-ui";
+import { api } from "../api";
+import { qualificationStatusLabel, Qualifications } from "../features/account/qualification";
+import {
+  clearProtectedCaches,
+  entryContextQuery,
+  identityQuery,
+  identityQueryKey,
+  publishIdentityEvent,
+} from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
 
 export function AccountPage() {
   const current = sessionIdentity(useSessionState());
+  const client = useQueryClient();
+  const navigate = useNavigate();
   if (!current) return null;
+
+  const onIdentityChanged = () => {
+    void client.invalidateQueries({ queryKey: identityQuery.queryKey });
+  };
+  const reauthenticate = async (notice: "password" | "email") => {
+    await client.cancelQueries({ queryKey: identityQueryKey });
+    client.setQueryData(identityQueryKey, null);
+    clearProtectedCaches(client);
+    client.removeQueries({ queryKey: entryContextQuery.queryKey });
+    publishIdentityEvent({ type: "signed-out", issuedAt: current.session.issuedAt });
+    await navigate({ to: "/login", search: { notice, redirect: undefined }, replace: true });
+  };
 
   return (
     <section className="page account-page account-settings-page">
@@ -15,12 +37,32 @@ export function AccountPage() {
       </header>
       <div className="account-settings-layout">
         <div className="page">
-          <ProfileSettings identity={current} />
-          <SecuritySettings identity={current} />
+          <AccountSettings
+            identity={current}
+            accountApi={api.account}
+            onIdentityChanged={onIdentityChanged}
+            onReauthenticate={reauthenticate}
+          />
         </div>
         <aside className="page" aria-labelledby="account-qualification-title">
-          {current.accessLevel === "PENDING_TEACHER" ? (
-            <Qualifications identity={current} showReviewStatus />
+          {current.teacherQualificationStatus === "PENDING" ||
+          current.teacherQualificationStatus === "REJECTED" ? (
+            <Qualifications identity={current} showStatus />
+          ) : current.teacherQualificationStatus === "APPROVED" ? (
+            <section className="panel account-panel">
+              <div className="qualification-status-heading">
+                <h2 id="account-qualification-title">教师资格</h2>
+                <span className="tag">
+                  {qualificationStatusLabel(current.teacherQualificationStatus)}
+                </span>
+              </div>
+              <Link
+                to="/teacher-qualification-applications"
+                className="button button-secondary button-sm account-inline-button"
+              >
+                申请历史
+              </Link>
+            </section>
           ) : (
             <section className="panel account-panel">
               <h2 id="account-qualification-title">教师资格</h2>

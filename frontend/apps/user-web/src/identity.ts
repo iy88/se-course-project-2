@@ -9,10 +9,10 @@ export type AccessLevel = components["schemas"]["AccessLevel"];
 export type AppPath =
   | "/"
   | "/login"
+  | "/forbidden"
   | "/dashboard"
   | "/account"
   | "/teacher"
-  | "/pending"
   | "/teacher-qualification-applications";
 
 export type Capability = "student" | "teacher";
@@ -21,7 +21,7 @@ export type Capability = "student" | "teacher";
 // the server decides the level and the client only maps the resulting level to entry rules.
 const capabilitiesByAccessLevel: Record<AccessLevel, readonly Capability[]> = {
   STUDENT: ["student"],
-  PENDING_TEACHER: [],
+  PENDING_TEACHER: ["student"],
   TEACHER: ["student", "teacher"],
   ADMIN: ["student", "teacher"],
 };
@@ -32,10 +32,11 @@ export function canUse(identity: Identity, capability: Capability): boolean {
 
 /** The first in-app destination the identity may open; used when a requested target is refused. */
 export function entryPathOf(identity: Identity): AppPath {
-  return identity.accessLevel === "PENDING_TEACHER" ? "/pending" : "/dashboard";
+  return canEnter(identity, "/dashboard") ? "/dashboard" : "/account";
 }
 
-const publicPaths: readonly AppPath[] = ["/", "/login"];
+const guestOnlyPaths: readonly string[] = ["/login", "/register", "/forgot-password"];
+const publicPaths: readonly string[] = ["/", "/courses", "/questions", "/activate"];
 
 export function normalizeEntryPath(pathname: string): string {
   return pathname.replace(/\/+$/, "") || "/";
@@ -43,33 +44,46 @@ export function normalizeEntryPath(pathname: string): string {
 
 /** Paths that require a restored identity; the shell uses this to leave guarded content. */
 export const protectedPaths: readonly AppPath[] = [
+  "/forbidden",
   "/dashboard",
   "/account",
   "/teacher",
-  "/pending",
   "/teacher-qualification-applications",
 ];
 
 export function isProtectedPath(
   pathname: string,
 ): pathname is
+  | "/forbidden"
   | "/dashboard"
   | "/account"
   | "/teacher"
-  | "/pending"
   | "/teacher-qualification-applications" {
   return (protectedPaths as readonly string[]).includes(pathname);
+}
+
+export function isGuestOnlyPath(pathname: string): boolean {
+  return guestOnlyPaths.includes(pathname);
+}
+
+export function isPublicPath(pathname: string): boolean {
+  return publicPaths.includes(pathname);
+}
+
+export function hasFullAccess(identity: Identity): boolean {
+  return canUse(identity, "student") && canUse(identity, "teacher");
 }
 
 export function canEnter(identity: Identity, path: AppPath): boolean {
   switch (path) {
     case "/dashboard":
-    case "/account":
+      return canUse(identity, "student");
     case "/teacher-qualification-applications":
       return canUse(identity, "student");
     case "/teacher":
       return canUse(identity, "teacher");
-    case "/pending":
+    case "/account":
+    case "/forbidden":
       return true;
     default:
       return publicPaths.includes(path);
@@ -82,8 +96,8 @@ export function canEnter(identity: Identity, path: AppPath): boolean {
  */
 export function resolvePostLoginPath(identity: Identity, requested: string | undefined): AppPath {
   const target = requested ? normalizeEntryPath(requested.split("?")[0]) : undefined;
-  if (target && isProtectedPath(target) && canEnter(identity, target)) {
-    return target;
+  if (target && isProtectedPath(target)) {
+    return canEnter(identity, target) ? target : "/forbidden";
   }
   return entryPathOf(identity);
 }

@@ -3,10 +3,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
 import { NotificationHost } from "@project2/ui/notifications";
+import "@project2/account-ui/account-settings.css";
 import { createAppRouter } from "./router";
+import "@project2/ui/shell.css";
 import "./styles.css";
 import "./site.css";
-import "./features/account/account.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {

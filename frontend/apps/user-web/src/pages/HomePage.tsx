@@ -2,31 +2,25 @@ import { Link, Navigate } from "@tanstack/react-router";
 import courseQa from "../assets/landing-course-qa.webp";
 import studyProgress from "../assets/landing-study-progress.webp";
 import { Discovery } from "../components/Discovery";
-import { canUse } from "../identity";
+import { canEnter } from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
 
 const questions = [
   ["不登录能看什么？", "可以浏览公开首页。进入学习空间或受保护的页面需要登录。"],
   ["登录后去哪里？", "有权访问时，会回到你原来打开的页面。直接登录会进入学习空间。"],
-  ["怎么查看教师审核状态？", "登录后打开右上角账号菜单，再选择「查看审核状态」。"],
+  ["怎么查看教师审核状态？", "登录后打开右上角账号菜单，进入「账号设置」查看教师资格。"],
 ] as const;
 
-function HomeHero({ pending }: { pending: boolean }) {
+function HomeHero() {
   return (
     <section className="landing-hero">
       <div className="site-width hero-inner">
         <div className="hero-copy">
           <h1>选一门课，开始学</h1>
           <p>从课程目录开始，按学科浏览课程。</p>
-          {pending ? (
-            <Link to="/pending" className="button hero-action">
-              查看审核状态
-            </Link>
-          ) : (
-            <Link to="/courses" search={{}} className="button hero-action">
-              浏览课程
-            </Link>
-          )}
+          <Link to="/courses" search={{}} className="button hero-action">
+            浏览课程
+          </Link>
         </div>
         <div className="hero-photo" aria-hidden="true" />
       </div>
@@ -34,12 +28,13 @@ function HomeHero({ pending }: { pending: boolean }) {
   );
 }
 
-function CourseQuestionsPreview() {
+function CourseQuestionsPreview({ standalone = false }: { standalone?: boolean }) {
+  const Heading = standalone ? "h1" : "h2";
   return (
     <section id="questions" className="landing-feature">
       <div>
         <p className="feature-kicker">课程问答 · 功能预览</p>
-        <h2>看不懂的地方，直接问</h2>
+        <Heading>看不懂的地方，直接问</Heading>
         <p>回答会附上相关章节，方便回看原文。</p>
       </div>
       <img
@@ -51,6 +46,14 @@ function CourseQuestionsPreview() {
         loading="lazy"
       />
     </section>
+  );
+}
+
+export function QuestionsPage() {
+  return (
+    <div className="site-width landing-body">
+      <CourseQuestionsPreview standalone />
+    </div>
   );
 }
 
@@ -79,13 +82,13 @@ function LandingFeatures() {
 
 export function HomePage() {
   const identity = sessionIdentity(useSessionState());
-  if (identity && canUse(identity, "student")) {
+  if (identity && canEnter(identity, "/dashboard")) {
     return <Navigate to="/dashboard" replace />;
   }
 
   return (
     <>
-      <HomeHero pending={identity?.accessLevel === "PENDING_TEACHER"} />
+      <HomeHero />
       <div className="site-width landing-body">
         <Discovery />
         <LandingFeatures />
