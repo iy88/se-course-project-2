@@ -8,8 +8,8 @@ import { apiErrorMessage } from "../messages";
 export function IdentityFailure({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
     <div className="status-panel" role="alert">
-      <h2>身份服务暂不可用</h2>
-      <p>{apiErrorMessage(error, "身份服务暂不可用，请重试。")}</p>
+      <h2>暂时无法确认登录状态</h2>
+      <p>{apiErrorMessage(error, "暂时无法确认登录状态，请重试。")}</p>
       <button type="button" className="button" onClick={onRetry}>
         重试
       </button>

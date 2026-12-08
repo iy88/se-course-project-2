@@ -1,12 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useRouterState } from "@tanstack/react-router";
+import { SiteFooter } from "@project2/ui/site-footer";
 import type { ReactElement } from "react";
 import { AppHeader } from "./components/AppHeader";
 import { IdentityFailure } from "./components/IdentityFailure";
 import { LoadingScreen } from "./components/StatusPanel";
 import { useIdentitySync, type IdentityCheck } from "./hooks/use-identity-sync";
 import { useSignOut } from "./hooks/use-sign-out";
-import { identityQuery, isAdministrator, isPublicPath, type Identity } from "./identity";
+import {
+  identityQuery,
+  isAdministrator,
+  isCenteredPath,
+  isPublicPath,
+  type Identity,
+} from "./identity";
 import { SessionContext, sessionIdentity, type SessionState } from "./session";
 
 type IdentityResult = {
@@ -60,9 +67,10 @@ export function AppShell() {
           pathname={pathname}
           signOut={signOut}
         />
-        <main className={isPublicPath(pathname) ? "app-main app-main-center" : "app-main"}>
+        <main className={isCenteredPath(pathname) ? "app-main app-main-center" : "app-main"}>
           {isPublicPath(pathname) ? <Outlet /> : guardedBody(session, verify)}
         </main>
+        <SiteFooter />
       </div>
     </SessionContext.Provider>
   );

@@ -1,9 +1,11 @@
 import { NotificationHost } from "@project2/ui/notifications";
+import "@project2/account-ui/account-settings.css";
 import { StrictMode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
 import { createAppRouter } from "./router";
+import "@project2/ui/shell.css";
 import "./app.css";
 
 const queryClient = new QueryClient({
