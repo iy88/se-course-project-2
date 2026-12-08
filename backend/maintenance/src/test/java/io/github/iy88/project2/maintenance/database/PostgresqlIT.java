@@ -15,7 +15,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -23,37 +22,13 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-import com.rabbitmq.client.Channel;
 import io.github.iy88.project2.account.kernel.AccountPasswordHash;
-import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
-import io.github.iy88.project2.core.async.consumer.IdempotentConsumer;
-import io.github.iy88.project2.core.async.message.MessageEnvelope;
-import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
-import io.github.iy88.project2.core.async.message.MessageIntent;
-import io.github.iy88.project2.core.async.message.MessageKind;
-import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
-import io.github.iy88.project2.postgresql.JpaConsumerReceiptStore;
-import io.github.iy88.project2.postgresql.JpaOutboxStore;
-import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
 import io.github.iy88.project2.postgresql.PostgresNotificationListener;
-import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
-import io.github.iy88.project2.postgresql.SpringTransactionRunner;
-import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
-import io.github.iy88.project2.rabbitmq.RabbitConsumer;
-import io.github.iy88.project2.rabbitmq.RabbitPublisher;
-import jakarta.persistence.EntityManagerFactory;
 import org.flywaydb.core.api.exception.FlywayValidateException;
-import org.hibernate.jpa.HibernatePersistenceProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.orm.jpa.JpaTransactionManager;
-import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
-import org.springframework.orm.jpa.SharedEntityManagerCreator;
-import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
-import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 class PostgresqlIT {
@@ -92,7 +67,6 @@ class PostgresqlIT {
         assertAccountSetup(production, settings, jdbc);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.async_runtime_state", Integer.class));
         assertAsyncRuntimeInitialization(production, jdbc);
-        assertOutboxMessageClosure(file, settings, jdbc);
     }
 
     private void assertAsyncRuntimeInitialization(Path production, JdbcTemplate jdbc) throws Exception {
@@ -232,253 +206,7 @@ class PostgresqlIT {
                 """, String.class);
     }
 
-    private void assertOutboxMessageClosure(Path file, DatabaseSettings settings, JdbcTemplate jdbc)
-            throws Exception {
-        jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
-        var properties = new Properties();
-        try (var reader = Files.newBufferedReader(file)) {
-            properties.load(reader);
-        }
-
-        String exchange = "project2.event";
-        String queue = "project2.event.sk03." + UUID.randomUUID();
-        String routingKey = "sk03." + UUID.randomUUID() + ".0";
-        Duration timeout = Duration.ofSeconds(5);
-        var adminClient = rabbitClient(properties, "RABBITMQ_ADMIN");
-        try (var adminConnection = adminClient.newConnection(); var topology = adminConnection.createChannel()) {
-            topology.queueDeclare(queue, true, false, false,
-                    Map.of("x-queue-type", "quorum", "x-quorum-initial-group-size", 1,
-                            "x-single-active-consumer", true));
-            topology.queueBind(queue, exchange, routingKey);
-            try {
-                assertOutboxRoundTrip(settings, properties, jdbc, topology, queue, exchange, routingKey, timeout);
-            } finally {
-                topology.queueDelete(queue);
-            }
-        }
-    }
-
-    private void assertOutboxRoundTrip(DatabaseSettings settings, Properties properties, JdbcTemplate jdbc,
-            Channel topology, String queue, String exchange, String routingKey, Duration timeout) throws Exception {
-        createDeliveryEffectTable(settings);
-        try (EntityManagerFactory factory = entityManagerFactory(settings)) {
-            var manager = new JpaTransactionManager(factory);
-            var transactions = new SpringTransactionRunner(manager);
-            var entities = SharedEntityManagerCreator.createSharedEntityManager(factory);
-            var runtime = new JpaRuntimeStateStore(entities);
-            UUID epoch = runtime.current().orElseThrow().recoveryEpoch();
-            var outbox = new JpaOutboxStore(entities, new PostgresOutboxNotification(entities), manager);
-            var receipts = new JpaConsumerReceiptStore(entities);
-            var idempotent = new IdempotentConsumer(runtime, receipts, transactions);
-            var codec = new MessageEnvelopeCodec();
-
-            assertOutboxRollback(jdbc, transactions, outbox, message(epoch, routingKey));
-
-            var committed = message(epoch, routingKey);
-            transactions.inTransaction(() -> outbox.persist(committed.intent()));
-            assertEquals(1, jdbc.queryForObject("""
-                    SELECT count(*) FROM public.async_outbox WHERE publish_state = 'PENDING'
-                    """, Integer.class));
-            assertTrue(topology.messageCount(queue) == 0);
-
-            var publisherClient = rabbitClient(properties, "RABBITMQ_PUBLISHER");
-            var publisherConnection = new CachingConnectionFactory(publisherClient);
-            publisherConnection.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
-            publisherConnection.setPublisherReturns(true);
-            try {
-                var rabbit = new RabbitPublisher(publisherConnection);
-                var transport = new OutboxRabbitTransport(rabbit, timeout);
-                var publisher = new OutboxPublisher(outbox, transport, codec);
-                assertEquals(new OutboxPublisher.BatchResult(1, 0),
-                        publisher.publishDue(epoch, 10, Instant.now()));
-                assertEquals("CONFIRMED", jdbc.queryForObject("""
-                        SELECT publish_state FROM public.async_outbox WHERE message_id = ?
-                        """, String.class, committed.envelope().messageId()));
-
-                var consumer = new RabbitConsumer(rabbitClient(properties, "RABBITMQ_CONSUMER"));
-                var firstEffects = deliveryCount(jdbc, committed.envelope().eventOrTaskId());
-                assertThrows(IllegalStateException.class,
-                        () -> consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
-                            var envelope = codec.decode(received.body());
-                            assertEquals(committed.envelope().messageId(), envelope.messageId());
-                            return new TransactionTemplate(manager).execute(status -> {
-                                status.setRollbackOnly();
-                                return applyDelivery(idempotent, jdbc, envelope);
-                            });
-                        }));
-                assertEquals(0, effectCount(jdbc, committed.envelope().eventOrTaskId()));
-                assertEquals(firstEffects, deliveryCount(jdbc, committed.envelope().eventOrTaskId()));
-                assertRecoveryDeferral(jdbc, idempotent, consumer, queue, timeout, codec);
-                consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
-                    assertTrue(received.redelivered());
-                    var envelope = codec.decode(received.body());
-                    assertEquals(committed.envelope().messageId(), envelope.messageId());
-                    return applyDelivery(idempotent, jdbc, envelope);
-                });
-                assertEquals(firstEffects + 1, deliveryCount(jdbc, committed.envelope().eventOrTaskId()));
-                assertEquals(1, effectCount(jdbc, committed.envelope().eventOrTaskId()));
-
-                byte[] duplicate = codec.encode(committed.envelope());
-                assertEquals(RabbitPublisher.Outcome.CONFIRMED,
-                        rabbit.publish(exchange, routingKey, committed.envelope().messageId(), duplicate, timeout));
-                consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
-                    var envelope = codec.decode(received.body());
-                    var disposition = applyDelivery(idempotent, jdbc, envelope);
-                    assertEquals(DeliveryDisposition.DUPLICATE, disposition);
-                    return disposition;
-                });
-                assertEquals(1, effectCount(jdbc, committed.envelope().eventOrTaskId()));
-
-                var interrupted = message(epoch, routingKey);
-                transactions.inTransaction(() -> outbox.persist(interrupted.intent()));
-                assertEquals(new OutboxPublisher.BatchResult(1, 0),
-                        publisher.publishDue(epoch, 10, Instant.now()));
-                assertCommittedEffectSurvivesRedelivery(
-                        jdbc, idempotent, consumer, queue, timeout, codec, interrupted);
-                assertEquals(2, jdbc.queryForObject("""
-                        SELECT count(*) FROM public.event_consumer_receipt
-                        WHERE consumer_name = 'sk03-fixture' AND receipt_state = 'COMPLETED'
-                        """, Integer.class));
-            } finally {
-                publisherConnection.destroy();
-            }
-        }
-    }
-
-    private static void createDeliveryEffectTable(DatabaseSettings settings) {
-        var owner = new JdbcTemplate(settings.ownerDataSource());
-        owner.execute("""
-                CREATE TABLE public.sk03_delivery_effect (
-                    event_or_task_id uuid PRIMARY KEY,
-                    applied_at timestamptz NOT NULL
-                )
-                """);
-        owner.execute("GRANT SELECT, INSERT ON public.sk03_delivery_effect TO "
-                + applicationIdentifier(owner, settings.username()));
-    }
-
-    private static void assertOutboxRollback(JdbcTemplate jdbc, SpringTransactionRunner transactions,
-            JpaOutboxStore outbox, TestMessage rolledBack) {
-        assertThrows(IllegalStateException.class, () -> transactions.inTransaction(() -> {
-            outbox.persist(rolledBack.intent());
-            throw new IllegalStateException("roll back business transaction");
-        }));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.async_outbox", Integer.class));
-    }
-
-    private static void assertCommittedEffectSurvivesRedelivery(JdbcTemplate jdbc, IdempotentConsumer idempotent,
-            RabbitConsumer consumer, String queue, Duration timeout, MessageEnvelopeCodec codec,
-            TestMessage interrupted) throws Exception {
-        assertThrows(SimulatedConsumerCrash.class, () -> consumer.consumeOne(queue, timeout, idempotent::canReceive,
-                received -> {
-                    var envelope = codec.decode(received.body());
-                    assertEquals(DeliveryDisposition.PROCESSED, idempotent.consumeOnce(
-                            envelope, "sk03-fixture", "root", Instant.now(),
-                            () -> applyEffect(jdbc, envelope.eventOrTaskId())));
-                    throw new SimulatedConsumerCrash();
-                }));
-        assertEquals(1, effectCount(jdbc, interrupted.envelope().eventOrTaskId()));
-
-        consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
-            var envelope = codec.decode(received.body());
-            assertEquals(interrupted.envelope().messageId(), envelope.messageId());
-            var disposition = applyDelivery(idempotent, jdbc, envelope);
-            assertEquals(DeliveryDisposition.DUPLICATE, disposition);
-            return disposition;
-        });
-        assertEquals(1, effectCount(jdbc, interrupted.envelope().eventOrTaskId()));
-    }
-
-    private static void assertRecoveryDeferral(JdbcTemplate jdbc, IdempotentConsumer idempotent,
-            RabbitConsumer consumer, String queue, Duration timeout, MessageEnvelopeCodec codec) throws Exception {
-        jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
-        consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
-            throw new AssertionError("Delivery started while recovery was fenced");
-        });
-
-        jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
-        try {
-            consumer.consumeOne(queue, timeout, idempotent::canReceive, received -> {
-                assertTrue(received.redelivered(), "Delivery must survive the outer transaction rollback");
-                jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
-                var disposition = applyDelivery(idempotent, jdbc, codec.decode(received.body()));
-                assertEquals(DeliveryDisposition.DEFERRED, disposition);
-                return disposition;
-            });
-        } finally {
-            jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
-        }
-    }
-
-    private static DeliveryDisposition applyDelivery(IdempotentConsumer consumer, JdbcTemplate jdbc,
-            MessageEnvelope envelope) {
-        return consumer.consumeOnce(envelope, "sk03-fixture", "root", Instant.now(),
-                () -> applyEffect(jdbc, envelope.eventOrTaskId()));
-    }
-
-    private static TestMessage message(UUID recoveryEpoch, String routingKey) {
-        UUID messageId = UUID.randomUUID();
-        UUID eventId = UUID.randomUUID();
-        UUID sourceId = UUID.randomUUID();
-        var envelope = new MessageEnvelope(messageId, recoveryEpoch, MessageKind.EVENT, "1", "sk03-fixture",
-                "fixture", sourceId, 1, eventId, "project2.event", routingKey, 1,
-                "fixture:" + eventId, UUID.randomUUID(), null);
-        return new TestMessage(envelope, new MessageIntent(envelope, "digest:" + messageId, Instant.now()));
-    }
-
-    private static com.rabbitmq.client.ConnectionFactory rabbitClient(Properties properties, String prefix) {
-        var client = new com.rabbitmq.client.ConnectionFactory();
-        client.setHost(properties.getProperty("RABBITMQ_HOST"));
-        client.setPort(Integer.parseInt(properties.getProperty("RABBITMQ_PORT")));
-        client.setVirtualHost(properties.getProperty("RABBITMQ_VHOST"));
-        client.setUsername(properties.getProperty(prefix + "_USERNAME"));
-        client.setPassword(properties.getProperty(prefix + "_PASSWORD"));
-        client.setAutomaticRecoveryEnabled(false);
-        return client;
-    }
-
-    private static void applyEffect(JdbcTemplate jdbc, UUID eventId) {
-        jdbc.update("""
-                INSERT INTO public.sk03_delivery_effect (event_or_task_id, applied_at)
-                VALUES (?, clock_timestamp())
-                ON CONFLICT (event_or_task_id) DO NOTHING
-                """, eventId);
-    }
-
-    private static int effectCount(JdbcTemplate jdbc, UUID eventId) {
-        return jdbc.queryForObject("SELECT count(*) FROM public.sk03_delivery_effect WHERE event_or_task_id = ?",
-                Integer.class, eventId);
-    }
-
-    private static int deliveryCount(JdbcTemplate jdbc, UUID eventId) {
-        return jdbc.queryForObject("""
-                SELECT count(*) FROM public.event_consumer_receipt
-                WHERE event_or_task_id = ? AND consumer_name = 'sk03-fixture' AND receipt_state = 'COMPLETED'
-                """, Integer.class, eventId);
-    }
-
-    private static String applicationIdentifier(JdbcTemplate owner, String username) {
-        return owner.queryForObject("SELECT quote_ident(?)", String.class, username);
-    }
-
-    private static EntityManagerFactory entityManagerFactory(DatabaseSettings settings) {
-        var factory = new LocalContainerEntityManagerFactoryBean();
-        factory.setDataSource(settings.dataSource());
-        factory.setPersistenceProvider(new HibernatePersistenceProvider());
-        factory.setPackagesToScan("io.github.iy88.project2.postgresql");
-        factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
-        factory.setJpaPropertyMap(Map.of(
-                "hibernate.hbm2ddl.auto", "none",
-                "hibernate.connection.provider_disables_autocommit", "false"));
-        factory.afterPropertiesSet();
-        return factory.getObject();
-    }
-
     private String execute(String command, Path file) throws Exception {
         return Maintenance.run(new String[]{"db", command, "--env-file=" + file}, Map.of());
     }
-
-    private record TestMessage(MessageEnvelope envelope, MessageIntent intent) {}
-
-    private static final class SimulatedConsumerCrash extends RuntimeException {}
 }

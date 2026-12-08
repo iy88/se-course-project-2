@@ -1,6 +1,9 @@
-package io.github.iy88.project2.rabbitmq;
+package io.github.iy88.project2.account.testsupport;
 
 import com.rabbitmq.client.ConnectionFactory;
+import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+
 import java.io.IOException;
 import java.time.Duration;
 import java.util.UUID;
@@ -11,13 +14,11 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
-import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
-
-public final class RabbitConsumer {
-
+/** Receives one test message without exposing a single-delivery helper in production code. */
+public final class RabbitTestConsumer {
     private final ConnectionFactory connectionFactory;
 
-    public RabbitConsumer(ConnectionFactory connectionFactory) {
+    public RabbitTestConsumer(ConnectionFactory connectionFactory) {
         this.connectionFactory = connectionFactory;
     }
 
@@ -35,7 +36,6 @@ public final class RabbitConsumer {
             }
             channel.basicConsume(queue, false, (consumerTag, delivery) -> {
                 try {
-                    // Cancel before settling so prefetch cannot deliver a second message.
                     channel.basicCancel(consumerTag);
                     var properties = delivery.getProperties();
                     String messageId = properties.getMessageId();
@@ -50,7 +50,6 @@ public final class RabbitConsumer {
                     }
                     completed.complete(null);
                 } catch (Throwable failure) {
-                    // The transaction owner closes the channel unless work returns successfully.
                     completed.completeExceptionally(failure);
                 }
             }, consumerTag -> completed.completeExceptionally(

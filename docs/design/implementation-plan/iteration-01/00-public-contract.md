@@ -59,7 +59,7 @@ I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `Account
 ## 全生命周期共同输入
 
 - [OpenAPI](../../../../backend/backend-app/src/main/resources/static/openapi.json) 定义 A-00～A-28 及拆分出的 A-12A／A-12B、A-19A／A-19B 等 32 个 HTTP 操作；A-17 为进程内交接。各任务按分工交付本轮操作。共同字段和请求规则包括角色、修订号、分页、错误、`Retry-After`、`Idempotency-Key` 和 `If-Match`。
-- 双端共用 `@project2/contracts`、`@project2/api-client` 的 `account`／`adminAccounts`，以及 `@project2/contracts/account-fixtures` 的合成样例。入口 CSRF 与会话 CSRF 分别使用；同一操作重试复用幂等键；头像使用签名 URL 直传。
+- 双端共用 `@project2/contracts`、`@project2/api-client` 的 `account`／`adminAccounts`；合成样例只保存在 API client 测试目录，不从正式 contracts 包导出。入口 CSRF 与会话 CSRF 分别使用；同一操作重试复用幂等键；头像使用签名 URL 直传。
 - A-13／A-14 交付账户基础视图与稳定分页，LLM 额度字段、筛选与排序随 A-29～A-32 交付。正式管理员由 `account create-admin` 登记邀请，并通过管理端激活；演示账号由 seed 提供。
 - [账号任务](01-account-persistence.md)拥有账号写入与锁，[安全任务](02-session-api.md)拥有邮件凭证、投递与会话撤销。注册在原账号事务消费验证码；邀请激活在该事务消费一次性 `token`；改密／重置／换绑在账号锁下同时更新凭据及撤销 guard；身份写入与 A-17 Outbox 同事务。各模块写入自己负责的表，端口随分工交付。
 

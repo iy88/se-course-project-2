@@ -27,7 +27,7 @@ import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 
-import io.github.iy88.project2.redis.RedisStringCache;
+import io.github.iy88.project2.redis.RedisNamespace;
 
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -223,7 +223,7 @@ public final class SessionTestFixture implements AutoCloseable {
     public void close() {
         try {
             if (connection != null) {
-                new RedisStringCache(connection.sync(), namespace).clearNamespace();
+                new RedisNamespace(connection.sync(), namespace).clearNamespace();
             }
         } finally {
             try {

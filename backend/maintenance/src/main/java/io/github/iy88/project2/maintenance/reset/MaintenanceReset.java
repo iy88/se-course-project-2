@@ -26,7 +26,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
 
-import io.github.iy88.project2.redis.RedisStringCache;
+import io.github.iy88.project2.redis.RedisNamespace;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
 import io.lettuce.core.api.sync.RedisCommands;
@@ -225,7 +225,7 @@ public final class MaintenanceReset {
             rabbit.resetAndProvision();
             MessagingProbe.verify(messaging);
             stage = "Redis namespace cleanup";
-            long deleted = new RedisStringCache(redis, namespace).clearNamespace();
+            long deleted = new RedisNamespace(redis, namespace).clearNamespace();
             stage = "OSS material bucket cleanup";
             long materials = OssPurge.run(material, true);
             stage = "OSS Q&A bucket cleanup";

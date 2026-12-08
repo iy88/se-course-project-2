@@ -1,8 +1,6 @@
 import { ApiError, type components } from "@project2/api-client";
 
 type AccessLevel = components["schemas"]["AccessLevel"];
-type TeacherQualificationStatus =
-  components["schemas"]["IdentityView"]["teacherQualificationStatus"];
 
 const accessLevelLabels: Record<AccessLevel, string> = {
   STUDENT: "学生",
@@ -11,19 +9,8 @@ const accessLevelLabels: Record<AccessLevel, string> = {
   ADMIN: "管理员",
 };
 
-const qualificationLabels: Record<TeacherQualificationStatus, string> = {
-  NONE: "未申请",
-  PENDING: "审核中",
-  APPROVED: "已通过",
-  REJECTED: "已驳回",
-};
-
 export function accessLevelLabel(value: AccessLevel): string {
   return accessLevelLabels[value];
-}
-
-export function qualificationLabel(value: TeacherQualificationStatus): string {
-  return qualificationLabels[value];
 }
 
 function rateLimitedMessage(error: ApiError): string {

@@ -15,6 +15,7 @@ import io.github.iy88.project2.account.session.AccountSessionService;
 import io.github.iy88.project2.account.support.AccountLifecycleErrorAdvice;
 import io.github.iy88.project2.account.testsupport.MailAcceptanceEnvironment;
 import io.github.iy88.project2.account.testsupport.MailpitInbox;
+import io.github.iy88.project2.account.testsupport.RabbitTestConsumer;
 import io.github.iy88.project2.account.testsupport.SessionTestFixture;
 import io.github.iy88.project2.account.verification.AccountEmailCodes.Purpose;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
@@ -25,7 +26,6 @@ import io.github.iy88.project2.core.security.session.SessionAccess;
 import io.github.iy88.project2.http.ApiErrorAdvice;
 import io.github.iy88.project2.http.ApiSecurity;
 import io.github.iy88.project2.http.RequestCorrelation;
-import io.github.iy88.project2.rabbitmq.RabbitConsumer;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import io.github.iy88.project2.smtp.MailDelivery;
 
@@ -583,7 +583,7 @@ class AccountMailDeliveryIT {
     private static final class MailRig implements AutoCloseable {
         private final ProbeMail mail;
         private final AccountVerificationMessaging messaging;
-        private final RabbitConsumer consumer;
+        private final RabbitTestConsumer consumer;
         private final RabbitPublisher publisher;
         private final MailpitInbox inbox;
         private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
@@ -598,7 +598,7 @@ class AccountMailDeliveryIT {
                     fixture.transactions(), environment.links());
             messaging = new AccountVerificationMessaging(outbox, store, delivery, publisherConnection,
                     consumerConnection, fixture.clock);
-            consumer = new RabbitConsumer(environment.rabbitClient("CONSUMER"));
+            consumer = new RabbitTestConsumer(environment.rabbitClient("CONSUMER"));
             publisher = new RabbitPublisher(publisherConnection);
             inbox = environment.inbox();
         }

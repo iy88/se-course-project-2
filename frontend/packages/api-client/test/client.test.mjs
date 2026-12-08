@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import {
-  accountLifecycleFixtures,
-  invitationActivationFixtures,
-} from "@project2/contracts/account-fixtures";
+import { accountLifecycleFixtures, invitationActivationFixtures } from "./account-fixtures.ts";
 import { test } from "node:test";
 import axios, { AxiosError } from "axios";
 import { ApiError, createApiClient } from "../src/index.ts";

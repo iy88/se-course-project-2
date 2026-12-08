@@ -1,4 +1,4 @@
-import type { components } from "./generated";
+import type { components } from "@project2/contracts";
 
 type Schema = components["schemas"];
 

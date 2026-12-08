@@ -1,11 +1,8 @@
 package io.github.iy88.project2.redis;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
-
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -15,7 +12,7 @@ import org.junit.jupiter.api.Test;
 class RedisIT {
 
     @Test
-    void storesDeletesAndExpiresNamespacedKeys() throws Exception {
+    void clearsOnlyTheConfiguredNamespace() throws Exception {
         var properties = new Properties();
         try (var reader = Files.newBufferedReader(Path.of(System.getProperty("it.envFile")))) {
             properties.load(reader);
@@ -27,33 +24,20 @@ class RedisIT {
             var commands = connection.sync();
             assertThat(commands.info("server")).contains("redis_version:8.");
             String namespace = "课笺:it:" + UUID.randomUUID();
-            var cache = new RedisStringCache(commands, namespace);
-
-            cache.put("key", "value", Duration.ofSeconds(30));
-            assertThat(cache.get("key")).contains("value");
-            assertThat(commands.pttl(namespace + ":key")).isBetween(1L, 30_000L);
-            assertThat(cache.delete("key")).isTrue();
-            assertThat(cache.delete("key")).isFalse();
-            assertThat(cache.get("key")).isEmpty();
-
-            cache.put("key", "value", Duration.ofMillis(300));
-            await().atMost(Duration.ofSeconds(5)).until(() -> cache.get("key").isEmpty());
-
-            var literal = new RedisStringCache(commands, namespace + "[?]*");
-            var globNeighbor = new RedisStringCache(commands, namespace + "?neighbor");
-            var prefixNeighbor = new RedisStringCache(commands, namespace + "[?]*-neighbor");
-            literal.put("key", "target", Duration.ofSeconds(30));
-            globNeighbor.put("key", "glob neighbor", Duration.ofSeconds(30));
-            prefixNeighbor.put("key", "prefix neighbor", Duration.ofSeconds(30));
+            var literal = new RedisNamespace(commands, namespace + "[?]*");
+            String literalKey = namespace + "[?]*:key";
+            String globNeighborKey = namespace + "?neighbor:key";
+            String prefixNeighborKey = namespace + "[?]*-neighbor:key";
+            commands.set(literalKey, "target");
+            commands.set(globNeighborKey, "glob neighbor");
+            commands.set(prefixNeighborKey, "prefix neighbor");
             try {
                 assertThat(literal.clearNamespace()).isEqualTo(1);
-                assertThat(literal.get("key")).isEmpty();
-                assertThat(globNeighbor.get("key")).contains("glob neighbor");
-                assertThat(prefixNeighbor.get("key")).contains("prefix neighbor");
+                assertThat(commands.get(literalKey)).isNull();
+                assertThat(commands.get(globNeighborKey)).isEqualTo("glob neighbor");
+                assertThat(commands.get(prefixNeighborKey)).isEqualTo("prefix neighbor");
             } finally {
-                literal.delete("key");
-                globNeighbor.delete("key");
-                prefixNeighbor.delete("key");
+                commands.del(globNeighborKey, prefixNeighborKey);
             }
         } finally {
             client.shutdown();

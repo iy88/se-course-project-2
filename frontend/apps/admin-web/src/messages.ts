@@ -40,10 +40,6 @@ export function apiErrorMessage(error: unknown, fallback = defaultMessage): stri
   return message;
 }
 
-export function isRateLimited(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 429;
-}
-
 export function isConflict(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409;
 }
