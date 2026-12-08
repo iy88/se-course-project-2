@@ -29,6 +29,15 @@ Version-Datetime: 2026-12-08T13:50:00+08:00
 
 按[账号测试设计](../../test-cases/账号与公共工程骨架.md)执行本轮 TC-A 用例；跨对象场景验收账户侧契约与事件交接。注册、邀请激活和重发须由实际后端驱动，通过测试邮箱取件。另验证邮件任务在同一恢复代次暂停、重新开放后仍能发送，并核对旧代次消息被丢弃。
 
+邮件回归 `AccountMailDeliveryIT` 仅在提供 `it.mailEnvFile` 时执行。使用专用 PostgreSQL、Redis、已初始化的 RabbitMQ 邮件拓扑及隔离 Mailpit。数据库与 Redis 环境文件沿用 README 的真实集成测试配置。邮件环境文件提供 `APP_ENV=dev`、RabbitMQ 发布／消费配置、`SMTP_*`、两端激活 origin、`MAIL_INBOX_URL` 和测试地址模板 `MAIL_TEST_ADDRESS=acceptance+{tag}@example.test`。本地 TLS 证书须加入测试 JVM 的 truststore。回归用例生成独立测试地址，外部收件实测单独登记。
+
+```sh
+./backend/mvnw -f backend/pom.xml -pl backend-app -am verify -Pintegration \
+  -Dit.test=AccountMailDeliveryIT -Dfailsafe.failIfNoSpecifiedTests=false \
+  -Dit.dbInitEnvFile=/path/to/postgres-test.env -Dit.envFile=/path/to/redis-test.env \
+  -Dit.mailEnvFile=/path/to/mail-test.env
+```
+
 ## 四切片汇合与候选发布顺序
 
 2026-12-08，Issue #57 分两个 PR 交付。第一阶段采用账户验证与集成 [PR #71](https://github.com/iy88/se-course-project-2/pull/71) 作为替代集成方案。集成输入为 `f1b7e1e`，包含 [I01-01 / #58](https://github.com/iy88/se-course-project-2/pull/58) 的账号业务与持久化、[I01-02 / #64](https://github.com/iy88/se-course-project-2/pull/64) 的会话／鉴权／账号安全、[I01-03 / #59](https://github.com/iy88/se-course-project-2/pull/59) 的业务端及 [I01-04 / #67](https://github.com/iy88/se-course-project-2/pull/67) 的管理端。#71 还包含后端包组织调整、双端账户流程、OpenAPI（含 A-12A）与 Flyway 迁移。各负责人仍须提交各自切片的独立验收结果，四个源 PR 的纳入和收尾由集成负责人逐项核对。第二阶段在 #71 经负责人 review 并合入后，从 `main` 建立独立 Jenkins PR，交付 Jenkinsfile、发布脚本及操作说明。两个 PR 均关联 #57，全部验收后再关闭 Issue。

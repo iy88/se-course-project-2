@@ -1,16 +1,28 @@
 package io.github.iy88.project2.account.testsupport;
 
+import io.github.iy88.project2.account.enrollment.AccountEnrollment;
+import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
+import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.AccountIdentity;
-import io.github.iy88.project2.account.session.AccountConfiguration;
+import io.github.iy88.project2.account.security.AccountLifecycleSecurityController;
+import io.github.iy88.project2.account.security.AccountLifecycleTestConfiguration;
 import io.github.iy88.project2.account.session.AccountIdentityProvider;
+import io.github.iy88.project2.account.session.AccountSessionRevocation;
 import io.github.iy88.project2.account.session.AccountSessionService;
 import io.github.iy88.project2.account.session.EntryTokenCodec;
 import io.github.iy88.project2.account.session.SessionGuardEntity;
 import io.github.iy88.project2.account.session.SessionGuardStore;
 import io.github.iy88.project2.account.session.SessionRedis;
 import io.github.iy88.project2.account.session.SessionSettings;
+import io.github.iy88.project2.account.teacher.TeacherApplicationRepository;
+import io.github.iy88.project2.account.teacher.TeacherApplications;
+import io.github.iy88.project2.account.verification.AccountVerificationCrypto;
+import io.github.iy88.project2.account.verification.AccountVerificationOutbox;
 import io.github.iy88.project2.account.verification.AccountVerificationRepository;
+import io.github.iy88.project2.account.verification.AccountVerificationSettings;
+import io.github.iy88.project2.account.verification.AccountVerificationStore;
+import io.github.iy88.project2.http.ApiSecurity;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
@@ -22,6 +34,7 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -41,6 +54,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 public final class SessionTestFixture implements AutoCloseable {
     public final UUID id = UUID.randomUUID();
@@ -51,11 +65,21 @@ public final class SessionTestFixture implements AutoCloseable {
     private final JdbcTemplate admin;
     private final JdbcTemplate jdbc;
     private final AnnotationConfigApplicationContext context;
-    private final RedisClient client;
-    private final StatefulRedisConnection<String, String> connection;
-    public final SessionRedis redis;
+    private final SessionSettings settings;
+    private final AccountVerificationCrypto crypto;
+    private RedisClient client;
+    private StatefulRedisConnection<String, String> connection;
+    public SessionRedis redis;
 
     public SessionTestFixture() throws IOException {
+        this(false);
+    }
+
+    public static SessionTestFixture accountLifecycle() throws IOException {
+        return new SessionTestFixture(true);
+    }
+
+    private SessionTestFixture(boolean accountLifecycle) throws IOException {
         var pg = properties("it.dbInitEnvFile");
         var cache = properties("it.envFile");
         String url = pg.getProperty("DATABASE_URL");
@@ -68,6 +92,9 @@ public final class SessionTestFixture implements AutoCloseable {
         admin = new JdbcTemplate(source(url, username, password));
         var appPassword = UUID.randomUUID().toString();
         admin.execute("CREATE ROLE " + role + " LOGIN PASSWORD '" + appPassword + "'");
+        settings = new SessionSettings(clock, Duration.ofDays(30), Duration.ofDays(7), Duration.ofSeconds(60),
+                new EntryTokenCodec(randomKey()));
+        crypto = accountLifecycle ? new AccountVerificationCrypto(randomKey()) : null;
         context = new AnnotationConfigApplicationContext();
         try {
             admin.execute("CREATE DATABASE " + database);
@@ -75,25 +102,45 @@ public final class SessionTestFixture implements AutoCloseable {
             prepareDatabase(migrationSource);
             var dataSource = source(server + database, role, appPassword);
             jdbc = new JdbcTemplate(dataSource);
+            client = RedisClient.create(cache.getProperty("REDIS_URL"));
+            connection = client.connect();
+            redis = new SessionRedis(connection, namespace);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("session-it", Map.of(
                     "spring.flyway.enabled", "false", "spring.jpa.hibernate.ddl-auto", "none")));
             context.registerBean(PGSimpleDataSource.class, () -> dataSource);
             context.register(JpaTestConfiguration.class, SessionGuardStore.class, AccountVerificationRepository.class,
                     JpaRuntimeStateStore.class, PostgresOutboxNotification.class, JpaOutboxStore.class);
-            context.refresh();
-            client = RedisClient.create(cache.getProperty("REDIS_URL"));
-            try {
-                connection = client.connect();
-            } catch (RuntimeException failure) {
-                client.shutdown();
-                throw failure;
+            if (accountLifecycle) {
+                registerAccountLifecycle();
             }
-            redis = new SessionRedis(connection, namespace);
+            context.refresh();
         } catch (RuntimeException failure) {
+            if (connection != null) {
+                connection.close();
+                connection = null;
+            }
+            if (client != null) {
+                client.shutdown();
+                client = null;
+            }
             context.close();
             dropDatabase();
             throw failure;
         }
+    }
+
+    private void registerAccountLifecycle() {
+        context.registerBean(SessionRedis.class, () -> redis);
+        context.registerBean(SessionSettings.class, () -> settings);
+        context.registerBean(AccountVerificationSettings.class,
+                () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)));
+        context.registerBean(AccountVerificationCrypto.class, () -> crypto);
+        context.register(LifecycleAccountIdentity.class, SessionAccessAdapter.class, ApiSecurity.class,
+                AccountLifecycleRepository.class, AccountIdentityEvents.class, TeacherApplicationRepository.class,
+                TeacherApplications.class, AccountEnrollment.class, AccountIdentityProvider.class,
+                AccountSessionService.class, AccountSessionRevocation.class, AccountVerificationStore.class,
+                AccountVerificationOutbox.class, AccountLifecycleTestConfiguration.class,
+                AccountLifecycleSecurityController.class);
     }
 
     private void prepareDatabase(PGSimpleDataSource source) {
@@ -121,6 +168,8 @@ public final class SessionTestFixture implements AutoCloseable {
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.session_guard, public.session_revocation TO " + role);
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_email_verification, "
                 + "public.account_security_request, public.account_security_audit TO " + role);
+        owner.execute("GRANT SELECT, INSERT, UPDATE ON public.account_invitation, "
+                + "public.teacher_qualification_application, public.identity_change TO " + role);
     }
 
     public JdbcTemplate jdbc() {
@@ -140,8 +189,14 @@ public final class SessionTestFixture implements AutoCloseable {
     }
 
     public SessionSettings settings() {
-        return new SessionSettings(clock, Duration.ofDays(30), Duration.ofDays(7), Duration.ofSeconds(60),
-                new EntryTokenCodec(Base64.getUrlEncoder().encodeToString(new byte[32])));
+        return settings;
+    }
+
+    public AccountVerificationCrypto crypto() {
+        if (crypto == null) {
+            throw new IllegalStateException("Account lifecycle beans were not requested");
+        }
+        return crypto;
     }
 
     public AccountSessionService service(SessionRedis cache, AccountSessionIdentity account) {
@@ -167,16 +222,28 @@ public final class SessionTestFixture implements AutoCloseable {
     @Override
     public void close() {
         try {
-            new RedisStringCache(connection.sync(), namespace).clearNamespace();
+            if (connection != null) {
+                new RedisStringCache(connection.sync(), namespace).clearNamespace();
+            }
         } finally {
             try {
-                connection.close();
-                client.shutdown();
+                if (connection != null) {
+                    connection.close();
+                }
+                if (client != null) {
+                    client.shutdown();
+                }
             } finally {
                 context.close();
                 dropDatabase();
             }
         }
+    }
+
+    private static String randomKey() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().encodeToString(bytes);
     }
 
     private void dropDatabase() {
@@ -205,6 +272,7 @@ public final class SessionTestFixture implements AutoCloseable {
 
     @TestConfiguration(proxyBeanMethods = false)
     @EnableAutoConfiguration
+    @EnableTransactionManagement
     @EntityScan(basePackages = {"io.github.iy88.project2.account", "io.github.iy88.project2.postgresql"})
     static class JpaTestConfiguration { }
 
