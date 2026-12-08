@@ -2,7 +2,7 @@ package io.github.iy88.project2.postgresql;
 
 import java.util.function.Supplier;
 
-import io.github.iy88.project2.core.async.TransactionRunner;
+import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
