@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.18
-Version-Datetime: 2026-12-07T20:08:41+08:00
+Version: 0.1.19
+Version-Datetime: 2026-12-08T13:50:00+08:00
 -->
 
 # Project2 开发协作规范
@@ -23,6 +23,9 @@ Version-Datetime: 2026-12-07T20:08:41+08:00
 
 - 优先复用现有框架、仓储方法和成熟库；应用代码聚焦业务规则。跨模块规则由所属模块集中实现，必要的不变量落数据库约束。不为通过门禁拆出无职责的转发层；复杂文件或方法按真实职责拆分。
 - 后端访问数据优先使用仓储／Spring Data 或 JPQL。确需原生 SQL 时参数绑定，在 PR 中说明为何框架查询不满足要求，并提供针对性测试；并发约束按目标 PG 多连接验证。
+- 账户后端按能力分包：`account.session` 放登录、会话、撤销，`account.security` 放改密、找回、换邮箱，`account.verification` 放验证码生成／校验、存储与邮件投递，并按既有职责使用 `account.enrollment`、`account.profile`、`account.teacher`、`account.admin`；共享账号实体、仓储、视图、规则、身份与安全端口放 `account.kernel`，`account` 主源码根包不保留 Java 文件；`account.support`、`account.config` 与 `account.maintenance` 只放账户侧请求／错误映射、装配和定时任务，`http` 只保留通用异常映射、追踪、分页和 Web 配置。能力内保持浅层并优先包级可见；跨包只公开端口、DTO、仓储、`account.kernel` 类型和入口等真实契约，不同 Maven 模块不得依赖同包包级访问。新增或移动包先核对依赖方向，避免能力包、`account.kernel` 和 `backend-app` 之间形成循环；纯重构不与功能、接口、数据库或部署改动混在同一 PR。
+- `backend-core` 保持业务无关，按 `core.async.message`、`core.async.outbox`、`core.async.consumer`、`core.async.runtime`、`core.async.transaction`、`core.security.access`、`core.security.session` 分包；`core.async` 与 `core.security` 主源码根包不保留 Java 文件。
+- `maintenance` 按 `cli`、`config`、`database`、`messaging`、`search`、`storage`、`reset` 分包，`Maintenance` 入口固定在 `maintenance.cli`；业务模块不得依赖 `maintenance`，`maintenance` 只做运维编排，不承载领域行为，也不引入跨子包门面或循环依赖。
 - 配置默认值用于 limits 类配置及明确约定的后端端口 `8080`。所有有默认值的环境变量都须在对应的后端环境样例中显式写出键和值。其他配置由运行环境显式提供。
 - 代码中需要解释契约、不变量或取舍时，用简洁英文注释说明原因，不复述代码。界面和接口文案直接说明操作、结果和错误。
 - 前端两个 SPA 与共享包使用 TypeScript strict、Oxlint 和 Oxfmt；后端由 Maven `verify` 执行 Checkstyle、Spotless 和 PMD。改动配置同步无秘密样例；质量例外按现行规则登记并评审，不为过门禁关闭规则。
