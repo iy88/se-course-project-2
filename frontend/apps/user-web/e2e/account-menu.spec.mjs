@@ -91,6 +91,6 @@ test("signing out from the account menu returns to the public entry", async ({ p
 
   await signOut(page, "示例学生");
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole("main").getByRole("link", { name: "登录" })).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("link", { name: "登录" })).toBeVisible();
   await expect(page.locator(".app-header")).not.toContainText("示例学生");
 });

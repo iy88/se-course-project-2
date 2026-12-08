@@ -1,4 +1,4 @@
-import { toast } from "sonner";
+import { toast } from "@project2/ui/notifications";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId } from "react";
 import { AccountCard } from "../components/SiteFrame";
@@ -61,12 +61,13 @@ function LoginForm({ redirectTo }: Pick<Props, "redirectTo">) {
         <h1>登录</h1>
         <p className="lead">使用你的邮箱和密码登录。</p>
       </header>
-      <form className="form" onSubmit={form.submit} noValidate>
+      <form className="form" onSubmit={form.submit}>
         <div className="field">
           <label htmlFor={emailId}>邮箱</label>
           <input
             id={emailId}
             type="email"
+            required
             name="email"
             autoComplete="username"
             placeholder="请输入邮箱"
@@ -85,6 +86,8 @@ function LoginForm({ redirectTo }: Pick<Props, "redirectTo">) {
           <input
             id={passwordId}
             type="password"
+            required
+            minLength={form.passwordMinLength}
             name="password"
             autoComplete="current-password"
             placeholder="请输入密码"

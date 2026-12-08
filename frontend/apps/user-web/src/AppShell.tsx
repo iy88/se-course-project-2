@@ -1,11 +1,11 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { AppHeader } from "./components/AppHeader";
-import { SiteFooter } from "./components/SiteFrame";
+import { Brand, SiteFooter } from "./components/SiteFrame";
 import { IdentityFailure, PublicIdentityNotice } from "./components/IdentityFailure";
 import { LoadingScreen } from "./components/StatusPanel";
 import { useIdentitySync, type IdentityCheck } from "./hooks/use-identity-sync";
 import { useSignOut } from "./hooks/use-sign-out";
-import { isProtectedPath, useIdentity } from "./identity";
+import { isProtectedPath, normalizeEntryPath, useIdentity } from "./identity";
 import { SessionContext, type SessionState } from "./session";
 
 type IdentityResult = ReturnType<typeof useIdentity>;
@@ -28,7 +28,9 @@ function currentSession(identity: IdentityResult, check: IdentityCheck): Session
 }
 
 export function AppShell() {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useRouterState({
+    select: (state) => normalizeEntryPath(state.location.pathname),
+  });
   const identity = useIdentity();
   const { check, verify } = useIdentitySync();
   const signOut = useSignOut();
@@ -36,15 +38,21 @@ export function AppShell() {
   const guarded = isProtectedPath(pathname);
   // Public pages keep their content: a failed identity check becomes a body notice, never a
   // header error, and the guarded panel stays the only prompt on guarded pages.
-  const accountEntry = ["/login", "/register", "/forgot-password", "/activate"].includes(
-    pathname.replace(/\/$/, ""),
-  );
+  const accountEntry = ["/login", "/register", "/forgot-password", "/activate"].includes(pathname);
   const publicFailure = !guarded && !accountEntry && session.status === "unavailable";
 
   return (
     <SessionContext.Provider value={session}>
       <div className="app">
-        <AppHeader session={session} signOut={signOut} />
+        {accountEntry ? (
+          <header className="app-header">
+            <div className="app-header-inner site-width">
+              <Brand />
+            </div>
+          </header>
+        ) : (
+          <AppHeader session={session} signOut={signOut} />
+        )}
         <main className={accountEntry ? "app-main auth-main" : "app-main"}>
           {publicFailure ? <PublicIdentityNotice error={session.error} onRetry={verify} /> : null}
           {guarded && session.status === "checking" ? (

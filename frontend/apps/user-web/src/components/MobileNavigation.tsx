@@ -80,9 +80,6 @@ export function MobileNavigation({ teacher }: { teacher: boolean }) {
               </li>
             </ul>
           </details>
-          <Link to="/questions" onClick={close}>
-            问答
-          </Link>
           {teacher ? (
             <Link to="/teacher" onClick={close}>
               教师工作区

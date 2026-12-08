@@ -41,11 +41,6 @@ test("captures the public entry and the sign-in states", async ({ page }) => {
   await expect.poll(async () => (await menu.boundingBox())?.x).toBe(0);
   await capture(page, "19-mobile-navigation", narrow, false);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "打开课程搜索" }).click();
-  await page.getByRole("searchbox").fill("数据结构");
-  await capture(page, "23-mobile-search", narrow, false);
-  await page.keyboard.press("Escape");
-
   await page.setViewportSize(desktop);
   await page.goto("/login");
   await capture(page, "03-sign-in");
@@ -57,6 +52,8 @@ test("captures the public entry and the sign-in states", async ({ page }) => {
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await page.waitForSelector('[data-sonner-toast][data-type="error"]');
   await capture(page, "05-sign-in-invalid-credentials");
+  await capture(page, "23-sign-in-narrow-invalid-credentials", narrow, false);
+  await page.setViewportSize(desktop);
 
   await page.getByLabel("邮箱").fill("disabled@example.test");
   await page.getByLabel("密码").fill("mock-pass-1234");

@@ -1,4 +1,4 @@
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useId, useRef } from "react";
 import { courseCategories } from "../course-categories";
 
@@ -57,117 +57,11 @@ export function CourseNavigation({ teacher }: { teacher: boolean }) {
           浏览全部课程
         </Link>
       </div>
-      <Link to="/questions" className="nav-link" activeProps={{ className: "nav-link-active" }}>
-        问答
-      </Link>
       {teacher ? (
         <Link to="/teacher" className="nav-link" activeProps={{ className: "nav-link-active" }}>
           教师工作区
         </Link>
       ) : null}
     </nav>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <circle cx="10.5" cy="10.5" r="5.5" />
-      <path d="m15 15 4 4" />
-    </svg>
-  );
-}
-
-function SearchForm({
-  query,
-  onSearch,
-  focus,
-}: {
-  query: string;
-  onSearch: (query: string) => void;
-  focus?: boolean;
-}) {
-  return (
-    <form
-      role="search"
-      aria-label="课程搜索"
-      className="course-search"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSearch(String(new FormData(event.currentTarget).get("q") ?? "").trim());
-      }}
-    >
-      <input
-        type="search"
-        name="q"
-        aria-label="搜索课程"
-        placeholder="搜索课程"
-        defaultValue={query}
-        autoFocus={focus}
-      />
-      <button type="submit" aria-label="搜索" className="course-search-submit">
-        <SearchIcon />
-      </button>
-    </form>
-  );
-}
-
-export function CourseSearch() {
-  const navigate = useNavigate();
-  const location = useRouterState({ select: (state) => state.location });
-  const dialog = useRef<HTMLDialogElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const id = useId();
-  const query =
-    location.pathname === "/courses" && typeof location.search.q === "string"
-      ? location.search.q
-      : "";
-
-  function search(q: string) {
-    dialog.current?.close();
-    void navigate({ to: "/courses", search: { q: q || undefined } });
-  }
-
-  return (
-    <div className="course-search-control">
-      <div className="course-search-desktop">
-        <SearchForm key={location.href} query={query} onSearch={search} />
-      </div>
-      <button
-        type="button"
-        className="course-search-submit course-search-trigger"
-        aria-label="打开课程搜索"
-        aria-haspopup="dialog"
-        aria-controls={id}
-        ref={trigger}
-        onClick={() => dialog.current?.showModal()}
-      >
-        <SearchIcon />
-      </button>
-      <dialog
-        id={id}
-        ref={dialog}
-        className="course-search-dialog"
-        aria-label="搜索课程"
-        onKeyDownCapture={(event) => {
-          if (event.key !== "Escape") return;
-          event.preventDefault();
-          event.currentTarget.close();
-        }}
-        onClose={(event) => {
-          event.currentTarget.querySelector("form")?.reset();
-          trigger.current?.focus({ preventScroll: true });
-        }}
-      >
-        <SearchForm key={location.href} query="" onSearch={search} focus />
-        <button
-          type="button"
-          className="button button-secondary"
-          onClick={() => dialog.current?.close()}
-        >
-          取消
-        </button>
-      </dialog>
-    </div>
   );
 }

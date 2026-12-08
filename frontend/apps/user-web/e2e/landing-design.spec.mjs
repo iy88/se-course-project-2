@@ -11,17 +11,20 @@ test("landing has a single branded home entry, honest discovery, and a shared fo
   await expect(page.getByRole("link", { name: "首页", exact: true })).toHaveCount(0);
   const hero = page.locator(".landing-hero");
   await expect(hero.getByRole("link")).toHaveCount(1);
-  const signIn = hero.getByRole("link", { name: "登录", exact: true });
-  await expect(signIn).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const browseCourses = hero.getByRole("link", { name: "浏览课程", exact: true });
+  await expect(browseCourses).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(page.getByText("暂无公开课程。")).toBeVisible();
   await page.getByText("不登录能看什么？").click();
   await expect(page.getByText("可以浏览公开首页。")).toBeVisible();
   await expect(page.getByRole("contentinfo")).toHaveText("© 课笺");
 
-  await signIn.click();
+  await browseCourses.click();
+  await expect(page).toHaveURL(/\/courses$/);
+  await expect(page.getByRole("heading", { name: "课程目录" })).toBeVisible();
+  await page.getByRole("banner").getByRole("link", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "登录" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "主导航" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "课笺首页", exact: true })).toBeVisible();
 });
 
@@ -61,27 +64,23 @@ test("mobile hamburger opens a full-screen drawer with the brand centered", asyn
   await expect(menu).toBeHidden();
 });
 
-test("mobile search can be dismissed after typing without leaving the page", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+test("unfinished course search and questions have no actionable entry", async ({ page }) => {
   await createAccountDouble().attach(page);
   await page.goto("/");
-  const search = page.getByRole("button", { name: "打开课程搜索" });
-  const dialog = page.getByRole("dialog", { name: "搜索课程" });
-  const input = dialog.getByRole("searchbox");
-  await search.click();
-  await expect(input).toBeFocused();
-  await input.fill("数据结构");
-  await dialog.getByRole("button", { name: "取消" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(search).toBeFocused();
-  await expect(page).toHaveURL(/\/$/);
-  await search.click();
-  await expect(input).toHaveValue("");
-  await input.fill("数据结构");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await expect(search).toBeFocused();
-  await expect(page.getByRole("dialog", { name: "导航" })).toHaveCount(0);
+  const header = page.getByRole("banner");
+  await expect(header.getByRole("searchbox")).toHaveCount(0);
+  await expect(header.getByRole("link", { name: "问答" })).toHaveCount(0);
+  await expect(page.getByText("课程问答 · 功能预览")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(header.getByRole("button", { name: "打开课程搜索" })).toHaveCount(0);
+  await header.getByRole("button", { name: "打开导航" }).click();
+  const menu = page.getByRole("dialog", { name: "导航" });
+  await expect(menu.getByRole("link", { name: "问答" })).toHaveCount(0);
+
+  await page.goto("/courses?q=数据结构");
+  await expect(page.getByRole("heading", { name: "课程目录" })).toBeVisible();
+  await expect(page.getByText("没有找到匹配的课程。")).toHaveCount(0);
 });
 
 test("the signed-in home goes to the personal dashboard without invented history", async ({

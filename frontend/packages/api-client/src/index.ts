@@ -184,8 +184,11 @@ function accountLifecycleMethods(request: AccountRequest) {
   return {
     register: (body: Schemas["RegisterAccountRequest"], token: string) =>
       request<Schemas["AccountSummary"]>("/accounts", entryWrite(body, token)),
-    activateInvitation: (body: Schemas["ActivateInvitationRequest"], token: string) =>
-      request<Schemas["AccountSummary"]>("/account/invitations/activate", entryWrite(body, token)),
+    activateInvitation: (body: Schemas["ActivateInvitationRequest"], entryCsrfToken: string) =>
+      request<Schemas["AccountSummary"]>(
+        "/account/invitations/activate",
+        entryWrite(body, entryCsrfToken),
+      ),
     requestEntryCode: (body: Schemas["EntryVerificationRequest"], token: string) =>
       request<Schemas["VerificationCooldown"]>(
         "/account/email-verifications",

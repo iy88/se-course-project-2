@@ -37,6 +37,10 @@ export function entryPathOf(identity: Identity): AppPath {
 
 const publicPaths: readonly AppPath[] = ["/", "/login"];
 
+export function normalizeEntryPath(pathname: string): string {
+  return pathname.replace(/\/+$/, "") || "/";
+}
+
 /** Paths that require a restored identity; the shell uses this to leave guarded content. */
 export const protectedPaths: readonly AppPath[] = [
   "/dashboard",
@@ -77,7 +81,7 @@ export function canEnter(identity: Identity, path: AppPath): boolean {
  * unknown route, refused capability) falls back to the identity's own entry path.
  */
 export function resolvePostLoginPath(identity: Identity, requested: string | undefined): AppPath {
-  const target = requested?.split("?")[0];
+  const target = requested ? normalizeEntryPath(requested.split("?")[0]) : undefined;
   if (target && isProtectedPath(target) && canEnter(identity, target)) {
     return target;
   }

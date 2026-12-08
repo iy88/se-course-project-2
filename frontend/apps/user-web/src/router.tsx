@@ -67,28 +67,16 @@ const homeRoute = createRoute({
 const coursesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/courses",
-  validateSearch: (search: Record<string, unknown>): { category?: string; q?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { category?: string } => ({
     category: typeof search.category === "string" ? search.category : undefined,
-    q: typeof search.q === "string" ? search.q.trim() || undefined : undefined,
   }),
   component: CourseResults,
 });
 
 function CourseResults() {
   const search = coursesRoute.useSearch();
-  return <CoursesPage category={search.category} q={search.q} />;
+  return <CoursesPage category={search.category} />;
 }
-
-const questionsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/questions",
-  component: () => (
-    <section className="page">
-      <h1>课程问答</h1>
-      <p className="section-empty">课程问答暂未开放。</p>
-    </section>
-  ),
-});
 
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -208,7 +196,6 @@ export function createAppRouter(queryClient: QueryClient) {
   const routeTree = rootRoute.addChildren([
     homeRoute,
     coursesRoute,
-    questionsRoute,
     loginRoute,
     registrationRoute,
     recoveryRoute,

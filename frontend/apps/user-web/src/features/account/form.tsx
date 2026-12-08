@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type InputHTMLAttributes,
 } from "react";
-import { toast } from "sonner";
+import { toast } from "@project2/ui/notifications";
 
 export function Field({
   label,

@@ -240,6 +240,13 @@ async function avatarFilePicker(page, avatar) {
     const canvas = document.createElement("canvas");
     canvas.width = 400;
     canvas.height = 280;
+    const drawing = canvas.getContext("2d");
+    drawing.fillStyle = "#dbeafe";
+    drawing.fillRect(0, 0, 400, 280);
+    drawing.fillStyle = "#2563eb";
+    drawing.beginPath();
+    drawing.arc(200, 140, 82, 0, 2 * Math.PI);
+    drawing.fill();
     return canvas.toDataURL("image/png").split(",")[1];
   });
   return async function selectAvatar() {
@@ -328,6 +335,7 @@ test("binds an avatar only after signed upload and confirmation; delete sends th
   await selectAvatar();
   const cropper = page.getByRole("dialog", { name: "裁剪头像" });
   await expect(cropper).toBeVisible();
+  await page.screenshot({ path: info.outputPath("avatar-crop.png") });
   await page.keyboard.press("Escape");
   await expect(cropper).toHaveCount(0);
   await expect(avatar).toBeFocused();

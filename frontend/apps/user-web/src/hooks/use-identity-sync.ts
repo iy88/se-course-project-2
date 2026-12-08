@@ -7,6 +7,7 @@ import {
   identityQuery,
   identityQueryKey,
   isProtectedPath,
+  normalizeEntryPath,
   subscribeIdentityEvents,
   type Identity,
 } from "../identity";
@@ -32,7 +33,7 @@ export function useIdentitySync() {
     setUnauthorizedHandler(() => {
       queryClient.setQueryData(identityQueryKey, null);
       clearProtectedCaches(queryClient);
-      const path = router.state.location.pathname;
+      const path = normalizeEntryPath(router.state.location.pathname);
       if (isProtectedPath(path)) {
         void router.navigate({ to: "/login", search: { redirect: path } });
       }

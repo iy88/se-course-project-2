@@ -17,14 +17,14 @@ function HomeHero({ pending }: { pending: boolean }) {
       <div className="site-width hero-inner">
         <div className="hero-copy">
           <h1>选一门课，开始学</h1>
-          <p>按课程找讲义和课件。遇到不懂的地方，也可以直接问。</p>
+          <p>从课程目录开始，按学科浏览课程。</p>
           {pending ? (
             <Link to="/pending" className="button hero-action">
               查看审核状态
             </Link>
           ) : (
-            <Link to="/login" search={{}} className="button hero-action">
-              登录
+            <Link to="/courses" search={{}} className="button hero-action">
+              浏览课程
             </Link>
           )}
         </div>
@@ -38,9 +38,9 @@ function CourseQuestionsPreview() {
   return (
     <section id="questions" className="landing-feature">
       <div>
-        <p className="feature-kicker">课程问答</p>
+        <p className="feature-kicker">课程问答 · 功能预览</p>
         <h2>看不懂的地方，直接问</h2>
-        <p>课笺会标出参考章节，你可以点开看原文。</p>
+        <p>回答会附上相关章节，方便回看原文。</p>
       </div>
       <img
         className="feature-example"
@@ -60,7 +60,7 @@ function LandingFeatures() {
       <CourseQuestionsPreview />
       <section className="landing-feature feature-reverse">
         <div>
-          <p className="feature-kicker">学习进度</p>
+          <p className="feature-kicker">学习进度 · 功能预览</p>
           <h2>上次学到哪，这次接着学</h2>
           <p>不用翻找，打开课程就能回到上次的位置。</p>
         </div>

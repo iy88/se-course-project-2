@@ -1,4 +1,4 @@
-import { toast } from "sonner";
+import { toast } from "@project2/ui/notifications";
 import { ApiError } from "@project2/api-client";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -48,16 +48,6 @@ export function useSignInForm(redirectTo: string | undefined) {
     },
   });
 
-  function validate(): string | undefined {
-    if (email.trim().length === 0) return "请输入邮箱。";
-    if (!email.includes("@")) return "邮箱格式不正确。";
-    if (password.length === 0) return "请输入密码。";
-    if (passwordMinLength !== undefined && password.length < passwordMinLength) {
-      return `密码至少 ${passwordMinLength} 个字符。`;
-    }
-    return undefined;
-  }
-
   function clearError() {
     if (errorToast.current !== undefined) toast.dismiss(errorToast.current);
     setEntryExpired(false);
@@ -66,12 +56,7 @@ export function useSignInForm(redirectTo: string | undefined) {
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     clearError();
-    const message = validate();
-    if (message) {
-      errorToast.current = toast.error(message);
-    } else {
-      signIn.mutate();
-    }
+    signIn.mutate();
   }
 
   function refreshEntryContext() {
@@ -88,6 +73,7 @@ export function useSignInForm(redirectTo: string | undefined) {
     entryExpired,
     entryContext,
     signingIn: signIn.isPending,
+    passwordMinLength,
     submit,
     refreshEntryContext,
   };

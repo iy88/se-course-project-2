@@ -21,20 +21,45 @@ test("a valid account signs in and lands on its entry page", async ({ page }) =>
   await expect(page.getByRole("button", { name: "账号菜单：示例学生" })).toBeVisible();
 });
 
-test("wrong credentials show the credential error and keep the visitor on the form", async ({
-  page,
-}) => {
+test("local field validation stays with the invalid input", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
-
   await page.goto("/login");
-  await fillCredentials(page, "student@example.test", "wrong-password-1");
+  const email = page.getByLabel("邮箱");
+  const submit = page.getByRole("button", { name: "登录", exact: true });
 
-  await expect(page.locator('[data-sonner-toast][data-type="error"]')).toContainText(
-    "邮箱或密码不正确。",
-  );
+  await email.fill("invalid-address");
+  await submit.click();
+
+  await expect(email).toBeFocused();
+  expect(await email.evaluate((field) => field.validity.typeMismatch)).toBe(true);
+  await expect(page.getByText("邮箱或密码不正确。")).toHaveCount(0);
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+});
+
+test("a shared credential notice leaves the form and values in place", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  await page.goto("/login");
+
+  const form = page.locator(".auth-card form");
+  const email = page.getByLabel("邮箱");
+  const password = page.getByLabel("密码");
+  await email.fill("student@example.test");
+  await password.fill("wrong-password-1");
+  const initialPosition = await form.boundingBox();
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+
+  const notifications = page.getByRole("region", { name: "通知" });
+  const message = notifications.getByText("邮箱或密码不正确。");
+  await expect(message).toBeVisible();
+  await expect.poll(() => form.boundingBox()).toEqual(initialPosition);
+  await expect(email).toHaveValue("student@example.test");
+  await expect(password).toHaveValue("wrong-password-1");
   await expect(page).toHaveURL(/\/login$/);
   await expect(refreshEntryButton(page)).toHaveCount(0);
+  await notifications.getByRole("button", { name: "关闭通知" }).click();
+  await expect(message).toHaveCount(0);
 });
 
 test("a disabled account is refused with its own message", async ({ page }) => {
