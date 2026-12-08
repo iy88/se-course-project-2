@@ -1,0 +1,105 @@
+package io.github.iy88.project2.account.verification;
+
+import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.core.async.message.MessageEnvelope;
+import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
+import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
+import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
+import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
+import io.github.iy88.project2.rabbitmq.RabbitPublisher;
+import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+
+import java.time.Clock;
+import java.time.Duration;
+import org.slf4j.LoggerFactory;
+import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
+import org.springframework.scheduling.annotation.Scheduled;
+
+public class AccountVerificationMessaging implements AutoCloseable {
+    private final AccountVerificationOutbox outbox;
+    private final AccountVerificationStore store;
+    private final AccountVerificationDelivery delivery;
+    private final CachingConnectionFactory publishConnection;
+    private final CachingConnectionFactory consumeConnection;
+    private final Clock clock;
+    private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
+    private final OutboxPublisher publisher;
+    private final RabbitPushConsumer consumer;
+    private SimpleMessageListenerContainer container;
+
+    public AccountVerificationMessaging(AccountVerificationOutbox outbox, AccountVerificationStore store,
+            AccountVerificationDelivery delivery, CachingConnectionFactory publishConnection,
+            CachingConnectionFactory consumeConnection, Clock clock) {
+        this.outbox = outbox;
+        this.store = store;
+        this.delivery = delivery;
+        this.publishConnection = publishConnection;
+        this.consumeConnection = consumeConnection;
+        this.clock = clock;
+        publisher = new OutboxPublisher(outbox.store(),
+                new OutboxRabbitTransport(new RabbitPublisher(publishConnection), Duration.ofSeconds(3)), codec);
+        consumer = new RabbitPushConsumer(consumeConnection);
+    }
+
+    @Scheduled(fixedDelay = 1000, scheduler = "accountVerificationScheduler")
+    void publishDue() {
+        // Recovery for retries and notifications missed while the listener was disconnected.
+        publishImmediately();
+    }
+
+    public synchronized void publishImmediately() {
+        var epoch = outbox.openEpoch();
+        if (epoch.isEmpty()) {
+            return;
+        }
+        try {
+            publisher.publishDue(epoch.get(), 10, clock.instant());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    public synchronized void startConsumer() {
+        if (container != null) {
+            return;
+        }
+        container = consumer.start(AccountVerificationOutbox.QUEUE, 2, 2, this::process);
+    }
+
+    DeliveryDisposition process(ReceivedMessage message) {
+        MessageEnvelope envelope;
+        try {
+            envelope = codec.decode(message.body());
+        } catch (IllegalArgumentException invalid) {
+            return DeliveryDisposition.STALE;
+        }
+        if (!envelope.messageId().equals(message.messageId())
+                || !outbox.isCurrent(envelope)) {
+            return DeliveryDisposition.STALE;
+        }
+        try {
+            return delivery.deliver(envelope.eventOrTaskId());
+        } catch (RuntimeException failure) {
+            LoggerFactory.getLogger(AccountVerificationMessaging.class)
+                    .warn("Account verification delivery will retry");
+            return DeliveryDisposition.DEFERRED;
+        }
+    }
+
+    @Scheduled(fixedDelay = 60000, scheduler = "accountVerificationScheduler")
+    void cleanup() {
+        store.cleanExpired(clock.instant());
+    }
+
+    @Override
+    public synchronized void close() {
+        if (container != null) {
+            container.stop();
+            container.destroy();
+            container = null;
+        }
+        consumeConnection.destroy();
+        publishConnection.destroy();
+    }
+}

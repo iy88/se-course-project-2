@@ -1,7 +1,43 @@
 package io.github.iy88.project2.account;
 
+import io.github.iy88.project2.account.admin.AccountAdministration;
+import io.github.iy88.project2.account.admin.AdminAccountRepository;
+import io.github.iy88.project2.account.admin.AdminTeacherInvitationRepository;
+import io.github.iy88.project2.account.enrollment.AccountEnrollment;
+import io.github.iy88.project2.account.kernel.AccountEntity;
+import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
+import io.github.iy88.project2.account.kernel.AccountIdentityOutbox;
+import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
+import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
+import io.github.iy88.project2.account.kernel.AccountLifecycleViews;
+import io.github.iy88.project2.account.kernel.AccountPasswordHash;
+import io.github.iy88.project2.account.kernel.AccountSessionIdentity;
+import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
+import io.github.iy88.project2.account.profile.AccountAvatarCleanup;
+import io.github.iy88.project2.account.profile.AccountAvatarCleanupRepository;
+import io.github.iy88.project2.account.profile.AccountAvatarStorage;
+import io.github.iy88.project2.account.profile.AvatarContentTest;
+import io.github.iy88.project2.account.profile.AvatarUploads;
+import io.github.iy88.project2.account.profile.OwnAccountProfile;
+import io.github.iy88.project2.account.session.AccountConfiguration;
+import io.github.iy88.project2.account.session.AccountSessionRevoker;
+import io.github.iy88.project2.account.verification.AccountVerificationRepository;
+import io.github.iy88.project2.postgresql.JpaConsumerReceiptStore;
+import io.github.iy88.project2.postgresql.JpaOutboxStore;
+import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
+import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
+import io.github.iy88.project2.account.teacher.TeacherApplicationRepository;
+import io.github.iy88.project2.account.teacher.TeacherApplications;
+import io.github.iy88.project2.account.verification.AccountEmailCodes;
+import io.github.iy88.project2.account.verification.AccountVerificationSettings;
+import io.github.iy88.project2.core.async.message.MessageIntent;
+import io.github.iy88.project2.core.async.outbox.OutboxStore;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.core.security.access.AccessLevel;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -15,7 +51,10 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.sql.Statement;
+import java.time.Instant;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,16 +68,16 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import io.github.iy88.project2.core.async.MessageIntent;
-import io.github.iy88.project2.core.security.AccessLevel;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mockito.ArgumentCaptor;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -127,12 +166,17 @@ class AccountPersistenceIT {
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.register(JpaIntegrationConfiguration.class, AccountConfiguration.class, AccountLifecycleRepository.class,
-                TeacherApplicationRepository.class, AccountIdentityEvents.class, TeacherApplications.class,
+                AdminAccountRepository.class, AdminTeacherInvitationRepository.class, TeacherApplicationRepository.class,
+                AccountIdentityEvents.class, TeacherApplications.class,
                 AccountAdministration.class, OwnAccountProfile.class, AccountEnrollment.class, AvatarUploads.class,
-                PendingAdminInvitations.class);
+                PendingAdminInvitations.class, AccountAvatarCleanup.class, AccountAvatarCleanupRepository.class,
+                AccountVerificationRepository.class, JpaRuntimeStateStore.class, PostgresOutboxNotification.class,
+                JpaOutboxStore.class, JpaConsumerReceiptStore.class);
         context.registerBean(AccountIdentityOutbox.class, () -> mock(AccountIdentityOutbox.class));
         context.registerBean(AccountSessionRevoker.class, () -> mock(AccountSessionRevoker.class));
         context.registerBean(AccountEmailCodes.class, () -> mock(AccountEmailCodes.class));
+        context.registerBean(AccountVerificationSettings.class,
+                () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)));
         context.registerBean(AccountAvatarStorage.class, () -> mock(AccountAvatarStorage.class));
         context.refresh();
         return context;
@@ -140,6 +184,7 @@ class AccountPersistenceIT {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
+    @EntityScan(basePackages = {"io.github.iy88.project2.account", "io.github.iy88.project2.postgresql"})
     static class JpaIntegrationConfiguration {
     }
 
@@ -168,6 +213,12 @@ class AccountPersistenceIT {
         var found = accounts.search("student@", AccountSessionIdentity.Role.TEACHER, null, null,
                 new AccountLifecycleViews.PageQuery(1, 20, "createdAt", true));
         assertThat(found.items()).singleElement().satisfies(value -> assertThat(value.accountId()).isEqualTo(student));
+        var all = accounts.search(null, null, null, null,
+                new AccountLifecycleViews.PageQuery(1, 20, "createdAt", true));
+        assertThat(all.total()).isGreaterThanOrEqualTo(4);
+        var blank = accounts.search("   ", null, null, null,
+                new AccountLifecycleViews.PageQuery(1, 20, "createdAt", true));
+        assertThat(blank.total()).isEqualTo(all.total());
         var disabled = accounts.setStatus(admin, student, AccountSessionIdentity.AccountStatus.DISABLED,
                 approved.account().revision(), null);
         assertThat(disabled.accessLevel()).isEqualTo("DISABLED");
@@ -184,7 +235,205 @@ class AccountPersistenceIT {
         assertThat(profiles.update(student, "新昵称", enabled.revision()).displayName()).isEqualTo("新昵称");
         assertEvents(context, student);
         assertEnrollment(context, jdbc, admin);
+        assertTeacherInvitationList(context, jdbc, admin);
         assertAvatar(context, student, admin);
+        assertConcurrentInvitationCreation(context, jdbc, admin);
+        assertConcurrentAvatarCleanup(context, jdbc);
+        assertJpaBusinessAndOutboxAtomicity(context, jdbc, student, admin);
+    }
+
+    private static void assertConcurrentInvitationCreation(AnnotationConfigApplicationContext context,
+            JdbcTemplate jdbc, UUID admin) throws Exception {
+        var enrollment = context.getBean(AccountEnrollment.class);
+        var codes = context.getBean(AccountEmailCodes.class);
+        String email = "concurrent-invite@example.test";
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            await(release);
+            return null;
+        }).when(codes).initialInvitation(org.mockito.ArgumentMatchers.eq(email),
+                org.mockito.ArgumentMatchers.eq(AccountEmailCodes.Purpose.INVITE_TEACHER),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> enrollment.inviteTeacher(admin, email).invitationId());
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            var second = pool.submit(() -> enrollment.inviteTeacher(admin, email).invitationId());
+            release.countDown();
+            assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo(second.get(10, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+        }
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM public.account_invitation
+                WHERE email_normalized = ? AND invitation_status = 'PENDING'
+                """, Integer.class, email)).isEqualTo(1);
+    }
+
+    private static void assertTeacherInvitationList(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
+            UUID admin) {
+        UUID acceptedAccount = jdbc.queryForObject(
+                "SELECT id FROM public.account WHERE email_normalized = ?", UUID.class, "invite@example.test");
+        Instant past = Instant.now().minusSeconds(3600);
+        Instant future = Instant.now().plusSeconds(3600);
+        jdbc.update("""
+                INSERT INTO public.account_invitation
+                    (id, email_normalized, role, inviter_account_id, invitation_status, created_at, expires_at)
+                VALUES (?, ?, 'TEACHER', ?, 'PENDING', ?, ?)
+                """, UUID.randomUUID(), "pending-teacher@example.test", admin, Timestamp.from(past),
+                Timestamp.from(future));
+        jdbc.update("""
+                INSERT INTO public.account_invitation
+                    (id, email_normalized, role, inviter_account_id, invitation_status, created_at, expires_at)
+                VALUES (?, ?, 'TEACHER', ?, 'EXPIRED', ?, ?)
+                """, UUID.randomUUID(), "expired-teacher@example.test", admin, Timestamp.from(past),
+                Timestamp.from(past.plusSeconds(60)));
+        jdbc.update("""
+                INSERT INTO public.account_invitation
+                    (id, email_normalized, role, inviter_account_id, invitation_status, created_at, expires_at)
+                VALUES (?, ?, 'TEACHER', ?, 'PENDING', ?, ?)
+                """, UUID.randomUUID(), "lapsed-teacher@example.test", admin, Timestamp.from(past.minusSeconds(60)),
+                Timestamp.from(past));
+        jdbc.update("""
+                INSERT INTO public.account_invitation
+                    (id, email_normalized, role, inviter_account_id, invitation_status, created_at, expires_at)
+                VALUES (?, ?, 'TEACHER', ?, 'CANCELLED', ?, ?)
+                """, UUID.randomUUID(), "cancelled-teacher@example.test", admin, Timestamp.from(past),
+                Timestamp.from(future));
+        jdbc.update("""
+                INSERT INTO public.account_invitation
+                    (id, email_normalized, role, inviter_account_id, invitation_status, created_at, expires_at,
+                     accepted_at, accepted_account_id)
+                VALUES (?, ?, 'TEACHER', ?, 'ACCEPTED', ?, ?, ?, ?)
+                """, UUID.randomUUID(), "accepted-teacher@example.test", admin, Timestamp.from(past),
+                Timestamp.from(future), Timestamp.from(past.plusSeconds(30)), acceptedAccount);
+
+        var accounts = context.getBean(AccountAdministration.class);
+        var page = new AccountLifecycleViews.PageQuery(1, 20, "createdAt", true);
+        var all = accounts.teacherInvitations(null, page);
+        assertThat(all.items()).extracting(AccountLifecycleViews.TeacherInvitation::invitationStatus)
+                .contains(AccountLifecycleViews.TeacherInvitationStatus.PENDING,
+                        AccountLifecycleViews.TeacherInvitationStatus.EXPIRED,
+                        AccountLifecycleViews.TeacherInvitationStatus.CANCELLED,
+                        AccountLifecycleViews.TeacherInvitationStatus.ACCEPTED);
+        assertThat(accounts.teacherInvitations(AccountLifecycleViews.TeacherInvitationStatus.PENDING, page).items())
+                .extracting(AccountLifecycleViews.TeacherInvitation::email)
+                .doesNotContain("lapsed-teacher@example.test");
+        assertThat(accounts.teacherInvitations(AccountLifecycleViews.TeacherInvitationStatus.PENDING, page).items())
+                .allSatisfy(value -> assertThat(value.invitationStatus())
+                        .isEqualTo(AccountLifecycleViews.TeacherInvitationStatus.PENDING));
+        assertThat(accounts.teacherInvitations(AccountLifecycleViews.TeacherInvitationStatus.EXPIRED, page).items())
+                .extracting(AccountLifecycleViews.TeacherInvitation::email)
+                .contains("lapsed-teacher@example.test");
+        assertThat(accounts.teacherInvitations(AccountLifecycleViews.TeacherInvitationStatus.EXPIRED, page).items())
+                .allSatisfy(value -> assertThat(value.invitationStatus())
+                        .isEqualTo(AccountLifecycleViews.TeacherInvitationStatus.EXPIRED));
+    }
+
+    private static void assertConcurrentAvatarCleanup(AnnotationConfigApplicationContext context, JdbcTemplate jdbc)
+            throws Exception {
+        String firstKey = "account/avatar/processed/concurrent-" + UUID.randomUUID() + ".png";
+        String secondKey = "account/avatar/processed/concurrent-" + UUID.randomUUID() + ".png";
+        var now = Instant.now().minusSeconds(60);
+        jdbc.update("INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)",
+                UUID.randomUUID(), firstKey, Timestamp.from(now));
+        jdbc.update("INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)",
+                UUID.randomUUID(), secondKey, Timestamp.from(now));
+        var cleanup = context.getBean(AccountAvatarCleanup.class);
+        var storage = context.getBean(AccountAvatarStorage.class);
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> {
+                await(start);
+                cleanup.cleanupOne();
+                return null;
+            });
+            var second = pool.submit(() -> {
+                await(start);
+                cleanup.cleanupOne();
+                return null;
+            });
+            start.countDown();
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM public.account_avatar_cleanup WHERE object_key IN (?, ?)
+                """, Integer.class, firstKey, secondKey)).isZero();
+        verify(storage, times(2)).delete(org.mockito.ArgumentMatchers.anyString());
+
+        String deduplicated = "account/avatar/processed/dedupe-" + UUID.randomUUID() + ".png";
+        var cleanupRows = context.getBean(AccountAvatarCleanupRepository.class);
+        cleanupRows.enqueue(deduplicated, Instant.now());
+        cleanupRows.enqueue(deduplicated, Instant.now().plusSeconds(60));
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM public.account_avatar_cleanup WHERE object_key = ?
+                """, Integer.class, deduplicated)).isEqualTo(1);
+
+        String deferredKey = "account/avatar/processed/deferred-" + UUID.randomUUID() + ".png";
+        jdbc.update("INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)",
+                UUID.randomUUID(), deferredKey, Timestamp.from(Instant.now().minusSeconds(1)));
+        doThrow(io.github.iy88.project2.account.kernel.AccountLifecycleFailure.unavailable())
+                .doThrow(io.github.iy88.project2.account.kernel.AccountLifecycleFailure.unavailable())
+                .doNothing().when(storage).delete(deferredKey);
+        cleanup.cleanupOne();
+        assertThat(attempts(jdbc, deferredKey)).isEqualTo(1);
+        jdbc.update("UPDATE public.account_avatar_cleanup SET available_at = ? WHERE object_key = ?",
+                Timestamp.from(Instant.now().minusSeconds(1)), deferredKey);
+        cleanup.cleanupOne();
+        assertThat(attempts(jdbc, deferredKey)).isEqualTo(2);
+        jdbc.update("UPDATE public.account_avatar_cleanup SET available_at = ? WHERE object_key = ?",
+                Timestamp.from(Instant.now().minusSeconds(1)), deferredKey);
+        cleanup.cleanupOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM public.account_avatar_cleanup WHERE object_key = ?
+                """, Integer.class, deferredKey)).isZero();
+    }
+
+    private static int attempts(JdbcTemplate jdbc, String objectKey) {
+        return jdbc.queryForObject("SELECT attempts FROM public.account_avatar_cleanup WHERE object_key = ?",
+                Integer.class, objectKey);
+    }
+
+    private static void assertJpaBusinessAndOutboxAtomicity(AnnotationConfigApplicationContext context,
+            JdbcTemplate jdbc, UUID student, UUID admin) {
+        var entities = context.getBean(jakarta.persistence.EntityManager.class);
+        var outboxStore = context.getBean(OutboxStore.class);
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("outbox", (AccountIdentityOutbox) outboxStore::persist);
+        var events = new AccountIdentityEvents(entities, context.getBean(RuntimeStateStore.class),
+                beans.getBeanProvider(AccountIdentityOutbox.class));
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        int statusChanges = jdbc.queryForObject("SELECT count(*) FROM public.account_status_change", Integer.class);
+        int identityChanges = jdbc.queryForObject("SELECT count(*) FROM public.identity_change", Integer.class);
+        int deliveries = jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class);
+        int outbox = jdbc.queryForObject("SELECT count(*) FROM public.async_outbox", Integer.class);
+        transactions.executeWithoutResult(status -> events.statusChange(
+                entities.find(AccountEntity.class, student), entities.find(AccountEntity.class, admin),
+                AccountSessionIdentity.AccountStatus.DISABLED, "committed together", Instant.now()));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.account_status_change", Integer.class))
+                .isEqualTo(statusChanges + 1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change", Integer.class))
+                .isEqualTo(identityChanges + 1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
+                .isEqualTo(deliveries + 2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.async_outbox", Integer.class))
+                .isEqualTo(outbox + 2);
+        transactions.executeWithoutResult(status -> {
+            events.statusChange(entities.find(AccountEntity.class, student),
+                    entities.find(AccountEntity.class, admin), AccountSessionIdentity.AccountStatus.DISABLED,
+                    "rolled back together", Instant.now());
+            status.setRollbackOnly();
+        });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.account_status_change", Integer.class))
+                .isEqualTo(statusChanges + 1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change", Integer.class))
+                .isEqualTo(identityChanges + 1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
+                .isEqualTo(deliveries + 2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.async_outbox", Integer.class))
+                .isEqualTo(outbox + 2);
     }
 
     private static void assertStatusReplay(AccountAdministration accounts, JdbcTemplate jdbc, UUID admin, UUID student,
@@ -340,6 +589,7 @@ class AccountPersistenceIT {
             throws IOException {
         var avatars = context.getBean(AvatarUploads.class);
         var profiles = context.getBean(OwnAccountProfile.class);
+        var administration = context.getBean(AccountAdministration.class);
         var storage = context.getBean(AccountAvatarStorage.class);
         var bytes = AvatarContentTest.samplePng();
         when(storage.signUpload(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("image/png"),
@@ -358,12 +608,15 @@ class AccountPersistenceIT {
         assertThat(confirmed.uploadReceiptId()).isEqualTo(ticket.uploadId());
         var bound = avatars.bind(student, confirmed.uploadReceiptId(), profiles.get(student).revision());
         assertThat(bound.hasAvatar()).isTrue();
+        assertThat(administration.get(student).hasAvatar()).isTrue();
         when(storage.signRead(org.mockito.ArgumentMatchers.endsWith(ticket.uploadId() + ".png"),
                 org.mockito.ArgumentMatchers.any())).thenReturn("https://oss.example.test/avatar");
         assertThat(avatars.read(student).url()).isEqualTo("https://oss.example.test/avatar");
+        assertThat(avatars.readForAdministration(student).url()).isEqualTo("https://oss.example.test/avatar");
         avatars.delete(student, bound.revision());
         var fallback = profiles.get(student);
         assertThat(fallback.hasAvatar()).isFalse();
+        assertThat(administration.get(student).hasAvatar()).isFalse();
         assertThatThrownBy(() -> avatars.read(student)).isInstanceOfSatisfying(AccountLifecycleFailure.class,
                 error -> assertThat(error.code()).isEqualTo("AVATAR_NOT_FOUND"));
         avatars.delete(student, fallback.revision());

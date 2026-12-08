@@ -11,9 +11,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 @Component
-class RequestCorrelation extends OncePerRequestFilter {
-    static final String ATTRIBUTE = RequestCorrelation.class.getName();
-    static final String HEADER = "X-Request-Id";
+public class RequestCorrelation extends OncePerRequestFilter {
+    public static final String ATTRIBUTE = RequestCorrelation.class.getName();
+    public static final String HEADER = "X-Request-Id";
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {

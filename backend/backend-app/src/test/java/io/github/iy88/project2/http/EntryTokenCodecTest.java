@@ -1,5 +1,7 @@
 package io.github.iy88.project2.http;
 
+import io.github.iy88.project2.account.session.EntryTokenCodec;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 

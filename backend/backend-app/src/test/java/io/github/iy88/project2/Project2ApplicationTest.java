@@ -1,5 +1,7 @@
 package io.github.iy88.project2;
 
+import io.github.iy88.project2.account.verification.MockAccountDelivery;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -11,7 +13,6 @@ import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import com.zaxxer.hikari.HikariDataSource;
-import io.github.iy88.project2.http.MockAccountDelivery;
 import io.lettuce.core.api.StatefulRedisConnection;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;

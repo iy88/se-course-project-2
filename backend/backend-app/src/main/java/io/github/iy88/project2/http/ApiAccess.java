@@ -1,6 +1,6 @@
 package io.github.iy88.project2.http;
 
-import io.github.iy88.project2.core.security.AccessLevel;
+import io.github.iy88.project2.core.security.access.AccessLevel;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;

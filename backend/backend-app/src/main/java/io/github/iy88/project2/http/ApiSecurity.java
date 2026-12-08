@@ -1,7 +1,8 @@
 package io.github.iy88.project2.http;
 
-import io.github.iy88.project2.core.security.AccessLevel;
-import io.github.iy88.project2.core.security.SessionAccess;
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.core.security.session.SessionAccess;
+
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -18,12 +19,12 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 @Component
-class ApiSecurity implements HandlerInterceptor {
+public class ApiSecurity implements HandlerInterceptor {
 
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
     private final ObjectProvider<SessionAccess> access;
 
-    ApiSecurity(ObjectProvider<SessionAccess> access) {
+    public ApiSecurity(ObjectProvider<SessionAccess> access) {
         this.access = access;
     }
 
@@ -59,7 +60,7 @@ class ApiSecurity implements HandlerInterceptor {
         return true;
     }
 
-    void checkSession(HttpServletRequest request, boolean write, AccessLevel minimum) {
+    public void checkSession(HttpServletRequest request, boolean write, AccessLevel minimum) {
         String token = cookie(request, SessionAccess.SESSION_COOKIE);
         if (token == null) {
             throw unauthenticated();
@@ -87,7 +88,7 @@ class ApiSecurity implements HandlerInterceptor {
         return sessions;
     }
 
-    static void checkOrigin(HttpServletRequest request) {
+    public static void checkOrigin(HttpServletRequest request) {
         // The deployment gateway supplies the trusted external scheme, host and port.
         URI target = new ServletServerHttpRequest(request).getURI();
         String authority = target.getRawAuthority();
@@ -100,7 +101,7 @@ class ApiSecurity implements HandlerInterceptor {
         }
     }
 
-    static String cookie(HttpServletRequest request, String name) {
+    public static String cookie(HttpServletRequest request, String name) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) {
             return null;
@@ -110,7 +111,7 @@ class ApiSecurity implements HandlerInterceptor {
                 ? matches.getFirst().getValue() : null;
     }
 
-    static String header(HttpServletRequest request, String name) {
+    public static String header(HttpServletRequest request, String name) {
         var values = request.getHeaders(name);
         if (!values.hasMoreElements()) {
             return null;

@@ -9,8 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import io.github.iy88.project2.core.security.AccessLevel;
-import io.github.iy88.project2.core.security.SessionAccess;
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.core.security.session.SessionAccess;
 import jakarta.servlet.http.Cookie;
 import java.util.List;
 import java.util.Optional;
@@ -46,6 +46,7 @@ class ApiContractTest {
                 .addFilters(new RequestCorrelation())
                 .build();
         when(sessions.resolve("student")).thenReturn(Optional.of(identity(AccessLevel.STUDENT)));
+        when(sessions.resolve("pending")).thenReturn(Optional.of(identity(AccessLevel.PENDING_TEACHER)));
         when(sessions.resolve("admin")).thenReturn(Optional.of(identity(AccessLevel.ADMIN)));
         when(sessions.matchesSessionCsrf("admin", "admin-csrf")).thenReturn(true);
         when(sessions.matchesEntryCsrf("entry", "entry-csrf")).thenReturn(true);
@@ -61,6 +62,7 @@ class ApiContractTest {
                 .andExpect(jsonPath("$.items[0].name").value("Example"))
                 .andExpect(jsonPath("$.total").value(1))
                 .andReturn().getResponse();
+        mvc.perform(get(EXAMPLES).cookie(session("pending"))).andExpect(status().isOk());
         assertThat(UUID.fromString(result.getHeader("X-Request-Id"))).isNotNull();
         var actual = mapper.readTree(result.getContentAsByteArray());
         try (var openApi = getClass().getResourceAsStream("/contracts/examples.openapi.json")) {
