@@ -4,15 +4,21 @@ type AccountRole = components["schemas"]["AccountRole"];
 type AccountStatus = components["schemas"]["AccountStatus"];
 type TeacherQualificationStatus = components["schemas"]["TeacherQualificationStatus"];
 type ApplicationStatus = components["schemas"]["TeacherApplicationStatus"];
+type TeacherInvitationStatus = components["schemas"]["TeacherInvitationStatus"];
 
-export const accountSorts = ["createdAt,desc", "createdAt,asc", "displayName,asc"] as const;
+export const accountSorts = [
+  "createdAt,desc",
+  "createdAt,asc",
+  "displayName,asc",
+  "displayName,desc",
+] as const;
 export const applicationSorts = ["submittedAt,asc", "submittedAt,desc"] as const;
 export const pageSizes = [10, 20, 50] as const;
 
 export type AccountSearch = {
   page: number;
   size: number;
-  sort: (typeof accountSorts)[number];
+  sort?: (typeof accountSorts)[number];
   query?: string;
   role?: AccountRole;
   teacherQualificationStatus?: TeacherQualificationStatus;
@@ -22,8 +28,14 @@ export type AccountSearch = {
 export type ApplicationSearch = {
   page: number;
   size: number;
-  sort: (typeof applicationSorts)[number];
+  sort?: (typeof applicationSorts)[number];
   applicationStatus?: ApplicationStatus;
+};
+
+export type InvitationSearch = {
+  page: number;
+  size: number;
+  invitationStatus?: TeacherInvitationStatus;
 };
 
 const roles: readonly AccountRole[] = ["STUDENT", "TEACHER", "ADMIN"];
@@ -35,6 +47,12 @@ const qualificationStatuses: readonly TeacherQualificationStatus[] = [
   "REJECTED",
 ];
 const applicationStatuses: readonly ApplicationStatus[] = ["PENDING", "APPROVED", "REJECTED"];
+export const invitationStatuses: readonly TeacherInvitationStatus[] = [
+  "PENDING",
+  "ACCEPTED",
+  "CANCELLED",
+  "EXPIRED",
+];
 
 function positiveInteger(value: unknown, fallback: number): number {
   const parsed = typeof value === "number" ? value : Number(value);
@@ -56,16 +74,12 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }
 
-function sortOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
-  return oneOf(value, allowed) ?? fallback;
-}
-
 /** Query-string form of the account list; unknown or malformed values fall back to first page. */
 export function parseAccountSearch(search: Record<string, unknown>): AccountSearch {
   return {
     page: positiveInteger(search.page, 1),
     size: pageSize(search.size),
-    sort: sortOf(search.sort, accountSorts, "createdAt,desc"),
+    sort: oneOf(search.sort, accountSorts),
     query: text(search.query),
     role: oneOf(search.role, roles),
     teacherQualificationStatus: oneOf(search.teacherQualificationStatus, qualificationStatuses),
@@ -78,8 +92,17 @@ export function parseApplicationSearch(search: Record<string, unknown>): Applica
   return {
     page: positiveInteger(search.page, 1),
     size: pageSize(search.size),
-    sort: sortOf(search.sort, applicationSorts, "submittedAt,asc"),
+    sort: oneOf(search.sort, applicationSorts),
     applicationStatus: oneOf(search.applicationStatus, applicationStatuses),
+  };
+}
+
+/** Query-string form of the teacher invitation history. */
+export function parseInvitationSearch(search: Record<string, unknown>): InvitationSearch {
+  return {
+    page: positiveInteger(search.page, 1),
+    size: pageSize(search.size),
+    invitationStatus: oneOf(search.invitationStatus, invitationStatuses),
   };
 }
 
@@ -91,7 +114,7 @@ export type RestoreTarget =
   | { kind: "account-detail"; accountId: string }
   | { kind: "applications"; search: ApplicationSearch }
   | { kind: "application-detail"; applicationId: string }
-  | { kind: "invite-teacher" };
+  | { kind: "invite-teacher"; search: InvitationSearch };
 
 function pathOf(target: string): string {
   const index = target.indexOf("?");
@@ -122,7 +145,7 @@ export function parseRestoreTarget(requested: string | undefined): RestoreTarget
     return { kind: "applications", search: parseApplicationSearch(query) };
   }
   if (path === "/invite-teacher") {
-    return { kind: "invite-teacher" };
+    return { kind: "invite-teacher", search: parseInvitationSearch(query) };
   }
   const account = /^\/accounts\/([^/]+)$/u.exec(path);
   if (account && uuidPattern.test(account[1])) {

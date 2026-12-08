@@ -1,6 +1,8 @@
 import { toast } from "@project2/ui/notifications";
+import { BackLinkLabel } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { AccountAvatar } from "../components/Avatar";
 import { LoadingScreen } from "../components/StatusPanel";
 import {
   useApplication,
@@ -8,7 +10,7 @@ import {
   type ApplicationRecord,
   type DecisionAction,
 } from "../hooks/use-applications";
-import { applicationSourceLabels, applicationStatusLabels, formatDateTime } from "../labels";
+import { applicationStatusLabels, fieldLabels, formatDateTime } from "../labels";
 import { apiErrorMessage, isConflict } from "../messages";
 
 function row(label: string, value: string) {
@@ -20,20 +22,34 @@ function row(label: string, value: string) {
   );
 }
 
+function applicantAvatar(application: ApplicationRecord) {
+  return (
+    <div className="detail-row">
+      <dt>{fieldLabels.avatar}</dt>
+      <dd>
+        <AccountAvatar account={application.applicant} size="detail" />
+      </dd>
+    </div>
+  );
+}
+
 /** Applicant, status and statement come first; supporting fields follow. */
 function ApplicationFacts({ application }: { application: ApplicationRecord }) {
   return (
     <dl className="detail">
-      {row("申请人", application.applicant.displayName)}
-      {row("状态", applicationStatusLabels[application.applicationStatus])}
-      {application.statement ? row("申请说明", application.statement) : null}
-      {row("邮箱", application.applicant.email)}
-      {row("来源", applicationSourceLabels[application.source])}
-      {row("提交时间", formatDateTime(application.submittedAt))}
-      {application.decidedAt ? row("决定时间", formatDateTime(application.decidedAt)) : null}
-      {application.decidedBy ? row("决定人", application.decidedBy.displayName) : null}
-      {application.rejectionReason ? row("驳回理由", application.rejectionReason) : null}
-      {row("修订号", String(application.revision))}
+      {applicantAvatar(application)}
+      {row(fieldLabels.displayName, application.applicant.displayName)}
+      {row(fieldLabels.email, application.applicant.email)}
+      {row(fieldLabels.applicationStatus, applicationStatusLabels[application.applicationStatus])}
+      {application.statement ? row(fieldLabels.statement, application.statement) : null}
+      {row(fieldLabels.submittedAt, formatDateTime(application.submittedAt))}
+      {application.decidedAt
+        ? row(fieldLabels.decidedAt, formatDateTime(application.decidedAt))
+        : null}
+      {application.decidedBy ? row(fieldLabels.decidedBy, application.decidedBy.displayName) : null}
+      {application.rejectionReason
+        ? row(fieldLabels.rejectionReason, application.rejectionReason)
+        : null}
     </dl>
   );
 }
@@ -202,9 +218,9 @@ export function ApplicationDetailPage({ applicationId }: { applicationId: string
         <Link
           to="/teacher-applications"
           search={{ page: 1, size: 20, sort: "submittedAt,asc" }}
-          className="link"
+          className="back-link"
         >
-          返回申请列表
+          <BackLinkLabel />
         </Link>
       </div>
       <ApplicationFacts application={value} />

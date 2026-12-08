@@ -1,34 +1,169 @@
 import { toast } from "@project2/ui/notifications";
+import { BackLinkLabel } from "@project2/ui/shell";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import type { components } from "@project2/api-client";
-import { useInviteTeacher } from "../hooks/use-invitation";
-import { formatDateTime, invitationStatusLabel } from "../labels";
+import { Pagination } from "../components/Pagination";
+import { RefreshButton } from "../components/RefreshButton";
+import { EmptyState, LoadingScreen } from "../components/StatusPanel";
+import { useInviteTeacher, useTeacherInvitations } from "../hooks/use-invitation";
+import { fieldLabels, formatDateTime, invitationStatusLabel } from "../labels";
 import { apiErrorMessage } from "../messages";
+import { invitationStatuses, pageSizes, type InvitationSearch } from "../search";
 
-type Invitation = components["schemas"]["TeacherInvitation"];
+type InvitationPage = components["schemas"]["TeacherInvitationViewPage"];
+type InvitationStatus = components["schemas"]["TeacherInvitationStatus"];
 
-export function InviteTeacherPage() {
+function InvitationFilterForm({
+  search,
+  onApply,
+  onRefresh,
+}: {
+  search: InvitationSearch;
+  onApply: (status?: InvitationStatus) => void;
+  onRefresh: () => void;
+}) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = new FormData(event.currentTarget).get("invitationStatus");
+    onApply(
+      typeof value === "string" && (invitationStatuses as readonly string[]).includes(value)
+        ? (value as InvitationStatus)
+        : undefined,
+    );
+  }
+
+  return (
+    <form className="filters" key={search.invitationStatus ?? "ALL"} onSubmit={submit}>
+      <label className="field">
+        <span>邀请状态</span>
+        <select name="invitationStatus" defaultValue={search.invitationStatus ?? ""}>
+          <option value="">全部</option>
+          {invitationStatuses.map((value) => (
+            <option key={value} value={value}>
+              {invitationStatusLabel(value)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="filters-actions">
+        <button type="submit" className="button button-primary">
+          查询
+        </button>
+      </div>
+      <RefreshButton onClick={onRefresh} />
+    </form>
+  );
+}
+
+function InvitationRows({
+  page,
+  onPage,
+  onSize,
+}: {
+  page: InvitationPage;
+  onPage: (next: number) => void;
+  onSize: (next: number) => void;
+}) {
+  return (
+    <>
+      <div
+        className="table-scroll"
+        role="region"
+        aria-labelledby="teacher-invitations-caption"
+        tabIndex={0}
+      >
+        <table className="table">
+          <caption id="teacher-invitations-caption" className="visually-hidden">
+            教师邀请记录
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">{fieldLabels.email}</th>
+              <th scope="col">邀请状态</th>
+              <th scope="col">邀请时间</th>
+              <th scope="col">到期时间</th>
+              <th scope="col">激活时间</th>
+              <th scope="col">{fieldLabels.actions}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {page.items.map((invitation) => (
+              <tr key={invitation.invitationId}>
+                <td>{invitation.email}</td>
+                <td>{invitationStatusLabel(invitation.invitationStatus)}</td>
+                <td>{formatDateTime(invitation.createdAt)}</td>
+                <td>{formatDateTime(invitation.expiresAt)}</td>
+                <td>{invitation.acceptedAt ? formatDateTime(invitation.acceptedAt) : "—"}</td>
+                <td>
+                  {invitation.acceptedAccountId ? (
+                    <Link
+                      to="/accounts/$accountId"
+                      params={{ accountId: invitation.acceptedAccountId }}
+                      className="link-button"
+                    >
+                      查看账号
+                    </Link>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Pagination
+        page={page.page}
+        size={page.size}
+        total={page.total}
+        onPage={onPage}
+        sizes={pageSizes}
+        onSize={onSize}
+      />
+    </>
+  );
+}
+
+export function InviteTeacherPage({ search }: { search: InvitationSearch }) {
+  const navigate = useNavigate();
   const invite = useInviteTeacher();
+  const invitations = useTeacherInvitations(search);
   const [email, setEmail] = useState("");
-  const [invitation, setInvitation] = useState<Invitation | undefined>(undefined);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
-      const created = await invite.mutateAsync(email.trim());
-      setInvitation(created);
+      await invite.mutateAsync(email.trim());
+      setEmail("");
       // A 202 means accepted: the invitation mail is delivered asynchronously by the server.
       toast.info("邀请已提交。");
+      await navigate({
+        to: "/invite-teacher",
+        search: { page: 1, size: search.size },
+      });
     } catch (failure) {
       toast.error(apiErrorMessage(failure));
     }
   }
 
+  const go = (next: Partial<InvitationSearch>) =>
+    void navigate({
+      to: "/invite-teacher",
+      search: { ...search, ...next },
+    });
+
   return (
     <section className="panel">
       <div className="panel-heading">
         <h2>邀请教师</h2>
-        <p className="panel-hint">受邀教师通过邮件链接激活账号；邮件由服务端异步送达。</p>
+        <Link
+          to="/teacher-applications"
+          search={{ page: 1, size: 20, sort: "submittedAt,asc" }}
+          className="back-link"
+        >
+          <BackLinkLabel />
+        </Link>
       </div>
       <form className="filters" onSubmit={submit}>
         <label className="field field-wide">
@@ -46,21 +181,30 @@ export function InviteTeacherPage() {
           </button>
         </div>
       </form>
-      {invitation ? (
-        <dl className="detail">
-          <div className="detail-row">
-            <dt>邀请编号</dt>
-            <dd>{invitation.invitationId}</dd>
-          </div>
-          <div className="detail-row">
-            <dt>邀请状态</dt>
-            <dd>{invitationStatusLabel(invitation.status)}</dd>
-          </div>
-          <div className="detail-row">
-            <dt>到期时间</dt>
-            <dd>{formatDateTime(invitation.expiresAt)}</dd>
-          </div>
-        </dl>
+      <h3>邀请记录</h3>
+      <InvitationFilterForm
+        search={search}
+        onApply={(invitationStatus) => go({ invitationStatus, page: 1 })}
+        onRefresh={() => void invitations.refetch()}
+      />
+      {invitations.isPending ? <LoadingScreen label="正在加载邀请记录…" /> : null}
+      {invitations.isError ? (
+        <div className="notice notice-error" role="alert">
+          {apiErrorMessage(invitations.error, "邀请记录加载失败，请重试。")}
+          <button type="button" className="link-button" onClick={() => void invitations.refetch()}>
+            重试
+          </button>
+        </div>
+      ) : null}
+      {invitations.data && invitations.data.items.length === 0 ? (
+        <EmptyState>暂无邀请记录。</EmptyState>
+      ) : null}
+      {invitations.data && invitations.data.items.length > 0 ? (
+        <InvitationRows
+          page={invitations.data}
+          onPage={(page) => go({ page })}
+          onSize={(size) => go({ page: 1, size })}
+        />
       ) : null}
     </section>
   );

@@ -1,17 +1,14 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import type { FormEvent } from "react";
-import { ListControls } from "../components/ListControls";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { AccountAvatar } from "../components/Avatar";
 import { Pagination } from "../components/Pagination";
+import { RefreshButton } from "../components/RefreshButton";
+import { SortButtons, type SortState } from "../components/SortButtons";
 import { EmptyState, LoadingScreen } from "../components/StatusPanel";
 import { useApplications, type ApplicationPage } from "../hooks/use-applications";
-import {
-  applicationSourceLabels,
-  applicationStatusLabels,
-  formatDateTime,
-  sortLabel,
-} from "../labels";
+import { applicationStatusLabels, fieldLabels, formatDateTime } from "../labels";
 import { apiErrorMessage } from "../messages";
-import { applicationSorts, pageSizes, type ApplicationSearch } from "../search";
+import { pageSizes, type ApplicationSearch } from "../search";
 
 const statusOptions = ["PENDING", "APPROVED", "REJECTED"] as const;
 
@@ -24,9 +21,11 @@ function statusField(value: FormDataEntryValue | null): ApplicationSearch["appli
 function ApplicationFilterForm({
   search,
   onApply,
+  onRefresh,
 }: {
   search: ApplicationSearch;
   onApply: (status: ApplicationSearch["applicationStatus"]) => void;
+  onRefresh: () => void;
 }) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -52,41 +51,96 @@ function ApplicationFilterForm({
           查询
         </button>
       </div>
+      <RefreshButton onClick={onRefresh} />
     </form>
   );
 }
 
+type SortField = "submittedAt";
+type LocalSort = SortState<SortField>;
+
+function parseSort(value?: string): LocalSort | undefined {
+  const [field, direction] = value?.split(",") ?? [];
+  return field === "submittedAt" && (direction === "asc" || direction === "desc")
+    ? { field, direction }
+    : undefined;
+}
+
+function sortToken(sort: LocalSort | undefined): ApplicationSearch["sort"] {
+  return sort ? (`${sort.field},${sort.direction}` as ApplicationSearch["sort"]) : undefined;
+}
+
 function ApplicationRows({
   page,
+  sort,
+  onSort,
   onPage,
+  onSize,
 }: {
   page: ApplicationPage;
+  sort?: LocalSort;
+  onSort: (next?: LocalSort) => void;
   onPage: (next: number) => void;
+  onSize: (next: number) => void;
 }) {
+  const items = useMemo(() => {
+    if (!sort) return page.items;
+    return [...page.items].sort((left, right) => {
+      const compared = Date.parse(left.submittedAt) - Date.parse(right.submittedAt);
+      const directed = sort.direction === "asc" ? compared : -compared;
+      return directed || left.applicationId.localeCompare(right.applicationId);
+    });
+  }, [page.items, sort]);
+
   return (
     <>
-      <div className="table-scroll">
+      <div
+        className="table-scroll"
+        role="region"
+        aria-labelledby="applications-table-caption"
+        tabIndex={0}
+      >
         <table className="table">
+          <caption id="applications-table-caption" className="visually-hidden">
+            教师资格申请列表
+          </caption>
           <thead>
             <tr>
-              <th scope="col">申请人</th>
-              <th scope="col">邮箱</th>
-              <th scope="col">来源</th>
-              <th scope="col">状态</th>
-              <th scope="col">提交时间</th>
-              <th scope="col">修订号</th>
-              <th scope="col">操作</th>
+              <th scope="col">{fieldLabels.displayName}</th>
+              <th scope="col">{fieldLabels.email}</th>
+              <th scope="col">{fieldLabels.applicationStatus}</th>
+              <th
+                scope="col"
+                aria-sort={
+                  sort?.field === "submittedAt"
+                    ? sort.direction === "asc"
+                      ? "ascending"
+                      : "descending"
+                    : undefined
+                }
+              >
+                <SortButtons
+                  field="submittedAt"
+                  label={fieldLabels.submittedAt}
+                  sort={sort}
+                  onSort={onSort}
+                />
+              </th>
+              <th scope="col">{fieldLabels.actions}</th>
             </tr>
           </thead>
           <tbody>
-            {page.items.map((application) => (
+            {items.map((application) => (
               <tr key={application.applicationId}>
-                <td>{application.applicant.displayName}</td>
+                <td>
+                  <span className="identity-cell">
+                    <AccountAvatar account={application.applicant} />
+                    <span>{application.applicant.displayName}</span>
+                  </span>
+                </td>
                 <td>{application.applicant.email}</td>
-                <td>{applicationSourceLabels[application.source]}</td>
                 <td>{applicationStatusLabels[application.applicationStatus]}</td>
                 <td>{formatDateTime(application.submittedAt)}</td>
-                <td>{application.revision}</td>
                 <td>
                   <Link
                     to="/teacher-applications/$applicationId"
@@ -101,35 +155,73 @@ function ApplicationRows({
           </tbody>
         </table>
       </div>
-      <Pagination page={page.page} size={page.size} total={page.total} onPage={onPage} />
+      <Pagination
+        page={page.page}
+        size={page.size}
+        total={page.total}
+        onPage={onPage}
+        sizes={pageSizes}
+        onSize={onSize}
+      />
     </>
   );
 }
 
 export function ApplicationsPage({ search }: { search: ApplicationSearch }) {
   const navigate = useNavigate();
-  const applications = useApplications({ ...search });
+  const [sort, setSort] = useState(() => parseSort(search.sort));
+  const [querySearch, setQuerySearch] = useState<ApplicationSearch>(() => ({ ...search }));
+  const [requestRevision, setRequestRevision] = useState(0);
+  const latestSearch = useRef(search);
+  const queryScope = JSON.stringify({
+    page: search.page,
+    size: search.size,
+    applicationStatus: search.applicationStatus,
+  });
+  const applications = useApplications({ ...querySearch, requestRevision });
+
+  useEffect(() => {
+    latestSearch.current = search;
+  }, [search]);
+  useEffect(() => setSort(parseSort(search.sort)), [search.sort]);
+  useEffect(() => setQuerySearch({ ...latestSearch.current }), [queryScope]);
+
   const go = (next: Partial<ApplicationSearch>) =>
-    void navigate({ to: "/teacher-applications", search: { ...search, ...next } });
+    void navigate({
+      to: "/teacher-applications",
+      search: { ...search, sort: sortToken(sort), ...next },
+    });
+  const refresh = () => {
+    const next = { ...search, sort: sortToken(sort) };
+    setQuerySearch(next);
+    setRequestRevision((revision) => revision + 1);
+    void navigate({ to: "/teacher-applications", search: next });
+  };
+  const changeSort = (next?: LocalSort) => {
+    setSort(next);
+    const url = new URL(window.location.href);
+    const token = sortToken(next);
+    if (token) {
+      url.searchParams.set("sort", token);
+    } else {
+      url.searchParams.delete("sort");
+    }
+    window.history.replaceState(window.history.state, "", url);
+  };
 
   return (
     <section className="panel">
       <div className="panel-heading">
         <h2>教师资格申请</h2>
-        <p className="panel-hint">按申请状态筛选，进入详情后批准或带理由驳回。</p>
+        <Link to="/invite-teacher" search={{ page: 1, size: 20 }} className="button">
+          邀请教师
+        </Link>
       </div>
+      <p className="panel-hint">按申请状态筛选，进入详情后批准或带理由驳回。</p>
       <ApplicationFilterForm
         search={search}
         onApply={(applicationStatus) => go({ applicationStatus, page: 1 })}
-      />
-      <ListControls
-        size={search.size}
-        sort={search.sort}
-        sizes={pageSizes}
-        sorts={applicationSorts}
-        onSize={(size) => go({ page: 1, size })}
-        onSort={(sort) => go({ page: 1, sort })}
-        sortLabelOf={sortLabel}
+        onRefresh={refresh}
       />
       {applications.isPending ? <LoadingScreen label="正在加载申请…" /> : null}
       {applications.isError ? (
@@ -144,7 +236,13 @@ export function ApplicationsPage({ search }: { search: ApplicationSearch }) {
         <EmptyState>没有符合条件的申请。</EmptyState>
       ) : null}
       {applications.data && applications.data.items.length > 0 ? (
-        <ApplicationRows page={applications.data} onPage={(page) => go({ page })} />
+        <ApplicationRows
+          page={applications.data}
+          sort={sort}
+          onSort={changeSort}
+          onPage={(page) => go({ page })}
+          onSize={(size) => go({ page: 1, size })}
+        />
       ) : null}
     </section>
   );

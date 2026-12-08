@@ -11,7 +11,8 @@ export type ApplicationFilters = {
   applicationStatus?: ApplicationStatus;
   page: number;
   size: number;
-  sort: string;
+  sort?: string;
+  requestRevision?: number;
 };
 
 export function submittedApplicationFilters(filters: ApplicationFilters) {
@@ -19,12 +20,18 @@ export function submittedApplicationFilters(filters: ApplicationFilters) {
     ...(filters.applicationStatus ? { applicationStatus: filters.applicationStatus } : {}),
     page: filters.page,
     size: filters.size,
-    sort: filters.sort,
+    ...(filters.sort ? { sort: filters.sort } : {}),
   };
 }
 
 export function applicationsQueryKey(filters: ApplicationFilters) {
-  return protectedQueryKey("teacher-applications", "list", submittedApplicationFilters(filters));
+  return protectedQueryKey(
+    "teacher-applications",
+    "list",
+    filters.requestRevision
+      ? { ...submittedApplicationFilters(filters), requestRevision: filters.requestRevision }
+      : submittedApplicationFilters(filters),
+  );
 }
 
 export function applicationQueryKey(applicationId: string) {
@@ -35,6 +42,7 @@ export function useApplications(filters: ApplicationFilters) {
   return useQuery({
     queryKey: applicationsQueryKey(filters),
     queryFn: () => api.adminAccounts.listApplications(submittedApplicationFilters(filters)),
+    placeholderData: (previousData) => previousData,
     retry: false,
   });
 }

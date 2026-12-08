@@ -1,12 +1,19 @@
 import { toast } from "@project2/ui/notifications";
+import { BackLinkLabel } from "@project2/ui/shell";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ApiError, type components } from "@project2/api-client";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
-import { LoadingScreen } from "../components/StatusPanel";
+import { LoadingScreen, Notice } from "../components/StatusPanel";
 import { InviteLinkForm } from "../components/InviteLinkForm";
-import { entryContextQuery } from "../identity";
+import {
+  clearProtectedCaches,
+  entryContextQuery,
+  identityQueryKey,
+  publishIdentityEvent,
+  type Identity,
+} from "../identity";
 import { limitOf } from "../limits";
 import { apiErrorMessage } from "../messages";
 
@@ -18,18 +25,12 @@ function validToken(token?: string) {
 
 function useActivationToken(incomingToken?: string) {
   const navigate = useNavigate();
-  const search = useRouterState({
-    select: ({ location }) =>
-      location.pathname.replace(/\/$/u, "") === "/activate" ? location.searchStr : "",
-  });
-  const [token, setToken] = useState(() => validToken(incomingToken));
+  const token = validToken(incomingToken);
 
   useEffect(() => {
-    if (!search) return;
-    setToken(validToken(incomingToken));
-    // Remove the credential from browser history; only this page retains it until navigation.
-    void navigate({ to: "/activate", search: {}, replace: true, resetScroll: false });
-  }, [incomingToken, navigate, search]);
+    if (token) return;
+    void navigate({ to: "/sign-in", search: {}, replace: true, resetScroll: false });
+  }, [navigate, token]);
 
   return token;
 }
@@ -42,16 +43,25 @@ function FieldError({ id, message }: { id: string; message: string }) {
   );
 }
 
+function ActivationHeader({ title, lead }: { title: string; lead: string }) {
+  return (
+    <>
+      <h2>{title}</h2>
+      <p className="panel-hint">{lead}</p>
+    </>
+  );
+}
+
 function ActivationForm({
   token,
   entry,
-  onResend,
   refreshEntry,
+  refreshStatus,
 }: {
   token: string;
   entry: EntryContext;
-  onResend: () => void;
   refreshEntry: () => void;
+  refreshStatus: () => Promise<unknown>;
 }) {
   const navigate = useNavigate();
   const client = useQueryClient();
@@ -77,10 +87,31 @@ function ActivationForm({
         { token, inviteRole: "ADMIN", displayName, password },
         entry.csrfToken,
       );
+      const current = client.getQueryData<Identity | null>(identityQueryKey);
+      try {
+        await api.account.signOut();
+      } catch (failure) {
+        if (!(failure instanceof ApiError && failure.status === 401)) {
+          toast.error(apiErrorMessage(failure, "账号已激活，但当前登录状态未能清除。"));
+        }
+      }
+      client.setQueryData(identityQueryKey, null);
+      clearProtectedCaches(client);
       await client.invalidateQueries({ queryKey: entryContextQuery.queryKey, refetchType: "none" });
+      if (current) {
+        publishIdentityEvent({ type: "signed-out", issuedAt: current.session.issuedAt });
+      }
       toast.success("管理员账号已激活，请登录。");
       await navigate({ to: "/sign-in", search: {}, replace: true });
     } catch (failure) {
+      if (failure instanceof ApiError && failure.code === "EMAIL_VERIFICATION_INVALID") {
+        // The retained token may have expired or been consumed while the form was open.
+        try {
+          await refreshStatus();
+        } catch {
+          // Keep the rejection visible even when the status recheck is temporarily unavailable.
+        }
+      }
       if (failure instanceof ApiError && failure.code === "CSRF_INVALID") refreshEntry();
       toast.error(apiErrorMessage(failure));
     } finally {
@@ -135,55 +166,137 @@ function ActivationForm({
       <button className="button button-primary" type="submit" disabled={pending}>
         {pending ? "正在激活…" : "激活账号"}
       </button>
-      <button className="link-button" type="button" disabled={pending} onClick={onResend}>
-        重新获取邀请链接
-      </button>
     </form>
+  );
+}
+
+function AdminInvitationFlow({
+  token,
+  entry,
+  refreshEntry,
+}: {
+  token: string;
+  entry: EntryContext;
+  refreshEntry: () => void;
+}) {
+  const [nextRequestAt, setNextRequestAt] = useState(0);
+  const status = useQuery({
+    queryKey: ["account", "invitation-status", token] as const,
+    queryFn: () => {
+      if (!token) throw new Error("Invitation token is not ready.");
+      return api.account.inspectInvitation({ token }, entry.csrfToken);
+    },
+    retry: false,
+    staleTime: 0,
+  });
+
+  if (status.isPending) {
+    return (
+      <>
+        <ActivationHeader title="激活管理员账号" lead="正在检查邀请链接…" />
+        <LoadingScreen label="正在检查邀请链接…" />
+      </>
+    );
+  }
+
+  if (status.isError) {
+    return (
+      <>
+        <ActivationHeader title="暂时无法检查邀请链接" lead="请稍后重试。" />
+        <div className="notice notice-error" role="alert">
+          {apiErrorMessage(status.error, "暂时无法检查邀请链接，请重试。")}
+          <button type="button" className="link-button" onClick={() => void status.refetch()}>
+            重试
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  if (status.data.status === "ACTIVE" && status.data.inviteRole === "ADMIN") {
+    return (
+      <>
+        <ActivationHeader title="激活管理员账号" lead="设置昵称和密码，即可开通管理员账号。" />
+        <ActivationForm
+          token={token}
+          entry={entry}
+          refreshEntry={refreshEntry}
+          refreshStatus={() => status.refetch()}
+        />
+      </>
+    );
+  }
+
+  if (status.data.status === "EXPIRED" && status.data.inviteRole === "ADMIN") {
+    return (
+      <>
+        <ActivationHeader
+          title="重新获取管理员邀请链接"
+          lead="邀请链接已过期。请输入收到邀请的邮箱，我们会补发新的激活链接。"
+        />
+        <InviteLinkForm
+          token={token}
+          entryCsrfToken={entry.csrfToken}
+          refreshEntry={refreshEntry}
+          refreshStatus={() => status.refetch()}
+          nextRequestAt={nextRequestAt}
+          setNextRequestAt={setNextRequestAt}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <ActivationHeader
+        title="邀请链接不可用"
+        lead={
+          status.data.status === "INVALID"
+            ? "该邀请链接无效、已过期或已使用。请返回登录。"
+            : "该邀请链接不属于管理员账号，不能在这里激活。请返回登录。"
+        }
+      />
+      <Notice tone="error">请使用管理员邀请邮件中的链接。</Notice>
+    </>
   );
 }
 
 export function AdminActivationPage({ incomingToken }: { incomingToken?: string }) {
   const token = useActivationToken(incomingToken);
   const entry = useQuery(entryContextQuery);
-  const [sendLink, setSendLink] = useState(false);
-  const [nextRequestAt, setNextRequestAt] = useState(0);
-  const activeToken = sendLink ? undefined : token;
   const refreshEntry = () => void entry.refetch();
+
+  if (!token) {
+    return (
+      <section className="panel panel-narrow">
+        <LoadingScreen label="正在返回登录…" />
+      </section>
+    );
+  }
 
   return (
     <section className="panel panel-narrow">
-      <h2>{activeToken ? "激活管理员账号" : "重新获取管理员邀请链接"}</h2>
-      <p className="panel-hint">
-        {activeToken ? "设置昵称和密码，即可开通管理员账号。" : "请填写受邀邮箱。"}
-      </p>
       {entry.isPending ? (
-        <LoadingScreen label="正在准备激活…" />
+        <>
+          <ActivationHeader title="激活管理员账号" lead="正在准备激活…" />
+          <LoadingScreen label="正在准备激活…" />
+        </>
       ) : entry.isError ? (
-        <div className="notice notice-error" role="alert">
-          {apiErrorMessage(entry.error, "激活服务暂不可用，请重试。")}
-          <button type="button" className="link-button" onClick={refreshEntry}>
-            重试
-          </button>
-        </div>
-      ) : activeToken ? (
-        <ActivationForm
-          token={activeToken}
-          entry={entry.data}
-          onResend={() => setSendLink(true)}
-          refreshEntry={refreshEntry}
-        />
+        <>
+          <ActivationHeader title="暂时无法激活" lead="请稍后重试。" />
+          <div className="notice notice-error" role="alert">
+            {apiErrorMessage(entry.error, "暂时无法完成激活，请重试。")}
+            <button type="button" className="link-button" onClick={refreshEntry}>
+              重试
+            </button>
+          </div>
+        </>
       ) : (
-        <InviteLinkForm
-          entryCsrfToken={entry.data.csrfToken}
-          onBack={token ? () => setSendLink(false) : undefined}
-          refreshEntry={refreshEntry}
-          nextRequestAt={nextRequestAt}
-          setNextRequestAt={setNextRequestAt}
-        />
+        <AdminInvitationFlow token={token} entry={entry.data} refreshEntry={refreshEntry} />
       )}
       <div className="actions">
-        <Link to="/sign-in" search={{}} className="link">
-          返回登录
+        <Link to="/sign-in" search={{}} className="back-link">
+          <BackLinkLabel />
         </Link>
       </div>
     </section>

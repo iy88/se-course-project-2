@@ -35,7 +35,7 @@ function useRestoreNavigation() {
         });
         return;
       case "invite-teacher":
-        await navigate({ to: "/invite-teacher" });
+        await navigate({ to: "/invite-teacher", search: target.search });
         return;
       default:
         await navigate({ to: "/accounts", search: target.search });
