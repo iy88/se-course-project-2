@@ -25,7 +25,9 @@ test.describe("账号列表与启停", () => {
     await expect(page.locator("tbody .avatar")).toHaveCount(20);
     await expect(page.locator(".app-identity .avatar")).toBeVisible();
   });
+});
 
+test.describe("管理导航", () => {
   test("管理导航复用产品导航并支持移动菜单", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
@@ -56,7 +58,9 @@ test.describe("账号列表与启停", () => {
     await expect(page).toHaveURL(/\/teacher-applications/);
     await expect(menu).toBeHidden();
   });
+});
 
+test.describe("账号列表排序与筛选", () => {
   test("表头排序先在前端执行，刷新后才重新请求后端", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
@@ -129,7 +133,9 @@ test.describe("账号列表与启停", () => {
     await expect(page.locator("tbody tr")).toHaveCount(5);
     await expect(page).toHaveURL(/page=2/);
   });
+});
 
+test.describe("账号详情与启停", () => {
   test("详情展示字段并可停用账号", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.state.accounts.find(

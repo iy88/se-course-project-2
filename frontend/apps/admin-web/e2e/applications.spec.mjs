@@ -52,7 +52,9 @@ test.describe("教师资格审批", () => {
     );
     await expect(page.getByText("承担本学期的教学工作")).toBeVisible();
   });
+});
 
+test.describe("教师资格申请排序与邀请入口", () => {
   test("提交时间先在当前页排序，刷新后才重新请求后端", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
@@ -98,7 +100,9 @@ test.describe("教师资格审批", () => {
     await page.getByRole("link", { name: "返回" }).click();
     await expect(page).toHaveURL(/\/teacher-applications/);
   });
+});
 
+test.describe("教师资格审批", () => {
   test("批准后申请状态更新且列表刷新", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
