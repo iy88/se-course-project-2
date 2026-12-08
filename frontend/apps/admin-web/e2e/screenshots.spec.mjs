@@ -1,4 +1,4 @@
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 import { DISABLED_EMAIL, signIn } from "./support/flow.mjs";
 import { MOCK_PASSWORD } from "./support/admin-server.mjs";
@@ -45,7 +45,7 @@ test("非管理员拒绝页", async ({ page }) => {
   const server = await mockAdminApi(page);
   server.signInAs("STUDENT");
   await page.goto("/accounts");
-  await page.getByRole("heading", { name: "当前身份没有管理端权限" }).waitFor();
+  await page.getByRole("heading", { name: "当前账号无法进入管理端" }).waitFor();
   await shot(page, "05-forbidden");
 });
 
@@ -58,7 +58,7 @@ test("身份依赖故障", async ({ page }) => {
     message: "身份服务暂不可用。",
   });
   await page.goto("/accounts");
-  await page.getByRole("heading", { name: "身份服务暂不可用" }).waitFor();
+  await page.getByRole("heading", { name: "暂时无法确认登录状态" }).waitFor();
   await shot(page, "06-identity-unavailable");
 });
 
@@ -87,16 +87,16 @@ test("账号详情与启停", async ({ page }) => {
   await shot(page, "10-account-disabled");
 
   await page.goto(`/accounts/${server.accountIds.teacher}`);
-  await page.locator(".detail-row").filter({ hasText: "修订号" }).waitFor();
+  await page.getByRole("heading", { name: "账号详情" }).waitFor();
   server.bumpAccountRevision(server.accountIds.teacher);
   await page.getByRole("button", { name: "停用账号" }).click();
-  await page.getByText("数据已被其他操作更新，请刷新后重试。").waitFor();
+  await page.getByText("内容已更新，请刷新后重试。").waitFor();
   await shot(page, "11-account-revision-conflict");
 
   await page.goto(`/accounts/${server.accountIds.admin}`);
-  await page.getByRole("button", { name: "停用账号" }).click();
-  await page.getByText("管理员账号不能被停用。").waitFor();
-  await shot(page, "12-account-admin-target-refused");
+  await expect(page.getByLabel(/变更原因/)).toBeDisabled();
+  await expect(page.getByRole("button", { name: "停用账号" })).toBeDisabled();
+  await shot(page, "12-account-admin-target-disabled");
 });
 
 test("教师资格审批", async ({ page }) => {
@@ -152,7 +152,8 @@ test("退出后回到登录页", async ({ page }) => {
   server.signInAs("ADMIN");
   await page.goto("/accounts");
   await page.locator("table.table").waitFor();
-  await page.getByRole("button", { name: "退出" }).click();
+  await page.getByRole("button", { name: /账号菜单/ }).click();
+  await page.getByRole("button", { name: "退出登录" }).click();
   await page.getByRole("heading", { name: "管理员登录" }).waitFor();
   await shot(page, "22-signed-out");
 });
@@ -164,10 +165,12 @@ test("管理员激活与重新获取链接", async ({ page }) => {
   await page.getByLabel("昵称").waitFor();
   await shot(page, "25-activate-admin");
 
-  await page.getByRole("button", { name: "重新获取邀请链接" }).click();
+  invitations.expire();
+  await page.goto(`/activate?token=${ADMIN_TOKEN}`);
+  await page.getByRole("heading", { name: "重新获取管理员邀请链接" }).waitFor();
   await page.getByLabel("受邀邮箱").fill(INVITEE);
   await page.getByRole("button", { name: "发送邀请链接" }).click();
-  await page.getByText(/若该邮箱有有效邀请/).waitFor();
+  await page.getByText(/补发申请已提交/).waitFor();
   await shot(page, "26-resend-admin-invitation");
 
   await page.goto(`/activate?token=${invitations.currentToken}`);

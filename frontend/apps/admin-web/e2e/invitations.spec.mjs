@@ -2,21 +2,35 @@ import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 
 test.describe("教师邀请", () => {
-  test("提交邀请后返回邀请编号与到期时间", async ({ page }) => {
+  test("提交邀请后列表立即出现该邀请", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
     await page.goto("/invite-teacher");
     await expect(page.getByRole("heading", { name: "邀请教师" })).toBeVisible();
     await page.getByLabel("教师邮箱").fill("new.teacher@example.test");
     await page.getByRole("button", { name: "提交邀请" }).click();
-    // A-12 answers 202: the request is accepted, the mail is delivered asynchronously.
+    // A-12B answers 202: the request is accepted, the mail is delivered asynchronously.
     await expect(page.getByText("邀请已提交。")).toBeVisible();
-    await expect(page.locator(".detail-row").filter({ hasText: "邀请状态" })).toContainText(
-      "待激活",
-    );
-    await expect(page.locator(".detail-row").filter({ hasText: "到期时间" })).toContainText(
-      "(UTC+8)",
-    );
+    const table = page.getByRole("table", { name: "教师邀请记录" });
+    await expect(table.getByText("new.teacher@example.test")).toBeVisible();
+    await expect(table.getByText("待激活").first()).toBeVisible();
+  });
+
+  test("邀请列表默认展示全部状态并支持筛选", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.goto("/invite-teacher");
+    const table = page.getByRole("table", { name: "教师邀请记录" });
+    await expect(table.getByText("待激活")).toBeVisible();
+    await expect(table.getByText("已激活")).toBeVisible();
+    await expect(table.getByText("已过期")).toBeVisible();
+    await expect(table.getByText("已取消")).toBeVisible();
+
+    await page.getByLabel("邀请状态").selectOption("EXPIRED");
+    await page.getByRole("button", { name: "查询" }).click();
+    await expect(page).toHaveURL(/invitationStatus=EXPIRED/);
+    await expect(table.getByText("expired.teacher@example.test")).toBeVisible();
+    await expect(table.getByText("pending.teacher@example.test")).toHaveCount(0);
   });
 
   test("已存在账号的邮箱不能重复邀请", async ({ page }) => {

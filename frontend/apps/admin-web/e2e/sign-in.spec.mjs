@@ -33,7 +33,7 @@ test.describe("管理端登录", () => {
     await expect(page.locator("table.table")).toHaveCount(0);
   });
 
-  test("限流显示服务端给出的等待秒数且不自动重放", async ({ page }) => {
+  test("限流显示等待时间且不自动重放", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.failOnce("signIn", {
       status: 429,
@@ -46,7 +46,7 @@ test.describe("管理端登录", () => {
     await expect(page.getByRole("button", { name: "登录" })).toBeEnabled();
   });
 
-  test("登录依赖故障显示可重试状态", async ({ page }) => {
+  test("登录暂时无法完成时显示可重试状态", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.failOnce("signIn", {
       status: 503,
@@ -54,7 +54,7 @@ test.describe("管理端登录", () => {
       message: "身份服务暂不可用。",
     });
     await signIn(page);
-    await expect(page.getByText("身份服务暂不可用，请重试。").first()).toBeVisible();
+    await expect(page.getByText("暂时无法确认登录状态，请重试。").first()).toBeVisible();
     await expect(page.getByRole("heading", { name: "管理员登录" })).toBeVisible();
   });
 
@@ -66,9 +66,9 @@ test.describe("管理端登录", () => {
       message: "入口服务不可用。",
     });
     await page.goto("/sign-in");
-    await expect(page.getByText("服务暂不可用，请重试。")).toBeVisible();
+    await expect(page.getByText("当前操作暂不可用，请稍后重试。")).toBeVisible();
     await page.getByRole("button", { name: "重试" }).click();
-    await expect(page.getByText("服务暂不可用，请重试。")).toHaveCount(0);
+    await expect(page.getByText("当前操作暂不可用，请稍后重试。")).toHaveCount(0);
     await signIn(page);
     await expectAccountList(page);
   });

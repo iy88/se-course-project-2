@@ -59,11 +59,11 @@ test.describe("登录后恢复原管理深链", () => {
     await expectAccountList(page);
   });
 
-  test("已登录管理员打开登录页时直接进入请求的管理对象", async ({ page }) => {
+  test("已登录管理员打开登录页时回到管理入口", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
     await page.goto(`/sign-in?redirect=%2Faccounts%2F${server.accountIds.teacher}`);
-    await expect(page.getByRole("heading", { name: "账号详情" })).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/accounts/${server.accountIds.teacher}$`));
+    await expect(page.getByRole("heading", { name: "账号" })).toBeVisible();
+    await expect(page).toHaveURL(/\/accounts/);
   });
 });
