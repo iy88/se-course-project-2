@@ -9,21 +9,21 @@ const messagesByCode: Record<string, string> = {
   ACCOUNT_ENTRY_RATE_LIMITED: "尝试过于频繁，请稍后再试。",
   EMAIL_VERIFICATION_RATE_LIMITED: "发送过于频繁，请稍后再试。",
   AUTHENTICATION_REQUIRED: "需要重新登录。",
-  AUTHENTICATION_UNAVAILABLE: "身份服务暂不可用，请重试。",
-  DEPENDENCY_UNAVAILABLE: "服务暂不可用，请重试。",
-  FORBIDDEN: "当前身份没有该操作权限。",
-  REVISION_CONFLICT: "数据已被其他操作更新，请刷新后重试。",
+  AUTHENTICATION_UNAVAILABLE: "暂时无法确认登录状态，请重试。",
+  DEPENDENCY_UNAVAILABLE: "当前操作暂不可用，请稍后重试。",
+  FORBIDDEN: "当前账号没有此操作权限。",
+  REVISION_CONFLICT: "内容已更新，请刷新后重试。",
   TEACHER_APPLICATION_NOT_PENDING: "该申请已处理，不能再次决定。",
-  TEACHER_APPLICATION_NOT_FOUND: "申请不存在或不可见。",
+  TEACHER_APPLICATION_NOT_FOUND: "该申请不存在或已不可查看。",
   ACCOUNT_NOT_FOUND: "账号不存在。",
   ADMIN_ACCOUNT_DISABLE_FORBIDDEN: "管理员账号不能被停用。",
   EMAIL_IN_USE: "该邮箱已有账号，不能重复邀请。",
   INVITATION_CONFLICT: "该邮箱已有其他未完成的邀请。",
   EMAIL_VERIFICATION_INVALID: "邀请链接无效、已过期或已使用。请重新获取链接。",
-  NETWORK_ERROR: "网络连接失败，请重试。",
+  NETWORK_ERROR: "网络连接不稳定，请重试。",
 };
 
-const defaultMessage = "操作未完成，请重试。";
+const defaultMessage = "操作未完成，请稍后重试。";
 
 /**
  * Turns a failure into one sentence of operator-facing text. A rate limit only states the waiting

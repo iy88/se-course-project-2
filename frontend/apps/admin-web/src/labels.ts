@@ -4,8 +4,25 @@ type AccountRole = components["schemas"]["AccountRole"];
 type AccountStatus = components["schemas"]["AccountStatus"];
 type TeacherQualificationStatus = components["schemas"]["TeacherQualificationStatus"];
 type ApplicationStatus = components["schemas"]["TeacherApplicationStatus"];
-type ApplicationSource = components["schemas"]["AdminTeacherApplicationView"]["source"];
 type AccessLevel = components["schemas"]["AdminAccountView"]["accessLevel"];
+
+export const fieldLabels = {
+  avatar: "头像",
+  displayName: "昵称",
+  email: "邮箱",
+  role: "角色",
+  teacherQualificationStatus: "教师资格状态",
+  accountStatus: "账号状态",
+  applicationStatus: "申请状态",
+  statement: "申请说明",
+  createdAt: "创建时间",
+  updatedAt: "更新时间",
+  submittedAt: "提交时间",
+  decidedAt: "决定时间",
+  decidedBy: "决定人",
+  rejectionReason: "驳回原因",
+  actions: "操作",
+} as const;
 
 /**
  * Operator-facing wording for the values the API carries. The request keeps the published value
@@ -35,14 +52,9 @@ export const applicationStatusLabels: Record<ApplicationStatus, string> = {
   REJECTED: "已驳回",
 };
 
-export const applicationSourceLabels: Record<ApplicationSource, string> = {
-  SELF_APPLIED: "本人申请",
-  ADMIN_CREATED: "管理员创建",
-};
-
 export const accessLevelLabels: Record<AccessLevel, string> = {
   STUDENT: "学生",
-  PENDING_TEACHER: "待批教师",
+  PENDING_TEACHER: "教师资格审核中",
   TEACHER: "教师",
   ADMIN: "管理员",
   DISABLED: "已停用",
@@ -50,17 +62,9 @@ export const accessLevelLabels: Record<AccessLevel, string> = {
 
 const invitationStatusLabels: Record<string, string> = {
   PENDING: "待激活",
-  ACCEPTED: "已接受",
+  ACCEPTED: "已激活",
+  CANCELLED: "已取消",
   EXPIRED: "已过期",
-};
-
-/** Ordering choices read as what they do, while the request keeps the API sort token. */
-export const sortLabels: Record<string, string> = {
-  "createdAt,desc": "创建时间：最新优先",
-  "createdAt,asc": "创建时间：最早优先",
-  "displayName,asc": "昵称：A→Z",
-  "submittedAt,asc": "提交时间：最早优先",
-  "submittedAt,desc": "提交时间：最新优先",
 };
 
 const dateTimeFormat = new Intl.DateTimeFormat("en-CA", {
@@ -80,19 +84,15 @@ const dateTimeFormat = new Intl.DateTimeFormat("en-CA", {
 export function formatDateTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
-    return value;
+    return "—";
   }
   const parts: Record<string, string> = {};
   for (const part of dateTimeFormat.formatToParts(date)) {
     parts[part.type] = part.value;
   }
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} (UTC+8)`;
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
 export function invitationStatusLabel(status: string): string {
-  return invitationStatusLabels[status] ?? status;
-}
-
-export function sortLabel(value: string): string {
-  return sortLabels[value] ?? value;
+  return invitationStatusLabels[status] ?? "状态待确认";
 }

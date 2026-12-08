@@ -42,11 +42,16 @@ export function isAdministrator(identity: Identity): boolean {
   return identity.accessLevel === "ADMIN";
 }
 
-/** Pages that render without an administrator: sign-in, activation, and refusal. */
-const publicPaths = ["/sign-in", "/activate", "/forbidden"] as const;
+/** Pages that render without an authenticated administrator. */
+const publicPaths = ["/sign-in", "/activate"] as const;
+const centeredPaths = ["/sign-in", "/activate", "/forbidden"] as const;
 
 export function isPublicPath(pathname: string): boolean {
   return (publicPaths as readonly string[]).includes(pathname.replace(/\/$/u, ""));
+}
+
+export function isCenteredPath(pathname: string): boolean {
+  return (centeredPaths as readonly string[]).includes(pathname.replace(/\/$/u, ""));
 }
 
 export const protectedQueryRoot = "protected";

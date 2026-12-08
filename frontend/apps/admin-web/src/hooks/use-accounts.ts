@@ -16,7 +16,8 @@ export type AccountFilters = {
   accountStatus?: AccountStatus;
   page: number;
   size: number;
-  sort: string;
+  sort?: string;
+  requestRevision?: number;
 };
 
 /** Drops blank fields so the request carries only the filters the operator selected. */
@@ -30,12 +31,18 @@ export function submittedFilters(filters: AccountFilters) {
     ...(filters.accountStatus ? { accountStatus: filters.accountStatus } : {}),
     page: filters.page,
     size: filters.size,
-    sort: filters.sort,
+    ...(filters.sort ? { sort: filters.sort } : {}),
   };
 }
 
 export function accountsQueryKey(filters: AccountFilters) {
-  return protectedQueryKey("accounts", "list", submittedFilters(filters));
+  return protectedQueryKey(
+    "accounts",
+    "list",
+    filters.requestRevision
+      ? { ...submittedFilters(filters), requestRevision: filters.requestRevision }
+      : submittedFilters(filters),
+  );
 }
 
 export function accountQueryKey(accountId: string) {
@@ -46,6 +53,7 @@ export function useAccounts(filters: AccountFilters) {
   return useQuery({
     queryKey: accountsQueryKey(filters),
     queryFn: () => api.adminAccounts.list(submittedFilters(filters)),
+    placeholderData: (previousData) => previousData,
     retry: false,
   });
 }

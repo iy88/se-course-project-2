@@ -1,12 +1,20 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import type { FormEvent } from "react";
-import { ListControls } from "../components/ListControls";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Pagination } from "../components/Pagination";
+import { RefreshButton } from "../components/RefreshButton";
+import { SortButtons, type SortState } from "../components/SortButtons";
 import { EmptyState, LoadingScreen } from "../components/StatusPanel";
+import { AccountAvatar } from "../components/Avatar";
 import { useAccounts, type AccountPage } from "../hooks/use-accounts";
-import { accountStatusLabels, qualificationLabels, roleLabels, sortLabel } from "../labels";
+import {
+  accountStatusLabels,
+  fieldLabels,
+  formatDateTime,
+  qualificationLabels,
+  roleLabels,
+} from "../labels";
 import { apiErrorMessage } from "../messages";
-import { accountSorts, pageSizes, type AccountSearch } from "../search";
+import { pageSizes, type AccountSearch } from "../search";
 
 const roleOptions = ["STUDENT", "TEACHER", "ADMIN"] as const;
 const qualificationOptions = ["NONE", "PENDING", "APPROVED", "REJECTED"] as const;
@@ -35,10 +43,12 @@ function AccountFilterForm({
   search,
   onApply,
   onReset,
+  onRefresh,
 }: {
   search: AccountSearch;
   onApply: (values: FilterValues) => void;
   onReset: () => void;
+  onRefresh: () => void;
 }) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -104,35 +114,119 @@ function AccountFilterForm({
           重置
         </button>
       </div>
+      <RefreshButton onClick={onRefresh} />
     </form>
   );
 }
 
-function AccountRows({ page, onPage }: { page: AccountPage; onPage: (next: number) => void }) {
+type SortField = "displayName" | "createdAt";
+type LocalSort = SortState<SortField>;
+
+function parseSort(value?: string): LocalSort | undefined {
+  const [field, direction] = value?.split(",") ?? [];
+  return (field === "displayName" || field === "createdAt") &&
+    (direction === "asc" || direction === "desc")
+    ? { field, direction }
+    : undefined;
+}
+
+function sortToken(sort: LocalSort | undefined): AccountSearch["sort"] {
+  return sort ? (`${sort.field},${sort.direction}` as AccountSearch["sort"]) : undefined;
+}
+
+function AccountRows({
+  page,
+  sort,
+  onSort,
+  onPage,
+  onSize,
+}: {
+  page: AccountPage;
+  sort?: LocalSort;
+  onSort: (next?: LocalSort) => void;
+  onPage: (next: number) => void;
+  onSize: (next: number) => void;
+}) {
+  const items = useMemo(() => {
+    if (!sort) return page.items;
+    return [...page.items].sort((left, right) => {
+      const compared =
+        sort.field === "createdAt"
+          ? Date.parse(left.createdAt) - Date.parse(right.createdAt)
+          : left.displayName.localeCompare(right.displayName, "zh-CN");
+      const directed = sort.direction === "asc" ? compared : -compared;
+      return directed || left.accountId.localeCompare(right.accountId);
+    });
+  }, [page.items, sort]);
   return (
     <>
-      <div className="table-scroll">
+      <div
+        className="table-scroll"
+        role="region"
+        aria-labelledby="accounts-table-caption"
+        tabIndex={0}
+      >
         <table className="table">
+          <caption id="accounts-table-caption" className="visually-hidden">
+            账号列表
+          </caption>
           <thead>
             <tr>
-              <th scope="col">邮箱</th>
-              <th scope="col">昵称</th>
-              <th scope="col">角色</th>
-              <th scope="col">教师资格</th>
-              <th scope="col">账号状态</th>
-              <th scope="col">修订号</th>
-              <th scope="col">操作</th>
+              <th
+                scope="col"
+                aria-sort={
+                  sort?.field === "displayName"
+                    ? sort.direction === "asc"
+                      ? "ascending"
+                      : "descending"
+                    : undefined
+                }
+              >
+                <SortButtons
+                  field="displayName"
+                  label={fieldLabels.displayName}
+                  sort={sort}
+                  onSort={onSort}
+                />
+              </th>
+              <th scope="col">{fieldLabels.email}</th>
+              <th scope="col">{fieldLabels.role}</th>
+              <th scope="col">{fieldLabels.teacherQualificationStatus}</th>
+              <th scope="col">{fieldLabels.accountStatus}</th>
+              <th
+                scope="col"
+                aria-sort={
+                  sort?.field === "createdAt"
+                    ? sort.direction === "asc"
+                      ? "ascending"
+                      : "descending"
+                    : undefined
+                }
+              >
+                <SortButtons
+                  field="createdAt"
+                  label={fieldLabels.createdAt}
+                  sort={sort}
+                  onSort={onSort}
+                />
+              </th>
+              <th scope="col">{fieldLabels.actions}</th>
             </tr>
           </thead>
           <tbody>
-            {page.items.map((account) => (
+            {items.map((account) => (
               <tr key={account.accountId}>
+                <td>
+                  <span className="identity-cell">
+                    <AccountAvatar account={account} />
+                    <span>{account.displayName}</span>
+                  </span>
+                </td>
                 <td>{account.email}</td>
-                <td>{account.displayName}</td>
                 <td>{roleLabels[account.role]}</td>
                 <td>{qualificationLabels[account.teacherQualificationStatus]}</td>
                 <td>{accountStatusLabels[account.accountStatus]}</td>
-                <td>{account.revision}</td>
+                <td>{formatDateTime(account.createdAt)}</td>
                 <td>
                   <Link
                     to="/accounts/$accountId"
@@ -147,26 +241,66 @@ function AccountRows({ page, onPage }: { page: AccountPage; onPage: (next: numbe
           </tbody>
         </table>
       </div>
-      <Pagination page={page.page} size={page.size} total={page.total} onPage={onPage} />
+      <Pagination
+        page={page.page}
+        size={page.size}
+        total={page.total}
+        onPage={onPage}
+        sizes={pageSizes}
+        onSize={onSize}
+      />
     </>
   );
 }
 
 export function AccountsPage({ search }: { search: AccountSearch }) {
   const navigate = useNavigate();
-  const accounts = useAccounts({ ...search });
+  const [sort, setSort] = useState(() => parseSort(search.sort));
+  const [querySearch, setQuerySearch] = useState<AccountSearch>(() => ({ ...search }));
+  const [requestRevision, setRequestRevision] = useState(0);
+  const latestSearch = useRef(search);
+  // Local sorting updates the address without changing the query already loaded from the server.
+  const queryScope = JSON.stringify({
+    page: search.page,
+    size: search.size,
+    query: search.query,
+    role: search.role,
+    teacherQualificationStatus: search.teacherQualificationStatus,
+    accountStatus: search.accountStatus,
+  });
+  const accounts = useAccounts({ ...querySearch, requestRevision });
+  useEffect(() => {
+    latestSearch.current = search;
+  }, [search]);
+  useEffect(() => setSort(parseSort(search.sort)), [search.sort]);
+  useEffect(() => setQuerySearch({ ...latestSearch.current }), [queryScope]);
   const go = (next: Partial<AccountSearch>) =>
-    void navigate({ to: "/accounts", search: { ...search, ...next } });
+    void navigate({
+      to: "/accounts",
+      search: { ...search, sort: sortToken(sort), ...next },
+    });
+  const refresh = () => {
+    const next = { ...search, sort: sortToken(sort) };
+    setQuerySearch(next);
+    setRequestRevision((revision) => revision + 1);
+    void navigate({ to: "/accounts", search: next });
+  };
+  const changeSort = (next?: LocalSort) => {
+    setSort(next);
+    const url = new URL(window.location.href);
+    const token = sortToken(next);
+    if (token) {
+      url.searchParams.set("sort", token);
+    } else {
+      url.searchParams.delete("sort");
+    }
+    window.history.replaceState(window.history.state, "", url);
+  };
 
   return (
     <section className="panel">
       <div className="panel-heading">
         <h2>账号</h2>
-        <div className="panel-actions">
-          <Link to="/invite-teacher" className="button">
-            邀请教师
-          </Link>
-        </div>
       </div>
       <p className="panel-hint">按昵称或邮箱、角色、教师资格和账号状态筛选。</p>
       <AccountFilterForm
@@ -181,15 +315,7 @@ export function AccountsPage({ search }: { search: AccountSearch }) {
             accountStatus: undefined,
           })
         }
-      />
-      <ListControls
-        size={search.size}
-        sort={search.sort}
-        sizes={pageSizes}
-        sorts={accountSorts}
-        onSize={(size) => go({ page: 1, size })}
-        onSort={(sort) => go({ page: 1, sort })}
-        sortLabelOf={sortLabel}
+        onRefresh={refresh}
       />
       {accounts.isPending ? <LoadingScreen label="正在加载账号…" /> : null}
       {accounts.isError ? (
@@ -204,7 +330,13 @@ export function AccountsPage({ search }: { search: AccountSearch }) {
         <EmptyState>没有符合条件的账号。</EmptyState>
       ) : null}
       {accounts.data && accounts.data.items.length > 0 ? (
-        <AccountRows page={accounts.data} onPage={(page) => go({ page })} />
+        <AccountRows
+          page={accounts.data}
+          sort={sort}
+          onSort={changeSort}
+          onPage={(page) => go({ page })}
+          onSize={(size) => go({ page: 1, size })}
+        />
       ) : null}
     </section>
   );

@@ -1,6 +1,8 @@
 import { toast } from "@project2/ui/notifications";
+import { BackLinkLabel } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { AccountAvatar } from "../components/Avatar";
 import { LoadingScreen } from "../components/StatusPanel";
 import {
   useAccount,
@@ -9,8 +11,8 @@ import {
   type AccountStatusAction,
 } from "../hooks/use-accounts";
 import {
-  accessLevelLabels,
   accountStatusLabels,
+  fieldLabels,
   formatDateTime,
   qualificationLabels,
   roleLabels,
@@ -26,18 +28,31 @@ function row(label: string, value: string) {
   );
 }
 
+function avatarRow(account: AccountRecord) {
+  return (
+    <div className="detail-row">
+      <dt>{fieldLabels.avatar}</dt>
+      <dd>
+        <AccountAvatar account={account} size="detail" />
+      </dd>
+    </div>
+  );
+}
+
 function AccountFacts({ account }: { account: AccountRecord }) {
   return (
     <dl className="detail">
-      {row("邮箱", account.email)}
-      {row("昵称", account.displayName)}
-      {row("角色", roleLabels[account.role])}
-      {row("教师资格", qualificationLabels[account.teacherQualificationStatus])}
-      {row("账号状态", accountStatusLabels[account.accountStatus])}
-      {row("权限层级", accessLevelLabels[account.accessLevel])}
-      {row("修订号", String(account.revision))}
-      {row("创建时间", formatDateTime(account.createdAt))}
-      {row("更新时间", formatDateTime(account.updatedAt))}
+      {avatarRow(account)}
+      {row(fieldLabels.displayName, account.displayName)}
+      {row(fieldLabels.email, account.email)}
+      {row(fieldLabels.role, roleLabels[account.role])}
+      {row(
+        fieldLabels.teacherQualificationStatus,
+        qualificationLabels[account.teacherQualificationStatus],
+      )}
+      {row(fieldLabels.accountStatus, accountStatusLabels[account.accountStatus])}
+      {row(fieldLabels.createdAt, formatDateTime(account.createdAt))}
+      {row(fieldLabels.updatedAt, formatDateTime(account.updatedAt))}
     </dl>
   );
 }
@@ -90,16 +105,13 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
   }
 
   const value = account.data;
+  const administratorTarget = value.role === "ADMIN";
   return (
     <section className="panel">
       <div className="panel-heading">
         <h2>账号详情</h2>
-        <Link
-          to="/accounts"
-          search={{ page: 1, size: 20, sort: "createdAt,desc" }}
-          className="link"
-        >
-          返回账号列表
+        <Link to="/accounts" search={{ page: 1, size: 20 }} className="back-link">
+          <BackLinkLabel />
         </Link>
       </div>
       <AccountFacts account={value} />
@@ -116,6 +128,7 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
           <input
             value={reason}
             maxLength={500}
+            disabled={administratorTarget}
             onChange={(event) => setReason(event.target.value)}
           />
         </label>
@@ -124,7 +137,7 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
         <button
           type="button"
           className="button button-primary"
-          disabled={change.isPending || value.accountStatus === "DISABLED"}
+          disabled={administratorTarget || change.isPending || value.accountStatus === "DISABLED"}
           onClick={() => void apply("disable")}
         >
           停用账号
@@ -132,7 +145,7 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
         <button
           type="button"
           className="button"
-          disabled={change.isPending || value.accountStatus === "ENABLED"}
+          disabled={administratorTarget || change.isPending || value.accountStatus === "ENABLED"}
           onClick={() => void apply("enable")}
         >
           启用账号
