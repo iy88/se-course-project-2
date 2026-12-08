@@ -79,7 +79,23 @@ public final class MaintenanceReset {
         return overrides;
     }
 
-    public static String run(Path file, Map<String, String> environment, Confirmation confirmation,
+    public enum OssMode {
+        PREFIX, BUCKET;
+
+        String prefix(ExternalSettings oss) {
+            if (this == BUCKET) {
+                return null;
+            }
+            String configured = oss.required("OSS_PREFIX");
+            if (configured.startsWith("/") || configured.endsWith("/")) {
+                throw new IllegalArgumentException("OSS_PREFIX must not start or end with a slash");
+            }
+            return configured + "/";
+        }
+    }
+
+    public static String run(Path file, Map<String, String> environment, OssMode ossMode,
+            Confirmation confirmation,
             String postgresAdmin, char[] postgresPassword, String rabbitAdmin, String rabbitPassword,
             String searchAdmin, String searchPassword)
             throws IOException, SQLException {
@@ -90,7 +106,7 @@ public final class MaintenanceReset {
         var oss = ExternalSettings.load(file, overrides);
         String materialBucket = oss.verifiedBucket(oss.required("OSS_MATERIAL_BUCKET"));
         String qaBucket = oss.verifiedBucket(oss.required("OSS_QA_BUCKET"));
-        String prefix = "dev".equals(database.environment()) ? oss.required("OSS_PREFIX") + "/" : null;
+        String prefix = ossMode.prefix(oss);
         database.requiredTopologyVersion();
         var search = settings.search();
         requireTargets(database, messaging, URI.create(settings.redisUrl()), search.endpoint());
@@ -101,7 +117,7 @@ public final class MaintenanceReset {
             var searchPreview = elasticsearch.preview();
             String targets = targetManifest(database, messaging, settings, oss, materialBucket, qaBucket)
                     + "\nPostgreSQL administrator=" + postgresAdmin
-                    + (prefix == null ? "\nOSS object scope=whole buckets" : "\nOSS object prefix=" + prefix)
+                    + (prefix == null ? "\nOSS mode=bucket (whole buckets)" : "\nOSS mode=prefix, object prefix=" + prefix)
                     + "\n" + search.manifest(searchPreview.clusterUuid(), searchAdmin);
             String expected = confirmationFor(database.environment(), targets);
             var request = new ResetRequest(targets, expected, false, materialBucket, qaBucket);

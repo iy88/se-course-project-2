@@ -1,5 +1,6 @@
 package io.github.iy88.project2.maintenance.reset;
 
+import io.github.iy88.project2.maintenance.cli.Maintenance;
 import io.github.iy88.project2.maintenance.config.DatabaseSettings;
 import io.github.iy88.project2.maintenance.config.ExternalSettings;
 import io.github.iy88.project2.maintenance.config.MessagingSettings;
@@ -13,6 +14,7 @@ import io.github.iy88.project2.maintenance.storage.OssPurge;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doThrow;
@@ -29,6 +31,8 @@ import static org.mockito.Mockito.when;
 import com.rabbitmq.client.AuthenticationFailureException;
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
+import java.util.Properties;
 
 import io.lettuce.core.KeyScanCursor;
 import io.lettuce.core.ScanArgs;
@@ -40,6 +44,26 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class MaintenanceResetTest {
+
+    @Test
+    void requiresExplicitOssModeBeforePromptingForCredentials() {
+        assertThrows(IllegalArgumentException.class, () -> Maintenance.run(
+                new String[]{"reset", "--env-file=unused", "--interactive"}, Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> Maintenance.run(
+                new String[]{"reset", "--env-file=unused", "--oss-mode=unknown", "--interactive"}, Map.of()));
+    }
+
+    @Test
+    void onlyPrefixModeRequiresAnExplicitObjectPrefix() {
+        var properties = new Properties();
+        var oss = new ExternalSettings(properties);
+        assertNull(MaintenanceReset.OssMode.BUCKET.prefix(oss));
+        assertThrows(IllegalArgumentException.class, () -> MaintenanceReset.OssMode.PREFIX.prefix(oss));
+        properties.setProperty("OSS_PREFIX", "project2/shared");
+        assertEquals("project2/shared/", MaintenanceReset.OssMode.PREFIX.prefix(oss));
+        properties.setProperty("OSS_PREFIX", "/");
+        assertThrows(IllegalArgumentException.class, () -> MaintenanceReset.OssMode.PREFIX.prefix(oss));
+    }
 
     @Test
     void requiresEnvironmentSpecificConfirmation() {

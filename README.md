@@ -149,19 +149,19 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --en
 
 ### 统一重置 PostgreSQL、RabbitMQ、Redis、OSS 和 Elasticsearch
 
-`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个 OSS 桶的私有 ACL、版本状态和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。任一 OSS 桶已开启或挂起版本控制，或返回未知状态时，预检会在清空任何组件前停止。省略确认参数只预演。使用 `--interactive` 时在同一次命令内预演并输入完整确认值。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。使用 `--interactive` 可在终端依次输入 PostgreSQL、RabbitMQ 和 Elasticsearch 各自的管理员账号与密码。工具先验证上一项凭据，再询问下一项。也可用对应的 `--*-admin-user` 参数显式传入用户名。PostgreSQL 管理员用于验证目标和活动会话，迁移和清理仍用配置中的数据库所有者。开发 OSS 清理限于 `OSS_PREFIX/`，生产清理范围为维护配置指定的两个专用桶。
+`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个 OSS 桶的私有 ACL、版本状态和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。任一 OSS 桶已开启或挂起版本控制，或返回未知状态时，预检会在清空任何组件前停止。省略确认参数只预演。使用 `--interactive` 时在同一次命令内预演并输入完整确认值。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。使用 `--interactive` 可在终端依次输入 PostgreSQL、RabbitMQ 和 Elasticsearch 各自的管理员账号与密码。工具先验证上一项凭据，再询问下一项。也可用对应的 `--*-admin-user` 参数显式传入用户名。PostgreSQL 管理员用于验证目标和活动会话，迁移和清理仍用配置中的数据库所有者。开发和生产均须显式传入 `--oss-mode=prefix` 或 `--oss-mode=bucket`。前者只清理两个目标桶中以 `OSS_PREFIX/` 开头的对象，后者清理两个目标桶中的全部对象。模式和前缀都写入预演并绑定确认值。
 
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --interactive
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --oss-mode=prefix --interactive
 
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --interactive
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --oss-mode=bucket --interactive
 ```
 
 RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 核对临时 AMQP 连接的随机名称。如果接口只返回轻量连接记录，则核对该连接的本地与对端 IP、端口，并逐账号查询目标 vhost 的连接。两种校验方式都无法识别临时连接时，重置在写入前停止。默认 vhost 保留。预演和确认执行均在写入前验证发布者和消费者能登录实际目标 vhost，重建后复验。若重建中断导致 vhost 或权限缺失，先用同一环境文件运行 `mq init` 补齐拓扑，再重试 reset。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)
 
 为 Elasticsearch 设置该部署独占的 `ELASTICSEARCH_RESET_INDEX_PREFIX`，预演会列出匹配的具体索引，并将集群 UUID 与前缀纳入确认值。配置和权限见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#统一重置)。
 
-执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，按页批量删除两个 OSS 桶中的对象并保留桶配置，每批最多 1,000 个，逐项核对成功结果，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
+执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，按所选范围分页批量删除两个 OSS 桶中的对象并保留桶配置，每批最多 1,000 个，逐项核对成功结果，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
 切换到顺序编号的 Flyway 基线时，旧专用开发库不保留。停应用后删除该库，沿用原 `DATABASE_URL` 运行 `db init` 重建空库；需要演示账号时才执行 `db seed`。不要只清表、修改 Flyway 历史，或运行会清理其他依赖的统一 `reset`。
 

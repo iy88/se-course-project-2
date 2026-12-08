@@ -20,15 +20,16 @@ import java.util.Map;
 public final class Maintenance {
 
     private static final String ENV_FILE = "--env-file=";
+    private static final String OSS_MODE = "--oss-mode=";
     private static final String CONFIRM = "--confirm=";
     private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
             + " | db migrate|seed --env-file=<path>"
             + " | account create-admin --env-file=<path> --email <email>"
             + " | mq init|provision --env-file=<path> --admin-user <login>"
             + " | es init --env-file=<path> --admin-user <login>"
-            + " | reset --env-file=<path> --postgres-admin-user <login> --rabbitmq-admin-user <login>"
+            + " | reset --env-file=<path> --oss-mode=prefix|bucket --postgres-admin-user <login> --rabbitmq-admin-user <login>"
             + " --elasticsearch-admin-user <login> [--interactive | --confirm=<preview-token>]"
-            + " | reset --env-file=<path> --interactive";
+            + " | reset --env-file=<path> --oss-mode=prefix|bucket --interactive";
 
     private Maintenance() {}
 
@@ -68,21 +69,30 @@ public final class Maintenance {
 
     private static String runReset(String[] args, Map<String, String> environment)
             throws IOException, SQLException {
-        if (args.length == 3 && "--interactive".equals(args[2])) {
-            return resetWithAdministrators(envPath(args[1]), environment, interactiveConfirmation(),
-                    null, null, null);
-        }
-        if (args.length < 8 || args.length > 9 || !"--postgres-admin-user".equals(args[2]) || args[3].isBlank()
-                || !"--rabbitmq-admin-user".equals(args[4]) || args[5].isBlank()
-                || !"--elasticsearch-admin-user".equals(args[6]) || args[7].isBlank()) {
+        if (args.length < 4 || !args[2].startsWith(OSS_MODE)) {
             throw new IllegalArgumentException(USAGE);
         }
-        return resetWithAdministrators(envPath(args[1]), environment, resetConfirmation(args),
-                args[3], args[5], args[7]);
+        var ossMode = switch (args[2].substring(OSS_MODE.length())) {
+            case "prefix" -> MaintenanceReset.OssMode.PREFIX;
+            case "bucket" -> MaintenanceReset.OssMode.BUCKET;
+            default -> throw new IllegalArgumentException("--oss-mode must be prefix or bucket");
+        };
+        if (args.length == 4 && "--interactive".equals(args[3])) {
+            return resetWithAdministrators(envPath(args[1]), environment, ossMode, interactiveConfirmation(),
+                    null, null, null);
+        }
+        if (args.length < 9 || args.length > 10 || !"--postgres-admin-user".equals(args[3]) || args[4].isBlank()
+                || !"--rabbitmq-admin-user".equals(args[5]) || args[6].isBlank()
+                || !"--elasticsearch-admin-user".equals(args[7]) || args[8].isBlank()) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        return resetWithAdministrators(envPath(args[1]), environment, ossMode, resetConfirmation(args),
+                args[4], args[6], args[8]);
     }
 
     private static String resetWithAdministrators(Path file, Map<String, String> environment,
-            MaintenanceReset.Confirmation confirmation, String configuredPostgres, String configuredRabbit,
+            MaintenanceReset.OssMode ossMode, MaintenanceReset.Confirmation confirmation,
+            String configuredPostgres, String configuredRabbit,
             String configuredSearch) throws IOException, SQLException {
         String postgres = administrator("PostgreSQL", configuredPostgres);
         return withAdminPassword("PostgreSQL", postgresPassword -> {
@@ -93,7 +103,7 @@ public final class Maintenance {
                 MaintenanceReset.checkRabbitAdministrator(file, environment, rabbit, rabbitSecret);
                 String search = administrator("Elasticsearch", configuredSearch);
                 return withAdminPassword("Elasticsearch", searchPassword ->
-                        MaintenanceReset.run(file, environment, confirmation, postgres, postgresPassword,
+                        MaintenanceReset.run(file, environment, ossMode, confirmation, postgres, postgresPassword,
                                 rabbit, rabbitSecret, search, new String(searchPassword)));
             });
         });
@@ -119,10 +129,10 @@ public final class Maintenance {
     }
 
     private static MaintenanceReset.Confirmation resetConfirmation(String[] args) {
-        if (args.length == 8) {
+        if (args.length == 9) {
             return null;
         }
-        String option = args[8];
+        String option = args[9];
         if ("--interactive".equals(option)) {
             return interactiveConfirmation();
         }
