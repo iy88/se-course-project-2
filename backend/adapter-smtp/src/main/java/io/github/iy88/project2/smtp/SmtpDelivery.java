@@ -9,7 +9,7 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 
 public final class SmtpDelivery implements MailDelivery {
 
-    public enum Security { STARTTLS, SMTPS }
+    public enum Security { STARTTLS, SMTPS, PLAINTEXT }
 
     private final JavaMailSender sender;
     private final String from;
@@ -40,6 +40,7 @@ public final class SmtpDelivery implements MailDelivery {
 
     private static JavaMailSenderImpl configure(String host, int port, Security security,
             String username, String password) {
+        requireSecureTransportOutsideLoopback(host, security);
         var sender = new JavaMailSenderImpl();
         sender.setHost(host);
         sender.setPort(port);
@@ -47,7 +48,7 @@ public final class SmtpDelivery implements MailDelivery {
         sender.setPassword(password);
         sender.setDefaultEncoding("UTF-8");
         var properties = sender.getJavaMailProperties();
-        properties.setProperty("mail.smtp.auth", "true");
+        properties.setProperty("mail.smtp.auth", Boolean.toString(security != Security.PLAINTEXT));
         properties.setProperty("mail.smtp.ssl.checkserveridentity", "true");
         properties.setProperty("mail.smtp.ssl.enable", Boolean.toString(security == Security.SMTPS));
         properties.setProperty("mail.smtp.starttls.enable", Boolean.toString(security == Security.STARTTLS));
@@ -56,5 +57,18 @@ public final class SmtpDelivery implements MailDelivery {
         properties.setProperty("mail.smtp.timeout", "10000");
         properties.setProperty("mail.smtp.writetimeout", "10000");
         return sender;
+    }
+
+    private static void requireSecureTransportOutsideLoopback(String host, Security security) {
+        if (security == Security.PLAINTEXT && !isLoopback(host)) {
+            throw new IllegalArgumentException("Plaintext SMTP is restricted to loopback test hosts");
+        }
+    }
+
+    private static boolean isLoopback(String host) {
+        return "localhost".equalsIgnoreCase(host)
+                || "127.0.0.1".equals(host)
+                || "::1".equals(host)
+                || "[::1]".equals(host);
     }
 }

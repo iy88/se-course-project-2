@@ -26,6 +26,26 @@ class SmtpDeliveryTest {
         assertTransportSecurity(SmtpDelivery.Security.SMTPS, 465, false);
     }
 
+    @Test
+    void allowsPlaintextOnlyForLoopbackTestHosts() {
+        var properties = new Properties();
+        try (var senders = mockConstruction(JavaMailSenderImpl.class,
+                (sender, context) -> when(sender.getJavaMailProperties()).thenReturn(properties))) {
+            new SmtpDelivery("127.0.0.1", 1025, SmtpDelivery.Security.PLAINTEXT,
+                    "unused", "unused", "from@example.org");
+
+            var sender = senders.constructed().getFirst();
+            verify(sender).setHost("127.0.0.1");
+            verify(sender).setPort(1025);
+        }
+        assertEquals("false", properties.getProperty("mail.smtp.auth"));
+        assertEquals("false", properties.getProperty("mail.smtp.ssl.enable"));
+        assertEquals("false", properties.getProperty("mail.smtp.starttls.enable"));
+        assertEquals("false", properties.getProperty("mail.smtp.starttls.required"));
+        assertThrows(IllegalArgumentException.class, () -> new SmtpDelivery("mail.example.org", 25,
+                SmtpDelivery.Security.PLAINTEXT, "unused", "unused", "from@example.org"));
+    }
+
     private static void assertTransportSecurity(SmtpDelivery.Security mode, int port, boolean startTls) {
         var properties = new Properties();
         try (var senders = mockConstruction(JavaMailSenderImpl.class,
