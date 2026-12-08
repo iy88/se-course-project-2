@@ -1,13 +1,28 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { controlPort, host, logFile, readBackendPort, root, spaPorts, stateDirectory, tokenFile } from "./config.mjs";
+import {
+  controlPort,
+  host,
+  logFile,
+  readBackendPort,
+  root,
+  spaPorts,
+  stateDirectory,
+  tokenFile,
+} from "./config.mjs";
 
 const STOPPED = 3;
 const startupTimeout = 60_000;
@@ -28,15 +43,27 @@ function services(envFile, backendPort) {
   delete backendEnvironment.DATABASE_OWNER_PASSWORD;
   return [
     {
-      name: "backend", cwd: root, command: java,
+      name: "backend",
+      cwd: root,
+      command: java,
       args: ["-jar", jar, envFile, `--server.address=${host}`, `--server.port=${backendPort}`],
-      port: backendPort, path: "/actuator/health",
+      port: backendPort,
+      path: "/actuator/health",
       env: backendEnvironment,
     },
     ...Object.entries(spaPorts).map(([name, port]) => ({
-      name, cwd: resolve(root, "frontend/apps", name), command: process.execPath,
+      name,
+      cwd: resolve(root, "frontend/apps", name),
+      command: process.execPath,
       args: [resolve(root, "frontend/dev.mjs")],
-      port, path: "/", env: process.env,
+      port,
+      path: "/",
+      env: {
+        ...process.env,
+        PROJECT2_DEV_HOST: host,
+        PROJECT2_DEV_PORT: String(port),
+        APP_BACKEND_PORT: String(backendPort),
+      },
     })),
   ];
 }
@@ -48,14 +75,16 @@ async function stopServices(children) {
     }
     const deadline = Date.now() + 2_000;
     while (true) {
-      const pending = await Promise.all(children.map(async ({ child, port, name }) => {
-        if (child.pid && child.exitCode === null && child.signalCode === null) return name;
-        try {
-          await verifyAvailable(port);
-        } catch {
-          return name;
-        }
-      }));
+      const pending = await Promise.all(
+        children.map(async ({ child, port, name }) => {
+          if (child.pid && child.exitCode === null && child.signalCode === null) return name;
+          try {
+            await verifyAvailable(port);
+          } catch {
+            return name;
+          }
+        }),
+      );
       const remaining = pending.filter(Boolean);
       if (!remaining.length) return;
       if (Date.now() >= deadline) {
@@ -134,14 +163,19 @@ async function supervise(envFile, backendPort, background) {
   mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
   try {
     writeFileSync(tokenFile, JSON.stringify({ token, controlPort }), {
-      flag: "wx", mode: 0o600,
+      flag: "wx",
+      mode: 0o600,
     });
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
     if (await control()) throw new Error("Development services are already started");
-    throw new Error(`Development state is locked: ${tokenFile}. Check the supervisor before clearing the file`);
+    throw new Error(
+      `Development state is locked: ${tokenFile}. Check the supervisor before clearing the file`,
+    );
   }
-  const onSignal = () => { stopRequested = true; };
+  const onSignal = () => {
+    stopRequested = true;
+  };
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
   try {
@@ -152,7 +186,10 @@ async function supervise(envFile, backendPort, background) {
     for (const app of apps) {
       if (stopRequested) break;
       const child = spawn(app.command, app.args, {
-        cwd: app.cwd, env: app.env, stdio: ["ignore", log ?? "inherit", log ?? "inherit"], windowsHide: true,
+        cwd: app.cwd,
+        env: app.env,
+        stdio: ["ignore", log ?? "inherit", log ?? "inherit"],
+        windowsHide: true,
       });
       child.once("error", (error) => {
         failure ??= new Error(`${app.name} failed to start: ${error.message}`);
@@ -206,10 +243,15 @@ async function supervise(envFile, backendPort, background) {
 async function startDaemon(envFile) {
   if (await control()) throw new Error("Development services are already started");
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "background", envFile], {
-    cwd: root, detached: true, windowsHide: true, stdio: "ignore",
+    cwd: root,
+    detached: true,
+    windowsHide: true,
+    stdio: "ignore",
   });
   let error;
-  child.once("error", (cause) => { error = cause; });
+  child.once("error", (cause) => {
+    error = cause;
+  });
   const deadline = Date.now() + startupTimeout + 10_000;
   while (!error && child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
     const result = await control();
@@ -227,7 +269,9 @@ async function startDaemon(envFile) {
 
 async function run(action, ...args) {
   if (!["dev", "background", "start", "status", "stop"].includes(action)) {
-    throw new Error("Usage: dev --env-file=<path> or daemon start --env-file=<path> | status | stop");
+    throw new Error(
+      "Usage: dev --env-file=<path> or daemon start --env-file=<path> | status | stop",
+    );
   }
   if (["dev", "background", "start"].includes(action)) {
     const prefix = "--env-file=";

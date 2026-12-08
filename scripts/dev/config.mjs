@@ -13,11 +13,15 @@ export const spaPorts = {
   "admin-web": 3001,
 };
 
-export function readBackendPort() {
-  const value = process.env.APP_BACKEND_PORT ?? "8080";
+function portValue(name, value) {
   const port = Number(value);
   if (!/^\d+$/.test(value) || !Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("APP_BACKEND_PORT must be an integer from 1 to 65535");
+    throw new Error(`${name} must be an integer from 1 to 65535`);
   }
   return port;
+}
+
+export function readBackendPort() {
+  const value = process.env.APP_BACKEND_PORT ?? "8080";
+  return portValue("APP_BACKEND_PORT", value);
 }

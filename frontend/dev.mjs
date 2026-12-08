@@ -1,13 +1,40 @@
 import { basename } from "node:path";
 import { createRsbuild, loadConfig } from "@rsbuild/core";
-import { host, readBackendPort, spaPorts } from "../scripts/dev/config.mjs";
+
+const app = basename(process.cwd());
+const defaultPorts = {
+  "user-web": 3000,
+  "admin-web": 3001,
+};
+
+function integerPort(name, value) {
+  const port = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`${name} must be an integer from 1 to 65535`);
+  }
+  return port;
+}
+
+const host = process.env.PROJECT2_DEV_HOST ?? "127.0.0.1";
+const port = process.env.PROJECT2_DEV_PORT
+  ? integerPort("PROJECT2_DEV_PORT", process.env.PROJECT2_DEV_PORT)
+  : defaultPorts[app];
+const backendPort = integerPort("APP_BACKEND_PORT", process.env.APP_BACKEND_PORT ?? "8080");
+
+if (!port) {
+  throw new Error(`No default development port is configured for ${app}`);
+}
 
 const server = {
   host,
-  port: spaPorts[basename(process.cwd())],
+  port,
   strictPort: true,
   proxy: {
-    "/api/v1": `http://${host}:${readBackendPort()}`,
+    "/api/v1": {
+      target: `http://${host}:${backendPort}`,
+      // Preserve the browser-facing host and port for the API origin check.
+      changeOrigin: false,
+    },
   },
 };
 
