@@ -137,25 +137,32 @@ export function displayName(raw: string, max = 64) {
 
 export class FormProblem extends Error {}
 
+const accountCodeMessages: Record<string, string> = {
+  EMAIL_IN_USE: "该邮箱已注册，请使用其他邮箱。",
+  EMAIL_NOT_REGISTERED: "该邮箱尚未注册，请核对邮箱地址。",
+  INVITATION_CONFLICT: "该邮箱已有有效邀请，请使用邀请邮件中的链接。",
+  EMAIL_VERIFICATION_INVALID: "验证码不正确、已过期或已使用。请核对验证码，或重新发送。",
+  CURRENT_PASSWORD_INVALID: "当前密码不正确。",
+  CSRF_INVALID: "本次验证已失效，请刷新页面后重试。",
+};
+
+function rateLimitMessage(seconds?: number) {
+  return seconds ? `操作频繁，请在 ${seconds} 秒后重试。` : "操作频繁，请稍后重试。";
+}
+
+function statusFallback(error: ApiError) {
+  if (error.status === 503 || error.status === undefined) return "服务暂不可用，请稍后重试。";
+  if (error.status === 409 || error.status === 412) {
+    return error.message || "账号信息已更新，请重新加载后重试。";
+  }
+  return error.message || "操作未完成，请核对后重试。";
+}
+
 export function accountError(error: unknown) {
   if (error instanceof FormProblem) return error.message;
   if (!(error instanceof ApiError)) return "暂时无法完成，请重试。";
-  if (error.status === 429) {
-    return error.retryAfterSeconds
-      ? `操作频繁，请在 ${error.retryAfterSeconds} 秒后重试。`
-      : "操作频繁，请稍后重试。";
-  }
-  if (error.code === "EMAIL_IN_USE") return "该邮箱已注册，请使用其他邮箱。";
-  if (error.code === "EMAIL_NOT_REGISTERED") return "该邮箱尚未注册，请核对邮箱地址。";
-  if (error.code === "INVITATION_CONFLICT") return "该邮箱已有有效邀请，请使用邀请邮件中的链接。";
-  if (error.code === "EMAIL_VERIFICATION_INVALID")
-    return "验证码不正确、已过期或已使用。请核对验证码，或重新发送。";
-  if (error.code === "CURRENT_PASSWORD_INVALID") return "当前密码不正确。";
-  if (error.code === "CSRF_INVALID") return "本次验证已失效，请刷新页面后重试。";
-  if (error.status === 503 || error.status === undefined) return "服务暂不可用，请稍后重试。";
-  if (error.status === 409 || error.status === 412)
-    return error.message || "账号信息已更新，请重新加载后重试。";
-  return error.message || "操作未完成，请核对后重试。";
+  if (error.status === 429) return rateLimitMessage(error.retryAfterSeconds);
+  return accountCodeMessages[error.code] ?? statusFallback(error);
 }
 
 export function useAction() {

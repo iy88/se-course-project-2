@@ -134,6 +134,78 @@ function sortToken(sort: LocalSort | undefined): AccountSearch["sort"] {
   return sort ? (`${sort.field},${sort.direction}` as AccountSearch["sort"]) : undefined;
 }
 
+function ariaSort(sort: LocalSort | undefined, field: SortField) {
+  if (sort?.field !== field) return undefined;
+  return sort.direction === "asc" ? "ascending" : "descending";
+}
+
+function AccountTableHead({
+  sort,
+  onSort,
+}: {
+  sort?: LocalSort;
+  onSort: (next?: LocalSort) => void;
+}) {
+  return (
+    <thead>
+      <tr>
+        <th scope="col" aria-sort={ariaSort(sort, "displayName")}>
+          <SortButtons
+            field="displayName"
+            label={fieldLabels.displayName}
+            sort={sort}
+            onSort={onSort}
+          />
+        </th>
+        <th scope="col">{fieldLabels.email}</th>
+        <th scope="col">{fieldLabels.role}</th>
+        <th scope="col">{fieldLabels.teacherQualificationStatus}</th>
+        <th scope="col">{fieldLabels.accountStatus}</th>
+        <th scope="col" aria-sort={ariaSort(sort, "createdAt")}>
+          <SortButtons
+            field="createdAt"
+            label={fieldLabels.createdAt}
+            sort={sort}
+            onSort={onSort}
+          />
+        </th>
+        <th scope="col">{fieldLabels.actions}</th>
+      </tr>
+    </thead>
+  );
+}
+
+function AccountTableBody({ items }: { items: AccountPage["items"] }) {
+  return (
+    <tbody>
+      {items.map((account) => (
+        <tr key={account.accountId}>
+          <td>
+            <span className="identity-cell">
+              <AccountAvatar account={account} />
+              <span>{account.displayName}</span>
+            </span>
+          </td>
+          <td>{account.email}</td>
+          <td>{roleLabels[account.role]}</td>
+          <td>{qualificationLabels[account.teacherQualificationStatus]}</td>
+          <td>{accountStatusLabels[account.accountStatus]}</td>
+          <td>{formatDateTime(account.createdAt)}</td>
+          <td>
+            <Link
+              to="/accounts/$accountId"
+              params={{ accountId: account.accountId }}
+              className="link-button"
+            >
+              详情
+            </Link>
+          </td>
+        </tr>
+      ))}
+    </tbody>
+  );
+}
+
 function AccountRows({
   page,
   sort,
@@ -170,75 +242,8 @@ function AccountRows({
           <caption id="accounts-table-caption" className="visually-hidden">
             账号列表
           </caption>
-          <thead>
-            <tr>
-              <th
-                scope="col"
-                aria-sort={
-                  sort?.field === "displayName"
-                    ? sort.direction === "asc"
-                      ? "ascending"
-                      : "descending"
-                    : undefined
-                }
-              >
-                <SortButtons
-                  field="displayName"
-                  label={fieldLabels.displayName}
-                  sort={sort}
-                  onSort={onSort}
-                />
-              </th>
-              <th scope="col">{fieldLabels.email}</th>
-              <th scope="col">{fieldLabels.role}</th>
-              <th scope="col">{fieldLabels.teacherQualificationStatus}</th>
-              <th scope="col">{fieldLabels.accountStatus}</th>
-              <th
-                scope="col"
-                aria-sort={
-                  sort?.field === "createdAt"
-                    ? sort.direction === "asc"
-                      ? "ascending"
-                      : "descending"
-                    : undefined
-                }
-              >
-                <SortButtons
-                  field="createdAt"
-                  label={fieldLabels.createdAt}
-                  sort={sort}
-                  onSort={onSort}
-                />
-              </th>
-              <th scope="col">{fieldLabels.actions}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((account) => (
-              <tr key={account.accountId}>
-                <td>
-                  <span className="identity-cell">
-                    <AccountAvatar account={account} />
-                    <span>{account.displayName}</span>
-                  </span>
-                </td>
-                <td>{account.email}</td>
-                <td>{roleLabels[account.role]}</td>
-                <td>{qualificationLabels[account.teacherQualificationStatus]}</td>
-                <td>{accountStatusLabels[account.accountStatus]}</td>
-                <td>{formatDateTime(account.createdAt)}</td>
-                <td>
-                  <Link
-                    to="/accounts/$accountId"
-                    params={{ accountId: account.accountId }}
-                    className="link-button"
-                  >
-                    详情
-                  </Link>
-                </td>
-              </tr>
-            ))}
-          </tbody>
+          <AccountTableHead sort={sort} onSort={onSort} />
+          <AccountTableBody items={items} />
         </table>
       </div>
       <Pagination

@@ -1,6 +1,6 @@
 import { toast } from "@project2/ui/notifications";
 import { BackLinkLabel } from "@project2/ui/shell";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ApiError, type components } from "@project2/api-client";
 import { useEffect, useState, type FormEvent } from "react";
@@ -52,6 +52,107 @@ function ActivationHeader({ title, lead }: { title: string; lead: string }) {
   );
 }
 
+type Navigate = ReturnType<typeof useNavigate>;
+
+async function activateAdminAccount({
+  token,
+  entry,
+  current,
+  displayName,
+  password,
+  client,
+  navigate,
+}: {
+  token: string;
+  entry: EntryContext;
+  current: Identity | null | undefined;
+  displayName: string;
+  password: string;
+  client: QueryClient;
+  navigate: Navigate;
+}) {
+  await api.account.activateInvitation(
+    { token, inviteRole: "ADMIN", displayName, password },
+    entry.csrfToken,
+  );
+  try {
+    await api.account.signOut();
+  } catch (failure) {
+    if (!(failure instanceof ApiError && failure.status === 401)) {
+      toast.error(apiErrorMessage(failure, "账号已激活，但当前登录状态未能清除。"));
+    }
+  }
+  client.setQueryData(identityQueryKey, null);
+  clearProtectedCaches(client);
+  await client.invalidateQueries({ queryKey: entryContextQuery.queryKey, refetchType: "none" });
+  if (current) {
+    publishIdentityEvent({ type: "signed-out", issuedAt: current.session.issuedAt });
+  }
+  toast.success("管理员账号已激活，请登录。");
+  await navigate({ to: "/sign-in", search: {}, replace: true });
+}
+
+async function submitActivation(
+  event: FormEvent<HTMLFormElement>,
+  {
+    token,
+    entry,
+    client,
+    navigate,
+    refreshEntry,
+    refreshStatus,
+    pending,
+    setBlankName,
+    setMismatch,
+    setPending,
+  }: {
+    token: string;
+    entry: EntryContext;
+    client: QueryClient;
+    navigate: Navigate;
+    refreshEntry: () => void;
+    refreshStatus: () => Promise<unknown>;
+    pending: boolean;
+    setBlankName: (value: boolean) => void;
+    setMismatch: (value: boolean) => void;
+    setPending: (value: boolean) => void;
+  },
+) {
+  event.preventDefault();
+  const values = new FormData(event.currentTarget);
+  const displayName = String(values.get("displayName") ?? "").trim();
+  const password = String(values.get("password") ?? "");
+  const passwordsDiffer = password !== values.get("confirmPassword");
+  setBlankName(!displayName);
+  setMismatch(passwordsDiffer);
+  if (pending || !displayName || passwordsDiffer) return;
+  setPending(true);
+  try {
+    const current = client.getQueryData<Identity | null>(identityQueryKey);
+    await activateAdminAccount({
+      token,
+      entry,
+      current,
+      displayName,
+      password,
+      client,
+      navigate,
+    });
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.code === "EMAIL_VERIFICATION_INVALID") {
+      try {
+        await refreshStatus();
+      } catch {
+        // Keep the rejection visible even when the status recheck is temporarily unavailable.
+      }
+    }
+    if (failure instanceof ApiError && failure.code === "CSRF_INVALID") refreshEntry();
+    toast.error(apiErrorMessage(failure));
+  } finally {
+    setPending(false);
+  }
+}
+
 function ActivationForm({
   token,
   entry,
@@ -72,55 +173,25 @@ function ActivationForm({
   const max = limitOf(entry.limits, "passwordMaxLength", 256);
   const nameMax = limitOf(entry.limits, "displayNameMaxLength", 64);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const values = new FormData(event.currentTarget);
-    const displayName = String(values.get("displayName") ?? "").trim();
-    const password = String(values.get("password") ?? "");
-    const passwordsDiffer = password !== values.get("confirmPassword");
-    setBlankName(!displayName);
-    setMismatch(passwordsDiffer);
-    if (pending || !displayName || passwordsDiffer) return;
-    setPending(true);
-    try {
-      await api.account.activateInvitation(
-        { token, inviteRole: "ADMIN", displayName, password },
-        entry.csrfToken,
-      );
-      const current = client.getQueryData<Identity | null>(identityQueryKey);
-      try {
-        await api.account.signOut();
-      } catch (failure) {
-        if (!(failure instanceof ApiError && failure.status === 401)) {
-          toast.error(apiErrorMessage(failure, "账号已激活，但当前登录状态未能清除。"));
-        }
-      }
-      client.setQueryData(identityQueryKey, null);
-      clearProtectedCaches(client);
-      await client.invalidateQueries({ queryKey: entryContextQuery.queryKey, refetchType: "none" });
-      if (current) {
-        publishIdentityEvent({ type: "signed-out", issuedAt: current.session.issuedAt });
-      }
-      toast.success("管理员账号已激活，请登录。");
-      await navigate({ to: "/sign-in", search: {}, replace: true });
-    } catch (failure) {
-      if (failure instanceof ApiError && failure.code === "EMAIL_VERIFICATION_INVALID") {
-        // The retained token may have expired or been consumed while the form was open.
-        try {
-          await refreshStatus();
-        } catch {
-          // Keep the rejection visible even when the status recheck is temporarily unavailable.
-        }
-      }
-      if (failure instanceof ApiError && failure.code === "CSRF_INVALID") refreshEntry();
-      toast.error(apiErrorMessage(failure));
-    } finally {
-      setPending(false);
-    }
-  }
-
   return (
-    <form className="form" aria-label="激活管理员账号" onSubmit={submit}>
+    <form
+      className="form"
+      aria-label="激活管理员账号"
+      onSubmit={(event) =>
+        void submitActivation(event, {
+          token,
+          entry,
+          client,
+          navigate,
+          refreshEntry,
+          refreshStatus,
+          pending,
+          setBlankName,
+          setMismatch,
+          setPending,
+        })
+      }
+    >
       <label className="field">
         <span>昵称</span>
         <input

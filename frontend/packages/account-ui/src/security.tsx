@@ -92,6 +92,54 @@ function PasswordSettings({
   );
 }
 
+function EmailChangeFields({
+  busy,
+  newEmail,
+  hasNewEmail,
+  cooldownSeconds,
+  hasBothCodes,
+  onNewEmail,
+  onSend,
+}: {
+  busy: boolean;
+  newEmail: string;
+  hasNewEmail: boolean;
+  cooldownSeconds: number;
+  hasBothCodes: boolean;
+  onNewEmail: (value: string) => void;
+  onSend: () => void;
+}) {
+  return (
+    <fieldset className="account-fields" disabled={busy}>
+      <Field
+        label="新邮箱"
+        name="newEmail"
+        type="email"
+        autoComplete="email"
+        value={newEmail}
+        onChange={(event) => onNewEmail(event.target.value)}
+        required
+      />
+      <button
+        type="button"
+        className="button button-secondary account-inline-button"
+        disabled={!hasNewEmail || cooldownSeconds > 0}
+        onClick={onSend}
+      >
+        {cooldownSeconds > 0 ? `${cooldownSeconds} 秒后重发` : "向两个邮箱发送验证码"}
+      </button>
+      <div className="account-code-pair" key={newEmail}>
+        <CodeField label="当前邮箱验证码" name="oldCode" />
+        <CodeField label="新邮箱验证码" name="newCode" />
+      </div>
+      <p className="muted account-note">保存后请使用新邮箱重新登录。</p>
+      <button className="button account-inline-button" disabled={!hasNewEmail || !hasBothCodes}>
+        确认更换邮箱
+      </button>
+    </fieldset>
+  );
+}
+
 function EmailSettings({
   email,
   accountApi,
@@ -170,37 +218,19 @@ function EmailSettings({
           });
         }}
       >
-        <fieldset className="account-fields" disabled={action.busy}>
-          <Field
-            label="新邮箱"
-            name="newEmail"
-            type="email"
-            autoComplete="email"
-            value={newEmail}
-            onChange={(event) => {
-              setNewEmail(event.target.value);
-              setPair(undefined);
-              setHasBothCodes(false);
-            }}
-            required
-          />
-          <button
-            type="button"
-            className="button button-secondary account-inline-button"
-            disabled={!hasNewEmail || cooldown.seconds > 0}
-            onClick={send}
-          >
-            {cooldown.seconds > 0 ? `${cooldown.seconds} 秒后重发` : "向两个邮箱发送验证码"}
-          </button>
-          <div className="account-code-pair" key={newEmail}>
-            <CodeField label="当前邮箱验证码" name="oldCode" />
-            <CodeField label="新邮箱验证码" name="newCode" />
-          </div>
-          <p className="muted account-note">保存后请使用新邮箱重新登录。</p>
-          <button className="button account-inline-button" disabled={!hasNewEmail || !hasBothCodes}>
-            确认更换邮箱
-          </button>
-        </fieldset>
+        <EmailChangeFields
+          busy={action.busy}
+          newEmail={newEmail}
+          hasNewEmail={hasNewEmail}
+          cooldownSeconds={cooldown.seconds}
+          hasBothCodes={hasBothCodes}
+          onNewEmail={(value) => {
+            setNewEmail(value);
+            setPair(undefined);
+            setHasBothCodes(false);
+          }}
+          onSend={send}
+        />
       </form>
     </section>
   );
