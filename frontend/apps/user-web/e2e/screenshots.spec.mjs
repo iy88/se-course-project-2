@@ -119,6 +119,8 @@ test("captures the teacher navigation and workspace", async ({ page }) => {
 
   await page.goto("/account");
   await expect(page.getByRole("heading", { name: "账号设置", level: 1 })).toBeVisible();
+  await expect(page.getByText("已通过", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "申请历史" })).toBeVisible();
   await capture(page, "13-account-teacher");
   await capture(page, "22-account-teacher-narrow", narrow);
   await page.setViewportSize(desktop);
@@ -136,9 +138,15 @@ test("captures the pending identity and both identity failure surfaces", async (
   await account.attach(page);
 
   account.signInAs("pending@example.test");
-  await page.goto("/pending");
-  await expect(page.getByRole("heading", { name: "教师资格审核中" })).toBeVisible();
-  await capture(page, "15-pending-entry");
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("heading", { name: "学习空间", level: 1 })).toBeVisible();
+  await capture(page, "15-pending-dashboard");
+
+  await page.goto("/account");
+  await expect(page.getByRole("heading", { name: "教师资格" })).toBeVisible();
+  await expect(page.getByText("审核中", { exact: true })).toBeVisible();
+  await capture(page, "15-pending-account");
 
   await openAccountMenu(page, "示例待批教师");
   await expect(page.locator(".account-popover").getByText("教师资格审核中")).toBeVisible();

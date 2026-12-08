@@ -26,3 +26,12 @@ test("a direct deep link to a guarded page is refused until sign-in", async ({ p
   await expect(page).toHaveURL(/\/login\?redirect=%2Fteacher$/);
   await expect(page.getByRole("heading", { name: "教师工作区", level: 1 })).toHaveCount(0);
 });
+
+test("the refusal page requires a restored identity", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+
+  await page.goto("/forbidden");
+  await expect(page).toHaveURL(/\/login\?redirect=%2Fforbidden$/);
+  await expect(page.getByRole("heading", { name: "当前账号无法访问此页面" })).toHaveCount(0);
+});

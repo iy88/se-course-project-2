@@ -24,7 +24,12 @@ test("landing has a single branded home entry, honest discovery, and a shared fo
   await page.getByRole("banner").getByRole("link", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "登录" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "主导航" })).toHaveCount(0);
+  await page
+    .getByRole("navigation", { name: "主导航" })
+    .getByRole("link", { name: "问答" })
+    .click();
+  await expect(page).toHaveURL(/\/questions$/);
+  await expect(page.getByRole("heading", { name: "看不懂的地方，直接问" })).toBeVisible();
   await expect(page.getByRole("link", { name: "课笺首页", exact: true })).toBeVisible();
 });
 
@@ -42,6 +47,7 @@ test("mobile hamburger opens a full-screen drawer with the brand centered", asyn
 
   await trigger.click();
   const menu = page.getByRole("dialog", { name: "导航" });
+  await expect(menu.getByRole("link", { name: "问答" })).toBeVisible();
   const close = menu.getByRole("button", { name: "关闭导航" });
   await expect(close).toBeFocused();
   await expect.poll(async () => (await menu.boundingBox())?.x).toBe(0);
@@ -64,19 +70,23 @@ test("mobile hamburger opens a full-screen drawer with the brand centered", asyn
   await expect(menu).toBeHidden();
 });
 
-test("unfinished course search and questions have no actionable entry", async ({ page }) => {
+test("questions opens the public preview without exposing unfinished course search", async ({
+  page,
+}) => {
   await createAccountDouble().attach(page);
   await page.goto("/");
   const header = page.getByRole("banner");
   await expect(header.getByRole("searchbox")).toHaveCount(0);
-  await expect(header.getByRole("link", { name: "问答" })).toHaveCount(0);
+  await expect(header.getByRole("link", { name: "问答" })).toBeVisible();
   await expect(page.getByText("课程问答 · 功能预览")).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(header.getByRole("button", { name: "打开课程搜索" })).toHaveCount(0);
   await header.getByRole("button", { name: "打开导航" }).click();
   const menu = page.getByRole("dialog", { name: "导航" });
-  await expect(menu.getByRole("link", { name: "问答" })).toHaveCount(0);
+  await menu.getByRole("link", { name: "问答" }).click();
+  await expect(page).toHaveURL(/\/questions$/);
+  await expect(menu).toBeHidden();
 
   await page.goto("/courses?q=数据结构");
   await expect(page.getByRole("heading", { name: "课程目录" })).toBeVisible();

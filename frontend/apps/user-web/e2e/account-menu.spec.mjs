@@ -69,18 +69,19 @@ test("a pending account carries its review tag in the menu, not the main nav", a
   const account = createAccountDouble();
   await account.attach(page);
   await signIn(page, "pending@example.test");
-  await expect(page).toHaveURL(/\/pending$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
 
   const nav = page.getByRole("navigation", { name: "主导航" });
   await expect(nav.getByRole("link", { name: "审核状态" })).toHaveCount(0);
 
   const menu = await openAccountMenu(page, "示例待批教师");
   await expect(menu.getByText("教师资格审核中")).toBeVisible();
-  await menu.getByRole("link", { name: "查看审核状态" }).click();
-  await expect(page).toHaveURL(/\/pending$/);
+  await menu.getByRole("link", { name: "账号设置" }).click();
+  await expect(page).toHaveURL(/\/account$/);
 
   await page.goto("/");
-  await expect(page.getByRole("main").getByRole("link", { name: "查看审核状态" })).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("link", { name: "查看审核状态" })).toHaveCount(0);
 });
 
 test("signing out from the account menu returns to the public entry", async ({ page }) => {
