@@ -96,17 +96,7 @@ export function AppHeader({
     <ProductHeader
       brand={brand}
       mobileNavigation={<AdminMobileNavigation administrator={administrator} pathname={pathname} />}
-      navigation={
-        administrator && identity ? (
-          <AdminNavigation pathname={pathname} />
-        ) : (
-          <SiteNavigation label="访客导航">
-            <Link to="/sign-in" search={{}} className="site-navigation-link">
-              登录
-            </Link>
-          </SiteNavigation>
-        )
-      }
+      navigation={administrator && identity ? <AdminNavigation pathname={pathname} /> : null}
       actions={
         administrator && identity ? (
           <div className="app-identity">
@@ -128,7 +118,11 @@ export function AppHeader({
               onSignOut={signOut.start}
             />
           </div>
-        ) : null
+        ) : (
+          <Link to="/sign-in" search={{}} className="header-link">
+            登录
+          </Link>
+        )
       }
     />
   );

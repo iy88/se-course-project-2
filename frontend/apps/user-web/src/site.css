@@ -2,14 +2,6 @@ body {
   background: var(--surface);
 }
 
-.app-header .header-link {
-  padding: 0.35rem 0.9rem;
-  border: 1px solid var(--brand);
-  border-radius: 7px;
-  color: var(--brand-strong);
-  font-weight: 600;
-}
-
 .explore-trigger {
   display: inline-flex;
   align-items: center;
