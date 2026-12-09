@@ -51,3 +51,5 @@ export function AccountSettings({
     </>
   );
 }
+
+export { PasswordRecoveryForm } from "./password-recovery";

@@ -208,6 +208,8 @@ pnpm --dir frontend --filter user-web test:e2e
 pnpm --dir frontend --filter admin-web test:e2e
 ```
 
+截图采集是单独的手动任务。从仓库根目录运行 `pnpm --dir frontend test:screenshots`，或进入单端目录运行 `pnpm test:screenshots`。截图写入该应用的 `test-results/screens`，默认 `test:e2e` 只运行回归用例。
+
 运行单端命令只拉起该端的开发服务器，通过同源假 API 验证浏览器测试入口，不需要启动后端。真实登录冒烟仍按首轮实施计划，在正式账号和会话端点完成后任选一端验证。
 
 ## SK-06 质量门禁

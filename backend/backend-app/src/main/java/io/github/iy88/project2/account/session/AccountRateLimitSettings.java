@@ -4,7 +4,9 @@ import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
 
-import org.springframework.core.env.Environment;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.PropertyResolver;
+import org.springframework.core.env.PropertySourcesPropertyResolver;
 
 /** Per-dimension account rate limits loaded from the application environment. */
 public record AccountRateLimitSettings(Map<Bucket, Rule> rules) {
@@ -19,23 +21,22 @@ public record AccountRateLimitSettings(Map<Bucket, Rule> rules) {
         rules = Map.copyOf(copy);
     }
 
-    public static AccountRateLimitSettings from(Environment environment) {
+    public static AccountRateLimitSettings from(PropertyResolver environment) {
         var values = new EnumMap<Bucket, Rule>(Bucket.class);
         for (var bucket : Bucket.values()) {
             int maximum = integer(environment, bucket.prefix + "_LIMIT", bucket.defaultMaximum);
             String window = environment.getProperty(bucket.prefix + "_WINDOW", bucket.defaultWindow);
-            values.put(bucket, new Rule(maximum, duration(bucket.prefix + "_WINDOW", window)));
+            try {
+                values.put(bucket, new Rule(maximum, duration(bucket.prefix + "_WINDOW", window)));
+            } catch (IllegalArgumentException invalid) {
+                throw new IllegalArgumentException(bucket.prefix + ": " + invalid.getMessage(), invalid);
+            }
         }
         return new AccountRateLimitSettings(values);
     }
 
     public static AccountRateLimitSettings defaults() {
-        var values = new EnumMap<Bucket, Rule>(Bucket.class);
-        for (var bucket : Bucket.values()) {
-            values.put(bucket, new Rule(bucket.defaultMaximum,
-                    duration(bucket.prefix + "_WINDOW", bucket.defaultWindow)));
-        }
-        return new AccountRateLimitSettings(values);
+        return from(new PropertySourcesPropertyResolver(new MutablePropertySources()));
     }
 
     public Rule rule(Bucket bucket) {
@@ -46,29 +47,21 @@ public record AccountRateLimitSettings(Map<Bucket, Rule> rules) {
         return Math.max(1, Math.ceilDiv(rule(bucket).window().toMillis(), 1000));
     }
 
-    private static int integer(Environment environment, String key, int fallback) {
+    private static int integer(PropertyResolver environment, String key, int fallback) {
         String configured = environment.getProperty(key);
         if (configured == null || configured.isBlank()) {
             return fallback;
         }
         try {
-            int parsed = Integer.parseInt(configured);
-            if (parsed < 1 || parsed > 1_000_000) {
-                throw new IllegalArgumentException();
-            }
-            return parsed;
-        } catch (RuntimeException invalid) {
-            throw new IllegalArgumentException(key + " must be an integer from 1 to 1000000", invalid);
+            return Integer.parseInt(configured);
+        } catch (NumberFormatException invalid) {
+            throw new IllegalArgumentException(key + " must be an integer", invalid);
         }
     }
 
     private static Duration duration(String key, String value) {
         try {
-            var parsed = Duration.parse(value);
-            if (parsed.isZero() || parsed.isNegative()) {
-                throw new IllegalArgumentException(key + " must be an ISO-8601 duration greater than zero");
-            }
-            return parsed;
+            return Duration.parse(value);
         } catch (RuntimeException invalid) {
             throw new IllegalArgumentException(key + " must be an ISO-8601 duration greater than zero", invalid);
         }

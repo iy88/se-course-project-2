@@ -8,15 +8,16 @@ import { ADMIN_TOKEN, INVITEE, createInvitationFlow } from "./support/invitation
 // test-results directory, so no screenshot becomes a repository artifact.
 test.use({ viewport: { width: 1280, height: 800 } });
 
-const shots = "test-results/shots";
+const shots = "test-results/screens";
 
 async function shot(page, name) {
-  await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
+  await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true, animations: "disabled" });
 }
 
 test("登录与错误状态", async ({ page }) => {
   await mockAdminApi(page);
   await page.goto("/sign-in");
+  await expect(page.getByRole("button", { name: "登录", exact: true })).toBeEnabled();
   await shot(page, "01-sign-in");
   await signIn(page, { password: "definitely-wrong" });
   await page.getByText("邮箱或密码不正确。").waitFor();
@@ -199,7 +200,7 @@ async function invitationCancellation(page) {
 test("管理端找回密码与邀请取消（桌面）", async ({ page }) => {
   await mockAdminApi(page);
   await page.goto("/forgot-password");
-  await page.getByRole("heading", { name: "找回密码" }).waitFor();
+  await page.getByRole("button", { name: "重置密码" }).waitFor();
   await shot(page, "28-admin-password-recovery-desktop");
 
   const row = await invitationCancellation(page);
@@ -218,7 +219,7 @@ test.describe("移动端管理界面", () => {
   test("管理端找回密码与邀请取消（移动）", async ({ page }) => {
     await mockAdminApi(page);
     await page.goto("/forgot-password");
-    await page.getByRole("heading", { name: "找回密码" }).waitFor();
+    await page.getByRole("button", { name: "重置密码" }).waitFor();
     await shot(page, "31-admin-password-recovery-mobile");
 
     const row = await invitationCancellation(page);

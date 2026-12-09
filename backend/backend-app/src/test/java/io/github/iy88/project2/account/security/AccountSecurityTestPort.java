@@ -70,11 +70,6 @@ final class AccountSecurityTestPort implements AccountSecurityAccounts {
     }
 
     @Override
-    public Optional<Invitation> findActiveInvitation(String email, Purpose purpose) {
-        return Optional.ofNullable(invitations.get(purpose + ":" + email));
-    }
-
-    @Override
     public Optional<Invitation> findRenewableInvitation(String email, Purpose purpose, UUID invitationId,
             Instant now, Instant retainedAfter) {
         var current = invitations.get(purpose + ":" + email);
@@ -94,10 +89,6 @@ final class AccountSecurityTestPort implements AccountSecurityAccounts {
         var renewed = new Invitation(invitationId, expiresAt);
         invitations.put(key, renewed);
         return Optional.of(renewed);
-    }
-
-    void cancel(UUID invitationId) {
-        invitations.entrySet().removeIf(entry -> entry.getValue().invitationId().equals(invitationId));
     }
 
     @Override

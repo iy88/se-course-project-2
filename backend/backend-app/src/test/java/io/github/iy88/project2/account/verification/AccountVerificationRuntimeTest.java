@@ -59,7 +59,7 @@ class AccountVerificationRuntimeTest {
         assertThat(config.accountVerificationScheduler().getPoolSize()).isEqualTo(3);
         try (var runtime = config.accountVerificationMessaging(mock(AccountVerificationStore.class),
                 new AccountVerificationCrypto(key), outbox, smtp, settings, verification,
-                mock(PlatformTransactionManager.class), env)) {
+                mock(PlatformTransactionManager.class), config.accountVerificationRuntimeSettings(env), env)) {
             assertThat(runtime).isNotNull();
         }
     }
@@ -71,7 +71,7 @@ class AccountVerificationRuntimeTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("SMTP_HOST");
         assertThatThrownBy(() -> config.accountVerificationMessaging(null, new AccountVerificationCrypto(""),
                 null, null, null, new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)),
-                null, environment())).isInstanceOf(IllegalStateException.class)
+                null, null, environment())).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("ACCOUNT_VERIFICATION_KEY");
         var id = java.util.UUID.randomUUID();
         var key = Base64.getUrlEncoder().encodeToString(new byte[32]);

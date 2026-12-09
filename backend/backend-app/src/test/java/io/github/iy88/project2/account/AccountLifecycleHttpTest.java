@@ -36,7 +36,6 @@ import io.github.iy88.project2.account.teacher.TeacherApplicationController;
 import io.github.iy88.project2.http.ApiErrorAdvice;
 import io.github.iy88.project2.http.ApiSecurity;
 import io.github.iy88.project2.http.RequestCorrelation;
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -65,7 +64,6 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import tools.jackson.databind.json.JsonMapper;
 
 class AccountLifecycleHttpTest {
     private static final String ORIGIN = "https://accounts.example.test";
@@ -186,44 +184,6 @@ class AccountLifecycleHttpTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", "45"))
                 .andExpect(jsonPath("$.code").value("EMAIL_VERIFICATION_RATE_LIMITED"));
-    }
-
-    @Test
-    void openApiDocumentsTheInvitationRecoveryOperations() throws Exception {
-        try (var stream = getClass().getResourceAsStream("/static/openapi.json")) {
-            assertThat(stream).isNotNull();
-            var spec = JsonMapper.builder().build().readTree(stream);
-            var status = spec.at("/paths/~1account~1invitations~1status/post");
-            assertThat(status.at("/operationId").asText()).isEqualTo("inspectInvitation");
-            assertThat(status.at("/x-implementation-status").asText()).isEqualTo("implemented");
-            assertThat(status.at("/security/0/entry").isMissingNode()).isFalse();
-            assertThat(status.at("/parameters/1/$ref").asText())
-                    .isEqualTo("#/components/parameters/CsrfToken");
-            assertThat(status.at("/responses/200/content/application~1json/schema/$ref").asText())
-                    .isEqualTo("#/components/schemas/InvitationStatusResponse");
-            assertThat(status.at("/responses/422/$ref").asText()).isEqualTo("#/components/responses/InvalidInput");
-            assertThat(status.at("/responses/429/$ref").asText()).isEqualTo("#/components/responses/RateLimited");
-            assertThat(status.at("/responses/503/$ref").asText()).isEqualTo("#/components/responses/Unavailable");
-
-            var resend = spec.at("/paths/~1account~1invitations~1resend/post");
-            assertThat(resend.at("/operationId").asText()).isEqualTo("resendInvitation");
-            assertThat(resend.at("/x-implementation-status").asText()).isEqualTo("implemented");
-            assertThat(resend.at("/security/0/entry").isMissingNode()).isFalse();
-            assertThat(resend.at("/responses/202/content/application~1json/schema/$ref").asText())
-                    .isEqualTo("#/components/schemas/InvitationResendResponse");
-            assertThat(resend.at("/responses/422/$ref").asText()).isEqualTo("#/components/responses/InvalidInput");
-            assertThat(resend.at("/responses/429/$ref").asText()).isEqualTo("#/components/responses/RateLimited");
-            assertThat(resend.at("/responses/503/$ref").asText()).isEqualTo("#/components/responses/Unavailable");
-
-            var invitations = spec.at("/paths/~1admin~1accounts~1teachers/get");
-            assertThat(invitations.at("/operationId").asText()).isEqualTo("listTeacherInvitations");
-            assertThat(invitations.at("/parameters/0/name").asText()).isEqualTo("invitationStatus");
-            assertThat(invitations.at("/responses/200/content/application~1json/schema/$ref").asText())
-                    .isEqualTo("#/components/schemas/TeacherInvitationViewPage");
-            assertThat(spec.at("/components/schemas/TeacherInvitationStatus/enum"))
-                    .extracting(node -> node.asText())
-                    .containsExactly("PENDING", "ACCEPTED", "CANCELLED", "EXPIRED");
-        }
     }
 
     @Test

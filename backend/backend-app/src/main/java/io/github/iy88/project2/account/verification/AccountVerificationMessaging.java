@@ -47,7 +47,7 @@ public class AccountVerificationMessaging implements AutoCloseable {
         consumer = new RabbitPushConsumer(consumeConnection);
     }
 
-    @Scheduled(fixedDelayString = "${ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS:1000}",
+    @Scheduled(fixedDelayString = "#{@accountVerificationRuntimeSettings.publishScanIntervalMs()}",
             scheduler = "accountVerificationScheduler")
     void publishDue() {
         // Recovery for retries and notifications missed while the listener was disconnected.
@@ -94,7 +94,7 @@ public class AccountVerificationMessaging implements AutoCloseable {
         }
     }
 
-    @Scheduled(fixedDelayString = "${ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS:60000}",
+    @Scheduled(fixedDelayString = "#{@accountVerificationRuntimeSettings.cleanupIntervalMs()}",
             scheduler = "accountVerificationScheduler")
     void cleanup() {
         store.cleanExpired(clock.instant(), verificationSettings.expiredVerificationRetention());

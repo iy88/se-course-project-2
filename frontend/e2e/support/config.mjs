@@ -5,6 +5,10 @@ export function appTestConfig(port) {
   const baseURL = `http://127.0.0.1:${testPort}`;
   return defineConfig({
     testDir: "./e2e",
+    projects: [
+      { name: "regression", testIgnore: "**/screenshots.spec.mjs" },
+      { name: "screenshots", testMatch: "**/screenshots.spec.mjs" },
+    ],
     use: { baseURL, browserName: "chromium" },
     webServer: {
       command: "pnpm dev",

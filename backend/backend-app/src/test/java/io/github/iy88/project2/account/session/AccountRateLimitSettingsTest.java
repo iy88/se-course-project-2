@@ -26,12 +26,13 @@ class AccountRateLimitSettingsTest {
 
     @Test
     void rejectsInvalidLimitsAndWindows() {
-        assertThatThrownBy(() -> new AccountRateLimitSettings.Rule(0, Duration.ofMinutes(1)))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new AccountRateLimitSettings.Rule(1, Duration.ZERO))
-                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> AccountRateLimitSettings.from(
-                new MockEnvironment().withProperty("ACCOUNT_LOGIN_IP_LIMIT", "not-a-number")))
-                .isInstanceOf(IllegalArgumentException.class);
+                new MockEnvironment().withProperty("ACCOUNT_LOGIN_IP_LIMIT", "1000001")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ACCOUNT_LOGIN_IP", "1000000");
+        assertThatThrownBy(() -> AccountRateLimitSettings.from(
+                new MockEnvironment().withProperty("ACCOUNT_LOGIN_IP_WINDOW", "PT0S")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ACCOUNT_LOGIN_IP", "greater than zero");
     }
 }

@@ -67,13 +67,6 @@ class AccountSecurityAccountsAdapter implements AccountSecurityAccounts {
     }
 
     @Override
-    public Optional<Invitation> findActiveInvitation(String email, AccountEmailCodes.Purpose purpose) {
-        Role role = invitationRole(purpose);
-        return accounts.activeInvitation(email, false, Instant.now()).filter(invitation -> invitation.role() == role)
-                .map(invitation -> new Invitation(invitation.id(), invitation.expiresAt()));
-    }
-
-    @Override
     public Optional<Invitation> findRenewableInvitation(String email, AccountEmailCodes.Purpose purpose,
             UUID invitationId, Instant now, Instant retainedAfter) {
         return renewableInvitation(email, purpose, invitationId, now, retainedAfter, false)

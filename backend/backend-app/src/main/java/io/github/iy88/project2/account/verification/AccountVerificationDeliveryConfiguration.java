@@ -35,11 +35,16 @@ class AccountVerificationDeliveryConfiguration {
         return scheduler;
     }
 
+    @Bean
+    AccountVerificationRuntimeSettings accountVerificationRuntimeSettings(Environment environment) {
+        return AccountVerificationRuntimeSettings.from(environment);
+    }
+
     @Bean(destroyMethod = "close")
     AccountVerificationMessaging accountVerificationMessaging(AccountVerificationStore store,
             AccountVerificationCrypto crypto, AccountVerificationOutbox outbox, MailDelivery smtp,
             SessionSettings settings, AccountVerificationSettings verification, PlatformTransactionManager manager,
-            Environment environment) {
+            AccountVerificationRuntimeSettings runtimeSettings, Environment environment) {
         if (!crypto.configured()) {
             throw new IllegalStateException("ACCOUNT_VERIFICATION_KEY is required for verification delivery");
         }
@@ -51,7 +56,7 @@ class AccountVerificationDeliveryConfiguration {
                 required(environment, "ACCOUNT_ADMIN_ACTIVATION_ORIGIN"));
         var delivery = new AccountVerificationDelivery(store, crypto, outbox, smtp, settings.clock(), manager, links);
         return new AccountVerificationMessaging(outbox, store, delivery, publisher, consumer, settings.clock(),
-                verification, AccountVerificationRuntimeSettings.from(environment));
+                verification, runtimeSettings);
     }
 
     private static CachingConnectionFactory rabbit(Environment environment, String role) {

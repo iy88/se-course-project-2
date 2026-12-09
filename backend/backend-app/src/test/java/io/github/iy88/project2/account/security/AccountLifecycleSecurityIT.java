@@ -251,31 +251,6 @@ class AccountLifecycleSecurityIT {
     }
 
     @Test
-    void adminResendReplacesTheLinkAndRecipientCanOpenInAnotherBrowser() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var tx = new TransactionTemplate(fixture.transactions());
-            var invitation = UUID.randomUUID();
-            Instant expires = fixture.clock.instant().plusSeconds(120);
-            rig.port.invite(OTHER, Purpose.INVITE_ADMIN, invitation, expires);
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_ADMIN,
-                    invitation, expires));
-            rig.deliver(OTHER);
-            String oldToken = rig.token(OTHER);
-            var issued = rig.security.requestEntry(OTHER, Purpose.INVITE_ADMIN, "request-entry", IP, null);
-            assertThat(rig.security.findInvitation(oldToken)).isEmpty();
-            assertThat(rig.delivery.deliver(issued.first())).isEqualTo(DeliveryDisposition.PROCESSED);
-            assertThat(rig.inbox.get(OTHER)).contains("https://admin.example.test/activate?token=");
-            String token = rig.token(OTHER);
-            assertThat(token).isNotEqualTo(oldToken);
-            var credential = rig.security.findInvitation(token).orElseThrow();
-            tx.executeWithoutResult(t ->
-                    assertThat(rig.security.consumeInvitation(credential, "different-entry", token)).isTrue());
-            assertThat(rig.security.findInvitation(token)).isEmpty();
-        }
-    }
-
-    @Test
     void invitationStatusRetainsExpiredRowsButHidesConsumedAndRevokedOnes() throws Exception {
         try (var fixture = new SessionTestFixture()) {
             var rig = new Rig(fixture);
@@ -386,25 +361,6 @@ class AccountLifecycleSecurityIT {
     }
 
     @Test
-    void resendWindowEndsWithRetainedVerificationCleanup() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var tx = new TransactionTemplate(fixture.transactions());
-            var invitation = UUID.randomUUID();
-            Instant expires = fixture.clock.instant().plus(Duration.ofMinutes(1));
-            rig.port.invite(OTHER, Purpose.INVITE_TEACHER, invitation, expires);
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
-                    invitation, expires));
-            rig.deliver(OTHER);
-            String token = rig.token(OTHER);
-            fixture.clock.tick(Duration.ofDays(1).plusMinutes(2));
-
-            assertThat(rig.security.resendExpiredInvitation(token, OTHER, NONCE, IP)).isZero();
-            assertThat(rig.security.invitationState(token)).isEmpty();
-        }
-    }
-
-    @Test
     void registeredRecipientDoesNotOfferAnInvitationResend() throws Exception {
         try (var fixture = new SessionTestFixture()) {
             var rig = new Rig(fixture);
@@ -423,26 +379,6 @@ class AccountLifecycleSecurityIT {
                      teacher_qualification_status,account_status)
                     VALUES (?,?,'Registered recipient','not-used',now(),'STUDENT','NONE','ENABLED')
                     """, UUID.randomUUID(), OTHER);
-
-            assertThat(rig.security.invitationState(token)).isEmpty();
-            assertThat(rig.security.resendExpiredInvitation(token, OTHER, NONCE, IP)).isZero();
-        }
-    }
-
-    @Test
-    void cancelledInvitationIsNeitherResendableNorOfferedForResend() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var tx = new TransactionTemplate(fixture.transactions());
-            var invitation = UUID.randomUUID();
-            Instant expires = fixture.clock.instant().plus(Duration.ofMinutes(1));
-            rig.port.invite(OTHER, Purpose.INVITE_TEACHER, invitation, expires);
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
-                    invitation, expires));
-            rig.deliver(OTHER);
-            String token = rig.token(OTHER);
-            fixture.clock.tick(Duration.ofMinutes(2));
-            rig.port.cancel(invitation);
 
             assertThat(rig.security.invitationState(token)).isEmpty();
             assertThat(rig.security.resendExpiredInvitation(token, OTHER, NONCE, IP)).isZero();

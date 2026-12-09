@@ -12,9 +12,11 @@ const narrow = { width: 390, height: 844 };
 async function capture(page, name, viewport = desktop, fullPage = true) {
   mkdirSync(outputDirectory, { recursive: true });
   await page.setViewportSize(viewport);
-  // Let the router settle so the active navigation item is painted in the screenshot.
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: resolve(outputDirectory, `${name}.png`), fullPage });
+  await page.screenshot({
+    path: resolve(outputDirectory, `${name}.png`),
+    fullPage,
+    animations: "disabled",
+  });
 }
 
 async function signIn(page, email) {
@@ -33,6 +35,7 @@ test("captures the public entry and the sign-in states", async ({ page }) => {
   await account.attach(page);
 
   await page.goto("/");
+  await expect(page.getByRole("link", { name: "登录", exact: true })).toBeVisible();
   await capture(page, "01-home-anonymous");
   await capture(page, "02-home-anonymous-narrow", narrow);
   await page.getByRole("button", { name: "打开导航" }).click();
@@ -43,6 +46,7 @@ test("captures the public entry and the sign-in states", async ({ page }) => {
   await page.keyboard.press("Escape");
   await page.setViewportSize(desktop);
   await page.goto("/login");
+  await expect(page.getByRole("button", { name: "登录", exact: true })).toBeEnabled();
   await capture(page, "03-sign-in");
   await capture(page, "04-sign-in-narrow", narrow);
 

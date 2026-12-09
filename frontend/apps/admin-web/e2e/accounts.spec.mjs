@@ -41,7 +41,7 @@ test.describe("管理导航", () => {
     expect(await accounts.evaluate((element) => getComputedStyle(element).textDecorationLine)).toBe(
       "none",
     );
-    await expect(page.locator(".site-brand")).toContainText("管理端");
+    await expect(page.locator(".site-brand")).toHaveText("课笺");
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(navigation).toBeHidden();

@@ -1,7 +1,9 @@
 package io.github.iy88.project2.account.verification;
 
 import java.time.Duration;
-import org.springframework.core.env.Environment;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.PropertyResolver;
+import org.springframework.core.env.PropertySourcesPropertyResolver;
 
 /** Tunable background-mail batch, consumer, publish, and cleanup resources. */
 public record AccountVerificationRuntimeSettings(int publishBatch, int consumerConcurrency, int consumerPrefetch,
@@ -16,10 +18,10 @@ public record AccountVerificationRuntimeSettings(int publishBatch, int consumerC
     }
 
     public static AccountVerificationRuntimeSettings defaults() {
-        return new AccountVerificationRuntimeSettings(10, 2, 2, 3_000, 1_000, 60_000);
+        return from(new PropertySourcesPropertyResolver(new MutablePropertySources()));
     }
 
-    public static AccountVerificationRuntimeSettings from(Environment environment) {
+    public static AccountVerificationRuntimeSettings from(PropertyResolver environment) {
         return new AccountVerificationRuntimeSettings(
                 integer(environment, "ACCOUNT_MQ_PUBLISH_BATCH", 10),
                 integer(environment, "ACCOUNT_MQ_CONSUMER_CONCURRENCY", 2),
@@ -33,7 +35,7 @@ public record AccountVerificationRuntimeSettings(int publishBatch, int consumerC
         return Duration.ofMillis(publishConfirmTimeoutMs);
     }
 
-    private static int integer(Environment environment, String key, int fallback) {
+    private static int integer(PropertyResolver environment, String key, int fallback) {
         String value = environment.getProperty(key);
         if (value == null || value.isBlank()) {
             return fallback;

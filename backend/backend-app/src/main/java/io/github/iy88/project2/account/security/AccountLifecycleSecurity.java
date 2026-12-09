@@ -141,16 +141,23 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         if (!normalized.equals(retained.email())) {
             return 0;
         }
-        var provider = requireAccounts();
-        provider.lockEmail(normalized);
-        var renewed = provider.renewExpiredInvitation(normalized, retained.purpose(), retained.invitationId(),
-                now, now.minus(verificationSettings.expiredVerificationRetention()),
-                now.plus(verificationSettings.invitationTtl()));
-        if (renewed.isEmpty()) {
-            return 0;
-        }
-        var outcome = requestEntry(normalized, retained.purpose(), entryNonce, clientIp, null);
-        return outcome.error() == null ? resendAfterSeconds(retained.purpose()) : 0;
+        return transact(() -> {
+            var provider = requireAccounts();
+            provider.lockEmail(normalized);
+            var renewed = provider.renewExpiredInvitation(normalized, retained.purpose(), retained.invitationId(),
+                    now, now.minus(verificationSettings.expiredVerificationRetention()),
+                    now.plus(verificationSettings.invitationTtl())).orElse(null);
+            if (renewed == null) {
+                return 0L;
+            }
+            checkEntryCodeRateLimit(normalized, retained.purpose(), entryNonce, clientIp);
+            outbox.openEpoch().orElseThrow(AccountSecurityFailures::unavailable);
+            String scope = scope(retained.purpose(), normalized);
+            codes.retire(scope, now);
+            issueInvitation(UUID.randomUUID(), normalized, retained.purpose(), scope, renewed.invitationId(),
+                    renewed.expiresAt(), now);
+            return resendAfterSeconds(retained.purpose());
+        });
     }
 
     @Override
@@ -242,16 +249,19 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         issueInvitation(UUID.randomUUID(), normalized, purpose, scope, invitationId, expiresAt, now);
     }
 
+    private void checkEntryCodeRateLimit(String email, Purpose purpose, String nonce, String ip) {
+        limit("EMAIL_VERIFICATION_RATE_LIMITED", List.of(
+                quota(Bucket.EMAIL_SEND_PURPOSE, purpose + ":" + email),
+                quota(Bucket.EMAIL_SEND_IP, ip),
+                quota(Bucket.EMAIL_SEND_ENTRY, nonce),
+                quota(Bucket.EMAIL_SEND_COOLDOWN, email)));
+    }
+
     AccountVerificationStore.Outcome requestEntry(String email, Purpose purpose, String nonce, String ip, String key) {
         String digest = entryDigest(nonce);
         String scope = scope(purpose, email);
         Function<Instant, AccountVerificationStore.Outcome> operation = now -> {
-            limit("EMAIL_VERIFICATION_RATE_LIMITED", List.of(
-                    quota(Bucket.EMAIL_SEND_PURPOSE, purpose + ":" + email),
-                    quota(Bucket.EMAIL_SEND_IP, ip),
-                    quota(Bucket.EMAIL_SEND_ENTRY, nonce),
-                    quota(purpose == Purpose.EMAIL_CHANGE
-                            ? Bucket.EMAIL_CHANGE_COOLDOWN : Bucket.EMAIL_SEND_COOLDOWN, email)));
+            checkEntryCodeRateLimit(email, purpose, nonce, ip);
             outbox.openEpoch().orElseThrow(AccountSecurityFailures::unavailable);
             var provider = requireAccounts();
             provider.lockEmail(email);
@@ -265,16 +275,6 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
                     codes.retire(scope, now);
                     issue(id, email, purpose, scope, null, null, null, null, digest, expiresAt, now);
                 }
-                case INVITE_TEACHER, INVITE_ADMIN -> {
-                    var invitation = provider.findActiveInvitation(email, purpose)
-                            .filter(active -> active.expiresAt().isAfter(now)).orElse(null);
-                    if (invitation != null) {
-                            codes.retire(scope, now);
-                            issueInvitation(id, email, purpose, scope, invitation.invitationId(),
-                                    invitation.expiresAt(), now);
-                            return new AccountVerificationStore.Outcome(id, null, invitation.expiresAt(), null);
-                    }
-                }
                 case PASSWORD_RESET -> {
                     var account = provider.findByEmail(email).orElse(null);
                     if (account == null) {
@@ -285,7 +285,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
                         issue(id, email, purpose, scope, null, account, null, null, digest, expiresAt, now);
                     }
                 }
-                default -> throw new IllegalArgumentException("Email change uses an authenticated request");
+                default -> throw new IllegalArgumentException("Invalid entry verification purpose");
             }
             return new AccountVerificationStore.Outcome(id, null, expiresAt, null);
         };

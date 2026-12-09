@@ -6,7 +6,8 @@
     "dev": "node ../../dev.mjs",
     "build": "rsbuild build --mode production --no-env",
     "typecheck": "tsc",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test --project regression",
+    "test:screenshots": "playwright test --project screenshots"
   },
   "dependencies": {
     "@project2/account-ui": "workspace:*",

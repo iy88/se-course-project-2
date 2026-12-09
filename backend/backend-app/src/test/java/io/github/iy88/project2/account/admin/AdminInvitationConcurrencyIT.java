@@ -28,7 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class AdminInvitationConcurrencyIT {
     @Test
-    void expiredStatusIsOnlyShownWhileTheOriginalInvitationCanBeRenewed() throws Exception {
+    void expiredInvitationCanOnlyBeResentWithinRetentionAndBeforeCancellation() throws Exception {
         try (var fixture = SessionTestFixture.accountLifecycle()) {
             UUID admin = insertAdmin(fixture);
             var enrollment = fixture.bean(AccountEnrollment.class);
@@ -46,33 +46,28 @@ class AdminInvitationConcurrencyIT {
                 assertThat(state.invitationId()).isEqualTo(invitation.invitationId());
             });
 
-            expire(fixture, invitation.invitationId(), fixture.clock.instant().minus(Duration.ofDays(2)));
-            assertThat(fixture.bean(AccountEmailCodes.class).invitationState(token)).isEmpty();
-        }
-    }
-
-    @Test
-    void expiredPendingInvitationCanBeCancelledAndCannotBeResent() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID admin = insertAdmin(fixture);
-            var enrollment = fixture.bean(AccountEnrollment.class);
-            var invitation = enrollment.inviteTeacher(admin, "cancel-expired@example.test");
-            String token = token(fixture, invitation.invitationId());
-            expire(fixture, invitation.invitationId(), fixture.clock.instant().minusSeconds(60));
             var security = fixture.bean(AccountEmailCodes.class);
+            var boundary = fixture.clock.instant().minus(Duration.ofDays(1));
+            expire(fixture, invitation.invitationId(), boundary.plusSeconds(1));
             assertThat(security.invitationState(token)).isPresent();
 
-            var transactions = new TransactionTemplate(fixture.transactions());
+            expire(fixture, invitation.invitationId(), boundary);
+            assertThat(security.invitationState(token)).isEmpty();
+
+            var entry = fixture.settings().entry().issue(fixture.clock.instant());
+            String nonce = security.entryNonce(entry.cookie(), entry.csrf());
+            assertThat(transactions.<Long>execute(status -> security.resendExpiredInvitation(token,
+                    "retention-status@example.test", nonce, "127.0.0.1"))).isZero();
+
+            expire(fixture, invitation.invitationId(), boundary.plusSeconds(1));
             var cancelled = transactions.execute(status ->
                     administration(fixture).cancelTeacherInvitation(admin, invitation.invitationId()));
             assertThat(cancelled.invitationStatus().name()).isEqualTo("CANCELLED");
             assertThat(cancelled.cancellable()).isFalse();
             assertThat(security.invitationState(token)).isEmpty();
 
-            var entry = fixture.settings().entry().issue(fixture.clock.instant());
             long resendAfterSeconds = transactions.execute(status -> security.resendExpiredInvitation(token,
-                    "cancel-expired@example.test", security.entryNonce(entry.cookie(), entry.csrf()),
-                    "127.0.0.1"));
+                    "retention-status@example.test", nonce, "127.0.0.1"));
             assertThat(resendAfterSeconds).isZero();
         }
     }
