@@ -17,6 +17,7 @@ import time
 
 ROOT = Path("/srv/project2")
 CONFIG = Path("/etc/project2")
+JAVA = "/opt/project2/java/bin/java"
 ROUTE = Path("/etc/nginx/project2/active.conf")
 PORTS = ("18080", "18081")
 
@@ -121,9 +122,14 @@ def install(sha, digest, upload):
     return release
 
 
+def verify_java():
+    for user in ("project2", "project2-maintenance"):
+        run("/usr/sbin/runuser", "-u", user, "--", JAVA, "-version", stdin=subprocess.DEVNULL)
+
+
 def migrate(release):
     run("/usr/sbin/runuser", "-u", "project2-maintenance", "--",
-        "/usr/bin/java", "-jar", str(release / "backend/maintenance.jar"),
+        JAVA, "-jar", str(release / "backend/maintenance.jar"),
         "db", "migrate", f"--env-file={CONFIG}/maintenance.env",
         cwd=release, stdin=subprocess.DEVNULL)
 
@@ -135,6 +141,7 @@ def activate(sha, digest, upload):
         print(f"{sha} is already active")
         return
     candidate = PORTS[1] if old == PORTS[0] else PORTS[0]
+    verify_java()
     release = install(sha, digest, upload)
     unit("stop", candidate)
     slot = ROOT / "slots" / candidate

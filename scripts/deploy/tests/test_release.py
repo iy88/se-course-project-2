@@ -50,6 +50,7 @@ class ReleaseTest(unittest.TestCase):
         with patch.object(release, "run") as run:
             release.migrate(Path("/srv/project2/releases/candidate"))
         command = run.call_args.args
+        self.assertEqual(command[4], "/opt/project2/java/bin/java")
         self.assertEqual(command[-3:-1], ("db", "migrate"))
         self.assertEqual(command[-1], "--env-file=/etc/project2/maintenance.env")
 
@@ -78,6 +79,11 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(("route", "18081"), events)
         self.assertEqual(active, "18080")
 
+    def test_missing_java_preserves_previous_route(self):
+        events, active, _, _ = self.activation_case(failure="java")
+        self.assertEqual(events, [])
+        self.assertEqual(active, "18080")
+
     def test_failed_migration_never_starts_candidate(self):
         events, active, _, _ = self.activation_case(failure="db")
         self.assertNotIn(("start", "18081"), events)
@@ -104,6 +110,10 @@ class ReleaseTest(unittest.TestCase):
                 if failure == "reload" and port == "18081":
                     raise RuntimeError("reload")
 
+            def verify_java():
+                if failure == "java":
+                    raise RuntimeError("java")
+
             def migrate(_):
                 events.append(("db", "migrate"))
                 if failure == "db":
@@ -117,6 +127,7 @@ class ReleaseTest(unittest.TestCase):
             candidate = root / f"{SHA}-{DIGEST[:16]}"
             with (patch.object(release, "ROOT", root), patch.object(release, "CONFIG", root),
                   patch.object(release, "ROUTE", route),
+                  patch.object(release, "verify_java", side_effect=verify_java),
                   patch.object(release, "install", return_value=candidate),
                   patch.object(release, "unit", side_effect=lambda *args: events.append(args)),
                   patch.object(release, "migrate", side_effect=migrate),

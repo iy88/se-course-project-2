@@ -38,13 +38,13 @@
 
 ## ubuntu-pve 发布准备
 
-1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。安装 JDK 27（`/usr/bin/java`）、Python 3.12+、systemd Nginx、curl。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755）；sudoers 只允许部署账号非交互运行这一固定入口。应用和数据库维护分别使用非 root 身份。
+1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd Nginx、curl。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755）；sudoers 只允许部署账号非交互运行这一固定入口。应用和数据库维护分别使用非 root 身份。
 2. 创建 root 管理的 `/srv/project2/{releases,slots,bootstrap}`、`/etc/nginx/project2`。沿用 Project1 的 `incoming/` 命名：`/srv/project2/incoming` 归 SSH 发布账号（如 `deploy`）所有，权限 0700；`releases/` 和 `slots/` 仍由 root 管理。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；后两个只授权对应服务账号读取。应用里的激活 origin 按角色使用 `https://kejian.iy88.site`（教师）和 `https://admin.kejian.iy88.site`（管理员）。安装 unit 并执行 `systemctl daemon-reload`。
 3. 配置两台 Nginx 并运行 `nginx -t`。在 Ubuntu 将 `bootstrap.conf` 分别装到 `/etc/project2/maintenance-nginx.conf` 和 `/etc/nginx/project2/active.conf`（仅首次），再安装 FRP 源站、SPA 与 API 片段。
 4. 启用 webhook 前，运维配置 MQ、ES、Redis、OSS 和 SMTP 等依赖（见[项目运行说明](../../docs/design/运行与部署说明.md)），在源站用已审阅的维护 JAR 手动建库：
 
    ```sh
-   sudo -u project2-maintenance /usr/bin/java -jar /path/to/maintenance.jar db init \
+   sudo -u project2-maintenance /opt/project2/java/bin/java -jar /path/to/maintenance.jar db init \
      --env-file=/etc/project2/maintenance.env --interactive
    ```
 
@@ -52,7 +52,7 @@
 
 ## 切换与回退
 
-推送前由发布负责人确认维护窗口、可用备份与迁移兼容性。发布时源站进入维护态，旧进程退出，使用维护账号运行 `db migrate`，再启动新槽位。**应用发布只检查新槽位的 `/actuator/health` 是否为 `UP`**，通过后 Nginx 一并切换双站目录和 API 上游。
+推送前由发布负责人确认维护窗口、可用备份与迁移兼容性。发布脚本先确认两个服务账号都能运行 Java，再让源站进入维护态，旧进程退出，使用维护账号运行 `db migrate`，再启动新槽位。**应用发布只检查新槽位的 `/actuator/health` 是否为 `UP`**，通过后 Nginx 一并切换双站目录和 API 上游。
 
 候选健康或 Nginx 加载失败时，恢复旧槽位并检查其健康后恢复原路由；旧版不健康则维持 503。Flyway 不倒退。成功后，仅启用新槽位开机启动，保留旧包和 `/srv/project2/previous.conf` 供运维回退。不兼容的发布安排受控恢复或前向修复。硬中断后先核对 Nginx 指向、两个 unit 与迁移记录。
 

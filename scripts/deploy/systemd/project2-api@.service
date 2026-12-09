@@ -8,7 +8,7 @@ Type=exec
 User=project2
 Group=project2
 WorkingDirectory=/srv/project2/slots/%i
-ExecStart=/usr/bin/java -jar backend/backend-app.jar --env-file=/etc/project2/application.env --APP_BACKEND_PORT=%i --server.shutdown=graceful --spring.lifecycle.timeout-per-shutdown-phase=20s
+ExecStart=/opt/project2/java/bin/java -jar backend/backend-app.jar --env-file=/etc/project2/application.env --APP_BACKEND_PORT=%i --server.shutdown=graceful --spring.lifecycle.timeout-per-shutdown-phase=20s
 SuccessExitStatus=143
 Restart=on-failure
 RestartSec=5s
