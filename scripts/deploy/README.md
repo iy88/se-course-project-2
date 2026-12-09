@@ -31,10 +31,10 @@
 
 ## ESA、ECS 和 FRP
 
-1. ESA 为两个域名终止 TLS，在边缘执行 HTTP → HTTPS 跳转，使用 HTTP 回源到 ECS；后续 HTTP 链路不再配置 TLS。保留公开域名作为回源 Host，API 请求绕过缓存。启用 [ESA 托管真实 IP 请求头](https://www.alibabacloud.com/help/en/edge-security-acceleration/esa/user-guide/managed-conversion)，默认名为 `ali-real-client-ip`；若沿用现网自定义名，ECS 模板的 `real_ip_header` 使用同名。核对 ESA 以连接来源覆盖客户端同名值。
-2. ECS 公网 Nginx 安装 [ECS 站点模板](nginx/project2-ecs.conf.example)。安全组和防火墙仅允许 ESA 当前回源网段接触该监听端口，且 `esa-origin-ips.conf` 逐条用 `set_real_ip_from` 指明这些网段。ECS Nginx 采用经 Real IP 核验的地址覆盖内部 `X-Project2-Client-IP`，只将 HTTP 请求转到 Project1 v2 已有的 FRPS 回环入口 `127.0.0.1:6363`，不使用浏览器或中间层附加的 XFF 链。
+1. ESA 为两个域名终止 TLS，通过 HTTP 回源现有 ECS 公网地址，保留公开域名作为回源 Host，API 请求绕过缓存。启用 [ESA 托管真实 IP 请求头](https://www.alibabacloud.com/help/en/edge-security-acceleration/esa/user-guide/managed-conversion) `ali-real-client-ip`，以及[覆盖入站同名头的静态规则](https://www.alibabacloud.com/help/zh/edge-security-acceleration/esa/user-guide/modifying-inbound-request-header)：仅匹配课笺两个域名，添加 `X-Project2-Origin-Verify`，值用 `openssl rand -hex 32` 独立生成。
+2. ECS 公网 Nginx 安装 [ECS 站点模板](nginx/project2-ecs.conf.example)，在课笺虚拟主机引用的 `/etc/nginx/project2/esa-origin-verify.conf` 中用 `if ($http_x_project2_origin_verify != "<同一个密钥>") { return 403; }` 校验。文件归 root、权限 0600，密钥不提交、不写访问日志或响应。校验成功后才将 ESA 的 `ali-real-client-ip` 写入 `X-Project2-Client-IP`，并剥掉回源密钥、原 ESA 头和外部转发头。采用该规则不需要 ESA 回源 IP 列表；同机其他虚拟主机保持现状。静态密钥认证不加密明文回源传输。
 3. FRP 只透传 TCP 字节流。FRPS 转发业务端口须隔离为 ECS 本机可访问（绑定回环，或用防火墙达到同样效果）；复用 Project1 v2 的 FRPC 路由到 `ubuntu-pve` Nginx 的 `80`，无需新建隧道。课笺只新增两个虚拟主机，沿用已有默认站点。
-4. [Ubuntu 站点模板](nginx/project2-sites.conf.example)复用已有 HTTP 80 监听，按 Host提供两套静态资源并代理至 `project2_api` 上游。课笺虚拟主机只信任来自同机回环 FRPC 的内部 IP 头，直接从不受信地址访问时拒绝请求；部署时核对 FRPC 最后一跳源地址。随后再覆盖发往 Spring 的 XFF 与 `X-Real-IP`，并按两个公开 HTTPS 站点设置转发 Host、scheme、port。Spring 只处理同机 Nginx 的转发头，`Secure` Cookie 和 origin 校验仍使用公网 HTTPS。Project1 v2 现场 ECS 配置使用 `ali-real-client-ip` 并保留 Host；课笺也用该 ESA 头，额外验证回源地址，再由 Ubuntu 重建 XFF。
+4. [Ubuntu 站点模板](nginx/project2-sites.conf.example)复用已有 HTTP 80 监听，按 Host 提供两套静态资源并代理至 `project2_api` 上游。课笺虚拟主机只信任 FRPC 最后一跳提供的内部 IP 头；同机用回环，跨主机只加实际 FRPC 的单个地址（当前为 `192.168.3.125/32`），其余来源拒绝。随后再覆盖发往 Spring 的 XFF 与 `X-Real-IP`，并按两个公开 HTTPS 站点设置转发 Host、scheme、port。Spring 只处理同机 Nginx 的转发头，`Secure` Cookie 和 origin 校验仍使用公网 HTTPS。Project1 v2 现场 ECS 配置使用 `ali-real-client-ip` 并保留 Host；课笺也用该 ESA 头，先验证回源密钥，再由 Ubuntu 重建 XFF。
 
 ## ubuntu-pve 发布准备
 
