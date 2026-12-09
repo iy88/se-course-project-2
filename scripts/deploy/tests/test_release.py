@@ -60,9 +60,9 @@ class ReleaseTest(unittest.TestCase):
 
     def test_migration_precedes_candidate_and_proxy_switch(self):
         events, active, previous, route = self.activation_case()
-        self.assertEqual(events[:8], [
+        self.assertEqual(events[:9], [
             ("stop", "18081"), "maintenance", ("stop", "18080"), ("db", "migrate"),
-            ("start", "18081"), ("health", "18081"), ("route", "18081"), "smoke",
+            ("start", "18081"), ("health", "18081"), "staged-smoke", ("route", "18081"), "smoke",
         ])
         self.assertEqual(active, "18081")
         self.assertIn("127.0.0.1:18081", route)
@@ -75,6 +75,12 @@ class ReleaseTest(unittest.TestCase):
             "maintenance", ("stop", "18081"), ("disable", "18081"), ("start", "18080"),
             ("health", "18080"), ("enable", "18080"), ("route", "18080"),
         ])
+        self.assertEqual(active, "18080")
+
+    def test_failed_staged_smoke_does_not_cut_traffic(self):
+        events, active, _, _ = self.activation_case(failure="staged")
+        self.assertIn("staged-smoke", events)
+        self.assertNotIn(("route", "18081"), events)
         self.assertEqual(active, "18080")
 
     def test_failed_migration_never_starts_candidate(self):
@@ -112,6 +118,11 @@ class ReleaseTest(unittest.TestCase):
                 if failure == "both":
                     raise RuntimeError("health")
 
+            def staged_smoke(*_):
+                events.append("staged-smoke")
+                if failure == "staged":
+                    raise RuntimeError("staged")
+
             def smoke(*_):
                 events.append("smoke")
                 if failure == "smoke":
@@ -126,6 +137,7 @@ class ReleaseTest(unittest.TestCase):
                   patch.object(release, "maintain", side_effect=maintain),
                   patch.object(release, "reload_nginx", side_effect=apply_route),
                   patch.object(release, "health", side_effect=health),
+                  patch.object(release, "staged_smoke", side_effect=staged_smoke),
                   patch.object(release, "smoke", side_effect=smoke)):
                 if failure:
                     with self.assertRaises(RuntimeError):

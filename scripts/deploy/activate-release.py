@@ -87,6 +87,21 @@ def config():
     return settings, hosts
 
 
+def session_smoke(curl, url):
+    response = run(*curl, "-w", "\n%{http_code}", url + SESSION_URI, capture_output=True).stdout
+    body, code = response.rsplit(b"\n", 1)
+    if code != b"401" or b"AUTHENTICATION_REQUIRED" not in body:
+        raise RuntimeError(f"{url} failed anonymous account API smoke")
+
+
+def staged_smoke(hosts, port):
+    for host in hosts:
+        session_smoke(["curl", "--silent", "--show-error", "--noproxy", "*", "--max-time", "8",
+                       "-H", f"Host: {host}", "-H", f"X-Forwarded-Host: {host}",
+                       "-H", "X-Forwarded-Proto: https", "-H", "X-Forwarded-Port: 443"],
+                      f"http://127.0.0.1:{port}")
+
+
 def smoke(hosts, release):
     for app, host in zip(("user-web", "admin-web"), hosts, strict=True):
         # Probes stay on the target host; use its installed TLS certificate.
@@ -98,10 +113,7 @@ def smoke(hosts, release):
             body = run(*curl, "--fail", url + path, capture_output=True).stdout
             if body != index:
                 raise RuntimeError(f"{host} did not serve the candidate SPA on {path}")
-        response = run(*curl, "-w", "\n%{http_code}", url + SESSION_URI, capture_output=True).stdout
-        body, code = response.rsplit(b"\n", 1)
-        if code != b"401" or b"AUTHENTICATION_REQUIRED" not in body:
-            raise RuntimeError(f"{host} failed anonymous account API smoke")
+        session_smoke(curl, url)
 
 
 def extract_payload(archive, target, sha):
@@ -188,6 +200,7 @@ def activate(sha, digest, mode, upload):
         maintain(release, mode, settings)
         unit("start", candidate)
         health(candidate)
+        staged_smoke(hosts, candidate)
         atomic_write(ROUTE, nginx_route(release.name, candidate))
         reload_nginx()
         smoke(hosts, release)
