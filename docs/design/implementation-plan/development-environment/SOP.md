@@ -52,12 +52,12 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
 ## 3. 受控初始化
 
 1. 从仓库根目录复制 [样例](../../../../backend/.env.dev.example) 到 `backend/.env.dev`，保留 `APP_ENV=dev`。填实际 PG、Redis、RabbitMQ AMQP／Management、ES 回环地址和端口，以及专用数据库、Redis 命名空间、RabbitMQ vhost、ES 索引前缀和运行账号。管理员密码从终端输入，不填入运行配置；秘密不提交 Git，注意进程环境可能覆盖文件。OSS、SMTP 和模型仅在需要时按 [外部服务配置](../07-SK-04外部服务配置与验收.md) 填非生产资源。
-2. 运行 `./backend/mvnw -f backend/pom.xml clean verify`（PowerShell 用 `.\backend\mvnw.cmd`），以及 `pnpm --dir frontend install --frozen-lockfile`。从仓库根运行下列命令，用户名用实际管理员替换。
+2. 运行 `./backend/mvnw -f backend/pom.xml clean verify`（PowerShell 用 `.\backend\mvnw.cmd`），以及 `pnpm --dir frontend install --frozen-lockfile`。从仓库根运行下列命令，在终端分别输入管理员用户名和密码。密码无回显。也可用 `--admin-user <login>` 预先指定用户名。
 
    ```text
-   java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --admin-user YOUR_PG_ADMIN
-   java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq init --env-file=backend/.env.dev --admin-user YOUR_MQ_ADMIN
-   java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.dev --admin-user YOUR_ES_ADMIN
+   java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --interactive
+   java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq init --env-file=backend/.env.dev --interactive
+   java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.dev --interactive
    ```
 
    `db init` 会同时初始化异步运行状态；已有完成标记时直接跳过，包括内部 Flyway。需要升级已有库时用 `db migrate`，不靠重跑 `init`。准备本地真实测试时，初始化依赖后执行 `db seed --env-file=backend/.env.dev`；教学生产环境由运维手动用同一入口准备演示数据，Jenkins 不执行。账号为 `student@example.test`、`admin@example.test`，各自的随机密码只写到命令返回路径指向的私有 manifest。正式管理员命令见 [README](../../../../README.md#本地-postgresqlredis-和示例数据)。开发环境初始化无需执行统一 `reset`，不要指向正式生产库。

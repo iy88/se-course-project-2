@@ -22,11 +22,13 @@ public final class Maintenance {
     private static final String ENV_FILE = "--env-file=";
     private static final String OSS_MODE = "--oss-mode=";
     private static final String CONFIRM = "--confirm=";
-    private static final String USAGE = "Usage: db init --env-file=<path> --admin-user <login>"
+    private static final String INTERACTIVE = "--interactive";
+    private static final String INIT_ADMIN = " (--interactive | --admin-user <login>)";
+    private static final String USAGE = "Usage: db init --env-file=<path>" + INIT_ADMIN
             + " | db migrate|seed --env-file=<path>"
             + " | account create-admin --env-file=<path> --email <email>"
-            + " | mq init|provision --env-file=<path> --admin-user <login>"
-            + " | es init --env-file=<path> --admin-user <login>"
+            + " | mq init|provision --env-file=<path>" + INIT_ADMIN
+            + " | es init --env-file=<path>" + INIT_ADMIN
             + " | reset --env-file=<path> --oss-mode=prefix|bucket --postgres-admin-user <login> --rabbitmq-admin-user <login>"
             + " --elasticsearch-admin-user <login> [--interactive | --confirm=<preview-token>]"
             + " | reset --env-file=<path> --oss-mode=prefix|bucket --interactive";
@@ -45,14 +47,15 @@ public final class Maintenance {
             return runReset(args, environment);
         }
         if (args.length >= 2 && "mq".equals(args[0]) && List.of("init", "provision").contains(args[1])) {
-            String admin = adminUser(args);
-            return withAdminPassword("RabbitMQ", password -> provisionMessaging(envPath(args[2]), environment,
-                    admin, new String(password)));
+            String configured = initAdministrator(args);
+            Path file = envPath(args[2]);
+            return withAdministrator("RabbitMQ", configured, (admin, password) ->
+                    provisionMessaging(file, environment, admin, new String(password)));
         }
         if (args.length >= 2 && "es".equals(args[0]) && "init".equals(args[1])) {
-            String admin = adminUser(args);
+            String configured = initAdministrator(args);
             var settings = ElasticsearchProvisioner.Settings.load(envPath(args[2]), environment);
-            return withAdminPassword("Elasticsearch", password -> {
+            return withAdministrator("Elasticsearch", configured, (admin, password) -> {
                 new ElasticsearchProvisioner(settings).initialize(admin, new String(password));
                 return "Initialized Elasticsearch runtime account";
             });
@@ -60,7 +63,10 @@ public final class Maintenance {
         return runDatabase(args, environment);
     }
 
-    private static String adminUser(String[] args) {
+    private static String initAdministrator(String[] args) {
+        if (args.length == 4 && INTERACTIVE.equals(args[3])) {
+            return null;
+        }
         if (args.length != 5 || !"--admin-user".equals(args[3]) || args[4].isBlank()) {
             throw new IllegalArgumentException(USAGE);
         }
@@ -77,7 +83,7 @@ public final class Maintenance {
             case "bucket" -> MaintenanceReset.OssMode.BUCKET;
             default -> throw new IllegalArgumentException("--oss-mode must be prefix or bucket");
         };
-        if (args.length == 4 && "--interactive".equals(args[3])) {
+        if (args.length == 4 && INTERACTIVE.equals(args[3])) {
             return resetWithAdministrators(envPath(args[1]), environment, ossMode, interactiveConfirmation(),
                     null, null, null);
         }
@@ -94,30 +100,16 @@ public final class Maintenance {
             MaintenanceReset.OssMode ossMode, MaintenanceReset.Confirmation confirmation,
             String configuredPostgres, String configuredRabbit,
             String configuredSearch) throws IOException, SQLException {
-        String postgres = administrator("PostgreSQL", configuredPostgres);
-        return withAdminPassword("PostgreSQL", postgresPassword -> {
+        return withAdministrator("PostgreSQL", configuredPostgres, (postgres, postgresPassword) -> {
             MaintenanceReset.checkPostgresAdministrator(file, environment, postgres, postgresPassword);
-            String rabbit = administrator("RabbitMQ", configuredRabbit);
-            return withAdminPassword("RabbitMQ", rabbitPassword -> {
+            return withAdministrator("RabbitMQ", configuredRabbit, (rabbit, rabbitPassword) -> {
                 String rabbitSecret = new String(rabbitPassword);
                 MaintenanceReset.checkRabbitAdministrator(file, environment, rabbit, rabbitSecret);
-                String search = administrator("Elasticsearch", configuredSearch);
-                return withAdminPassword("Elasticsearch", searchPassword ->
+                return withAdministrator("Elasticsearch", configuredSearch, (search, searchPassword) ->
                         MaintenanceReset.run(file, environment, ossMode, confirmation, postgres, postgresPassword,
                                 rabbit, rabbitSecret, search, new String(searchPassword)));
             });
         });
-    }
-
-    private static String administrator(String service, String configured) {
-        if (configured != null) {
-            return configured;
-        }
-        String username = terminal(service).readLine("%s administrator username: ", service);
-        if (username == null || username.isBlank()) {
-            throw new IllegalArgumentException(service + " administrator username is required");
-        }
-        return username.strip();
     }
 
     private static MaintenanceReset.Confirmation interactiveConfirmation() {
@@ -133,7 +125,7 @@ public final class Maintenance {
             return null;
         }
         String option = args[9];
-        if ("--interactive".equals(option)) {
+        if (INTERACTIVE.equals(option)) {
             return interactiveConfirmation();
         }
         if (!option.startsWith(CONFIRM) || option.length() == CONFIRM.length()) {
@@ -163,14 +155,14 @@ public final class Maintenance {
             throw new IllegalArgumentException(USAGE);
         }
         boolean init = args[1].equals("init");
-        if (init ? args.length != 5 || !args[3].equals("--admin-user") || args[4].isBlank()
-                : args.length != 3) {
+        if (!init && args.length != 3) {
             throw new IllegalArgumentException(USAGE);
         }
+        String admin = init ? initAdministrator(args) : null;
         Path file = envPath(args[2]);
         var settings = DatabaseSettings.load(file, environment);
         return switch (args[1]) {
-            case "init" -> initializeDatabase(settings, args[4], environment.get("POSTGRES_INIT_ADMIN_PASSWORD"));
+            case "init" -> initializeDatabase(settings, admin, environment.get("POSTGRES_INIT_ADMIN_PASSWORD"));
             case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
             case "seed" -> AccountSetup.seedDemo(settings, file);
             default -> throw new IllegalArgumentException(USAGE);
@@ -183,9 +175,9 @@ public final class Maintenance {
         if (postgres.isInitialized()) {
             return "Database already initialized; skipped initialization and migrations";
         }
-        if (injectedPassword == null) {
-            return withAdminPassword("PostgreSQL",
-                    password -> "Applied migrations: " + postgres.initialize(admin, password));
+        if (admin == null || injectedPassword == null) {
+            return withAdministrator("PostgreSQL", admin,
+                    (username, password) -> "Applied migrations: " + postgres.initialize(username, password));
         }
         if (injectedPassword.isBlank()) {
             throw new IllegalArgumentException("POSTGRES_INIT_ADMIN_PASSWORD must not be blank");
@@ -219,7 +211,7 @@ public final class Maintenance {
 
     @FunctionalInterface
     private interface AdministratorOperation {
-        String run(char[] password) throws IOException, SQLException;
+        String run(String username, char[] password) throws IOException, SQLException;
     }
 
     private static Console terminal(String service) {
@@ -230,15 +222,19 @@ public final class Maintenance {
         return console;
     }
 
-    private static String withAdminPassword(String service, AdministratorOperation operation)
+    private static String withAdministrator(String service, String configured, AdministratorOperation operation)
             throws IOException, SQLException {
         var console = terminal(service);
+        String username = configured == null ? console.readLine("%s administrator username: ", service) : configured;
+        if (username == null || username.isBlank()) {
+            throw new IllegalArgumentException(service + " administrator username is required");
+        }
         char[] password = console.readPassword("%s administrator password: ", service);
         if (password == null || password.length == 0) {
             throw new IllegalArgumentException(service + " administrator password is required");
         }
         try {
-            return operation.run(password);
+            return operation.run(configured == null ? username.strip() : username, password);
         } finally {
             Arrays.fill(password, '\0');
         }

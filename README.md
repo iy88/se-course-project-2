@@ -116,11 +116,11 @@ java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar --env-file=b
 openssl rand -hex 32
 ```
 
-从仓库根目录构建维护 JAR，首次用现有的 PostgreSQL 管理员执行 `db init`。管理员需要能创建角色、创建数据库并安装 `vector` 扩展，密码在终端无回显输入。仅对非交互首次初始化，可由受控凭据临时注入进程环境 `POSTGRES_INIT_ADMIN_PASSWORD`；不写进环境文件或日志。已经初始化的库不读取或请求管理员密码。
+从仓库根目录构建维护 JAR，首次用现有的 PostgreSQL 管理员执行 `db init`。管理员需要能创建角色、创建数据库并安装 `vector` 扩展。`--interactive` 在终端询问管理员用户名和密码，密码无回显。也可通过 `--admin-user <login>` 给出用户名，只在终端输入密码。非交互首次初始化使用 `--admin-user <login>`，并临时注入进程环境 `POSTGRES_INIT_ADMIN_PASSWORD`，凭据不写进环境文件或日志。已经初始化的库直接跳过，无需输入管理员凭据。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml -pl maintenance -am package -DskipTests
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --admin-user "your-postgres-admin"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --interactive
 ```
 
 `db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布使用 `backend/.env.maintenance`。首次执行 `db init`；已有库发布执行 `db migrate`。完成迁移后可用运行文件启动新版本。`db init` 已完成运行状态初始化；演示账号由运维手动准备，不是发布或启动条件。
@@ -142,9 +142,11 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar account crea
 
 RabbitMQ Management 插件启用后，`mq init` 按环境文件创建隔离 vhost、缺失的发布和消费账号、核心交换机及 quorum 死信队列。现有账号密码保留，命令用已配置凭据验证两个账号能连接目标 vhost。账号名、密码以及 AMQP 地址和 vhost 都来自环境文件；发布账号只有登记交换机的 write 权限，消费账号只有登记工作队列的 read 权限。账号认证失败时命令失败。该命令不授予应用账号拓扑修改或管理权限。
 
+两个命令均可用 `--interactive` 在终端输入管理员用户名和密码，或用 `--admin-user <login>` 预先指定用户名。密码均无回显。
+
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq init --env-file=backend/.env.maintenance --admin-user "your-rabbitmq-admin"
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.maintenance --admin-user "your-elasticsearch-admin"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq init --env-file=backend/.env.maintenance --interactive
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.maintenance --interactive
 ```
 
 `es init` 为指定索引前缀创建缺失的运行账号及角色。运行账号可创建索引、批写、刷新和查询。重跑会验证现有角色及配置中的密码。 [Elasticsearch 初始化配置](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#账号初始化)

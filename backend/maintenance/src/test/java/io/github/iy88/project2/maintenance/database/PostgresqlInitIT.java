@@ -126,6 +126,8 @@ class PostgresqlInitIT {
             assertEquals("Database already initialized; skipped initialization and migrations",
                     Maintenance.run(new String[]{"db", "init", "--env-file=" + file, "--admin-user", "unused-admin"},
                             Map.of()));
+            assertEquals("Database already initialized; skipped initialization and migrations",
+                    Maintenance.run(new String[]{"db", "init", "--env-file=" + file, "--interactive"}, Map.of()));
             assertThrows(FlywayValidateException.class, initializer::migrate);
         } finally {
             owner.update("UPDATE public.flyway_schema_history SET checksum = checksum - 1 WHERE checksum IS NOT NULL");
