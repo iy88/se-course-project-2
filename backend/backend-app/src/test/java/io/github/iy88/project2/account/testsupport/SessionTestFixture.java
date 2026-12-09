@@ -281,7 +281,7 @@ public final class SessionTestFixture implements AutoCloseable {
     static class JpaTestConfiguration { }
 
     public static final class TestClock extends Clock {
-        private Instant now = Instant.parse("2026-12-07T10:00:00Z");
+        private volatile Instant now = Instant.parse("2026-12-07T10:00:00Z");
 
         public void tick(Duration interval) {
             now = now.plus(interval);

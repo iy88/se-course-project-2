@@ -28,25 +28,27 @@ export function Pagination({
           </select>
         </label>
       ) : null}
-      <button
-        type="button"
-        className="button"
-        disabled={page <= 1}
-        onClick={() => onPage(page - 1)}
-      >
-        上一页
-      </button>
-      <span className="pagination-status">
-        第 {page} / {pageCount} 页，共 {total} 条
-      </span>
-      <button
-        type="button"
-        className="button"
-        disabled={page >= pageCount}
-        onClick={() => onPage(page + 1)}
-      >
-        下一页
-      </button>
+      <div className="pagination-controls">
+        <button
+          type="button"
+          className="button"
+          disabled={page <= 1}
+          onClick={() => onPage(page - 1)}
+        >
+          上一页
+        </button>
+        <span className="pagination-status">
+          第 {page} / {pageCount} 页，共 {total} 条
+        </span>
+        <button
+          type="button"
+          className="button"
+          disabled={page >= pageCount}
+          onClick={() => onPage(page + 1)}
+        >
+          下一页
+        </button>
+      </div>
     </div>
   );
 }

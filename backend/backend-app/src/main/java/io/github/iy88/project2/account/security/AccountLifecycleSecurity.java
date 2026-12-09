@@ -127,9 +127,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
     @Override
     public long resendExpiredInvitation(String token, String email, String entryNonce, String clientIp) {
         var retained = retainedInvitation(token).orElse(null);
-        Instant now = now();
-        if (retained == null || retained.expiresAt().isAfter(now)
-                || !retained.expiresAt().isAfter(now.minus(verificationSettings.expiredVerificationRetention()))) {
+        if (retained == null) {
             return 0;
         }
         String normalized;
@@ -144,9 +142,13 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         return transact(() -> {
             var provider = requireAccounts();
             provider.lockEmail(normalized);
+            Instant now = now();
+            Instant retainedAfter = now.minus(verificationSettings.expiredVerificationRetention());
+            if (retained.expiresAt().isAfter(now) || !retained.expiresAt().isAfter(retainedAfter)) {
+                return 0L;
+            }
             var renewed = provider.renewExpiredInvitation(normalized, retained.purpose(), retained.invitationId(),
-                    now, now.minus(verificationSettings.expiredVerificationRetention()),
-                    now.plus(verificationSettings.invitationTtl())).orElse(null);
+                    now, retainedAfter, now.plus(verificationSettings.invitationTtl())).orElse(null);
             if (renewed == null) {
                 return 0L;
             }

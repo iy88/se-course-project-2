@@ -150,29 +150,24 @@ function InvitationRows({
         tabIndex={0}
         ref={tableRegion}
       >
-        <table className="table">
+        <table className="table invitation-table">
           <caption id="teacher-invitations-caption" className="visually-hidden">
             教师邀请记录
           </caption>
           <thead>
             <tr>
-              <th scope="col">{fieldLabels.email}</th>
+              <th scope="col">{fieldLabels.email}与操作</th>
               <th scope="col">邀请状态</th>
               <th scope="col">邀请时间</th>
               <th scope="col">到期时间</th>
               <th scope="col">激活时间</th>
-              <th scope="col">{fieldLabels.actions}</th>
             </tr>
           </thead>
           <tbody>
             {page.items.map((invitation) => (
               <tr key={invitation.invitationId}>
-                <td>{invitation.email}</td>
-                <td>{invitationStatusLabel(invitation.invitationStatus)}</td>
-                <td>{formatDateTime(invitation.createdAt)}</td>
-                <td>{formatDateTime(invitation.expiresAt)}</td>
-                <td>{invitation.acceptedAt ? formatDateTime(invitation.acceptedAt) : "—"}</td>
-                <td>
+                <th scope="row" className="invitation-recipient">
+                  <span>{invitation.email}</span>
                   {invitation.acceptedAccountId ? (
                     <Link
                       to="/accounts/$accountId"
@@ -192,10 +187,12 @@ function InvitationRows({
                     >
                       取消邀请
                     </button>
-                  ) : (
-                    "—"
-                  )}
-                </td>
+                  ) : null}
+                </th>
+                <td>{invitationStatusLabel(invitation.invitationStatus)}</td>
+                <td>{formatDateTime(invitation.createdAt)}</td>
+                <td>{formatDateTime(invitation.expiresAt)}</td>
+                <td>{invitation.acceptedAt ? formatDateTime(invitation.acceptedAt) : "—"}</td>
               </tr>
             ))}
           </tbody>

@@ -106,8 +106,11 @@ public record AccountRateLimitSettings(Map<Bucket, Rule> rules) {
             if (maximum < 1 || maximum > 1_000_000) {
                 throw new IllegalArgumentException("Account rate limit maximum must be from 1 to 1000000");
             }
-            if (window == null || window.isZero() || window.isNegative()) {
-                throw new IllegalArgumentException("Account rate limit window must be greater than zero");
+            if (window == null || window.compareTo(Duration.ofMillis(1)) < 0
+                    || window.getNano() % 1_000_000 != 0
+                    || window.compareTo(Duration.ofMillis(Long.MAX_VALUE)) > 0) {
+                throw new IllegalArgumentException("Account rate limit window must be a positive whole number of "
+                        + "milliseconds representable as a long");
             }
         }
     }

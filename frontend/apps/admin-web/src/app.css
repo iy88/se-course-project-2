@@ -363,6 +363,22 @@ p {
   background: #fbfcfd;
 }
 
+.invitation-table .invitation-recipient {
+  min-inline-size: 11rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.invitation-recipient > span {
+  display: block;
+}
+
+.invitation-recipient > .link-button {
+  min-block-size: 2rem;
+  white-space: nowrap;
+}
+
 .sort-heading {
   display: inline-flex;
   align-items: center;
@@ -397,12 +413,29 @@ p {
 
 .pagination {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
   margin-top: 16px;
   font-size: 14px;
   color: var(--muted);
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-inline-size: 100%;
+}
+
+.pagination-controls .button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.pagination-status {
+  text-align: center;
 }
 
 .page-size {
@@ -479,6 +512,22 @@ p {
 
   .panel {
     padding: 1.15rem;
+  }
+
+  .invitation-recipient > span {
+    max-inline-size: 12rem;
+  }
+
+  .pagination {
+    gap: 0.5rem;
+  }
+
+  .pagination > .page-size {
+    inline-size: 100%;
+  }
+
+  .pagination-controls .button {
+    padding-inline: 0.65rem;
   }
 
   .panel-narrow {

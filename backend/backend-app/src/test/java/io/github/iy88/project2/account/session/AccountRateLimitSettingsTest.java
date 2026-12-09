@@ -33,6 +33,18 @@ class AccountRateLimitSettingsTest {
         assertThatThrownBy(() -> AccountRateLimitSettings.from(
                 new MockEnvironment().withProperty("ACCOUNT_LOGIN_IP_WINDOW", "PT0S")))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("ACCOUNT_LOGIN_IP", "greater than zero");
+                .hasMessageContaining("ACCOUNT_LOGIN_IP", "milliseconds");
     }
+    @Test
+    void requiresPositiveWholeMillisecondsRepresentableByRedis() {
+        String key = "ACCOUNT_LOGIN_IP_WINDOW";
+        var settings = AccountRateLimitSettings.from(new MockEnvironment().withProperty(key, "PT0.001S"));
+        assertThat(settings.rule(AccountRateLimitSettings.Bucket.LOGIN_IP).window()).isEqualTo(Duration.ofMillis(1));
+        for (String invalid : new String[] {"PT0.000999999S", "PT0.0015S", "PT9223372036854776S"}) {
+            assertThatThrownBy(() -> AccountRateLimitSettings.from(new MockEnvironment().withProperty(key, invalid)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("milliseconds");
+        }
+    }
+
 }

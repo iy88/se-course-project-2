@@ -72,6 +72,7 @@ test.describe("教师邀请", () => {
   });
 
   test("仍可补发的过期邀请也能从管理端取消", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
     await page.goto("/invite-teacher");
@@ -80,7 +81,24 @@ test.describe("教师邀请", () => {
       .locator("tbody tr")
       .filter({ hasText: "expired.teacher@example.test" });
     await expect(row.getByText("已过期")).toBeVisible();
-    await row.getByRole("button", { name: "取消邀请" }).click();
+    const region = page.getByRole("region", { name: "教师邀请记录" });
+    const cancel = row.getByRole("button", { name: "取消邀请" });
+    await expect(row.getByRole("rowheader")).toContainText("expired.teacher@example.test");
+    const regionBounds = await region.boundingBox();
+    const actionBounds = await cancel.boundingBox();
+    expect(await region.evaluate((element) => element.scrollLeft)).toBe(0);
+    expect(actionBounds.x).toBeGreaterThanOrEqual(regionBounds.x);
+    expect(actionBounds.x + actionBounds.width).toBeLessThanOrEqual(
+      regionBounds.x + regionBounds.width,
+    );
+    for (const name of ["上一页", "下一页"]) {
+      const button = page.getByRole("button", { name });
+      await expect(button).toHaveCSS("white-space", "nowrap");
+      await button.scrollIntoViewIfNeeded();
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+    await cancel.click();
+    expect(await region.evaluate((element) => element.scrollLeft)).toBe(0);
     await page
       .getByRole("dialog", { name: "取消教师邀请？" })
       .getByRole("button", { name: "确认取消" })
