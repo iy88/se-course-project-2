@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -19,7 +20,7 @@ ROOT = Path("/srv/project2")
 CONFIG = Path("/etc/project2")
 JAVA = "/opt/project2/java/bin/java"
 ROUTE = Path("/etc/nginx/project2/active.conf")
-PORTS = ("18080", "18081")
+PORTS = ("18180", "18181")
 
 
 def run(*args, **kwargs):
@@ -60,8 +61,8 @@ def reload_nginx():
 
 
 def active_port(route):
-    match = re.match(r"# project2-active (18080|18081) [0-9a-f]{40}-[0-9a-f]{16}\n", route)
-    if match:
+    match = re.match(r"# project2-active ([0-9]+) [0-9a-f]{40}-[0-9a-f]{16}\n", route)
+    if match and match[1] in PORTS:
         return match[1]
     if route.startswith("# project2-bootstrap\n"):
         return None
@@ -122,6 +123,15 @@ def install(sha, digest, upload):
     return release
 
 
+def ensure_port_available(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", int(port)))
+        except OSError as error:
+            raise RuntimeError(f"Candidate port {port} is not available") from error
+
+
 def verify_java():
     for user in ("project2", "project2-maintenance"):
         run("/usr/sbin/runuser", "-u", user, "--", JAVA, "-version", stdin=subprocess.DEVNULL)
@@ -144,6 +154,7 @@ def activate(sha, digest, upload):
     verify_java()
     release = install(sha, digest, upload)
     unit("stop", candidate)
+    ensure_port_available(candidate)
     slot = ROOT / "slots" / candidate
     next_slot = slot.with_suffix(".next")
     next_slot.unlink(missing_ok=True)

@@ -57,38 +57,43 @@ class ReleaseTest(unittest.TestCase):
     def test_migration_precedes_candidate_and_proxy_switch(self):
         events, active, previous, route = self.activation_case()
         self.assertEqual(events[:7], [
-            ("stop", "18081"), "maintenance", ("stop", "18080"), ("db", "migrate"),
-            ("start", "18081"), ("health", "18081"), ("route", "18081"),
+            ("stop", "18181"), "maintenance", ("stop", "18180"), ("db", "migrate"),
+            ("start", "18181"), ("health", "18181"), ("route", "18181"),
         ])
-        self.assertEqual(active, "18081")
-        self.assertIn("127.0.0.1:18081", route)
+        self.assertEqual(active, "18181")
+        self.assertIn("127.0.0.1:18181", route)
         self.assertIn(f"/releases/{SHA}-{DIGEST[:16]}", route)
-        self.assertEqual(release.active_port(previous), "18080")
+        self.assertEqual(release.active_port(previous), "18180")
 
     def test_nginx_reload_failure_restores_health_checked_previous_slot(self):
         events, active, _, _ = self.activation_case(failure="reload")
         self.assertEqual(events[-7:], [
-            "maintenance", ("stop", "18081"), ("disable", "18081"), ("start", "18080"),
-            ("health", "18080"), ("enable", "18080"), ("route", "18080"),
+            "maintenance", ("stop", "18181"), ("disable", "18181"), ("start", "18180"),
+            ("health", "18180"), ("enable", "18180"), ("route", "18180"),
         ])
-        self.assertEqual(active, "18080")
+        self.assertEqual(active, "18180")
 
     def test_failed_candidate_health_does_not_cut_traffic(self):
         events, active, _, _ = self.activation_case(failure="candidate")
-        self.assertIn(("health", "18081"), events)
-        self.assertNotIn(("route", "18081"), events)
-        self.assertEqual(active, "18080")
+        self.assertIn(("health", "18181"), events)
+        self.assertNotIn(("route", "18181"), events)
+        self.assertEqual(active, "18180")
 
     def test_missing_java_preserves_previous_route(self):
         events, active, _, _ = self.activation_case(failure="java")
         self.assertEqual(events, [])
-        self.assertEqual(active, "18080")
+        self.assertEqual(active, "18180")
+
+    def test_occupied_port_does_not_enter_maintenance(self):
+        events, active, _, _ = self.activation_case(failure="port")
+        self.assertEqual(events, [("stop", "18181")])
+        self.assertEqual(active, "18180")
 
     def test_failed_migration_never_starts_candidate(self):
         events, active, _, _ = self.activation_case(failure="db")
-        self.assertNotIn(("start", "18081"), events)
-        self.assertNotIn(("route", "18081"), events)
-        self.assertEqual(active, "18080")
+        self.assertNotIn(("start", "18181"), events)
+        self.assertNotIn(("route", "18181"), events)
+        self.assertEqual(active, "18180")
 
     def test_failed_previous_health_keeps_maintenance(self):
         _, active, _, _ = self.activation_case(failure="both")
@@ -101,18 +106,22 @@ class ReleaseTest(unittest.TestCase):
             maintenance = (DEPLOY / "nginx/bootstrap.conf").read_text()
             (root / "maintenance-nginx.conf").write_text(maintenance)
             route = root / "active.conf"
-            route.write_text(release.nginx_route("c" * 40 + "-" + "d" * 16, "18080"))
+            route.write_text(release.nginx_route("c" * 40 + "-" + "d" * 16, "18180"))
             events = []
 
             def apply_route():
                 port = release.active_port(route.read_text())
                 events.append(("route", port) if port else "maintenance")
-                if failure == "reload" and port == "18081":
+                if failure == "reload" and port == "18181":
                     raise RuntimeError("reload")
 
             def verify_java():
                 if failure == "java":
                     raise RuntimeError("java")
+
+            def ensure_port_available(_):
+                if failure == "port":
+                    raise RuntimeError("busy")
 
             def migrate(_):
                 events.append(("db", "migrate"))
@@ -121,12 +130,13 @@ class ReleaseTest(unittest.TestCase):
 
             def health(port):
                 events.append(("health", port))
-                if failure == "both" or (failure == "candidate" and port == "18081"):
+                if failure == "both" or (failure == "candidate" and port == "18181"):
                     raise RuntimeError("health")
 
             candidate = root / f"{SHA}-{DIGEST[:16]}"
             with (patch.object(release, "ROOT", root), patch.object(release, "CONFIG", root),
                   patch.object(release, "ROUTE", route),
+                  patch.object(release, "ensure_port_available", side_effect=ensure_port_available),
                   patch.object(release, "verify_java", side_effect=verify_java),
                   patch.object(release, "install", return_value=candidate),
                   patch.object(release, "unit", side_effect=lambda *args: events.append(args)),
