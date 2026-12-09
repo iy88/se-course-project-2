@@ -7,6 +7,12 @@ pipeline {
         nodejs 'node-latest'
     }
 
+    environment {
+        PROJECT2_GITEA_SSH_URL = 'git@192.168.3.223:iy88/se-course-project-2.git'
+        PROJECT2_DEPLOY_HOST = '192.168.3.221'
+        PROJECT2_DEPLOY_USER = 'deploy'
+    }
+
     options {
         skipDefaultCheckout()
         disableConcurrentBuilds()
@@ -21,7 +27,6 @@ pipeline {
                 sshagent(credentials: ['project2-gitea-readonly']) {
                     sh '''
                         set -eu
-                        : "${PROJECT2_GITEA_SSH_URL:?Configure the read-only Gitea SSH URL on the job}"
                         export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'
                         git -c protocol.version=2 clone --depth=1 --single-branch --branch main \
                             --no-tags --filter=blob:none --no-checkout -- "$PROJECT2_GITEA_SSH_URL" source
