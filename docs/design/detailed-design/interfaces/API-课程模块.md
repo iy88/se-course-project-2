@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.10
-Version-Datetime: 2026-12-05T18:00:00+08:00
+Version: 0.1.11
+Version-Datetime: 2026-12-09T17:10:00+08:00
 -->
 
 # 课程模块接口契约
@@ -36,14 +36,14 @@ Version-Datetime: 2026-12-05T18:00:00+08:00
 
 `pendingTransfer` 只显示当前有效待确认请求，字段为 `transferId`、发起人、受邀人和发起时间；资格变化时立即移除接受入口。事项状态冲突返回 `MAINTENANCE_ITEM_CONFLICT`，当前修订不符返回 `MAINTENANCE_REVISION_CONFLICT`，重复键负载冲突返回 `IDEMPOTENCY_CONFLICT`，目标失格沿用 `MAINTAINER_INELIGIBLE`。
 
-C-02 的空关键词走 PostgreSQL；非空关键词走课程 ES 投影，只返回当前已上线的名称／简介命中。以 PostgreSQL 核对上线内容并组装卡片。详见[课程关键词搜索](../key-designs/KD-01-课程组织审核与上线.md#课程关键词搜索)。
+C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合检索设计](../key-designs/课程与关联资料混合检索.md)返回当前课程、章／节或关联可用资料的命中；独立匿名端点只提供[公开摘要](../key-designs/课程分类与公开发现.md#公开读边界)。匿名端点命名及 OpenAPI 字段定义另行对齐，不放宽 C-02。
 
 ## 接口清单
 
 | 编号 | 方法 与路径 | 调用者及权限 | 请求 | 成功响应 | 失败 | 并发与幂等 | 事务 | 测试 |
 |---|---|---|---|---|---|---|---|---|
 | C-01 | `POST /courses` | 获批教师、管理员 | `{name,intro?}` | 201 `{courseId,draftRevision}` | 401、403（待批教师／学生）、409 | 每次创建产生新课程，不支持重放去重 | 插 `course` + `course_maintainer` + `DRAFT` 内容 | TC-01 |
-| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | `page`、`size`、`keyword?` | 200 `CourseStudentView` 摘要列表，按 `publishedAt DESC, courseId ASC` | 401；关键词查询依赖不可用时 503 `COURSE_SEARCH_UNAVAILABLE` | 只读 | 无 | TC-02、TC-28 |
+| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | 分页、`keyword?`、分类／标签筛选 | 200 课程摘要；空关键词按发布时间，关键词按混合排名；每课一条 | 401；关键词检索依赖失败返回 500 `COURSE_SEARCH_UNAVAILABLE` | 只读 | 无 | TC-02、TC-28 |
 | C-03 | `GET /courses/{courseId}` | 学生；教师／管理员 | `materialType?`、`page`、`size` | 200 `CourseStudentView`，资料按 `bindingCreatedAt ASC, bindingId ASC` | 401、404（未开放或不存在） | 只读 | 无 | TC-02 |
 | C-04 | `GET /courses/{courseId}/sections/{sectionId}` | 学生；教师／管理员 | 无 | 200 `CourseSectionStudentView`，资料同 C-03 排序 | 401、404 | 只读 | 无 | TC-02 |
 | C-05 | `GET /courses/{courseId}/draft` | 当前维护教师、管理员 | 无 | 200 `CourseDraftView` | 401、403、404 | 只读 | 无 | TC-03 |
@@ -61,6 +61,8 @@ C-02 的空关键词走 PostgreSQL；非空关键词走课程 ES 投影，只返
 | C-17 | `POST /maintenance-items/{itemId}/actions` | 按动作与当前资格校验 | `action`、`expectedRevision`、动作字段；`Idempotency-Key` | 200 `MaintenanceItemView` | 400、401、403、404、409、503 | 锁课程并核对修订号；命令回执去重 | 事项、请求、历史和必要通知意图原子更新 | TC-22—24 |
 | C-18 | `GET /maintenance-items/{itemId}/history` | 同 C-16 详情 | `page`、`size` | 200 `MaintenanceItemEventView` 分页 | 401、403、404 | 只读；`seq ASC` | 无 | TC-22—24 |
 
+课程草稿读写与审核视图须携带主分类、标签集合及新建／改名提案，统一用 `draftRevision` 控制；现有审核决定与发布就绪状态分开，详见[分类和标签审核](../key-designs/课程分类与公开发现.md#创建编辑与送审)。下线决定仍立即取消可见性，不等待索引清理。
+
 ## 关键接口详述
 
 ### C-09 提交课程审核
@@ -73,7 +75,7 @@ C-02 的空关键词走 PostgreSQL；非空关键词走课程 ES 投影，只返
 | 请求 | `type` ∈ `FIRST_PUBLISH`／`UPDATE_PUBLISH`／`REPUBLISH`；`draftRevision` 为调用方所见草稿版本；`note` 可选，≤500 字 |
 | 成功响应 | 201 `ReviewRequestView`，另附 `precheck[]`：绑定资料可用性、章／节与绑定的引用完整性等只读检查结果（D-02，提示不阻断） |
 | 失败响应 | 401 `UNAUTHENTICATED`；403 `COURSE_NOT_MAINTAINED`；404 `COURSE_NOT_FOUND`；409 `REVIEW_REQUEST_EXISTS`（返回现有 `requestId`）、`DRAFT_REVISION_STALE`（`draftRevision` 非当前值）、`COURSE_ALREADY_PUBLISHED`（`FIRST_PUBLISH` 且已有上线内容）、`COURSE_NOT_PUBLISHED`（`UPDATE_PUBLISH`／`REPUBLISH` 前提不成立） |
-| 前置与后置 | 前置：课程存在、操作者为维护人或管理员、无 `OPEN` 申请、`type` 与可见性前提一致；后置：新增 `OPEN` 申请，`targetRevision = draftRevision`，学生可见内容不变 |
+| 前置与后置 | 前置：课程存在、操作者为维护人或管理员、既无 `OPEN` 申请，也无进行中的发布、`type` 与可见性前提一致；后置：新增 `OPEN` 申请，`targetRevision = draftRevision`，学生可见内容不变 |
 | 并发与幂等 | 业务键 `(courseId, type)` 且 `OPEN`；部分唯一索引兜底并发；`draftRevision` 过时即 409 |
 | 事务 | 单事务插入申请；不修改内容与绑定 |
 | 隐私 | 响应不含其他申请人信息；`precheck` 不返回资料正文 |
@@ -87,11 +89,11 @@ C-02 的空关键词走 PostgreSQL；非空关键词走课程 ES 投影，只返
 | 方法与路径 | `POST /api/v1/review-requests/{requestId}/decisions` |
 | 调用者及权限 | 仅管理员；允许审核本人提交的申请，须审计（BR-05） |
 | 请求 | `decision` ∈ `APPROVE`／`REJECT`；`APPROVE` 时 `targetRevision` 必填，表示审核者所见草稿版本；`REJECT` 时 `reason` 必填（≤1000 字），`targetRevision` 记录所审版本（BR-62）；`requireModification` 仅在 `REJECT` 时有效，true 表示明确要求修改（BR-67 触发条件）；此时 `modificationRequirement` 必填（≤2000 字），作为待办的修改要求 |
-| 成功响应 | 200 `ReviewRequestView`；通过时附 `publishedContentId` 与 `snapshotId`；驳回时附 `reason`；要求修改时附 `maintenanceItemId` 与 `handoff`（`SHARED_POOL`／`ADMIN_PENDING`） |
+| 成功响应 | 200 `ReviewRequestView`；审核通过返回待发布状态，激活后才提供 `publishedContentId` 和 `snapshotId`；驳回时附 `reason`；要求修改时附 `maintenanceItemId` 与 `handoff` |
 | 失败响应 | 401；403 `REVIEW_FORBIDDEN`（非管理员）；404；400 `MODIFICATION_REQUIREMENT_REQUIRED`（要求修改但未填内容）、`INVALID_DECISION`（通过时携带要求修改标记）；409 `REVIEW_REQUEST_CLOSED`、`DRAFT_REVISION_STALE`（通过时版本非最新）、`BINDING_MATERIAL_NOT_AVAILABLE`（附不可用 `materialId` 列表）、`COURSE_NOT_PUBLISHED`（下线时已无上线内容）、`SNAPSHOT_CONFLICT` |
-| 前置与后置 | 前置：申请 `OPEN`；通过需 `targetRevision = course.draftRevision` 且绑定资料均为 `AVAILABLE`；后置：通过→生成 `PUBLISHED` 内容与快照并替换学生可见内容；驳回→保留原上线内容、申请关闭；`requireModification=true` 时同事务创建一条待办，有维护人进共享池、无维护人进管理员待处理，并按资格快照登记[通知意图](../key-designs/统一站内通知.md#来源触发与接收人)，提交后由公共模块投递 |
+| 前置与后置 | 申请 `OPEN`；通过需目标草稿仍当前、目录提案无冲突、资料均可用。通过记录决定并冻结待发布输入；激活才替换线上内容。驳回保持旧版，要求修改时按原规则登记待办和[通知意图](../key-designs/统一站内通知.md#来源触发与接收人) |
 | 并发与幂等 | 通过时按目标草稿绑定资料 `material_id` 升序锁 `material` 及其当前可用版本，再锁课程；驳回锁课程。幂等键 `(requestId, decision, targetRevision)`；重复同结果 200 并返回同一 `maintenanceItemId`；待办唯一键 `source_review_request_id` 防重复 |
-| 事务 | 单事务：通过→锁资料与课程 → 校验草稿版本、绑定与资料资格 → 写 `PUBLISHED`／快照／快照绑定 → 更新 `current_published_content_id` → 关闭申请并记录决定与审核人（申请记录即留痕）；驳回→锁课程 → 关闭申请；要求修改时同事务写待办与提醒 |
+| 事务 | 审核事务记录决定、冻结候选并写 Outbox；Worker 在事务外构建投影，再由发布事务复核并原子生效目录、内容与快照。驳回、待办与通知意图同事务 |
 | 隐私 | 响应仅含课程与申请信息；审核人及角色随申请记录保存 |
 | 测试关联 | TC-04、TC-06、TC-17 |
 
