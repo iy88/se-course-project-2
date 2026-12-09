@@ -1,0 +1,59 @@
+# Project2 Jenkins 发布
+
+关联 [#57 第二阶段](https://github.com/iy88/se-course-project-2/issues/57)。沿用 [Project1 legacy 的发布方式](https://github.com/iy88/se-course-project-1/blob/legacy/本次生产部署说明.md)：GitHub 用于日常开发和 CI；发布负责人手工把待发布的 main 推到内网 Gitea，再由 Jenkins 从 Gitea 构建并经 SSH 发布到 `ubuntu-pve`。
+
+```text
+开发：GitHub → 负责人手工 push Gitea main → Jenkins Linux → SSH → ubuntu-pve
+访问：浏览器 HTTPS → ESA → ECS Nginx（HTTP）→ 本机 FRPS :6363 → ubuntu-pve Nginx :80
+                                                          ├ 业务端 kejian.iy88.site
+                                                          ├ 管理端 admin.kejian.iy88.site
+                                                          └ API 上游 127.0.0.1:18180 / 18181（轮换槽位）
+```
+
+## Jenkins 与发布输入
+
+- 由负责人核对要发布的提交，然后在本地执行 `git push gitea main`。在 Jenkins 配置 Pipeline script from SCM：Gitea SSH 仓库 `git@192.168.3.223:iy88/se-course-project-2.git`，分支 `*/main`，脚本 `Jenkinsfile`，凭据 `project2-gitea-readonly`。Jenkinsfile 使用相同的内网地址；Job 不需要另设环境变量。GitHub Actions 独立跑开发检查；Jenkins 不读 GitHub、不查 Actions 状态。
+- 使用 Jenkins 当前可用的 Linux 节点，不要求专用标签。复用 Project1 已注册的 Jenkins Tools：`jdk-27`、`maven-3.10.1`、`node-latest`。Agent 须有 Git、SSH 和 `frontend/package.json` 指定版本的 pnpm；Node 与 `.node-version` 一致。启用 Pipeline、SSH Agent、Generic Webhook Trigger 插件，预先登记 Gitea 与 `ubuntu-pve` 的 SSH 主机密钥。
+- Jenkins 检出任务开始时的 Gitea `main`，前后端并行构建、打包并自动部署；不执行单测、IT 或 E2E。后端执行 Jenkins Tools 提供的 `mvn -Dmaven.test.skip=true clean package`，前端执行冻结锁文件安装及生产构建。两端 SPA、应用和维护 JAR 绑定同一个 Gitea SHA，工作区产物随构建结束清理。
+- Jenkins 记录实际检出的 SHA，并用 Jenkinsfile 指定的 `deploy@192.168.3.221`（`ubuntu-pve`）和 Jenkins 凭据 `project2-deploy-ssh` 上传同一 SHA 的发布包。任务与目标机分别串行；多次推送时以每次任务实际检出的 `main` 为准。首次初始化完成后，Job 的 **Build Now** 也走同一条发布路径。
+
+### 配置部署触发
+
+按 [Project1 main 发布配置](https://github.com/iy88/se-course-project-1/blob/main/bits/v2首发与发布配置.md#jenkins) 把触发器设在 Jenkins Job 界面，首次读取 Jenkinsfile 之前即可保存。
+
+| 位置 | 配置 |
+| --- | --- |
+| Jenkins → Build Triggers | 启用 **Generic Webhook Trigger**。Post content parameter：变量 `webhook_ref`，JSONPath `$.ref`；Optional filter Text 填 `$webhook_ref`，Expression 填 `^refs/heads/main$`。 |
+| Jenkins → Token | 使用 Project2 独立的高熵 token 或对应的 Secret Text 凭据；关闭请求正文与变量输出。限制 webhook 入口只对 Gitea 可达。 |
+| Gitea → Webhooks | 类型 **Gitea**，URL 为 Jenkins 基地址加 `/generic-webhook-trigger/invoke`，JSON、仅 **Push Events**、Branch Filter 填 `main`。Authorization Header 填 `Bearer <Project2 token>`，不把 token 放到 URL。 |
+
+完成下方的首次环境准备和手动 `db init` 后再启用 webhook。保护 Gitea `main`，仅发布负责人可推送；推送即发布，不再逐次填写 SHA 或在目标机审批。验收时用非生产 Job 和独立 token，先核对非 main 推送不触发，再确认 main 推送只触发本项目。
+
+## ESA、ECS 和 FRP
+
+1. ESA 为两个域名终止 TLS，通过 HTTP 回源现有 ECS 公网地址，保留公开域名作为回源 Host，API 请求绕过缓存。启用 [ESA 托管真实 IP 请求头](https://www.alibabacloud.com/help/en/edge-security-acceleration/esa/user-guide/managed-conversion) `ali-real-client-ip`，以及[覆盖入站同名头的静态规则](https://www.alibabacloud.com/help/zh/edge-security-acceleration/esa/user-guide/modifying-inbound-request-header)：仅匹配课笺两个域名，添加 `X-Project2-Origin-Verify`，值用 `openssl rand -hex 32` 独立生成。
+2. ECS 公网 Nginx 安装 [ECS 站点模板](nginx/project2-ecs.conf.example)，在课笺虚拟主机引用的 `/etc/nginx/project2/esa-origin-verify.conf` 中用 `if ($http_x_project2_origin_verify != "<同一个密钥>") { return 403; }` 校验。文件归 root、权限 0600，密钥不提交、不写访问日志或响应。校验成功后才将 ESA 的 `ali-real-client-ip` 写入 `X-Project2-Client-IP`，并剥掉回源密钥、原 ESA 头和外部转发头。采用该规则不需要 ESA 回源 IP 列表；同机其他虚拟主机保持现状。静态密钥认证不加密明文回源传输。
+3. FRP 只透传 TCP 字节流。FRPS 转发业务端口须隔离为 ECS 本机可访问（绑定回环，或用防火墙达到同样效果）；复用 Project1 v2 的 FRPC 路由到 `ubuntu-pve` Nginx 的 `80`，无需新建隧道。课笺只新增两个虚拟主机，沿用已有默认站点。
+4. [Ubuntu 站点模板](nginx/project2-sites.conf.example)复用已有 HTTP 80 监听，按 Host 提供两套静态资源并代理至 `project2_api` 上游。课笺虚拟主机只信任 FRPC 最后一跳提供的内部 IP 头；同机用回环，跨主机只加实际 FRPC 的单个地址（当前为 `192.168.3.125/32`），其余来源拒绝。随后再覆盖发往 Spring 的 XFF 与 `X-Real-IP`，并按两个公开 HTTPS 站点设置转发 Host、scheme、port。Spring 只处理同机 Nginx 的转发头，`Secure` Cookie 和 origin 校验仍使用公网 HTTPS。Project1 v2 现场 ECS 配置使用 `ali-real-client-ip` 并保留 Host；课笺也用该 ESA 头，先验证回源密钥，再由 Ubuntu 重建 XFF。
+
+## ubuntu-pve 发布准备
+
+1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd Nginx、curl。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755）；sudoers 只允许部署账号非交互运行这一固定入口。应用和数据库维护分别使用非 root 身份。
+2. 创建 root 管理的 `/srv/project2/{releases,slots,bootstrap}`、`/etc/nginx/project2`。沿用 Project1 的 `incoming/` 命名：`/srv/project2/incoming` 归 SSH 发布账号（如 `deploy`）所有，权限 0700；`releases/` 和 `slots/` 仍由 root 管理。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；后两个只授权对应服务账号读取。应用里的激活 origin 按角色使用 `https://kejian.iy88.site`（教师）和 `https://admin.kejian.iy88.site`（管理员）。安装 unit 并执行 `systemctl daemon-reload`。检查回环端口 `18180` 和 `18181` 未被其他服务占用；Project1 v2 保留 `18081` 和 `18082`。
+3. 配置两台 Nginx 并运行 `nginx -t`。在 Ubuntu 将 `bootstrap.conf` 分别装到 `/etc/project2/maintenance-nginx.conf` 和 `/etc/nginx/project2/active.conf`（仅首次），再安装 FRP 源站、SPA 与 API 片段。
+4. 启用 webhook 前，运维配置 MQ、ES、Redis、OSS 和 SMTP 等依赖（见[项目运行说明](../../docs/design/运行与部署说明.md)），在源站用已审阅的维护 JAR 手动建库：
+
+   ```sh
+   sudo -u project2-maintenance /opt/project2/java/bin/java -jar /path/to/maintenance.jar db init \
+     --env-file=/etc/project2/maintenance.env --interactive
+   ```
+
+   Jenkins 的数据库步骤固定为 `db migrate`。演示 seed 与正式管理员另由运维准备，凭据 manifest 只交给授权人员。
+
+## 切换与回退
+
+推送前由发布负责人确认维护窗口、可用备份与迁移兼容性。发布脚本先确认两个服务账号都能运行 Java 且候选端口空闲，再让源站进入维护态，旧进程退出，使用维护账号运行 `db migrate`，再启动新槽位。**应用发布只检查新槽位的 `/actuator/health` 是否为 `UP`**，通过后 Nginx 一并切换双站目录和 API 上游。
+
+候选健康或 Nginx 加载失败时，恢复旧槽位并检查其健康后恢复原路由；旧版不健康则维持 503。Flyway 不倒退。成功后，仅启用新槽位开机启动，保留旧包和 `/srv/project2/previous.conf` 供运维回退。不兼容的发布安排受控恢复或前向修复。硬中断后先核对 Nginx 指向、两个 unit 与迁移记录。
+
+上线前的独立运维验证：在非生产 Jenkins 证实 webhook 分支过滤、首次手动初始化、自动迁移和回退；在实际 ESA 链路用两个公网来源核对真实 IP 及账户限流，确认客户端自填头不会改变计数来源。这些验证不属于 Jenkins 发布步骤。
