@@ -176,7 +176,7 @@ def activate(sha, digest, upload):
 def main(args):
     sha, digest, upload = args
     if (not re.fullmatch(r"[0-9a-f]{40}", sha) or not re.fullmatch(r"[0-9a-f]{64}", digest)
-            or not re.fullmatch(r"/var/lib/project2-upload/release\.[a-zA-Z0-9]{8}", upload)):
+            or not re.fullmatch(r"/srv/project2/incoming/release\.[a-zA-Z0-9]{8}", upload)):
         raise ValueError("Invalid release arguments")
     with (ROOT / "release.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

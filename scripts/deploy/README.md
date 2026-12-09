@@ -39,7 +39,7 @@
 ## ubuntu-pve 发布准备
 
 1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。安装 JDK 27（`/usr/bin/java`）、Python 3.12+、systemd Nginx、curl。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755）；sudoers 只允许部署账号非交互运行这一固定入口。应用和数据库维护分别使用非 root 身份。
-2. 创建 root 管理的 `/srv/project2/{releases,slots,bootstrap}`、`/etc/nginx/project2` 与专用上传目录 `/var/lib/project2-upload`（部署账号所有，0700）。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；后两个只授权对应服务账号读取。应用里的激活 origin 按角色使用 `https://kejian.iy88.site`（教师）和 `https://admin.kejian.iy88.site`（管理员）。安装 unit 并执行 `systemctl daemon-reload`。
+2. 创建 root 管理的 `/srv/project2/{releases,slots,bootstrap}`、`/etc/nginx/project2`。沿用 Project1 的 `incoming/` 命名：`/srv/project2/incoming` 归 SSH 发布账号（如 `deploy`）所有，权限 0700；`releases/` 和 `slots/` 仍由 root 管理。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；后两个只授权对应服务账号读取。应用里的激活 origin 按角色使用 `https://kejian.iy88.site`（教师）和 `https://admin.kejian.iy88.site`（管理员）。安装 unit 并执行 `systemctl daemon-reload`。
 3. 配置两台 Nginx 并运行 `nginx -t`。在 Ubuntu 将 `bootstrap.conf` 分别装到 `/etc/project2/maintenance-nginx.conf` 和 `/etc/nginx/project2/active.conf`（仅首次），再安装 FRP 源站、SPA 与 API 片段。
 4. 启用 webhook 前，运维配置 MQ、ES、Redis、OSS 和 SMTP 等依赖（见[项目运行说明](../../docs/design/运行与部署说明.md)），在源站用已审阅的维护 JAR 手动建库：
 

@@ -9,8 +9,8 @@ target="$PROJECT2_DEPLOY_USER@$PROJECT2_DEPLOY_HOST"
 opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
 archive="release-artifacts/$sha.tar.gz"
 digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
-upload=$(ssh "${opts[@]}" "$target" 'mktemp /var/lib/project2-upload/release.XXXXXXXX')
-[[ $upload =~ ^/var/lib/project2-upload/release\.[a-zA-Z0-9]{8}$ ]]
+upload=$(ssh "${opts[@]}" "$target" 'mktemp /srv/project2/incoming/release.XXXXXXXX')
+[[ $upload =~ ^/srv/project2/incoming/release\.[a-zA-Z0-9]{8}$ ]]
 trap 'ssh "${opts[@]}" "$target" "rm -f -- $upload"' EXIT
 scp "${opts[@]}" "$archive" "$target:$upload"
 ssh -T -n "${opts[@]}" "$target" "sudo -n /usr/local/sbin/project2-release $sha $digest $upload"
