@@ -8,7 +8,7 @@
 
 | 边界 | 提供方 | 消费方 |
 | --- | --- | --- |
-| 凭据校验、账号身份读取 | I01-01，[AccountSessionIdentity](../../../../backend/account/src/main/java/io/github/iy88/project2/account/AccountSessionIdentity.java) | I01-02 会话实现 |
+| 凭据校验、账号身份读取 | I01-01，[AccountSessionIdentity](../../../../backend/account/src/main/java/io/github/iy88/project2/account/kernel/AccountSessionIdentity.java) | I01-02 会话实现 |
 | Session、入口上下文、CSRF 及 HTTP 映射 | I01-02，实现现有 `SessionAccess` 并接入 `ApiAccess` | 服务端受保护接口、I01-03／04 |
 | HTTP 类型、客户端与测试样例 | 袁尚峰维护 OpenAPI、`@project2/contracts`、`@project2/api-client` 及本契约 | I01-02／03／04 |
 | 双端开发与浏览器测试工具 | I01-00 维护人统一提交 TanStack Router／Query、Playwright、workspace 测试入口和锁文件 | I01-03／04，只在本端写实现和用例 |
@@ -37,7 +37,7 @@ I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`�
 
 两项使用同一份 I01-00 正式账号表。会话 SQL 版本排在账号表后是 Flyway 的执行顺序，不是两个子任务的合入顺序。I01-02 在隔离空库执行正式迁移，再从测试代码插入本用例所需账号数据；不依赖 I01-01 的实现，也不创建替代账号表。默认迁移、`db init` 和应用启动均不装载测试对象或数据；演示账号只由 `db seed` 创建，本地真实测试和教学部署的手动演示准备使用同一入口，流水线不自动运行；每个账号的密码只写入私有 manifest。
 
-I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `AccountSessionIdentity` Bean，由账号模块自行装配仓储和数据库访问。I01-02 通过 [AccountIdentityProvider](../../../../backend/backend-app/src/main/java/io/github/iy88/project2/http/AccountIdentityProvider.java) 按请求取得接口，不在启动或构造阶段强制解析，也不依赖具体类。A-02 和 A-03 在实际需要账号身份但 Bean 缺席或账号存储故障时返回 503 `DEPENDENCY_UNAVAILABLE`，不签发 Cookie、不返回身份；不依赖账号的入口／注销路径仍照各自规则执行。测试替身仅用于测试。两项合入并重新构建启动后由 Spring 自动装配，不需要第三个对接 PR。
+I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `AccountSessionIdentity` Bean，由账号模块自行装配仓储和数据库访问。I01-02 通过 [AccountIdentityProvider](../../../../backend/backend-app/src/main/java/io/github/iy88/project2/account/session/AccountIdentityProvider.java) 按请求取得接口，不在启动或构造阶段强制解析，也不依赖具体类。A-02 和 A-03 在实际需要账号身份但 Bean 缺席或账号存储故障时返回 503 `DEPENDENCY_UNAVAILABLE`，不签发 Cookie、不返回身份；不依赖账号的入口／注销路径仍照各自规则执行。测试替身仅用于测试。两项合入并重新构建启动后由 Spring 自动装配，不需要第三个对接 PR。
 
 跨边界的状态字段写明对象：数据库 `teacher_qualification_status`／`account_status` 对应 Java 和 JSON 的 `teacherQualificationStatus`／`accountStatus`；前者是该账号的教师资格，后者是账号启停。独立的教师申请状态用 `applicationStatus`，不与账号的教师资格复用字段。同一字段在接口、样例和测试中不使用裸 `status` 代称。
 
@@ -58,8 +58,8 @@ I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `Account
 
 ## 全生命周期共同输入
 
-- [OpenAPI](../../../../backend/backend-app/src/main/resources/static/openapi.json) 定义 A-00～A-28 的 28 个 HTTP 操作；A-17 为进程内交接。各任务按分工交付本轮操作。共同字段和请求规则包括角色、修订号、分页、错误、`Retry-After`、`Idempotency-Key` 和 `If-Match`。
-- 双端共用 `@project2/contracts`、`@project2/api-client` 的 `account`／`adminAccounts`，以及 `@project2/contracts/account-fixtures` 的合成样例。入口 CSRF 与会话 CSRF 分别使用；同一操作重试复用幂等键；头像使用签名 URL 直传。
+- [OpenAPI](../../../../backend/backend-app/src/main/resources/static/openapi.json) 定义 A-00～A-28 及拆分出的 A-12A／A-12B、A-19A／A-19B 等 32 个 HTTP 操作；A-17 为进程内交接。各任务按分工交付本轮操作。共同字段和请求规则包括角色、修订号、分页、错误、`Retry-After`、`Idempotency-Key` 和 `If-Match`。
+- 双端共用 `@project2/contracts`、`@project2/api-client` 的 `account`／`adminAccounts`；合成样例只保存在 API client 测试目录，不从正式 contracts 包导出。入口 CSRF 与会话 CSRF 分别使用；同一操作重试复用幂等键；头像使用签名 URL 直传。
 - A-13／A-14 交付账户基础视图与稳定分页，LLM 额度字段、筛选与排序随 A-29～A-32 交付。正式管理员由 `account create-admin` 登记邀请，并通过管理端激活；演示账号由 seed 提供。
 - [账号任务](01-account-persistence.md)拥有账号写入与锁，[安全任务](02-session-api.md)拥有邮件凭证、投递与会话撤销。注册在原账号事务消费验证码；邀请激活在该事务消费一次性 `token`；改密／重置／换绑在账号锁下同时更新凭据及撤销 guard；身份写入与 A-17 Outbox 同事务。各模块写入自己负责的表，端口随分工交付。
 
@@ -70,11 +70,11 @@ I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `Account
 | 教师 | 业务端 `/activate?token=<token>` | `inviteRole: "TEACHER"` |
 | 管理员 | 管理端 `/activate?token=<token>` | `inviteRole: "ADMIN"` |
 
-两端用各自配置的站点地址生成邮件链接，浏览器直达 `/activate` 由该 SPA 接管。URL 的参数只有 `token`。页面读取后保存在当前页面内存，并替换历史记录为干净的 `/activate`；再次从原邮件打开可恢复尚有效的凭证。页面只收昵称、密码与确认密码；密码一致后提交。成功后进入本站登录页。
+两端用各自配置的站点地址生成邮件链接，浏览器直达 `/activate` 由该 SPA 接管。URL 的参数只有 `token`，激活页保留原始带 token 链接，不主动清除 query；刷新后仍可从 URL 恢复尚有效的凭证。页面只收昵称、密码与确认密码；密码一致后提交。成功后进入本站登录页。
 
 A-19 `POST /api/v1/account/invitations/activate` 接收 `{token, inviteRole, displayName, password}` 及 A-00 入口 CSRF。后端以有效邀请中的邮箱与角色创建账号，要求请求的 `inviteRole` 与邀请角色相同；角色不一致返回 422 `EMAIL_VERIFICATION_INVALID`，凭证仍可在对应端使用。入口 Origin 与 CSRF 沿用共享 HTTP 约定，授权依据是有效邀请。激活成功返回 201 `AccountSummary`，下一步由用户登录。
 
-A-12 登记教师邀请，受控 CLI 登记管理员邀请。邮件重发由收件人通过各端独立的重新获取链接流程申请，A-18 仍接收邮箱和固定用途（`INVITE_TEACHER` 或 `INVITE_ADMIN`）并发布最新一轮链接。激活提交与重发使用各自的表单和请求。凭证生成、有效期、事务与投递见[邮箱验证与账号资料](../../detailed-design/key-designs/邮箱验证与账号资料.md#邀请链接与凭证)。
+A-12A 由管理端分页查看教师邀请，默认覆盖 `PENDING`、`ACCEPTED`、`CANCELLED`、`EXPIRED` 全部状态，并可按状态筛选；已超过有效期但仍为 `PENDING` 的记录按 `EXPIRED` 返回。A-12B 登记教师邀请，受控 CLI 登记管理员邀请。两端激活页都必须携带邀请 token：`ACTIVE` 时只显示激活表单；`EXPIRED` 时使用原 token 和受邀邮箱调用 A-19B 补发；无效、已消费或角色不匹配时不显示匿名恢复表单。激活页不以 A-18 的邮箱加用途方式重发邀请。凭证生成、有效期、事务与投递见[邮箱验证与账号资料](../../detailed-design/key-designs/邮箱验证与账号资料.md#邀请链接与凭证)。
 
 交付顺序：公共契约维护人同步 OpenAPI、生成类型、共享客户端和替身样例；I01-01 负责邀请事务、账号写入及角色匹配，I01-02 负责凭证、投递和重发，I01-03／04 按固定角色实现各端页面和独立用例，I01-05 汇合后验收真实邮件链路。
 
@@ -97,7 +97,7 @@ A-12 登记教师邀请，受控 CLI 登记管理员邀请。邮件重发由收�
 | `accessLevel` | 业务端 | 管理端 |
 | --- | --- | --- |
 | `STUDENT` | 学生能力 | 拒绝管理入口 |
-| `PENDING_TEACHER` | 最低访问入口 | 拒绝管理入口 |
+| `PENDING_TEACHER` | 学生能力（资格审核中） | 拒绝管理入口 |
 | `TEACHER` | 学生、教师能力 | 拒绝管理入口 |
 | `ADMIN` | 学生、教师能力 | 管理员能力 |
 

@@ -1,0 +1,171 @@
+import type { components } from "@project2/api-client";
+
+type AccountRole = components["schemas"]["AccountRole"];
+type AccountStatus = components["schemas"]["AccountStatus"];
+type TeacherQualificationStatus = components["schemas"]["TeacherQualificationStatus"];
+type ApplicationStatus = components["schemas"]["TeacherApplicationStatus"];
+type TeacherInvitationStatus = components["schemas"]["TeacherInvitationStatus"];
+
+export const accountSorts = [
+  "createdAt,desc",
+  "createdAt,asc",
+  "displayName,asc",
+  "displayName,desc",
+] as const;
+export const applicationSorts = ["submittedAt,asc", "submittedAt,desc"] as const;
+export const pageSizes = [10, 20, 50] as const;
+
+export type AccountSearch = {
+  page: number;
+  size: number;
+  sort?: (typeof accountSorts)[number];
+  query?: string;
+  role?: AccountRole;
+  teacherQualificationStatus?: TeacherQualificationStatus;
+  accountStatus?: AccountStatus;
+};
+
+export type ApplicationSearch = {
+  page: number;
+  size: number;
+  sort?: (typeof applicationSorts)[number];
+  applicationStatus?: ApplicationStatus;
+};
+
+export type InvitationSearch = {
+  page: number;
+  size: number;
+  invitationStatus?: TeacherInvitationStatus;
+};
+
+const roles: readonly AccountRole[] = ["STUDENT", "TEACHER", "ADMIN"];
+const accountStatuses: readonly AccountStatus[] = ["ENABLED", "DISABLED"];
+const qualificationStatuses: readonly TeacherQualificationStatus[] = [
+  "NONE",
+  "PENDING",
+  "APPROVED",
+  "REJECTED",
+];
+const applicationStatuses: readonly ApplicationStatus[] = ["PENDING", "APPROVED", "REJECTED"];
+export const invitationStatuses: readonly TeacherInvitationStatus[] = [
+  "PENDING",
+  "ACCEPTED",
+  "CANCELLED",
+  "EXPIRED",
+];
+
+function positiveInteger(value: unknown, fallback: number): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : undefined;
+}
+
+function pageSize(value: unknown): number {
+  const size = positiveInteger(value, 20);
+  return (pageSizes as readonly number[]).includes(size) ? size : 20;
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+/** Query-string form of the account list; unknown or malformed values fall back to first page. */
+export function parseAccountSearch(search: Record<string, unknown>): AccountSearch {
+  return {
+    page: positiveInteger(search.page, 1),
+    size: pageSize(search.size),
+    sort: oneOf(search.sort, accountSorts),
+    query: text(search.query),
+    role: oneOf(search.role, roles),
+    teacherQualificationStatus: oneOf(search.teacherQualificationStatus, qualificationStatuses),
+    accountStatus: oneOf(search.accountStatus, accountStatuses),
+  };
+}
+
+/** Query-string form of the teacher application list. */
+export function parseApplicationSearch(search: Record<string, unknown>): ApplicationSearch {
+  return {
+    page: positiveInteger(search.page, 1),
+    size: pageSize(search.size),
+    sort: oneOf(search.sort, applicationSorts),
+    applicationStatus: oneOf(search.applicationStatus, applicationStatuses),
+  };
+}
+
+/** Query-string form of the teacher invitation history. */
+export function parseInvitationSearch(search: Record<string, unknown>): InvitationSearch {
+  return {
+    page: positiveInteger(search.page, 1),
+    size: pageSize(search.size),
+    invitationStatus: oneOf(search.invitationStatus, invitationStatuses),
+  };
+}
+
+const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
+
+/** A management entry this SPA serves, together with the list filters in its address. */
+export type RestoreTarget =
+  | { kind: "accounts"; search: AccountSearch }
+  | { kind: "account-detail"; accountId: string }
+  | { kind: "applications"; search: ApplicationSearch }
+  | { kind: "application-detail"; applicationId: string }
+  | { kind: "invite-teacher"; search: InvitationSearch };
+
+function pathOf(target: string): string {
+  const index = target.indexOf("?");
+  return index < 0 ? target : target.slice(0, index);
+}
+
+function queryOf(target: string): Record<string, unknown> {
+  const index = target.indexOf("?");
+  return index < 0 ? {} : Object.fromEntries(new URLSearchParams(target.slice(index + 1)));
+}
+
+/**
+ * Restores only a management entry this SPA serves, with the filters that were in the address.
+ * Anything else (external address, unknown route, malformed object id) falls back to the account
+ * list, so a requested target can never point outside this application.
+ */
+export function parseRestoreTarget(requested: string | undefined): RestoreTarget {
+  const fallback: RestoreTarget = { kind: "accounts", search: parseAccountSearch({}) };
+  if (!requested || !requested.startsWith("/") || requested.startsWith("//")) {
+    return fallback;
+  }
+  const path = pathOf(requested);
+  const query = queryOf(requested);
+  if (path === "/accounts") {
+    return { kind: "accounts", search: parseAccountSearch(query) };
+  }
+  if (path === "/teacher-applications") {
+    return { kind: "applications", search: parseApplicationSearch(query) };
+  }
+  if (path === "/invite-teacher") {
+    return { kind: "invite-teacher", search: parseInvitationSearch(query) };
+  }
+  const account = /^\/accounts\/([^/]+)$/u.exec(path);
+  if (account && uuidPattern.test(account[1])) {
+    return { kind: "account-detail", accountId: account[1] };
+  }
+  const application = /^\/teacher-applications\/([^/]+)$/u.exec(path);
+  if (application && uuidPattern.test(application[1])) {
+    return { kind: "application-detail", applicationId: application[1] };
+  }
+  return fallback;
+}
+
+/** Address of the guarded entry a visitor asked for, kept for the post sign-in restore. */
+export function targetOf(pathname: string, search: Record<string, unknown>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(search)) {
+    if (typeof value === "string" || typeof value === "number") {
+      params.set(key, String(value));
+    }
+  }
+  const query = params.toString();
+  return query === "" ? pathname : `${pathname}?${query}`;
+}

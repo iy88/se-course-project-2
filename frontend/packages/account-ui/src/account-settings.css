@@ -1,0 +1,428 @@
+.account-menu {
+  position: relative;
+  flex: none;
+}
+
+.account-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 18rem;
+  padding: 0.2rem 0.55rem 0.2rem 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.account-trigger:hover {
+  border-color: var(--line-strong);
+}
+
+.account-trigger:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.account-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.account-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.account-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  width: min(19rem, calc(100vw - 2rem));
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 10px 24px -18px rgba(23, 25, 31, 0.45);
+}
+
+.account-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.account-identity-name {
+  font-weight: 650;
+}
+
+.account-identity-email {
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+}
+
+.account-tags {
+  margin-top: 0.35rem;
+}
+
+.tag {
+  display: inline-flex;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: var(--brand-50);
+  color: var(--brand-strong);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.account-links {
+  display: flex;
+  flex-direction: column;
+}
+
+.account-link {
+  padding: 0.45rem 0.5rem;
+  border-radius: 7px;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  text-decoration: none;
+}
+
+.account-link:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.account-signout {
+  margin-top: 0.15rem;
+  padding: 0.55rem 0.5rem 0.35rem;
+  border: none;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.account-signout:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.account-signout:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--brand-50);
+  color: var(--brand-strong);
+  font-size: 0.78rem;
+  font-weight: 700;
+  overflow: hidden;
+}
+
+.account-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.page-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.profile-text {
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.profile-name {
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.avatar-lg {
+  width: 44px;
+  height: 44px;
+  font-size: 1.1rem;
+}
+
+.account-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 1rem;
+}
+
+.account-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+}
+
+.account-heading-row .back-link {
+  margin-inline-start: auto;
+}
+
+.login-password-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.login-password-heading a {
+  text-decoration: none;
+}
+
+.login-password-heading a:hover {
+  color: var(--brand-strong);
+}
+
+.account-fields {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.account-code-row,
+.account-code-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.65rem;
+}
+
+.account-code-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.account-page {
+  max-width: 740px;
+  margin-inline: auto;
+}
+
+.account-page.account-settings-page {
+  max-width: 1120px;
+}
+
+.account-settings-layout {
+  display: grid;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.account-settings-layout > * {
+  min-inline-size: 0;
+}
+
+@media (min-width: 850px) {
+  .account-settings-layout {
+    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
+  }
+}
+
+.account-panel h2 {
+  color: var(--ink);
+  font-size: 1.08rem;
+}
+
+.account-inline-button {
+  justify-self: start;
+  align-self: flex-start;
+}
+
+.account-note {
+  font-size: 0.88rem;
+}
+
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+.field textarea {
+  min-width: 0;
+  min-height: 8rem;
+  resize: vertical;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.field textarea:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.qualification-history {
+  display: grid;
+  gap: 0.8rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.qualification-history li {
+  display: grid;
+  gap: 0.4rem;
+  overflow-wrap: anywhere;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--line);
+  white-space: pre-wrap;
+}
+
+.application-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.application-heading time,
+.application-reason {
+  font-size: 0.88rem;
+}
+
+@media (max-width: 460px) {
+  .account-code-pair {
+    grid-template-columns: 1fr;
+  }
+
+  .account-code-row .button {
+    padding-inline: 0.7rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .account-trigger {
+    max-width: 12rem;
+  }
+}
+
+.profile-avatar-controls {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+
+.profile-avatar-picker .avatar-lg {
+  width: 4rem;
+  height: 4rem;
+}
+
+.profile-avatar-reset {
+  padding: 0.25rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.profile-avatar-reset:enabled:is(:hover, :focus-visible) {
+  color: var(--danger);
+}
+
+.profile-avatar-reset:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.profile-avatar-picker {
+  position: relative;
+  display: grid;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.profile-avatar-picker:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.profile-avatar-edit {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  display: grid;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--brand);
+  color: #fff;
+}
+
+.profile-avatar-edit svg {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+}
+
+.qualification-status-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block-end: 0.85rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.qualification-status-heading + h3 {
+  font-size: 0.95rem;
+}

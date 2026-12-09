@@ -1,11 +1,17 @@
 package io.github.iy88.project2;
 
+import io.github.iy88.project2.account.verification.MockAccountDelivery;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lettuce.core.api.StatefulRedisConnection;
 import org.junit.jupiter.api.Test;
@@ -13,6 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+@MockAccountDelivery
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ELASTICSEARCH_URL=http://127.0.0.1:1",
         "ELASTICSEARCH_USERNAME=synthetic",
@@ -36,6 +43,7 @@ class Project2ApplicationTest {
 
     @Test
     void servesHealthWithStorageTestDoubles() throws Exception {
+        stubDatabaseHealth(true);
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/health")).build();
         try (var client = HttpClient.newHttpClient()) {
             var response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -43,6 +51,26 @@ class Project2ApplicationTest {
             assertThat(response.body()).contains("\"status\":\"UP\"");
         }
     }
+    @Test
+    void reportsUnhealthyWhenTheDatabaseConnectionIsInvalid() throws Exception {
+        stubDatabaseHealth(false);
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/health")).build();
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(503);
+            assertThat(response.body()).contains("\"status\":\"DOWN\"");
+        }
+    }
+
+    private void stubDatabaseHealth(boolean valid) throws Exception {
+        var connection = mock(Connection.class);
+        var metadata = mock(DatabaseMetaData.class);
+        when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.getMetaData()).thenReturn(metadata);
+        when(metadata.getDatabaseProductName()).thenReturn("PostgreSQL");
+        when(connection.isValid(0)).thenReturn(valid);
+    }
+
     @Test
     void servesTheOpenApiDocumentAndKeepsExampleRoutesTestOnly() throws Exception {
         String address = "http://127.0.0.1:" + port;

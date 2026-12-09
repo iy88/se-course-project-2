@@ -3,9 +3,9 @@ package io.github.iy88.project2.rabbitmq;
 import java.time.Duration;
 import java.util.Objects;
 
-import io.github.iy88.project2.core.async.MessageEnvelope;
-import io.github.iy88.project2.core.async.MessagePublisher;
-import io.github.iy88.project2.core.async.PublishOutcome;
+import io.github.iy88.project2.core.async.message.MessageEnvelope;
+import io.github.iy88.project2.core.async.message.MessagePublisher;
+import io.github.iy88.project2.core.async.outbox.PublishOutcome;
 
 public final class OutboxRabbitTransport implements MessagePublisher {
 
@@ -20,12 +20,18 @@ public final class OutboxRabbitTransport implements MessagePublisher {
     @Override
     public PublishOutcome publish(MessageEnvelope envelope, byte[] encodedEnvelope) throws InterruptedException {
         RabbitPublisher.Outcome outcome = publisher.publish(
-                envelope.destination(), envelope.routingKey(), envelope.messageId(), encodedEnvelope, confirmTimeout);
+                exchange(envelope), envelope.routingKey(), envelope.messageId(), encodedEnvelope, confirmTimeout);
         return switch (outcome) {
             case CONFIRMED -> PublishOutcome.CONFIRMED;
             case UNROUTABLE -> PublishOutcome.UNROUTABLE;
             case REJECTED -> PublishOutcome.REJECTED;
             case UNKNOWN -> PublishOutcome.UNKNOWN;
+        };
+    }
+    private static String exchange(MessageEnvelope envelope) {
+        return switch (envelope.destination()) {
+            case "identity.changed.course", "identity.changed.feedback" -> "project2.event";
+            default -> envelope.destination();
         };
     }
 }

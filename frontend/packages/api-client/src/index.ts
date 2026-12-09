@@ -157,6 +157,9 @@ type AccountListQuery = PageQuery & {
   accountStatus?: Schemas["AccountStatus"];
 };
 type ApplicationListQuery = PageQuery & { applicationStatus?: Schemas["TeacherApplicationStatus"] };
+type TeacherInvitationListQuery = PageQuery & {
+  invitationStatus?: Schemas["TeacherInvitationStatus"];
+};
 
 function entryWrite(body: unknown, token: string, idempotencyKey?: string): Options {
   return {
@@ -187,6 +190,16 @@ function accountLifecycleMethods(request: AccountRequest) {
     activateInvitation: (body: Schemas["ActivateInvitationRequest"], entryCsrfToken: string) =>
       request<Schemas["AccountSummary"]>(
         "/account/invitations/activate",
+        entryWrite(body, entryCsrfToken),
+      ),
+    inspectInvitation: (body: Schemas["InvitationStatusRequest"], entryCsrfToken: string) =>
+      request<Schemas["InvitationStatusResponse"]>(
+        "/account/invitations/status",
+        entryWrite(body, entryCsrfToken),
+      ),
+    resendInvitation: (body: Schemas["InvitationResendRequest"], entryCsrfToken: string) =>
+      request<Schemas["InvitationResendResponse"]>(
+        "/account/invitations/resend",
         entryWrite(body, entryCsrfToken),
       ),
     requestEntryCode: (body: Schemas["EntryVerificationRequest"], token: string) =>
@@ -257,6 +270,7 @@ function adminAccountMethods(request: AccountRequest) {
     list: (query?: AccountListQuery) =>
       request<Schemas["AdminAccountViewPage"]>(accounts, { query }),
     detail: (id: string) => request<Schemas["AdminAccountView"]>(`${accounts}/${segment(id)}`),
+    avatarUrl: (id: string) => request<Schemas["AvatarUrl"]>(`${accounts}/${segment(id)}/avatar`),
     enable: (id: string, body: Schemas["ChangeAccountStatusRequest"]) =>
       request<Schemas["AdminAccountView"]>(`${accounts}/${segment(id)}/enable`, {
         method: "POST",
@@ -269,6 +283,12 @@ function adminAccountMethods(request: AccountRequest) {
       }),
     inviteTeacher: (body: Schemas["InviteTeacherRequest"]) =>
       request<Schemas["TeacherInvitation"]>(`${accounts}/teachers`, { method: "POST", body }),
+    listTeacherInvitations: (query?: TeacherInvitationListQuery) =>
+      request<Schemas["TeacherInvitationViewPage"]>(`${accounts}/teachers`, { query }),
+    cancelTeacherInvitation: (id: string) =>
+      request<Schemas["TeacherInvitation"]>(`${accounts}/teachers/${segment(id)}/cancel`, {
+        method: "POST",
+      }),
     listApplications: (query?: ApplicationListQuery) =>
       request<Schemas["AdminTeacherApplicationViewPage"]>(applications, { query }),
     applicationDetail: (id: string) =>

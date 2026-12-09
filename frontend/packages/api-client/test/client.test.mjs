@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import {
-  accountLifecycleFixtures,
-  invitationActivationFixtures,
-} from "@project2/contracts/account-fixtures";
+import { accountLifecycleFixtures, invitationActivationFixtures } from "./account-fixtures.ts";
 import { test } from "node:test";
 import axios, { AxiosError } from "axios";
 import { ApiError, createApiClient } from "../src/index.ts";
@@ -175,6 +172,19 @@ test("lifecycle requests keep entry and session CSRF separate and carry conditio
   const list = await adminAccounts.list({ accountStatus: "DISABLED", page: 1 });
   assert.equal(list.url, "/admin/accounts");
   assert.deepEqual(list.params, { accountStatus: "DISABLED", page: 1 });
+  const invitations = await adminAccounts.listTeacherInvitations({
+    invitationStatus: "EXPIRED",
+    page: 1,
+  });
+  assert.equal(invitations.url, "/admin/accounts/teachers");
+  assert.deepEqual(invitations.params, { invitationStatus: "EXPIRED", page: 1 });
+  const cancel = await adminAccounts.cancelTeacherInvitation(
+    "321b7460-5544-409a-9766-1618f40760cd",
+  );
+  assert.equal(cancel.url, "/admin/accounts/teachers/321b7460-5544-409a-9766-1618f40760cd/cancel");
+  assert.equal(cancel.method, "post");
+  const avatar = await adminAccounts.avatarUrl("321b7460-5544-409a-9766-1618f40760cd");
+  assert.equal(avatar.url, "/admin/accounts/321b7460-5544-409a-9766-1618f40760cd/avatar");
   assert.throws(() => adminAccounts.detail(".."), TypeError);
   assert.throws(() => account.deleteAvatar(1.5), TypeError);
 });
@@ -206,6 +216,35 @@ test("A-19 submits the invitation token and role while A-18 resends by email", a
   assert.deepEqual(JSON.parse(resend.data), body);
 });
 
+test("A-19 checks the retained invitation token and resends it in place", async (t) => {
+  t.mock.method(
+    axios,
+    "create",
+    (config) =>
+      new axios.Axios({
+        ...axios.defaults,
+        ...config,
+        adapter: async (c) => ({ data: c, status: 200, headers: {}, config: c }),
+      }),
+  );
+  const { account } = createApiClient();
+  const token = "A".repeat(43);
+  const status = await account.inspectInvitation({ token }, "entry-csrf");
+  assert.equal(status.method, "post");
+  assert.equal(status.url, "/account/invitations/status");
+  assert.equal(status.headers.get("X-CSRF-Token"), "entry-csrf");
+  assert.equal(status.withXSRFToken, false);
+  assert.deepEqual(JSON.parse(status.data), { token });
+
+  const resendBody = { token, email: "recipient@example.test" };
+  const resend = await account.resendInvitation(resendBody, "entry-csrf");
+  assert.equal(resend.method, "post");
+  assert.equal(resend.url, "/account/invitations/resend");
+  assert.equal(resend.headers.get("X-CSRF-Token"), "entry-csrf");
+  assert.equal(resend.withXSRFToken, false);
+  assert.deepEqual(JSON.parse(resend.data), resendBody);
+});
+
 test("the published lifecycle contract covers I01 without quota or internal handoff routes", () => {
   const doc = JSON.parse(
     readFileSync(
@@ -223,12 +262,38 @@ test("the published lifecycle contract covers I01 without quota or internal hand
   for (const fixture of Object.values(invitationActivationFixtures)) {
     assert.match(fixture.token, new RegExp(activation.properties.token.pattern));
   }
+  assert.deepEqual(doc.components.schemas.EntryVerificationRequest.properties.purpose.enum, [
+    "REGISTER",
+  ]);
+  assert.equal(
+    doc.paths["/admin/accounts/teachers/{invitationId}/cancel"].post.operationId,
+    "cancelTeacherInvitation",
+  );
 
   const operations = Object.values(doc.paths).flatMap((item) => Object.values(item));
-  assert.equal(operations.length, 28);
-  assert.equal(new Set(operations.map((operation) => operation.operationId)).size, 28);
+  assert.equal(operations.length, 33);
+  assert.equal(new Set(operations.map((operation) => operation.operationId)).size, 33);
+  assert.deepEqual(doc.components.schemas.TeacherInvitationStatus.enum, [
+    "PENDING",
+    "ACCEPTED",
+    "CANCELLED",
+    "EXPIRED",
+  ]);
+  assert.equal(
+    doc.paths["/account/invitations/status"].post["x-implementation-status"],
+    "implemented",
+  );
+  assert.equal(
+    doc.paths["/account/invitations/resend"].post["x-implementation-status"],
+    "implemented",
+  );
+  assert.equal(
+    doc.paths["/admin/accounts/{accountId}/avatar"].get["x-implementation-status"],
+    "implemented",
+  );
+  assert.equal(doc.paths["/admin/accounts/teachers"].post["x-implementation-status"], "planned");
   for (const number of [
-    1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+    1, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
   ]) {
     const id = "A-" + String(number).padStart(2, "0") + " ";
     assert.ok(

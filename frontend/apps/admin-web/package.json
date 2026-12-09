@@ -6,9 +6,11 @@
     "dev": "node ../../dev.mjs",
     "build": "rsbuild build --mode production --no-env",
     "typecheck": "tsc",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test --project regression",
+    "test:screenshots": "playwright test --project screenshots"
   },
   "dependencies": {
+    "@project2/account-ui": "workspace:*",
     "@project2/api-client": "workspace:*",
     "@project2/ui": "workspace:*",
     "@tanstack/react-query": "5.108.4",

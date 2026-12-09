@@ -1,10 +1,12 @@
 package io.github.iy88.project2.http;
 
+import io.github.iy88.project2.account.verification.MockAccountDelivery;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
-import io.github.iy88.project2.core.security.AccessLevel;
-import io.github.iy88.project2.core.security.SessionAccess;
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.core.security.session.SessionAccess;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -25,6 +27,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@MockAccountDelivery
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ELASTICSEARCH_URL=http://127.0.0.1:1",
         "ELASTICSEARCH_USERNAME=synthetic",

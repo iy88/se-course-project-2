@@ -2,7 +2,6 @@ package io.github.iy88.project2;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.github.iy88.project2.redis.RedisStringCache;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
 import org.springframework.context.annotation.Bean;
@@ -18,14 +17,12 @@ class StorageConfiguration {
     private final String databaseUsername;
     private final String databasePassword;
     private final String redisUrl;
-    private final String redisNamespace;
 
     StorageConfiguration(Environment environment) {
         databaseUrl = requireText(environment, "DATABASE_URL");
         databaseUsername = requireText(environment, "DATABASE_USERNAME");
         databasePassword = requireText(environment, "DATABASE_PASSWORD");
         redisUrl = requireText(environment, "REDIS_URL");
-        redisNamespace = environment.getRequiredProperty("REDIS_NAMESPACE");
     }
 
     @Bean
@@ -50,11 +47,6 @@ class StorageConfiguration {
     @Bean
     StatefulRedisConnection<String, String> redisConnection(RedisClient client) {
         return client.connect();
-    }
-
-    @Bean
-    RedisStringCache redisCache(StatefulRedisConnection<String, String> connection) {
-        return new RedisStringCache(connection.sync(), redisNamespace);
     }
 
     private static String requireText(Environment environment, String key) {

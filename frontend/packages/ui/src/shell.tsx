@@ -1,0 +1,131 @@
+import { useId, useRef, type ReactNode } from "react";
+
+export function BackLinkLabel() {
+  return (
+    <>
+      <svg
+        className="back-icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="m15 18-6-6 6-6" />
+      </svg>
+      <span>返回</span>
+    </>
+  );
+}
+
+export function ProductHeader({
+  brand,
+  navigation,
+  actions,
+  mobileNavigation,
+}: {
+  brand: ReactNode;
+  navigation?: ReactNode;
+  actions?: ReactNode;
+  mobileNavigation?: ReactNode;
+}) {
+  return (
+    <header className="app-header">
+      <div className="app-header-inner site-width">
+        {mobileNavigation}
+        <div className="site-brand">{brand}</div>
+        {navigation}
+        <div className="header-actions">
+          <div className="account-bar">{actions}</div>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+export function SiteNavigation({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <nav className="site-navigation" aria-label={label}>
+      {children}
+    </nav>
+  );
+}
+
+export function NavigationDrawer({
+  children,
+  title = "导航",
+  triggerLabel = "打开导航",
+}: {
+  children: (close: () => void) => ReactNode;
+  title?: string;
+  triggerLabel?: string;
+}) {
+  const id = useId();
+  const titleId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const close = () => dialog.current?.close();
+
+  function open() {
+    dialog.current?.showModal();
+    closeButton.current?.focus();
+  }
+
+  return (
+    <div className="mobile-navigation">
+      <button
+        type="button"
+        className="mobile-menu-icon"
+        aria-label={triggerLabel}
+        aria-haspopup="dialog"
+        aria-controls={id}
+        ref={trigger}
+        onClick={open}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          aria-hidden="true"
+        >
+          <path d="M3 6h18M3 12h18M3 18h18" />
+        </svg>
+      </button>
+      <dialog
+        id={id}
+        ref={dialog}
+        className="mobile-menu"
+        aria-labelledby={titleId}
+        onClose={() => trigger.current?.focus({ preventScroll: true })}
+      >
+        <header className="mobile-menu-heading">
+          <h2 id={titleId}>{title}</h2>
+          <button
+            className="mobile-menu-icon"
+            type="button"
+            aria-label="关闭导航"
+            ref={closeButton}
+            onClick={close}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="m5 5 14 14M19 5 5 19" />
+            </svg>
+          </button>
+        </header>
+        <nav aria-label={`${title}菜单`} className="mobile-menu-links">
+          {children(close)}
+        </nav>
+      </dialog>
+    </div>
+  );
+}

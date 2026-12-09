@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 SUITES = {
     "adapter-elasticsearch": "io.github.iy88.project2.search.ElasticsearchIndexIT",
-    "maintenance": "io.github.iy88.project2.maintenance.ElasticsearchResetIT",
+    "maintenance": "io.github.iy88.project2.maintenance.search.ElasticsearchResetIT",
 }
 
 

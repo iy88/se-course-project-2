@@ -1,7 +1,8 @@
 package io.github.iy88.project2.http;
 
+import io.github.iy88.project2.core.security.session.SessionAccess;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
-import io.github.iy88.project2.core.security.SessionAccess;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -14,11 +15,19 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 @RestControllerAdvice
-class ApiErrorAdvice extends ResponseEntityExceptionHandler {
+public class ApiErrorAdvice extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiFailure.class)
     ResponseEntity<ErrorBody> apiFailure(ApiFailure failure, WebRequest request) {
         return ResponseEntity.status(failure.status())
                 .body(new ErrorBody(failure.code(), failure.getMessage(), failure.details(), traceId(request)));
+    }
+
+    @ExceptionHandler(RateLimited.class)
+    ResponseEntity<ErrorBody> rateLimited(RateLimited failure, WebRequest request) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(failure.retryAfter()))
+                .body(new ErrorBody(failure.code(), "Too many attempts. Try again later.",
+                        null, traceId(request)));
     }
 
     @ExceptionHandler(SessionAccess.Unavailable.class)
@@ -51,10 +60,10 @@ class ApiErrorAdvice extends ResponseEntityExceptionHandler {
         return super.handleExceptionInternal(failure, error, headers, status, request);
     }
 
-    private static String traceId(WebRequest request) {
+    public static String traceId(WebRequest request) {
         return (String) request.getAttribute(RequestCorrelation.ATTRIBUTE, RequestAttributes.SCOPE_REQUEST);
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record ErrorBody(String code, String message, Object details, String traceId) { }
+    public record ErrorBody(String code, String message, Object details, String traceId) { }
 }

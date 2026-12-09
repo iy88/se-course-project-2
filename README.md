@@ -50,7 +50,7 @@ pnpm --dir frontend build
 
 后台启动在后端和两个 SPA 均能响应后返回，日志写入 `.project2/dev.log`。退出码 `0` 表示成功，`1` 表示失败，状态查询返回 `3` 表示已停止。若进程管理器被强制终止后遗留 `.project2/control-token`，确认该工作区的服务进程均已退出，再删除该文件并重启。
 
-前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列默认地址。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理默认转发到 `127.0.0.1:8080`。使用其他端口时，通过进程环境变量 `APP_BACKEND_PORT` 指定。整套启动会让后端和两个代理使用同一个端口。
+前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列默认地址。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理默认转发到 `127.0.0.1:8080`。使用其他端口时，通过进程环境变量 `APP_BACKEND_PORT` 指定。整套启动时，`scripts/dev/supervisor.mjs` 通过 `PROJECT2_DEV_HOST`、`PROJECT2_DEV_PORT` 和 `APP_BACKEND_PORT` 向各应用下发端口参数；应用代码不导入 `scripts/`。
 
 ```sh
 APP_BACKEND_PORT=8081 ./scripts/daemon.sh start --env-file=backend/.env.dev
@@ -93,6 +93,9 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | `RABBITMQ_CONSUMER_USERNAME`、`RABBITMQ_CONSUMER_PASSWORD` | 只读取登记工作队列的运行账号。 |
 | `RABBITMQ_MANAGEMENT_URL` | 仅供维护入口连接 RabbitMQ Management API；管理员通过命令和终端输入。 |
 | `RABBITMQ_TOPOLOGY_VERSION` | 供维护入口的 `db init` 和统一 `reset` 使用。数据库 `async_runtime_state` 是应用核对版本的事实源，生产应用文件不重复保存。 |
+| `ACCOUNT_INVITATION_TTL`、`ACCOUNT_EMAIL_VERIFICATION_TTL` | ISO-8601 时长。前者同时决定邀请记录和邀请链接，默认 `P1D`；后者统一决定注册、找回密码和换邮箱验证码，默认 `PT10M`。维护入口只需 `ACCOUNT_INVITATION_TTL`。 |
+| `ACCOUNT_VERIFICATION_RETENTION` | 过期验证记录保留和邀请补发窗口，默认 `P1D`。 |
+| `ACCOUNT_MQ_PUBLISH_CONFIRM_TIMEOUT_MS`、`ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS`、`ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS` | 邮件发布确认超时、待发扫描间隔和过期凭证清理间隔，单位均为毫秒；默认 `3000`、`1000`、`60000`。 |
 | `APP_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
 
 后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `APP_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。
@@ -113,11 +116,11 @@ java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar --env-file=b
 openssl rand -hex 32
 ```
 
-从仓库根目录构建维护 JAR，首次用现有的 PostgreSQL 管理员执行 `db init`。管理员需要能创建角色、创建数据库并安装 `vector` 扩展，密码在终端无回显输入。仅对非交互首次初始化，可由受控凭据临时注入进程环境 `POSTGRES_INIT_ADMIN_PASSWORD`；不写进环境文件或日志。已经初始化的库不读取或请求管理员密码。
+从仓库根目录构建维护 JAR，首次用现有的 PostgreSQL 管理员执行 `db init`。管理员需要能创建角色、创建数据库并安装 `vector` 扩展。`--interactive` 在终端询问管理员用户名和密码，密码无回显。也可通过 `--admin-user <login>` 给出用户名，只在终端输入密码。非交互首次初始化使用 `--admin-user <login>`，并临时注入进程环境 `POSTGRES_INIT_ADMIN_PASSWORD`，凭据不写进环境文件或日志。已经初始化的库直接跳过，无需输入管理员凭据。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml -pl maintenance -am package -DskipTests
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --admin-user "your-postgres-admin"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --interactive
 ```
 
 `db init` 根据配置创建缺失的数据库和两个角色，由迁移账号拥有数据库并执行 Flyway。工具配置专用库的连接与 `public` schema 权限，运行账号取得业务表读写权限。日常 `db migrate` 先验证账号，再执行 Flyway 并同步应用账号的对象权限，数据库和 schema 的连接授权由 `db init` 管理。重跑保留现有数据和角色密码，配置中的凭据必须与已有角色匹配。如果已有专用库由配置的迁移账号拥有，`db init` 也支持接管已收回 `PUBLIC CONNECT` 的库。它按需授予应用账号连接权限，失败时撤回本次授予。数据库已由其他角色拥有时，命令会拒绝执行。生产发布使用 `backend/.env.maintenance`。首次执行 `db init`；已有库发布执行 `db migrate`。完成迁移后可用运行文件启动新版本。`db init` 已完成运行状态初始化；演示账号由运维手动准备，不是发布或启动条件。
@@ -129,40 +132,40 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate -
 `db init` 首次执行 Flyway 后初始化异步运行状态，并写入仅迁移账号可访问的完成标记。再次运行时遇到标记直接跳过初始化与内部 Flyway，不更改已有代次、拓扑或 `FENCED`。升级时仍明确运行 `db migrate`；不要用重复的 `db init` 代替升级。`db seed` 只写业务数据，本轮为演示账号。演示账号与正式管理员用不同入口：
 
 - **演示或本地真实登录：** 对指定的开发／演示库直接执行 `db seed --env-file=<专用文件>`。它为新建的 `student@example.test` 和 `admin@example.test` 各自生成随机密码，只写入环境文件旁的 `.project2/demo-accounts-*.json`。终端只输出路径；manifest 含明文密码，保持私有，不提交也不公开分享。重跑不改已有密码，不覆盖旧 manifest。本项目的 `APP_ENV=prod` 教学部署也需要演示账号：迁移完成后由运维手动运行 `db seed --env-file=backend/.env.maintenance`，在演示前备好即可，不绑定启动或切换流量。本地真实测试用同一入口。不把 manifest 内容写进日志，也不上传为 CI／发布产物或提交到 Git；演示管理员凭据只交给有权操作的人。
-- **正式管理员：** 迁移后由受权操作员运行下方命令，输入已确认归属的邮箱和显示名，并在终端两次无回显输入密码。命令直接创建已启用管理员，不发邮件；同邮箱已有启用管理员时不改密码，普通或停用账号不会被提升或启用。
+- **正式管理员：** 迁移完成后，由受权操作员用已确认归属的邮箱登记管理员邀请。系统异步发送[管理端激活链接](docs/design/implementation-plan/iteration-01/00-public-contract.md#双端邀请激活)。收件人打开链接，填写显示名、密码和确认密码；激活成功后进入管理端登录页。重复登记同一待接受邀请返回原状态；已有启用管理员保持原凭据。
 
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar account create-admin --env-file=backend/.env.maintenance --email admin@your-domain.example --display-name "Administrator"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar account create-admin --env-file=backend/.env.maintenance --email admin@your-domain.example
 ```
 
 首次初始化 RabbitMQ 和 Elasticsearch 时，分别传入各自的管理员用户名，并在终端无回显输入密码。
 
 RabbitMQ Management 插件启用后，`mq init` 按环境文件创建隔离 vhost、缺失的发布和消费账号、核心交换机及 quorum 死信队列。现有账号密码保留，命令用已配置凭据验证两个账号能连接目标 vhost。账号名、密码以及 AMQP 地址和 vhost 都来自环境文件；发布账号只有登记交换机的 write 权限，消费账号只有登记工作队列的 read 权限。账号认证失败时命令失败。该命令不授予应用账号拓扑修改或管理权限。
 
+两个命令均可用 `--interactive` 在终端输入管理员用户名和密码，或用 `--admin-user <login>` 预先指定用户名。密码均无回显。
+
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq init --env-file=backend/.env.maintenance --admin-user "your-rabbitmq-admin"
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.maintenance --admin-user "your-elasticsearch-admin"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq init --env-file=backend/.env.maintenance --interactive
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.maintenance --interactive
 ```
 
 `es init` 为指定索引前缀创建缺失的运行账号及角色。运行账号可创建索引、批写、刷新和查询。重跑会验证现有角色及配置中的密码。 [Elasticsearch 初始化配置](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#账号初始化)
 
 ### 统一重置 PostgreSQL、RabbitMQ、Redis、OSS 和 Elasticsearch
 
-`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个 OSS 桶的私有 ACL、版本状态和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。任一 OSS 桶已开启或挂起版本控制，或返回未知状态时，预检会在清空任何组件前停止。省略确认参数只预演。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。RabbitMQ 和 Elasticsearch 的管理员密码依次在终端输入。
+`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个 OSS 桶的私有 ACL、版本状态和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。任一 OSS 桶已开启或挂起版本控制，或返回未知状态时，预检会在清空任何组件前停止。省略确认参数只预演。使用 `--interactive` 时在同一次命令内预演并输入完整确认值。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。使用 `--interactive` 可在终端依次输入 PostgreSQL、RabbitMQ 和 Elasticsearch 各自的管理员账号与密码。工具先验证上一项凭据，再询问下一项。也可用对应的 `--*-admin-user` 参数显式传入用户名。PostgreSQL 管理员用于验证目标和活动会话，迁移和清理仍用配置中的数据库所有者。开发和生产均须显式传入 `--oss-mode=prefix` 或 `--oss-mode=bucket`。前者只清理两个目标桶中以 `OSS_PREFIX/` 开头的对象，后者清理两个目标桶中的全部对象。模式和前缀都写入预演并绑定确认值。
 
 ```sh
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin"
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin" --confirm="RESET_DEV-目标指纹"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --oss-mode=prefix --interactive
 
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin"
-java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --rabbitmq-admin-user "your-rabbitmq-admin" --elasticsearch-admin-user "your-elasticsearch-admin" --confirm="RESET_PROD-目标指纹"
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.maintenance --oss-mode=bucket --interactive
 ```
 
 RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 核对临时 AMQP 连接的随机名称。如果接口只返回轻量连接记录，则核对该连接的本地与对端 IP、端口，并逐账号查询目标 vhost 的连接。两种校验方式都无法识别临时连接时，重置在写入前停止。默认 vhost 保留。预演和确认执行均在写入前验证发布者和消费者能登录实际目标 vhost，重建后复验。若重建中断导致 vhost 或权限缺失，先用同一环境文件运行 `mq init` 补齐拓扑，再重试 reset。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)
 
 为 Elasticsearch 设置该部署独占的 `ELASTICSEARCH_RESET_INDEX_PREFIX`，预演会列出匹配的具体索引，并将集群 UUID 与前缀纳入确认值。配置和权限见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#统一重置)。
 
-执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，按页批量删除两个 OSS 桶中的对象并保留桶配置，每批最多 1,000 个，逐项核对成功结果，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
+执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，按所选范围分页批量删除两个 OSS 桶中的对象并保留桶配置，每批最多 1,000 个，逐项核对成功结果，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
 切换到顺序编号的 Flyway 基线时，旧专用开发库不保留。停应用后删除该库，沿用原 `DATABASE_URL` 运行 `db init` 重建空库；需要演示账号时才执行 `db seed`。不要只清表、修改 Flyway 历史，或运行会清理其他依赖的统一 `reset`。
 
@@ -196,7 +199,7 @@ pnpm --dir frontend test
 
 后端控制器默认要求有效 Session，通过 `@ApiAccess` 声明所需的最低能力或入口上下文校验。业务控制器负责对象级授权。账号模块通过 `SessionAccess` 提供会话与 CSRF 验证，组件缺失或认证依赖中断时受保护请求拒绝访问。生产同源写入所需的 Nginx 转发头和 Tomcat 回环信任配置见[双域 HTTPS 与 API 上游](docs/design/运行与部署说明.md#双域-https-与-api-上游)。
 
-样例路由只在契约测试中注册。测试使用会话替身覆盖分页、匿名拒绝、能力不足、CSRF 缺失和认证依赖中断。账号端点在 OpenAPI 中标明由 TASK-002 实现。
+样例路由只在契约测试中注册。测试使用会话替身覆盖分页、匿名拒绝、能力不足、CSRF 缺失和认证依赖中断。A-00／A-02～A-05／A-18／A-27／A-28 提供入口、会话、改密、邮件验证、找回密码与换绑邮箱。邮件验证和凭据更新通过公共账号端口完成。
 
 ### 双端浏览器测试
 
@@ -206,6 +209,8 @@ pnpm --dir frontend test:e2e
 pnpm --dir frontend --filter user-web test:e2e
 pnpm --dir frontend --filter admin-web test:e2e
 ```
+
+截图采集是单独的手动任务。从仓库根目录运行 `pnpm --dir frontend test:screenshots`，或进入单端目录运行 `pnpm test:screenshots`。截图写入该应用的 `test-results/screens`，默认 `test:e2e` 只运行回归用例。
 
 运行单端命令只拉起该端的开发服务器，通过同源假 API 验证浏览器测试入口，不需要启动后端。真实登录冒烟仍按首轮实施计划，在正式账号和会话端点完成后任选一端验证。
 
@@ -265,3 +270,19 @@ python3 quality/check_metrics.py
 ### SMTP、OSS 和百炼
 
 [SK-04 外部服务配置与验收](docs/design/implementation-plan/07-SK-04外部服务配置与验收.md)记录了各环境所需的 OSS Bucket、ACL、RAM、浏览器 CORS、百炼和 SMTP 配置，以及正式整桶清空的受控入口。
+
+## 会话与邮件验证配置
+
+- 运行环境设置 `SESSION_ENTRY_SIGNING_KEY`：至少 32 字节随机值的 Base64URL 编码，同一部署的实例使用同一密钥。不要把真实值提交仓库或放到前端环境。未设置时应用可以启动，但入口签发和登录按依赖故障拒绝。改密钥会使旧入口上下文失效。
+- 会话绝对有效期、空闲有效期和续期间隔默认为 30 天、7 天和 60 秒；可分别用 ISO-8601 时长 `SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` 配置。新库由维护工具 `db init` 初始化，已有库用 `db migrate` 应用 V4～V7。
+- 邮件验证与投递是后端的必备能力。启动前设置 `ACCOUNT_VERIFICATION_KEY`（32 个随机字节的 Base64URL 编码），运行 `mq init` 建立邮箱验证队列，并按环境样例配置 RabbitMQ 发布／消费账号及 `SMTP_*`。`ACCOUNT_INVITATION_TTL` 同时决定邀请记录与邀请链接期限；`ACCOUNT_EMAIL_VERIFICATION_TTL` 统一决定注册、找回和换绑验证码期限；`ACCOUNT_VERIFICATION_RETENTION` 决定过期凭证保留和邀请补发窗口。均使用 ISO-8601 时长。`ACCOUNT_TEACHER_ACTIVATION_ORIGIN` 和 `ACCOUNT_ADMIN_ACTIVATION_ORIGIN` 对应两端站点；生产用 HTTPS，独立开发环境可用样例中的 HTTP 回环地址。首次邀请及通过 A-19B 补发时，系统把最新一轮链接发送至受邀邮箱；注册、找回和换绑继续发送验证码。
+- 入口、登录、邀请、邮件申请和提交限流按 IP、邮箱、账号及签名入口分别配置。开发与生产模板列出每个维度的 `*_LIMIT`、`*_WINDOW` 和冷却值；SMTP 连接／读取／写入超时及邮件发布批次、消费并发、预取、发布确认超时、扫描间隔和凭证清理间隔也由同一环境文件配置。提高共享出口 IP 额度时不应等比例放大用户、邮箱和签名维度。
+- 独立安全集成测试使用正式迁移、隔离 PostgreSQL 和 Redis、账号接口与 SMTP 收件箱替身。启动与网关测试显式替换邮件传输 Bean：
+
+  ```sh
+  ./backend/mvnw -B -ntp -f backend/pom.xml -pl backend-app -am verify -Pintegration \
+    -Dit.test=AccountSessionIT,AccountLifecycleSecurityIT -Dfailsafe.failIfNoSpecifiedTests=false \
+    "-Dit.dbInitEnvFile=/absolute/path/to/admin.env" "-Dit.envFile=/absolute/path/to/test.env"
+  ```
+
+  管理测试环境文件指向独立开发 PostgreSQL 的 `postgres` 数据库，运行测试环境文件提供隔离 Redis 的 `REDIS_URL`。只创建和清理测试自己的库及命名空间。用例覆盖入口与会话、全会话撤销、验证与重发、双邮箱证明和凭据操作回滚。真实 RabbitMQ → SMTP 投递和双端激活由 [I01-05 账户端到端验收](docs/design/implementation-plan/iteration-01/05-jenkins-cicd.md#账户端到端验收)覆盖。

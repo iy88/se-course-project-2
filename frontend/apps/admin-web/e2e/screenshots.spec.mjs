@@ -1,0 +1,237 @@
+import { expect, test } from "@playwright/test";
+import { mockAdminApi } from "./support/admin-api.mjs";
+import { DISABLED_EMAIL, signIn } from "./support/flow.mjs";
+import { MOCK_PASSWORD } from "./support/admin-server.mjs";
+import { ADMIN_TOKEN, INVITEE, createInvitationFlow } from "./support/invitation-flow.mjs";
+
+// Captures the states this change adds, for the pull-request evidence. Files land in the ignored
+// test-results directory, so no screenshot becomes a repository artifact.
+test.use({ viewport: { width: 1280, height: 800 } });
+
+const shots = "test-results/screens";
+
+async function shot(page, name) {
+  await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true, animations: "disabled" });
+}
+
+test("登录与错误状态", async ({ page }) => {
+  await mockAdminApi(page);
+  await page.goto("/sign-in");
+  await expect(page.getByRole("button", { name: "登录", exact: true })).toBeEnabled();
+  await shot(page, "01-sign-in");
+  await signIn(page, { password: "definitely-wrong" });
+  await page.getByText("邮箱或密码不正确。").waitFor();
+  await shot(page, "02-sign-in-invalid-credentials");
+});
+
+test("停用与限流", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  await signIn(page, { email: DISABLED_EMAIL });
+  await page.getByText("该账号已停用，不能进入管理端。").waitFor();
+  await shot(page, "03-sign-in-account-disabled");
+
+  server.failOnce("signIn", {
+    status: 429,
+    code: "ACCOUNT_ENTRY_RATE_LIMITED",
+    message: "请求过于频繁。",
+    retryAfterSeconds: 30,
+  });
+  await page.goto("/sign-in");
+  await signIn(page);
+  await page.getByText(/约 30 秒后可重试/).waitFor();
+  await shot(page, "04-sign-in-rate-limited");
+});
+
+test("非管理员拒绝页", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("STUDENT");
+  await page.goto("/accounts");
+  await page.getByRole("heading", { name: "当前账号无法进入管理端" }).waitFor();
+  await shot(page, "05-forbidden");
+});
+
+test("身份依赖故障", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  server.failOnce("session", {
+    status: 503,
+    code: "AUTHENTICATION_UNAVAILABLE",
+    message: "身份服务暂不可用。",
+  });
+  await page.goto("/accounts");
+  await page.getByRole("heading", { name: "暂时无法确认登录状态" }).waitFor();
+  await shot(page, "06-identity-unavailable");
+});
+
+test("账号列表与筛选", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/accounts");
+  await page.locator("table.table").waitFor();
+  await shot(page, "07-accounts-list");
+
+  await page.getByLabel("账号状态").selectOption("DISABLED");
+  await page.getByRole("button", { name: "查询" }).click();
+  await page.locator("tbody tr").first().waitFor();
+  await shot(page, "08-accounts-filtered");
+});
+
+test("账号详情与启停", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto(`/accounts/${server.accountIds.student}`);
+  await page.getByRole("heading", { name: "账号详情" }).waitFor();
+  await shot(page, "09-account-detail");
+
+  await page.getByRole("button", { name: "停用账号" }).click();
+  await page.getByText("已停用该账号。").waitFor();
+  await shot(page, "10-account-disabled");
+
+  await page.goto(`/accounts/${server.accountIds.teacher}`);
+  await page.getByRole("heading", { name: "账号详情" }).waitFor();
+  server.bumpAccountRevision(server.accountIds.teacher);
+  await page.getByRole("button", { name: "停用账号" }).click();
+  await page.getByText("内容已更新，请刷新后重试。").waitFor();
+  await shot(page, "11-account-revision-conflict");
+
+  await page.goto(`/accounts/${server.accountIds.admin}`);
+  await expect(page.getByLabel(/变更原因/)).toBeDisabled();
+  await expect(page.getByRole("button", { name: "停用账号" })).toBeDisabled();
+  await shot(page, "12-account-admin-target-disabled");
+});
+
+test("教师资格审批", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/teacher-applications");
+  await page.locator("table.table").waitFor();
+  await shot(page, "13-applications-list");
+
+  await page.goto(`/teacher-applications/${server.accountIds.pendingApplication}`);
+  await page.getByRole("heading", { name: "申请详情" }).waitFor();
+  await shot(page, "14-application-detail");
+
+  await page.getByRole("button", { name: "驳回" }).click();
+  await page.getByRole("button", { name: "确认驳回" }).click();
+  await page.getByText("请填写驳回理由（1—500 字）。").waitFor();
+  await shot(page, "15-application-reject-reason-required");
+
+  await page.getByLabel(/驳回理由/).fill("请补充任教情况");
+  await page.getByRole("button", { name: "确认驳回" }).click();
+  await page.getByText("已驳回该申请。").waitFor();
+  await shot(page, "16-application-rejected");
+
+  await page.goto(`/teacher-applications/${server.accountIds.decidedApplication}`);
+  await page.getByRole("heading", { name: "申请详情" }).waitFor();
+  await shot(page, "17-application-already-decided");
+});
+
+test("教师邀请提交", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/invite-teacher");
+  await page.getByLabel("教师邮箱").fill("new.teacher@example.test");
+  await page.getByRole("button", { name: "提交邀请" }).click();
+  await page.getByText("邀请已提交。").waitFor();
+  await shot(page, "18-invite-teacher-submitted");
+});
+
+test("登录恢复原账号详情深链", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  await page.goto(`/accounts/${server.accountIds.student}`);
+  await page.getByRole("heading", { name: "管理员登录" }).waitFor();
+  await shot(page, "23-deep-link-sign-in");
+  await page.getByLabel("邮箱").fill("admin@example.test");
+  await page.getByLabel("密码").fill("mock-pass-1234");
+  await page.getByRole("button", { name: "登录" }).click();
+  await page.getByRole("heading", { name: "账号详情" }).waitFor();
+  await shot(page, "24-deep-link-restored-account");
+});
+
+test("退出后回到登录页", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/accounts");
+  await page.locator("table.table").waitFor();
+  await page.getByRole("button", { name: /账号菜单/ }).click();
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await page.getByRole("heading", { name: "管理员登录" }).waitFor();
+  await shot(page, "22-signed-out");
+});
+
+test("管理员激活与重新获取链接", async ({ page }) => {
+  const invitations = createInvitationFlow();
+  await mockAdminApi(page, { invitations });
+  await page.goto(`/activate?token=${ADMIN_TOKEN}`);
+  await page.getByLabel("昵称").waitFor();
+  await shot(page, "25-activate-admin");
+
+  invitations.expire();
+  await page.goto(`/activate?token=${ADMIN_TOKEN}`);
+  await page.getByRole("heading", { name: "重新获取管理员邀请链接" }).waitFor();
+  await page.getByLabel("受邀邮箱").fill(INVITEE);
+  await page.getByRole("button", { name: "发送邀请链接" }).click();
+  await page.getByText(/补发申请已提交/).waitFor();
+  await shot(page, "26-resend-admin-invitation");
+
+  await page.goto(`/activate?token=${invitations.currentToken}`);
+  await page.getByLabel("昵称").fill("新管理员");
+  await page.getByLabel("密码", { exact: true }).fill(MOCK_PASSWORD);
+  await page.getByLabel("确认密码").fill(MOCK_PASSWORD);
+  await page.getByRole("button", { name: "激活账号" }).click();
+  await page.getByText("管理员账号已激活，请登录。").waitFor();
+  await page.getByRole("heading", { name: "管理员登录" }).waitFor();
+  await shot(page, "27-admin-activated");
+});
+
+async function invitationCancellation(page) {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/invite-teacher");
+  const row = page
+    .getByRole("table", { name: "教师邀请记录" })
+    .locator("tbody tr")
+    .filter({ hasText: "expired.teacher@example.test" });
+  await row.getByRole("button", { name: "取消邀请" }).click();
+  await page.getByRole("dialog", { name: "取消教师邀请？" }).waitFor();
+  return row;
+}
+
+test("管理端找回密码与邀请取消（桌面）", async ({ page }) => {
+  await mockAdminApi(page);
+  await page.goto("/forgot-password");
+  await page.getByRole("button", { name: "重置密码" }).waitFor();
+  await shot(page, "28-admin-password-recovery-desktop");
+
+  const row = await invitationCancellation(page);
+  await shot(page, "29-invitation-cancel-confirm-desktop");
+  await page
+    .getByRole("dialog", { name: "取消教师邀请？" })
+    .getByRole("button", { name: "确认取消" })
+    .click();
+  await row.getByText("已取消").waitFor();
+  await shot(page, "30-invitation-cancel-result-desktop");
+});
+
+test.describe("移动端管理界面", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true });
+
+  test("管理端找回密码与邀请取消（移动）", async ({ page }) => {
+    await mockAdminApi(page);
+    await page.goto("/forgot-password");
+    await page.getByRole("button", { name: "重置密码" }).waitFor();
+    await shot(page, "31-admin-password-recovery-mobile");
+
+    const row = await invitationCancellation(page);
+    await shot(page, "32-invitation-cancel-confirm-mobile");
+    await page
+      .getByRole("dialog", { name: "取消教师邀请？" })
+      .getByRole("button", { name: "确认取消" })
+      .click();
+    await row.getByText("已取消").waitFor();
+    await page
+      .getByRole("region", { name: "教师邀请记录" })
+      .evaluate((region) => region.scrollTo({ left: 0 }));
+    await shot(page, "33-invitation-cancel-result-mobile");
+  });
+});

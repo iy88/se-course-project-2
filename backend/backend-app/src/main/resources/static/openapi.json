@@ -884,9 +884,70 @@
       }
     },
     "/admin/accounts/teachers": {
+      "get": {
+        "operationId": "listTeacherInvitations",
+        "summary": "A-12A 教师邀请列表",
+        "description": "Lists teacher invitations across pending, accepted, cancelled and expired states. Only current administrators may call this operation.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "invitationStatus",
+            "schema": {
+              "$ref": "#/components/schemas/TeacherInvitationStatus"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeacherInvitationViewPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
       "post": {
         "operationId": "inviteTeacher",
-        "summary": "A-12 教师邀请",
+        "summary": "A-12B 教师邀请",
         "description": "Only current administrators may call this operation.",
         "security": [
           {
@@ -945,6 +1006,74 @@
           },
           "422": {
             "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/admin/accounts/teachers/{invitationId}/cancel": {
+      "post": {
+        "operationId": "cancelTeacherInvitation",
+        "summary": "A-12C 取消教师邀请",
+        "description": "Cancels a pending teacher invitation and revokes every unused activation credential bound to it. Accepted invitations remain unchanged. Repeated cancellation of the same invitation is idempotent. Only current administrators may call this operation.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invitationId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled teacher invitation",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeacherInvitation"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
@@ -1067,6 +1196,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminAccountView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/admin/accounts/{accountId}/avatar": {
+      "get": {
+        "operationId": "getAdminAccountAvatar",
+        "summary": "A-14 账号头像地址",
+        "description": "Only current administrators may call this operation.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarUrl"
                 }
               }
             }
@@ -1240,7 +1419,7 @@
       "post": {
         "operationId": "requestEmailVerification",
         "summary": "A-18 发码或重发",
-        "description": "Entry cookie and entry CSRF for REGISTER, INVITE_TEACHER, INVITE_ADMIN and PASSWORD_RESET; session cookie and session CSRF for EMAIL_CHANGE. Idempotency-Key is required for PASSWORD_RESET and EMAIL_CHANGE only.",
+        "description": "Entry cookie and entry CSRF for REGISTER and PASSWORD_RESET; session cookie and session CSRF for EMAIL_CHANGE. Invitation resend uses A-19B instead. Idempotency-Key is required for PASSWORD_RESET and EMAIL_CHANGE only. An existing account email produces 409 EMAIL_IN_USE for REGISTER or EMAIL_CHANGE. A missing account email produces 404 EMAIL_NOT_REGISTERED for PASSWORD_RESET.",
         "security": [
           {
             "entry": []
@@ -1319,6 +1498,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "409": {
             "$ref": "#/components/responses/Conflict"
           },
@@ -1390,6 +1572,138 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/account/invitations/status": {
+      "post": {
+        "operationId": "inspectInvitation",
+        "summary": "A-19A 检查邀请链接",
+        "description": "Checks the retained invitation token before showing the activation form. ACTIVE and EXPIRED identify the invitation role; an unknown, consumed or revoked token is INVALID. Requires the entry cookie and entry CSRF token. Responses are never cached.",
+        "security": [
+          {
+            "entry": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Invitation token status and role when identifiable",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/account/invitations/resend": {
+      "post": {
+        "operationId": "resendInvitation",
+        "summary": "A-19B 补发邀请链接",
+        "description": "Issues a fresh invitation link only for an expired invitation token whose normalized recipient address matches the submitted address and whose invitation is still PENDING. Unknown, consumed, revoked, still-active or mismatched tokens receive the generic invalid-verification failure and no mail is queued. Requires the entry cookie and entry CSRF token. Responses are never cached.",
+        "security": [
+          {
+            "entry": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationResendRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Replacement invitation accepted for asynchronous delivery",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationResendResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "422": {
             "$ref": "#/components/responses/InvalidInput"
@@ -2225,6 +2539,9 @@
               "DISABLED"
             ]
           },
+          "hasAvatar": {
+            "type": "boolean"
+          },
           "revision": {
             "type": "integer",
             "minimum": 1,
@@ -2247,6 +2564,7 @@
           "teacherQualificationStatus",
           "accountStatus",
           "accessLevel",
+          "hasAvatar",
           "revision",
           "createdAt",
           "updatedAt"
@@ -2347,6 +2665,77 @@
           "password"
         ]
       },
+      "InvitationStatusRequest": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
+      "InvitationStatusResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "EXPIRED",
+              "INVALID"
+            ]
+          },
+          "inviteRole": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "TEACHER",
+              "ADMIN",
+              null
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "inviteRole"
+        ]
+      },
+      "InvitationResendRequest": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "writeOnly": true
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          }
+        },
+        "required": [
+          "token",
+          "email"
+        ]
+      },
+      "InvitationResendResponse": {
+        "type": "object",
+        "properties": {
+          "resendAfterSeconds": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "resendAfterSeconds"
+        ]
+      },
       "ChangePasswordRequest": {
         "type": "object",
         "properties": {
@@ -2368,11 +2757,8 @@
       },
       "ResetPasswordRequest": {
         "type": "object",
+        "description": "Provide exactly one of verificationId and the account's bound email. The verification remains bound to the entry cookie.",
         "properties": {
-          "verificationId": {
-            "type": "string",
-            "format": "uuid"
-          },
           "code": {
             "type": "string",
             "pattern": "^[0-9]{6}$",
@@ -2385,13 +2771,29 @@
           }
         },
         "required": [
-          "verificationId",
           "code",
           "newPassword"
+        ],
+        "oneOf": [
+          {
+            "required": ["verificationId"],
+            "properties": {
+              "verificationId": { "type": "string", "format": "uuid" },
+              "email": false
+            }
+          },
+          {
+            "required": ["email"],
+            "properties": {
+              "email": { "type": "string", "format": "email" },
+              "verificationId": false
+            }
+          }
         ]
       },
       "ChangeEmailRequest": {
         "type": "object",
+        "description": "Supply both verification references or omit both to use the active pair for the requested email.",
         "properties": {
           "newEmail": {
             "type": "string",
@@ -2418,9 +2820,7 @@
         },
         "required": [
           "newEmail",
-          "oldVerificationId",
           "oldCode",
-          "newVerificationId",
           "newCode"
         ]
       },
@@ -2445,8 +2845,6 @@
         "type": "string",
         "enum": [
           "REGISTER",
-          "INVITE_TEACHER",
-          "INVITE_ADMIN",
           "PASSWORD_RESET",
           "EMAIL_CHANGE"
         ]
@@ -2461,9 +2859,7 @@
           "purpose": {
             "type": "string",
             "enum": [
-              "REGISTER",
-              "INVITE_TEACHER",
-              "INVITE_ADMIN"
+              "REGISTER"
             ]
           }
         },
@@ -2606,6 +3002,10 @@
             "minItems": 2,
             "maxItems": 2
           },
+          "reused": {
+            "type": "boolean",
+            "description": "True when the existing active verification pair was reused without sending more mail."
+          },
           "resendAfterSeconds": {
             "type": "integer",
             "minimum": 0
@@ -2686,12 +3086,16 @@
               "email": {
                 "type": "string",
                 "format": "email"
+              },
+              "hasAvatar": {
+                "type": "boolean"
               }
             },
             "required": [
               "accountId",
               "displayName",
-              "email"
+              "email",
+              "hasAvatar"
             ]
           },
           "source": {
@@ -2817,18 +3221,50 @@
             "type": "string",
             "format": "uuid"
           },
-          "status": {
-            "type": "string"
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "invitationStatus": {
+            "$ref": "#/components/schemas/TeacherInvitationStatus"
+          },
+          "cancellable": {
+            "type": "boolean",
+            "description": "Whether the underlying invitation is still pending and may be cancelled, including after its display status becomes EXPIRED."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           },
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "acceptedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "acceptedAccountId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
           "invitationId",
-          "status",
+          "email",
+          "invitationStatus",
+          "cancellable",
+          "createdAt",
           "expiresAt"
+        ]
+      },
+      "TeacherInvitationStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "ACCEPTED",
+          "CANCELLED",
+          "EXPIRED"
         ]
       },
       "ChangeAccountStatusRequest": {
@@ -3042,6 +3478,36 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AdminAccountView"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total"
+        ]
+      },
+      "TeacherInvitationViewPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeacherInvitation"
             }
           },
           "page": {

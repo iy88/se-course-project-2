@@ -159,7 +159,7 @@ Version-Datetime: 2026-12-05T18:00:00+08:00
 |---|---|
 | 需求与决策依据 | FR-03；BR-21、BR-28、BR-45、BR-47、BR-52、BR-64；DEC-107 |
 | 方法与路径 | `GET /api/v1/materials/{materialId}/open` |
-| 调用者及权限 | 学生、教师或管理员，先校验 Session 和学生能力，再按 BR-52 校验资料；待批教师无该能力 |
+| 调用者及权限 | 学生、待批教师、教师或管理员，先校验 Session 和学生能力，再按 BR-52 校验资料 |
 | 请求 | `versionId`（引用入口必填；缺省为当前可用版）；`fileId`（引用入口必填；其他入口可省略并按版本解析唯一文件；显式传入须与版本一致）；`unitRef?`（客户端定位，不参与文件选择）；`source?` ∈ `COURSE_PAGE`／`SECTION_PAGE`／`REFERENCE`／`DIRECT_LINK`；`courseId`／`sectionId` 在来源为课程或节时由入口携带，服务端只作提示、不直接采信 |
 | 成功响应 | 200 `{url,expiresAt,accessId}`，判定通过后按 `fileId` 经 OSS-05 签发，浏览器直接读取；签发响应 `Cache-Control: no-store` |
 | 失败响应 | 401 未登录或会话失效；400 `INVALID_SOURCE`（未知枚举）；`fileId` 与版本不匹配时返回 404；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` |
