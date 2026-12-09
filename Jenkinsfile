@@ -57,7 +57,7 @@ pipeline {
                                 set -eu
                                 test "$(node --version)" = "v$(tr -d '[:space:]' < ../.node-version)"
                                 test "pnpm@$(pnpm --version)" = "$(node -p 'require("./package.json").packageManager')"
-                                pnpm install --frozen-lockfile
+                                pnpm install --frozen-lockfile --prefer-offline --registry=https://registry.npmmirror.com
                                 pnpm run build
                             '''
                         }
