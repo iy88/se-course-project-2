@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.8
-Version-Datetime: 2026-12-08T13:50:00+08:00
+Version: 0.1.9
+Version-Datetime: 2026-12-09T13:36:00+08:00
 -->
 
 # I01-05 Jenkins CI/CD 与发布准备（串行）
@@ -58,6 +58,10 @@ Version-Datetime: 2026-12-08T13:50:00+08:00
 2. 参考 [Project1 的 Jenkins 稀疏检出](https://github.com/iy88/se-course-project-1/blob/main/Jenkinsfile#L30-L46)，只拉构建、测试与发布所需路径：至少核对 `backend/`、`frontend/`、质量配置（如 `quality/`）、必需脚本与根构建文件。不得拉入 `experiments/`；文档仅在明确有流水线步骤消费时纳入。固定并记录实际提交 SHA，凭据用 Jenkins 管理，不写进仓库或日志。
 3. 保留 GitHub Actions 为 PR 硬门禁。Jenkins 将可独立的前后端构建／检查并行运行，阶段结果写日志或 Job Summary；不为开发测试保留 artifacts，发布所需包与版本另按确认的发布方式处理。发布阶段必须消费同一个已验证 SHA，串行且显式触发，不覆盖其他发布。
 4. 发布方案复用维护工具：Jenkins 在数据库维护步骤只允许 `db init` 和 `db migrate`。首次库初始化用 `db init`，含首次 Flyway 与异步状态；已完成标记存在时整条 init 跳过，不运行内部 Flyway，也不要求 PostgreSQL 管理员密码。后续发布显式跑 `db migrate` 校验并应用尚未执行的迁移。首次确需由 Jenkins 初始化时，仅在该步骤临时注入 `POSTGRES_INIT_ADMIN_PASSWORD`，不回显、不落盘。流水线不运行 `reset`、`db seed` 或 `account create-admin`。演示用 `db seed` 由运维在迁移后手动执行，独立于切流；只记录成功和插入数量，密码 manifest 只留给授权人员，不上传、不归档、不打印。正式管理员仍由受权操作员另行运行 `account create-admin`。健康检查及冒烟失败不得切流。应用回退与数据库迁移不混为一谈；不兼容时保持隔离，按已确认的恢复／前向修复路径处理。
+
+## 第二阶段发布拓扑
+
+沿用 Project1 的只读镜像／GitHub → Linux Jenkins → SSH 交付源站 → systemd／Nginx。Project2 按维护窗口切换两个回环槽位，同一发布包包含后端、维护 CLI 和双端 SPA。发布与演练入口、目标审批、可信代理和回退见 [Jenkins 操作手册](../../../../scripts/deploy/README.md)。
 
 ## 交付清单与检查点
 

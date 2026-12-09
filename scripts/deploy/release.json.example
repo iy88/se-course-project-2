@@ -1,0 +1,5 @@
+{
+  "user_host": "courses.example.test",
+  "admin_host": "admin.example.test",
+  "postgres_init_admin_user": "postgres"
+}

@@ -157,6 +157,10 @@ jobs:
       - run: python3 -m pip install -r quality/requirements.txt
       - run: python3 -m unittest discover -s quality -p 'test_*.py'
       - run: python3 quality/check_metrics.py
+      - name: Verify deployment tooling
+        run: |
+          for script in scripts/deploy/*.sh; do bash -n "$script" || exit; done
+          python3 -m unittest discover -s scripts/deploy/tests -v
 
   quality-gate:
     name: SK-06 Quality Gate

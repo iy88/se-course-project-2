@@ -1,0 +1,24 @@
+# Include this file once in the http context. Install the snippets under /etc/nginx/project2.
+include /etc/nginx/project2/active.conf;
+
+server {
+    listen 443 ssl;
+    server_name courses.example.test;
+    ssl_certificate /path/to/user/fullchain.pem;
+    ssl_certificate_key /path/to/user/privkey.pem;
+    if ($project2_maintenance) { return 503; }
+    root $project2_release_root/user-web;
+    include /etc/nginx/project2/project2-spa.conf;
+    include /etc/nginx/project2/project2-api-routes.conf;
+}
+
+server {
+    listen 443 ssl;
+    server_name admin.example.test;
+    ssl_certificate /path/to/admin/fullchain.pem;
+    ssl_certificate_key /path/to/admin/privkey.pem;
+    if ($project2_maintenance) { return 503; }
+    root $project2_release_root/admin-web;
+    include /etc/nginx/project2/project2-spa.conf;
+    include /etc/nginx/project2/project2-api-routes.conf;
+}
