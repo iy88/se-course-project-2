@@ -1,6 +1,6 @@
 import { toast } from "@project2/ui/notifications";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import { LoadingScreen } from "../components/StatusPanel";
@@ -104,7 +104,12 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
           />
         </label>
         <label className="field">
-          <span>密码</span>
+          <div className="login-password-heading">
+            <span>密码</span>
+            <Link to="/forgot-password" search={{ redirect: redirectTo }}>
+              忘记密码？
+            </Link>
+          </div>
           <input
             type="password"
             autoComplete="current-password"

@@ -6,7 +6,11 @@ import type { components } from "@project2/api-client";
 import { Pagination } from "../components/Pagination";
 import { RefreshButton } from "../components/RefreshButton";
 import { EmptyState, LoadingScreen } from "../components/StatusPanel";
-import { useInviteTeacher, useTeacherInvitations } from "../hooks/use-invitation";
+import {
+  useCancelTeacherInvitation,
+  useInviteTeacher,
+  useTeacherInvitations,
+} from "../hooks/use-invitation";
 import { fieldLabels, formatDateTime, invitationStatusLabel } from "../labels";
 import { apiErrorMessage } from "../messages";
 import { invitationStatuses, pageSizes, type InvitationSearch } from "../search";
@@ -65,6 +69,8 @@ function InvitationRows({
   onPage: (next: number) => void;
   onSize: (next: number) => void;
 }) {
+  const cancel = useCancelTeacherInvitation();
+
   return (
     <>
       <div
@@ -104,6 +110,25 @@ function InvitationRows({
                     >
                       查看账号
                     </Link>
+                  ) : invitation.invitationStatus === "PENDING" ? (
+                    <button
+                      type="button"
+                      className="link-button"
+                      disabled={cancel.isPending && cancel.variables === invitation.invitationId}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `确定取消 ${invitation.email} 的教师邀请吗？取消后旧链接将不能激活或补发。`,
+                          )
+                        ) {
+                          cancel.mutate(invitation.invitationId);
+                        }
+                      }}
+                    >
+                      {cancel.isPending && cancel.variables === invitation.invitationId
+                        ? "正在取消…"
+                        : "取消邀请"}
+                    </button>
                   ) : (
                     "—"
                   )}

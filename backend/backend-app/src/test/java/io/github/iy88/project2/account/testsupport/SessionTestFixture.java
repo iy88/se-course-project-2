@@ -14,6 +14,7 @@ import io.github.iy88.project2.account.session.EntryTokenCodec;
 import io.github.iy88.project2.account.session.SessionGuardEntity;
 import io.github.iy88.project2.account.session.SessionGuardStore;
 import io.github.iy88.project2.account.session.SessionRedis;
+import io.github.iy88.project2.account.session.AccountRateLimitSettings;
 import io.github.iy88.project2.account.session.SessionSettings;
 import io.github.iy88.project2.account.teacher.TeacherApplicationRepository;
 import io.github.iy88.project2.account.teacher.TeacherApplications;
@@ -66,6 +67,7 @@ public final class SessionTestFixture implements AutoCloseable {
     private final JdbcTemplate jdbc;
     private final AnnotationConfigApplicationContext context;
     private final SessionSettings settings;
+    private final AccountRateLimitSettings rateLimits;
     private final AccountVerificationCrypto crypto;
     private RedisClient client;
     private StatefulRedisConnection<String, String> connection;
@@ -94,6 +96,7 @@ public final class SessionTestFixture implements AutoCloseable {
         admin.execute("CREATE ROLE " + role + " LOGIN PASSWORD '" + appPassword + "'");
         settings = new SessionSettings(clock, Duration.ofDays(30), Duration.ofDays(7), Duration.ofSeconds(60),
                 new EntryTokenCodec(randomKey()));
+        rateLimits = AccountRateLimitSettings.defaults();
         crypto = accountLifecycle ? new AccountVerificationCrypto(randomKey()) : null;
         context = new AnnotationConfigApplicationContext();
         try {
@@ -132,6 +135,7 @@ public final class SessionTestFixture implements AutoCloseable {
     private void registerAccountLifecycle() {
         context.registerBean(SessionRedis.class, () -> redis);
         context.registerBean(SessionSettings.class, () -> settings);
+            context.registerBean(AccountRateLimitSettings.class, () -> rateLimits);
         context.registerBean(AccountVerificationSettings.class,
                 () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)));
         context.registerBean(AccountVerificationCrypto.class, () -> crypto);
@@ -206,7 +210,7 @@ public final class SessionTestFixture implements AutoCloseable {
             beans.addBean("account", account);
         }
         return new AccountSessionService(new AccountIdentityProvider(beans.getBeanProvider(AccountSessionIdentity.class)),
-                context.getBean(SessionGuardStore.class), cache, settings,
+                context.getBean(SessionGuardStore.class), cache, settings, rateLimits,
                 context.getBean(PlatformTransactionManager.class));
     }
 

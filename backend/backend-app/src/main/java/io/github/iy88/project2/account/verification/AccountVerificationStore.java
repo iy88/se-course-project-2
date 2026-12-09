@@ -4,6 +4,7 @@ import io.github.iy88.project2.account.session.EntryTokenCodec;
 import io.github.iy88.project2.account.support.AccountSecurityFailures;
 import io.github.iy88.project2.account.verification.AccountEmailCodes.Purpose;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,6 +24,10 @@ public class AccountVerificationStore {
 
     public void retire(String scope, Instant now) {
         records.retire(scope, now);
+    }
+
+    public void revokeInvitation(UUID invitationId, Instant now) {
+        records.revokeInvitation(invitationId, now);
     }
 
     public void create(Code issue, String protectedCode, Instant now) {
@@ -112,8 +117,8 @@ public class AccountVerificationStore {
         return records.finishDelivery(id, attempt, sent, now);
     }
 
-    public void cleanExpired(Instant now) {
-        records.cleanExpired(now);
+    public void cleanExpired(Instant now, Duration retention) {
+        records.cleanExpired(now, retention);
     }
 
     private static Code code(AccountEmailVerificationEntity entity) {

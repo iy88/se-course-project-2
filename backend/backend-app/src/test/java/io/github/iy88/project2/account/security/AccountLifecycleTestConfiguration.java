@@ -3,6 +3,7 @@ package io.github.iy88.project2.account.security;
 import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
 import io.github.iy88.project2.account.session.AccountSessionRevocation;
 import io.github.iy88.project2.account.session.AccountSessionService;
+import io.github.iy88.project2.account.session.AccountRateLimitSettings;
 import io.github.iy88.project2.account.session.SessionRedis;
 import io.github.iy88.project2.account.session.SessionSettings;
 import io.github.iy88.project2.account.verification.AccountVerificationCrypto;
@@ -26,8 +27,9 @@ public class AccountLifecycleTestConfiguration {
     AccountLifecycleSecurity accountLifecycleSecurity(ObjectProvider<AccountSecurityAccounts> accounts,
             AccountVerificationStore store, AccountVerificationCrypto crypto, AccountVerificationOutbox outbox,
             SessionRedis redis, SessionSettings settings, AccountVerificationSettings verificationSettings,
-            AccountSessionService sessions, AccountSessionRevocation revoker, PlatformTransactionManager manager) {
+            AccountRateLimitSettings rateLimits, AccountSessionService sessions, AccountSessionRevocation revoker,
+            PlatformTransactionManager manager) {
         return new AccountLifecycleSecurity(accounts, store, crypto, outbox, redis, settings, verificationSettings,
-                sessions, revoker, manager);
+                rateLimits, sessions, revoker, manager);
     }
 }

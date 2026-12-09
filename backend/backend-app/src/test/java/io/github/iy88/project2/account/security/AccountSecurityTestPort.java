@@ -75,6 +75,20 @@ final class AccountSecurityTestPort implements AccountSecurityAccounts {
     }
 
     @Override
+    public Optional<Invitation> renewExpiredInvitation(String email, Purpose purpose, UUID invitationId,
+            Instant now, Instant expiresAt) {
+        String key = purpose + ":" + email;
+        var current = invitations.get(key);
+        if (current == null || !current.invitationId().equals(invitationId)
+                || current.expiresAt().isAfter(now) || findByEmail(email).isPresent()) {
+            return Optional.empty();
+        }
+        var renewed = new Invitation(invitationId, expiresAt);
+        invitations.put(key, renewed);
+        return Optional.of(renewed);
+    }
+
+    @Override
     public boolean emailUnavailable(String email) {
         return findByEmail(email).isPresent();
     }

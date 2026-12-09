@@ -52,6 +52,11 @@ public class AccountLifecycleRepository {
                 .getResultList().stream().findFirst();
     }
 
+    public Optional<AccountInvitationEntity> invitation(UUID id, boolean lock) {
+        return Optional.ofNullable(em.find(AccountInvitationEntity.class, id,
+                lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
+    }
+
     public void create(Object entity) {
         em.persist(entity);
         em.flush();

@@ -5,6 +5,8 @@ import io.github.iy88.project2.account.security.AccountSecurityAccounts.Credenti
 import io.github.iy88.project2.account.security.AccountSecurityAccounts;
 import io.github.iy88.project2.account.session.AccountSessionRevoker;
 import io.github.iy88.project2.account.session.AccountSessionService;
+import io.github.iy88.project2.account.session.AccountRateLimitSettings;
+import io.github.iy88.project2.account.session.AccountRateLimitSettings.Bucket;
 import io.github.iy88.project2.account.session.EntryTokenCodec;
 import io.github.iy88.project2.account.session.SessionRedis;
 import io.github.iy88.project2.account.session.SessionSettings;
@@ -42,8 +44,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 class AccountLifecycleSecurity implements AccountEmailCodes {
-    private static final long HOUR = 3_600_000;
-    static final long COOLDOWN_SECONDS = 60;
     private final ObjectProvider<AccountSecurityAccounts> accounts;
     private final AccountVerificationStore codes;
     private final AccountVerificationCrypto crypto;
@@ -51,6 +51,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
     private final SessionRedis redis;
     private final SessionSettings settings;
     private final AccountVerificationSettings verificationSettings;
+    private final AccountRateLimitSettings rateLimits;
     private final AccountSessionService sessions;
     private final AccountSessionRevoker revoker;
     private final TransactionTemplate tx;
@@ -59,6 +60,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
     AccountLifecycleSecurity(ObjectProvider<AccountSecurityAccounts> accounts, AccountVerificationStore codes,
             AccountVerificationCrypto crypto, AccountVerificationOutbox outbox, SessionRedis redis,
             SessionSettings settings, AccountVerificationSettings verificationSettings,
+            AccountRateLimitSettings rateLimits,
             AccountSessionService sessions, AccountSessionRevoker revoker, PlatformTransactionManager manager) {
         this.accounts = accounts;
         this.codes = codes;
@@ -67,6 +69,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         this.redis = redis;
         this.settings = settings;
         this.verificationSettings = verificationSettings;
+        this.rateLimits = rateLimits;
         this.sessions = sessions;
         this.revoker = revoker;
         tx = new TransactionTemplate(manager);
@@ -82,20 +85,20 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
     @Override
     public void checkEntryMutationLimit(String nonce, String ip, String email) {
         limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(
-                quota("entry-write:ip", ip, 60, 600_000),
-                quota("entry-write:nonce", nonce, 10, 600_000),
-                quota("entry-write:email", email, 10, 600_000)));
+                quota(Bucket.ENTRY_IP, ip),
+                quota(Bucket.ENTRY_NONCE, nonce),
+                quota(Bucket.ENTRY_EMAIL, email)));
     }
 
     @Override
     public void checkInvitationEntryLimit(String nonce, String ip) {
         limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(
-                quota("entry-write:ip", ip, 60, 600_000), quota("entry-write:nonce", nonce, 10, 600_000)));
+                quota(Bucket.INVITATION_IP, ip), quota(Bucket.INVITATION_NONCE, nonce)));
     }
 
     @Override
     public void checkInvitationEmailLimit(String email) {
-        limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(quota("entry-write:email", email, 10, 600_000)));
+        limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(quota(Bucket.INVITATION_EMAIL, email)));
     }
 
     @Override
@@ -112,31 +115,31 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
     }
 
     @Override
-    public boolean resendExpiredInvitation(String token, String email, String entryNonce, String clientIp) {
+    public long resendExpiredInvitation(String token, String email, String entryNonce, String clientIp) {
         var retained = retainedInvitation(token).orElse(null);
-        if (retained == null || retained.expiresAt().isAfter(now())) {
-            return false;
+        Instant now = now();
+        if (retained == null || retained.expiresAt().isAfter(now)
+                || !retained.expiresAt().isAfter(now.minus(verificationSettings.expiredVerificationRetention()))) {
+            return 0;
         }
         String normalized;
         try {
             normalized = AccountEmail.requireNormalized(email);
         } catch (IllegalArgumentException invalid) {
-            return false;
+            return 0;
         }
         if (!normalized.equals(retained.email())) {
-            return false;
+            return 0;
         }
         var provider = requireAccounts();
-        Instant now = now();
-        var invitation = provider.findActiveInvitation(retained.email(), retained.purpose())
-                .filter(active -> active.invitationId().equals(retained.invitationId()))
-                .filter(active -> active.expiresAt().isAfter(now))
-                .orElse(null);
-        if (invitation == null) {
-            return false;
+        provider.lockEmail(normalized);
+        var renewed = provider.renewExpiredInvitation(normalized, retained.purpose(), retained.invitationId(),
+                now, now.plus(verificationSettings.invitationTtl()));
+        if (renewed.isEmpty()) {
+            return 0;
         }
-        var outcome = requestEntry(retained.email(), retained.purpose(), entryNonce, clientIp, null);
-        return outcome.error() == null;
+        var outcome = requestEntry(normalized, retained.purpose(), entryNonce, clientIp, null);
+        return outcome.error() == null ? resendAfterSeconds(retained.purpose()) : 0;
     }
 
     @Override
@@ -154,6 +157,18 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         }
         codes.consume(locked.id(), entryDigest(entryNonce), now);
         return true;
+    }
+
+    @Override
+    public void revokeInvitation(UUID invitationId, Instant now) {
+        requiresAccountTransaction();
+        codes.revokeInvitation(invitationId, now);
+    }
+
+    @Override
+    public long resendAfterSeconds(Purpose purpose) {
+        return rateLimits.seconds(purpose == Purpose.EMAIL_CHANGE
+                ? Bucket.EMAIL_CHANGE_COOLDOWN : Bucket.EMAIL_SEND_COOLDOWN);
     }
 
     private Optional<AccountVerificationStore.Code> invitationCode(String token) {
@@ -220,9 +235,12 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         String digest = entryDigest(nonce);
         String scope = scope(purpose, email);
         Function<Instant, AccountVerificationStore.Outcome> operation = now -> {
-            limit("EMAIL_VERIFICATION_RATE_LIMITED", List.of(quota("email-send:" + purpose, email, 5, HOUR),
-                    quota("email-send-ip", ip, 20, HOUR), quota("email-send-entry", nonce, 5, HOUR),
-                    quota("email-cooldown:" + purpose, email, 1, COOLDOWN_SECONDS * 1000)));
+            limit("EMAIL_VERIFICATION_RATE_LIMITED", List.of(
+                    quota(Bucket.EMAIL_SEND_PURPOSE, purpose + ":" + email),
+                    quota(Bucket.EMAIL_SEND_IP, ip),
+                    quota(Bucket.EMAIL_SEND_ENTRY, nonce),
+                    quota(purpose == Purpose.EMAIL_CHANGE
+                            ? Bucket.EMAIL_CHANGE_COOLDOWN : Bucket.EMAIL_SEND_COOLDOWN, email)));
             outbox.openEpoch().orElseThrow(AccountSecurityFailures::unavailable);
             var provider = requireAccounts();
             provider.lockEmail(email);
@@ -276,11 +294,12 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
                 return AccountVerificationStore.Outcome.failure(UNCHANGED);
             }
             try {
-                limit("EMAIL_VERIFICATION_RATE_LIMITED", List.of(quota("email-send-ip", ip, 20, HOUR),
-                        quota("email-change-owner", actor.accountId().toString(), 5, HOUR),
-                        quota("email-change-address", currentEmail, 5, HOUR),
-                        quota("email-change-address", newEmail, 5, HOUR),
-                        quota("email-cooldown:EMAIL_CHANGE", actor.accountId().toString(), 1, COOLDOWN_SECONDS * 1000)));
+                limit("EMAIL_VERIFICATION_RATE_LIMITED", List.of(
+                        quota(Bucket.EMAIL_CHANGE_IP, ip),
+                        quota(Bucket.EMAIL_CHANGE_OWNER, actor.accountId().toString()),
+                        quota(Bucket.EMAIL_CHANGE_ADDRESS, currentEmail),
+                        quota(Bucket.EMAIL_CHANGE_ADDRESS, newEmail),
+                        quota(Bucket.EMAIL_CHANGE_COOLDOWN, actor.accountId().toString())));
             } catch (RateLimited failure) {
                 return codes.activeEmailChange(account.accountId(), account.credentialVersion(),
                         currentEmail, newEmail, now).orElseThrow(() -> failure).withRetryAfter(failure.retryAfter());
@@ -328,12 +347,12 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
                     : codes.read(verificationId, now)).filter(row -> row.purpose() == Purpose.PASSWORD_RESET
                             && entryDigest.equals(row.entryDigest()) && (email == null || email.equals(row.email())))
                     .orElse(null);
-            limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(quota("entry-write:ip", ip, 60, 600_000),
-                    quota("entry-write:nonce", nonce, 10, 600_000)));
+            limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(
+                    quota(Bucket.RESET_IP, ip), quota(Bucket.RESET_NONCE, nonce)));
             if (preview == null) {
                 return AccountVerificationStore.Outcome.failure(BAD_CODE);
             }
-            limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(quota("entry-write:email", preview.email(), 10, 600_000)));
+            limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(quota(Bucket.RESET_EMAIL, preview.email())));
             provider.lockEmail(preview.email());
             var account = provider.lockByEmail(preview.email()).filter(AccountLifecycleSecurity::eligible).orElse(null);
             var round = codes.lock(preview.id(), now).orElse(null);
@@ -372,7 +391,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         lockEmails(provider, actor.email(), email);
         var account = lockedActor(provider, actor);
         limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(
-                quota("email-change-submit", account.accountId().toString(), 10, 600_000)));
+                quota(Bucket.EMAIL_CHANGE_SUBMIT, account.accountId().toString())));
         if (account.email().equals(email)) {
             return AccountVerificationStore.Outcome.failure(UNCHANGED);
         }
@@ -534,8 +553,10 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         return purpose.name() + ":" + crypto.digest("verification-scope", subject);
     }
 
-    private SessionRedis.TimedQuota quota(String category, String subject, int count, long window) {
-        return new SessionRedis.TimedQuota(category + ":" + crypto.digest("rate-key", subject), count, window);
+    private SessionRedis.TimedQuota quota(Bucket bucket, String subject) {
+        var rule = rateLimits.rule(bucket);
+        return new SessionRedis.TimedQuota(bucket.name().toLowerCase(java.util.Locale.ROOT) + ":"
+                + crypto.digest("rate-key", subject), rule.maximum(), rule.window().toMillis());
     }
 
     private void limit(String code, List<SessionRedis.TimedQuota> quotas) {

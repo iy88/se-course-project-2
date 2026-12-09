@@ -21,6 +21,7 @@ import { ApplicationDetailPage } from "./pages/ApplicationDetailPage";
 import { ApplicationsPage } from "./pages/ApplicationsPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { InviteTeacherPage } from "./pages/InviteTeacherPage";
+import { PasswordRecoveryPage } from "./pages/PasswordRecoveryPage";
 import { SignInPage } from "./pages/SignInPage";
 import {
   parseAccountSearch,
@@ -105,6 +106,20 @@ const signInRoute = createRoute({
   validateSearch: signInSearch,
   beforeLoad: async ({ context }) => requireGuest(context.queryClient),
   component: SignInRoute,
+  errorComponent: RouteFailure,
+});
+
+function PasswordRecoveryRoute() {
+  const search = passwordRecoveryRoute.useSearch();
+  return <PasswordRecoveryPage redirectTo={search.redirect} />;
+}
+
+const passwordRecoveryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/forgot-password",
+  validateSearch: signInSearch,
+  beforeLoad: async ({ context }) => requireGuest(context.queryClient),
+  component: PasswordRecoveryRoute,
   errorComponent: RouteFailure,
 });
 
@@ -238,6 +253,7 @@ export function createAppRouter(queryClient: QueryClient) {
   const routeTree = rootRoute.addChildren([
     indexRoute,
     signInRoute,
+    passwordRecoveryRoute,
     activationRoute,
     forbiddenRoute,
     accountRoute,

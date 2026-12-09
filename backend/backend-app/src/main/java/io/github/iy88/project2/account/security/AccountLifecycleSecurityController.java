@@ -58,15 +58,19 @@ public class AccountLifecycleSecurityController {
     @ApiAccess(ApiAccess.Mode.ORIGIN_ONLY)
     ResponseEntity<?> requestVerification(@RequestBody VerificationInput body, HttpServletRequest request) {
         Purpose purpose = parsePurpose(body.purpose());
+        if (purpose == Purpose.INVITE_TEACHER || purpose == Purpose.INVITE_ADMIN) {
+            throw AccountSecurityFailures.input("purpose");
+        }
         if (purpose == Purpose.EMAIL_CHANGE) {
             access.checkSession(request, true, AccessLevel.PENDING_TEACHER);
             var result = security.requestEmailChange(actor(request), validateEmail(body.email(), "email"),
                     request.getRemoteAddr(), idempotencyKey(request));
             validateResult(result);
+            long cooldown = security.resendAfterSeconds(purpose);
             return ResponseEntity.accepted().body(new Issued(purpose, List.of(
                     new Reference(result.first(), "OLD", result.expiresAt()),
                     new Reference(result.second(), "NEW", result.expiresAt())),
-                    result.retryAfter() == null ? AccountLifecycleSecurity.COOLDOWN_SECONDS : result.retryAfter(),
+                    result.retryAfter() == null ? cooldown : result.retryAfter(),
                     result.retryAfter() != null));
         }
 
@@ -74,12 +78,13 @@ public class AccountLifecycleSecurityController {
         var result = security.requestEntry(validateEmail(body.email(), "email"), purpose, nonce,
                 request.getRemoteAddr(), purpose == Purpose.PASSWORD_RESET ? idempotencyKey(request) : null);
         validateResult(result);
+        long cooldown = security.resendAfterSeconds(purpose);
         if (purpose == Purpose.PASSWORD_RESET) {
             return ResponseEntity.accepted().body(new Issued(purpose,
                     List.of(new Reference(result.first(), null, result.expiresAt())),
-                    AccountLifecycleSecurity.COOLDOWN_SECONDS, false));
+                    cooldown, false));
         }
-        return ResponseEntity.accepted().body(new Cooldown(AccountLifecycleSecurity.COOLDOWN_SECONDS));
+        return ResponseEntity.accepted().body(new Cooldown(cooldown));
     }
 
     @PostMapping("/password-resets")

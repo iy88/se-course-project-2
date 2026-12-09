@@ -597,7 +597,10 @@ class AccountMailDeliveryIT {
             var delivery = new AccountVerificationDelivery(store, fixture.crypto(), outbox, mail, fixture.clock,
                     fixture.transactions(), environment.links());
             messaging = new AccountVerificationMessaging(outbox, store, delivery, publisherConnection,
-                    consumerConnection, fixture.clock);
+                    consumerConnection, fixture.clock,
+                    new AccountVerificationSettings(java.time.Duration.ofDays(1),
+                            java.time.Duration.ofMinutes(10)),
+                    AccountVerificationRuntimeSettings.defaults());
             consumer = new RabbitTestConsumer(environment.rabbitClient("CONSUMER"));
             publisher = new RabbitPublisher(publisherConnection);
             inbox = environment.inbox();

@@ -43,8 +43,8 @@ export function isAdministrator(identity: Identity): boolean {
 }
 
 /** Pages that render without an authenticated administrator. */
-const publicPaths = ["/sign-in", "/activate"] as const;
-const centeredPaths = ["/sign-in", "/activate", "/forbidden"] as const;
+const publicPaths = ["/sign-in", "/forgot-password", "/activate"] as const;
+const centeredPaths = ["/sign-in", "/forgot-password", "/activate", "/forbidden"] as const;
 
 export function isPublicPath(pathname: string): boolean {
   return (publicPaths as readonly string[]).includes(pathname.replace(/\/$/u, ""));

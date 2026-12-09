@@ -234,7 +234,7 @@ class AccountPersistenceIT {
         assertEvents(context, jdbc, student);
         assertEnrollment(context, jdbc, admin, owner, appRole);
         assertTeacherInvitationList(context, jdbc, admin);
-        assertAvatar(context, student, admin);
+        assertAvatar(context, student, admin, owner);
         assertConcurrentInvitationCreation(context, jdbc, admin);
         assertConcurrentAvatarCleanup(context, jdbc);
         assertJpaBusinessAndOutboxAtomicity(context, jdbc, student, admin);
@@ -584,8 +584,8 @@ class AccountPersistenceIT {
                 String.class, invitationId)).isEqualTo("ACCEPTED");
     }
 
-    private static void assertAvatar(AnnotationConfigApplicationContext context, UUID student, UUID anotherAccount)
-            throws IOException {
+    private static void assertAvatar(AnnotationConfigApplicationContext context, UUID student, UUID anotherAccount,
+            JdbcTemplate owner) throws IOException {
         var avatars = context.getBean(AvatarUploads.class);
         var profiles = context.getBean(OwnAccountProfile.class);
         var administration = context.getBean(AccountAdministration.class);
@@ -605,6 +605,37 @@ class AccountPersistenceIT {
                 org.mockito.ArgumentMatchers.anyInt())).thenReturn(bytes);
         var confirmed = avatars.confirm(student, ticket.uploadId());
         assertThat(confirmed.uploadReceiptId()).isEqualTo(ticket.uploadId());
+
+        var orphanRequest = new AvatarUploads.UploadRequest(UUID.randomUUID(), bytes.length, "image/png", "SHA-256",
+                AvatarContentTest.checksum(bytes));
+        var orphan = avatars.begin(student, orphanRequest);
+        when(storage.readBounded(org.mockito.ArgumentMatchers.endsWith(orphan.uploadId().toString()),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(bytes);
+        owner.execute("""
+                CREATE FUNCTION public.sk_avatar_commit_failure() RETURNS trigger
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'synthetic avatar commit failure';
+                END
+                $$
+                """);
+        owner.execute("""
+                CREATE TRIGGER sk_avatar_commit_failure BEFORE UPDATE ON public.account_avatar_upload
+                FOR EACH ROW EXECUTE FUNCTION public.sk_avatar_commit_failure()
+                """);
+        try {
+            assertThatThrownBy(() -> avatars.confirm(student, orphan.uploadId()))
+                    .isInstanceOf(RuntimeException.class);
+        } finally {
+            owner.execute("DROP TRIGGER sk_avatar_commit_failure ON public.account_avatar_upload");
+            owner.execute("DROP FUNCTION public.sk_avatar_commit_failure()");
+        }
+        verify(storage).putPng(org.mockito.ArgumentMatchers.endsWith(orphan.uploadId() + ".png"),
+                org.mockito.ArgumentMatchers.any());
+        assertThat(context.getBean(JdbcTemplate.class).queryForObject("""
+                SELECT count(*) FROM public.account_avatar_cleanup WHERE object_key = ?
+                """, Integer.class, "account/avatar/processed/" + orphan.uploadId() + ".png")).isEqualTo(1);
+
         var bound = avatars.bind(student, confirmed.uploadReceiptId(), profiles.get(student).revision());
         assertThat(bound.hasAvatar()).isTrue();
         assertThat(administration.get(student).hasAvatar()).isTrue();

@@ -178,6 +178,11 @@ test("lifecycle requests keep entry and session CSRF separate and carry conditio
   });
   assert.equal(invitations.url, "/admin/accounts/teachers");
   assert.deepEqual(invitations.params, { invitationStatus: "EXPIRED", page: 1 });
+  const cancel = await adminAccounts.cancelTeacherInvitation(
+    "321b7460-5544-409a-9766-1618f40760cd",
+  );
+  assert.equal(cancel.url, "/admin/accounts/teachers/321b7460-5544-409a-9766-1618f40760cd/cancel");
+  assert.equal(cancel.method, "post");
   const avatar = await adminAccounts.avatarUrl("321b7460-5544-409a-9766-1618f40760cd");
   assert.equal(avatar.url, "/admin/accounts/321b7460-5544-409a-9766-1618f40760cd/avatar");
   assert.throws(() => adminAccounts.detail(".."), TypeError);
@@ -257,10 +262,17 @@ test("the published lifecycle contract covers I01 without quota or internal hand
   for (const fixture of Object.values(invitationActivationFixtures)) {
     assert.match(fixture.token, new RegExp(activation.properties.token.pattern));
   }
+  assert.deepEqual(doc.components.schemas.EntryVerificationRequest.properties.purpose.enum, [
+    "REGISTER",
+  ]);
+  assert.equal(
+    doc.paths["/admin/accounts/teachers/{invitationId}/cancel"].post.operationId,
+    "cancelTeacherInvitation",
+  );
 
   const operations = Object.values(doc.paths).flatMap((item) => Object.values(item));
-  assert.equal(operations.length, 32);
-  assert.equal(new Set(operations.map((operation) => operation.operationId)).size, 32);
+  assert.equal(operations.length, 33);
+  assert.equal(new Set(operations.map((operation) => operation.operationId)).size, 33);
   assert.deepEqual(doc.components.schemas.TeacherInvitationStatus.enum, [
     "PENDING",
     "ACCEPTED",

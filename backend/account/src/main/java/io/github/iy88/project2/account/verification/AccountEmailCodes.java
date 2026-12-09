@@ -6,8 +6,6 @@ import java.util.UUID;
 
 /** Security operations that join the surrounding account transaction on success. */
 public interface AccountEmailCodes {
-    long RESEND_AFTER_SECONDS = 60;
-
     enum Purpose { REGISTER, INVITE_TEACHER, INVITE_ADMIN, PASSWORD_RESET, EMAIL_CHANGE }
 
     /** A lookup hint; activation rechecks the invitation and credential while holding their locks. */
@@ -27,10 +25,14 @@ public interface AccountEmailCodes {
 
     Optional<InvitationState> invitationState(String token);
 
-    /** Issues a fresh invitation only for an expired token bound to the normalized email. */
-    boolean resendExpiredInvitation(String token, String email, String entryNonce, String clientIp);
+    /** Renews an expired PENDING invitation and replaces its token within the retention window. */
+    long resendExpiredInvitation(String token, String email, String entryNonce, String clientIp);
 
     boolean consumeInvitation(InvitationCredential credential, String entryNonce, String token);
+
+    void revokeInvitation(UUID invitationId, Instant now);
+
+    long resendAfterSeconds(Purpose purpose);
 
     String entryNonce(String token, String csrf);
 

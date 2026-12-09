@@ -2,6 +2,7 @@ package io.github.iy88.project2.account.security;
 
 import io.github.iy88.project2.account.security.AccountSecurityAccounts;
 import io.github.iy88.project2.account.session.AccountSessionService;
+import io.github.iy88.project2.account.session.AccountRateLimitSettings;
 import io.github.iy88.project2.account.session.EntryTokenCodec;
 import io.github.iy88.project2.account.session.SessionGuardEntity;
 import io.github.iy88.project2.account.testsupport.SessionTestFixture;
@@ -125,7 +126,7 @@ class AccountLifecycleSecurityIT {
             var recovered = rig.security.requestEmailChange(actor, OTHER, IP, "recover-pair");
             assertThat(recovered.first()).isEqualTo(issued.first());
             assertThat(recovered.second()).isEqualTo(issued.second());
-            assertThat(recovered.retryAfter()).isBetween(1L, AccountLifecycleSecurity.COOLDOWN_SECONDS);
+            assertThat(recovered.retryAfter()).isEqualTo(rig.security.resendAfterSeconds(Purpose.EMAIL_CHANGE));
             assertThat(rig.verifications()).isEqualTo(2);
             assertThatThrownBy(() -> rig.security.requestEmailChange(actor, "different@example.test", IP, "other-pair"))
                     .isInstanceOf(io.github.iy88.project2.http.RateLimited.class);
@@ -321,7 +322,7 @@ class AccountLifecycleSecurityIT {
     }
 
     @Test
-    void expiredInvitationCannotBeResentAfterItsTokenUsesTheSameLifetime() throws Exception {
+    void expiredInvitationCanBeResentWithinRetentionAndReplacesItsToken() throws Exception {
         try (var fixture = new SessionTestFixture()) {
             var rig = new Rig(fixture);
             var tx = new TransactionTemplate(fixture.transactions());
@@ -335,20 +336,27 @@ class AccountLifecycleSecurityIT {
             fixture.clock.tick(Duration.ofMinutes(11));
 
             int deliveries = rig.verifications();
-            assertThat(rig.security.resendExpiredInvitation(oldToken, "someone@example.test", NONCE, IP)).isFalse();
+            assertThat(rig.security.resendExpiredInvitation(oldToken, "someone@example.test", NONCE, IP)).isZero();
             assertThat(rig.verifications()).isEqualTo(deliveries);
             assertThat(rig.security.invitationState(oldToken)).hasValueSatisfying(state ->
                     assertThat(state.expired()).isTrue());
 
-            assertThat(rig.security.resendExpiredInvitation(oldToken, "  NEXT@Example.TEST  ", NONCE, IP)).isFalse();
-            assertThat(rig.verifications()).isEqualTo(deliveries);
-            assertThat(rig.security.invitationState(oldToken)).hasValueSatisfying(state ->
-                    assertThat(state.expired()).isTrue());
+            assertThat(rig.security.resendExpiredInvitation(oldToken, "  NEXT@Example.TEST  ", NONCE, IP))
+                    .isPositive();
+            assertThat(rig.verifications()).isEqualTo(deliveries + 1);
+            assertThat(rig.security.invitationState(oldToken)).isEmpty();
+
+            rig.deliverLatest(OTHER);
+            String replacement = rig.token(OTHER);
+            assertThat(rig.security.invitationState(replacement)).hasValueSatisfying(state -> {
+                assertThat(state.expired()).isFalse();
+                assertThat(state.invitationId()).isEqualTo(invitation);
+            });
         }
     }
 
     @Test
-    void activeTokenAndExpiredInvitationCannotUseTheExpiredLinkResend() throws Exception {
+    void resendRejectsActiveTokensAndAcceptsNaturallyExpiredTeacherAndAdminInvitations() throws Exception {
         try (var fixture = new SessionTestFixture()) {
             var rig = new Rig(fixture);
             var tx = new TransactionTemplate(fixture.transactions());
@@ -360,7 +368,7 @@ class AccountLifecycleSecurityIT {
             rig.deliver(OTHER);
             String activeToken = rig.token(OTHER);
             int deliveries = rig.verifications();
-            assertThat(rig.security.resendExpiredInvitation(activeToken, OTHER, NONCE, IP)).isFalse();
+            assertThat(rig.security.resendExpiredInvitation(activeToken, OTHER, NONCE, IP)).isZero();
             assertThat(rig.verifications()).isEqualTo(deliveries);
 
             String expiredEmail = "expired-invite@example.test";
@@ -372,8 +380,26 @@ class AccountLifecycleSecurityIT {
             rig.deliver(expiredEmail);
             String expiredToken = rig.token(expiredEmail);
             fixture.clock.tick(Duration.ofSeconds(6));
-            assertThat(rig.security.resendExpiredInvitation(expiredToken, expiredEmail, NONCE, IP)).isFalse();
-            assertThat(rig.verifications()).isEqualTo(deliveries + 1);
+            assertThat(rig.security.resendExpiredInvitation(expiredToken, expiredEmail, NONCE, IP)).isPositive();
+            assertThat(rig.verifications()).isEqualTo(deliveries + 2);
+        }
+    }
+
+    @Test
+    void resendWindowEndsWithRetainedVerificationCleanup() throws Exception {
+        try (var fixture = new SessionTestFixture()) {
+            var rig = new Rig(fixture);
+            var tx = new TransactionTemplate(fixture.transactions());
+            var invitation = UUID.randomUUID();
+            Instant expires = fixture.clock.instant().plus(Duration.ofMinutes(1));
+            rig.port.invite(OTHER, Purpose.INVITE_TEACHER, invitation, expires);
+            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
+                    invitation, expires));
+            rig.deliver(OTHER);
+            String token = rig.token(OTHER);
+            fixture.clock.tick(Duration.ofDays(1).plusMinutes(2));
+
+            assertThat(rig.security.resendExpiredInvitation(token, OTHER, NONCE, IP)).isZero();
         }
     }
 
@@ -472,7 +498,8 @@ class AccountLifecycleSecurityIT {
                     Timestamp.from(now.minusSeconds(3_600)), activeId);
             fixture.jdbc().update("UPDATE public.account_email_verification SET expires_at = ? WHERE id = ?",
                     Timestamp.from(now.minusSeconds(2 * 86_400)), staleId);
-            rig.store.cleanExpired(now);
+            rig.store.cleanExpired(now, new AccountVerificationSettings(Duration.ofDays(1),
+                    Duration.ofMinutes(10)).expiredVerificationRetention());
             assertThat(fixture.jdbc().queryForObject("""
                     SELECT protected_code FROM public.account_email_verification WHERE id = ?
                     """, String.class, activeId)).isNull();
@@ -578,6 +605,7 @@ class AccountLifecycleSecurityIT {
             security = new AccountLifecycleSecurity(beans.getBeanProvider(AccountSecurityAccounts.class), store,
                     crypto, outbox, fixture.redis, settings,
                     new AccountVerificationSettings(invitationTtl, emailVerificationTtl),
+                    AccountRateLimitSettings.defaults(),
                     fixture.service(fixture.redis, null), revoker, fixture.transactions());
             delivery = new AccountVerificationDelivery(store, crypto, outbox, (recipient, subject, body) ->
                     inbox.put(recipient, body), fixture.clock, fixture.transactions(), LINKS);

@@ -67,13 +67,26 @@ class AccountSecurityAccountsAdapter implements AccountSecurityAccounts {
 
     @Override
     public Optional<Invitation> findActiveInvitation(String email, AccountEmailCodes.Purpose purpose) {
-        Role role = switch (purpose) {
-            case INVITE_TEACHER -> Role.TEACHER;
-            case INVITE_ADMIN -> Role.ADMIN;
-            default -> null;
-        };
+        Role role = invitationRole(purpose);
         return accounts.activeInvitation(email, false, Instant.now()).filter(invitation -> invitation.role() == role)
                 .map(invitation -> new Invitation(invitation.id(), invitation.expiresAt()));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Invitation> renewExpiredInvitation(String email, AccountEmailCodes.Purpose purpose,
+            UUID invitationId, Instant now, Instant expiresAt) {
+        var role = invitationRole(purpose);
+        var invitation = accounts.openInvitation(email, true)
+                .filter(item -> item.id().equals(invitationId) && item.role() == role)
+                .filter(item -> !item.expiresAt().isAfter(now))
+                .filter(item -> accounts.accountByEmail(email, false).isEmpty())
+                .orElse(null);
+        if (invitation == null) {
+            return Optional.empty();
+        }
+        invitation.renew(expiresAt);
+        return Optional.of(new Invitation(invitation.id(), invitation.expiresAt()));
     }
 
     @Override
@@ -86,5 +99,13 @@ class AccountSecurityAccountsAdapter implements AccountSecurityAccounts {
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockEmail(String email) {
         accounts.lockEmail(email);
+    }
+
+    private static Role invitationRole(AccountEmailCodes.Purpose purpose) {
+        return switch (purpose) {
+            case INVITE_TEACHER -> Role.TEACHER;
+            case INVITE_ADMIN -> Role.ADMIN;
+            default -> null;
+        };
     }
 }

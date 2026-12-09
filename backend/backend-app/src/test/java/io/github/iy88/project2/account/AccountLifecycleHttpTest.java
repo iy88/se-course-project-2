@@ -235,6 +235,9 @@ class AccountLifecycleHttpTest {
         var pending = new TeacherInvitation(RECORD, EMAIL, TeacherInvitationStatus.PENDING, NOW, NOW.plusSeconds(3600),
                 null, null);
         when(accounts.teacherInvitations(any(), any())).thenReturn(new ResultPage<>(List.of(pending), 1, 20, 1));
+        var cancelled = new TeacherInvitation(RECORD, EMAIL, TeacherInvitationStatus.CANCELLED, NOW,
+                NOW.plusSeconds(3600), null, null);
+        when(accounts.cancelTeacherInvitation(ADMIN, RECORD)).thenReturn(cancelled);
         when(enrollment.inviteTeacher(ADMIN, EMAIL)).thenReturn(pending);
         when(avatars.readForAdministration(STUDENT))
                 .thenReturn(new AvatarUploads.ReadUrl("https://storage.example.test/avatar", NOW));
@@ -261,6 +264,9 @@ class AccountLifecycleHttpTest {
                 .andExpect(jsonPath("$.url").value("https://storage.example.test/avatar"));
         mvc.perform(write(post(ADMIN_ACCOUNTS + "/teachers"), "admin", "{\"email\":\"" + EMAIL + "\"}"))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.invitationId").value(RECORD.toString()));
+        mvc.perform(write(post(ADMIN_ACCOUNTS + "/teachers/" + RECORD + "/cancel"), "admin", "{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.invitationStatus").value("CANCELLED"));
         mvc.perform(write(post(ADMIN_ACCOUNTS + "/" + STUDENT + "/disable"), "admin", "{\"expectedRevision\":1}"))
                 .andExpect(status().isOk());
         mvc.perform(write(post(ADMIN_ACCOUNTS + "/" + STUDENT + "/enable"), "admin", "{\"expectedRevision\":1}"))

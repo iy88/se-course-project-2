@@ -94,6 +94,7 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | `RABBITMQ_MANAGEMENT_URL` | 仅供维护入口连接 RabbitMQ Management API；管理员通过命令和终端输入。 |
 | `RABBITMQ_TOPOLOGY_VERSION` | 供维护入口的 `db init` 和统一 `reset` 使用。数据库 `async_runtime_state` 是应用核对版本的事实源，生产应用文件不重复保存。 |
 | `ACCOUNT_INVITATION_TTL`、`ACCOUNT_EMAIL_VERIFICATION_TTL` | ISO-8601 时长。前者同时决定邀请记录和邀请链接，默认 `P1D`；后者统一决定注册、找回密码和换邮箱验证码，默认 `PT10M`。维护入口只需 `ACCOUNT_INVITATION_TTL`。 |
+| `ACCOUNT_VERIFICATION_RETENTION` | 过期验证记录保留和邀请补发窗口，默认 `P1D`。 |
 | `APP_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
 
 后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `APP_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。
@@ -269,7 +270,8 @@ python3 quality/check_metrics.py
 
 - 运行环境设置 `SESSION_ENTRY_SIGNING_KEY`：至少 32 字节随机值的 Base64URL 编码，同一部署的实例使用同一密钥。不要把真实值提交仓库或放到前端环境。未设置时应用可以启动，但入口签发和登录按依赖故障拒绝。改密钥会使旧入口上下文失效。
 - 会话绝对有效期、空闲有效期和续期间隔默认为 30 天、7 天和 60 秒；可分别用 ISO-8601 时长 `SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` 配置。新库由维护工具 `db init` 初始化，已有库用 `db migrate` 应用 V4～V7。
-- 邮件验证与投递是后端的必备能力。启动前设置 `ACCOUNT_VERIFICATION_KEY`（32 个随机字节的 Base64URL 编码），运行 `mq init` 建立邮箱验证队列，并按环境样例配置 RabbitMQ 发布／消费账号及 `SMTP_*`。`ACCOUNT_INVITATION_TTL` 同时决定邀请记录与邀请链接期限；`ACCOUNT_EMAIL_VERIFICATION_TTL` 统一决定注册、找回和换绑验证码期限。两者均使用 ISO-8601 时长。`ACCOUNT_TEACHER_ACTIVATION_ORIGIN` 和 `ACCOUNT_ADMIN_ACTIVATION_ORIGIN` 对应两端站点；生产用 HTTPS，独立开发环境可用样例中的 HTTP 回环地址。首次邀请及通过 A-18 补发时，系统把最新一轮链接发送至受邀邮箱；注册、找回和换绑继续发送验证码。
+- 邮件验证与投递是后端的必备能力。启动前设置 `ACCOUNT_VERIFICATION_KEY`（32 个随机字节的 Base64URL 编码），运行 `mq init` 建立邮箱验证队列，并按环境样例配置 RabbitMQ 发布／消费账号及 `SMTP_*`。`ACCOUNT_INVITATION_TTL` 同时决定邀请记录与邀请链接期限；`ACCOUNT_EMAIL_VERIFICATION_TTL` 统一决定注册、找回和换绑验证码期限；`ACCOUNT_VERIFICATION_RETENTION` 决定过期凭证保留和邀请补发窗口。均使用 ISO-8601 时长。`ACCOUNT_TEACHER_ACTIVATION_ORIGIN` 和 `ACCOUNT_ADMIN_ACTIVATION_ORIGIN` 对应两端站点；生产用 HTTPS，独立开发环境可用样例中的 HTTP 回环地址。首次邀请及通过 A-19B 补发时，系统把最新一轮链接发送至受邀邮箱；注册、找回和换绑继续发送验证码。
+- 入口、登录、邀请、邮件申请和提交限流按 IP、邮箱、账号及签名入口分别配置。开发与生产模板列出每个维度的 `*_LIMIT`、`*_WINDOW` 和冷却值；SMTP 连接／读取／写入超时及邮件发布批次、消费并发和预取也由同一环境文件配置。提高共享出口 IP 额度时不应等比例放大用户、邮箱和签名维度。
 - 独立安全集成测试使用正式迁移、隔离 PostgreSQL 和 Redis、账号接口与 SMTP 收件箱替身。启动与网关测试显式替换邮件传输 Bean：
 
   ```sh

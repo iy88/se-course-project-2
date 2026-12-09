@@ -4,6 +4,7 @@ import io.github.iy88.project2.account.session.SessionSettings;
 import io.github.iy88.project2.smtp.MailDelivery;
 import io.github.iy88.project2.smtp.SmtpDelivery;
 
+import java.time.Duration;
 import java.util.Locale;
 
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -23,7 +24,7 @@ class AccountVerificationDeliveryConfiguration {
                 Integer.parseInt(required(environment, "SMTP_PORT")),
                 smtpSecurity(environment),
                 required(environment, "SMTP_USERNAME"), required(environment, "SMTP_PASSWORD"),
-                required(environment, "SMTP_FROM"));
+                required(environment, "SMTP_FROM"), smtpTimeouts(environment));
     }
 
     @Bean
@@ -37,7 +38,8 @@ class AccountVerificationDeliveryConfiguration {
     @Bean(destroyMethod = "close")
     AccountVerificationMessaging accountVerificationMessaging(AccountVerificationStore store,
             AccountVerificationCrypto crypto, AccountVerificationOutbox outbox, MailDelivery smtp,
-            SessionSettings settings, PlatformTransactionManager manager, Environment environment) {
+            SessionSettings settings, AccountVerificationSettings verification, PlatformTransactionManager manager,
+            Environment environment) {
         if (!crypto.configured()) {
             throw new IllegalStateException("ACCOUNT_VERIFICATION_KEY is required for verification delivery");
         }
@@ -48,7 +50,8 @@ class AccountVerificationDeliveryConfiguration {
         var links = AccountInvitationLinks.configured(required(environment, "ACCOUNT_TEACHER_ACTIVATION_ORIGIN"),
                 required(environment, "ACCOUNT_ADMIN_ACTIVATION_ORIGIN"));
         var delivery = new AccountVerificationDelivery(store, crypto, outbox, smtp, settings.clock(), manager, links);
-        return new AccountVerificationMessaging(outbox, store, delivery, publisher, consumer, settings.clock());
+        return new AccountVerificationMessaging(outbox, store, delivery, publisher, consumer, settings.clock(),
+                verification, AccountVerificationRuntimeSettings.from(environment));
     }
 
     private static CachingConnectionFactory rabbit(Environment environment, String role) {
@@ -71,6 +74,25 @@ class AccountVerificationDeliveryConfiguration {
             throw new IllegalArgumentException("PLAINTEXT SMTP is only allowed in development");
         }
         return security;
+    }
+
+    private static SmtpDelivery.Timeouts smtpTimeouts(Environment environment) {
+        return new SmtpDelivery.Timeouts(
+                Duration.ofMillis(integer(environment, "SMTP_CONNECTION_TIMEOUT_MS", 10_000)),
+                Duration.ofMillis(integer(environment, "SMTP_READ_TIMEOUT_MS", 10_000)),
+                Duration.ofMillis(integer(environment, "SMTP_WRITE_TIMEOUT_MS", 10_000)));
+    }
+
+    private static int integer(Environment environment, String key, int fallback) {
+        String value = environment.getProperty(key);
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException invalid) {
+            throw new IllegalArgumentException(key + " must be an integer", invalid);
+        }
     }
 
     private static String required(Environment environment, String key) {

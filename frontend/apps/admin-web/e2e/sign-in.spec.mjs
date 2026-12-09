@@ -72,4 +72,20 @@ test.describe("管理端登录", () => {
     await signIn(page);
     await expectAccountList(page);
   });
+
+  test("管理员可以从登录页找回密码并返回管理端登录", async ({ page }) => {
+    await mockAdminApi(page);
+    await page.goto("/sign-in");
+    await page.getByRole("link", { name: "忘记密码？" }).click();
+    await expect(page).toHaveURL(/\/forgot-password/);
+    await page.getByLabel("邮箱").fill("admin@example.test");
+    await page.getByRole("button", { name: "发送验证码" }).click();
+    await expect(page.getByText(/验证码发送请求已提交/)).toBeVisible();
+    await page.getByLabel("验证码").fill("123456");
+    await page.getByLabel("新密码", { exact: true }).fill("new-admin-password");
+    await page.getByLabel("确认密码", { exact: true }).fill("new-admin-password");
+    await page.getByRole("button", { name: "重置密码" }).click();
+    await expect(page).toHaveURL(/\/sign-in(?:\?|$)/);
+    await expect(page.getByRole("heading", { name: "管理员登录" })).toBeVisible();
+  });
 });

@@ -81,9 +81,9 @@ public class AvatarUploads {
         AccountAvatarStorage avatarStorage = storage();
         byte[] bytes = read(avatarStorage, upload);
         byte[] clean = AvatarContent.normalize(bytes, upload.mediaType(), upload.size(), upload.sha256());
+        cleanupRows.enqueueIndependently(derived(upload.id()), upload.expiresAt().plusSeconds(30));
         avatarStorage.putPng(derived(upload.id()), clean);
         upload.confirm(now);
-        cleanup(derived(upload.id()), upload.expiresAt().plusSeconds(30));
         return new Receipt(upload.id());
     }
 

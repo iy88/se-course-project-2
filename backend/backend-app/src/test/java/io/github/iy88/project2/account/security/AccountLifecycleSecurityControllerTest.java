@@ -55,6 +55,7 @@ class AccountLifecycleSecurityControllerTest {
         when(access.matchesSessionCsrf("session", "session-csrf")).thenReturn(true);
         when(access.matchesEntryCsrf("entry", "entry-csrf")).thenReturn(true);
         when(lifecycle.entryNonce("entry", "entry-csrf")).thenReturn("nonce");
+        when(lifecycle.resendAfterSeconds(org.mockito.ArgumentMatchers.any())).thenReturn(60L);
         when(sessions.securityActor("session")).thenReturn(actor);
     }
 
@@ -104,6 +105,19 @@ class AccountLifecycleSecurityControllerTest {
                         .header("X-CSRF-Token", "session-csrf"))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.requests[0].side").value("OLD"))
                 .andExpect(jsonPath("$.requests[1].side").value("NEW"));
+    }
+
+    @Test
+    void invitationPurposesCannotUseTheA18EmailVerificationEndpoint() throws Exception {
+        var endpoint = URL + "/email-verifications";
+        for (var purpose : new String[]{"INVITE_TEACHER", "INVITE_ADMIN"}) {
+            mvc.perform(post(endpoint).header("Origin", ORIGIN).header("X-CSRF-Token", "entry-csrf")
+                            .cookie(new Cookie(SessionAccess.ENTRY_COOKIE, "entry"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"purpose\":\"" + purpose + "\",\"email\":\"" + EMAIL + "\"}"))
+                    .andExpect(status().isUnprocessableContent())
+                    .andExpect(jsonPath("$.code").value("INPUT_INVALID"));
+        }
     }
 
     @Test

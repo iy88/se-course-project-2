@@ -29,7 +29,9 @@ Version-Datetime: 2026-12-08T13:50:00+08:00
 
 按[账号测试设计](../../test-cases/账号与公共工程骨架.md)执行本轮 TC-A 用例；跨对象场景验收账户侧契约与事件交接。注册、邀请激活和重发须由实际后端驱动，通过测试邮箱取件。另验证邮件任务在同一恢复代次暂停、重新开放后仍能发送，并核对旧代次消息被丢弃。
 
-邮件回归 `AccountMailDeliveryIT` 仅在提供 `it.mailEnvFile` 时执行。使用专用 PostgreSQL、Redis、隔离 Mailpit，以及在 `sk03-mail-it-<本次唯一标识>` 专用 RabbitMQ vhost 中初始化的邮件拓扑。该 vhost 只用于本轮测试，保持队列初始为空。数据库与 Redis 环境文件沿用 README 的真实集成测试配置。邮件环境文件提供 `APP_ENV=dev`、RabbitMQ 发布／消费配置、`SMTP_*`、两端激活 origin、`MAIL_INBOX_URL` 和测试地址模板 `MAIL_TEST_ADDRESS=acceptance+{tag}@example.test`。SMTP 使用 `STARTTLS` 或 `SMTPS` 时须将本地证书加入测试 JVM 的 truststore；仅用于本机测试收件箱的 `PLAINTEXT` 只接受回环主机，其他主机在构造传输时拒绝。回归用例生成独立测试地址，外部收件实测单独登记。
+教师邀请须使用自然到期场景验证：邮件凭证和原邀请同时过期后，在 `ACCOUNT_VERIFICATION_RETENTION` 窗口内由 A-19B 续期原邀请、撤销旧链接并签发同期限新链接；窗口外拒绝补发。A-18 只处理注册、找回和换邮箱，不得用邀请用途绕过 A-19B。管理员取消待激活教师邀请后，旧链接不能激活或补发；取消与激活／补发并发时只有一个结果生效。
+
+邮件回归 `AccountMailDeliveryIT` 仅在提供 `it.mailEnvFile` 时执行。使用专用 PostgreSQL、Redis、隔离 Mailpit，以及在 `sk03-mail-it-<本次唯一标识>` 专用 RabbitMQ vhost 中初始化的邮件拓扑。该 vhost 只用于本轮测试，保持队列初始为空。数据库与 Redis 环境文件沿用 README 的真实集成测试配置。邮件环境文件提供 `APP_ENV=dev`、RabbitMQ 发布／消费配置、`SMTP_*`、两端激活 origin、`MAIL_INBOX_URL` 和测试地址模板 `MAIL_TEST_ADDRESS=acceptance+{tag}@example.test`。SMTP 使用 `STARTTLS` 或 `SMTPS` 时须将本地证书加入测试 JVM 的 truststore；仅用于本机测试收件箱的 `PLAINTEXT` 只接受 `APP_ENV=dev` 和回环主机，其他环境或主机在构造传输时拒绝。回归用例生成独立测试地址，外部收件实测单独登记。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml -pl backend-app -am verify -Pintegration \

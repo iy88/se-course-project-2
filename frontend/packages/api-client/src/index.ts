@@ -285,6 +285,10 @@ function adminAccountMethods(request: AccountRequest) {
       request<Schemas["TeacherInvitation"]>(`${accounts}/teachers`, { method: "POST", body }),
     listTeacherInvitations: (query?: TeacherInvitationListQuery) =>
       request<Schemas["TeacherInvitationViewPage"]>(`${accounts}/teachers`, { query }),
+    cancelTeacherInvitation: (id: string) =>
+      request<Schemas["TeacherInvitation"]>(`${accounts}/teachers/${segment(id)}/cancel`, {
+        method: "POST",
+      }),
     listApplications: (query?: ApplicationListQuery) =>
       request<Schemas["AdminTeacherApplicationViewPage"]>(applications, { query }),
     applicationDetail: (id: string) =>

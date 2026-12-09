@@ -3,6 +3,7 @@ package io.github.iy88.project2.smtp;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import java.util.Properties;
+import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
@@ -44,6 +45,22 @@ class SmtpDeliveryTest {
         assertEquals("false", properties.getProperty("mail.smtp.starttls.required"));
         assertThrows(IllegalArgumentException.class, () -> new SmtpDelivery("mail.example.org", 25,
                 SmtpDelivery.Security.PLAINTEXT, "unused", "unused", "from@example.org"));
+    }
+
+    @Test
+    void appliesConfiguredTransportTimeouts() {
+        var properties = new Properties();
+        try (var ignored = mockConstruction(JavaMailSenderImpl.class,
+                (sender, context) -> when(sender.getJavaMailProperties()).thenReturn(properties))) {
+            new SmtpDelivery("mail.example.org", 465, SmtpDelivery.Security.SMTPS,
+                    "fixture", "fixture-key", "from@example.org",
+                    new SmtpDelivery.Timeouts(Duration.ofSeconds(3), Duration.ofSeconds(4), Duration.ofSeconds(5)));
+        }
+        assertEquals("3000", properties.getProperty("mail.smtp.connectiontimeout"));
+        assertEquals("4000", properties.getProperty("mail.smtp.timeout"));
+        assertEquals("5000", properties.getProperty("mail.smtp.writetimeout"));
+        assertThrows(IllegalArgumentException.class,
+                () -> new SmtpDelivery.Timeouts(Duration.ZERO, Duration.ofSeconds(1), Duration.ofSeconds(1)));
     }
 
     private static void assertTransportSecurity(SmtpDelivery.Security mode, int port, boolean startTls) {

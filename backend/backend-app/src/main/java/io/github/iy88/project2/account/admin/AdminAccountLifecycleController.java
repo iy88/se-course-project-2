@@ -90,6 +90,12 @@ public class AdminAccountLifecycleController {
                 AccountLifecycleRequests.page(page, size, sort, INVITATION_SORTS, "createdAt,desc"));
     }
 
+    @PostMapping("/teachers/{invitationId}/cancel")
+    TeacherInvitation cancelTeacherInvitation(@RequestAttribute(ApiAccess.IDENTITY) Identity identity,
+            @PathVariable UUID invitationId) {
+        return accounts.cancelTeacherInvitation(identity.accountId(), invitationId);
+    }
+
     @PostMapping("/{accountId}/disable")
     AdminAccount disable(@RequestAttribute(ApiAccess.IDENTITY) Identity identity, @PathVariable UUID accountId,
             @RequestBody StatusChange input) {

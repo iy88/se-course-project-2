@@ -39,7 +39,9 @@ class AccountVerificationMessagingTest {
                 AccountVerificationOutbox.ROUTING_KEY, 1, event.toString(), null, null);
         byte[] body = new MessageEnvelopeCodec().encode(message);
         try (var runtime = new AccountVerificationMessaging(outbox, mock(AccountVerificationStore.class), delivery,
-                publisher, consumer, Clock.systemUTC())) {
+                publisher, consumer, Clock.systemUTC(),
+                new AccountVerificationSettings(java.time.Duration.ofDays(1), java.time.Duration.ofMinutes(10)),
+                AccountVerificationRuntimeSettings.defaults())) {
             assertThat(runtime.process(new ReceivedMessage(id, false, new byte[] {0})))
                     .isEqualTo(DeliveryDisposition.STALE);
             assertThat(runtime.process(new ReceivedMessage(UUID.randomUUID(), false, body)))
@@ -72,15 +74,17 @@ class AccountVerificationMessagingTest {
         when(outbox.store()).thenReturn(persisted);
         when(outbox.openEpoch()).thenReturn(Optional.empty(), Optional.of(epoch));
         when(persisted.due(epoch, AccountVerificationOutbox.ROUTE, 10, now)).thenReturn(List.of());
+        var verification = new AccountVerificationSettings(java.time.Duration.ofDays(1),
+                java.time.Duration.ofMinutes(10));
         try (var runtime = new AccountVerificationMessaging(outbox, store, mock(AccountVerificationDelivery.class),
-                publisher, consumer,
-                Clock.fixed(now, ZoneOffset.UTC))) {
+                publisher, consumer, Clock.fixed(now, ZoneOffset.UTC), verification,
+                AccountVerificationRuntimeSettings.defaults())) {
             runtime.publishDue();
             runtime.publishDue();
             runtime.cleanup();
         }
         verify(persisted).due(epoch, AccountVerificationOutbox.ROUTE, 10, now);
-        verify(store).cleanExpired(now);
+        verify(store).cleanExpired(now, verification.expiredVerificationRetention());
     }
 
     @Test

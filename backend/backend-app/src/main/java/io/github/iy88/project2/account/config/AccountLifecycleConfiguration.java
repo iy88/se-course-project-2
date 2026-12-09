@@ -2,6 +2,7 @@ package io.github.iy88.project2.account.config;
 
 import io.github.iy88.project2.account.profile.AccountAvatarStorage;
 import io.github.iy88.project2.account.profile.OssAccountAvatarStorage;
+import io.github.iy88.project2.account.session.AccountRateLimitSettings;
 import io.github.iy88.project2.account.verification.AccountVerificationSettings;
 import io.github.iy88.project2.core.async.consumer.ConsumerReceiptStore;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
@@ -24,10 +25,17 @@ import org.springframework.transaction.PlatformTransactionManager;
 @EnableScheduling
 class AccountLifecycleConfiguration {
     @Bean
+    AccountRateLimitSettings accountRateLimitSettings(Environment environment) {
+        return AccountRateLimitSettings.from(environment);
+    }
+
+    @Bean
     AccountVerificationSettings accountVerificationSettings(
             @Value("${ACCOUNT_INVITATION_TTL:P1D}") String invitationTtl,
-            @Value("${ACCOUNT_EMAIL_VERIFICATION_TTL:PT10M}") String emailVerificationTtl) {
-        return AccountVerificationSettings.parse(invitationTtl, emailVerificationTtl);
+            @Value("${ACCOUNT_EMAIL_VERIFICATION_TTL:PT10M}") String emailVerificationTtl,
+            @Value("${ACCOUNT_VERIFICATION_RETENTION:P1D}") String expiredVerificationRetention) {
+        return AccountVerificationSettings.parse(invitationTtl, emailVerificationTtl,
+                expiredVerificationRetention);
     }
 
     @Bean(destroyMethod = "close")

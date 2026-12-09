@@ -6,6 +6,7 @@ import io.github.iy88.project2.smtp.SmtpDelivery;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Properties;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -54,7 +55,10 @@ public final class MailAcceptanceEnvironment {
         }
         return new SmtpDelivery(required("SMTP_HOST"), Integer.parseInt(required("SMTP_PORT")),
                 SmtpDelivery.Security.valueOf(security), required("SMTP_USERNAME"), required("SMTP_PASSWORD"),
-                required("SMTP_FROM"));
+                required("SMTP_FROM"), new SmtpDelivery.Timeouts(
+                        milliseconds("SMTP_CONNECTION_TIMEOUT_MS", 10_000),
+                        milliseconds("SMTP_READ_TIMEOUT_MS", 10_000),
+                        milliseconds("SMTP_WRITE_TIMEOUT_MS", 10_000)));
     }
 
     public AccountInvitationLinks links() {
@@ -115,6 +119,11 @@ public final class MailAcceptanceEnvironment {
     private String optional(String key) {
         String value = values.getProperty(key);
         return value == null || value.isBlank() ? null : value.strip();
+    }
+
+    private Duration milliseconds(String key, int fallback) {
+        String value = optional(key);
+        return Duration.ofMillis(value == null ? fallback : Integer.parseInt(value));
     }
 
     private static void load(Path file, Properties values) throws IOException {

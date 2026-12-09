@@ -49,4 +49,21 @@ test.describe("教师邀请", () => {
     // A-18 is a public recipient action; operators do not replace a pending link.
     await expect(page.getByRole("button", { name: /重发/ })).toHaveCount(0);
   });
+
+  test("管理员确认后可以取消待激活的教师邀请", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.goto("/invite-teacher");
+    const row = page
+      .getByRole("table", { name: "教师邀请记录" })
+      .locator("tbody tr")
+      .filter({ hasText: "pending.teacher@example.test" });
+    page.once("dialog", async (dialog) => {
+      expect(dialog.message()).toContain("取消后旧链接将不能激活或补发");
+      await dialog.accept();
+    });
+    await row.getByRole("button", { name: "取消邀请" }).click();
+    await expect(row.getByText("已取消")).toBeVisible();
+    await expect(row.getByRole("button", { name: "取消邀请" })).toHaveCount(0);
+  });
 });

@@ -3,6 +3,7 @@ package io.github.iy88.project2.account.verification;
 import io.github.iy88.project2.account.verification.AccountEmailCodes.Purpose;
 
 import java.sql.PreparedStatement;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -46,6 +47,14 @@ public class AccountVerificationRepository {
                 UPDATE AccountEmailVerificationEntity entity SET entity.revokedAt = :now, entity.protectedCode = NULL
                 WHERE entity.operationScope = :scope AND entity.consumedAt IS NULL AND entity.revokedAt IS NULL
                 """).setParameter("now", now).setParameter("scope", scope).executeUpdate();
+    }
+
+    public void revokeInvitation(UUID invitationId, Instant now) {
+        entities.createQuery("""
+                UPDATE AccountEmailVerificationEntity entity SET entity.revokedAt = :now, entity.protectedCode = NULL
+                WHERE entity.invitationId = :invitationId
+                  AND entity.consumedAt IS NULL AND entity.revokedAt IS NULL
+                """).setParameter("now", now).setParameter("invitationId", invitationId).executeUpdate();
     }
 
     public void create(AccountEmailVerificationEntity verification) {
@@ -246,7 +255,7 @@ public class AccountVerificationRepository {
                 .executeUpdate() == 1;
     }
 
-    public void cleanExpired(Instant now) {
+    public void cleanExpired(Instant now, Duration retention) {
         transactions.executeWithoutResult(status -> {
             entities.createQuery("""
                     UPDATE AccountEmailVerificationEntity entity SET entity.protectedCode = NULL
@@ -259,7 +268,8 @@ public class AccountVerificationRepository {
                     """).setParameter("now", now).executeUpdate();
             entities.createQuery("""
                     DELETE FROM AccountEmailVerificationEntity entity WHERE entity.expiresAt <= :cutoff
-                    """).setParameter("cutoff", now.minusSeconds(86_400)).executeUpdate();
+                    """).setParameter("cutoff", now.minus(retention))
+                    .executeUpdate();
         });
     }
 

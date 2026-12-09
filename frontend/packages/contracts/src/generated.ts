@@ -208,6 +208,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/accounts/teachers/{invitationId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A-12C 取消教师邀请
+         * @description Cancels a pending teacher invitation and revokes every unused activation credential bound to it. Accepted invitations remain unchanged. Repeated cancellation of the same invitation is idempotent. Only current administrators may call this operation.
+         */
+        post: operations["cancelTeacherInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/accounts": {
         parameters: {
             query?: never;
@@ -319,7 +339,7 @@ export interface paths {
         put?: never;
         /**
          * A-18 发码或重发
-         * @description Entry cookie and entry CSRF for REGISTER, INVITE_TEACHER, INVITE_ADMIN and PASSWORD_RESET; session cookie and session CSRF for EMAIL_CHANGE. Idempotency-Key is required for PASSWORD_RESET and EMAIL_CHANGE only. An existing account email produces 409 EMAIL_IN_USE for REGISTER or EMAIL_CHANGE. A missing account email produces 404 EMAIL_NOT_REGISTERED for PASSWORD_RESET.
+         * @description Entry cookie and entry CSRF for REGISTER and PASSWORD_RESET; session cookie and session CSRF for EMAIL_CHANGE. Invitation resend uses A-19B instead. Idempotency-Key is required for PASSWORD_RESET and EMAIL_CHANGE only. An existing account email produces 409 EMAIL_IN_USE for REGISTER or EMAIL_CHANGE. A missing account email produces 404 EMAIL_NOT_REGISTERED for PASSWORD_RESET.
          */
         post: operations["requestEmailVerification"];
         delete?: never;
@@ -695,12 +715,12 @@ export interface components {
             email: string;
         };
         /** @enum {string} */
-        EmailVerificationPurpose: "REGISTER" | "INVITE_TEACHER" | "INVITE_ADMIN" | "PASSWORD_RESET" | "EMAIL_CHANGE";
+        EmailVerificationPurpose: "REGISTER" | "PASSWORD_RESET" | "EMAIL_CHANGE";
         EntryVerificationRequest: {
             /** Format: email */
             email: string;
             /** @enum {string} */
-            purpose: "REGISTER" | "INVITE_TEACHER" | "INVITE_ADMIN";
+            purpose: "REGISTER";
         };
         PasswordResetVerificationRequest: {
             /** Format: email */
@@ -1549,6 +1569,39 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    cancelTeacherInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                invitationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled teacher invitation */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeacherInvitation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["Unavailable"];
         };
     };

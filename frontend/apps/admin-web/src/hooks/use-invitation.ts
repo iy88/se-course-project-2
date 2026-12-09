@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { protectedQueryKey } from "../identity";
+import { apiErrorMessage } from "../messages";
 import type { InvitationSearch } from "../search";
+import { toast } from "@project2/ui/notifications";
 
 export function teacherInvitationsQueryKey(search: InvitationSearch) {
   return protectedQueryKey("teacher-invitations", "list", search);
@@ -28,5 +30,17 @@ export function useInviteTeacher() {
       queryClient.invalidateQueries({
         queryKey: protectedQueryKey("teacher-invitations", "list"),
       }),
+  });
+}
+
+export function useCancelTeacherInvitation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (invitationId: string) => api.adminAccounts.cancelTeacherInvitation(invitationId),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: protectedQueryKey("teacher-invitations", "list"),
+      }),
+    onError: (error) => toast.error(apiErrorMessage(error, "邀请取消失败，请重试。")),
   });
 }

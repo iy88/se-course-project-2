@@ -7,13 +7,19 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Repository
 public class AccountAvatarCleanupRepository {
     private final EntityManager entities;
+    private final TransactionTemplate independent;
 
-    public AccountAvatarCleanupRepository(EntityManager entities) {
+    public AccountAvatarCleanupRepository(EntityManager entities, PlatformTransactionManager transactions) {
         this.entities = entities;
+        independent = new TransactionTemplate(transactions);
+        independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
@@ -31,6 +37,11 @@ public class AccountAvatarCleanupRepository {
                 .setParameter("objectKey", objectKey)
                 .setParameter("availableAt", availableAt)
                 .executeUpdate();
+    }
+
+    /** Keeps the compensation visible even when the caller's transaction later rolls back. */
+    public void enqueueIndependently(String objectKey, Instant availableAt) {
+        independent.executeWithoutResult(status -> enqueue(objectKey, availableAt));
     }
 
     @Transactional

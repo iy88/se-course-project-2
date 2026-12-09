@@ -334,6 +334,30 @@ function currentSession(state) {
     : failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
 }
 
+function requestPasswordReset(state, _request) {
+  const injected = takeFailure(state, "resetRequest");
+  if (injected) return injectedResponse(injected);
+  return ok(202, {
+    purpose: "PASSWORD_RESET",
+    requests: [
+      {
+        verificationId: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
+        expiresAt: new Date(Date.parse(now()) + 10 * 60_000).toISOString(),
+      },
+    ],
+    resendAfterSeconds: 60,
+  });
+}
+
+function resetPassword(state, request) {
+  const injected = takeFailure(state, "resetPassword");
+  if (injected) return injectedResponse(injected);
+  if (request.body?.code !== "123456") {
+    return failure(422, "EMAIL_VERIFICATION_INVALID", "验证码不可使用。");
+  }
+  return { status: 204 };
+}
+
 function ownProfile(state) {
   const account = sessionAccount(state);
   if (!account) return failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
@@ -460,6 +484,19 @@ function listTeacherInvitations(state, request) {
   return ok(200, paginate(sorted, query));
 }
 
+function cancelTeacherInvitation(state, request, params) {
+  const admin = requireAdmin(state);
+  if (isFailure(admin)) return admin;
+  const invitation = state.invitations.find((row) => row.invitationId === params[0]);
+  if (!invitation) return failure(404, "INVITATION_NOT_FOUND", "教师邀请不存在。");
+  if (invitation.invitationStatus === "CANCELLED") return ok(200, invitation);
+  if (invitation.invitationStatus !== "PENDING") {
+    return failure(409, "INVITATION_NOT_PENDING", "只有待激活的教师邀请可以取消。");
+  }
+  invitation.invitationStatus = "CANCELLED";
+  return ok(200, invitation);
+}
+
 function listApplications(state, request) {
   const admin = requireAdmin(state);
   if (isFailure(admin)) return admin;
@@ -538,6 +575,8 @@ function decide(state, request, params) {
 
 const routes = [
   ["GET", /^\/account\/entry-context$/, entryContext],
+  ["POST", /^\/account\/email-verifications$/, requestPasswordReset],
+  ["POST", /^\/account\/password-resets$/, resetPassword],
   ["POST", /^\/account\/session$/, signIn],
   ["GET", /^\/account\/session$/, currentSession],
   ["DELETE", /^\/account\/session$/, signOut],
@@ -546,6 +585,7 @@ const routes = [
   ["GET", /^\/admin\/accounts$/, listAccounts],
   ["GET", /^\/admin\/accounts\/teachers$/, listTeacherInvitations],
   ["POST", /^\/admin\/accounts\/teachers$/, inviteTeacher],
+  ["POST", /^\/admin\/accounts\/teachers\/([0-9a-f-]+)\/cancel$/, cancelTeacherInvitation],
   ["GET", /^\/admin\/accounts\/([0-9a-f-]+)$/, accountDetail],
   ["GET", /^\/admin\/accounts\/([0-9a-f-]+)\/avatar$/, accountAvatarUrl],
   ["POST", /^\/admin\/accounts\/([0-9a-f-]+)\/(enable|disable)$/, changeStatus],

@@ -55,10 +55,11 @@ class AccountVerificationRuntimeTest {
                 Duration.ofMinutes(1), new EntryTokenCodec(key));
         var outbox = mock(AccountVerificationOutbox.class);
         when(outbox.store()).thenReturn(mock(OutboxStore.class));
+        var verification = new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10));
         assertThat(config.accountVerificationScheduler().getPoolSize()).isEqualTo(3);
         try (var runtime = config.accountVerificationMessaging(mock(AccountVerificationStore.class),
-                new AccountVerificationCrypto(key), outbox, smtp, settings, mock(PlatformTransactionManager.class),
-                env)) {
+                new AccountVerificationCrypto(key), outbox, smtp, settings, verification,
+                mock(PlatformTransactionManager.class), env)) {
             assertThat(runtime).isNotNull();
         }
     }
@@ -69,7 +70,8 @@ class AccountVerificationRuntimeTest {
         assertThatThrownBy(() -> config.accountSmtpDelivery(environment().withProperty("SMTP_HOST", "")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("SMTP_HOST");
         assertThatThrownBy(() -> config.accountVerificationMessaging(null, new AccountVerificationCrypto(""),
-                null, null, null, null, environment())).isInstanceOf(IllegalStateException.class)
+                null, null, null, new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)),
+                null, environment())).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("ACCOUNT_VERIFICATION_KEY");
         var id = java.util.UUID.randomUUID();
         var key = Base64.getUrlEncoder().encodeToString(new byte[32]);
@@ -110,6 +112,8 @@ class AccountVerificationRuntimeTest {
                 .withBean(AccountVerificationOutbox.class, () -> outbox)
                 .withBean(AccountVerificationStore.class, () -> mock(AccountVerificationStore.class))
                 .withBean(AccountVerificationCrypto.class, () -> new AccountVerificationCrypto(verificationKey))
+                .withBean(AccountVerificationSettings.class,
+                        () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)))
                 .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
                 .withBean(SessionSettings.class, () -> new SessionSettings(Clock.systemUTC(), Duration.ofDays(2),
                         Duration.ofDays(1), Duration.ofMinutes(1), new EntryTokenCodec(TEST_KEY)));

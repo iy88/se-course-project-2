@@ -68,7 +68,7 @@ class AccountEnrollmentInvitationTest {
     void rejectsATokenBoundResendAsAGenericInvitationFailure() {
         when(codes.entryNonce("entry", "csrf")).thenReturn("nonce");
         when(codes.resendExpiredInvitation(TOKEN, "recipient@example.test", "nonce", "127.0.0.1"))
-                .thenReturn(false);
+                .thenReturn(0L);
 
         assertThatThrownBy(() -> enrollment.resendInvitation(TOKEN, "recipient@example.test",
                 new EntryContext("entry", "csrf", "127.0.0.1")))
@@ -82,11 +82,11 @@ class AccountEnrollmentInvitationTest {
     void returnsThePublishedCooldownWhenTheTokenBoundResendIsIssued() {
         when(codes.entryNonce("entry", "csrf")).thenReturn("nonce");
         when(codes.resendExpiredInvitation(eq(TOKEN), eq("recipient@example.test"), eq("nonce"),
-                eq("127.0.0.1"))).thenReturn(true);
+                eq("127.0.0.1"))).thenReturn(75L);
 
         assertThat(enrollment.resendInvitation(TOKEN, "recipient@example.test",
                 new EntryContext("entry", "csrf", "127.0.0.1")))
-                .isEqualTo(new ResendCooldown(AccountEmailCodes.RESEND_AFTER_SECONDS));
+                .isEqualTo(new ResendCooldown(75));
     }
 
     @Test

@@ -91,10 +91,11 @@ public class AccountEnrollment {
     public ResendCooldown resendInvitation(String token, String email, EntryContext entry) {
         AccountEmailCodes port = codes();
         String nonce = port.entryNonce(entry.token(), entry.csrf());
-        if (!port.resendExpiredInvitation(token, email, nonce, entry.clientIp())) {
+        long seconds = port.resendExpiredInvitation(token, email, nonce, entry.clientIp());
+        if (seconds == 0) {
             throw AccountLifecycleRules.invitationInvalid();
         }
-        return new ResendCooldown(AccountEmailCodes.RESEND_AFTER_SECONDS);
+        return new ResendCooldown(seconds);
     }
 
     @Transactional

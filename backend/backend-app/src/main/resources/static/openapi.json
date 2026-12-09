@@ -1013,6 +1013,74 @@
         }
       }
     },
+    "/admin/accounts/teachers/{invitationId}/cancel": {
+      "post": {
+        "operationId": "cancelTeacherInvitation",
+        "summary": "A-12C 取消教师邀请",
+        "description": "Cancels a pending teacher invitation and revokes every unused activation credential bound to it. Accepted invitations remain unchanged. Repeated cancellation of the same invitation is idempotent. Only current administrators may call this operation.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invitationId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled teacher invitation",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeacherInvitation"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/admin/accounts": {
       "get": {
         "operationId": "listAdminAccounts",
@@ -1351,7 +1419,7 @@
       "post": {
         "operationId": "requestEmailVerification",
         "summary": "A-18 发码或重发",
-        "description": "Entry cookie and entry CSRF for REGISTER, INVITE_TEACHER, INVITE_ADMIN and PASSWORD_RESET; session cookie and session CSRF for EMAIL_CHANGE. Idempotency-Key is required for PASSWORD_RESET and EMAIL_CHANGE only. An existing account email produces 409 EMAIL_IN_USE for REGISTER or EMAIL_CHANGE. A missing account email produces 404 EMAIL_NOT_REGISTERED for PASSWORD_RESET.",
+        "description": "Entry cookie and entry CSRF for REGISTER and PASSWORD_RESET; session cookie and session CSRF for EMAIL_CHANGE. Invitation resend uses A-19B instead. Idempotency-Key is required for PASSWORD_RESET and EMAIL_CHANGE only. An existing account email produces 409 EMAIL_IN_USE for REGISTER or EMAIL_CHANGE. A missing account email produces 404 EMAIL_NOT_REGISTERED for PASSWORD_RESET.",
         "security": [
           {
             "entry": []
@@ -2769,8 +2837,6 @@
         "type": "string",
         "enum": [
           "REGISTER",
-          "INVITE_TEACHER",
-          "INVITE_ADMIN",
           "PASSWORD_RESET",
           "EMAIL_CHANGE"
         ]
@@ -2785,9 +2851,7 @@
           "purpose": {
             "type": "string",
             "enum": [
-              "REGISTER",
-              "INVITE_TEACHER",
-              "INVITE_ADMIN"
+              "REGISTER"
             ]
           }
         },

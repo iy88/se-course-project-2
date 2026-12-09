@@ -29,21 +29,23 @@ public class AccountSessionService {
     private final SessionGuardStore guards;
     private final SessionRedis redis;
     private final SessionSettings settings;
+    private final AccountRateLimitSettings rateLimits;
     private final TransactionTemplate transactions;
 
     public AccountSessionService(AccountIdentityProvider accounts, SessionGuardStore guards, SessionRedis redis,
-            SessionSettings settings, PlatformTransactionManager tx) {
+            SessionSettings settings, AccountRateLimitSettings rateLimits, PlatformTransactionManager tx) {
         this.accounts = accounts;
         this.guards = guards;
         this.redis = redis;
         this.settings = settings;
+        this.rateLimits = rateLimits;
         transactions = new TransactionTemplate(tx);
     }
 
     public EntryTokenCodec.Entry entry(String ip, String cookie) {
         requireEntryKey();
         try {
-            rateLimited(redis.limit(List.of(quota("entry-ip", ip, 60)), 60_000));
+            rateLimited(redis.verificationLimit(List.of(timed(AccountRateLimitSettings.Bucket.ENTRY_IP, ip))));
         } catch (SessionAccess.Unavailable failure) {
             throw dependencyUnavailable();
         }
@@ -55,8 +57,10 @@ public class AccountSessionService {
         String nonce = verifiedEntry(entry, csrf).orElseThrow(AccountSessionService::csrfFailure);
         var identityProvider = accounts.requireAvailable();
         String normalized = identityProvider.normalizeEmail(email);
-        rateLimited(redis.limit(List.of(quota("login-ip", ip, 60), quota("login-email", normalized, 10),
-                quota("login-entry", nonce, 10)), 600_000));
+        rateLimited(redis.verificationLimit(List.of(
+                timed(AccountRateLimitSettings.Bucket.LOGIN_IP, ip),
+                timed(AccountRateLimitSettings.Bucket.LOGIN_EMAIL, normalized),
+                timed(AccountRateLimitSettings.Bucket.LOGIN_ENTRY, nonce))));
 
         requireIndependentCommit();
         var session = new Credentials(EntryTokenCodec.randomToken(), EntryTokenCodec.randomToken());
@@ -229,8 +233,10 @@ public class AccountSessionService {
         }
     }
 
-    private static SessionRedis.Quota quota(String kind, String key, int maximum) {
-        return new SessionRedis.Quota(kind + ":" + EntryTokenCodec.digest(key), maximum);
+    private SessionRedis.TimedQuota timed(AccountRateLimitSettings.Bucket bucket, String key) {
+        var rule = rateLimits.rule(bucket);
+        return new SessionRedis.TimedQuota(bucket.name().toLowerCase(java.util.Locale.ROOT) + ":"
+                + EntryTokenCodec.digest(key), rule.maximum(), rule.window().toMillis());
     }
 
     private static void rateLimited(long seconds) {

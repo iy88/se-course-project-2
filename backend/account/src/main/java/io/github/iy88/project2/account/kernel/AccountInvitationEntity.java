@@ -105,6 +105,14 @@ public class AccountInvitationEntity {
         invitationStatus = "EXPIRED";
     }
 
+    public void cancel() {
+        invitationStatus = "CANCELLED";
+    }
+
+    public void renew(Instant newExpiry) {
+        expiresAt = newExpiry;
+    }
+
     public void accept(UUID accountId, Instant timestamp) {
         invitationStatus = "ACCEPTED";
         acceptedAccountId = accountId;
