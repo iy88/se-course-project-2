@@ -10,7 +10,6 @@ import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
 import java.time.Clock;
-import java.time.Duration;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
@@ -43,11 +42,13 @@ public class AccountVerificationMessaging implements AutoCloseable {
         this.verificationSettings = verificationSettings;
         this.runtimeSettings = runtimeSettings;
         publisher = new OutboxPublisher(outbox.store(),
-                new OutboxRabbitTransport(new RabbitPublisher(publishConnection), Duration.ofSeconds(3)), codec);
+                new OutboxRabbitTransport(new RabbitPublisher(publishConnection),
+                        runtimeSettings.publishConfirmTimeout()), codec);
         consumer = new RabbitPushConsumer(consumeConnection);
     }
 
-    @Scheduled(fixedDelay = 1000, scheduler = "accountVerificationScheduler")
+    @Scheduled(fixedDelayString = "${ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS:1000}",
+            scheduler = "accountVerificationScheduler")
     void publishDue() {
         // Recovery for retries and notifications missed while the listener was disconnected.
         publishImmediately();
@@ -93,7 +94,8 @@ public class AccountVerificationMessaging implements AutoCloseable {
         }
     }
 
-    @Scheduled(fixedDelay = 60000, scheduler = "accountVerificationScheduler")
+    @Scheduled(fixedDelayString = "${ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS:60000}",
+            scheduler = "accountVerificationScheduler")
     void cleanup() {
         store.cleanExpired(clock.instant(), verificationSettings.expiredVerificationRetention());
     }

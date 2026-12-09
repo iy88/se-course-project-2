@@ -182,3 +182,55 @@ test("管理员激活与重新获取链接", async ({ page }) => {
   await page.getByRole("heading", { name: "管理员登录" }).waitFor();
   await shot(page, "27-admin-activated");
 });
+
+async function invitationCancellation(page) {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/invite-teacher");
+  const row = page
+    .getByRole("table", { name: "教师邀请记录" })
+    .locator("tbody tr")
+    .filter({ hasText: "expired.teacher@example.test" });
+  await row.getByRole("button", { name: "取消邀请" }).click();
+  await page.getByRole("dialog", { name: "取消教师邀请？" }).waitFor();
+  return row;
+}
+
+test("管理端找回密码与邀请取消（桌面）", async ({ page }) => {
+  await mockAdminApi(page);
+  await page.goto("/forgot-password");
+  await page.getByRole("heading", { name: "找回密码" }).waitFor();
+  await shot(page, "28-admin-password-recovery-desktop");
+
+  const row = await invitationCancellation(page);
+  await shot(page, "29-invitation-cancel-confirm-desktop");
+  await page
+    .getByRole("dialog", { name: "取消教师邀请？" })
+    .getByRole("button", { name: "确认取消" })
+    .click();
+  await row.getByText("已取消").waitFor();
+  await shot(page, "30-invitation-cancel-result-desktop");
+});
+
+test.describe("移动端管理界面", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true });
+
+  test("管理端找回密码与邀请取消（移动）", async ({ page }) => {
+    await mockAdminApi(page);
+    await page.goto("/forgot-password");
+    await page.getByRole("heading", { name: "找回密码" }).waitFor();
+    await shot(page, "31-admin-password-recovery-mobile");
+
+    const row = await invitationCancellation(page);
+    await shot(page, "32-invitation-cancel-confirm-mobile");
+    await page
+      .getByRole("dialog", { name: "取消教师邀请？" })
+      .getByRole("button", { name: "确认取消" })
+      .click();
+    await row.getByText("已取消").waitFor();
+    await page
+      .getByRole("region", { name: "教师邀请记录" })
+      .evaluate((region) => region.scrollTo({ left: 0 }));
+    await shot(page, "33-invitation-cancel-result-mobile");
+  });
+});

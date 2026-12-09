@@ -1,7 +1,7 @@
 import { toast } from "@project2/ui/notifications";
 import { BackLinkLabel } from "@project2/ui/shell";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { components } from "@project2/api-client";
 import { Pagination } from "../components/Pagination";
 import { RefreshButton } from "../components/RefreshButton";
@@ -17,6 +17,69 @@ import { invitationStatuses, pageSizes, type InvitationSearch } from "../search"
 
 type InvitationPage = components["schemas"]["TeacherInvitationViewPage"];
 type InvitationStatus = components["schemas"]["TeacherInvitationStatus"];
+type TeacherInvitation = components["schemas"]["TeacherInvitation"];
+
+function CancelInvitationDialog({
+  invitation,
+  onClosed,
+}: {
+  invitation: TeacherInvitation | null;
+  onClosed: () => void;
+}) {
+  const cancel = useCancelTeacherInvitation();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
+
+  useEffect(() => {
+    if (!invitation) return;
+    if (!dialog.current?.open) dialog.current?.showModal();
+    keepButton.current?.focus();
+  }, [invitation]);
+
+  function confirm() {
+    if (!invitation) return;
+    cancel.mutate(invitation.invitationId, {
+      onSuccess: () => dialog.current?.close(),
+    });
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      className="confirm-dialog"
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      onClose={onClosed}
+    >
+      <div className="confirm-dialog-card">
+        <h3 id={titleId}>取消教师邀请？</h3>
+        <p id={descriptionId}>
+          确定取消 {invitation?.email} 的教师邀请吗？取消后旧链接将不能激活或补发。
+        </p>
+        <div className="confirm-dialog-actions">
+          <button
+            type="button"
+            className="button"
+            ref={keepButton}
+            onClick={() => dialog.current?.close()}
+          >
+            保持邀请
+          </button>
+          <button
+            type="button"
+            className="button button-danger"
+            disabled={cancel.isPending}
+            onClick={confirm}
+          >
+            {cancel.isPending ? "正在取消…" : "确认取消"}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
 
 function InvitationFilterForm({
   search,
@@ -69,7 +132,9 @@ function InvitationRows({
   onPage: (next: number) => void;
   onSize: (next: number) => void;
 }) {
-  const cancel = useCancelTeacherInvitation();
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const tableRegion = useRef<HTMLDivElement>(null);
+  const [cancellation, setCancellation] = useState<TeacherInvitation | null>(null);
 
   return (
     <>
@@ -78,6 +143,7 @@ function InvitationRows({
         role="region"
         aria-labelledby="teacher-invitations-caption"
         tabIndex={0}
+        ref={tableRegion}
       >
         <table className="table">
           <caption id="teacher-invitations-caption" className="visually-hidden">
@@ -110,24 +176,16 @@ function InvitationRows({
                     >
                       查看账号
                     </Link>
-                  ) : invitation.invitationStatus === "PENDING" ? (
+                  ) : invitation.cancellable ? (
                     <button
                       type="button"
                       className="link-button"
-                      disabled={cancel.isPending && cancel.variables === invitation.invitationId}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `确定取消 ${invitation.email} 的教师邀请吗？取消后旧链接将不能激活或补发。`,
-                          )
-                        ) {
-                          cancel.mutate(invitation.invitationId);
-                        }
+                      onClick={(event) => {
+                        trigger.current = event.currentTarget;
+                        setCancellation(invitation);
                       }}
                     >
-                      {cancel.isPending && cancel.variables === invitation.invitationId
-                        ? "正在取消…"
-                        : "取消邀请"}
+                      取消邀请
                     </button>
                   ) : (
                     "—"
@@ -138,6 +196,17 @@ function InvitationRows({
           </tbody>
         </table>
       </div>
+      <CancelInvitationDialog
+        invitation={cancellation}
+        onClosed={() => {
+          setCancellation(null);
+          if (trigger.current?.isConnected) {
+            trigger.current.focus({ preventScroll: true });
+          } else {
+            tableRegion.current?.focus({ preventScroll: true });
+          }
+        }}
+      />
       <Pagination
         page={page.page}
         size={page.size}

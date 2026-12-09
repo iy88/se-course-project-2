@@ -1,6 +1,7 @@
 package io.github.iy88.project2.account.security;
 
 import io.github.iy88.project2.account.kernel.AccountEntity;
+import io.github.iy88.project2.account.kernel.AccountInvitationEntity;
 import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
 import io.github.iy88.project2.account.kernel.AccountLifecycleRules;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.Role;
@@ -73,20 +74,31 @@ class AccountSecurityAccountsAdapter implements AccountSecurityAccounts {
     }
 
     @Override
+    public Optional<Invitation> findRenewableInvitation(String email, AccountEmailCodes.Purpose purpose,
+            UUID invitationId, Instant now, Instant retainedAfter) {
+        return renewableInvitation(email, purpose, invitationId, now, retainedAfter, false)
+                .map(invitation -> new Invitation(invitation.id(), invitation.expiresAt()));
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<Invitation> renewExpiredInvitation(String email, AccountEmailCodes.Purpose purpose,
-            UUID invitationId, Instant now, Instant expiresAt) {
-        var role = invitationRole(purpose);
-        var invitation = accounts.openInvitation(email, true)
-                .filter(item -> item.id().equals(invitationId) && item.role() == role)
-                .filter(item -> !item.expiresAt().isAfter(now))
-                .filter(item -> accounts.accountByEmail(email, false).isEmpty())
-                .orElse(null);
+            UUID invitationId, Instant now, Instant retainedAfter, Instant expiresAt) {
+        var invitation = renewableInvitation(email, purpose, invitationId, now, retainedAfter, true).orElse(null);
         if (invitation == null) {
             return Optional.empty();
         }
         invitation.renew(expiresAt);
         return Optional.of(new Invitation(invitation.id(), invitation.expiresAt()));
+    }
+
+    private Optional<AccountInvitationEntity> renewableInvitation(String email, AccountEmailCodes.Purpose purpose,
+            UUID invitationId, Instant now, Instant retainedAfter, boolean lock) {
+        var role = invitationRole(purpose);
+        return accounts.openInvitation(email, lock)
+                .filter(item -> item.id().equals(invitationId) && item.role() == role)
+                .filter(item -> !item.expiresAt().isAfter(now) && item.expiresAt().isAfter(retainedAfter))
+                .filter(item -> accounts.accountByEmail(email, false).isEmpty());
     }
 
     @Override

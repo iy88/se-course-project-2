@@ -206,6 +206,25 @@ p {
   color: var(--muted);
 }
 
+.button-danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.button-danger:hover:not(:disabled) {
+  border-color: #912018;
+  background: #912018;
+  color: #ffffff;
+}
+
+.button-danger:disabled {
+  border-color: var(--line);
+  background: var(--bg);
+  color: var(--muted);
+}
+
 .link,
 .link-button {
   text-decoration: none;
@@ -256,6 +275,45 @@ p {
   background: var(--brand-50);
   border: 1px solid #d6e0fb;
   color: var(--brand-strong);
+}
+
+.confirm-dialog {
+  width: min(440px, calc(100vw - 2rem));
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+}
+
+.confirm-dialog::backdrop {
+  background: rgb(16 32 58 / 48%);
+}
+
+.confirm-dialog-card {
+  display: grid;
+  gap: 1rem;
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 24px 64px rgb(16 32 58 / 24%);
+}
+
+.confirm-dialog-card h3 {
+  font-size: 1.1rem;
+}
+
+.confirm-dialog-card p {
+  color: var(--ink-soft);
+  line-height: 1.7;
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
 }
 
 /* Floating results: submit outcomes and rate limits never move the form they came from. */
@@ -420,6 +478,18 @@ p {
 
   .panel {
     padding: 1.15rem;
+  }
+
+  .confirm-dialog-card {
+    padding: 1.15rem;
+  }
+
+  .confirm-dialog-actions {
+    flex-direction: column-reverse;
+  }
+
+  .confirm-dialog-actions .button {
+    width: 100%;
   }
 
   .detail-row {

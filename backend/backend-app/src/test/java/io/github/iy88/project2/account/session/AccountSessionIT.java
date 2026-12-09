@@ -162,7 +162,11 @@ class AccountSessionIT {
                     .thenReturn(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
             MockMvc mvc = build(fixture, fixture.redis, account);
             String[] context = entry(mvc);
-            for (int attempt = 0; attempt < 10; attempt++) {
+            var defaults = AccountRateLimitSettings.defaults();
+            int loginLimit = java.util.stream.Stream.of(AccountRateLimitSettings.Bucket.LOGIN_IP,
+                            AccountRateLimitSettings.Bucket.LOGIN_EMAIL, AccountRateLimitSettings.Bucket.LOGIN_ENTRY)
+                    .mapToInt(bucket -> defaults.rule(bucket).maximum()).min().orElseThrow();
+            for (int attempt = 0; attempt < loginLimit; attempt++) {
                 login(mvc, context).andExpect(status().isUnauthorized());
             }
             login(mvc, context).andExpect(status().isTooManyRequests())

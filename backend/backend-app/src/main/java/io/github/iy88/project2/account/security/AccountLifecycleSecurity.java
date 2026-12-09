@@ -109,9 +109,19 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
     @Override
     public Optional<InvitationState> invitationState(String token) {
         Instant now = now();
-        return retainedInvitation(token)
-                .map(row -> new InvitationState(row.email(), row.purpose(), row.invitationId(), row.expiresAt(),
-                        !row.expiresAt().isAfter(now)));
+        var retained = retainedInvitation(token).orElse(null);
+        if (retained == null) {
+            return Optional.empty();
+        }
+        var state = new InvitationState(retained.email(), retained.purpose(), retained.invitationId(),
+                retained.expiresAt(), !retained.expiresAt().isAfter(now));
+        if (!state.expired()) {
+            return Optional.of(state);
+        }
+        var provider = accounts.getIfAvailable();
+        return provider != null && provider.findRenewableInvitation(retained.email(), retained.purpose(),
+                        retained.invitationId(), now, now.minus(verificationSettings.expiredVerificationRetention()))
+                .isPresent() ? Optional.of(state) : Optional.empty();
     }
 
     @Override
@@ -134,7 +144,8 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         var provider = requireAccounts();
         provider.lockEmail(normalized);
         var renewed = provider.renewExpiredInvitation(normalized, retained.purpose(), retained.invitationId(),
-                now, now.plus(verificationSettings.invitationTtl()));
+                now, now.minus(verificationSettings.expiredVerificationRetention()),
+                now.plus(verificationSettings.invitationTtl()));
         if (renewed.isEmpty()) {
             return 0;
         }

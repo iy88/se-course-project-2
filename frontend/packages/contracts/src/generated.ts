@@ -829,6 +829,8 @@ export interface components {
             /** Format: email */
             email: string;
             invitationStatus: components["schemas"]["TeacherInvitationStatus"];
+            /** @description Whether the underlying invitation is still pending and may be cancelled, including after its display status becomes EXPIRED. */
+            cancellable: boolean;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */

@@ -123,7 +123,7 @@ public class AccountInvitationEntity {
         var effectiveStatus = "PENDING".equals(invitationStatus) && !expiresAt.isAfter(now)
                 ? AccountLifecycleViews.TeacherInvitationStatus.EXPIRED
                 : AccountLifecycleViews.TeacherInvitationStatus.valueOf(invitationStatus);
-        return new AccountLifecycleViews.TeacherInvitation(id, email, effectiveStatus, createdAt, expiresAt,
-                acceptedAt, acceptedAccountId);
+        return new AccountLifecycleViews.TeacherInvitation(id, email, effectiveStatus,
+                "PENDING".equals(invitationStatus), createdAt, expiresAt, acceptedAt, acceptedAccountId);
     }
 }

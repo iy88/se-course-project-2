@@ -173,6 +173,7 @@ function seedInvitations() {
       invitationId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
       email: "pending.teacher@example.test",
       invitationStatus: "PENDING",
+      cancellable: true,
       createdAt: "2026-12-06T02:00:00Z",
       expiresAt: "2026-12-07T08:00:00Z",
     },
@@ -180,6 +181,7 @@ function seedInvitations() {
       invitationId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
       email: "teacher.invited@example.test",
       invitationStatus: "ACCEPTED",
+      cancellable: false,
       createdAt: "2026-11-20T02:00:00Z",
       expiresAt: "2026-11-21T02:00:00Z",
       acceptedAt: "2026-11-20T03:00:00Z",
@@ -189,6 +191,7 @@ function seedInvitations() {
       invitationId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000003",
       email: "expired.teacher@example.test",
       invitationStatus: "EXPIRED",
+      cancellable: true,
       createdAt: "2026-11-18T02:00:00Z",
       expiresAt: "2026-11-19T02:00:00Z",
     },
@@ -196,6 +199,7 @@ function seedInvitations() {
       invitationId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000004",
       email: "cancelled.teacher@example.test",
       invitationStatus: "CANCELLED",
+      cancellable: false,
       createdAt: "2026-11-17T02:00:00Z",
       expiresAt: "2026-11-18T02:00:00Z",
     },
@@ -455,6 +459,7 @@ function inviteTeacher(state, request) {
     invitationId: `aaaaaaaa-aaaa-4aaa-8aaa-00000000000${state.invitations.length + 1}`,
     email,
     invitationStatus: "PENDING",
+    cancellable: true,
     createdAt: now(),
     expiresAt: new Date(Date.parse(now()) + INVITATION_TTL_MS).toISOString(),
   };
@@ -490,10 +495,11 @@ function cancelTeacherInvitation(state, request, params) {
   const invitation = state.invitations.find((row) => row.invitationId === params[0]);
   if (!invitation) return failure(404, "INVITATION_NOT_FOUND", "教师邀请不存在。");
   if (invitation.invitationStatus === "CANCELLED") return ok(200, invitation);
-  if (invitation.invitationStatus !== "PENDING") {
+  if (!invitation.cancellable) {
     return failure(409, "INVITATION_NOT_PENDING", "只有待激活的教师邀请可以取消。");
   }
   invitation.invitationStatus = "CANCELLED";
+  invitation.cancellable = false;
   return ok(200, invitation);
 }
 

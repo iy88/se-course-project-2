@@ -3220,6 +3220,10 @@
           "invitationStatus": {
             "$ref": "#/components/schemas/TeacherInvitationStatus"
           },
+          "cancellable": {
+            "type": "boolean",
+            "description": "Whether the underlying invitation is still pending and may be cancelled, including after its display status becomes EXPIRED."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -3241,6 +3245,7 @@
           "invitationId",
           "email",
           "invitationStatus",
+          "cancellable",
           "createdAt",
           "expiresAt"
         ]

@@ -327,6 +327,14 @@ class AccountPersistenceIT {
         assertThat(accounts.teacherInvitations(AccountLifecycleViews.TeacherInvitationStatus.EXPIRED, page).items())
                 .allSatisfy(value -> assertThat(value.invitationStatus())
                         .isEqualTo(AccountLifecycleViews.TeacherInvitationStatus.EXPIRED));
+        assertThat(accounts.teacherInvitations(AccountLifecycleViews.TeacherInvitationStatus.EXPIRED, page).items())
+                .filteredOn(value -> value.email().equals("lapsed-teacher@example.test"))
+                .singleElement()
+                .satisfies(value -> assertThat(value.cancellable()).isTrue());
+        assertThat(accounts.teacherInvitations(AccountLifecycleViews.TeacherInvitationStatus.EXPIRED, page).items())
+                .filteredOn(value -> value.email().equals("expired-teacher@example.test"))
+                .singleElement()
+                .satisfies(value -> assertThat(value.cancellable()).isFalse());
     }
 
     private static void assertConcurrentAvatarCleanup(AnnotationConfigApplicationContext context, JdbcTemplate jdbc)

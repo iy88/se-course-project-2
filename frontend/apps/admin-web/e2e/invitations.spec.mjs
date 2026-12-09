@@ -58,11 +58,33 @@ test.describe("教师邀请", () => {
       .getByRole("table", { name: "教师邀请记录" })
       .locator("tbody tr")
       .filter({ hasText: "pending.teacher@example.test" });
-    page.once("dialog", async (dialog) => {
-      expect(dialog.message()).toContain("取消后旧链接将不能激活或补发");
-      await dialog.accept();
-    });
     await row.getByRole("button", { name: "取消邀请" }).click();
+    const dialog = page.getByRole("dialog", { name: "取消教师邀请？" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("取消后旧链接将不能激活或补发");
+    await expect(dialog.getByRole("button", { name: "保持邀请" })).toBeFocused();
+    await dialog.getByRole("button", { name: "保持邀请" }).click();
+    await expect(dialog).toBeHidden();
+    await row.getByRole("button", { name: "取消邀请" }).click();
+    await dialog.getByRole("button", { name: "确认取消" }).click();
+    await expect(row.getByText("已取消")).toBeVisible();
+    await expect(row.getByRole("button", { name: "取消邀请" })).toHaveCount(0);
+  });
+
+  test("仍可补发的过期邀请也能从管理端取消", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.goto("/invite-teacher");
+    const row = page
+      .getByRole("table", { name: "教师邀请记录" })
+      .locator("tbody tr")
+      .filter({ hasText: "expired.teacher@example.test" });
+    await expect(row.getByText("已过期")).toBeVisible();
+    await row.getByRole("button", { name: "取消邀请" }).click();
+    await page
+      .getByRole("dialog", { name: "取消教师邀请？" })
+      .getByRole("button", { name: "确认取消" })
+      .click();
     await expect(row.getByText("已取消")).toBeVisible();
     await expect(row.getByRole("button", { name: "取消邀请" })).toHaveCount(0);
   });

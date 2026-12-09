@@ -14,6 +14,7 @@ import io.github.iy88.project2.account.verification.AccountEmailCodes;
 import io.github.iy88.project2.account.verification.AccountEmailCodes.Purpose;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -26,6 +27,56 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class AdminInvitationConcurrencyIT {
+    @Test
+    void expiredStatusIsOnlyShownWhileTheOriginalInvitationCanBeRenewed() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            var enrollment = fixture.bean(AccountEnrollment.class);
+            var invitation = enrollment.inviteTeacher(admin, "retention-status@example.test");
+            String token = token(fixture, invitation.invitationId());
+            var transactions = new TransactionTemplate(fixture.transactions());
+            expire(fixture, invitation.invitationId(), fixture.clock.instant().minusSeconds(60));
+
+            var view = transactions.execute(status -> fixture.bean(AccountLifecycleRepository.class)
+                    .invitation(invitation.invitationId(), false).orElseThrow()
+                    .view(fixture.clock.instant()));
+            assertThat(view.cancellable()).isTrue();
+            assertThat(fixture.bean(AccountEmailCodes.class).invitationState(token)).hasValueSatisfying(state -> {
+                assertThat(state.expired()).isTrue();
+                assertThat(state.invitationId()).isEqualTo(invitation.invitationId());
+            });
+
+            expire(fixture, invitation.invitationId(), fixture.clock.instant().minus(Duration.ofDays(2)));
+            assertThat(fixture.bean(AccountEmailCodes.class).invitationState(token)).isEmpty();
+        }
+    }
+
+    @Test
+    void expiredPendingInvitationCanBeCancelledAndCannotBeResent() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            var enrollment = fixture.bean(AccountEnrollment.class);
+            var invitation = enrollment.inviteTeacher(admin, "cancel-expired@example.test");
+            String token = token(fixture, invitation.invitationId());
+            expire(fixture, invitation.invitationId(), fixture.clock.instant().minusSeconds(60));
+            var security = fixture.bean(AccountEmailCodes.class);
+            assertThat(security.invitationState(token)).isPresent();
+
+            var transactions = new TransactionTemplate(fixture.transactions());
+            var cancelled = transactions.execute(status ->
+                    administration(fixture).cancelTeacherInvitation(admin, invitation.invitationId()));
+            assertThat(cancelled.invitationStatus().name()).isEqualTo("CANCELLED");
+            assertThat(cancelled.cancellable()).isFalse();
+            assertThat(security.invitationState(token)).isEmpty();
+
+            var entry = fixture.settings().entry().issue(fixture.clock.instant());
+            long resendAfterSeconds = transactions.execute(status -> security.resendExpiredInvitation(token,
+                    "cancel-expired@example.test", security.entryNonce(entry.cookie(), entry.csrf()),
+                    "127.0.0.1"));
+            assertThat(resendAfterSeconds).isZero();
+        }
+    }
+
     @Test
     void cancellationSerializesWithActivation() throws Exception {
         try (var fixture = SessionTestFixture.accountLifecycle()) {
@@ -168,6 +219,16 @@ class AdminInvitationConcurrencyIT {
                 SELECT count(*) FROM public.account_email_verification
                 WHERE invitation_id = ? AND consumed_at IS NULL AND revoked_at IS NULL
                 """, Integer.class, invitationId);
+    }
+
+    private static void expire(SessionTestFixture fixture, UUID invitationId, java.time.Instant expiresAt) {
+        var timestamp = Timestamp.from(expiresAt);
+        fixture.jdbc().update("""
+                UPDATE public.account_invitation SET created_at = ?, expires_at = ? WHERE id = ?
+                """, Timestamp.from(expiresAt.minusSeconds(60)), timestamp, invitationId);
+        fixture.jdbc().update("""
+                UPDATE public.account_email_verification SET expires_at = ? WHERE invitation_id = ?
+                """, timestamp, invitationId);
     }
 
     private static int count(SessionTestFixture fixture, String table, String column, String value) {

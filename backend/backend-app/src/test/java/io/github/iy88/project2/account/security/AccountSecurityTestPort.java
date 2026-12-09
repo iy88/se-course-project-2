@@ -75,17 +75,29 @@ final class AccountSecurityTestPort implements AccountSecurityAccounts {
     }
 
     @Override
+    public Optional<Invitation> findRenewableInvitation(String email, Purpose purpose, UUID invitationId,
+            Instant now, Instant retainedAfter) {
+        var current = invitations.get(purpose + ":" + email);
+        return current != null && current.invitationId().equals(invitationId)
+                && !current.expiresAt().isAfter(now) && current.expiresAt().isAfter(retainedAfter)
+                && findByEmail(email).isEmpty() ? Optional.of(current) : Optional.empty();
+    }
+
+    @Override
     public Optional<Invitation> renewExpiredInvitation(String email, Purpose purpose, UUID invitationId,
-            Instant now, Instant expiresAt) {
+            Instant now, Instant retainedAfter, Instant expiresAt) {
         String key = purpose + ":" + email;
-        var current = invitations.get(key);
-        if (current == null || !current.invitationId().equals(invitationId)
-                || current.expiresAt().isAfter(now) || findByEmail(email).isPresent()) {
+        var current = findRenewableInvitation(email, purpose, invitationId, now, retainedAfter);
+        if (current.isEmpty()) {
             return Optional.empty();
         }
         var renewed = new Invitation(invitationId, expiresAt);
         invitations.put(key, renewed);
         return Optional.of(renewed);
+    }
+
+    void cancel(UUID invitationId) {
+        invitations.entrySet().removeIf(entry -> entry.getValue().invitationId().equals(invitationId));
     }
 
     @Override

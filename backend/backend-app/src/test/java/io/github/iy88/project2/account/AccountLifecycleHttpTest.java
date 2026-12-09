@@ -232,10 +232,10 @@ class AccountLifecycleHttpTest {
         when(accounts.search(any(), any(), any(), any(), any())).thenReturn(new ResultPage<>(List.of(view), 1, 20, 1));
         when(accounts.get(STUDENT)).thenReturn(view);
         when(accounts.setStatus(eq(ADMIN), eq(STUDENT), any(), eq(1L), any())).thenReturn(view);
-        var pending = new TeacherInvitation(RECORD, EMAIL, TeacherInvitationStatus.PENDING, NOW, NOW.plusSeconds(3600),
-                null, null);
+        var pending = new TeacherInvitation(RECORD, EMAIL, TeacherInvitationStatus.PENDING, true, NOW,
+                NOW.plusSeconds(3600), null, null);
         when(accounts.teacherInvitations(any(), any())).thenReturn(new ResultPage<>(List.of(pending), 1, 20, 1));
-        var cancelled = new TeacherInvitation(RECORD, EMAIL, TeacherInvitationStatus.CANCELLED, NOW,
+        var cancelled = new TeacherInvitation(RECORD, EMAIL, TeacherInvitationStatus.CANCELLED, false, NOW,
                 NOW.plusSeconds(3600), null, null);
         when(accounts.cancelTeacherInvitation(ADMIN, RECORD)).thenReturn(cancelled);
         when(enrollment.inviteTeacher(ADMIN, EMAIL)).thenReturn(pending);
@@ -257,7 +257,8 @@ class AccountLifecycleHttpTest {
                         .param("invitationStatus", "PENDING").param("sort", "createdAt,desc"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].email").value(EMAIL))
-                .andExpect(jsonPath("$.items[0].invitationStatus").value("PENDING"));
+                .andExpect(jsonPath("$.items[0].invitationStatus").value("PENDING"))
+                .andExpect(jsonPath("$.items[0].cancellable").value(true));
         verify(accounts).teacherInvitations(eq(TeacherInvitationStatus.PENDING), any());
         mvc.perform(get(ADMIN_ACCOUNTS + "/" + STUDENT + "/avatar").cookie(session("admin")))
                 .andExpect(status().isOk())
@@ -266,7 +267,8 @@ class AccountLifecycleHttpTest {
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.invitationId").value(RECORD.toString()));
         mvc.perform(write(post(ADMIN_ACCOUNTS + "/teachers/" + RECORD + "/cancel"), "admin", "{}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.invitationStatus").value("CANCELLED"));
+                .andExpect(jsonPath("$.invitationStatus").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancellable").value(false));
         mvc.perform(write(post(ADMIN_ACCOUNTS + "/" + STUDENT + "/disable"), "admin", "{\"expectedRevision\":1}"))
                 .andExpect(status().isOk());
         mvc.perform(write(post(ADMIN_ACCOUNTS + "/" + STUDENT + "/enable"), "admin", "{\"expectedRevision\":1}"))

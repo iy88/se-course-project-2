@@ -15,8 +15,10 @@ public interface AccountSecurityAccounts {
     void changePassword(UUID accountId, String newPassword);
     void changeEmail(UUID accountId, String newEmail);
     Optional<Invitation> findActiveInvitation(String email, AccountEmailCodes.Purpose purpose);
+    Optional<Invitation> findRenewableInvitation(String email, AccountEmailCodes.Purpose purpose,
+            UUID invitationId, Instant now, Instant retainedAfter);
     Optional<Invitation> renewExpiredInvitation(String email, AccountEmailCodes.Purpose purpose,
-            UUID invitationId, Instant now, Instant expiresAt);
+            UUID invitationId, Instant now, Instant retainedAfter, Instant expiresAt);
     boolean emailUnavailable(String email);
     void lockEmail(String email);
 

@@ -60,7 +60,7 @@ public final class AccountLifecycleViews {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record TeacherInvitation(UUID invitationId, String email, TeacherInvitationStatus invitationStatus,
-            Instant createdAt, Instant expiresAt, Instant acceptedAt, UUID acceptedAccountId) {}
+            boolean cancellable, Instant createdAt, Instant expiresAt, Instant acceptedAt, UUID acceptedAccountId) {}
 
     public record ResultPage<T>(List<T> items, int page, int size, long total) {}
 

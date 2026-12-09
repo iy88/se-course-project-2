@@ -132,6 +132,7 @@ export const accountLifecycleFixtures = {
     invitationId: "76d32f83-17b1-41fa-9d57-c29bb92ce104",
     email: "teacher.new@example.test",
     invitationStatus: "PENDING",
+    cancellable: true,
     createdAt,
     expiresAt,
   } satisfies Schema["TeacherInvitation"],
