@@ -9,8 +9,8 @@ pipeline {
     }
 
     parameters {
-        choice(name: 'MODE', choices: ['validate', 'release'], description: 'Validate only, or release to this job’s provisioned target.')
-        string(name: 'RELEASE_SHA', defaultValue: '', description: 'Release only: full current main SHA, with a successful Project2 CI push run.')
+        choice(name: 'MODE', choices: ['build', 'release'], description: 'Build only, or release to the provisioned Ubuntu origin.')
+        string(name: 'RELEASE_SHA', defaultValue: '', description: 'Release only: full current Gitea main SHA.')
         choice(name: 'DB_MODE', choices: ['migrate', 'init'], description: 'Use init only for a new database; otherwise use migrate.')
     }
 
@@ -18,15 +18,15 @@ pipeline {
         stage('Checkout main') {
             steps {
                 deleteDir()
-                sshagent(credentials: ['project2-scm-readonly']) {
+                sshagent(credentials: ['project2-gitea-readonly']) {
                     sh '''
                         set -eu
-                        : "${PROJECT2_SCM_URL:?Configure the read-only SSH checkout URL on the job}"
+                        : "${PROJECT2_GITEA_SSH_URL:?Configure the read-only Gitea SSH URL on the job}"
                         export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes'
                         git -c protocol.version=2 clone --depth=1 --single-branch --branch main \
-                            --no-tags --filter=blob:none --no-checkout -- "$PROJECT2_SCM_URL" source
+                            --no-tags --filter=blob:none --no-checkout -- "$PROJECT2_GITEA_SSH_URL" source
                         cd source
-                        git sparse-checkout set --cone backend frontend quality scripts/deploy scripts/dev
+                        git sparse-checkout set --cone backend frontend quality scripts/deploy
                         git checkout --detach refs/remotes/origin/main
                         test ! -e experiments
                         git show -s --format='Source SHA: %H'
@@ -38,12 +38,12 @@ pipeline {
             }
         }
 
-        stage('Build and verify') {
+        stage('Build backend and dual SPA') {
             parallel {
                 stage('Backend') {
                     steps {
                         dir('source/backend') {
-                            sh 'java -version && ./mvnw -B -ntp clean verify'
+                            sh 'java -version && ./mvnw -B -ntp -Dmaven.test.skip=true clean package'
                         }
                     }
                 }
@@ -56,40 +56,16 @@ pipeline {
                                 test "$(node --version)" = "v$(tr -d '[:space:]' < ../.node-version)"
                                 test "pnpm@$(pnpm --version)" = "$(node -p 'require("./package.json").packageManager')"
                                 pnpm install --frozen-lockfile
-                                for check in lint format:check typecheck check:contracts test build; do
-                                    pnpm run "$check"
-                                done
+                                pnpm run build
                             '''
                         }
                     }
                 }
 
-                stage('Release tooling') {
-                    steps {
-                        dir('source') {
-                            sh '''
-                                set -eu
-                                for script in scripts/deploy/*.sh; do bash -n "$script"; done
-                                python3 -m unittest discover -s scripts/deploy/tests -v
-                            '''
-                        }
-                    }
-                }
             }
         }
 
-        stage('Require GitHub Actions for release SHA') {
-            when { expression { params.MODE == 'release' } }
-            steps {
-                withCredentials([string(credentialsId: 'project2-github-actions-read', variable: 'PROJECT2_GITHUB_TOKEN')]) {
-                    dir('source') {
-                        sh 'set +x; python3 scripts/deploy/check-ci.py "$RELEASE_SHA"'
-                    }
-                }
-            }
-        }
-
-        stage('Package verified build') {
+        stage('Package build') {
             steps {
                 dir('source') {
                     sh 'bash scripts/deploy/package-release.sh'

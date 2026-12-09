@@ -1,11 +1,16 @@
-# Include this file once in the http context. Install the snippets under /etc/nginx/project2.
+# Install on ubuntu-pve. The local frpc target is 127.0.0.1:18090.
 include /etc/nginx/project2/active.conf;
 
 server {
-    listen 443 ssl;
-    server_name courses.example.test;
-    ssl_certificate /path/to/user/fullchain.pem;
-    ssl_certificate_key /path/to/user/privkey.pem;
+    listen 127.0.0.1:18090 default_server;
+    server_name _;
+    return 444;
+}
+
+server {
+    listen 127.0.0.1:18090;
+    server_name kejian.iy88.site;
+    include /etc/nginx/project2/project2-frp-origin.conf;
     if ($project2_maintenance) { return 503; }
     root $project2_release_root/user-web;
     include /etc/nginx/project2/project2-spa.conf;
@@ -13,10 +18,9 @@ server {
 }
 
 server {
-    listen 443 ssl;
-    server_name admin.example.test;
-    ssl_certificate /path/to/admin/fullchain.pem;
-    ssl_certificate_key /path/to/admin/privkey.pem;
+    listen 127.0.0.1:18090;
+    server_name admin.kejian.iy88.site;
+    include /etc/nginx/project2/project2-frp-origin.conf;
     if ($project2_maintenance) { return 503; }
     root $project2_release_root/admin-web;
     include /etc/nginx/project2/project2-spa.conf;

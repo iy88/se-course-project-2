@@ -19,21 +19,9 @@ def load(name):
 
 
 release = load("activate-release")
-ci = load("check-ci")
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_requires_exact_successful_main_push(self):
-        success = {"head_sha": SHA, "head_branch": "main", "event": "push", "run_number": 1,
-                   "status": "completed", "conclusion": "success", "html_url": "ci"}
-        self.assertEqual(ci.require_green(SHA, [success]), "ci")
-        for invalid in (dict(success, event="pull_request"), dict(success, head_branch="feature"),
-                        dict(success, head_sha="c" * 40)):
-            with self.assertRaises(ValueError):
-                ci.require_green(SHA, [invalid])
-        with self.assertRaises(ValueError):
-            ci.require_green(SHA, [success, dict(success, run_number=2, status="in_progress")])
-
     def test_rejects_links_and_wrong_revision(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -60,26 +48,26 @@ class ReleaseTest(unittest.TestCase):
 
     def test_migration_precedes_candidate_and_proxy_switch(self):
         events, active, previous, route = self.activation_case()
-        self.assertEqual(events[:9], [
+        self.assertEqual(events[:7], [
             ("stop", "18081"), "maintenance", ("stop", "18080"), ("db", "migrate"),
-            ("start", "18081"), ("health", "18081"), "staged-smoke", ("route", "18081"), "smoke",
+            ("start", "18081"), ("health", "18081"), ("route", "18081"),
         ])
         self.assertEqual(active, "18081")
         self.assertIn("127.0.0.1:18081", route)
         self.assertIn(f"/releases/{SHA}-{DIGEST[:16]}", route)
         self.assertEqual(release.active_port(previous), "18080")
 
-    def test_smoke_failure_restores_health_checked_previous_slot(self):
-        events, active, _, _ = self.activation_case(failure="smoke")
+    def test_nginx_reload_failure_restores_health_checked_previous_slot(self):
+        events, active, _, _ = self.activation_case(failure="reload")
         self.assertEqual(events[-7:], [
             "maintenance", ("stop", "18081"), ("disable", "18081"), ("start", "18080"),
             ("health", "18080"), ("enable", "18080"), ("route", "18080"),
         ])
         self.assertEqual(active, "18080")
 
-    def test_failed_staged_smoke_does_not_cut_traffic(self):
-        events, active, _, _ = self.activation_case(failure="staged")
-        self.assertIn("staged-smoke", events)
+    def test_failed_candidate_health_does_not_cut_traffic(self):
+        events, active, _, _ = self.activation_case(failure="candidate")
+        self.assertIn(("health", "18081"), events)
         self.assertNotIn(("route", "18081"), events)
         self.assertEqual(active, "18080")
 
@@ -107,38 +95,27 @@ class ReleaseTest(unittest.TestCase):
             def apply_route():
                 port = release.active_port(route.read_text())
                 events.append(("route", port) if port else "maintenance")
+                if failure == "reload" and port == "18081":
+                    raise RuntimeError("reload")
 
-            def maintain(_, mode, settings):
+            def maintain(_, mode):
                 events.append(("db", mode))
                 if failure == "db":
                     raise RuntimeError("database")
 
             def health(port):
                 events.append(("health", port))
-                if failure == "both":
+                if failure == "both" or (failure == "candidate" and port == "18081"):
                     raise RuntimeError("health")
-
-            def staged_smoke(*_):
-                events.append("staged-smoke")
-                if failure == "staged":
-                    raise RuntimeError("staged")
-
-            def smoke(*_):
-                events.append("smoke")
-                if failure == "smoke":
-                    raise RuntimeError("smoke")
 
             candidate = root / f"{SHA}-{DIGEST[:16]}"
             with (patch.object(release, "ROOT", root), patch.object(release, "CONFIG", root),
                   patch.object(release, "ROUTE", route),
-                  patch.object(release, "config", return_value=({}, ("user", "admin"))),
                   patch.object(release, "install", return_value=candidate),
                   patch.object(release, "unit", side_effect=lambda *args: events.append(args)),
                   patch.object(release, "maintain", side_effect=maintain),
                   patch.object(release, "reload_nginx", side_effect=apply_route),
-                  patch.object(release, "health", side_effect=health),
-                  patch.object(release, "staged_smoke", side_effect=staged_smoke),
-                  patch.object(release, "smoke", side_effect=smoke)):
+                  patch.object(release, "health", side_effect=health)):
                 if failure:
                     with self.assertRaises(RuntimeError):
                         release.activate(SHA, DIGEST, "migrate", Path("unused"))

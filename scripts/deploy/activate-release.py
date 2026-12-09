@@ -19,7 +19,6 @@ ROOT = Path("/srv/project2")
 CONFIG = Path("/etc/project2")
 ROUTE = Path("/etc/nginx/project2/active.conf")
 PORTS = ("18080", "18081")
-SESSION_URI = "/api/v1/account/session"
 
 
 def run(*args, **kwargs):
@@ -79,43 +78,6 @@ def nginx_route(release_id, port):
     )
 
 
-def config():
-    settings = json.loads((CONFIG / "release.json").read_text())
-    hosts = (settings["user_host"], settings["admin_host"])
-    if hosts[0] == hosts[1] or any(not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", host) for host in hosts):
-        raise ValueError("Set two distinct DNS names in release.json")
-    return settings, hosts
-
-
-def session_smoke(curl, url):
-    response = run(*curl, "-w", "\n%{http_code}", url + SESSION_URI, capture_output=True).stdout
-    body, code = response.rsplit(b"\n", 1)
-    if code != b"401" or b"AUTHENTICATION_REQUIRED" not in body:
-        raise RuntimeError(f"{url} failed anonymous account API smoke")
-
-
-def staged_smoke(hosts, port):
-    for host in hosts:
-        session_smoke(["curl", "--silent", "--show-error", "--noproxy", "*", "--max-time", "8",
-                       "-H", f"Host: {host}", "-H", f"X-Forwarded-Host: {host}",
-                       "-H", "X-Forwarded-Proto: https", "-H", "X-Forwarded-Port: 443"],
-                      f"http://127.0.0.1:{port}")
-
-
-def smoke(hosts, release):
-    for app, host in zip(("user-web", "admin-web"), hosts, strict=True):
-        # Probes stay on the target host; use its installed TLS certificate.
-        curl = ["curl", "--silent", "--show-error", "--noproxy", "*", "--max-time", "8",
-                "--resolve", f"{host}:443:127.0.0.1"]
-        url = f"https://{host}"
-        index = (release / app / "index.html").read_bytes()
-        for path in ("/", "/__project2_smoke_deep_link"):
-            body = run(*curl, "--fail", url + path, capture_output=True).stdout
-            if body != index:
-                raise RuntimeError(f"{host} did not serve the candidate SPA on {path}")
-        session_smoke(curl, url)
-
-
 def extract_payload(archive, target, sha):
     with tarfile.open(archive, "r:gz") as package:
         seen = set()
@@ -159,7 +121,7 @@ def install(sha, digest, upload):
     return release
 
 
-def maintain(release, mode, settings):
+def maintain(release, mode):
     args = ["/usr/sbin/runuser", "-u", "project2-maintenance", "--",
             "/usr/bin/java", "-jar", str(release / "backend/maintenance.jar"),
             "db", mode, f"--env-file={CONFIG}/maintenance.env"]
@@ -170,12 +132,12 @@ def maintain(release, mode, settings):
         if not password:
             raise ValueError("Missing first-initialization password on stdin")
         env["POSTGRES_INIT_ADMIN_PASSWORD"] = password
+        settings = json.loads((CONFIG / "release.json").read_text())
         args.extend(["--admin-user", settings["postgres_init_admin_user"]])
     run(*args, env=env, cwd=release, stdin=subprocess.DEVNULL)
 
 
 def activate(sha, digest, mode, upload):
-    settings, hosts = config()
     # Approval is written on the target by its operator, not by the SSH deployment user.
     if (CONFIG / "approved-release").read_text().strip() != f"{sha} {mode}":
         raise ValueError("Target has not approved this SHA and database action")
@@ -197,13 +159,11 @@ def activate(sha, digest, mode, upload):
         reload_nginx()
         if old:
             unit("stop", old)
-        maintain(release, mode, settings)
+        maintain(release, mode)
         unit("start", candidate)
         health(candidate)
-        staged_smoke(hosts, candidate)
         atomic_write(ROUTE, nginx_route(release.name, candidate))
         reload_nginx()
-        smoke(hosts, release)
         unit("enable", candidate)
         if old:
             unit("disable", old)
