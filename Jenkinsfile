@@ -1,5 +1,5 @@
 pipeline {
-    agent { label 'project2-linux' }
+    agent any
 
     tools {
         jdk 'jdk-27'
