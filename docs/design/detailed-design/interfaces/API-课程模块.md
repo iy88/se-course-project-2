@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.11
-Version-Datetime: 2026-12-09T17:10:00+08:00
+Version: 0.1.12
+Version-Datetime: 2026-12-09T17:16:00+08:00
 -->
 
 # 课程模块接口契约
@@ -61,7 +61,7 @@ C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合�
 | C-17 | `POST /maintenance-items/{itemId}/actions` | 按动作与当前资格校验 | `action`、`expectedRevision`、动作字段；`Idempotency-Key` | 200 `MaintenanceItemView` | 400、401、403、404、409、503 | 锁课程并核对修订号；命令回执去重 | 事项、请求、历史和必要通知意图原子更新 | TC-22—24 |
 | C-18 | `GET /maintenance-items/{itemId}/history` | 同 C-16 详情 | `page`、`size` | 200 `MaintenanceItemEventView` 分页 | 401、403、404 | 只读；`seq ASC` | 无 | TC-22—24 |
 
-课程草稿读写与审核视图须携带主分类、标签集合及新建／改名提案，统一用 `draftRevision` 控制；现有审核决定与发布就绪状态分开，详见[分类和标签审核](../key-designs/课程分类与公开发现.md#创建编辑与送审)。下线决定仍立即取消可见性，不等待索引清理。
+课程草稿读写与审核视图须携带主分类、标签集合及新建／改名提案，统一用 `draftRevision` 控制；现有审核决定与发布就绪状态分开，详见[分类和标签审核](../key-designs/课程分类与公开发现.md#创建编辑与送审)。手动或级联下线仍立即取消可见性，并在同一事务推进课程发布代、作废待发布候选；不等待索引清理。见[下线与待发布候选的并发](../key-designs/课程与关联资料混合检索.md#下线与待发布候选的并发)。
 
 ## 关键接口详述
 
