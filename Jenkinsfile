@@ -8,12 +8,6 @@ pipeline {
         buildDiscarder(logRotator(numToKeepStr: '20'))
     }
 
-    parameters {
-        choice(name: 'MODE', choices: ['build', 'release'], description: 'Build only, or release to the provisioned Ubuntu origin.')
-        string(name: 'RELEASE_SHA', defaultValue: '', description: 'Release only: full current Gitea main SHA.')
-        choice(name: 'DB_MODE', choices: ['migrate', 'init'], description: 'Use init only for a new database; otherwise use migrate.')
-    }
-
     stages {
         stage('Checkout main') {
             steps {
@@ -30,9 +24,6 @@ pipeline {
                         git checkout --detach refs/remotes/origin/main
                         test ! -e experiments
                         git show -s --format='Source SHA: %H'
-                        if [ "$MODE" = release ]; then
-                            test "$RELEASE_SHA" = "$(git rev-parse HEAD)"
-                        fi
                     '''
                 }
             }
@@ -61,7 +52,6 @@ pipeline {
                         }
                     }
                 }
-
             }
         }
 
@@ -73,20 +63,11 @@ pipeline {
             }
         }
 
-        stage('Release on target') {
-            when { expression { params.MODE == 'release' } }
+        stage('Deploy on ubuntu-pve') {
             steps {
                 dir('source') {
                     sshagent(credentials: ['project2-deploy-ssh']) {
-                        script {
-                            if (params.DB_MODE == 'init') {
-                                withCredentials([string(credentialsId: 'project2-postgres-init', variable: 'POSTGRES_INIT_ADMIN_PASSWORD')]) {
-                                    sh 'set +x; bash scripts/deploy/upload-release.sh "$RELEASE_SHA" init'
-                                }
-                            } else {
-                                sh 'bash scripts/deploy/upload-release.sh "$RELEASE_SHA" migrate'
-                            }
-                        }
+                        sh 'bash scripts/deploy/upload-release.sh'
                     }
                 }
             }

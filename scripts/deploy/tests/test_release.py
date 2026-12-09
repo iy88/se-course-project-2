@@ -46,6 +46,13 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "revision mismatch"):
                 release.extract_payload(archive, out, SHA)
 
+    def test_release_database_command_is_only_migrate(self):
+        with patch.object(release, "run") as run:
+            release.migrate(Path("/srv/project2/releases/candidate"))
+        command = run.call_args.args
+        self.assertEqual(command[-3:-1], ("db", "migrate"))
+        self.assertEqual(command[-1], "--env-file=/etc/project2/maintenance.env")
+
     def test_migration_precedes_candidate_and_proxy_switch(self):
         events, active, previous, route = self.activation_case()
         self.assertEqual(events[:7], [
@@ -85,7 +92,6 @@ class ReleaseTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "slots").mkdir()
-            (root / "approved-release").write_text(f"{SHA} migrate\n")
             maintenance = (DEPLOY / "nginx/bootstrap.conf").read_text()
             (root / "maintenance-nginx.conf").write_text(maintenance)
             route = root / "active.conf"
@@ -98,8 +104,8 @@ class ReleaseTest(unittest.TestCase):
                 if failure == "reload" and port == "18081":
                     raise RuntimeError("reload")
 
-            def maintain(_, mode):
-                events.append(("db", mode))
+            def migrate(_):
+                events.append(("db", "migrate"))
                 if failure == "db":
                     raise RuntimeError("database")
 
@@ -113,14 +119,14 @@ class ReleaseTest(unittest.TestCase):
                   patch.object(release, "ROUTE", route),
                   patch.object(release, "install", return_value=candidate),
                   patch.object(release, "unit", side_effect=lambda *args: events.append(args)),
-                  patch.object(release, "maintain", side_effect=maintain),
+                  patch.object(release, "migrate", side_effect=migrate),
                   patch.object(release, "reload_nginx", side_effect=apply_route),
                   patch.object(release, "health", side_effect=health)):
                 if failure:
                     with self.assertRaises(RuntimeError):
-                        release.activate(SHA, DIGEST, "migrate", Path("unused"))
+                        release.activate(SHA, DIGEST, Path("unused"))
                 else:
-                    release.activate(SHA, DIGEST, "migrate", Path("unused"))
+                    release.activate(SHA, DIGEST, Path("unused"))
             previous = root / "previous.conf"
             return events, release.active_port(route.read_text()), (
                 previous.read_text() if previous.exists() else None

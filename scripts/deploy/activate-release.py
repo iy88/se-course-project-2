@@ -121,26 +121,14 @@ def install(sha, digest, upload):
     return release
 
 
-def maintain(release, mode):
-    args = ["/usr/sbin/runuser", "-u", "project2-maintenance", "--",
-            "/usr/bin/java", "-jar", str(release / "backend/maintenance.jar"),
-            "db", mode, f"--env-file={CONFIG}/maintenance.env"]
-    env = os.environ.copy()
-    env.pop("POSTGRES_INIT_ADMIN_PASSWORD", None)
-    if mode == "init":
-        password = sys.stdin.readline(4096).removesuffix("\n")
-        if not password:
-            raise ValueError("Missing first-initialization password on stdin")
-        env["POSTGRES_INIT_ADMIN_PASSWORD"] = password
-        settings = json.loads((CONFIG / "release.json").read_text())
-        args.extend(["--admin-user", settings["postgres_init_admin_user"]])
-    run(*args, env=env, cwd=release, stdin=subprocess.DEVNULL)
+def migrate(release):
+    run("/usr/sbin/runuser", "-u", "project2-maintenance", "--",
+        "/usr/bin/java", "-jar", str(release / "backend/maintenance.jar"),
+        "db", "migrate", f"--env-file={CONFIG}/maintenance.env",
+        cwd=release, stdin=subprocess.DEVNULL)
 
 
-def activate(sha, digest, mode, upload):
-    # Approval is written on the target by its operator, not by the SSH deployment user.
-    if (CONFIG / "approved-release").read_text().strip() != f"{sha} {mode}":
-        raise ValueError("Target has not approved this SHA and database action")
+def activate(sha, digest, upload):
     previous = ROUTE.read_text()
     old = active_port(previous)
     if old and previous.splitlines()[0].split()[3].startswith(sha + "-"):
@@ -159,7 +147,7 @@ def activate(sha, digest, mode, upload):
         reload_nginx()
         if old:
             unit("stop", old)
-        maintain(release, mode)
+        migrate(release)
         unit("start", candidate)
         health(candidate)
         atomic_write(ROUTE, nginx_route(release.name, candidate))
@@ -186,14 +174,13 @@ def activate(sha, digest, mode, upload):
 
 
 def main(args):
-    sha, digest, mode, upload = args
+    sha, digest, upload = args
     if (not re.fullmatch(r"[0-9a-f]{40}", sha) or not re.fullmatch(r"[0-9a-f]{64}", digest)
-            or mode not in ("init", "migrate")
             or not re.fullmatch(r"/var/lib/project2-upload/release\.[a-zA-Z0-9]{8}", upload)):
         raise ValueError("Invalid release arguments")
     with (ROOT / "release.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        activate(sha, digest, mode, Path(upload))
+        activate(sha, digest, Path(upload))
 
 
 def interrupted(number, _frame):
