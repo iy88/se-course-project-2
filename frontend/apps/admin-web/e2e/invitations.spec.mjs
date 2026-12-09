@@ -89,3 +89,52 @@ test.describe("教师邀请", () => {
     await expect(row.getByRole("button", { name: "取消邀请" })).toHaveCount(0);
   });
 });
+
+test.describe("教师邀请取消并发", () => {
+  test("取消请求未返回时不能关闭确认弹窗或开始另一笔操作", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    let release;
+    const responseGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/v1/admin/accounts/teachers/*/cancel", async (route) => {
+      await responseGate;
+      const invitation = server.state.invitations.find(
+        (item) => item.email === "expired.teacher@example.test",
+      );
+      invitation.invitationStatus = "CANCELLED";
+      invitation.cancellable = false;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          invitationId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000003",
+          email: "expired.teacher@example.test",
+          invitationStatus: "CANCELLED",
+          cancellable: false,
+          createdAt: "2026-11-18T02:00:00Z",
+          expiresAt: "2026-11-19T02:00:00Z",
+        }),
+      });
+    });
+    await page.goto("/invite-teacher");
+    const row = page
+      .getByRole("table", { name: "教师邀请记录" })
+      .locator("tbody tr")
+      .filter({ hasText: "expired.teacher@example.test" });
+    await row.getByRole("button", { name: "取消邀请" }).click();
+    const dialog = page.getByRole("dialog", { name: "取消教师邀请？" });
+    await dialog.getByRole("button", { name: "确认取消" }).click();
+    await expect(dialog.getByRole("button", { name: "正在取消…" })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "保持邀请" })).toBeDisabled();
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("aria-busy", "true");
+
+    release();
+    await expect(dialog).toBeHidden();
+    await expect(row.getByText("已取消")).toBeVisible();
+  });
+});

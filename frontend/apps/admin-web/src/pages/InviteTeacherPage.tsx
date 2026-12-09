@@ -51,6 +51,10 @@ function CancelInvitationDialog({
       className="confirm-dialog"
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
+      aria-busy={cancel.isPending}
+      onCancel={(event) => {
+        if (cancel.isPending) event.preventDefault();
+      }}
       onClose={onClosed}
     >
       <div className="confirm-dialog-card">
@@ -63,6 +67,7 @@ function CancelInvitationDialog({
             type="button"
             className="button"
             ref={keepButton}
+            disabled={cancel.isPending}
             onClick={() => dialog.current?.close()}
           >
             保持邀请
