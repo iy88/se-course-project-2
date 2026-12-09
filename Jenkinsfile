@@ -1,6 +1,12 @@
 pipeline {
     agent { label 'project2-linux' }
 
+    tools {
+        jdk 'jdk-27'
+        maven 'maven-3.10.1'
+        nodejs 'node-latest'
+    }
+
     options {
         skipDefaultCheckout()
         disableConcurrentBuilds()
@@ -34,7 +40,7 @@ pipeline {
                 stage('Backend') {
                     steps {
                         dir('source/backend') {
-                            sh 'java -version && ./mvnw -B -ntp -Dmaven.test.skip=true clean package'
+                            sh 'java -version && mvn -version && mvn -B -ntp -Dmaven.test.skip=true clean package'
                         }
                     }
                 }

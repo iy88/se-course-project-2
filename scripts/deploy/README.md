@@ -13,8 +13,8 @@
 ## Jenkins 与发布输入
 
 - 由负责人核对要发布的提交，然后在本地执行 `git push gitea main`。在 Jenkins 配置 Pipeline script from SCM：同一个 Gitea SSH 仓库，分支 `*/main`，脚本 `Jenkinsfile`，凭据 `project2-gitea-readonly`。任务的 `PROJECT2_GITEA_SSH_URL` 与 SCM 使用相同地址。GitHub Actions 独立跑开发检查；Jenkins 不读 GitHub、不查 Actions 状态。
-- Agent 标签 `project2-linux`。安装 JDK 27、`.node-version` 指定的 Node、`frontend/package.json` 指定的 pnpm、Git、SSH。启用 Pipeline、SSH Agent、Generic Webhook Trigger 插件，预先登记 Gitea 与 `ubuntu-pve` 的 SSH 主机密钥。
-- Jenkins 检出任务开始时的 Gitea `main`，前后端并行构建、打包并自动部署；不执行单测、IT 或 E2E。后端执行 Maven `-Dmaven.test.skip=true clean package`，前端执行冻结锁文件安装及生产构建。两端 SPA、应用和维护 JAR 绑定同一个 Gitea SHA，工作区产物随构建结束清理。
+- Agent 标签 `project2-linux`。复用 Project1 已注册的 Jenkins Tools：`jdk-27`、`maven-3.10.1`、`node-latest`。Agent 须有 Git、SSH 和 `frontend/package.json` 指定版本的 pnpm；Node 与 `.node-version` 一致。启用 Pipeline、SSH Agent、Generic Webhook Trigger 插件，预先登记 Gitea 与 `ubuntu-pve` 的 SSH 主机密钥。
+- Jenkins 检出任务开始时的 Gitea `main`，前后端并行构建、打包并自动部署；不执行单测、IT 或 E2E。后端执行 Jenkins Tools 提供的 `mvn -Dmaven.test.skip=true clean package`，前端执行冻结锁文件安装及生产构建。两端 SPA、应用和维护 JAR 绑定同一个 Gitea SHA，工作区产物随构建结束清理。
 - Jenkins 记录实际检出的 SHA，并用 `PROJECT2_DEPLOY_HOST`（`ubuntu-pve` 内网地址）、`PROJECT2_DEPLOY_USER` 及 `project2-deploy-ssh` 上传同一 SHA 的发布包。任务与目标机分别串行；多次推送时以每次任务实际检出的 `main` 为准。首次初始化完成后，Job 的 **Build Now** 也走同一条发布路径。
 
 ### 配置部署触发
