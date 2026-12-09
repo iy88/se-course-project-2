@@ -31,37 +31,48 @@ function AdminNavigation({ pathname }: { pathname: string }) {
   );
 }
 
-function AdminMobileNavigation({ pathname }: { pathname: string }) {
+function AdminMobileNavigation({
+  pathname,
+  administrator,
+}: {
+  pathname: string;
+  administrator: boolean;
+}) {
   return (
     <NavigationDrawer>
-      {(close) => (
-        <>
-          <Link
-            to="/accounts"
-            search={{ page: 1, size: 20 }}
-            aria-current={currentPage(pathname, "/accounts")}
-            onClick={close}
-          >
-            账号
+      {(close) =>
+        administrator ? (
+          <>
+            <Link
+              to="/accounts"
+              search={{ page: 1, size: 20 }}
+              aria-current={currentPage(pathname, "/accounts")}
+              onClick={close}
+            >
+              账号
+            </Link>
+            <Link
+              to="/teacher-applications"
+              search={{ page: 1, size: 20, sort: "submittedAt,asc" }}
+              aria-current={currentPage(pathname, "/teacher-applications")}
+              onClick={close}
+            >
+              教师资格
+            </Link>
+          </>
+        ) : (
+          <Link to="/sign-in" search={{}} onClick={close}>
+            管理员登录
           </Link>
-          <Link
-            to="/teacher-applications"
-            search={{ page: 1, size: 20, sort: "submittedAt,asc" }}
-            aria-current={currentPage(pathname, "/teacher-applications")}
-            onClick={close}
-          >
-            教师资格
-          </Link>
-        </>
-      )}
+        )
+      }
     </NavigationDrawer>
   );
 }
 
 /**
- * The management entry is only navigable for an administrator, so the navigation is rendered from
- * the checked identity and never from a cached role value. The brand reads "课笺 · 管理端" so both
- * ends of the product share one identity.
+ * Management destinations use the verified administrator identity. The mobile drawer also
+ * offers a public sign-in link when the management destinations are unavailable.
  */
 export function AppHeader({
   identity,
@@ -86,9 +97,7 @@ export function AppHeader({
   return (
     <ProductHeader
       brand={brand}
-      mobileNavigation={
-        administrator && identity ? <AdminMobileNavigation pathname={pathname} /> : null
-      }
+      mobileNavigation={<AdminMobileNavigation administrator={administrator} pathname={pathname} />}
       navigation={administrator && identity ? <AdminNavigation pathname={pathname} /> : null}
       actions={
         administrator && identity ? (

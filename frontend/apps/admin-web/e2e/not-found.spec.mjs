@@ -36,3 +36,26 @@ for (const state of ["guest", "signed in", "unavailable"]) {
     }
   });
 }
+
+test("anonymous mobile 404 offers a hamburger menu with the public sign-in link", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockAdminApi(page);
+  await page.goto("/accounts/unknown/path");
+
+  const trigger = page.getByRole("button", { name: "打开导航" });
+  const drawer = page.getByRole("dialog", { name: "导航" });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(drawer.getByRole("link")).toHaveCount(1);
+  await expect(drawer.getByRole("link", { name: "管理员登录" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await drawer.getByRole("link", { name: "管理员登录" }).click();
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await expect(drawer).toBeHidden();
+});
