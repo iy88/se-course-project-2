@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 @RestController
 @RequestMapping("/api/v1/account")
@@ -92,9 +93,13 @@ public class AccountLifecycleSecurityController {
     ResponseEntity<Void> resetPassword(@RequestBody PasswordReset body, HttpServletRequest request) {
         validateCode(body.code(), "code");
         validatePassword(body.newPassword(), "newPassword");
-        String email = body.email() == null && body.verificationId() != null
-                ? null : validateEmail(body.email(), "email");
-        UUID reference = body.verificationId() == null ? null : uuid(body.verificationId(), "verificationId");
+        boolean hasId = hasReference(body.verificationId());
+        boolean hasEmail = hasReference(body.email());
+        if (hasId == hasEmail) {
+            throw AccountSecurityFailures.input("verificationId");
+        }
+        String email = hasEmail ? validateEmail(referenceText(body.email(), "email"), "email") : null;
+        UUID reference = hasId ? uuid(referenceText(body.verificationId(), "verificationId"), "verificationId") : null;
         String entry = nonce(request);
         String ip = request.getRemoteAddr();
         String key = idempotencyKey(request);
@@ -114,6 +119,17 @@ public class AccountLifecycleSecurityController {
                 body.oldVerificationId() == null ? null : uuid(body.oldVerificationId(), "oldVerificationId"), body.oldCode(),
                 body.newVerificationId() == null ? null : uuid(body.newVerificationId(), "newVerificationId"), body.newCode()));
         return clearSession(ResponseEntity.ok()).body(new ChangedEmail(actor.accountId(), email));
+    }
+
+    private static boolean hasReference(JsonNode value) {
+        return value != null && !value.isMissingNode();
+    }
+
+    private static String referenceText(JsonNode value, String field) {
+        if (!value.isString()) {
+            throw AccountSecurityFailures.input(field);
+        }
+        return value.asString();
     }
 
     private AccountSessionService.Actor actor(HttpServletRequest request) {
@@ -192,7 +208,7 @@ public class AccountLifecycleSecurityController {
         }
     }
 
-    record PasswordReset(String verificationId, String email, String code, String newPassword) {
+    record PasswordReset(JsonNode verificationId, JsonNode email, String code, String newPassword) {
         @Override
         public String toString() {
             return "PasswordReset[redacted]";

@@ -685,18 +685,20 @@ export interface components {
             /** Format: password */
             newPassword: string;
         };
+        /** @description Provide exactly one of verificationId and the account's bound email. The verification remains bound to the entry cookie. */
         ResetPasswordRequest: {
-            /**
-             * Format: email
-             * @description Required when verificationId is omitted. The verification remains bound to the entry cookie.
-             */
-            email?: string;
-            /** Format: uuid */
-            verificationId?: string;
             code: string;
             /** Format: password */
             newPassword: string;
-        };
+        } & ({
+            /** Format: uuid */
+            verificationId: string;
+            email?: never;
+        } | {
+            /** Format: email */
+            email: string;
+            verificationId?: never;
+        });
         /** @description Supply both verification references or omit both to use the active pair for the requested email. */
         ChangeEmailRequest: {
             /** Format: email */

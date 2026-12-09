@@ -11,6 +11,7 @@ import io.github.iy88.project2.http.ApiSecurity;
 import io.github.iy88.project2.http.RequestCorrelation;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -24,6 +25,8 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -79,6 +82,49 @@ class AccountLifecycleSecurityControllerTest {
             return req;
         })).andExpect(status().isNoContent()).andExpect(header().exists("Set-Cookie"))
                 .andExpect(header().string("Cache-Control", "no-store"));
+    }
+
+    @Test
+    void resetsByTheBoundEmailWhenVerificationIdIsOmitted() throws Exception {
+        when(lifecycle.reset("nonce", "127.0.0.1", "req-email", null, EMAIL, "123456", PASSWORD))
+                .thenReturn(AccountVerificationStore.Outcome.success());
+
+        mvc.perform(resetRequest("""
+                {"email":"%s","code":"123456","newPassword":"%s"}
+                """.formatted(EMAIL, PASSWORD), "req-email"))
+                .andExpect(status().isNoContent());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "",
+            """
+            "verificationId":"9d2cba7a-ca61-4af6-a0cd-26840a622541","email":"student@example.test",
+            """,
+            """
+            "verificationId":null,"email":"student@example.test",
+            """,
+            """
+            "email":null,
+            """
+    })
+    void rejectsMissingOrCombinedReferencesBeforeCallingReset(String references) throws Exception {
+        mvc.perform(resetRequest("{%s\"code\":\"123456\",\"newPassword\":\"%s\"}"
+                        .formatted(references, PASSWORD), "req-invalid"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("INPUT_INVALID"));
+        verifyNoInteractions(lifecycle);
+    }
+
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder resetRequest(
+            String body, String key) {
+        return post(URL + "/password-resets").contentType(MediaType.APPLICATION_JSON).content(body)
+                .cookie(new Cookie(SessionAccess.ENTRY_COOKIE, "entry"))
+                .header("Origin", ORIGIN).header("X-CSRF-Token", "entry-csrf")
+                .header("Idempotency-Key", key).with(request -> {
+                    request.setRemoteAddr("127.0.0.1");
+                    return request;
+                });
     }
 
     @Test

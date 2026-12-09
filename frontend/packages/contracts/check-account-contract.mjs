@@ -43,3 +43,16 @@ assert.deepEqual(contract.components.schemas.TeacherInvitationStatus.enum, [
   "CANCELLED",
   "EXPIRED",
 ]);
+
+const passwordReset = contract.components.schemas.ResetPasswordRequest;
+assert.deepEqual(passwordReset.required, ["code", "newPassword"]);
+assert.deepEqual(passwordReset.oneOf, [
+  {
+    required: ["verificationId"],
+    properties: { verificationId: { type: "string", format: "uuid" }, email: false },
+  },
+  {
+    required: ["email"],
+    properties: { email: { type: "string", format: "email" }, verificationId: false },
+  },
+]);

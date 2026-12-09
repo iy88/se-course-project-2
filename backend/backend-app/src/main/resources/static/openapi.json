@@ -2757,16 +2757,8 @@
       },
       "ResetPasswordRequest": {
         "type": "object",
+        "description": "Provide exactly one of verificationId and the account's bound email. The verification remains bound to the entry cookie.",
         "properties": {
-          "email": {
-            "type": "string",
-            "format": "email",
-            "description": "Required when verificationId is omitted. The verification remains bound to the entry cookie."
-          },
-          "verificationId": {
-            "type": "string",
-            "format": "uuid"
-          },
           "code": {
             "type": "string",
             "pattern": "^[0-9]{6}$",
@@ -2781,6 +2773,22 @@
         "required": [
           "code",
           "newPassword"
+        ],
+        "oneOf": [
+          {
+            "required": ["verificationId"],
+            "properties": {
+              "verificationId": { "type": "string", "format": "uuid" },
+              "email": false
+            }
+          },
+          {
+            "required": ["email"],
+            "properties": {
+              "email": { "type": "string", "format": "email" },
+              "verificationId": false
+            }
+          }
         ]
       },
       "ChangeEmailRequest": {
