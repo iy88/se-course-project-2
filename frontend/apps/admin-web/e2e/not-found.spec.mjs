@@ -37,6 +37,17 @@ for (const state of ["guest", "signed in", "unavailable"]) {
   });
 }
 
+test("anonymous desktop 404 exposes the public sign-in link", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await mockAdminApi(page);
+  await page.goto("/accounts/unknown/path");
+
+  const header = page.getByRole("banner");
+  await expect(header.getByRole("heading", { name: "课笺", exact: true })).toBeVisible();
+  await header.getByRole("link", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(/\/sign-in$/);
+});
+
 test("anonymous mobile 404 offers a hamburger menu with the public sign-in link", async ({
   page,
 }) => {
@@ -49,13 +60,13 @@ test("anonymous mobile 404 offers a hamburger menu with the public sign-in link"
   await trigger.focus();
   await page.keyboard.press("Enter");
   await expect(drawer.getByRole("link")).toHaveCount(1);
-  await expect(drawer.getByRole("link", { name: "管理员登录" })).toBeVisible();
+  await expect(drawer.getByRole("link", { name: "登录", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
   await expect(trigger).toBeFocused();
 
   await trigger.click();
-  await drawer.getByRole("link", { name: "管理员登录" }).click();
+  await drawer.getByRole("link", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   await expect(drawer).toBeHidden();
 });

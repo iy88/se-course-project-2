@@ -62,7 +62,7 @@ function AdminMobileNavigation({
           </>
         ) : (
           <Link to="/sign-in" search={{}} onClick={close}>
-            管理员登录
+            登录
           </Link>
         )
       }
@@ -71,8 +71,7 @@ function AdminMobileNavigation({
 }
 
 /**
- * Management destinations use the verified administrator identity. The mobile drawer also
- * offers a public sign-in link when the management destinations are unavailable.
+ * Management destinations use the verified administrator identity. Public navigation offers sign-in.
  */
 export function AppHeader({
   identity,
@@ -90,7 +89,6 @@ export function AppHeader({
       <Link to="/accounts" search={{ page: 1, size: 20 }} className="site-wordmark">
         课笺
       </Link>
-      <span className="site-brand-scope">· 管理端</span>
     </h1>
   );
 
@@ -98,7 +96,17 @@ export function AppHeader({
     <ProductHeader
       brand={brand}
       mobileNavigation={<AdminMobileNavigation administrator={administrator} pathname={pathname} />}
-      navigation={administrator && identity ? <AdminNavigation pathname={pathname} /> : null}
+      navigation={
+        administrator && identity ? (
+          <AdminNavigation pathname={pathname} />
+        ) : (
+          <SiteNavigation label="访客导航">
+            <Link to="/sign-in" search={{}} className="site-navigation-link">
+              登录
+            </Link>
+          </SiteNavigation>
+        )
+      }
       actions={
         administrator && identity ? (
           <div className="app-identity">
