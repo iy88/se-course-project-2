@@ -1,7 +1,7 @@
 import { toast } from "@project2/ui/notifications";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { LoadingScreen } from "../components/StatusPanel";
 import {
@@ -48,6 +48,7 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
   const queryClient = useQueryClient();
   const entry = useQuery(entryContextQuery);
   const [email, setEmail] = useState("");
+  const passwordId = useId();
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const restore = useRestoreNavigation();
@@ -103,14 +104,15 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
             onChange={(event) => setEmail(event.target.value)}
           />
         </label>
-        <label className="field">
+        <div className="field">
           <div className="login-password-heading">
-            <span>密码</span>
+            <label htmlFor={passwordId}>密码</label>
             <Link to="/forgot-password" search={{ redirect: redirectTo }}>
               忘记密码？
             </Link>
           </div>
           <input
+            id={passwordId}
             type="password"
             autoComplete="current-password"
             required
@@ -118,7 +120,7 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
           />
-        </label>
+        </div>
         <button type="submit" className="button button-primary" disabled={submitting}>
           登录
         </button>

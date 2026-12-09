@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { BackLinkLabel } from "@project2/ui/shell";
 import { ApiError, type components } from "@project2/api-client";
 import {
   asLimit,
@@ -26,21 +27,33 @@ type EntryContext = components["schemas"]["EntryContext"];
 
 export function PasswordRecoveryPage({ redirectTo }: { redirectTo?: string }) {
   const entry = useQuery(entryContextQuery);
-  if (entry.isPending) return <LoadingScreen label="正在准备找回密码…" />;
-  if (entry.isError) {
-    return (
-      <section className="panel panel-narrow">
+  return (
+    <section className="panel panel-narrow">
+      <div className="account-heading-row">
         <h2>找回密码</h2>
+        <Link
+          to="/sign-in"
+          search={{ redirect: redirectTo }}
+          className="back-link"
+          aria-label="返回登录"
+        >
+          <BackLinkLabel />
+        </Link>
+      </div>
+      {entry.isPending ? (
+        <LoadingScreen label="正在准备找回密码…" />
+      ) : entry.isError ? (
         <div className="notice notice-error" role="alert">
           {apiErrorMessage(entry.error, "找回密码暂不可用，请稍后重试。")}
           <button type="button" className="link-button" onClick={() => void entry.refetch()}>
             重试
           </button>
         </div>
-      </section>
-    );
-  }
-  return <RecoveryForm entry={entry.data} redirectTo={redirectTo} />;
+      ) : (
+        <RecoveryForm entry={entry.data} redirectTo={redirectTo} />
+      )}
+    </section>
+  );
 }
 
 function RecoveryForm({ entry, redirectTo }: { entry: EntryContext; redirectTo?: string }) {
@@ -105,11 +118,10 @@ function RecoveryForm({ entry, redirectTo }: { entry: EntryContext; redirectTo?:
     cooldown.seconds > 0 ? `${cooldown.seconds} 秒后重发` : receipt ? "重新发送" : "发送验证码";
 
   return (
-    <section className="panel panel-narrow">
-      <h2>找回密码</h2>
+    <>
       <p className="lead">验证管理员邮箱后设置新密码。</p>
       <form className="form" onSubmit={submit}>
-        <fieldset disabled={action.busy}>
+        <fieldset className="account-fields" disabled={action.busy}>
           <Field
             label="邮箱"
             name="email"
@@ -142,6 +154,6 @@ function RecoveryForm({ entry, redirectTo }: { entry: EntryContext; redirectTo?:
           </button>
         </fieldset>
       </form>
-    </section>
+    </>
   );
 }

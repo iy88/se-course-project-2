@@ -215,18 +215,6 @@ a {
   padding-top: 1.5rem;
 }
 
-.auth-card {
-  display: flex;
-  flex-direction: column;
-  gap: 1.35rem;
-  width: 100%;
-  max-width: 400px;
-  padding: 1.75rem 1.6rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
 .auth-head {
   display: flex;
   flex-direction: column;
@@ -397,7 +385,7 @@ a {
   }
 
   .auth-card {
-    padding: 1.4rem 1.15rem;
+    padding-block: 1.4rem;
   }
 
   .panel {

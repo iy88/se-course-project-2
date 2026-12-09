@@ -49,7 +49,7 @@ type ReadyProps = Props & { entry: EntryContext };
 export function AccountEntryPage({ mode, redirectTo }: Props) {
   const entry = useQuery(entryContextQuery);
   return (
-    <AccountCard returnToLogin={{ redirect: redirectTo }}>
+    <AccountCard heading={text[mode]} returnToLogin={{ redirect: redirectTo }}>
       {entry.isPending ? (
         <LoadingScreen label="正在准备邮箱验证…" />
       ) : entry.isError ? (
@@ -199,50 +199,44 @@ function EntryForm(props: ReadyProps) {
   const { action, email, updateEmail, sendCode, sendLabel, cooling, submit } = useEntryFlow(props);
   const copy = text[mode];
   return (
-    <>
-      <header className="auth-head">
-        <h1>{copy.title}</h1>
-        <p className="lead">{copy.intro}</p>
-      </header>
-      <form className="form" onSubmit={submit}>
-        <fieldset disabled={action.busy} className="account-fields">
-          <Field
-            label="邮箱"
-            name="email"
-            type="email"
-            autoComplete="username"
-            value={email}
-            onChange={(event) => updateEmail(event.target.value)}
-            required
+    <form className="form" onSubmit={submit}>
+      <fieldset disabled={action.busy} className="account-fields">
+        <Field
+          label="邮箱"
+          name="email"
+          type="email"
+          autoComplete="username"
+          value={email}
+          onChange={(event) => updateEmail(event.target.value)}
+          required
+        />
+        <div className="account-code-row">
+          <CodeField />
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={cooling}
+            onClick={sendCode}
+          >
+            {sendLabel}
+          </button>
+        </div>
+        {mode !== "recover" ? (
+          <Field label="昵称" name="displayName" autoComplete="nickname" required />
+        ) : null}
+        {mode === "recover" ? (
+          <NewPasswordFields
+            min={asLimit(entry.limits.passwordMinLength)}
+            max={asLimit(entry.limits.passwordMaxLength)}
           />
-          <div className="account-code-row">
-            <CodeField />
-            <button
-              type="button"
-              className="button button-secondary"
-              disabled={cooling}
-              onClick={sendCode}
-            >
-              {sendLabel}
-            </button>
-          </div>
-          {mode !== "recover" ? (
-            <Field label="昵称" name="displayName" autoComplete="nickname" required />
-          ) : null}
-          {mode === "recover" ? (
-            <NewPasswordFields
-              min={asLimit(entry.limits.passwordMinLength)}
-              max={asLimit(entry.limits.passwordMaxLength)}
-            />
-          ) : (
-            <RegistrationPasswordFields
-              min={asLimit(entry.limits.passwordMinLength)}
-              max={asLimit(entry.limits.passwordMaxLength)}
-            />
-          )}
-          <button className="button button-block">{action.busy ? "处理中…" : copy.button}</button>
-        </fieldset>
-      </form>
-    </>
+        ) : (
+          <RegistrationPasswordFields
+            min={asLimit(entry.limits.passwordMinLength)}
+            max={asLimit(entry.limits.passwordMaxLength)}
+          />
+        )}
+        <button className="button button-block">{action.busy ? "处理中…" : copy.button}</button>
+      </fieldset>
+    </form>
   );
 }

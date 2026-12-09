@@ -1,7 +1,3 @@
-.auth-card-wide {
-  max-width: 480px;
-}
-
 .account-menu {
   position: relative;
   flex: none;
@@ -193,6 +189,34 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0.55rem 1rem;
+}
+
+.account-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+}
+
+.account-heading-row .back-link {
+  margin-inline-start: auto;
+}
+
+.login-password-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.login-password-heading a {
+  text-decoration: none;
+}
+
+.login-password-heading a:hover {
+  color: var(--brand-strong);
 }
 
 .account-fields {

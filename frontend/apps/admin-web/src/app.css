@@ -68,7 +68,8 @@ p {
 }
 
 .panel-narrow {
-  width: min(420px, 100%);
+  width: min(var(--auth-card-width), 100%);
+  padding-inline: var(--auth-card-inline-padding);
 }
 
 .panel-heading {
@@ -478,6 +479,10 @@ p {
 
   .panel {
     padding: 1.15rem;
+  }
+
+  .panel-narrow {
+    padding-inline: var(--auth-card-inline-padding);
   }
 
   .confirm-dialog-card {

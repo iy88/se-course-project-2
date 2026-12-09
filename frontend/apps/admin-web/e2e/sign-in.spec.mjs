@@ -78,6 +78,9 @@ test.describe("管理端登录", () => {
     await page.goto("/sign-in");
     await page.getByRole("link", { name: "忘记密码？" }).click();
     await expect(page).toHaveURL(/\/forgot-password/);
+    await page.getByRole("link", { name: "返回登录" }).click();
+    await expect(page.getByRole("heading", { name: "管理员登录" })).toBeVisible();
+    await page.getByRole("link", { name: "忘记密码？" }).click();
     await page.getByLabel("邮箱").fill("admin@example.test");
     await page.getByRole("button", { name: "发送验证码" }).click();
     await expect(page.getByText(/验证码发送请求已提交/)).toBeVisible();
