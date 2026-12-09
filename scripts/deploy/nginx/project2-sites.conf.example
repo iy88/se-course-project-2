@@ -1,14 +1,8 @@
-# Install on ubuntu-pve. The local frpc target is 127.0.0.1:18090.
+# Install on ubuntu-pve alongside Project1 v2. Existing local frpc targets Nginx port 80.
 include /etc/nginx/project2/active.conf;
 
 server {
-    listen 127.0.0.1:18090 default_server;
-    server_name _;
-    return 444;
-}
-
-server {
-    listen 127.0.0.1:18090;
+    listen 80;
     server_name kejian.iy88.site;
     include /etc/nginx/project2/project2-frp-origin.conf;
     if ($project2_maintenance) { return 503; }
@@ -18,7 +12,7 @@ server {
 }
 
 server {
-    listen 127.0.0.1:18090;
+    listen 80;
     server_name admin.kejian.iy88.site;
     include /etc/nginx/project2/project2-frp-origin.conf;
     if ($project2_maintenance) { return 503; }
