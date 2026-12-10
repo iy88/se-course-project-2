@@ -15,13 +15,13 @@
 
 成功例：`{kind:"COURSE",subjectId:"c1",candidateId:"p9",publicationEpoch:7,attempt:2,inputDigest:"sha256:example",outcome:"VERIFIED",modelGeneration:"g2",vectorDimensions:1024,indexScope:"p9-g2",expectedDocumentCount:20,actualDocumentCount:20,verificationDigest:"sha256:checked"}`。资料失败例：`{kind:"MATERIAL",subjectId:"m1",candidateId:"mv4",publicationEpoch:4,attempt:3,inputDigest:"sha256:example",sourceRevision:8,fileSetFingerprint:"sha256:file",outcome:"RETRIES_EXHAUSTED",failureCode:"INDEX_DEPENDENCY_UNAVAILABLE"}`。失败不带原始依赖错误或已核验 scope。例中维度不是配置默认值。
 
-验收：epoch 7/attempt 2 成功回执在 epoch 8 或 attempt 3 到达时不生效；同一成功回执重放不重复切换；重试耗尽不影响旧线上版。重试次数和间隔不由本文件修改。
+验收：epoch 7/attempt 2 成功回执在 epoch 8 或 attempt 3 到达时不生效；同一成功回执重放不重复切换；重试耗尽不影响旧线上版。以测试时钟模拟暂态失败，首次执行之外最多自动重试三次，等待分别为 5／30／120 秒；耗尽失败，旧版不受影响。冲突和作废不生成新的自动重试。
 
 ## 正文引用与字节预算（01／04）
 
 正式语法使用既有设计的独立 Markdown 块 `::material{ref="r42"}`；ref 必须匹配同节 `references[].referenceId`，展示类型只存在结构化 `displayMode`。代码围栏内的字面示例不参与绑定。正文中重复引用同一个文件时使用不同 ref；标记重复、找不到引用或引用列表里孤立项按无效正文输入拒绝，保存不产生部分变更。前端编辑器、服务端保存验证、阅读渲染共享以上正反例。
 
-节预取用服务端统一序列化器计算 `{bodyMarkdown,references}` 的紧凑 JSON 未压缩 UTF-8 字节数；不含外层元数据、HTTP 头、压缩或二进制文件。成功响应含 `prefetchBytes`，超预算含 `prefetchOutcome:"TOO_LARGE"`、同算法 `requiredBytes`、`contentId`，不带截断正文；客户端只用返回值扣减，不重算字符串长度。预算等于所需字节则完整返回；少 1 字节则拒绝预取。本规格不定半径与预算默认值。
+节预取用服务端统一序列化器计算 `{bodyMarkdown,references}` 的紧凑 JSON 未压缩 UTF-8 字节数；不含外层元数据、HTTP 头、压缩或二进制文件。成功响应含 `prefetchBytes`，超预算含 `prefetchOutcome:"TOO_LARGE"`、同算法 `requiredBytes`、`contentId`，不带截断正文；客户端只用返回值扣减，不重算字符串长度。预算等于所需字节则完整返回；少 1 字节则拒绝预取。默认半径前后各 1 节，合计预算 262144 字节；章边界沿 TOC 相邻顺序，不预取不存在的条目。
 
 ## 搜索与发现（03）
 
