@@ -160,12 +160,12 @@ Version-Datetime: 2026-12-05T18:00:00+08:00
 | 需求与决策依据 | FR-03；BR-21、BR-28、BR-45、BR-47、BR-52、BR-64；DEC-107 |
 | 方法与路径 | `GET /api/v1/materials/{materialId}/open` |
 | 调用者及权限 | 学生、待批教师、教师或管理员，先校验 Session 和学生能力，再按 BR-52 校验资料 |
-| 请求 | `versionId`（引用入口必填；缺省为当前可用版）；`fileId`（引用入口必填；其他入口可省略并按版本解析唯一文件；显式传入须与版本一致）；`unitRef?`（客户端定位，不参与文件选择）；`source?` ∈ `COURSE_PAGE`／`SECTION_PAGE`／`REFERENCE`／`DIRECT_LINK`；`courseId`／`sectionId` 在来源为课程或节时由入口携带，服务端只作提示、不直接采信 |
-| 成功响应 | 200 `{url,expiresAt,accessId}`，判定通过后按 `fileId` 经 OSS-05 签发，浏览器直接读取；签发响应 `Cache-Control: no-store` |
-| 失败响应 | 401 未登录或会话失效；400 `INVALID_SOURCE`（未知枚举）；`fileId` 与版本不匹配时返回 404；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；503 `STORAGE_UNAVAILABLE` |
-| 前置与后置 | 前置：当前版存在至少一个已开放课程的当前上线绑定，且判定通过（见 KD-03），`fileId` 属于 `versionId` 且已 `CONFIRMED`；后置：浏览器收到 OSS 正文成功响应后，通过 M-20 报告实际打开，再写本人访问事件，教师／管理员记录不进入学生聚合；服务端核验入口后记录来源，无法核实则按 `DIRECT_LINK` 只记资料访问。QA-08 传递服务端已验证的 `REFERENCE` 上下文。未登录与拒绝均无事件 |
-| 并发与幂等 | 同一 `requestId` 与同一对象重放返回同一回执，不重复写事件；同一节页请求的 `SECTION`／`COURSE` 事件按对象区分 |
-| 事务 | 判定为只读；事件写入与回执签发同事务，事件失败降级不影响返回（D-12） |
+| 请求 | `versionId`（引用入口必填；缺省为当前可用版）；`fileId`（引用入口必填；其他入口可省略并按版本解析唯一文件；显式传入须与版本一致）；`unitRef?`（客户端定位，不参与文件选择）；`source?` ∈ `COURSE_PAGE`／`SECTION_PAGE`／`REFERENCE`／`DIRECT_LINK`；`courseId`／`sectionId` 只作来源提示，由服务端核对；`visitId?` 为单次打开编号。同次重试复用，缺省由服务端为本请求生成 |
+| 成功响应 | 302，`Location` 为 OSS-05 签发的原件短链，`Cache-Control: private, no-store`。浏览器直接跟随，不解析 JSON 或调用 M-20 |
+| 失败响应 | 401 未登录或会话失效；400 `INVALID_SOURCE`（未知枚举）；`fileId` 与版本不匹配时返回 404；403 `MATERIAL_OFF_SHELF`／`MATERIAL_VERSION_SUPERSEDED`；404 `MATERIAL_NOT_FOUND`／`MATERIAL_NOT_PUBLIC`；409 同账号同 visitId 但目标不一致；503 `STORAGE_UNAVAILABLE` |
+| 前置与后置 | 前置：当前版存在至少一个已开放课程的当前上线绑定，且判定通过（见 KD-03），`fileId` 属于 `versionId` 且已 `CONFIRMED`；后置：成功签发并登记计数事实后返回 302；后续 OSS 加载失败不撤销。服务端核验来源，无法核实则按 `DIRECT_LINK` 只记资料访问。未登录、拒绝、签发失败、HEAD、管理预览及预取均无事件 |
+| 并发与幂等 | 同账号同 visitId 同目标只记一次；每次重放重新鉴权，允许重新签发短链。同键异目标 409；本入口不计父课程或节 |
+| 事务 | 本入口在发出成功跳转前持久化去重的资料访问记录；汇总可异步，不等待 OSS 正文响应或报表更新 |
 | 隐私 | 响应不返回维护人、审核信息；日志不记录正文内容；被拒绝时不透露候选版本是否存在 |
 | 测试关联 | TC-02、TC-14、TC-15 |
 
@@ -191,7 +191,9 @@ M-18 的图像关联投影含 `fileId, unitRef, kind, relationType` 及提取告
 | 隐私 | 响应不含文件正文 |
 | 测试关联 | TC-11、TC-19、TC-27 |
 
-### M-20 资料读取回执
+### M-20 资料读取回执（非 I02 资料跳转入口）
+
+I02 的 M-16 与正式节引用已经在签发跳转时计数，不调用 M-20；保留以下既有问答回执设计，后续问答迭代另行核对。
 
 `POST /api/v1/material-accesses/{accessId}/confirm`：浏览器收到 OSS 的成功正文响应（含 `206`）后提交。服务端按当前登录账号核验签发记录及一次性回执，课程、节、资料、版本和统计身份取服务端签发记录；重放及同次打开的多个 Range 合并为一次事件。不记录仅签发、下载失败或无回执的访问。浏览器回执用于访问统计。
 
