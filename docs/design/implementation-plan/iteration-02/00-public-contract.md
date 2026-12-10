@@ -12,6 +12,7 @@
 | MaterialPublication | 02 → 03 | 复用 readBlocksForPublication 和活动提取读取；返回 materialId、materialVersionId、sourceRevision、publicationEpoch、fileSetFingerprint、稳定块编号、文本及定位；缺块或来源不同不能部分发布。 |
 | IndexVerified | 03 → 01/02 | 候选标识、执行 attempt、模型代/维度、输入摘要、ES scope、预期/实际文档数与校验摘要；仅表示已核验。01 切课程指针，02 切资料指针；03 不直接写业务表。 |
 | LearningAccess / CourseCounts | 01/02/04 / 04 → 03 | 入站只接服务端确认的实际访问及角色快照；出站按 courseIds 批量提供 studentCount、asOf。不返回账号列表或个人记录。 |
+| ModelAttemptUsage | 03 → 04 | 每次实际模型出站尝试的模型 ID、用途、状态及供应商用量；管理端聚合和明细共用同一批读取条件。详见 [模型用量契约](06-model-usage.md)。 |
 | MaintainerLookup | 01/02 → 04 | 按可访问目标返回合格当前维护人和版本信息；写反馈复核，处理动作重新授权。02 用同一反馈基础能力处理资料纠错，04 不写资料版本。 |
 
 采用领域端口和就地事务协作，不读写其他模块私有表。公共读批量处理，页面结果由消费方投影；幂等回执由命令的所属模块拥有。身份授权实时取 I01 共享会话/角色能力：匿名仅公开读；学生能力包含登录的待批教师/教师/管理员，但聚合仅 STUDENT；获批且当前具维护关系的教师才能维护对应对象，管理员权限依契约；审核决定仅管理员。失去资格不能继续写；草稿与管理入口不能拿来提供公开数据。
