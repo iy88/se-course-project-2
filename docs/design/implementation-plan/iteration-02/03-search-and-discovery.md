@@ -1,5 +1,7 @@
 # I02-03 索引、检索与课程发现
 
+**实施负责人：袁尚峰（iy88）**。负责本切片的前后端实现、契约交接、测试和验收证据。
+
 ## 责任和依赖
 
 负责真实查询 Embedding、PostgreSQL 向量快照、Elasticsearch BM25/kNN 投影、核验及恢复、课程检索列表、首页和 Dashboard 的公开课程发现。消费 01 的冻结候选／当前资格、02 的冻结文本块／材料版本、04 的课程聚合。提交核验结果给 01/02，不修改两侧的业务版本指针。依 [混合检索设计](../../detailed-design/key-designs/课程与关联资料混合检索.md)、[公开发现设计](../../detailed-design/key-designs/课程分类与公开发现.md)及 [公共契约](00-public-contract.md)。

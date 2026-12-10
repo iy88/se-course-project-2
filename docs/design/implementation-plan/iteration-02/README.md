@@ -10,15 +10,15 @@
 
 ## 交付切片
 
-| Issue | 任务卡 | 拥有的用户路径、数据和责任 |
-| --- | --- | --- |
-| I02-01 | [课程编辑、审核与发布门禁](01-course-authoring.md) | 课程与目录、章/节、绑定/内嵌、课程/目录管理界面、课程审核与上线指针 |
-| I02-02 | [共享资料生命周期](02-material-lifecycle.md) | 资料上传、解析、审核、资料版本发布指针、读取签发、撤下与影响、资料纠错 |
-| I02-03 | [索引、检索与课程发现](03-search-and-discovery.md) | Embedding、PG 向量快照、ES 投影与核验、匿名/登录搜索、公开首页和 Dashboard 发现区 |
-| I02-04 | [课程阅读、纠错与统计](04-learning-and-feedback.md) | TOC/阅读页、预取、课程/节纠错及处理、访问确认/聚合、续学/最近浏览 |
-| I02-05 | [整体验收与部署](05-release.md) | 串行合流、真实基础设施验证、发布门禁、部署及回退演练 |
+| Issue | 实施负责人 | 任务卡 | 拥有的用户路径、数据和责任 |
+| --- | --- | --- | --- |
+| I02-01 | 金婉怡（GALAXY-JIN） | [课程编辑、审核与发布门禁](01-course-authoring.md) | 课程与目录、章/节、绑定/内嵌、课程/目录管理界面、课程审核与上线指针 |
+| I02-02 | 张新悦（sourmoon-peekaboo） | [共享资料生命周期](02-material-lifecycle.md) | 资料上传、解析、审核、资料版本发布指针、读取签发、撤下与影响、资料纠错 |
+| I02-03 | 袁尚峰（iy88） | [索引、检索与课程发现](03-search-and-discovery.md) | Embedding、PG 向量快照、ES 投影与核验、匿名/登录搜索、公开首页和 Dashboard 发现区 |
+| I02-04 | 孙含佳（shjj11） | [课程阅读、纠错与统计](04-learning-and-feedback.md) | TOC/阅读页、预取、课程/节纠错及处理、访问确认/聚合、续学/最近浏览 |
+| I02-05 | 袁尚峰（iy88） | [整体验收与部署](05-release.md) | 串行合流、真实基础设施验证、发布门禁、部署及回退演练 |
 
-前四项各由一人负责前后端和测试；本 PR 不指派姓名。第 05 项在功能合入同一候选提交后启动；环境准备可提前。先评审 [公共契约](00-public-contract.md)，由提供方和消费方复核。OpenAPI 维护在 [现行源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json)，样例走 [契约测试目录](../../../../backend/backend-app/src/test/resources/contracts/examples.openapi.json)。首批契约交付包括 OpenAPI/类型、端口/消息样例、契约测试和固定替身；它们不需要完整业务实现。合并实施计划后再建一个父 Issue、五个子 Issue；父任务不以单个 PR 合入代替验收。
+前四项各由一人负责本切片前后端、测试和验收。任务负责人是计划分工；合并后创建子 Issue 时按表指派。张新悦延续 I02-02 的资料生命周期设计归属，并与金婉怡复核课程绑定、资料资格和撤下交界；袁尚峰负责索引对接与串行发布；孙含佳延续反馈与统计设计归属。第 05 项在功能合入同一候选提交后启动；环境准备可提前。先评审 [公共契约](00-public-contract.md)，由提供方和消费方复核。OpenAPI 维护在 [现行源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json)，样例走 [契约测试目录](../../../../backend/backend-app/src/test/resources/contracts/examples.openapi.json)。首批契约交付包括 OpenAPI/类型、端口/消息样例、契约测试和固定替身；它们不需要完整业务实现。合并实施计划后再建一个父 Issue、五个子 Issue；父任务不以单个 PR 合入代替验收。
 
 ## 开工与汇合
 
