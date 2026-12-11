@@ -50,12 +50,12 @@
 - `PUT /courses/{courseId}/draft/structure`
 - `PUT /courses/{courseId}/draft/bindings`
 
-已在详细设计定义、但未出现在上面 I02 OpenAPI 清单中的例子：01 的草稿读取、课程送审、审核决定；02 的上传开始、版本送审、撤下确认；04 的本人学习记录、反馈列表／处理、节和资料访问统计。逐项核对 [课程接口](../../detailed-design/interfaces/API-课程模块.md)、[资料接口](../../detailed-design/interfaces/API-资料模块.md)、[反馈接口](../../detailed-design/interfaces/反馈处理.md)、[学习统计接口](../../detailed-design/interfaces/学习统计.md) 和任务卡，快照、维护待办和分类／标签草稿也已登记；仍须逐任务复核列表、预览、通知复用等调用覆盖，而不是凭接口编号推断路径。
+上述清单已覆盖草稿读取、送审／审核、资料上传与撤下、反馈处理和课／节／资料统计。剩余逐任务复核：工作台列表、草稿／资料离线预览、通知复用入口和索引人工重试是否都能由现有 HTTP 路径完成。
 
 ## 具体补齐
 
 - [资料打开与学习统计表契约](storage-access-contract.md)：分开 02 事实与 04 课程／节确认及聚合。
-- [I02 MQ 与 Redis 契约](runtime-dependencies-contract.md)：已知任务的生产／消费和持久化边界，列出仍需核对的限流配置。
+- [I02 MQ 与 Redis 契约](runtime-dependencies-contract.md)：任务生产／消费、Redis 准入键、TTL 与故障边界，容量由各环境填写。
 - 在原 17 个操作外新增 49 个 HTTP 操作的 OpenAPI、生成类型和测试替身；替身同时验权限与重放／修订冲突。
 
 - C-09 submit course review：`POST /courses/{courseId}/review-requests`
@@ -103,6 +103,8 @@
 
 - [组件共享类型](../../../../frontend/packages/contracts/src/course-composition.ts) 固定资料选择、Markdown 渲染、纠错与发现的回调；不提供运行时占位。
 
+- [PostgreSQL 列级补充](domain-columns-contract.md) 明确目录、提案、索引及模型事实和个人学习投影。
+
 ## 已确认的封板缺口
 
 | 范围 | 已有 | 待封板 |
@@ -112,7 +114,7 @@
 | 03 检索与模型 | 已有向量快照、ES 可重建投影、`course.search` 信封负载、`model_attempt` 概念和用量字段 | 定稿向量快照源键、执行回执与活动 scope 的列和索引，以及逐索引 ES mapping／权限字段。核对资料索引与清理的精确路由、负载及消费者；不可复用 `course.search` 代替资料契约 |
 | 04 反馈和统计 | 概念表包含 feedback 系列、去重、累计、学习记录；已有跨切片事件批读及课程数端口 | 补齐课程／节事件及各聚合的键、角色快照、重放去重、水位与来源；以 I02 的资料 302 口径更正旧文档差异。独立验证 04 聚合不写资料表 |
 | 公共端口 | 已有 Course／Material／Learning／Feedback／Publication／ModelUsage Java 端口；#83 补激活复核和全窗口聚合 | 方法级落清完整输入、输出和失败；例如 ST-06 按供应商＋模型分组，#83 的内部 ModelTotals 当前只带模型 ID，尚需对齐。共享上传、renderer、反馈及发现组件的实际 TypeScript 接缝也纳入 |
-| MQ／Redis | 已有公共 RabbitMQ 拓扑、Outbox、ACK／重投语义及公共 Redis 命名空间 | 列出 I02 每条实际任务的队列／路由与负载；从切片调用点确认实际使用的限流和缓存键、TTL、原子操作与故障行为。不得把 QA 专用上下文／SSE 键当成 I02 交付，也不为填表新增无用途 Redis 键 |
+| MQ／Redis | 已有公共 RabbitMQ 拓扑、Outbox、ACK／重投语义及公共 Redis 命名空间 | 路由、格式、TTL 与准入签名已登记；真实 Redis 容量及故障恢复仍须验收，不引入 QA 缓存键 |
 
 ## 一项怎样算封板
 
