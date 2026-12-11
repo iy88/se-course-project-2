@@ -4,6 +4,194 @@
  */
 
 export interface paths {
+    "/maintenance-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-16 list course maintenance items */
+        get: operations["listCourseMaintenance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/maintenance-items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-16 read course maintenance item */
+        get: operations["getCourseMaintenance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/maintenance-items/{itemId}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** C-17 apply an idempotent maintenance action */
+        post: operations["applyCourseMaintenance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/maintenance-items/{itemId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-18 list course maintenance history */
+        get: operations["listCourseMaintenanceHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-13 list historical course snapshots */
+        get: operations["listCourseSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/snapshots/{snapshotId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-14 read immutable course snapshot */
+        get: operations["getCourseSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/maintenance-items/{itemId}/assignee/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-16 read authorized assignee avatar */
+        get: operations["getMaintenanceAssigneeAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedbacks/{feedbackId}/assignee/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** FB-03 read authorized feedback-handler avatar */
+        get: operations["getFeedbackAssigneeAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/taxonomy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read draft bindings and taxonomy proposals */
+        get: operations["getCourseDraftTaxonomy"];
+        /** Save taxonomy bindings and name proposals atomically */
+        put: operations["saveCourseDraftTaxonomy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/course-taxonomy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active directory choices for authoring */
+        get: operations["listCourseTaxonomy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/course-taxonomy/{directoryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set administrator directory status or ordering */
+        put: operations["manageCourseTaxonomy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/courses/{courseId}/maintainers": {
         parameters: {
             query?: never;
@@ -1401,6 +1589,225 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CourseMaintenanceAction: {
+            /** @constant */
+            action: "CLAIM";
+            expectedRevision: number;
+        } | {
+            /** @constant */
+            action: "ASSIGN_FALLBACK";
+            expectedRevision: number;
+            /** Format: uuid */
+            targetAccountId: string;
+        } | {
+            /** @constant */
+            action: "REQUEST_TRANSFER";
+            expectedRevision: number;
+            /** Format: uuid */
+            targetAccountId: string;
+        } | {
+            /** @constant */
+            action: "ACCEPT_TRANSFER";
+            expectedRevision: number;
+            /** Format: uuid */
+            transferId: string;
+        } | {
+            /** @constant */
+            action: "REJECT_TRANSFER";
+            expectedRevision: number;
+            /** Format: uuid */
+            transferId: string;
+        } | {
+            /** @constant */
+            action: "WITHDRAW_TRANSFER";
+            expectedRevision: number;
+            /** Format: uuid */
+            transferId: string;
+        } | {
+            /** @constant */
+            action: "RETURN_TO_POOL";
+            expectedRevision: number;
+        } | {
+            /** @constant */
+            action: "UPDATE_PROGRESS";
+            expectedRevision: number;
+            progress: string;
+        } | {
+            /** @constant */
+            action: "COMPLETE";
+            expectedRevision: number;
+            conclusion: string;
+        };
+        CourseMaintenanceTransfer: {
+            /** Format: uuid */
+            transferId: string;
+            /** Format: uuid */
+            targetAccountId: string;
+            /** Format: date-time */
+            requestedAt?: string;
+        };
+        CourseMaintenanceItem: {
+            /** Format: uuid */
+            itemId: string;
+            /** Format: uuid */
+            courseId: string;
+            courseName: string;
+            /** Format: uuid */
+            sourceReviewRequestId: string;
+            requirement: string;
+            /** @enum {string} */
+            disposition: "SHARED_POOL" | "ADMIN_PENDING" | "ASSIGNED";
+            /** @enum {string} */
+            status: "OPEN" | "CLOSED";
+            assignee?: components["schemas"]["ContentAccountSummary"] | null;
+            assigneeAvatarPath?: string;
+            revision: number;
+            progress?: string | null;
+            conclusion?: string | null;
+            pendingTransfer?: components["schemas"]["CourseMaintenanceTransfer"] | null;
+            allowedActions: ("CLAIM" | "ASSIGN_FALLBACK" | "REQUEST_TRANSFER" | "ACCEPT_TRANSFER" | "REJECT_TRANSFER" | "WITHDRAW_TRANSFER" | "RETURN_TO_POOL" | "UPDATE_PROGRESS" | "COMPLETE")[];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            closedAt?: string | null;
+        };
+        CourseMaintenanceEvent: {
+            seq: number;
+            /** Format: date-time */
+            occurredAt: string;
+            /** @enum {string} */
+            actorType: "USER" | "SYSTEM";
+            actor?: components["schemas"]["ContentAccountSummary"];
+            action: string;
+            fromAssignee?: components["schemas"]["ContentAccountSummary"];
+            toAssignee?: components["schemas"]["ContentAccountSummary"];
+            /** Format: uuid */
+            transferId?: string;
+            targetUser?: components["schemas"]["ContentAccountSummary"];
+            reason?: string;
+            progress?: string;
+            conclusion?: string;
+        };
+        CourseMaintenancePage: {
+            items: components["schemas"]["CourseMaintenanceItem"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        CourseMaintenanceHistoryPage: {
+            items: components["schemas"]["CourseMaintenanceEvent"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        CourseSnapshotSummary: {
+            /** Format: uuid */
+            snapshotId: string;
+            event: string;
+            publishedFlag: boolean;
+            /** Format: date-time */
+            takenAt: string;
+        };
+        CourseSnapshotSection: {
+            /** Format: uuid */
+            sectionId: string;
+            /** Format: uuid */
+            chapterId: string;
+            title: string;
+            seq: number;
+            bodyMarkdown: string;
+            references: components["schemas"]["SectionMaterialReference"][];
+        };
+        CourseSnapshotBinding: {
+            /** @enum {string} */
+            targetType: "COURSE" | "SECTION";
+            targetId: string | null;
+            /** Format: uuid */
+            materialId: string;
+            materialName: string;
+            versionLabel: string | null;
+            openable: boolean;
+        };
+        CourseSnapshotDetails: {
+            /** Format: uuid */
+            snapshotId: string;
+            event: string;
+            publishedFlag: boolean;
+            /** Format: date-time */
+            takenAt: string;
+            content: {
+                name: string;
+                intro: string;
+                chapters: {
+                    /** Format: uuid */
+                    chapterId: string;
+                    seq: number;
+                    title: string;
+                }[];
+                sections: components["schemas"]["CourseSnapshotSection"][];
+            };
+            bindings: components["schemas"]["CourseSnapshotBinding"][];
+        };
+        CourseSnapshotPage: {
+            items: components["schemas"]["CourseSnapshotSummary"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        CourseTaxonomyRenameInput: {
+            /** Format: uuid */
+            directoryId: string;
+            expectedDirectoryRevision: number;
+            name: string;
+        };
+        CourseTaxonomyCreateInput: {
+            /** Format: uuid */
+            clientRef: string;
+            name: string;
+        };
+        CourseTaxonomyTarget: {
+            /** Format: uuid */
+            directoryId: string;
+        } | {
+            /** Format: uuid */
+            clientRef: string;
+        };
+        CourseDraftTaxonomyUpdate: {
+            draftRevision: number;
+            category: components["schemas"]["CourseTaxonomyTarget"] | null;
+            tags: components["schemas"]["CourseTaxonomyTarget"][];
+            newCategory: components["schemas"]["CourseTaxonomyCreateInput"] | null;
+            newTags: components["schemas"]["CourseTaxonomyCreateInput"][];
+            renameCategory: components["schemas"]["CourseTaxonomyRenameInput"] | null;
+            renameTags: components["schemas"]["CourseTaxonomyRenameInput"][];
+        };
+        CourseTaxonomyEntry: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            status: "PROPOSED" | "ACTIVE" | "DISABLED";
+            directoryRevision: number;
+        };
+        CourseDraftTaxonomyView: {
+            draftRevision: number;
+            category: components["schemas"]["CourseTaxonomyEntry"] | null;
+            tags: components["schemas"]["CourseTaxonomyEntry"][];
+            renameCategory: components["schemas"]["CourseTaxonomyRenameInput"] | null;
+            renameTags: components["schemas"]["CourseTaxonomyRenameInput"][];
+        };
+        CourseTaxonomyEntryPage: {
+            items: components["schemas"]["CourseTaxonomyEntry"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        CourseTaxonomyAdminUpdate: {
+            expectedDirectoryRevision: number;
+            disabled?: boolean;
+            sortOrder?: number;
+        };
         CourseDraftSectionView: {
             /** Format: uuid */
             sectionId: string;
@@ -2952,6 +3359,386 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listCourseMaintenance: {
+        parameters: {
+            query?: {
+                status?: "OPEN" | "CLOSED";
+                disposition?: "SHARED_POOL" | "ADMIN_PENDING" | "ASSIGNED";
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseMaintenancePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseMaintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseMaintenanceItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    applyCourseMaintenance: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseMaintenanceAction"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseMaintenanceItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listCourseMaintenanceHistory: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseMaintenanceHistoryPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listCourseSnapshots: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseSnapshotPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseSnapshotDetails"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getMaintenanceAssigneeAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized avatar signed URL */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarUrl"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getFeedbackAssigneeAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized avatar signed URL */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarUrl"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseDraftTaxonomy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftTaxonomyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveCourseDraftTaxonomy: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseDraftTaxonomyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftTaxonomyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listCourseTaxonomy: {
+        parameters: {
+            query: {
+                kind: "category" | "tag";
+                keyword?: string;
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseTaxonomyEntryPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    manageCourseTaxonomy: {
+        parameters: {
+            query: {
+                kind: "category" | "tag";
+            };
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                directoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseTaxonomyAdminUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseTaxonomyEntry"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     changeCourseMaintainers: {
         parameters: {
             query?: never;

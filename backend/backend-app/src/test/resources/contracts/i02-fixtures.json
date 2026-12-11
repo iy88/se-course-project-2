@@ -764,6 +764,398 @@
           },
           "asOf": "2026-12-11T04:00:00Z"
         }
+      },
+      {
+        "method": "GET",
+        "path": "/maintenance-items",
+        "status": 200,
+        "response": {
+          "items": [],
+          "page": 0,
+          "size": 0,
+          "total": 0
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/maintenance-items/{itemId}",
+        "status": 200,
+        "response": {
+          "itemId": "00000000-0000-4000-8000-000000000011",
+          "courseId": "00000000-0000-4000-8000-000000000011",
+          "courseName": "示例",
+          "sourceReviewRequestId": "00000000-0000-4000-8000-000000000011",
+          "requirement": "示例",
+          "disposition": "SHARED_POOL",
+          "status": "OPEN",
+          "revision": 0,
+          "allowedActions": [],
+          "createdAt": "2026-12-11T04:00:00Z",
+          "updatedAt": "2026-12-11T04:00:00Z"
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/maintenance-items/{itemId}/actions",
+        "status": 200,
+        "request": {
+          "action": "CLAIM",
+          "expectedRevision": 0
+        },
+        "response": {
+          "itemId": "00000000-0000-4000-8000-000000000011",
+          "courseId": "00000000-0000-4000-8000-000000000011",
+          "courseName": "示例",
+          "sourceReviewRequestId": "00000000-0000-4000-8000-000000000011",
+          "requirement": "示例",
+          "disposition": "SHARED_POOL",
+          "status": "OPEN",
+          "revision": 0,
+          "allowedActions": [],
+          "createdAt": "2026-12-11T04:00:00Z",
+          "updatedAt": "2026-12-11T04:00:00Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/maintenance-items/{itemId}/history",
+        "status": 200,
+        "response": {
+          "items": [],
+          "page": 0,
+          "size": 0,
+          "total": 0
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/snapshots",
+        "status": 200,
+        "response": {
+          "items": [],
+          "page": 0,
+          "size": 0,
+          "total": 0
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/snapshots/{snapshotId}",
+        "status": 200,
+        "response": {
+          "snapshotId": "00000000-0000-4000-8000-000000000011",
+          "event": "示例",
+          "publishedFlag": false,
+          "takenAt": "2026-12-11T04:00:00Z",
+          "content": {
+            "name": "示例",
+            "intro": "示例",
+            "chapters": [],
+            "sections": []
+          },
+          "bindings": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/maintenance-items/{itemId}/assignee/avatar",
+        "status": 200,
+        "response": {
+          "url": "https://example.invalid/object",
+          "expiresAt": "2026-12-11T04:00:00Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/feedbacks/{feedbackId}/assignee/avatar",
+        "status": 200,
+        "response": {
+          "url": "https://example.invalid/object",
+          "expiresAt": "2026-12-11T04:00:00Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/draft/taxonomy",
+        "status": 200,
+        "response": {
+          "draftRevision": 0,
+          "category": {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "name": "示例",
+            "status": "PROPOSED",
+            "directoryRevision": 0
+          },
+          "tags": [],
+          "renameCategory": {
+            "directoryId": "00000000-0000-4000-8000-000000000011",
+            "expectedDirectoryRevision": 0,
+            "name": "示例"
+          },
+          "renameTags": []
+        }
+      },
+      {
+        "method": "PUT",
+        "path": "/courses/{courseId}/draft/taxonomy",
+        "status": 200,
+        "request": {
+          "draftRevision": 0,
+          "category": {
+            "directoryId": "00000000-0000-4000-8000-000000000011"
+          },
+          "tags": [],
+          "newCategory": {
+            "clientRef": "00000000-0000-4000-8000-000000000011",
+            "name": "示例"
+          },
+          "newTags": [],
+          "renameCategory": {
+            "directoryId": "00000000-0000-4000-8000-000000000011",
+            "expectedDirectoryRevision": 0,
+            "name": "示例"
+          },
+          "renameTags": []
+        },
+        "response": {
+          "draftRevision": 0,
+          "category": {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "name": "示例",
+            "status": "PROPOSED",
+            "directoryRevision": 0
+          },
+          "tags": [],
+          "renameCategory": {
+            "directoryId": "00000000-0000-4000-8000-000000000011",
+            "expectedDirectoryRevision": 0,
+            "name": "示例"
+          },
+          "renameTags": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/course-taxonomy",
+        "status": 200,
+        "response": {
+          "items": [],
+          "page": 0,
+          "size": 0,
+          "total": 0
+        }
+      },
+      {
+        "method": "PUT",
+        "path": "/admin/course-taxonomy/{directoryId}",
+        "status": 200,
+        "request": {
+          "expectedDirectoryRevision": 0
+        },
+        "response": {
+          "id": "00000000-0000-4000-8000-000000000011",
+          "name": "示例",
+          "status": "PROPOSED",
+          "directoryRevision": 0
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/public/course-categories",
+        "status": 200,
+        "response": {
+          "items": []
+        },
+        "public": true
+      },
+      {
+        "method": "GET",
+        "path": "/public/course-discovery",
+        "status": 200,
+        "response": {
+          "items": []
+        },
+        "public": true
+      },
+      {
+        "method": "GET",
+        "path": "/public/courses",
+        "status": 200,
+        "response": {
+          "items": []
+        },
+        "public": true
+      },
+      {
+        "method": "GET",
+        "path": "/courses",
+        "status": 200,
+        "response": {
+          "items": [],
+          "page": 1,
+          "size": 1,
+          "total": 0,
+          "hasNext": false
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}",
+        "status": 200,
+        "response": {
+          "courseId": "00000000-0000-4000-8000-000000000011",
+          "contentId": "00000000-0000-4000-8000-000000000011",
+          "name": "示例",
+          "intro": "示例",
+          "chapters": [],
+          "materials": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/toc",
+        "status": 200,
+        "response": {
+          "courseId": "00000000-0000-4000-8000-000000000011",
+          "contentId": "00000000-0000-4000-8000-000000000011",
+          "chapters": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/sections/{sectionId}",
+        "status": 200,
+        "response": {
+          "courseId": "00000000-0000-4000-8000-000000000011",
+          "contentId": "00000000-0000-4000-8000-000000000011",
+          "sectionId": "00000000-0000-4000-8000-000000000011",
+          "title": "示例",
+          "bodyMarkdown": "示例",
+          "references": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/draft/sections/{sectionId}/body",
+        "status": 200,
+        "response": {
+          "draftRevision": 1,
+          "bodyMarkdown": "示例",
+          "references": []
+        }
+      },
+      {
+        "method": "PUT",
+        "path": "/courses/{courseId}/draft/sections/{sectionId}/body",
+        "status": 200,
+        "request": {
+          "draftRevision": 1,
+          "bodyMarkdown": "示例",
+          "references": []
+        },
+        "response": {
+          "draftRevision": 1,
+          "bodyMarkdown": "示例",
+          "references": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/visit-count",
+        "status": 200,
+        "response": {
+          "objectType": "course",
+          "objectId": "00000000-0000-4000-8000-000000000011",
+          "studentVisits": 0,
+          "asOf": "2026-12-11T04:00:00Z"
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/feedbacks",
+        "status": 201,
+        "request": {
+          "targetType": "material",
+          "targetId": "00000000-0000-4000-8000-000000000011",
+          "type": "material_content",
+          "description": "示例"
+        },
+        "response": {
+          "feedbackId": "00000000-0000-4000-8000-000000000011",
+          "stage": "pending",
+          "revision": 1,
+          "assignee": {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "name": "示例",
+            "role": "示例"
+          },
+          "transferReason": "示例",
+          "duplicate": false
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/feedbacks/{feedbackId}",
+        "status": 200,
+        "response": {
+          "feedbackId": "00000000-0000-4000-8000-000000000011",
+          "type": "示例",
+          "stage": "示例",
+          "revision": 1,
+          "targetType": "course",
+          "assignee": {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "name": "示例",
+            "role": "示例"
+          },
+          "transferReason": "示例",
+          "conclusion": {
+            "result": "示例",
+            "basis": "示例",
+            "needRevision": false,
+            "recordedAt": "2026-12-11T04:00:00Z"
+          },
+          "evidenceSummary": {
+            "count": 0
+          },
+          "targetVersion": "00000000-0000-4000-8000-000000000011",
+          "description": "示例",
+          "disputes": [],
+          "canDispute": false,
+          "materialRevisions": []
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/admin/llm-calls/summary",
+        "status": 200,
+        "response": {
+          "prepared": 0,
+          "calls": 0,
+          "succeeded": 0,
+          "failed": 0,
+          "unknown": 0,
+          "retried": 0,
+          "tokensIn": 0,
+          "tokensOut": 0,
+          "totalTokens": 0,
+          "unknownUsage": 0,
+          "byModel": [],
+          "asOf": "2026-12-11T04:00:00Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/admin/llm-calls",
+        "status": 200,
+        "response": {
+          "items": [],
+          "page": 1,
+          "size": 1,
+          "total": 0,
+          "hasNext": false,
+          "asOf": "2026-12-11T04:00:00Z"
+        }
       }
     ]
   },

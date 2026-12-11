@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/generated.ts",
     "./course-navigation": "./src/course-navigation.ts",
+    "./course-composition": "./src/course-composition.ts",
     "./admin-feature-paths": "./src/admin-feature-paths.ts"
   },
   "scripts": {

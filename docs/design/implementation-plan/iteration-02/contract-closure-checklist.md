@@ -22,7 +22,7 @@
 
 ## 已核对的接口覆盖
 
-当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **54** 个操作均为 planned。以下是已登记路线，不是全部 I02 API：
+当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **66** 个操作均为 planned。以下是已登记路线，不是全部 I02 API：
 
 - `GET /public/course-categories`（`listPublicCourseCategories`）
 - `GET /public/course-discovery`（`discoverCourses`）
@@ -50,13 +50,13 @@
 - `PUT /courses/{courseId}/draft/structure`
 - `PUT /courses/{courseId}/draft/bindings`
 
-已在详细设计定义、但未出现在上面 I02 OpenAPI 清单中的例子：01 的草稿读取、课程送审、审核决定；02 的上传开始、版本送审、撤下确认；04 的本人学习记录、反馈列表／处理、节和资料访问统计。逐项核对 [课程接口](../../detailed-design/interfaces/API-课程模块.md)、[资料接口](../../detailed-design/interfaces/API-资料模块.md)、[反馈接口](../../detailed-design/interfaces/反馈处理.md)、[学习统计接口](../../detailed-design/interfaces/学习统计.md) 和任务卡，补齐快照、维护待办、分类／标签提案及通知复用等其余接缝，而不是凭接口编号推断路径。
+已在详细设计定义、但未出现在上面 I02 OpenAPI 清单中的例子：01 的草稿读取、课程送审、审核决定；02 的上传开始、版本送审、撤下确认；04 的本人学习记录、反馈列表／处理、节和资料访问统计。逐项核对 [课程接口](../../detailed-design/interfaces/API-课程模块.md)、[资料接口](../../detailed-design/interfaces/API-资料模块.md)、[反馈接口](../../detailed-design/interfaces/反馈处理.md)、[学习统计接口](../../detailed-design/interfaces/学习统计.md) 和任务卡，快照、维护待办和分类／标签草稿也已登记；仍须逐任务复核列表、预览、通知复用等调用覆盖，而不是凭接口编号推断路径。
 
 ## 具体补齐
 
 - [资料打开与学习统计表契约](storage-access-contract.md)：分开 02 事实与 04 课程／节确认及聚合。
 - [I02 MQ 与 Redis 契约](runtime-dependencies-contract.md)：已知任务的生产／消费和持久化边界，列出仍需核对的限流配置。
-- 在原 17 个操作外新增 37 个 HTTP 操作的 OpenAPI、生成类型和测试替身；替身同时验权限与重放／修订冲突。
+- 在原 17 个操作外新增 49 个 HTTP 操作的 OpenAPI、生成类型和测试替身；替身同时验权限与重放／修订冲突。
 
 - C-09 submit course review：`POST /courses/{courseId}/review-requests`
 - C-10 submit course offline request：`POST /courses/{courseId}/offline-requests`
@@ -87,6 +87,21 @@
 - FB-09 accept feedback for processing：`POST /feedbacks/{feedbackId}/acceptance`
 - ST-01 read own course and material activity; I02 question lists stay empty：`GET /me/learning-records`
 - ST-05 read aggregate statistics; I02 question count is zero：`GET /admin/statistics`
+
+- C-16 list course maintenance items：`GET /maintenance-items`
+- C-16 read course maintenance item：`GET /maintenance-items/{itemId}`
+- C-17 apply an idempotent maintenance action：`POST /maintenance-items/{itemId}/actions`
+- C-18 list course maintenance history：`GET /maintenance-items/{itemId}/history`
+- C-13 list historical course snapshots：`GET /courses/{courseId}/snapshots`
+- C-14 read immutable course snapshot：`GET /courses/{courseId}/snapshots/{snapshotId}`
+- C-16 read authorized assignee avatar：`GET /maintenance-items/{itemId}/assignee/avatar`
+- FB-03 read authorized feedback-handler avatar：`GET /feedbacks/{feedbackId}/assignee/avatar`
+- Read draft bindings and taxonomy proposals：`GET /courses/{courseId}/draft/taxonomy`
+- Save taxonomy bindings and name proposals atomically：`PUT /courses/{courseId}/draft/taxonomy`
+- List active directory choices for authoring：`GET /course-taxonomy`
+- Set administrator directory status or ordering：`PUT /admin/course-taxonomy/{directoryId}`
+
+- [组件共享类型](../../../../frontend/packages/contracts/src/course-composition.ts) 固定资料选择、Markdown 渲染、纠错与发现的回调；不提供运行时占位。
 
 ## 已确认的封板缺口
 

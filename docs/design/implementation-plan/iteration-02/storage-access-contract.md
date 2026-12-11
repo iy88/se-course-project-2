@@ -14,9 +14,10 @@
 | material_id、material_version_id、file_id | uuid NOT NULL；确认对象与版本及文件须匹配；本模块键引用本模块表 |
 | source | text NOT NULL；COURSE_PAGE／SECTION_PAGE／REFERENCE／DIRECT_LINK |
 | course_id、content_id、section_id | uuid NULL；course/content 成对；section 必须有 course/content；服务端不能核实来源就全部为空 |
+| feed_seq | bigint NOT NULL UNIQUE；只用于已提交事实的稳定顺序，不对外暴露 |
 | target_digest | text NOT NULL；区分同一 actor+visitId 的已授权请求目标；不含短签 URL 或凭据 |
 
-写入要求：签发成功后提交事实，提交成功才返回 302。重放仍鉴权，同键同目标复用事实、异目标 409。302 计为资料访问，OSS 之后返回错误也不反冲；预取、管理预览、鉴权或签发失败不写。返还游标的实现必须覆盖并发事务晚提交，不能把事件发生时间当作已提交水位。已提交事实与聚合不可在同一个模块重复写。
+写入要求：签发成功后提交事实，提交成功才返回 302。重放仍鉴权，同键同目标复用事实、异目标 409。302 计为资料访问，OSS 之后返回错误也不反冲；预取、管理预览、鉴权或签发失败不写。02 单独拥有 `material_open_feed_head(id smallint PK CHECK id=1, last_seq bigint NOT NULL CHECK >=0)`，初始 `(1,0)`。首次打开在短写事务的末尾以 `UPDATE ... RETURNING` 分配 `feed_seq` 后插入事实；同事务提交或回滚，已成功重放不分配。围绕排序行不做签发或网络调用。`readCommitted(cursor,limit)` 按 `feed_seq ASC` 查询大于游标的已提交事实；游标为不透明的最后一个序号，首次为零，空页不推进水位。04 在同一事务落回执与聚合后才推进自身游标；晚提交不因较小的事件时间被漏掉。已提交事实与聚合不可在同一个模块重复写。
 
 ## 04：课程／节事实及投影
 

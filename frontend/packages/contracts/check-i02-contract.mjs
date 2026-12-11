@@ -251,7 +251,10 @@ const extraFixtures = fixedBoundaries(named.additionalBoundaries);
 for (const sample of named.additionalBoundaries) {
   const operation = spec.paths[sample.path][sample.method.toLowerCase()];
   assert.equal(operation["x-iteration"], "I02");
-  assert.equal(extraFixtures({ ...sample, authenticated: false }).status, 401);
+  assert.equal(
+    extraFixtures({ ...sample, authenticated: false }).status,
+    sample.public ? sample.status : 401,
+  );
   const actual = extraFixtures(sample);
   assert.equal(actual.status, sample.status);
   const wire = operation.responses[sample.status].content["application/json"].schema;
@@ -261,5 +264,19 @@ for (const sample of named.additionalBoundaries) {
       matches(operation.requestBody.content["application/json"].schema, sample.request),
       operation.operationId,
     );
+  }
+}
+
+const covered = new Set([
+  ...cases.map(([method, path]) => `${method} ${path}`),
+  ...named.additionalBoundaries.map(({ method, path }) => `${method} ${path}`),
+  "GET /courses/{courseId}/sections/{sectionId}/references/{referenceId}/open",
+  "GET /materials/{materialId}/open",
+  "POST /learning/visits",
+]);
+for (const [path, methods] of Object.entries(spec.paths)) {
+  for (const [method, operation] of Object.entries(methods)) {
+    if (operation["x-iteration"] === "I02")
+      assert.ok(covered.has(`${method.toUpperCase()} ${path}`), operation.operationId);
   }
 }

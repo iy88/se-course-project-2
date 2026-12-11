@@ -5,7 +5,7 @@ export function fixedBoundaries(examples) {
   return ({ method, path, authenticated = true }) => {
     const example = byOperation.get(`${method} ${path}`);
     if (!example) return undefined;
-    if (!authenticated)
+    if (!authenticated && !example.public)
       return { status: 401, body: { code: "UNAUTHENTICATED", message: "请先登录" } };
     return { status: example.status, body: structuredClone(example.response) };
   };
