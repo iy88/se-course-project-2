@@ -289,3 +289,20 @@ for (const [path, methods] of Object.entries(spec.paths)) {
       assert.ok(covered.has(`${method.toUpperCase()} ${path}`), operation.operationId);
   }
 }
+
+// The draft binding list has no product cap; directory-query pagination is a separate contract.
+const taxonomy = spec.components.schemas.CourseDraftTaxonomyUpdate;
+assert.equal(taxonomy.properties.tags.maxItems, undefined);
+assert.ok(
+  matches(taxonomy, {
+    draftRevision: 1,
+    category: null,
+    tags: Array.from({ length: 9 }, (_, index) => ({
+      directoryId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    })),
+    newCategory: null,
+    newTags: [],
+    renameCategory: null,
+    renameTags: [],
+  }),
+);
