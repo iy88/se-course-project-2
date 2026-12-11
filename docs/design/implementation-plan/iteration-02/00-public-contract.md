@@ -16,7 +16,7 @@
 | CourseRead / SectionRead | 01 → 04 | 01 实现 C-03、线上 TOC、C-04 正常读、预取和复校验；04 消费 GET，不另写一套读接口。 |
 | MaterialOpenContext | 01 → 02 | 按已登录调用者与 courseId/contentId/sectionId/referenceId 解析当前有效节引用和绑定；只查询，不签发或记数。02 拥有两个正式打开 HTTP 入口。 |
 | LearningAccess / CourseCounts | 02 → 04；04 → 01/03 | 02 按打开契约持久化唯一资料访问事实；04 独占课程／节确认及全部聚合，按 courseIds 批量提供 studentCount、asOf。不返回账号列表或个人记录。 |
-| ModelAttemptUsage | 03 → 04 | 每次实际模型出站尝试的模型 ID、用途、状态及供应商用量；管理端聚合和明细共用同一批读取条件。详见 [模型用量契约](06-model-usage.md)。 |
+| ModelAttemptUsage | 03 → 04 | 每次实际模型出站尝试的模型 ID、用途、状态及供应商用量；管理端聚合和明细共用同一批读取条件。详见 [模型用量契约](#9-模型调用用量契约)。 |
 | MaintainerLookup | 01/02 → 04 | 按可访问目标返回合格当前维护人和版本信息；写反馈复核，处理动作重新授权。02 只提供资料纠错入口和证据端口；04 拥有共用表单、反馈 API 和处理流程，不写资料版本。 |
 
 采用领域端口和就地事务协作，不读写其他模块私有表。公共读批量处理，页面结果由消费方投影；幂等回执由命令的所属模块拥有。身份授权实时取 I01 共享会话/角色能力：匿名仅公开读；学生能力包含登录的待批教师/教师/管理员，但聚合仅 STUDENT；获批且当前具维护关系的教师才能维护对应对象，管理员权限依契约；审核决定仅管理员。失去资格不能继续写；草稿与管理入口不能拿来提供公开数据。
@@ -108,3 +108,19 @@ course.search 的持久化消息采用现有异步信封（MessageEnvelope 的 m
 ## 8. 开工共用字段及样例
 
 [联调样例](contract-fixtures.md) 固定索引回执、Markdown 标记、预取字节、搜索及纠错的请求和异常形态。实现本实施计划 PR 由 03 统一提交 OpenAPI、生成类型和共享契约测试；不修改已上线接口的分页外壳。契约、类型和测试替身不等于端点已经上线，正式运行时实现仍归各切片。
+
+## 9. 模型调用用量契约
+
+03 是 `model_attempt` 的唯一写入方，04 通过只读 `ModelUsagePort` 查询事实，实现管理员 ST-06／ST-07 汇总与明细。每条已确认出站的事实以稳定的 `callId` 标识；实际重试另计，未出站和重放不计。用量来自原始供应商响应，不能用本地字符数或请求结果估算。查询窗口和分页见[调用契约](cross-slice-contracts.md#模型用量事实)。
+
+| 模型类型与配置 | 输入 `tokensIn` | 输出 `tokensOut` | 总量 `totalTokens` |
+| --- | --- | --- | --- |
+| 生成 `GENERATION`：`qwen3.8-flash`（开发／生产样例） | `usage.input_tokens` | `usage.output_tokens` | `usage.total_tokens`，缺失保持 null |
+| 向量 `EMBEDDING`：`qwen3.7-text-embedding-flash` | `usage.prompt_tokens` | 不适用，null | `usage.total_tokens` |
+| 重排 `RERANK`：`qwen3.7-text-rerank` | `usage.prompt_tokens` | 不适用，null | `usage.total_tokens` |
+
+字段按提供方原样映射，不用字符数、向量长度、返回文档数或 `totalTokens - tokensIn` 反推。多模态输入按供应商提供的输入总量展示，图像等细分字段不重复相加。供应商未给总量时不把输入输出的加和冒充原报总量。每条保留 `operation`，前端将生成请求的缺失数值显示为「未知」，将向量／重排的输出显示为「不适用」；只有供应商实报 0 才显示 0。汇总对三列分别求已知值，无已知值保留 null；`unknownUsage` 按缺原报总量统计，不因输出不适用而加一。
+
+[百炼多模态生成](https://help.aliyun.com/zh/model-studio/qwen-api-via-dashscope) · [文本向量 API](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) · [重排序 API](https://help.aliyun.com/zh/model-studio/text-rerank-api)。
+
+真实出站仅覆盖 Embedding。生成、向量、重排的字段边界使用[共享夹具](contract-fixtures.md#模型用量token-字段)验收；具体交付见 [03 采集](03-search-and-discovery.md#embedding-调用与用量采集)和 [04 管理端](04-learning-and-feedback.md#管理端模型用量)。

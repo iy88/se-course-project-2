@@ -46,3 +46,9 @@
 复用 `POST /api/v1/feedbacks`、现有详情和幂等。保留资料既有 `targetType:"material"`、`targetId=materialVersionId`、`type:"material_content"`。课程／章／节增加如下线格式：课 `targetType:"course"`、targetId=courseId、type=course_metadata、contentId；章用 `targetType:"chapter"`、targetId=chapterId、type=chapter_metadata，并带 courseId/contentId；节用 `targetType:"section"`、targetId=sectionId、type=section_content，并带 courseId/contentId。description 和既有响应阶段、修订号、处理方保持 FB-01；不引入问答目标。
 
 课程侧可选传 `relatedMaterials:[{materialId,materialVersionId}]`，只作证据请求，服务端逐项核对当前有效绑定和版本；证据范围由服务端得出，不能伪造。详情在现有访问权限内返回固定目标和已确认的证据引用；不返回签名或自行指定处理人。隐藏对象映射 404 FB-4404、已知但版本不可反馈 422 FB-4401、相同证据业务重复 409 FB-4409；没有合格维护人走既有管理员兜底。
+
+## 模型用量：Token 字段
+
+- 生成：`input_tokens=22, output_tokens=17, total_tokens=39` → `22 / 17 / 39`；没有总量的多模态响应，总量留空并标未知。
+- 向量：`prompt_tokens=27, total_tokens=27` → `27 / 不适用 / 27`；重排：`prompt_tokens=79, total_tokens=79` → `79 / 不适用 / 79`。分别为两类操作，不因两列数值相同把总量重复相加。
+- 只收到 `total_tokens=12` → 输入未知、总量 12；已发送但没拿到 usage → 可用的用量字段未知。Embedding／重排的输出仍是不适用。
