@@ -1,6 +1,6 @@
 # I02 联调样例
 
-适用 [公共契约](00-public-contract.md)。下列是生产方和消费方共享的最小样例，ID 是不透明值；样例中的短 ID 只作示意。跨切片新增线格式由共享基线统一同步 OpenAPI、类型与契约测试，核对 [调用契约](cross-slice-contracts.md)。
+适用 [公共契约](00-public-contract.md)。下列是生产方和消费方共享的最小样例，ID 是不透明值；样例中的短 ID 只作示意。跨切片新增线格式由共享基线统一同步 OpenAPI、类型与契约测试，核对 [调用契约](cross-slice-contracts.md)。联调用 [机器可读夹具](../../../../backend/backend-app/src/test/resources/contracts/i02-fixtures.json)，前端可用 [同源测试替身](../../../../frontend/packages/contracts/test/i02-fixture-api.mjs)。
 
 ## 发布核验（01／02 ↔ 03）
 

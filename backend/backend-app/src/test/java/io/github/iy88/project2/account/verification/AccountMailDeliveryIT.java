@@ -24,6 +24,7 @@ import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.security.session.SessionAccess;
 import io.github.iy88.project2.http.ApiErrorAdvice;
+import io.github.iy88.project2.http.PaginationLimits;
 import io.github.iy88.project2.http.ApiSecurity;
 import io.github.iy88.project2.http.RequestCorrelation;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
@@ -301,7 +302,7 @@ class AccountMailDeliveryIT {
                         new AccountSessionController(sessions),
                         new AccountEnrollmentController(enrollment),
                         new AdminAccountLifecycleController(mock(AccountAdministration.class), enrollment,
-                                mock(AvatarUploads.class)),
+                                mock(AvatarUploads.class), new PaginationLimits(100)),
                         fixture.bean(AccountLifecycleSecurityController.class))
                 .addFilters(new RequestCorrelation())
                 .addInterceptors(fixture.bean(ApiSecurity.class))

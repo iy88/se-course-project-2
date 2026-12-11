@@ -1,0 +1,53 @@
+package io.github.iy88.project2.i02;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+public interface CoursePorts {
+    record Subject(UUID accountId) { }
+
+    record SectionContext(UUID courseId, UUID contentId, UUID sectionId) { }
+
+    record Binding(UUID bindingId, SectionContext section, UUID materialId) { }
+
+    record ActiveCourse(UUID courseId, UUID contentId, long publicationEpoch, Instant firstPublishedAt,
+            UUID categoryId, List<UUID> tagIds) { }
+
+    record DirectoryEntry(UUID id, String name) { }
+
+    record ActiveProjection(List<ActiveCourse> courses, List<Binding> sectionBindings,
+            List<DirectoryEntry> categories, List<DirectoryEntry> tags) { }
+
+    record BrowseFilter(UUID categoryId, List<UUID> tagIds, String cursor, int limit) { }
+
+    record BrowseCourse(ActiveCourse active, String name, String intro, String cover) { }
+
+    record BrowsePage(List<BrowseCourse> items, String nextCursor) { }
+
+    record IndexSection(UUID chapterId, String chapterTitle, UUID sectionId, String sectionTitle, String bodyMarkdown) { }
+
+    record FrozenCourse(ActiveCourseIdentity identity, String name, String intro, long taxonomyRevision,
+            String inputDigest, UUID expectedPublishedContentId, List<IndexSection> sections) { }
+
+    record ActiveCourseIdentity(UUID courseId, UUID contentId, long publicationEpoch) { }
+
+    enum DisplayMode { IMAGE, PDF, DOWNLOAD }
+
+    record SectionReference(Binding binding, UUID logicalFileId, DisplayMode displayMode) { }
+
+    record TakedownImpact(List<ActiveCourseIdentity> courses, String fingerprint) { }
+
+    FrozenCourse frozenForIndex(PublicationPort.ExecutionKey execution);
+
+    ActiveProjection activeProjection(List<UUID> courseIds, List<UUID> materialIds);
+
+    BrowsePage browse(BrowseFilter filter);
+
+    SectionReference resolveReference(Subject viewer, SectionContext section, UUID referenceId);
+
+    TakedownImpact takedownImpact(UUID materialId, UUID materialVersionId);
+
+    // Called within the material takedown transaction, with material locks already held.
+    TakedownImpact recheckAndApplyTakedown(UUID materialId, UUID materialVersionId, String expectedFingerprint);
+}

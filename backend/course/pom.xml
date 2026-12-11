@@ -17,5 +17,10 @@
             <artifactId>backend-core</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <dependency>
+            <groupId>io.github.iy88.project2</groupId>
+            <artifactId>i02-contracts</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 </project>

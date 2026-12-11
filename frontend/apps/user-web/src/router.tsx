@@ -1,3 +1,5 @@
+import { courseDetailRoute, courseSectionRoute } from "@project2/api-client";
+import type { ComponentType } from "react";
 import { NotFoundPage } from "@project2/ui/not-found-page";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
@@ -231,10 +233,36 @@ const fallbackRoute = createRoute({
   ),
 });
 
-export function createAppRouter(queryClient: QueryClient) {
+type CourseReading = {
+  CoursePage: ComponentType<{ courseId: string }>;
+  SectionPage: ComponentType<{ courseId: string; sectionId: string }>;
+};
+
+function courseReadingRoutes({ CoursePage, SectionPage }: CourseReading) {
+  const details = createRoute({
+    getParentRoute: () => rootRoute,
+    path: courseDetailRoute,
+    beforeLoad: ({ context, location }) =>
+      requireEntry(context.queryClient, location.pathname, "/dashboard"),
+    component: () => <CoursePage {...details.useParams()} />,
+    errorComponent: ({ error }) => <RouteFailure error={error} />,
+  });
+  const section = createRoute({
+    getParentRoute: () => rootRoute,
+    path: courseSectionRoute,
+    beforeLoad: ({ context, location }) =>
+      requireEntry(context.queryClient, location.pathname, "/dashboard"),
+    component: () => <SectionPage {...section.useParams()} />,
+    errorComponent: ({ error }) => <RouteFailure error={error} />,
+  });
+  return [details, section] as const;
+}
+
+export function createAppRouter(queryClient: QueryClient, courseReading?: CourseReading) {
   const routeTree = rootRoute.addChildren([
     homeRoute,
     coursesRoute,
+    ...(courseReading ? courseReadingRoutes(courseReading) : []),
     questionsRoute,
     loginRoute,
     registrationRoute,

@@ -1,6 +1,7 @@
 package io.github.iy88.project2.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -40,7 +41,7 @@ class ApiContractTest {
     void setUp() {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
-        mvc = MockMvcBuilders.standaloneSetup(new ExampleController())
+        mvc = MockMvcBuilders.standaloneSetup(new ExampleController(new PaginationLimits(100)))
                 .setControllerAdvice(new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
                 .addFilters(new RequestCorrelation())
@@ -73,7 +74,7 @@ class ApiContractTest {
             assertThat(actual.at("/items/0").propertyNames()).containsExactlyInAnyOrderElementsOf(
                     spec.at("/components/schemas/Example/properties").propertyNames());
         }
-        assertThat(PageRequest.parse(2, 5, "name,desc", Set.of("id", "name"), "id").order())
+        assertThat(PageRequest.parse(2, 5, "name,desc", Set.of("id", "name"), "id", new PaginationLimits(100)).order())
                 .containsExactly(new PageRequest.Sort("name", PageRequest.Direction.DESC),
                         new PageRequest.Sort("id", PageRequest.Direction.ASC));
         mvc.perform(get(EXAMPLES).cookie(session("student")).param("size", "101"))
@@ -123,6 +124,17 @@ class ApiContractTest {
                 .andExpect(jsonPath("$.code").value("AUTHENTICATION_UNAVAILABLE"));
     }
 
+    @Test
+    void appliesConfiguredMaximumToPageSizeAndCursorLimit() {
+        var limits = new PaginationLimits(5);
+        assertThat(limits.resolve(null)).isEqualTo(5);
+        assertThat(limits.resolve(4)).isEqualTo(4);
+        assertThat(PageRequest.parse(2, 5, null, Set.of("id"), "id", limits).offset()).isEqualTo(5);
+        assertThatThrownBy(() -> limits.resolve(6)).isInstanceOf(ApiFailure.class);
+        assertThatThrownBy(() -> new PaginationLimits(0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private static Cookie session(String token) {
         return new Cookie(SessionAccess.SESSION_COOKIE, token);
     }
@@ -134,11 +146,17 @@ class ApiContractTest {
     @RestController
     @Profile("sk05-contract-test")
     static class ExampleController {
+        private final PaginationLimits paginationLimits;
+
+        ExampleController(PaginationLimits paginationLimits) {
+            this.paginationLimits = paginationLimits;
+        }
+
         @GetMapping("/api/v1/skeleton/examples")
         @ApiAccess(minimum = AccessLevel.STUDENT)
         Page<Example> list(@RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
                 @RequestParam(required = false) String sort) {
-            return PageRequest.parse(page, size, sort, Set.of("id", "name"), "id")
+            return PageRequest.parse(page, size, sort, Set.of("id", "name"), "id", paginationLimits)
                     .result(List.of(new Example(1, "Example")), 1);
         }
 

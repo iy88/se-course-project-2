@@ -1,0 +1,97 @@
+{
+  "named": {
+    "section": {
+      "courseId": "00000000-0000-4000-8000-000000000001",
+      "contentId": "00000000-0000-4000-8000-000000000002",
+      "sectionId": "00000000-0000-4000-8000-000000000003",
+      "title": "一节",
+      "bodyMarkdown": "::material{ref=\"00000000-0000-4000-8000-000000000006\"}",
+      "references": [
+        {
+          "referenceId": "00000000-0000-4000-8000-000000000006",
+          "logicalFileId": "00000000-0000-4000-8000-000000000005",
+          "displayMode": "PDF"
+        }
+      ],
+      "prefetchBytes": 220
+    },
+    "tooLarge": {
+      "prefetchOutcome": "TOO_LARGE",
+      "requiredBytes": 220,
+      "contentId": "00000000-0000-4000-8000-000000000002"
+    },
+    "learningVisit": {
+      "visitId": "00000000-0000-4000-8000-000000000007",
+      "courseId": "00000000-0000-4000-8000-000000000001",
+      "contentId": "00000000-0000-4000-8000-000000000002",
+      "sectionId": "00000000-0000-4000-8000-000000000003"
+    },
+    "courseWithZero": {
+      "courseId": "00000000-0000-4000-8000-000000000001",
+      "name": "课程",
+      "intro": "简介",
+      "category": null,
+      "tagIds": [],
+      "cover": null,
+      "accessSummary": {
+        "studentCount": 0
+      }
+    },
+    "courseUnknown": {
+      "courseId": "00000000-0000-4000-8000-000000000008",
+      "name": "未知",
+      "intro": "简介",
+      "category": null,
+      "tagIds": [],
+      "cover": null
+    },
+    "feedback": {
+      "targetType": "section",
+      "targetId": "00000000-0000-4000-8000-000000000003",
+      "type": "section_content",
+      "description": "核对正文",
+      "courseId": "00000000-0000-4000-8000-000000000001",
+      "contentId": "00000000-0000-4000-8000-000000000002",
+      "relatedMaterials": [
+        {
+          "materialId": "00000000-0000-4000-8000-000000000004",
+          "materialVersionId": "00000000-0000-4000-8000-000000000009"
+        }
+      ]
+    },
+    "embedding": {
+      "callId": "00000000-0000-4000-8000-000000000010",
+      "model": "qwen3.7-text-embedding-flash",
+      "operation": "EMBEDDING",
+      "purpose": "COURSE_INDEX",
+      "outcome": "SUCCEEDED",
+      "provider": "dashscope",
+      "startedAt": "2026-12-11T01:00:00Z",
+      "inputCount": 2,
+      "dimensions": 1024,
+      "latencyMs": 39,
+      "tokensIn": 27,
+      "tokensOut": null,
+      "totalTokens": 27,
+      "providerRequestId": "example-request",
+      "errorCode": null,
+      "retryOfCallId": null
+    }
+  },
+  "boundaries": {
+    "sectionRead": {
+      "path": "/courses/{courseId}/sections/{sectionId}",
+      "ok": 200,
+      "revalidate": 204,
+      "stale": 409
+    },
+    "referenceOpen": {
+      "path": "/courses/{courseId}/sections/{sectionId}/references/{referenceId}/open",
+      "redirect": 302
+    },
+    "materialOpen": {
+      "path": "/materials/{materialId}/open",
+      "redirect": 302
+    }
+  }
+}

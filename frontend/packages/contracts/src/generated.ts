@@ -540,6 +540,282 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/course-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** I02 public categories */
+        get: operations["listPublicCourseCategories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/course-discovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** I02 course discovery */
+        get: operations["discoverCourses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/courses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** I02 public course search */
+        get: operations["searchPublicCourses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-02 session course search */
+        get: operations["searchCourses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-03 current course */
+        get: operations["getCourse"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/toc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** I02 current course outline */
+        get: operations["getCourseToc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/sections/{sectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * C-04 section read / prefetch / validation
+         * @description validateOnly=true requires contentId and cannot be combined with maxBytes; returns 204. Prefetch never returns partial text or records an access.
+         */
+        get: operations["getCourseSection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/sections/{sectionId}/body": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** I02 draft section read */
+        get: operations["getDraftSectionBody"];
+        /** I02 draft section write */
+        put: operations["saveDraftSectionBody"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/sections/{sectionId}/references/{referenceId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** I02 open section material */
+        get: operations["openSectionReference"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials/{materialId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** M-16 open material */
+        get: operations["openMaterial"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learning/visits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** I02 confirm visible course or section */
+        post: operations["recordLearningVisit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/visit-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** ST-02 course participant count */
+        get: operations["getCourseVisitCount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedbacks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** FB-01 submit feedback */
+        post: operations["submitFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedbacks/{feedbackId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** FB-03 feedback detail */
+        get: operations["getFeedback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/llm-calls/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** ST-06 admin model usage summary */
+        get: operations["summarizeModelCalls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/llm-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** ST-07 admin model call attempts */
+        get: operations["listModelCalls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -914,6 +1190,360 @@ export interface components {
             size: number;
             total: number;
         };
+        I02Category: {
+            /** Format: uuid */
+            categoryId: string;
+            name: string;
+        };
+        I02PublicCourse: {
+            /** Format: uuid */
+            courseId: string;
+            name: string;
+            intro: string;
+            category: components["schemas"]["I02Category"] | null;
+            tagIds: string[];
+            cover: string | null;
+            match?: {
+                /** @enum {string} */
+                kind: "COURSE_METADATA" | "OUTLINE_TITLE";
+                excerpt: string;
+            };
+        };
+        I02SearchCourse: {
+            /** Format: uuid */
+            courseId: string;
+            name: string;
+            intro: string;
+            category: components["schemas"]["I02Category"] | null;
+            tagIds: string[];
+            cover: string | null;
+            match?: {
+                /** @enum {string} */
+                kind: "COURSE_METADATA" | "OUTLINE_TITLE" | "SECTION_CONTENT" | "MATERIAL";
+                excerpt: string;
+                /** Format: uuid */
+                sectionId?: string;
+                /** Format: uuid */
+                materialId?: string;
+            };
+        };
+        I02DiscoveryCourse: {
+            /** Format: uuid */
+            courseId: string;
+            name: string;
+            intro: string;
+            category: components["schemas"]["I02Category"] | null;
+            tagIds: string[];
+            cover: string | null;
+            accessSummary?: {
+                studentCount: number;
+            };
+        };
+        I02SectionReference: {
+            /** Format: uuid */
+            referenceId: string;
+            /** Format: uuid */
+            logicalFileId: string;
+            /** @enum {string} */
+            displayMode: "IMAGE" | "PDF" | "DOWNLOAD";
+        };
+        I02SectionBody: {
+            /** Format: uuid */
+            courseId: string;
+            /** Format: uuid */
+            contentId: string;
+            /** Format: uuid */
+            sectionId: string;
+            title: string;
+            chapterTitle?: string;
+            bodyMarkdown: string;
+            references: components["schemas"]["I02SectionReference"][];
+            prefetchBytes?: number;
+            prev?: {
+                /** Format: uuid */
+                sectionId: string;
+                title: string;
+            };
+            next?: {
+                /** Format: uuid */
+                sectionId: string;
+                title: string;
+            };
+        };
+        I02PrefetchTooLarge: {
+            /** @constant */
+            prefetchOutcome: "TOO_LARGE";
+            requiredBytes: number;
+            /** Format: uuid */
+            contentId: string;
+        };
+        I02SectionResponse: components["schemas"]["I02SectionBody"] | components["schemas"]["I02PrefetchTooLarge"];
+        I02Chapter: {
+            /** Format: uuid */
+            chapterId: string;
+            title: string;
+            seq: number;
+            sections: {
+                /** Format: uuid */
+                sectionId: string;
+                title: string;
+                seq: number;
+            }[];
+        };
+        I02CourseToc: {
+            /** Format: uuid */
+            courseId: string;
+            /** Format: uuid */
+            contentId: string;
+            chapters: components["schemas"]["I02Chapter"][];
+        };
+        I02CourseDetail: {
+            /** Format: uuid */
+            courseId: string;
+            /** Format: uuid */
+            contentId: string;
+            name: string;
+            intro: string;
+            chapters: components["schemas"]["I02Chapter"][];
+            materials: {
+                /** Format: uuid */
+                materialId: string;
+                materialName: string;
+                materialType: string;
+                /** @enum {string} */
+                targetType: "COURSE" | "SECTION";
+                /** Format: uuid */
+                targetId?: string;
+            }[];
+            accessSummary?: {
+                studentCount: number;
+            };
+        };
+        I02DraftBody: {
+            draftRevision: number;
+            bodyMarkdown: string;
+            references: components["schemas"]["I02SectionReference"][];
+        };
+        I02LearningVisit: {
+            /** Format: uuid */
+            visitId: string;
+            /** Format: uuid */
+            courseId: string;
+            /** Format: uuid */
+            contentId: string;
+            /** Format: uuid */
+            sectionId?: string;
+        };
+        I02CourseVisitCount: {
+            /** @constant */
+            objectType: "course";
+            /** Format: uuid */
+            objectId: string;
+            studentVisits: number;
+            /** Format: date-time */
+            asOf: string;
+            sectionVisitCounts?: {
+                /** Format: uuid */
+                sectionId: string;
+                studentVisits: number;
+            }[];
+        };
+        I02RelatedMaterial: {
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            materialVersionId: string;
+        };
+        I02FeedbackAssignee: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            role: string;
+        };
+        I02FeedbackSubmitResult: {
+            /** Format: uuid */
+            feedbackId: string;
+            /** @constant */
+            stage: "pending";
+            revision: number;
+            assignee: components["schemas"]["I02FeedbackAssignee"] | null;
+            transferReason: string | null;
+            /** @constant */
+            duplicate: false;
+        };
+        /** @enum {string} */
+        I02ModelOutcome: "PREPARED" | "SUCCEEDED" | "FAILED" | "UNKNOWN";
+        /** @enum {string} */
+        I02ModelPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX";
+        I02ModelAttempt: {
+            /** Format: uuid */
+            callId: string;
+            provider: string;
+            model: string;
+            /** @enum {string} */
+            operation: "EMBEDDING" | "GENERATION" | "RERANK";
+            purpose: components["schemas"]["I02ModelPurpose"];
+            /** Format: date-time */
+            startedAt: string;
+            outcome: components["schemas"]["I02ModelOutcome"];
+            latencyMs: number | null;
+            inputCount: number | null;
+            dimensions: number | null;
+            tokensIn: number | null;
+            tokensOut: number | null;
+            totalTokens: number | null;
+            providerRequestId: string | null;
+            errorCode: string | null;
+            retryOfCallId: string | null;
+        };
+        I02SubmitFeedback: {
+            /** @constant */
+            targetType: "material";
+            /** Format: uuid */
+            targetId: string;
+            /** @constant */
+            type: "material_content";
+            description: string;
+        } | {
+            /** @constant */
+            targetType: "course";
+            /** Format: uuid */
+            targetId: string;
+            /** @constant */
+            type: "course_metadata";
+            description: string;
+            /** Format: uuid */
+            contentId: string;
+            relatedMaterials?: components["schemas"]["I02RelatedMaterial"][];
+        } | {
+            /** @constant */
+            targetType: "chapter";
+            /** Format: uuid */
+            targetId: string;
+            /** @constant */
+            type: "chapter_metadata";
+            description: string;
+            /** Format: uuid */
+            contentId: string;
+            /** Format: uuid */
+            courseId: string;
+            relatedMaterials?: components["schemas"]["I02RelatedMaterial"][];
+        } | {
+            /** @constant */
+            targetType: "section";
+            /** Format: uuid */
+            targetId: string;
+            /** @constant */
+            type: "section_content";
+            description: string;
+            /** Format: uuid */
+            contentId: string;
+            /** Format: uuid */
+            courseId: string;
+            relatedMaterials?: components["schemas"]["I02RelatedMaterial"][];
+        };
+        I02StudentFeedbackDetail: {
+            /** Format: uuid */
+            feedbackId: string;
+            type: string;
+            stage: string;
+            revision: number;
+            /** @enum {string} */
+            targetType: "course" | "chapter" | "section" | "material";
+            assignee: components["schemas"]["I02FeedbackAssignee"] | null;
+            transferReason: string | null;
+            conclusion: {
+                result: string;
+                basis: string;
+                needRevision: boolean;
+                /** Format: date-time */
+                recordedAt: string;
+            } | null;
+            evidenceSummary: {
+                count: number;
+                /** Format: uuid */
+                versionId?: string;
+            };
+            /** Format: uuid */
+            targetVersion: string;
+            description: string;
+            disputes: {
+                [key: string]: unknown;
+            }[];
+            canDispute: boolean;
+            materialRevisions: {
+                /** Format: uuid */
+                materialId: string;
+                currentAvailableVersion: {
+                    /** Format: uuid */
+                    versionId: string;
+                    versionNote?: string;
+                } | null;
+                candidateVersion: {
+                    /** Format: uuid */
+                    versionId: string;
+                    versionNote?: string;
+                };
+                auditOutcome: string;
+                visibleReasonSummary: string;
+            }[];
+        };
+        I02HandlerFeedbackDetail: {
+            /** Format: uuid */
+            feedbackId: string;
+            type: string;
+            stage: string;
+            revision: number;
+            /** @enum {string} */
+            targetType: "course" | "chapter" | "section" | "material";
+            assignee: components["schemas"]["I02FeedbackAssignee"] | null;
+            transferReason: string | null;
+            conclusion: {
+                result: string;
+                basis: string;
+                needRevision: boolean;
+                /** Format: date-time */
+                recordedAt: string;
+            } | null;
+            evidenceSummary: {
+                count: number;
+                /** Format: uuid */
+                versionId?: string;
+            };
+            /** Format: uuid */
+            targetVersion: string;
+            description: string;
+            disputes: {
+                [key: string]: unknown;
+            }[];
+            canDispute: boolean;
+            evidence: {
+                [key: string]: unknown;
+            }[];
+        };
+        I02FeedbackDetail: components["schemas"]["I02StudentFeedbackDetail"] | components["schemas"]["I02HandlerFeedbackDetail"] | {
+            /** Format: uuid */
+            feedbackId?: string;
+            type: string;
+            stage: string;
+            revision?: number;
+            /** @enum {string} */
+            targetType?: "course" | "chapter" | "section" | "material";
+            assignee: components["schemas"]["I02FeedbackAssignee"] | null;
+            transferReason: string | null;
+            conclusion: {
+                result: string;
+                basis: string;
+                needRevision: boolean;
+                /** Format: date-time */
+                recordedAt: string;
+            } | null;
+            evidenceSummary: {
+                count: number;
+                /** Format: uuid */
+                versionId?: string;
+            };
+        };
     };
     responses: {
         /** @description Malformed request */
@@ -1010,6 +1640,7 @@ export interface components {
         Origin: string;
         CsrfToken: string;
         Page: number;
+        /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
         PageSize: number;
         Sort: string;
         ApplicationId: string;
@@ -1018,6 +1649,9 @@ export interface components {
         IfMatch: string;
         UploadId: string;
         IdempotencyKey: string;
+        /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+        I02Limit: number;
+        I02VisitId: string;
     };
     requestBodies: never;
     headers: {
@@ -1314,6 +1948,7 @@ export interface operations {
         parameters: {
             query?: {
                 page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
                 sort?: components["parameters"]["Sort"];
             };
@@ -1332,6 +1967,16 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyTeacherApplicationViewPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -1380,6 +2025,7 @@ export interface operations {
             query?: {
                 applicationStatus?: components["schemas"]["TeacherApplicationStatus"];
                 page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
                 sort?: components["parameters"]["Sort"];
             };
@@ -1398,6 +2044,16 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminTeacherApplicationViewPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -1515,6 +2171,7 @@ export interface operations {
             query?: {
                 invitationStatus?: components["schemas"]["TeacherInvitationStatus"];
                 page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
                 sort?: components["parameters"]["Sort"];
             };
@@ -1533,6 +2190,16 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TeacherInvitationViewPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -1617,6 +2284,7 @@ export interface operations {
                 teacherQualificationStatus?: components["schemas"]["TeacherQualificationStatus"];
                 accountStatus?: components["schemas"]["AccountStatus"];
                 page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
                 sort?: components["parameters"]["Sort"];
             };
@@ -1635,6 +2303,16 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminAccountViewPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -2203,6 +2881,864 @@ export interface operations {
             409: components["responses"]["Conflict"];
             422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listPublicCourseCategories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["I02Category"][];
+                    };
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    discoverCourses: {
+        parameters: {
+            query: {
+                categoryId: string;
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                limit?: components["parameters"]["I02Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["I02DiscoveryCourse"][];
+                    };
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    searchPublicCourses: {
+        parameters: {
+            query?: {
+                categoryId?: string;
+                tagIds?: string[];
+                keyword?: string;
+                cursor?: string;
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                limit?: components["parameters"]["I02Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["I02PublicCourse"][];
+                        nextCursor?: string;
+                    };
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Required search dependency unavailable */
+            500: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    searchCourses: {
+        parameters: {
+            query?: {
+                categoryId?: string;
+                tagIds?: string[];
+                keyword?: string;
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["I02SearchCourse"][];
+                        page: number;
+                        size: number;
+                        total: number;
+                        hasNext: boolean;
+                    };
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Required search dependency unavailable */
+            500: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourse: {
+        parameters: {
+            query?: {
+                materialType?: string;
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["I02CourseDetail"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseToc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["I02CourseToc"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseSection: {
+        parameters: {
+            query?: {
+                contentId?: string;
+                maxBytes?: number;
+                validateOnly?: boolean;
+            };
+            header?: never;
+            path: {
+                courseId: string;
+                sectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["I02SectionResponse"];
+                };
+            };
+            /** @description Authorized and current; no response body or access event. */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict or stale version */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getDraftSectionBody: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+                sectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["I02DraftBody"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveDraftSectionBody: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+                sectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["I02DraftBody"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["I02DraftBody"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict or stale version */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    openSectionReference: {
+        parameters: {
+            query: {
+                contentId: string;
+                visitId?: components["parameters"]["I02VisitId"];
+            };
+            header?: never;
+            path: {
+                courseId: string;
+                sectionId: string;
+                referenceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Open the authorized object. Follow Location; do not treat it as JSON. */
+            302: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    Location: string;
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict or stale version */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    openMaterial: {
+        parameters: {
+            query?: {
+                versionId?: string;
+                fileId?: string;
+                unitRef?: string;
+                source?: "COURSE_PAGE" | "SECTION_PAGE" | "REFERENCE" | "DIRECT_LINK";
+                courseId?: string;
+                sectionId?: string;
+                visitId?: components["parameters"]["I02VisitId"];
+            };
+            header?: never;
+            path: {
+                materialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Open the authorized object. Follow Location; do not treat it as JSON. */
+            302: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    Location: string;
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict or stale version */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    recordLearningVisit: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["I02LearningVisit"];
+            };
+        };
+        responses: {
+            /** @description Recorded or replayed with the same visitId. */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict or stale version */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseVisitCount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["I02CourseVisitCount"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    submitFeedback: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["I02SubmitFeedback"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["I02FeedbackSubmitResult"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict or stale version */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["I02FeedbackDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    summarizeModelCalls: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                model?: string;
+                purpose?: components["schemas"]["I02ModelPurpose"];
+                outcome?: components["schemas"]["I02ModelOutcome"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        prepared: number;
+                        calls: number;
+                        succeeded: number;
+                        failed: number;
+                        unknown: number;
+                        retried: number;
+                        tokensIn: number | null;
+                        tokensOut: number | null;
+                        totalTokens: number | null;
+                        unknownUsage: number;
+                        byModel: {
+                            provider: string;
+                            model: string;
+                            prepared: number;
+                            calls: number;
+                            succeeded: number;
+                            failed: number;
+                            unknown: number;
+                            retried: number;
+                            tokensIn: number | null;
+                            tokensOut: number | null;
+                            totalTokens: number | null;
+                            unknownUsage: number;
+                        }[];
+                        /** Format: date-time */
+                        asOf: string;
+                    };
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listModelCalls: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                model?: string;
+                purpose?: components["schemas"]["I02ModelPurpose"];
+                outcome?: components["schemas"]["I02ModelOutcome"];
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["I02ModelAttempt"][];
+                        page: number;
+                        size: number;
+                        total: number;
+                        hasNext: boolean;
+                        /** Format: date-time */
+                        asOf: string;
+                    };
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];
         };
     };

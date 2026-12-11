@@ -1,10 +1,17 @@
 import { toast } from "@project2/ui/notifications";
-import { ApiError } from "@project2/api-client";
+import {
+  ApiError,
+  courseDetailRoute,
+  courseHref,
+  courseSectionRoute,
+  parseCourseReadingPath,
+} from "@project2/api-client";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { api } from "../api";
 import {
+  canUse,
   entryContextQuery,
   identityQueryKey,
   publishIdentityEvent,
@@ -38,7 +45,17 @@ export function useSignInForm(redirectTo: string | undefined) {
       queryClient.setQueryData(identityQueryKey, identity);
       publishIdentityEvent({ type: "signed-in", issuedAt: identity.session.issuedAt });
       setEntryExpired(false);
-      void router.navigate({ to: resolvePostLoginPath(identity, redirectTo) });
+      const target = parseCourseReadingPath(redirectTo);
+      const route = target?.sectionId ? courseSectionRoute : courseDetailRoute;
+      if (target && Object.hasOwn(router.routesByPath, route)) {
+        if (canUse(identity, "student")) {
+          void router.navigate({ href: courseHref(target.courseId, target.sectionId) });
+        } else {
+          void router.navigate({ to: "/forbidden" });
+        }
+      } else {
+        void router.navigate({ to: resolvePostLoginPath(identity, redirectTo) });
+      }
     },
     // Only an expired entry token has a useful next step; credential, disabled and rate-limit
     // failures ask the visitor to act on the form itself.

@@ -5,10 +5,11 @@ import java.util.Set;
 import org.springframework.http.HttpStatus;
 
 public record PageRequest(int page, int size, List<Sort> order) {
-    public static PageRequest parse(Integer page, Integer size, String sort, Set<String> fields, String primaryKey) {
+    public static PageRequest parse(Integer page, Integer size, String sort, Set<String> fields,
+            String primaryKey, PaginationLimits limits) {
         int number = page == null ? 1 : page;
-        int limit = size == null ? 20 : size;
-        if (number < 1 || limit < 1 || limit > 100) {
+        int limit = limits.resolve(size);
+        if (number < 1) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Invalid page or size.");
         }
         var tieBreaker = new Sort(primaryKey, Direction.ASC);

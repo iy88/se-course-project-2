@@ -24,6 +24,7 @@ import io.github.iy88.project2.account.profile.AvatarUploads;
 import io.github.iy88.project2.account.profile.OwnAccountProfile;
 import io.github.iy88.project2.account.teacher.TeacherApplications;
 import io.github.iy88.project2.http.RateLimited;
+import io.github.iy88.project2.http.PaginationLimits;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess;
 
@@ -98,8 +99,8 @@ class AccountLifecycleHttpTest {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         mvc = MockMvcBuilders.standaloneSetup(new AccountEnrollmentController(enrollment),
-                new AdminAccountLifecycleController(accounts, enrollment, avatars),
-                new TeacherApplicationController(applications),
+                new AdminAccountLifecycleController(accounts, enrollment, avatars, new PaginationLimits(100)),
+                new TeacherApplicationController(applications, new PaginationLimits(100)),
                 new OwnAccountProfileController(profiles, avatars)).addFilters(new RequestCorrelation())
                 .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
                 .setControllerAdvice(new AccountLifecycleErrorAdvice(), new ApiErrorAdvice()).build();
@@ -208,7 +209,7 @@ class AccountLifecycleHttpTest {
                 .andExpect(jsonPath("$.items[0].email").value(EMAIL))
                 .andExpect(jsonPath("$.items[0].hasAvatar").value(false));
         mvc.perform(get(ADMIN_ACCOUNTS).cookie(session("admin")).param("size", "101"))
-                .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.details.fields[0]").value("size"));
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(get(ADMIN_ACCOUNTS).cookie(session("admin")).param("sort", "unsafe,asc"))
                 .andExpect(status().isUnprocessableContent());
         mvc.perform(get(ADMIN_ACCOUNTS + "/" + STUDENT).cookie(session("admin"))).andExpect(status().isOk())

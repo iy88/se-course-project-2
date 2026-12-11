@@ -17,6 +17,7 @@ import io.github.iy88.project2.account.support.AccountLifecycleRequests;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess.Identity;
 import io.github.iy88.project2.http.ApiAccess;
+import io.github.iy88.project2.http.PaginationLimits;
 
 import java.util.Set;
 import java.util.UUID;
@@ -42,12 +43,14 @@ public class AdminAccountLifecycleController {
     private final AccountAdministration accounts;
     private final AccountEnrollment enrollment;
     private final AvatarUploads avatars;
+    private final PaginationLimits paginationLimits;
 
     public AdminAccountLifecycleController(AccountAdministration accounts, AccountEnrollment enrollment,
-            AvatarUploads avatars) {
+            AvatarUploads avatars, PaginationLimits paginationLimits) {
         this.accounts = accounts;
         this.enrollment = enrollment;
         this.avatars = avatars;
+        this.paginationLimits = paginationLimits;
     }
 
     @GetMapping
@@ -60,7 +63,7 @@ public class AdminAccountLifecycleController {
                 AccountLifecycleRequests.filter(TeacherQualificationStatus.class, teacherQualificationStatus,
                         "teacherQualificationStatus"),
                 AccountLifecycleRequests.filter(AccountStatus.class, accountStatus, "accountStatus"),
-                AccountLifecycleRequests.page(page, size, sort, ACCOUNT_SORTS, "createdAt,desc"));
+                AccountLifecycleRequests.page(page, size, sort, ACCOUNT_SORTS, "createdAt,desc", paginationLimits));
     }
 
     @GetMapping("/{accountId}")
@@ -87,7 +90,7 @@ public class AdminAccountLifecycleController {
             @RequestParam(required = false) String sort) {
         return accounts.teacherInvitations(AccountLifecycleRequests.filter(TeacherInvitationStatus.class,
                 invitationStatus, "invitationStatus"),
-                AccountLifecycleRequests.page(page, size, sort, INVITATION_SORTS, "createdAt,desc"));
+                AccountLifecycleRequests.page(page, size, sort, INVITATION_SORTS, "createdAt,desc", paginationLimits));
     }
 
     @PostMapping("/teachers/{invitationId}/cancel")
