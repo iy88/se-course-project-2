@@ -44,7 +44,7 @@
 | 目标过期/内容或目录冲突 | 不用重试替代重送审；业务冲突可读可定位 | 无部分发布 |
 | 实际下线/级联 | 持同一课程锁清指针、递增 publicationEpoch、作废候选 SUPERSEDED、同事务写清理意图 | 数据资格立即失效，ES/OSS 清理异步；迟到 worker 不能复活 |
 
-资料版本遵循 KD-02/KD-03；活动版 AVAILABLE，替换后 SUPERSEDED，撤下 OFF_SHELF。提取 READY 且文件指纹相同只是开始发布的前置条件，不等于生效。任务结果不能复用旧 sourceRevision、提取指纹或已失效 scope。撤下事务在相关资料/版本锁下按稳定顺序锁受影响课程并复核影响指纹，通过课程事务端口完成课程下线。发布事务相同锁序：目录（按 ID）、资料、版本、课程、课程内容；外部调用都在事务外。
+资料版本遵循 KD-02/KD-03；活动版 AVAILABLE，替换后 SUPERSEDED，撤下 OFF_SHELF。提取 READY 且文件指纹相同只是开始发布的前置条件，不等于生效。任务结果不能复用旧 sourceRevision、提取指纹或已失效 scope。撤下事务在相关资料/版本锁下按稳定顺序锁受影响课程并复核影响指纹，通过课程事务端口完成课程下线。课程激活调用 02 的[资料锁内复核端口](cross-slice-contracts.md#课程激活的资料复核)，通过后才锁课并复核候选、切换指针。发布事务相同锁序：目录（按 ID）、资料、版本、课程、课程内容；外部调用都在事务外。
 
 course.search 的持久化消息采用现有异步信封（MessageEnvelope 的 messageId、recoveryEpoch、eventOrTaskId、schemaVersion、sourceVersion、payloadRef 等；不新增一套信封）。payloadRef 指向的业务负载示例：
 
@@ -111,7 +111,7 @@ course.search 的持久化消息采用现有异步信封（MessageEnvelope 的 m
 
 ## 9. 模型调用用量契约
 
-03 是 `model_attempt` 的唯一写入方，04 通过只读 `ModelUsagePort` 查询事实，实现管理员 ST-06／ST-07 汇总与明细。每条已确认出站的事实以稳定的 `callId` 标识；实际重试另计，未出站和重放不计。用量来自原始供应商响应，不能用本地字符数或请求结果估算。查询窗口和分页见[调用契约](cross-slice-contracts.md#模型用量事实)。
+03 是 `model_attempt` 的唯一写入方，04 通过只读 `ModelUsagePort` 实现管理员 ST-06／ST-07；03 提供 `summarize(Filter)` 全窗口与按模型聚合，以及独立的分页明细 `read`，04 负责授权和 HTTP 投影。每条已确认出站的事实以稳定的 `callId` 标识；实际重试另计，未出站和重放不计。用量来自原始供应商响应，不能用本地字符数或请求结果估算。查询窗口和分页见[调用契约](cross-slice-contracts.md#模型用量事实)。
 
 | 模型类型与配置 | 输入 `tokensIn` | 输出 `tokensOut` | 总量 `totalTokens` |
 | --- | --- | --- | --- |
