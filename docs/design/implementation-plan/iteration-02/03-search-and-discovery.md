@@ -8,6 +8,12 @@
 
 跨切片接合见[调用契约](cross-slice-contracts.md)。消费 01／02 活动资格限定召回，给 01／02 可核实的当前执行状态和精确 scope；向 04 提供发现组件、课程链接和模型调用事实。
 
+## 检索切片
+
+03 维护一个文本切片器，消费 01 的节正文和 02 的冻结源块，按[检索切片设计](../../detailed-design/key-designs/课程与关联资料混合检索.md#检索切片)执行。复用现有 ES MVP 的 Unicode 码点计数和自然断点思路；不引入实验模块依赖，不沿用超限丢尾或图片处理。源块与切片是不同记录，不新增 02 的写入职责。
+
+验收覆盖：中英文与补充平面字符、恰好上限及多一码点、超长无标点文本、末尾术语仍可召回、重复构建切片顺序与定位一致、多个切片命中仍只返回一张课程卡。
+
 ## Embedding 调用与用量采集
 
 - [百炼通用文本向量同步 API](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) 原生 HTTP 返回：外层 `request_id`、`usage`、`output.embeddings[]`。MVP 默认 `qwen3.7-text-embedding-flash`：百炼文档列出 `usage.prompt_tokens` 和 `usage.total_tokens`，均为该请求的用量；其他已上线文本向量模型可能只提供 `total_tokens`。失败响应可提供 `code`、`message`、`request_id`；超时或中断不保证有请求号或用量。
