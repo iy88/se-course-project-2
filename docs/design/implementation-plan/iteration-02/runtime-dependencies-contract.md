@@ -1,0 +1,42 @@
+# I02 持久化依赖与消息契约
+
+本节仅约束 I02。公共启动、V1–V7 Outbox／回执、`MessageEnvelope` 与 [公共运行时](../../detailed-design/interfaces/公共运行时.md) 继续作为唯一信封和投递协议。新增业务表不并入框架模块。不新增问答流式会话或问答 Redis 键。
+
+## RabbitMQ
+
+沿用已部署 vhost、`project2.task` Direct、`project2.event` Topic、`project2.dead` Direct。任务键 `queueGroup.shard`，事件键 `eventType.subscriber.shard`。分片以业务 UUID 规范字符串的 UTF-8 SHA-256 前四字节无符号值对实际分片数取模；同一工作重放保留登记时的精确路由。每条消息只传冻结数据的引用（`payloadRef`）和运行时信封，不传正文、向量、OSS Key、签名 URL 或密钥。
+
+| 队列组 | 业务键／提供与消费 | 冻结业务负载 |
+| --- | --- | --- |
+| `material.extract` | 资料版本 ID；02 登记、02 执行 | materialId、materialVersionId、fileId、fileSetFingerprint、extractionAttempt；写回校验仍是同一版本、文件和代次 |
+| `material.repair`（仅现有资料设计所需派生修复） | 资料版本 ID；02 登记、02 执行 | 上述提取身份＋要修复的派生定位；修复新一轮不能写旧结果 |
+| `course.search` | 课程 ID；01 在审核事务登记、03 执行 | `PublicationPort.Intent`（COURSE，candidateId 指向冻结内容，expectedPublishedContentId 可空）；执行身份、回执及清理按共享端口 |
+| `qa.index.write` | 资料 ID；02 在审核事务登记、03 执行 | `PublicationPort.Intent`（MATERIAL，candidateId 指向版本，须携带 sourceRevision 和 fileSetFingerprint）；这里只复用现有索引路由，不开启问答 |
+| `qa.index.cleanup` | 资料 ID；02 关联退役、03 执行 | `PublicationPort.RetiredScope`；只处理精确旧 scope，核实不可激活后删除 |
+| `notification.inbox`、`oss.cleanup` | 已有通知意图／对象清理请求 ID | 复用各自模块已定义负载；I02 不自建通知信封，也不让索引 worker 执行 OSS 清理 |
+
+资料索引不得发送到 `course.search`。课程退役使用同一课程任务边界及精确 scope，不按 courseId 删整课索引；独立的全库重建沿用已有恢复设计，本契约不增加新的操作者入口。多阶段写回以当前 attempt、来源指纹及恢复代次条件更新；ACK 只在业务状态／下一 Outbox／回执提交后发送。重复或失效投递不改变活动指针。暂态错误由现有延迟 Outbox 处理，不即时无限 requeue。测试替身断言入队引用及顺序，不用进程内数组声称验证了真实 broker ACK。
+
+## Redis
+
+- 不为 I02 新建课程、资料资格、草稿、访问统计、读者缓存或 ES 活动指针键；权威数据留在 PostgreSQL。相邻节预取仍是浏览器当前标签内存；会话结束清掉，不进 Redis、IndexedDB 或 service worker。
+- 账号会话／登录与已有请求限制沿用 I01。业务端读、管理端审核和资料打开均复用既有会话与角色解析，不另增 key 或延长既有 TTL。
+### Embedding 供应商准入
+
+03 的模型适配层唯一持有此边界，搜索与索引共用，不按学生、用途或实例分桶。工作区与部署地域共同决定供应商配额边界；同一实际共享配额的实例必须用同一个稳定 `EMBEDDING_QUOTA_GROUP`，组名不含 AK、工作区密钥或 URL。dev/prod 样例使用同一组变量名。配额组及三项容量值由环境负责人填入实际设置；样例留空不是运行时默认值。`EMBEDDING_CALL_TIMEOUT_MS=10000` 是可覆盖的示例请求截止时间。
+
+| 配置项（后端 .env） | 约束 |
+| --- | --- |
+| `EMBEDDING_QUOTA_GROUP` | 非空，[a-z0-9_.-]，最长 64；同一有意共享的配额组采用相同值 |
+| `EMBEDDING_REQUESTS_PER_MINUTE` / `EMBEDDING_INPUT_UNITS_PER_MINUTE` / `EMBEDDING_MAX_IN_FLIGHT` | 正整数；按真实环境供应商与运维配额填写，不在业务代码里兜默认值 |
+| `EMBEDDING_CALL_TIMEOUT_MS` | 整次出站墙钟硬超时，正整数且至多 60,000；超时后不保留发送通道，未确认的出站不得原样重发 |
+
+`P` 为现有 `REDIS_NAMESPACE`；一组使用两个同槽键 `P:{embedding:<group>}:budget` 和 `P:{embedding:<group>}:inflight`。前者为 Hash，字段 `minute`、`requests`、`units`；以 Redis 服务端 TIME 的 UTC 整分钟编号做固定窗，窗换时原子归零，TTL 为当窗剩余时间加 60 秒。后者为 sorted set，成员为许可 UUID，score 为到期毫秒；取得与归还按许可 UUID 幂等，key TTL 不早于最后一个有效许可的到期。每次申请在一个原子操作中清过期许可、验证三项限额、扣本窗预算并占一个并发席位；任何一项不足都不增加计数或创建许可。相同 attemptId 在同一活跃许可期间复用（许可 UUID 即 attemptId），不能重复扣减。许可已释放或过期后，模型调用方仍须通过 PG 的现有一次性 attempt 约束拒绝再次发送；Redis 不替代出站幂等。计数按一次请求与请求中所有 Embedding 文本的 UTF-8 字节数记保守的本地输入预算，最小 1；这不是供应商 TPM 或已计费 Token，模型用量仍仅取供应商回执。
+
+许可含 `permitId`、`grantedAt`、`sendBefore`、`expiresAt`；发起须在 grant 后 1 秒内且满足已有出站授权和 PG 核验，过期时间是 grant + 1 秒 + 配置的墙钟超时，不能无限续租。明确结束则释放并发槽，已扣窗口预算不退，超时／进程丢失由到期清除。Redis 不通或共享键因重启、驱逐而无法确认连续性时不得签发新许可：禁止运行期驱逐此命名空间；恢复先暂停同组，等待一个完整计数窗及最长已发许可生命周期后，再重新允许；不从单个调用方的本地计数恢复。真实出站记录仍在 PG。搜索失败按既有 `500 COURSE_SEARCH_UNAVAILABLE` 约定；后台任务走有界重试，不把本地快速失败记成模型出站。QA 的预算、SSE 和缓存键不纳入 I02。
+
+Java 共享边界见 `EmbeddingAdmissionPort`。调用不持 PG 业务锁。测试替身可注入固定时间窗与拒绝结果；真实适配器验两个调用方同槽争最后名额、失败不扣、重复许可不重复扣、不可用不出站和崩溃过期释放。
+
+## 验证
+
+冻结指纹可在同一代重建；重复投递不会增发索引结果。课程和资料的资格都从提供方当前投影取，不根据 Redis 旧缓存或 ES 命中反推权限。跨会话资料绑定、资料撤下、旧 attempt 回执与 ACK 失败重放作为独立测试场景，真实数据库与 MQ 验收沿用既有安排。

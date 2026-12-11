@@ -4,6 +4,1030 @@
  */
 
 export interface paths {
+    "/admin/course-review-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the frozen review candidate and previous published snapshot
+         * @description Administrator only. Detail reads the frozen review inputs; do not substitute the current mutable draft. Initial publication has no previous snapshot, offline requests have no publication candidate.
+         */
+        get: operations["getFrozenCourseReview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/courses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List courses maintained by the current account
+         * @description Approved teacher or administrator. List must remain scoped to the current maintainer; this is not public discovery.
+         */
+        get: operations["listMyMaintainedCourses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/course-review-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List course review requests
+         * @description Administrator only. An approved request is not proof of publication.
+         */
+        get: operations["listCourseReviewQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials/management": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List materials in the authoring workbench
+         * @description Current maintainer or administrator, restricted to the materials the caller may manage.
+         */
+        get: operations["listMyManagedMaterials"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/material-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List candidate versions for material review
+         * @description Administrator only.
+         */
+        get: operations["listMaterialReviewQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/material-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List available choices for the current course draft
+         * @description 02 supplies material projections after checking the editor and the actual current draft through 01. Stale draft revision is a conflict. No version-specific URL or access event.
+         */
+        get: operations["listBindableDraftMaterials"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material-versions/{versionId}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a confirmed material version without recording a visit
+         * @description Only current material maintainer or administrator; verify exact version and file, do not fall back to the active version and do not record a visit.
+         */
+        get: operations["previewManagedMaterial"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/sections/{sectionId}/references/{referenceId}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a material referenced by the current authorized draft
+         * @description 01 checks caller, draft revision and reference ownership; 02 rechecks the resolved original before returning a short signature. This path does not record visits.
+         */
+        get: operations["previewDraftCourseReference"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/course-publications/{contentId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry an eligible failed course publication
+         * @description Administrator only. Register or replay the same attempt in the publication workflow; a 202 does not activate the candidate. Refuse superseded candidates and concurrent active attempts.
+         */
+        post: operations["retryCoursePublication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/material-publications/{versionId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry an eligible failed material publication
+         * @description Administrator only. Register or replay the same attempt in the publication workflow; a 202 does not activate the candidate. Refuse superseded candidates and concurrent active attempts.
+         */
+        post: operations["retryMaterialPublication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * NT-01 list current account notifications
+         * @description Shared notification inbox; feedback uses this same route. Server returns subject IDs, never a navigation URL.
+         */
+        get: operations["listSiteNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** NT-02 count current account unread notifications */
+        get: operations["countUnreadSiteNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/{notificationId}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * NT-03 mark one current-account notification read
+         * @description Repeated requests return the original read time. A different owner is indistinguishable from a missing notification.
+         */
+        post: operations["markSiteNotificationRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/maintenance-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-16 list course maintenance items */
+        get: operations["listCourseMaintenance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/maintenance-items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-16 read course maintenance item */
+        get: operations["getCourseMaintenance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/maintenance-items/{itemId}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** C-17 apply an idempotent maintenance action */
+        post: operations["applyCourseMaintenance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/maintenance-items/{itemId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-18 list course maintenance history */
+        get: operations["listCourseMaintenanceHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-13 list historical course snapshots */
+        get: operations["listCourseSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/snapshots/{snapshotId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-14 read immutable course snapshot */
+        get: operations["getCourseSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/maintenance-items/{itemId}/assignee/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-16 read authorized assignee avatar */
+        get: operations["getMaintenanceAssigneeAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedbacks/{feedbackId}/assignee/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** FB-03 read authorized feedback-handler avatar */
+        get: operations["getFeedbackAssigneeAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/taxonomy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read draft bindings and taxonomy proposals */
+        get: operations["getCourseDraftTaxonomy"];
+        /** Save taxonomy bindings and name proposals atomically */
+        put: operations["saveCourseDraftTaxonomy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/course-taxonomy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active directory choices for authoring */
+        get: operations["listCourseTaxonomy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/course-taxonomy/{directoryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set administrator directory status or ordering */
+        put: operations["manageCourseTaxonomy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/maintainers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** C-15 change course maintainers */
+        put: operations["changeCourseMaintainers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials/{materialId}/extraction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** M-18 inspect material extraction */
+        get: operations["getMaterialExtraction"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material-versions/{versionId}/extraction/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-19 retry material extraction */
+        post: operations["retryMaterialExtraction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedbacks/{feedbackId}/disputes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** FB-04 reopen replied feedback by submitter */
+        post: operations["disputeFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedbacks/{feedbackId}/conclusions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** FB-05 record a feedback conclusion */
+        post: operations["concludeFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedbacks/{feedbackId}/assignment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** FB-06 transfer or assign feedback */
+        post: operations["assignFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedback-inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** FB-07 list assigned or fallback feedback */
+        get: operations["listFeedbackInbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedbacks/{feedbackId}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** FB-09 accept feedback for processing */
+        post: operations["acceptFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/learning-records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** ST-01 read own course and material activity; I02 question lists stay empty */
+        get: operations["getOwnLearningRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/statistics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** ST-05 read aggregate statistics; I02 question count is zero */
+        get: operations["getAdminStatistics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/review-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** C-09 submit course review */
+        post: operations["submitCourseReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/offline-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** C-10 submit course offline request */
+        post: operations["submitCourseOffline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/review-requests/{requestId}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** C-11 decide course review */
+        post: operations["decideCourseReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/review-requests/{requestId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** C-12 withdraw course review */
+        post: operations["withdrawCourseReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-01 create material and obtain upload ticket */
+        post: operations["createMaterial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials/{materialId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-02 create material version */
+        post: operations["createMaterialVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material-versions/{versionId}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-03 issue or replace file upload */
+        post: operations["issueMaterialFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material-versions/{versionId}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-06 submit material version */
+        post: operations["submitMaterialVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material-versions/{versionId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-07 withdraw material version */
+        post: operations["withdrawMaterialVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material-reviews/{versionId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-08 record material review; approval waits for index verification */
+        post: operations["decideMaterialReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials/{materialId}/management": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** M-17 read material management projection */
+        get: operations["getMaterialManagement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials/{materialId}/maintainer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** M-15 change material maintainer */
+        put: operations["changeMaterialMaintainer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials/{materialId}/takedown-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-09 request material takedown */
+        post: operations["requestMaterialTakedown"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials/{materialId}/takedown-requests/{requestId}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** M-10 read current takedown impact */
+        get: operations["getMaterialTakedownImpact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/takedown-requests/{requestId}/confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-11 confirm takedown impact */
+        post: operations["confirmMaterialTakedown"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/takedown-requests/{requestId}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-12 decide material takedown */
+        post: operations["decideMaterialTakedown"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/takedown-requests/{requestId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-13 withdraw material takedown */
+        post: operations["withdrawMaterialTakedown"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sections/{sectionId}/visit-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** ST-03 section participant count */
+        get: operations["getSectionVisitCount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials/{materialId}/visit-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** ST-04 material participant count */
+        get: operations["getMaterialVisitCount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/material-files/{fileId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** M-04 confirm material upload */
+        post: operations["confirmMaterialUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/materials/{materialId}/restriction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** M-14 set material binding restriction */
+        put: operations["setMaterialRestriction"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-05 read authoring draft */
+        get: operations["getCourseDraft"];
+        /** C-06 save course draft metadata */
+        put: operations["saveCourseDraftMetadata"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/structure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** C-07 replace course draft structure */
+        put: operations["saveCourseDraftStructure"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** C-08 replace course draft bindings */
+        put: operations["saveCourseDraftBindings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/account/entry-context": {
         parameters: {
             query?: never;
@@ -601,7 +1625,8 @@ export interface paths {
         /** C-02 session course search */
         get: operations["searchCourses"];
         put?: never;
-        post?: never;
+        /** C-01 create course draft */
+        post: operations["createCourse"];
         delete?: never;
         options?: never;
         head?: never;
@@ -755,7 +1780,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** FB-02 list my feedback */
+        get: operations["listOwnFeedback"];
         put?: never;
         /** FB-01 submit feedback */
         post: operations["submitFeedback"];
@@ -820,6 +1846,1044 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        FrozenCourseCandidate: {
+            content: {
+                name: string;
+                intro: string;
+                chapters: {
+                    /** Format: uuid */
+                    chapterId: string;
+                    seq: number;
+                    title: string;
+                }[];
+                sections: components["schemas"]["CourseSnapshotSection"][];
+            };
+            bindings: components["schemas"]["CourseSnapshotBinding"][];
+        };
+        FrozenCourseReviewDetails: {
+            request: components["schemas"]["CourseReviewRequestView"];
+            candidate: components["schemas"]["FrozenCourseCandidate"] | null;
+            previous: components["schemas"]["CourseSnapshotDetails"] | null;
+            taxonomy: components["schemas"]["CourseDraftTaxonomyView"] | null;
+        };
+        CourseAuthoringRow: {
+            /** Format: uuid */
+            courseId: string;
+            name: string;
+            draftRevision: number;
+            publishedContentId: string | null;
+            openReviewRequestId: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CourseAuthoringPage: {
+            items: components["schemas"]["CourseAuthoringRow"][];
+            total: number;
+            page: number;
+            size: number;
+        };
+        CourseReviewQueuePage: {
+            items: components["schemas"]["CourseReviewRequestView"][];
+            total: number;
+            page: number;
+            size: number;
+        };
+        MaterialWorkbenchRow: {
+            /** Format: uuid */
+            materialId: string;
+            name: string;
+            /** Format: uuid */
+            versionId: string;
+            versionStatus: components["schemas"]["MaterialVersionStatus"];
+            activeVersionId: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        MaterialWorkbenchPage: {
+            items: components["schemas"]["MaterialWorkbenchRow"][];
+            total: number;
+            page: number;
+            size: number;
+        };
+        PickerMaterialRow: {
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            logicalFileId: string;
+            fileName: string;
+            mediaType: string;
+        };
+        PickerMaterialPage: {
+            items: components["schemas"]["PickerMaterialRow"][];
+            total: number;
+            page: number;
+            size: number;
+        };
+        PublicationRetryAccepted: {
+            /** Format: uuid */
+            candidateId: string;
+            publicationEpoch: number;
+            attempt: number;
+        };
+        SiteNotification: {
+            /** Format: uuid */
+            notificationId: string;
+            subjectType: string;
+            /** Format: uuid */
+            subjectId: string;
+            eventType: string;
+            /** Format: uuid */
+            transferId?: string;
+            /** Format: uuid */
+            feedbackId?: string;
+            summary: string;
+            reason: string;
+            /** Format: date-time */
+            createdAt: string;
+            read: boolean;
+            readAt: string | null;
+        };
+        SiteNotificationPage: {
+            items: components["schemas"]["SiteNotification"][];
+            total: number;
+            page: number;
+            size: number;
+        };
+        SiteNotificationUnread: {
+            unreadCount: number;
+        };
+        SiteNotificationRead: {
+            /** Format: uuid */
+            notificationId: string;
+            /** Format: date-time */
+            readAt: string;
+        };
+        CourseMaintenanceAction: {
+            /** @constant */
+            action: "CLAIM";
+            expectedRevision: number;
+        } | {
+            /** @constant */
+            action: "ASSIGN_FALLBACK";
+            expectedRevision: number;
+            /** Format: uuid */
+            targetAccountId: string;
+        } | {
+            /** @constant */
+            action: "REQUEST_TRANSFER";
+            expectedRevision: number;
+            /** Format: uuid */
+            targetAccountId: string;
+        } | {
+            /** @constant */
+            action: "ACCEPT_TRANSFER";
+            expectedRevision: number;
+            /** Format: uuid */
+            transferId: string;
+        } | {
+            /** @constant */
+            action: "REJECT_TRANSFER";
+            expectedRevision: number;
+            /** Format: uuid */
+            transferId: string;
+        } | {
+            /** @constant */
+            action: "WITHDRAW_TRANSFER";
+            expectedRevision: number;
+            /** Format: uuid */
+            transferId: string;
+        } | {
+            /** @constant */
+            action: "RETURN_TO_POOL";
+            expectedRevision: number;
+        } | {
+            /** @constant */
+            action: "UPDATE_PROGRESS";
+            expectedRevision: number;
+            progress: string;
+        } | {
+            /** @constant */
+            action: "COMPLETE";
+            expectedRevision: number;
+            conclusion: string;
+        };
+        CourseMaintenanceTransfer: {
+            /** Format: uuid */
+            transferId: string;
+            /** Format: uuid */
+            targetAccountId: string;
+            /** Format: date-time */
+            requestedAt?: string;
+        };
+        CourseMaintenanceItem: {
+            /** Format: uuid */
+            itemId: string;
+            /** Format: uuid */
+            courseId: string;
+            courseName: string;
+            /** Format: uuid */
+            sourceReviewRequestId: string;
+            requirement: string;
+            /** @enum {string} */
+            disposition: "SHARED_POOL" | "ADMIN_PENDING" | "ASSIGNED";
+            /** @enum {string} */
+            status: "OPEN" | "CLOSED";
+            assignee?: components["schemas"]["ContentAccountSummary"] | null;
+            assigneeAvatarPath?: string;
+            revision: number;
+            progress?: string | null;
+            conclusion?: string | null;
+            pendingTransfer?: components["schemas"]["CourseMaintenanceTransfer"] | null;
+            allowedActions: ("CLAIM" | "ASSIGN_FALLBACK" | "REQUEST_TRANSFER" | "ACCEPT_TRANSFER" | "REJECT_TRANSFER" | "WITHDRAW_TRANSFER" | "RETURN_TO_POOL" | "UPDATE_PROGRESS" | "COMPLETE")[];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            closedAt?: string | null;
+        };
+        CourseMaintenanceEvent: {
+            seq: number;
+            /** Format: date-time */
+            occurredAt: string;
+            /** @enum {string} */
+            actorType: "USER" | "SYSTEM";
+            actor?: components["schemas"]["ContentAccountSummary"];
+            action: string;
+            fromAssignee?: components["schemas"]["ContentAccountSummary"];
+            toAssignee?: components["schemas"]["ContentAccountSummary"];
+            /** Format: uuid */
+            transferId?: string;
+            targetUser?: components["schemas"]["ContentAccountSummary"];
+            reason?: string;
+            progress?: string;
+            conclusion?: string;
+        };
+        CourseMaintenancePage: {
+            items: components["schemas"]["CourseMaintenanceItem"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        CourseMaintenanceHistoryPage: {
+            items: components["schemas"]["CourseMaintenanceEvent"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        CourseSnapshotSummary: {
+            /** Format: uuid */
+            snapshotId: string;
+            event: string;
+            publishedFlag: boolean;
+            /** Format: date-time */
+            takenAt: string;
+        };
+        CourseSnapshotSection: {
+            /** Format: uuid */
+            sectionId: string;
+            /** Format: uuid */
+            chapterId: string;
+            title: string;
+            seq: number;
+            bodyMarkdown: string;
+            references: components["schemas"]["SectionMaterialReference"][];
+        };
+        CourseSnapshotBinding: {
+            /** @enum {string} */
+            targetType: "COURSE" | "SECTION";
+            targetId: string | null;
+            /** Format: uuid */
+            materialId: string;
+            materialName: string;
+            versionLabel: string | null;
+            openable: boolean;
+        };
+        CourseSnapshotDetails: {
+            /** Format: uuid */
+            snapshotId: string;
+            event: string;
+            publishedFlag: boolean;
+            /** Format: date-time */
+            takenAt: string;
+            content: {
+                name: string;
+                intro: string;
+                chapters: {
+                    /** Format: uuid */
+                    chapterId: string;
+                    seq: number;
+                    title: string;
+                }[];
+                sections: components["schemas"]["CourseSnapshotSection"][];
+            };
+            bindings: components["schemas"]["CourseSnapshotBinding"][];
+        };
+        CourseSnapshotPage: {
+            items: components["schemas"]["CourseSnapshotSummary"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        CourseTaxonomyRenameInput: {
+            /** Format: uuid */
+            directoryId: string;
+            expectedDirectoryRevision: number;
+            name: string;
+        };
+        CourseTaxonomyCreateInput: {
+            /** Format: uuid */
+            clientRef: string;
+            name: string;
+        };
+        CourseTaxonomyTarget: {
+            /** Format: uuid */
+            directoryId: string;
+        } | {
+            /** Format: uuid */
+            clientRef: string;
+        };
+        CourseDraftTaxonomyUpdate: {
+            draftRevision: number;
+            category: components["schemas"]["CourseTaxonomyTarget"] | null;
+            tags: components["schemas"]["CourseTaxonomyTarget"][];
+            newCategory: components["schemas"]["CourseTaxonomyCreateInput"] | null;
+            newTags: components["schemas"]["CourseTaxonomyCreateInput"][];
+            renameCategory: components["schemas"]["CourseTaxonomyRenameInput"] | null;
+            renameTags: components["schemas"]["CourseTaxonomyRenameInput"][];
+        };
+        CourseTaxonomyEntry: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            status: "PROPOSED" | "ACTIVE" | "DISABLED";
+            directoryRevision: number;
+        };
+        CourseDraftTaxonomyView: {
+            draftRevision: number;
+            category: components["schemas"]["CourseTaxonomyEntry"] | null;
+            tags: components["schemas"]["CourseTaxonomyEntry"][];
+            renameCategory: components["schemas"]["CourseTaxonomyRenameInput"] | null;
+            renameTags: components["schemas"]["CourseTaxonomyRenameInput"][];
+        };
+        CourseTaxonomyEntryPage: {
+            items: components["schemas"]["CourseTaxonomyEntry"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        CourseTaxonomyAdminUpdate: {
+            expectedDirectoryRevision: number;
+            disabled?: boolean;
+            sortOrder?: number;
+        };
+        CourseDraftSectionView: {
+            /** Format: uuid */
+            sectionId: string;
+            seq: number;
+            title: string;
+            bindingCount: number;
+        };
+        CourseDraftChapterView: {
+            /** Format: uuid */
+            chapterId: string;
+            seq: number;
+            title: string;
+            sections: components["schemas"]["CourseDraftSectionView"][];
+        };
+        CourseDraftBindingView: {
+            /** Format: uuid */
+            bindingId: string;
+            /** @enum {string} */
+            targetType: "COURSE" | "SECTION";
+            targetId: string | null;
+            /** Format: uuid */
+            materialId: string;
+            materialName: string;
+            materialOpenable: boolean;
+        };
+        CourseDraftView: {
+            /** Format: uuid */
+            courseId: string;
+            name: string;
+            intro: string;
+            draftRevision: number;
+            maintainers: components["schemas"]["ContentAccountSummary"][];
+            chapters: components["schemas"]["CourseDraftChapterView"][];
+            bindings: components["schemas"]["CourseDraftBindingView"][];
+            published: {
+                /** Format: uuid */
+                publishedContentId: string;
+                /** Format: date-time */
+                publishedAt: string;
+            } | null;
+            openReviewRequest: {
+                /** Format: uuid */
+                requestId: string;
+                type: components["schemas"]["CourseReviewType"];
+                targetRevision: number;
+                /** Format: date-time */
+                submittedAt: string;
+            } | null;
+            pendingOfflineRequest: {
+                /** Format: uuid */
+                requestId: string;
+                /** Format: date-time */
+                submittedAt: string;
+            } | null;
+        };
+        CourseMaintainerChanges: {
+            add: {
+                /** Format: uuid */
+                accountId: string;
+            }[];
+            remove: {
+                /** Format: uuid */
+                accountId: string;
+            }[];
+        };
+        CourseMaintainersView: {
+            maintainers: components["schemas"]["ContentAccountSummary"][];
+        };
+        MaterialExtractionImageRef: {
+            /** Format: uuid */
+            fileId: string;
+            unitRef: string;
+            kind: string;
+            relationType: string;
+        };
+        MaterialExtractionBlock: {
+            /** Format: uuid */
+            blockId: string;
+            /** Format: uuid */
+            fileId: string;
+            /** Format: uuid */
+            objectId: string;
+            fileName: string;
+            ordinal: number;
+            unitType: string;
+            unitRef: string;
+            text: string;
+            imageRefs: components["schemas"]["MaterialExtractionImageRef"][];
+        };
+        MaterialExtractionView: {
+            /** Format: uuid */
+            versionId: string;
+            status: components["schemas"]["MaterialExtractionState"];
+            fileSetFingerprint: string | null;
+            attempt: number;
+            extractorName: string | null;
+            extractorVersion: string | null;
+            blockCount: number;
+            charCount: number;
+            blocks: components["schemas"]["MaterialExtractionBlock"][];
+            warnings: string[];
+        };
+        MaterialExtractionRetry: {
+            /** Format: uuid */
+            fileId?: string;
+        };
+        FeedbackPendingTransfer: {
+            /** Format: uuid */
+            requestId: string;
+            requestedBy: components["schemas"]["FeedbackAssignee"];
+            /** Format: date-time */
+            requestedAt: string;
+            reason: string;
+        };
+        FeedbackListItem: {
+            /** Format: uuid */
+            feedbackId: string;
+            type: string;
+            /** @enum {string} */
+            stage: "pending" | "in_progress" | "replied";
+            revision: number;
+            /** @enum {string} */
+            targetType: "course" | "chapter" | "section" | "material";
+            targetLabel: string;
+            /** Format: date-time */
+            updatedAt: string;
+            handler: components["schemas"]["FeedbackAssignee"] | null;
+        };
+        FeedbackInboxItem: {
+            /** Format: uuid */
+            feedbackId: string;
+            type: string;
+            /** @enum {string} */
+            stage: "pending" | "in_progress";
+            targetLabel: string;
+            transferReason: string | null;
+            pendingTransferRequest?: components["schemas"]["FeedbackPendingTransfer"] | null;
+            revision: number;
+            /** Format: date-time */
+            submittedAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        FeedbackUserPage: {
+            items: components["schemas"]["FeedbackListItem"][];
+            total: number;
+            page: number;
+            size: number;
+        };
+        FeedbackInboxPage: {
+            items: components["schemas"]["FeedbackInboxItem"][];
+            total: number;
+            page: number;
+            size: number;
+        };
+        FeedbackDisputeRequest: {
+            reason: string;
+        };
+        FeedbackDisputed: {
+            /** @constant */
+            stage: "in_progress";
+            assignee: components["schemas"]["FeedbackAssignee"] | null;
+            disputeCount: number;
+        };
+        FeedbackConclusionRequest: {
+            result: string;
+            basis: string;
+            needRevision: boolean;
+            expectedRevision: number;
+        };
+        FeedbackConcluded: {
+            /** @constant */
+            stage: "replied";
+            conclusion: {
+                result: string;
+                basis: string;
+                needRevision: boolean;
+                /** Format: date-time */
+                recordedAt: string;
+            };
+            handler: components["schemas"]["FeedbackAssignee"] | null;
+        };
+        FeedbackAssignmentRequest: {
+            /** @constant */
+            action: "request_transfer";
+            reason: string;
+            expectedRevision: number;
+        } | {
+            /** @constant */
+            action: "take_over";
+            reason: string;
+            expectedRevision: number;
+        } | {
+            /** @constant */
+            action: "reassign";
+            reason: string;
+            expectedRevision: number;
+            /** Format: uuid */
+            assigneeId: string;
+        };
+        FeedbackAssignmentResult: {
+            /** @enum {string} */
+            stage: "pending" | "in_progress" | "replied";
+            assignee: components["schemas"]["FeedbackAssignee"] | null;
+            revision: number;
+            transferReason: string | null;
+            pendingTransferRequest: components["schemas"]["FeedbackPendingTransfer"] | null;
+        };
+        FeedbackAccepted: {
+            /** @constant */
+            stage: "in_progress";
+            assignee: components["schemas"]["FeedbackAssignee"];
+            revision: number;
+            /** Format: date-time */
+            acceptedAt: string;
+        };
+        PersonalSectionVisit: {
+            /** Format: uuid */
+            sectionId: string;
+            title: string;
+            /** Format: date-time */
+            visitedAt: string;
+        };
+        PersonalMaterialVisit: {
+            /** Format: uuid */
+            materialId: string;
+            title: string;
+            sectionId: string | null;
+            /** Format: date-time */
+            visitedAt: string;
+        };
+        PersonalUncategorizedMaterialVisit: {
+            /** Format: uuid */
+            materialId: string;
+            title: string;
+            /** Format: date-time */
+            visitedAt: string;
+            /** @enum {string} */
+            source: "PUBLIC_LINK" | "UNKNOWN";
+        };
+        PersonalCourseVisit: {
+            /** Format: uuid */
+            courseId: string;
+            title: string;
+            /** Format: date-time */
+            visitedAt: string;
+            sections: components["schemas"]["PersonalSectionVisit"][];
+            materials: components["schemas"]["PersonalMaterialVisit"][];
+            questions: unknown[];
+        };
+        PersonalLearningRecords: {
+            courses: components["schemas"]["PersonalCourseVisit"][];
+            uncategorizedMaterials: components["schemas"]["PersonalUncategorizedMaterialVisit"][];
+            uncategorizedQuestions: unknown[];
+        };
+        AdminLearningStatistics: {
+            object: {
+                /** @enum {string} */
+                objectType: "course" | "section" | "material";
+                /** Format: uuid */
+                objectId: string;
+                studentsTotal: number;
+                visitsInPeriod: number;
+            } | null;
+            feedback: {
+                total: number;
+                pending: number;
+                inProgress: number;
+                replied: number;
+                avgReplySeconds: number | null;
+                disputeCount: number;
+                fallbackCount: number;
+            };
+            learning: {
+                activeStudents: number;
+                courseVisits: number;
+                sectionVisits: number;
+                materialVisits: number;
+                /** @constant */
+                questions: 0;
+            };
+            llm: {
+                prepared: number;
+                calls: number;
+                succeeded: number;
+                failed: number;
+                unknown: number;
+                retried: number;
+                unknownUsage: number;
+                tokensIn: number | null;
+                tokensOut: number | null;
+                totalTokens: number | null;
+            };
+            /** Format: date-time */
+            asOf: string;
+        };
+        ContentAccountSummary: {
+            /** Format: uuid */
+            accountId: string;
+            displayName: string;
+        };
+        /** @enum {string} */
+        CourseReviewType: "FIRST_PUBLISH" | "UPDATE_PUBLISH" | "REPUBLISH" | "OFFLINE";
+        CourseReviewHandoff: {
+            /** Format: uuid */
+            itemId: string;
+            assignee?: components["schemas"]["ContentAccountSummary"] | null;
+            requirement?: string;
+        };
+        CourseReviewPrecheck: {
+            code: string;
+            message: string;
+        };
+        CourseReviewRequestView: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            courseId: string;
+            type: components["schemas"]["CourseReviewType"];
+            /** @enum {string} */
+            status: "OPEN" | "APPROVED" | "REJECTED" | "WITHDRAWN";
+            targetRevision: number | null;
+            applicant: components["schemas"]["ContentAccountSummary"];
+            reviewer?: components["schemas"]["ContentAccountSummary"] | null;
+            reason?: string | null;
+            requireModification?: boolean;
+            modificationRequirement?: string | null;
+            /** Format: uuid */
+            maintenanceItemId?: string;
+            handoff?: components["schemas"]["CourseReviewHandoff"];
+            /** Format: date-time */
+            submittedAt: string;
+            decidedAt?: string | null;
+            /** Format: uuid */
+            publishedContentId?: string;
+            /** Format: uuid */
+            snapshotId?: string;
+            precheck?: components["schemas"]["CourseReviewPrecheck"][];
+        };
+        CourseReviewSubmission: {
+            /** @enum {string} */
+            type: "FIRST_PUBLISH" | "UPDATE_PUBLISH" | "REPUBLISH";
+            draftRevision: number;
+            note?: string;
+        };
+        CourseOfflineSubmission: {
+            reason: string;
+        };
+        CourseReviewDecision: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            targetRevision?: number;
+            reason?: string;
+            requireModification?: boolean;
+            modificationRequirement?: string;
+        };
+        /** @enum {string} */
+        MaterialVersionStatus: "EDITING" | "PENDING_REVIEW" | "APPROVED_PENDING_PUBLICATION" | "AVAILABLE" | "REJECTED" | "WITHDRAWN" | "SUPERSEDED" | "OFF_SHELF";
+        /** @enum {string} */
+        MaterialUploadState: "ISSUED" | "CONFIRMED" | "REPLACED" | "REMOVED" | "FAILED";
+        /** @enum {string} */
+        MaterialExtractionState: "WAITING" | "RUNNING" | "READY" | "FAILED";
+        MaterialFileInput: {
+            fileName: string;
+            mediaType: string;
+            sizeBytes: number;
+            checksumAlgorithm?: string;
+            checksum?: string;
+        };
+        MaterialFileReplacement: {
+            fileName: string;
+            mediaType: string;
+            sizeBytes: number;
+            checksumAlgorithm?: string;
+            checksum?: string;
+            /** Format: uuid */
+            replaceFileId?: string;
+        };
+        MaterialCreateRequest: {
+            name: string;
+            versionNote: string;
+            file: components["schemas"]["MaterialFileInput"];
+        };
+        MaterialVersionCreateRequest: {
+            versionNote: string;
+            file: components["schemas"]["MaterialFileInput"];
+        };
+        MaterialUploadTicket: {
+            /** Format: uuid */
+            fileId: string;
+            fileName: string;
+            /** Format: uuid */
+            uploadId: string;
+            /** Format: uri */
+            putUrl: string;
+            requiredHeaders: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        MaterialCreated: {
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            versionId: string;
+            upload: components["schemas"]["MaterialUploadTicket"];
+        };
+        MaterialFileView: {
+            /** Format: uuid */
+            fileId: string;
+            fileName: string;
+            mediaType: string;
+            sizeBytes: number;
+            uploadState: components["schemas"]["MaterialUploadState"];
+            extractionState: components["schemas"]["MaterialExtractionState"];
+        };
+        MaterialSubmitBlocker: {
+            code: string;
+            /** Format: uuid */
+            fileId?: string;
+        };
+        MaterialVersionView: {
+            /** Format: uuid */
+            versionId: string;
+            /** Format: uuid */
+            materialId: string;
+            versionNo: number;
+            status: components["schemas"]["MaterialVersionStatus"];
+            versionNote: string;
+            fileSetFingerprint: string | null;
+            file: components["schemas"]["MaterialFileView"] | null;
+            canSubmit: boolean;
+            submitBlockers: components["schemas"]["MaterialSubmitBlocker"][];
+        };
+        MaterialVersionCreated: {
+            /** Format: uuid */
+            versionId: string;
+            /** Format: uuid */
+            materialId: string;
+            versionNo: number;
+            status: components["schemas"]["MaterialVersionStatus"];
+            versionNote: string;
+            fileSetFingerprint: string | null;
+            file: components["schemas"]["MaterialFileView"] | null;
+            canSubmit: boolean;
+            submitBlockers: components["schemas"]["MaterialSubmitBlocker"][];
+            upload: components["schemas"]["MaterialUploadTicket"];
+        };
+        MaterialSubmitRequest: {
+            /** Format: uuid */
+            feedbackId?: string;
+        };
+        MaterialWithdrawalRequest: {
+            reason?: string;
+        };
+        MaterialReviewDecision: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            reason?: string;
+            visibleReasonSummary?: string;
+        };
+        MaterialManagementVersion: {
+            /** Format: uuid */
+            versionId: string;
+            versionNo: number;
+            status: components["schemas"]["MaterialVersionStatus"];
+            versionNote: string;
+            submittedAt: string | null;
+            effectiveAt: string | null;
+            fileSetFingerprint: string | null;
+            review: {
+                /** @enum {string} */
+                decision: "APPROVE" | "REJECT";
+                reason: string | null;
+                reviewer: components["schemas"]["ContentAccountSummary"];
+                /** Format: date-time */
+                decidedAt: string;
+            } | null;
+            file: components["schemas"]["MaterialFileView"] | null;
+        };
+        MaterialOpenTakedown: {
+            /** Format: uuid */
+            requestId: string;
+            /** @enum {string} */
+            status: "OPEN" | "APPROVED" | "REJECTED" | "WITHDRAWN";
+            /** Format: date-time */
+            submittedAt: string;
+            /** Format: uuid */
+            targetVersionId: string;
+        };
+        MaterialManagementView: {
+            /** Format: uuid */
+            materialId: string;
+            name: string;
+            maintainer: components["schemas"]["ContentAccountSummary"] | null;
+            restrictNewBinding: boolean;
+            currentAvailableVersionId: string | null;
+            versions: components["schemas"]["MaterialManagementVersion"][];
+            openTakedownRequest: components["schemas"]["MaterialOpenTakedown"] | null;
+        };
+        MaterialMaintainerChange: {
+            /** Format: uuid */
+            accountId: string;
+            reason: string;
+        };
+        MaterialMaintainerView: {
+            /** Format: uuid */
+            materialId: string;
+            maintainer: components["schemas"]["ContentAccountSummary"];
+        };
+        MaterialTakedownView: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            targetVersionId: string;
+            /** @enum {string} */
+            status: "OPEN" | "APPROVED" | "REJECTED" | "WITHDRAWN";
+            reason: string;
+            impactConfirmedVersionId?: string | null;
+            impactConfirmedAt?: string | null;
+            reviewer?: components["schemas"]["ContentAccountSummary"] | null;
+            decisionReason?: string | null;
+            decidedVersionId?: string | null;
+            autoWithdrawnVersionId?: string | null;
+            decidedAt?: string | null;
+        };
+        MaterialTakedownImpact: {
+            fingerprint: string;
+            /** Format: uuid */
+            targetVersionId: string;
+            targetVersionNo: number;
+            publishedCourses: {
+                /** Format: uuid */
+                courseId: string;
+                courseName: string;
+                /** Format: uuid */
+                publishedContentId: string;
+                bindings: {
+                    /** @enum {string} */
+                    targetType: "COURSE" | "SECTION";
+                    targetId: string | null;
+                }[];
+            }[];
+            draftOnlyCourses: {
+                /** Format: uuid */
+                courseId: string;
+                courseName: string;
+                draftRevision: number;
+                bindings: {
+                    /** @enum {string} */
+                    targetType: "COURSE" | "SECTION";
+                    targetId: string | null;
+                }[];
+            }[];
+            /** Format: date-time */
+            computedAt: string;
+        };
+        MaterialTakedownSubmission: {
+            reason: string;
+        };
+        MaterialTakedownAccepted: {
+            request: components["schemas"]["MaterialTakedownView"];
+            impact: components["schemas"]["MaterialTakedownImpact"];
+        };
+        MaterialTakedownConfirmation: {
+            fingerprint: string;
+        };
+        MaterialTakedownDecision: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            reason?: string;
+            fingerprint: string;
+        };
+        MaterialTakedownDecided: {
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            targetVersionId: string;
+            /** @enum {string} */
+            status: "OPEN" | "APPROVED" | "REJECTED" | "WITHDRAWN";
+            reason: string;
+            impactConfirmedVersionId?: string | null;
+            impactConfirmedAt?: string | null;
+            reviewer?: components["schemas"]["ContentAccountSummary"] | null;
+            decisionReason?: string | null;
+            decidedVersionId?: string | null;
+            autoWithdrawnVersionId?: string | null;
+            decidedAt?: string | null;
+            affectedCourses: {
+                /** Format: uuid */
+                courseId: string;
+                courseName?: string;
+            }[];
+        };
+        SectionVisitCount: {
+            /** @constant */
+            objectType: "section";
+            /** Format: uuid */
+            objectId: string;
+            studentVisits: number;
+            /** Format: date-time */
+            asOf: string;
+        };
+        MaterialVisitCount: {
+            /** @constant */
+            objectType: "material";
+            /** Format: uuid */
+            objectId: string;
+            studentVisits: number;
+            /** Format: date-time */
+            asOf: string;
+        };
+        ConfirmMaterialUploadRequest: {
+            /** Format: uuid */
+            uploadId: string;
+        };
+        ConfirmedMaterialUpload: {
+            /** Format: uuid */
+            fileId: string;
+            /** Format: uuid */
+            objectId: string;
+            /** @constant */
+            uploadState: "CONFIRMED";
+            /** @constant */
+            extractionState: "WAITING";
+        };
+        MaterialRestrictionUpdate: {
+            restrictNewBinding: boolean;
+        };
+        MaterialRestrictionView: {
+            /** Format: uuid */
+            materialId: string;
+            restrictNewBinding: boolean;
+        };
+        CreateCourseRequest: {
+            name: string;
+            intro?: string;
+        };
+        CreatedCourseDraft: {
+            /** Format: uuid */
+            courseId: string;
+            draftRevision: number;
+        };
+        CourseDraftMetadataUpdate: {
+            name: string;
+            intro: string;
+            draftRevision: number;
+        };
+        CourseDraftRevision: {
+            draftRevision: number;
+        };
+        CourseDraftSectionInput: {
+            /** Format: uuid */
+            sectionId?: string;
+            seq: number;
+            title: string;
+        };
+        CourseDraftSectionNode: {
+            /** Format: uuid */
+            sectionId: string;
+            seq: number;
+            title: string;
+        };
+        CourseDraftChapterInput: {
+            /** Format: uuid */
+            chapterId?: string;
+            seq: number;
+            title: string;
+            sections: components["schemas"]["CourseDraftSectionInput"][];
+        };
+        CourseDraftChapterNode: {
+            /** Format: uuid */
+            chapterId: string;
+            seq: number;
+            title: string;
+            sections: components["schemas"]["CourseDraftSectionNode"][];
+        };
+        CourseDraftStructureUpdate: {
+            draftRevision: number;
+            chapters: components["schemas"]["CourseDraftChapterInput"][];
+        };
+        CourseDraftStructureView: {
+            draftRevision: number;
+            chapters: components["schemas"]["CourseDraftChapterNode"][];
+        };
+        CourseDraftBinding: {
+            /** @constant */
+            targetType: "COURSE";
+            /** Format: uuid */
+            materialId: string;
+        } | {
+            /** @constant */
+            targetType: "SECTION";
+            /** Format: uuid */
+            targetId: string;
+            /** Format: uuid */
+            materialId: string;
+        };
+        CourseDraftBindingsUpdate: {
+            draftRevision: number;
+            bindings: components["schemas"]["CourseDraftBinding"][];
+        };
         ApiError: {
             code: string;
             message: string;
@@ -1664,6 +3728,2018 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getFrozenCourseReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FrozenCourseReviewDetails"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listMyMaintainedCourses: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+                keyword?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseAuthoringPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listCourseReviewQueue: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+                type?: "FIRST_PUBLISH" | "UPDATE_PUBLISH" | "REPUBLISH" | "OFFLINE";
+                status?: "OPEN" | "APPROVED" | "REJECTED" | "WITHDRAWN";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseReviewQueuePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listMyManagedMaterials: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+                keyword?: string;
+                status?: components["schemas"]["MaterialVersionStatus"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialWorkbenchPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listMaterialReviewQueue: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+                keyword?: string;
+                status?: components["schemas"]["MaterialVersionStatus"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialWorkbenchPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listBindableDraftMaterials: {
+        parameters: {
+            query: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+                keyword?: string;
+                contentId: string;
+                draftRevision: number;
+            };
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PickerMaterialPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    previewManagedMaterial: {
+        parameters: {
+            query: {
+                fileId: string;
+            };
+            header?: never;
+            path: {
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Short-lived signed OSS URL. Preview does not record a visit. */
+            302: {
+                headers: {
+                    Location: string;
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    previewDraftCourseReference: {
+        parameters: {
+            query: {
+                contentId: string;
+                draftRevision: number;
+            };
+            header?: never;
+            path: {
+                courseId: string;
+                sectionId: string;
+                referenceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Short-lived signed OSS URL. Preview does not record a visit. */
+            302: {
+                headers: {
+                    Location: string;
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    retryCoursePublication: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                contentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicationRetryAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    retryMaterialPublication: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicationRetryAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listSiteNotifications: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+                unreadOnly?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteNotificationPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    countUnreadSiteNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteNotificationUnread"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    markSiteNotificationRead: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                notificationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteNotificationRead"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listCourseMaintenance: {
+        parameters: {
+            query?: {
+                status?: "OPEN" | "CLOSED";
+                disposition?: "SHARED_POOL" | "ADMIN_PENDING" | "ASSIGNED";
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseMaintenancePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseMaintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseMaintenanceItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    applyCourseMaintenance: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseMaintenanceAction"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseMaintenanceItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listCourseMaintenanceHistory: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseMaintenanceHistoryPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listCourseSnapshots: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseSnapshotPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+                snapshotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseSnapshotDetails"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getMaintenanceAssigneeAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized avatar signed URL */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarUrl"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getFeedbackAssigneeAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized avatar signed URL */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvatarUrl"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseDraftTaxonomy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftTaxonomyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveCourseDraftTaxonomy: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseDraftTaxonomyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftTaxonomyView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listCourseTaxonomy: {
+        parameters: {
+            query: {
+                kind: "category" | "tag";
+                keyword?: string;
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseTaxonomyEntryPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    manageCourseTaxonomy: {
+        parameters: {
+            query: {
+                kind: "category" | "tag";
+            };
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                directoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseTaxonomyAdminUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseTaxonomyEntry"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    changeCourseMaintainers: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseMaintainerChanges"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseMaintainersView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getMaterialExtraction: {
+        parameters: {
+            query: {
+                versionId: string;
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path: {
+                materialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialExtractionView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    retryMaterialExtraction: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MaterialExtractionRetry"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialExtractionView"];
+                };
+            };
+            /** @description Success */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialExtractionView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    disputeFeedback: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackDisputeRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackDisputed"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    concludeFeedback: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackConclusionRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackConcluded"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    assignFeedback: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackAssignmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackAssignmentResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listFeedbackInbox: {
+        parameters: {
+            query?: {
+                stage?: "pending" | "in_progress";
+                fallback?: boolean;
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackInboxPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    acceptFeedback: {
+        parameters: {
+            query?: {
+                expectedRevision?: number;
+            };
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackAccepted"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getOwnLearningRecords: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalLearningRecords"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAdminStatistics: {
+        parameters: {
+            query?: {
+                period?: "7d" | "30d";
+                objectType?: "course" | "section" | "material";
+                objectId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLearningStatistics"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    submitCourseReview: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseReviewSubmission"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseReviewRequestView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    submitCourseOffline: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseOfflineSubmission"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseReviewRequestView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    decideCourseReview: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseReviewDecision"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseReviewRequestView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    withdrawCourseReview: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseReviewRequestView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createMaterial: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createMaterialVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                materialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialVersionCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialVersionCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    issueMaterialFile: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialFileReplacement"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialUploadTicket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    submitMaterialVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MaterialSubmitRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialVersionView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    withdrawMaterialVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MaterialWithdrawalRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialVersionView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    decideMaterialReview: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialReviewDecision"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialManagementView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getMaterialManagement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                materialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialManagementView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    changeMaterialMaintainer: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                materialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialMaintainerChange"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialMaintainerView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    requestMaterialTakedown: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                materialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialTakedownSubmission"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialTakedownAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getMaterialTakedownImpact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                materialId: string;
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialTakedownImpact"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    confirmMaterialTakedown: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialTakedownConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialTakedownView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    decideMaterialTakedown: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialTakedownDecision"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialTakedownDecided"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    withdrawMaterialTakedown: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialTakedownView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getSectionVisitCount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SectionVisitCount"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getMaterialVisitCount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                materialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialVisitCount"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    confirmMaterialUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmMaterialUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmedMaterialUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description UPLOAD_NOT_FOUND, UPLOAD_MISMATCH or VERSION_FROZEN */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    setMaterialRestriction: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                materialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialRestrictionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialRestrictionView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveCourseDraftMetadata: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseDraftMetadataUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftRevision"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description DRAFT_REVISION_CONFLICT */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveCourseDraftStructure: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseDraftStructureUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftStructureView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveCourseDraftBindings: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseDraftBindingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftBindingsUpdate"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description BINDING_RESTRICTED or DRAFT_REVISION_CONFLICT */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
     getEntryContext: {
         parameters: {
             query?: never;
@@ -3054,6 +7130,40 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    createCourse: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCourseRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedCourseDraft"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     getCourse: {
         parameters: {
             query?: {
@@ -3524,6 +7634,35 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listOwnFeedback: {
+        parameters: {
+            query?: {
+                stage?: "pending" | "in_progress" | "replied";
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackUserPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["InvalidInput"];
             503: components["responses"]["Unavailable"];
         };
     };

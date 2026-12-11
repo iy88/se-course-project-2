@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { businessFixture } from "./test/i02-business-fixture.mjs";
+import { fixedBoundaries } from "./test/i02-static-boundaries.mjs";
 import { fixtureApi } from "./test/i02-fixture-api.mjs";
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -35,6 +37,10 @@ function matches(shape, value) {
       return Array.isArray(value) && value.every((item) => matches(shape.items, item));
     case "integer":
       return Number.isSafeInteger(value) && value >= (shape.minimum ?? Number.MIN_SAFE_INTEGER);
+    case "number":
+      return (
+        typeof value === "number" && Number.isFinite(value) && value >= (shape.minimum ?? -Infinity)
+      );
     case "string":
       return (
         typeof value === "string" &&
@@ -195,3 +201,108 @@ assert.equal(directFacts.length, 2);
 assert.notEqual(directFacts[0].visitId, directFacts[1].visitId);
 assert.equal(directFacts[0].source, "DIRECT_LINK");
 assert.equal(directFacts[0].courseId, undefined);
+
+const business = businessFixture(named);
+const w = named.writes;
+const draftPath = `/api/v1/courses/${named.section.courseId}/draft`;
+const confirmPath = `/api/v1/material-files/${w.confirmed.fileId}/confirm`;
+const restrictionPath = `/api/v1/materials/${w.materialCount.objectId}/restriction`;
+const cases = [
+  ["POST", "/courses", "/api/v1/courses", w.create, 201],
+  ["PUT", "/courses/{courseId}/draft", draftPath, w.draft, 200],
+  ["PUT", "/courses/{courseId}/draft/structure", `${draftPath}/structure`, w.structure, 200],
+  ["PUT", "/courses/{courseId}/draft/bindings", `${draftPath}/bindings`, w.bindings, 200],
+  ["POST", "/material-files/{fileId}/confirm", confirmPath, w.confirm, 200],
+  ["PUT", "/materials/{materialId}/restriction", restrictionPath, w.restrict, 200],
+  [
+    "GET",
+    "/sections/{sectionId}/visit-count",
+    `/api/v1/sections/${w.sectionCount.objectId}/visit-count`,
+    undefined,
+    200,
+  ],
+  [
+    "GET",
+    "/materials/{materialId}/visit-count",
+    `/api/v1/materials/${w.materialCount.objectId}/visit-count`,
+    undefined,
+    200,
+  ],
+];
+for (const [method, path, pathname, body, status] of cases) {
+  const contract = spec.paths[path][method.toLowerCase()];
+  assert.equal(contract["x-iteration"], "I02");
+  assert.equal(business({ method, pathname, authenticated: false, body }).status, 401);
+  if (method !== "GET") {
+    assert.equal(business({ method, pathname, canMaintain: false, body }).status, 403);
+    assert.ok(matches(contract.requestBody.content["application/json"].schema, body));
+  }
+  const actual = business({ method, pathname, body });
+  assert.equal(actual.status, status);
+  assert.ok(matches(contract.responses[status].content["application/json"].schema, actual.body));
+}
+assert.equal(business({ method: "PUT", pathname: draftPath, body: w.draft }).status, 409);
+assert.deepEqual(
+  business({ method: "POST", pathname: confirmPath, body: w.confirm }).body,
+  w.confirmed,
+);
+
+const extraFixtures = fixedBoundaries(named.additionalBoundaries);
+for (const sample of named.additionalBoundaries) {
+  const operation = spec.paths[sample.path][sample.method.toLowerCase()];
+  assert.equal(operation["x-iteration"], "I02");
+  assert.equal(
+    extraFixtures({ ...sample, authenticated: false }).status,
+    sample.public ? sample.status : 401,
+  );
+  const actual = extraFixtures(sample);
+  assert.equal(actual.status, sample.status);
+  const response = operation.responses[sample.status];
+  if (sample.status === 302) {
+    assert.equal(response.content, undefined);
+    assert.equal(response.headers.Location.required, true);
+    assert.equal(actual.headers["Cache-Control"], response.headers["Cache-Control"].schema.const);
+    assert.ok(actual.headers.Location);
+    assert.equal(actual.body, undefined);
+  } else {
+    const wire = response.content["application/json"].schema;
+    assert.ok(matches(wire, actual.body), operation.operationId);
+  }
+  if (sample.request !== undefined) {
+    assert.ok(
+      matches(operation.requestBody.content["application/json"].schema, sample.request),
+      operation.operationId,
+    );
+  }
+}
+
+const covered = new Set([
+  ...cases.map(([method, path]) => `${method} ${path}`),
+  ...named.additionalBoundaries.map(({ method, path }) => `${method} ${path}`),
+  "GET /courses/{courseId}/sections/{sectionId}/references/{referenceId}/open",
+  "GET /materials/{materialId}/open",
+  "POST /learning/visits",
+]);
+for (const [path, methods] of Object.entries(spec.paths)) {
+  for (const [method, operation] of Object.entries(methods)) {
+    if (operation["x-iteration"] === "I02")
+      assert.ok(covered.has(`${method.toUpperCase()} ${path}`), operation.operationId);
+  }
+}
+
+// The draft binding list has no product cap; directory-query pagination is a separate contract.
+const taxonomy = spec.components.schemas.CourseDraftTaxonomyUpdate;
+assert.equal(taxonomy.properties.tags.maxItems, undefined);
+assert.ok(
+  matches(taxonomy, {
+    draftRevision: 1,
+    category: null,
+    tags: Array.from({ length: 9 }, (_, index) => ({
+      directoryId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    })),
+    newCategory: null,
+    newTags: [],
+    renameCategory: null,
+    renameTags: [],
+  }),
+);
