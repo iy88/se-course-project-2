@@ -144,8 +144,54 @@ assert.equal(run(visit).status, 204);
 assert.equal(run(visit).status, 204);
 assert.equal(run({ ...visit, body: { ...visit.body, sectionId: undefined } }).status, 409);
 
+function checkI02ImplementationStates(operations) {
+  assert.ok(operations.length > 0);
+  for (const operation of operations) {
+    assert.ok(
+      ["planned", "implemented"].includes(operation["x-implementation-status"]),
+      `${operation.operationId} has an unknown implementation state`,
+    );
+  }
+}
+
 const staged = Object.values(spec.paths)
   .flatMap(Object.values)
   .filter((op) => op["x-iteration"] === "I02");
-assert.ok(staged.length > 0);
-assert.ok(staged.every((op) => op["x-implementation-status"] === "planned"));
+checkI02ImplementationStates(staged);
+const [accepted, pending] = staged;
+checkI02ImplementationStates([
+  { ...accepted, "x-implementation-status": "implemented" },
+  { ...pending, "x-implementation-status": "planned" },
+]);
+assert.throws(() =>
+  checkI02ImplementationStates([{ ...accepted, "x-implementation-status": "unknown" }]),
+);
+
+const materialRun = fixtureApi({ named });
+const [firstTarget, otherTarget, directTarget] = named.materialOpen.targets;
+const visitId = named.learningVisit.visitId;
+const materialHref = (target) => `${target.path}?contentId=${target.contentId}&visitId=${visitId}`;
+const firstUrl = materialHref(firstTarget);
+const redirected = materialRun({ url: firstUrl });
+assert.equal(redirected.status, 302);
+assert.equal(redirected.body, undefined);
+assert.ok(redirected.headers.Location);
+const fact = materialRun.committedMaterialFacts()[0];
+assert.equal(fact.visitId, visitId);
+assert.equal(fact.actorId, named.materialOpen.actorId);
+assert.equal(fact.materialVersionId, firstTarget.materialVersionId);
+assert.equal(fact.sectionId, firstTarget.sectionId);
+assert.equal(fact.source, "REFERENCE");
+assert.equal(materialRun({ url: firstUrl }).status, 302);
+assert.equal(materialRun({ url: materialHref(otherTarget) }).status, 409);
+assert.equal(materialRun({ url: firstUrl, authenticated: false }).status, 401);
+assert.equal(materialRun({ url: firstUrl, materialIsAvailable: false }).status, 404);
+assert.equal(materialRun({ url: firstUrl, courseIsOnline: false }).status, 404);
+assert.deepEqual(materialRun.committedMaterialFacts(), [fact]);
+assert.equal(materialRun({ url: directTarget.path }).status, 302);
+assert.equal(materialRun({ url: directTarget.path }).status, 302);
+const directFacts = materialRun.committedMaterialFacts().slice(1);
+assert.equal(directFacts.length, 2);
+assert.notEqual(directFacts[0].visitId, directFacts[1].visitId);
+assert.equal(directFacts[0].source, "DIRECT_LINK");
+assert.equal(directFacts[0].courseId, undefined);

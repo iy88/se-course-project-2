@@ -1,3 +1,5 @@
+import { materialOpenFixture } from "./i02-material-open-fixture.mjs";
+
 function error(status, code) {
   return { status, body: { code, message: code } };
 }
@@ -50,30 +52,36 @@ function readSection(search, section, tooLarge) {
   return response(200, loaded);
 }
 
-function openReference(search, section) {
-  const invalidVersion = versionError(search.get("contentId"), section.contentId, true);
-  return (
-    invalidVersion ?? response(302, undefined, { Location: "https://fixture.invalid/object.pdf" })
-  );
-}
-
 // Same-origin test double. This module is not exported by the application packages.
 export function fixtureApi(fixtures) {
-  const { section, tooLarge, learningVisit } = fixtures.named;
+  const { section, tooLarge, learningVisit, materialOpen } = fixtures.named;
   const sectionPath = `/api/v1/courses/${section.courseId}/sections/${section.sectionId}`;
-  const referencePath = `${sectionPath}/references/${section.references[0].referenceId}/open`;
+  const materials = materialOpenFixture(materialOpen);
   const replayedVisits = new Map();
 
-  return ({ method = "GET", url, authenticated = true, courseIsOnline = true, body }) => {
+  function dispatch({
+    method = "GET",
+    url,
+    authenticated = true,
+    courseIsOnline = true,
+    materialIsAvailable = true,
+    actorId = materialOpen.actorId,
+    body,
+  }) {
     const { pathname, searchParams } = new URL(url, "https://fixture.invalid");
     const isVisit = method === "POST" && pathname === "/api/v1/learning/visits";
-    if (!isVisit && (method !== "GET" || ![sectionPath, referencePath].includes(pathname))) {
-      return undefined;
-    }
+    const target = method === "GET" ? materials.targetFor(pathname) : undefined;
+    const isSection = method === "GET" && pathname === sectionPath;
+    if (!isVisit && !isSection && !target) return undefined;
     if (!authenticated) return error(401, "AUTHENTICATION_REQUIRED");
+    if (target?.source === "DIRECT_LINK") {
+      return materials.open(target, searchParams, actorId, materialIsAvailable);
+    }
     if (!courseIsOnline) return error(404, "COURSE_NOT_FOUND");
     if (isVisit) return recordVisit(body, section, learningVisit, replayedVisits);
-    if (pathname === referencePath) return openReference(searchParams, section);
+    if (target) return materials.open(target, searchParams, actorId, materialIsAvailable);
     return readSection(searchParams, section, tooLarge);
-  };
+  }
+
+  return Object.assign(dispatch, { committedMaterialFacts: materials.committedFacts });
 }
