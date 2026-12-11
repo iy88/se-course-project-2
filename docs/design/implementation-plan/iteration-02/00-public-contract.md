@@ -11,9 +11,11 @@
 | MaterialFile | 02 → 01/04 | resolveForDraft 校验调用者、绑定限制和逻辑文件归属；resolvePublished 校验有效绑定、当前资料版本与唯一确认原件；校验后签短期 GET。只返回必要身份、MIME 和签发信息。 |
 | MaterialPublication | 02 → 03 | 复用 readBlocksForPublication 和活动提取读取；返回 materialId、materialVersionId、sourceRevision、publicationEpoch、fileSetFingerprint、稳定块编号、文本及定位；缺块或来源不同不能部分发布。 |
 | IndexVerified | 03 → 01/02 | 候选标识、执行 attempt、模型代/维度、输入摘要、ES scope、预期/实际文档数与校验摘要；仅表示已核验。01 切课程指针，02 切资料指针；03 不直接写业务表。 |
-| LearningAccess / CourseCounts | 01/02/04 / 04 → 03 | 入站只接服务端确认的实际访问及角色快照；出站按 courseIds 批量提供 studentCount、asOf。不返回账号列表或个人记录。 |
+| CourseRead / SectionRead | 01 → 04 | 01 实现 C-03、线上 TOC、C-04 正常读、预取和复校验；04 消费 GET，不另写一套读接口。 |
+| MaterialOpenContext | 01 → 02 | 按已登录调用者与 courseId/contentId/sectionId/referenceId 解析当前有效节引用和绑定；只查询，不签发或记数。02 拥有两个正式打开 HTTP 入口。 |
+| LearningAccess / CourseCounts | 02 → 04；04 → 03 | 02 按打开契约持久化唯一资料访问事实；04 独占课程／节确认及全部聚合，按 courseIds 批量提供 studentCount、asOf。不返回账号列表或个人记录。 |
 | ModelAttemptUsage | 03 → 04 | 每次实际模型出站尝试的模型 ID、用途、状态及供应商用量；管理端聚合和明细共用同一批读取条件。详见 [模型用量契约](06-model-usage.md)。 |
-| MaintainerLookup | 01/02 → 04 | 按可访问目标返回合格当前维护人和版本信息；写反馈复核，处理动作重新授权。02 用同一反馈基础能力处理资料纠错，04 不写资料版本。 |
+| MaintainerLookup | 01/02 → 04 | 按可访问目标返回合格当前维护人和版本信息；写反馈复核，处理动作重新授权。02 只提供资料纠错入口和证据端口；04 拥有共用表单、反馈 API 和处理流程，不写资料版本。 |
 
 采用领域端口和就地事务协作，不读写其他模块私有表。公共读批量处理，页面结果由消费方投影；幂等回执由命令的所属模块拥有。身份授权实时取 I01 共享会话/角色能力：匿名仅公开读；学生能力包含登录的待批教师/教师/管理员，但聚合仅 STUDENT；获批且当前具维护关系的教师才能维护对应对象，管理员权限依契约；审核决定仅管理员。失去资格不能继续写；草稿与管理入口不能拿来提供公开数据。
 
@@ -25,7 +27,7 @@
 - 建议新端点 GET/PUT /api/v1/courses/{courseId}/draft/sections/{sectionId}/body。PUT 输入 {draftRevision,bodyMarkdown,references:[{referenceId,logicalFileId,displayMode}]}，成功回 {draftRevision,bodyMarkdown,references}。displayMode 为 IMAGE/PDF/DOWNLOAD，以验证 MIME 限制；受控标记通过 referenceId 引用，不允许原始 HTML、任意 iframe、脚本协议、Base64 或签名 URL。一个 referenceId 在一节内只对应一处标记；多处引用同一文件用不同 referenceId。
 - 正文和引用、实际节绑定在同一草稿事务落库。每条引用必须引用同 contentId/sectionId 的实际 SECTION 类型 course_binding，且逻辑文件属于该行的 materialId；验证/写入使用同一事务，库约束防跨版本/节绑定。插入引用时创建或复用绑定；删最后一个引用不自动删独立绑定；C-08 去掉仍被引用的绑定返回 409 BINDING_STILL_REFERENCED，不写部分结果。否则检索资格、撤下影响和正文能产生三套不同关联。
 - 课程 TOC 使用登录课程读取，输出 {courseId,contentId,chapters:[{chapterId,title,seq,sections:[{sectionId,title,seq}]}]}，不含正文、短签或访问事件；节读 C-04 附同 contentId。前端发现版本不一致即丢弃旧正文/TOC 组合并重新对齐，不把两个版本拼在一起。
-- 正式内嵌 /api/v1/courses/{courseId}/sections/{sectionId}/references/{referenceId}/open?contentId=…&visitId=… 验证会话、当前版本、节和实际绑定；无权或引用不可见 404，缺会话 401，已过期页面的版本错配 409 COURSE_CONTENT_CHANGED。签发成功并登记本次 MATERIAL 访问后返回 302 + Location + Cache-Control: private, no-store；服务端生成 URL。管理预览独立验草稿权限，不计数。逻辑文件换版不改 Markdown 或引用 ID；撤下后拒发新签名，已发短签只存活到 TTL。正式入口不得回退到被替换或撤下版。
+- 正式内嵌 /api/v1/courses/{courseId}/sections/{sectionId}/references/{referenceId}/open?contentId=…&visitId=… 验证会话、当前版本、节和实际绑定；无权或引用不可见 404，缺会话 401，已过期页面的版本错配 409 COURSE_CONTENT_CHANGED。两个打开入口由 02 实现，节引用资格通过 01 的端口获得；02 签发成功并持久化去重的 MATERIAL 访问事实后返回 302 + Location + Cache-Control: private, no-store；服务端生成 URL。管理预览独立验草稿权限，不计数。逻辑文件换版不改 Markdown 或引用 ID；撤下后拒发新签名，已发短签只存活到 TTL。正式入口不得回退到被替换或撤下版。
 
 示例：V1 已上线。编辑者将同一 PDF 加入节 S 的正文两处，保存 R1/R2，形成一条当前草稿 binding B。删除 R1 后 B 仍存在；直接删 B 返回 409；删除 R2 后可显式删 B。整套动作不影响 V1。对 B 的索引归属和撤下影响均用同一条实际绑定。
 
@@ -47,7 +49,7 @@ course.search 的持久化消息采用现有异步信封（MessageEnvelope 的 m
     {"courseId":"c1","candidateContentId":"p9","reviewRequestId":"r9",
      "publicationEpoch":7,"expectedPublishedContentId":"p7","inputDigest":"sha256:example"}
 
-资料沿用其既有索引意图，不能将 course.search 套给资料。Outbox 随业务提交，提交后投递，消费者至少一次；以对象候选、代和当前 attempt 为条件写入，重复通知只认已提交结果，晚到消息只触及旧 scope。ES 先校验 Bulk 每项、刷新可读、数量和摘要，再交回核验信息；不得在 PG 锁内调用 ES、Embedding 或 OSS。课程和资料的发布核验使用同一默认重试策略，复用现有后台任务；暂态依赖失败未耗尽保持待发布，不拆成多条重复活动任务。业务冲突要求修正后重送审，候选作废直接终结，均不自动重试；管理员仍可重试失败且有效的同一候选。同一管理员动作重放不能并起两个 attempt；可见日志不含原文和凭据。
+资料沿用其既有索引意图，不能将 course.search 套给资料。Outbox 随业务提交，提交后投递，消费者至少一次；以对象候选、代和当前 attempt 为条件写入，重复通知只认已提交结果，晚到消息只触及旧 scope。ES 先校验 Bulk 每项、刷新可读、数量和摘要，再交回核验信息；不得在 PG 锁内调用 ES、Embedding 或 OSS。03 独占课程和资料的索引任务执行、attempt 及自动重试，复用现有后台任务；01／02 各自受理管理员重试、复核业务资格并交索引任务执行，不另建重试链。暂态依赖失败未耗尽保持待发布，不拆成多条重复活动任务。业务冲突要求修正后重送审，候选作废直接终结，均不自动重试；管理员仍可重试失败且有效的同一候选。同一管理员动作重放不能并起两个 attempt；可见日志不含原文和凭据。
 
 ## 4. 公开发现与检索
 
@@ -103,4 +105,4 @@ course.search 的持久化消息采用现有异步信封（MessageEnvelope 的 m
 
 ## 8. 开工共用字段及样例
 
-[联调样例](contract-fixtures.md) 固定索引回执、Markdown 标记、预取字节、搜索及纠错的请求和异常形态。实现首批同步 OpenAPI、生成类型和契约测试；不修改已上线接口的分页外壳。本文档 PR 不引入尚无运行时实现的端点。
+[联调样例](contract-fixtures.md) 固定索引回执、Markdown 标记、预取字节、搜索及纠错的请求和异常形态。实现首批由 03 统一写入 OpenAPI、生成类型和共享契约测试；不修改已上线接口的分页外壳。本文档 PR 不引入尚无运行时实现的端点。

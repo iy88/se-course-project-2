@@ -4,7 +4,7 @@
 
 ## 发布核验（01／02 ↔ 03）
 
-保留现有消息信封。索引任务的候选标识为 `{kind,subjectId,candidateId,publicationEpoch,attempt,inputDigest}`，其中 `kind=COURSE|MATERIAL`；subjectId 是 courseId/materialId，candidateId 是 courseContentId/materialVersionId。课程另带 expectedPublishedContentId（可空）；资料另带 sourceRevision、fileSetFingerprint。核验回执沿用同一身份，**不能只按 courseId/materialId 接收**。03 只报告结果，不切业务指针；01／02 在各自事务中验证身份和当前资格后落状态。
+保留现有消息信封。索引任务的候选标识为 `{kind,subjectId,candidateId,publicationEpoch,attempt,inputDigest}`，其中 `kind=COURSE|MATERIAL`；subjectId 是 courseId/materialId，candidateId 是 courseContentId/materialVersionId。课程另带 expectedPublishedContentId（可空）；资料另带 sourceRevision、fileSetFingerprint。核验回执沿用同一身份，**不能只按 courseId/materialId 接收**。03 唯一执行索引任务、推进 attempt 与自动重试并报告回执，不切业务指针；01／02 分别受理管理员重试、验证业务资格并在各自事务中应用回执。
 
 | outcome | 必备投影 | 业务方行为 |
 | --- | --- | --- |
