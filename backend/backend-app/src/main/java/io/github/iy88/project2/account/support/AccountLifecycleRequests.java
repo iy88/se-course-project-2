@@ -3,16 +3,18 @@ package io.github.iy88.project2.account.support;
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.PageQuery;
 
+import io.github.iy88.project2.http.PaginationLimits;
 import java.util.Set;
 
 public final class AccountLifecycleRequests {
     private AccountLifecycleRequests() {}
 
-    public static PageQuery page(Integer page, Integer size, String value, Set<String> sortFields, String defaultSort) {
+    public static PageQuery page(Integer page, Integer size, String value, Set<String> sortFields, String defaultSort,
+            PaginationLimits limits) {
         int number = page == null ? 1 : page;
-        int limit = size == null ? 20 : size;
-        if (number < 1 || limit < 1 || limit > 100) {
-            throw AccountLifecycleFailure.input(number < 1 ? "page" : "size");
+        int limit = limits.resolve(size);
+        if (number < 1) {
+            throw AccountLifecycleFailure.input("page");
         }
         String[] order = (value == null ? defaultSort : value).split(",", -1);
         if (order.length != 2 || !sortFields.contains(order[0]) || !Set.of("asc", "desc").contains(order[1])) {

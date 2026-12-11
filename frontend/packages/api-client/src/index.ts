@@ -2,6 +2,14 @@ import axios, { AxiosHeaders, type AxiosError } from "axios";
 import type { components } from "@project2/contracts";
 
 export type { components, paths } from "@project2/contracts";
+export {
+  courseDetailRoute,
+  courseHref,
+  courseSectionRoute,
+  parseCourseReadingPath,
+  sectionReferenceHref,
+} from "@project2/contracts/course-navigation";
+export { adminFeaturePaths } from "@project2/contracts/admin-feature-paths";
 type ErrorBody = components["schemas"]["ApiError"];
 
 export class ApiError extends Error {

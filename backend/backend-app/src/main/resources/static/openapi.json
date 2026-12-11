@@ -605,6 +605,21 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -664,6 +679,21 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminTeacherApplicationViewPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -931,6 +961,21 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -1146,6 +1191,21 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminAccountViewPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -2261,6 +2321,1838 @@
           }
         }
       }
+    },
+    "/public/course-categories": {
+      "get": {
+        "operationId": "listPublicCourseCategories",
+        "summary": "Public categories",
+        "security": [],
+        "x-implementation-status": "planned",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CourseCategory"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/public/course-discovery": {
+      "get": {
+        "operationId": "discoverCourses",
+        "summary": "Course discovery",
+        "security": [],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "categoryId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/PageItemLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CourseDiscoveryItem"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/public/courses": {
+      "get": {
+        "operationId": "searchPublicCourses",
+        "summary": "Public course search",
+        "security": [],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "categoryId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tagIds",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "in": "query",
+            "name": "keyword",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/PageItemLimit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PublicCourse"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Required search dependency unavailable",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses": {
+      "get": {
+        "operationId": "searchCourses",
+        "summary": "C-02 session course search",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "categoryId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tagIds",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "style": "form",
+            "explode": true
+          },
+          {
+            "in": "query",
+            "name": "keyword",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items", "page", "size", "total", "hasNext"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CourseSearchResult"
+                      }
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "description": "Required search dependency unavailable",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}": {
+      "get": {
+        "operationId": "getCourse",
+        "summary": "C-03 current course",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "materialType",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/toc": {
+      "get": {
+        "operationId": "getCourseToc",
+        "summary": "Current course outline",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseOutline"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/sections/{sectionId}": {
+      "get": {
+        "operationId": "getCourseSection",
+        "summary": "C-04 section read / prefetch / validation",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sectionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "contentId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "maxBytes",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "validateOnly",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseSectionResponse"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Authorized and current; no response body or access event.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or stale version",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "description": "validateOnly=true requires contentId and cannot be combined with maxBytes; returns 204. Prefetch never returns partial text or records an access.",
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/draft/sections/{sectionId}/body": {
+      "get": {
+        "operationId": "getDraftSectionBody",
+        "summary": "Draft section read",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sectionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseDraftSectionBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      },
+      "put": {
+        "operationId": "saveDraftSectionBody",
+        "summary": "Draft section write",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sectionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CourseDraftSectionBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseDraftSectionBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or stale version",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/sections/{sectionId}/references/{referenceId}/open": {
+      "get": {
+        "operationId": "openSectionReference",
+        "summary": "Open section material",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sectionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "referenceId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "contentId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/MaterialVisitId"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Open the authorized object. Follow Location; do not treat it as JSON.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or stale version",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/materials/{materialId}/open": {
+      "get": {
+        "operationId": "openMaterial",
+        "summary": "M-16 open material",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "materialId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "versionId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fileId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unitRef",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string",
+              "enum": ["COURSE_PAGE", "SECTION_PAGE", "REFERENCE", "DIRECT_LINK"]
+            }
+          },
+          {
+            "in": "query",
+            "name": "courseId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sectionId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/MaterialVisitId"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Open the authorized object. Follow Location; do not treat it as JSON.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or stale version",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/learning/visits": {
+      "post": {
+        "operationId": "recordLearningVisit",
+        "summary": "Confirm visible course or section",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LearningVisitRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Recorded or replayed with the same visitId.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or stale version",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/visit-count": {
+      "get": {
+        "operationId": "getCourseVisitCount",
+        "summary": "ST-02 course participant count",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseVisitCount"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/feedbacks": {
+      "post": {
+        "operationId": "submitFeedback",
+        "summary": "FB-01 submit feedback",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitFeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackSubmitResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or stale version",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/feedbacks/{feedbackId}": {
+      "get": {
+        "operationId": "getFeedback",
+        "summary": "FB-03 feedback detail",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedbackId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/admin/llm-calls/summary": {
+      "get": {
+        "operationId": "summarizeModelCalls",
+        "summary": "ST-06 admin model usage summary",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "schema": {
+              "$ref": "#/components/schemas/ModelCallPurpose"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "schema": {
+              "$ref": "#/components/schemas/ModelCallOutcome"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "prepared",
+                    "calls",
+                    "succeeded",
+                    "failed",
+                    "unknown",
+                    "retried",
+                    "tokensIn",
+                    "tokensOut",
+                    "totalTokens",
+                    "unknownUsage",
+                    "byModel",
+                    "asOf"
+                  ],
+                  "properties": {
+                    "prepared": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "calls": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "succeeded": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "failed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "unknown": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "retried": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "tokensIn": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "tokensOut": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "totalTokens": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "unknownUsage": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "byModel": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "provider",
+                          "model",
+                          "prepared",
+                          "calls",
+                          "succeeded",
+                          "failed",
+                          "unknown",
+                          "retried",
+                          "tokensIn",
+                          "tokensOut",
+                          "totalTokens",
+                          "unknownUsage"
+                        ],
+                        "properties": {
+                          "provider": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "prepared": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "calls": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "succeeded": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "failed": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "unknown": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "retried": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "tokensIn": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "tokensOut": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "totalTokens": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "unknownUsage": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "asOf": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/admin/llm-calls": {
+      "get": {
+        "operationId": "listModelCalls",
+        "summary": "ST-07 admin model call attempts",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "schema": {
+              "$ref": "#/components/schemas/ModelCallPurpose"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "schema": {
+              "$ref": "#/components/schemas/ModelCallOutcome"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items", "page", "size", "total", "hasNext", "asOf"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ModelCallAttempt"
+                      }
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    },
+                    "asOf": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
     }
   },
   "components": {
@@ -2279,10 +4171,7 @@
     "schemas": {
       "ApiError": {
         "type": "object",
-        "required": [
-          "code",
-          "message"
-        ],
+        "required": ["code", "message"],
         "properties": {
           "code": {
             "type": "string"
@@ -2302,10 +4191,7 @@
       },
       "SignInRequest": {
         "type": "object",
-        "required": [
-          "email",
-          "password"
-        ],
+        "required": ["email", "password"],
         "properties": {
           "email": {
             "type": "string",
@@ -2319,11 +4205,7 @@
       },
       "EntryContext": {
         "type": "object",
-        "required": [
-          "csrfToken",
-          "expiresAt",
-          "limits"
-        ],
+        "required": ["csrfToken", "expiresAt", "limits"],
         "properties": {
           "csrfToken": {
             "type": "string"
@@ -2340,12 +4222,7 @@
       },
       "AccessLevel": {
         "type": "string",
-        "enum": [
-          "PENDING_TEACHER",
-          "STUDENT",
-          "TEACHER",
-          "ADMIN"
-        ]
+        "enum": ["PENDING_TEACHER", "STUDENT", "TEACHER", "ADMIN"]
       },
       "IdentityView": {
         "type": "object",
@@ -2377,26 +4254,15 @@
           },
           "role": {
             "type": "string",
-            "enum": [
-              "STUDENT",
-              "TEACHER",
-              "ADMIN"
-            ]
+            "enum": ["STUDENT", "TEACHER", "ADMIN"]
           },
           "teacherQualificationStatus": {
             "type": "string",
-            "enum": [
-              "NONE",
-              "PENDING",
-              "APPROVED",
-              "REJECTED"
-            ]
+            "enum": ["NONE", "PENDING", "APPROVED", "REJECTED"]
           },
           "accountStatus": {
             "type": "string",
-            "enum": [
-              "ENABLED"
-            ]
+            "enum": ["ENABLED"]
           },
           "revision": {
             "type": "integer",
@@ -2404,11 +4270,7 @@
           },
           "session": {
             "type": "object",
-            "required": [
-              "issuedAt",
-              "absoluteExpiresAt",
-              "idleExpiresAt"
-            ],
+            "required": ["issuedAt", "absoluteExpiresAt", "idleExpiresAt"],
             "properties": {
               "issuedAt": {
                 "type": "string",
@@ -2428,35 +4290,19 @@
       },
       "AccountRole": {
         "type": "string",
-        "enum": [
-          "STUDENT",
-          "TEACHER",
-          "ADMIN"
-        ]
+        "enum": ["STUDENT", "TEACHER", "ADMIN"]
       },
       "TeacherQualificationStatus": {
         "type": "string",
-        "enum": [
-          "NONE",
-          "PENDING",
-          "APPROVED",
-          "REJECTED"
-        ]
+        "enum": ["NONE", "PENDING", "APPROVED", "REJECTED"]
       },
       "AccountStatus": {
         "type": "string",
-        "enum": [
-          "ENABLED",
-          "DISABLED"
-        ]
+        "enum": ["ENABLED", "DISABLED"]
       },
       "TeacherApplicationStatus": {
         "type": "string",
-        "enum": [
-          "PENDING",
-          "APPROVED",
-          "REJECTED"
-        ]
+        "enum": ["PENDING", "APPROVED", "REJECTED"]
       },
       "AccountSummary": {
         "type": "object",
@@ -2531,13 +4377,7 @@
           },
           "accessLevel": {
             "type": "string",
-            "enum": [
-              "STUDENT",
-              "PENDING_TEACHER",
-              "TEACHER",
-              "ADMIN",
-              "DISABLED"
-            ]
+            "enum": ["STUDENT", "PENDING_TEACHER", "TEACHER", "ADMIN", "DISABLED"]
           },
           "hasAvatar": {
             "type": "boolean"
@@ -2627,12 +4467,7 @@
             "writeOnly": true
           }
         },
-        "required": [
-          "email",
-          "verificationCode",
-          "displayName",
-          "password"
-        ]
+        "required": ["email", "verificationCode", "displayName", "password"]
       },
       "ActivateInvitationRequest": {
         "type": "object",
@@ -2644,10 +4479,7 @@
           },
           "inviteRole": {
             "type": "string",
-            "enum": [
-              "TEACHER",
-              "ADMIN"
-            ]
+            "enum": ["TEACHER", "ADMIN"]
           },
           "displayName": {
             "type": "string"
@@ -2658,12 +4490,7 @@
             "writeOnly": true
           }
         },
-        "required": [
-          "token",
-          "inviteRole",
-          "displayName",
-          "password"
-        ]
+        "required": ["token", "inviteRole", "displayName", "password"]
       },
       "InvitationStatusRequest": {
         "type": "object",
@@ -2674,37 +4501,21 @@
             "writeOnly": true
           }
         },
-        "required": [
-          "token"
-        ]
+        "required": ["token"]
       },
       "InvitationStatusResponse": {
         "type": "object",
         "properties": {
           "status": {
             "type": "string",
-            "enum": [
-              "ACTIVE",
-              "EXPIRED",
-              "INVALID"
-            ]
+            "enum": ["ACTIVE", "EXPIRED", "INVALID"]
           },
           "inviteRole": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "enum": [
-              "TEACHER",
-              "ADMIN",
-              null
-            ]
+            "type": ["string", "null"],
+            "enum": ["TEACHER", "ADMIN", null]
           }
         },
-        "required": [
-          "status",
-          "inviteRole"
-        ]
+        "required": ["status", "inviteRole"]
       },
       "InvitationResendRequest": {
         "type": "object",
@@ -2719,10 +4530,7 @@
             "format": "email"
           }
         },
-        "required": [
-          "token",
-          "email"
-        ]
+        "required": ["token", "email"]
       },
       "InvitationResendResponse": {
         "type": "object",
@@ -2732,9 +4540,7 @@
             "minimum": 0
           }
         },
-        "required": [
-          "resendAfterSeconds"
-        ]
+        "required": ["resendAfterSeconds"]
       },
       "ChangePasswordRequest": {
         "type": "object",
@@ -2750,10 +4556,7 @@
             "writeOnly": true
           }
         },
-        "required": [
-          "currentPassword",
-          "newPassword"
-        ]
+        "required": ["currentPassword", "newPassword"]
       },
       "ResetPasswordRequest": {
         "type": "object",
@@ -2770,22 +4573,25 @@
             "writeOnly": true
           }
         },
-        "required": [
-          "code",
-          "newPassword"
-        ],
+        "required": ["code", "newPassword"],
         "oneOf": [
           {
             "required": ["verificationId"],
             "properties": {
-              "verificationId": { "type": "string", "format": "uuid" },
+              "verificationId": {
+                "type": "string",
+                "format": "uuid"
+              },
               "email": false
             }
           },
           {
             "required": ["email"],
             "properties": {
-              "email": { "type": "string", "format": "email" },
+              "email": {
+                "type": "string",
+                "format": "email"
+              },
               "verificationId": false
             }
           }
@@ -2818,11 +4624,7 @@
             "writeOnly": true
           }
         },
-        "required": [
-          "newEmail",
-          "oldCode",
-          "newCode"
-        ]
+        "required": ["newEmail", "oldCode", "newCode"]
       },
       "ChangedEmail": {
         "type": "object",
@@ -2836,18 +4638,11 @@
             "format": "email"
           }
         },
-        "required": [
-          "accountId",
-          "email"
-        ]
+        "required": ["accountId", "email"]
       },
       "EmailVerificationPurpose": {
         "type": "string",
-        "enum": [
-          "REGISTER",
-          "PASSWORD_RESET",
-          "EMAIL_CHANGE"
-        ]
+        "enum": ["REGISTER", "PASSWORD_RESET", "EMAIL_CHANGE"]
       },
       "EntryVerificationRequest": {
         "type": "object",
@@ -2858,15 +4653,10 @@
           },
           "purpose": {
             "type": "string",
-            "enum": [
-              "REGISTER"
-            ]
+            "enum": ["REGISTER"]
           }
         },
-        "required": [
-          "email",
-          "purpose"
-        ]
+        "required": ["email", "purpose"]
       },
       "PasswordResetVerificationRequest": {
         "type": "object",
@@ -2877,15 +4667,10 @@
           },
           "purpose": {
             "type": "string",
-            "enum": [
-              "PASSWORD_RESET"
-            ]
+            "enum": ["PASSWORD_RESET"]
           }
         },
-        "required": [
-          "email",
-          "purpose"
-        ]
+        "required": ["email", "purpose"]
       },
       "EmailChangeVerificationRequest": {
         "type": "object",
@@ -2896,15 +4681,10 @@
           },
           "purpose": {
             "type": "string",
-            "enum": [
-              "EMAIL_CHANGE"
-            ]
+            "enum": ["EMAIL_CHANGE"]
           }
         },
-        "required": [
-          "email",
-          "purpose"
-        ]
+        "required": ["email", "purpose"]
       },
       "VerificationCooldown": {
         "type": "object",
@@ -2914,9 +4694,7 @@
             "minimum": 0
           }
         },
-        "required": [
-          "resendAfterSeconds"
-        ]
+        "required": ["resendAfterSeconds"]
       },
       "VerificationReference": {
         "type": "object",
@@ -2930,10 +4708,7 @@
             "format": "date-time"
           }
         },
-        "required": [
-          "verificationId",
-          "expiresAt"
-        ]
+        "required": ["verificationId", "expiresAt"]
       },
       "SidedVerificationReference": {
         "allOf": [
@@ -2945,15 +4720,10 @@
             "properties": {
               "side": {
                 "type": "string",
-                "enum": [
-                  "OLD",
-                  "NEW"
-                ]
+                "enum": ["OLD", "NEW"]
               }
             },
-            "required": [
-              "side"
-            ]
+            "required": ["side"]
           }
         ]
       },
@@ -2962,9 +4732,7 @@
         "properties": {
           "purpose": {
             "type": "string",
-            "enum": [
-              "PASSWORD_RESET"
-            ]
+            "enum": ["PASSWORD_RESET"]
           },
           "requests": {
             "type": "array",
@@ -2979,20 +4747,14 @@
             "minimum": 0
           }
         },
-        "required": [
-          "purpose",
-          "requests",
-          "resendAfterSeconds"
-        ]
+        "required": ["purpose", "requests", "resendAfterSeconds"]
       },
       "EmailChangeVerification": {
         "type": "object",
         "properties": {
           "purpose": {
             "type": "string",
-            "enum": [
-              "EMAIL_CHANGE"
-            ]
+            "enum": ["EMAIL_CHANGE"]
           },
           "requests": {
             "type": "array",
@@ -3011,11 +4773,7 @@
             "minimum": 0
           }
         },
-        "required": [
-          "purpose",
-          "requests",
-          "resendAfterSeconds"
-        ]
+        "required": ["purpose", "requests", "resendAfterSeconds"]
       },
       "TeacherApplicationRequest": {
         "type": "object",
@@ -3024,9 +4782,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "statement"
-        ]
+        "required": ["statement"]
       },
       "MyTeacherApplicationView": {
         "type": "object",
@@ -3058,13 +4814,7 @@
             "format": "int64"
           }
         },
-        "required": [
-          "applicationId",
-          "applicationStatus",
-          "statement",
-          "submittedAt",
-          "revision"
-        ]
+        "required": ["applicationId", "applicationStatus", "statement", "submittedAt", "revision"]
       },
       "AdminTeacherApplicationView": {
         "type": "object",
@@ -3091,19 +4841,11 @@
                 "type": "boolean"
               }
             },
-            "required": [
-              "accountId",
-              "displayName",
-              "email",
-              "hasAvatar"
-            ]
+            "required": ["accountId", "displayName", "email", "hasAvatar"]
           },
           "source": {
             "type": "string",
-            "enum": [
-              "SELF_APPLIED",
-              "ADMIN_CREATED"
-            ]
+            "enum": ["SELF_APPLIED", "ADMIN_CREATED"]
           },
           "applicationStatus": {
             "$ref": "#/components/schemas/TeacherApplicationStatus"
@@ -3136,11 +4878,7 @@
                 "$ref": "#/components/schemas/AccountRole"
               }
             },
-            "required": [
-              "accountId",
-              "displayName",
-              "role"
-            ]
+            "required": ["accountId", "displayName", "role"]
           },
           "revision": {
             "type": "integer",
@@ -3166,9 +4904,7 @@
             "format": "int64"
           }
         },
-        "required": [
-          "expectedRevision"
-        ]
+        "required": ["expectedRevision"]
       },
       "RejectTeacherApplication": {
         "type": "object",
@@ -3182,10 +4918,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "expectedRevision",
-          "reason"
-        ]
+        "required": ["expectedRevision", "reason"]
       },
       "TeacherDecisionResult": {
         "type": "object",
@@ -3197,10 +4930,7 @@
             "$ref": "#/components/schemas/AdminAccountView"
           }
         },
-        "required": [
-          "application",
-          "account"
-        ]
+        "required": ["application", "account"]
       },
       "InviteTeacherRequest": {
         "type": "object",
@@ -3210,9 +4940,7 @@
             "format": "email"
           }
         },
-        "required": [
-          "email"
-        ]
+        "required": ["email"]
       },
       "TeacherInvitation": {
         "type": "object",
@@ -3260,12 +4988,7 @@
       },
       "TeacherInvitationStatus": {
         "type": "string",
-        "enum": [
-          "PENDING",
-          "ACCEPTED",
-          "CANCELLED",
-          "EXPIRED"
-        ]
+        "enum": ["PENDING", "ACCEPTED", "CANCELLED", "EXPIRED"]
       },
       "ChangeAccountStatusRequest": {
         "type": "object",
@@ -3279,9 +5002,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "expectedRevision"
-        ]
+        "required": ["expectedRevision"]
       },
       "ChangeProfileRequest": {
         "type": "object",
@@ -3295,10 +5016,7 @@
             "format": "int64"
           }
         },
-        "required": [
-          "displayName",
-          "expectedRevision"
-        ]
+        "required": ["displayName", "expectedRevision"]
       },
       "SetAvatarRequest": {
         "type": "object",
@@ -3313,10 +5031,7 @@
             "format": "int64"
           }
         },
-        "required": [
-          "uploadReceiptId",
-          "expectedRevision"
-        ]
+        "required": ["uploadReceiptId", "expectedRevision"]
       },
       "AvatarUrl": {
         "type": "object",
@@ -3330,10 +5045,7 @@
             "format": "date-time"
           }
         },
-        "required": [
-          "url",
-          "expiresAt"
-        ]
+        "required": ["url", "expiresAt"]
       },
       "AvatarUploadRequest": {
         "type": "object",
@@ -3349,11 +5061,7 @@
           },
           "mediaType": {
             "type": "string",
-            "enum": [
-              "image/png",
-              "image/jpeg",
-              "image/webp"
-            ]
+            "enum": ["image/png", "image/jpeg", "image/webp"]
           },
           "checksumAlgorithm": {
             "type": "string"
@@ -3362,13 +5070,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "requestId",
-          "sizeBytes",
-          "mediaType",
-          "checksumAlgorithm",
-          "checksum"
-        ]
+        "required": ["requestId", "sizeBytes", "mediaType", "checksumAlgorithm", "checksum"]
       },
       "AvatarUploadTicket": {
         "type": "object",
@@ -3392,12 +5094,7 @@
             "format": "date-time"
           }
         },
-        "required": [
-          "uploadId",
-          "putUrl",
-          "requiredHeaders",
-          "expiresAt"
-        ]
+        "required": ["uploadId", "putUrl", "requiredHeaders", "expiresAt"]
       },
       "AvatarUploadReceipt": {
         "type": "object",
@@ -3407,9 +5104,7 @@
             "format": "uuid"
           }
         },
-        "required": [
-          "uploadReceiptId"
-        ]
+        "required": ["uploadReceiptId"]
       },
       "MyTeacherApplicationViewPage": {
         "type": "object",
@@ -3434,12 +5129,7 @@
             "minimum": 0
           }
         },
-        "required": [
-          "items",
-          "page",
-          "size",
-          "total"
-        ]
+        "required": ["items", "page", "size", "total"]
       },
       "AdminTeacherApplicationViewPage": {
         "type": "object",
@@ -3464,12 +5154,7 @@
             "minimum": 0
           }
         },
-        "required": [
-          "items",
-          "page",
-          "size",
-          "total"
-        ]
+        "required": ["items", "page", "size", "total"]
       },
       "AdminAccountViewPage": {
         "type": "object",
@@ -3494,12 +5179,7 @@
             "minimum": 0
           }
         },
-        "required": [
-          "items",
-          "page",
-          "size",
-          "total"
-        ]
+        "required": ["items", "page", "size", "total"]
       },
       "TeacherInvitationViewPage": {
         "type": "object",
@@ -3524,11 +5204,1291 @@
             "minimum": 0
           }
         },
+        "required": ["items", "page", "size", "total"]
+      },
+      "CourseCategory": {
+        "type": "object",
+        "required": ["categoryId", "name"],
+        "properties": {
+          "categoryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicCourse": {
+        "type": "object",
+        "required": ["courseId", "name", "intro", "category", "tagIds", "cover"],
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "intro": {
+            "type": "string"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CourseCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tagIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "match": {
+            "type": "object",
+            "required": ["kind", "excerpt"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["COURSE_METADATA", "OUTLINE_TITLE"]
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseSearchResult": {
+        "type": "object",
+        "required": ["courseId", "name", "intro", "category", "tagIds", "cover"],
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "intro": {
+            "type": "string"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CourseCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tagIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "match": {
+            "type": "object",
+            "required": ["kind", "excerpt"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["COURSE_METADATA", "OUTLINE_TITLE", "SECTION_CONTENT", "MATERIAL"]
+              },
+              "excerpt": {
+                "type": "string"
+              },
+              "sectionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "materialId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseDiscoveryItem": {
+        "type": "object",
+        "required": ["courseId", "name", "intro", "category", "tagIds", "cover"],
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "intro": {
+            "type": "string"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CourseCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tagIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accessSummary": {
+            "type": "object",
+            "required": ["studentCount"],
+            "properties": {
+              "studentCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "SectionMaterialReference": {
+        "type": "object",
+        "required": ["referenceId", "logicalFileId", "displayMode"],
+        "properties": {
+          "referenceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "logicalFileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayMode": {
+            "type": "string",
+            "enum": ["IMAGE", "PDF", "DOWNLOAD"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseSectionBody": {
+        "type": "object",
+        "required": ["courseId", "contentId", "sectionId", "title", "bodyMarkdown", "references"],
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "chapterTitle": {
+            "type": "string"
+          },
+          "bodyMarkdown": {
+            "type": "string"
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SectionMaterialReference"
+            }
+          },
+          "prefetchBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "prev": {
+            "type": "object",
+            "required": ["sectionId", "title"],
+            "properties": {
+              "sectionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "next": {
+            "type": "object",
+            "required": ["sectionId", "title"],
+            "properties": {
+              "sectionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "SectionPrefetchTooLarge": {
+        "type": "object",
+        "required": ["prefetchOutcome", "requiredBytes", "contentId"],
+        "properties": {
+          "prefetchOutcome": {
+            "type": "string",
+            "const": "TOO_LARGE"
+          },
+          "requiredBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "contentId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseSectionResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CourseSectionBody"
+          },
+          {
+            "$ref": "#/components/schemas/SectionPrefetchTooLarge"
+          }
+        ]
+      },
+      "CourseChapter": {
+        "type": "object",
+        "required": ["chapterId", "title", "seq", "sections"],
+        "properties": {
+          "chapterId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["sectionId", "title", "seq"],
+              "properties": {
+                "sectionId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "seq": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseOutline": {
+        "type": "object",
+        "required": ["courseId", "contentId", "chapters"],
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CourseChapter"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseDetail": {
+        "type": "object",
+        "required": ["courseId", "contentId", "name", "intro", "chapters", "materials"],
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "intro": {
+            "type": "string"
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CourseChapter"
+            }
+          },
+          "materials": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["materialId", "materialName", "materialType", "targetType"],
+              "properties": {
+                "materialId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "materialName": {
+                  "type": "string"
+                },
+                "materialType": {
+                  "type": "string"
+                },
+                "targetType": {
+                  "type": "string",
+                  "enum": ["COURSE", "SECTION"]
+                },
+                "targetId": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "accessSummary": {
+            "type": "object",
+            "required": ["studentCount"],
+            "properties": {
+              "studentCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseDraftSectionBody": {
+        "type": "object",
+        "required": ["draftRevision", "bodyMarkdown", "references"],
+        "properties": {
+          "draftRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "bodyMarkdown": {
+            "type": "string"
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SectionMaterialReference"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "LearningVisitRequest": {
+        "type": "object",
+        "required": ["visitId", "courseId", "contentId"],
+        "properties": {
+          "visitId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sectionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseVisitCount": {
+        "type": "object",
+        "required": ["objectType", "objectId", "studentVisits", "asOf"],
+        "properties": {
+          "objectType": {
+            "type": "string",
+            "const": "course"
+          },
+          "objectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "studentVisits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sectionVisitCounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["sectionId", "studentVisits"],
+              "properties": {
+                "sectionId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "studentVisits": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FeedbackRelatedMaterial": {
+        "type": "object",
+        "required": ["materialId", "materialVersionId"],
+        "properties": {
+          "materialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialVersionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FeedbackAssignee": {
+        "type": "object",
+        "required": ["id", "name", "role"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FeedbackSubmitResult": {
+        "type": "object",
+        "required": ["feedbackId", "stage", "revision", "assignee", "transferReason", "duplicate"],
+        "properties": {
+          "feedbackId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "stage": {
+            "type": "string",
+            "const": "pending"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackAssignee"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transferReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duplicate": {
+            "type": "boolean",
+            "const": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelCallOutcome": {
+        "type": "string",
+        "enum": ["PREPARED", "SUCCEEDED", "FAILED", "UNKNOWN"]
+      },
+      "ModelCallPurpose": {
+        "type": "string",
+        "enum": ["SEARCH_QUERY", "COURSE_INDEX", "MATERIAL_INDEX"]
+      },
+      "ModelCallAttempt": {
+        "type": "object",
         "required": [
-          "items",
-          "page",
-          "size",
-          "total"
+          "callId",
+          "provider",
+          "model",
+          "operation",
+          "purpose",
+          "startedAt",
+          "outcome",
+          "latencyMs",
+          "inputCount",
+          "dimensions",
+          "tokensIn",
+          "tokensOut",
+          "totalTokens",
+          "providerRequestId",
+          "errorCode",
+          "retryOfCallId"
+        ],
+        "properties": {
+          "callId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string",
+            "enum": ["EMBEDDING", "GENERATION", "RERANK"]
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/ModelCallPurpose"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ModelCallOutcome"
+          },
+          "latencyMs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputCount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tokensIn": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tokensOut": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providerRequestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retryOfCallId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SubmitFeedbackRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["targetType", "targetId", "type", "description"],
+            "properties": {
+              "targetType": {
+                "type": "string",
+                "const": "material"
+              },
+              "targetId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "const": "material_content"
+              },
+              "description": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["targetType", "targetId", "type", "description", "contentId"],
+            "properties": {
+              "targetType": {
+                "type": "string",
+                "const": "course"
+              },
+              "targetId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "const": "course_metadata"
+              },
+              "description": {
+                "type": "string"
+              },
+              "contentId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relatedMaterials": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FeedbackRelatedMaterial"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["targetType", "targetId", "type", "description", "contentId", "courseId"],
+            "properties": {
+              "targetType": {
+                "type": "string",
+                "const": "chapter"
+              },
+              "targetId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "const": "chapter_metadata"
+              },
+              "description": {
+                "type": "string"
+              },
+              "contentId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "courseId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relatedMaterials": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FeedbackRelatedMaterial"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["targetType", "targetId", "type", "description", "contentId", "courseId"],
+            "properties": {
+              "targetType": {
+                "type": "string",
+                "const": "section"
+              },
+              "targetId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "const": "section_content"
+              },
+              "description": {
+                "type": "string"
+              },
+              "contentId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "courseId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relatedMaterials": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FeedbackRelatedMaterial"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "StudentFeedbackDetail": {
+        "type": "object",
+        "required": [
+          "feedbackId",
+          "type",
+          "stage",
+          "revision",
+          "targetType",
+          "assignee",
+          "transferReason",
+          "conclusion",
+          "evidenceSummary",
+          "targetVersion",
+          "description",
+          "disputes",
+          "canDispute",
+          "materialRevisions"
+        ],
+        "properties": {
+          "feedbackId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "targetType": {
+            "type": "string",
+            "enum": ["course", "chapter", "section", "material"]
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackAssignee"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transferReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conclusion": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": ["result", "basis", "needRevision", "recordedAt"],
+                "properties": {
+                  "result": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string"
+                  },
+                  "needRevision": {
+                    "type": "boolean"
+                  },
+                  "recordedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidenceSummary": {
+            "type": "object",
+            "required": ["count"],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "versionId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "additionalProperties": false
+          },
+          "targetVersion": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": {
+            "type": "string"
+          },
+          "disputes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "canDispute": {
+            "type": "boolean"
+          },
+          "materialRevisions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "materialId",
+                "currentAvailableVersion",
+                "candidateVersion",
+                "auditOutcome",
+                "visibleReasonSummary"
+              ],
+              "properties": {
+                "materialId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "currentAvailableVersion": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": ["versionId"],
+                      "properties": {
+                        "versionId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "versionNote": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "candidateVersion": {
+                  "type": "object",
+                  "required": ["versionId"],
+                  "properties": {
+                    "versionId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "versionNote": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "auditOutcome": {
+                  "type": "string"
+                },
+                "visibleReasonSummary": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "HandlerFeedbackDetail": {
+        "type": "object",
+        "required": [
+          "feedbackId",
+          "type",
+          "stage",
+          "revision",
+          "targetType",
+          "assignee",
+          "transferReason",
+          "conclusion",
+          "evidenceSummary",
+          "targetVersion",
+          "description",
+          "disputes",
+          "canDispute",
+          "evidence"
+        ],
+        "properties": {
+          "feedbackId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "targetType": {
+            "type": "string",
+            "enum": ["course", "chapter", "section", "material"]
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackAssignee"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transferReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conclusion": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": ["result", "basis", "needRevision", "recordedAt"],
+                "properties": {
+                  "result": {
+                    "type": "string"
+                  },
+                  "basis": {
+                    "type": "string"
+                  },
+                  "needRevision": {
+                    "type": "boolean"
+                  },
+                  "recordedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidenceSummary": {
+            "type": "object",
+            "required": ["count"],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "versionId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "additionalProperties": false
+          },
+          "targetVersion": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": {
+            "type": "string"
+          },
+          "disputes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "canDispute": {
+            "type": "boolean"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FeedbackDetail": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/StudentFeedbackDetail"
+          },
+          {
+            "$ref": "#/components/schemas/HandlerFeedbackDetail"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "stage",
+              "assignee",
+              "transferReason",
+              "conclusion",
+              "evidenceSummary"
+            ],
+            "properties": {
+              "feedbackId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "stage": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "targetType": {
+                "type": "string",
+                "enum": ["course", "chapter", "section", "material"]
+              },
+              "assignee": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FeedbackAssignee"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "transferReason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "conclusion": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": ["result", "basis", "needRevision", "recordedAt"],
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      },
+                      "basis": {
+                        "type": "string"
+                      },
+                      "needRevision": {
+                        "type": "boolean"
+                      },
+                      "recordedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "evidenceSummary": {
+                "type": "object",
+                "required": ["count"],
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "versionId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
         ]
       }
     },
@@ -3737,9 +6697,9 @@
         "schema": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 100,
           "default": 20
-        }
+        },
+        "description": "Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default)."
       },
       "Sort": {
         "in": "query",
@@ -3797,6 +6757,23 @@
         "required": true,
         "schema": {
           "type": "string"
+        }
+      },
+      "PageItemLimit": {
+        "in": "query",
+        "name": "limit",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default)."
+      },
+      "MaterialVisitId": {
+        "in": "query",
+        "name": "visitId",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
         }
       }
     }

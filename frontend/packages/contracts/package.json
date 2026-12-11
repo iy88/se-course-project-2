@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/generated.ts"
+    ".": "./src/generated.ts",
+    "./course-navigation": "./src/course-navigation.ts",
+    "./admin-feature-paths": "./src/admin-feature-paths.ts"
   },
   "scripts": {
     "generate": "openapi-typescript ../../../backend/backend-app/src/main/resources/static/openapi.json -o src/generated.ts",
-    "check:contracts": "pnpm run generate --check && node check-account-contract.mjs"
+    "check:contracts": "pnpm run generate --check && node check-account-contract.mjs && node check-i02-contract.mjs"
   },
   "devDependencies": {
     "openapi-typescript": "7.13.0"

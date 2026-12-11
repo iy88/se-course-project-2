@@ -1,3 +1,4 @@
+import { parseCourseReadingPath } from "@project2/api-client";
 import { Outlet, useMatch, useRouterState } from "@tanstack/react-router";
 import { SiteFooter } from "@project2/ui/site-footer";
 import { AppHeader } from "./components/AppHeader";
@@ -36,7 +37,8 @@ export function AppShell() {
   const { check, verify } = useIdentitySync();
   const signOut = useSignOut();
   const session = currentSession(identity, check);
-  const guarded = !noMatch && isProtectedPath(pathname);
+  const guarded =
+    !noMatch && (isProtectedPath(pathname) || Boolean(parseCourseReadingPath(pathname)));
   // Public pages keep their content: a failed identity check becomes a body notice, never a
   // header error, and the guarded panel stays the only prompt on guarded pages.
   const accountEntry =

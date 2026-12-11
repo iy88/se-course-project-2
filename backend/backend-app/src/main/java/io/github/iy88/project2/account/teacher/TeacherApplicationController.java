@@ -12,6 +12,7 @@ import io.github.iy88.project2.account.teacher.TeacherApplications;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess.Identity;
 import io.github.iy88.project2.http.ApiAccess;
+import io.github.iy88.project2.http.PaginationLimits;
 
 import java.util.Set;
 import java.util.UUID;
@@ -35,9 +36,11 @@ public class TeacherApplicationController {
     private static final String ADMIN = "/admin/teacher-applications";
     private static final Set<String> SORTS = Set.of("submittedAt");
     private final TeacherApplications applications;
+    private final PaginationLimits paginationLimits;
 
-    public TeacherApplicationController(TeacherApplications applications) {
+    public TeacherApplicationController(TeacherApplications applications, PaginationLimits paginationLimits) {
         this.applications = applications;
+        this.paginationLimits = paginationLimits;
     }
 
     @PostMapping(MY)
@@ -51,7 +54,7 @@ public class TeacherApplicationController {
             @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
             @RequestParam(required = false) String sort) {
         return applications.mine(identity.accountId(), AccountLifecycleRequests.page(page, size, sort, SORTS,
-                "submittedAt,desc"));
+                "submittedAt,desc", paginationLimits));
     }
 
     @GetMapping(ADMIN)
@@ -60,7 +63,7 @@ public class TeacherApplicationController {
             @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
             @RequestParam(required = false) String sort) {
         return applications.queue(AccountLifecycleRequests.filter(ApplicationStatus.class, applicationStatus,
-                "applicationStatus"), AccountLifecycleRequests.page(page, size, sort, SORTS, "submittedAt,desc"));
+                "applicationStatus"), AccountLifecycleRequests.page(page, size, sort, SORTS, "submittedAt,desc", paginationLimits));
     }
 
     @GetMapping(ADMIN + "/{applicationId}")

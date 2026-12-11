@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fixtureApi } from "./test/i02-fixture-api.mjs";
+
+const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
+const spec = read("../../../backend/backend-app/src/main/resources/static/openapi.json");
+const { named, boundaries } = read(
+  "../../../backend/backend-app/src/test/resources/contracts/i02-fixtures.json",
+);
+
+function matches(shape, value) {
+  if (shape.$ref) {
+    const name = shape.$ref.split("/").at(-1);
+    return matches(spec.components.schemas[name], value);
+  }
+  if (shape.oneOf)
+    return shape.oneOf.filter((alternative) => matches(alternative, value)).length === 1;
+  if (shape.anyOf) return shape.anyOf.some((alternative) => matches(alternative, value));
+  if ("const" in shape && !Object.is(shape.const, value)) return false;
+  if (shape.enum && !shape.enum.includes(value)) return false;
+  switch (shape.type) {
+    case "object":
+      return (
+        value !== null &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        (shape.required ?? []).every((key) => Object.hasOwn(value, key)) &&
+        Object.entries(value).every(([key, item]) =>
+          Object.hasOwn(shape.properties ?? {}, key)
+            ? matches(shape.properties[key], item)
+            : shape.additionalProperties !== false,
+        )
+      );
+    case "array":
+      return Array.isArray(value) && value.every((item) => matches(shape.items, item));
+    case "integer":
+      return Number.isSafeInteger(value) && value >= (shape.minimum ?? Number.MIN_SAFE_INTEGER);
+    case "string":
+      return (
+        typeof value === "string" &&
+        (shape.format !== "uuid" || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(value))
+      );
+    case "boolean":
+      return typeof value === "boolean";
+    case "null":
+      return value === null;
+    default:
+      throw new Error(`Unsupported fixture schema type: ${shape.type}`);
+  }
+}
+
+for (const [name, schema] of [
+  ["section", "CourseSectionResponse"],
+  ["tooLarge", "CourseSectionResponse"],
+  ["learningVisit", "LearningVisitRequest"],
+  ["courseWithZero", "CourseDiscoveryItem"],
+  ["courseUnknown", "CourseDiscoveryItem"],
+  ["feedback", "SubmitFeedbackRequest"],
+  ["embedding", "ModelCallAttempt"],
+]) {
+  assert.ok(
+    matches(spec.components.schemas[schema], named[name]),
+    `${name} does not match ${schema}`,
+  );
+}
+
+assert.equal(
+  matches(spec.components.schemas.CourseSectionResponse, {
+    ...named.tooLarge,
+    bodyMarkdown: "Truncated",
+  }),
+  false,
+);
+assert.equal(
+  matches(spec.components.schemas.PublicCourse, {
+    ...named.courseUnknown,
+    match: { kind: "MATERIAL", excerpt: "Hidden" },
+  }),
+  false,
+);
+assert.equal(
+  matches(spec.components.schemas.LearningVisitRequest, {
+    ...named.learningVisit,
+    actorId: named.learningVisit.visitId,
+  }),
+  false,
+);
+assert.equal(
+  named.section.prefetchBytes,
+  Buffer.byteLength(
+    JSON.stringify({
+      bodyMarkdown: named.section.bodyMarkdown,
+      references: named.section.references,
+    }),
+  ),
+);
+assert.equal(named.tooLarge.requiredBytes, named.section.prefetchBytes);
+const section = spec.paths[boundaries.sectionRead.path].get;
+assert.ok(section.parameters.some(({ name }) => name === "validateOnly"));
+assert.ok(section.responses[boundaries.sectionRead.ok].content);
+assert.equal(section.responses[boundaries.sectionRead.revalidate].content, undefined);
+assert.ok(section.responses[boundaries.sectionRead.stale]);
+for (const { path, redirect } of [boundaries.referenceOpen, boundaries.materialOpen]) {
+  const operation = spec.paths[path].get;
+  assert.deepEqual(operation.security, [{ session: [] }]);
+  assert.equal(operation.responses[redirect].content, undefined);
+  assert.equal(operation.responses[redirect].headers.Location.required, true);
+  assert.equal(
+    operation.responses[redirect].headers["Cache-Control"].schema.const,
+    "private, no-store",
+  );
+}
+assert.deepEqual(spec.paths["/public/courses"].get.security, []);
+assert.equal(spec.components.parameters.PageSize.schema.maximum, undefined);
+assert.equal(spec.components.parameters.PageItemLimit.schema.maximum, undefined);
+
+const run = fixtureApi({ named });
+const key = named.section;
+const courseUrl = `/api/v1/courses/${key.courseId}/sections/${key.sectionId}`;
+assert.equal(run({ url: courseUrl, authenticated: false }).status, 401);
+assert.equal(run({ url: courseUrl, courseIsOnline: false }).status, 404);
+assert.equal(
+  run({ url: `${courseUrl}?validateOnly=true&contentId=00000000-0000-4000-8000-000000000099` })
+    .status,
+  409,
+);
+assert.equal(run({ url: `${courseUrl}?validateOnly=true&contentId=${key.contentId}` }).status, 204);
+assert.equal(
+  run({ url: `${courseUrl}?validateOnly=true&contentId=${key.contentId}&maxBytes=1` }).status,
+  400,
+);
+assert.deepEqual(
+  run({ url: `${courseUrl}?maxBytes=${key.prefetchBytes - 1}` }).body,
+  named.tooLarge,
+);
+assert.deepEqual(run({ url: `${courseUrl}?maxBytes=${key.prefetchBytes}` }).body, key);
+const open = run({
+  url: `${courseUrl}/references/${key.references[0].referenceId}/open?contentId=${key.contentId}`,
+});
+assert.equal(open.status, 302);
+assert.equal(open.body, undefined);
+const visit = { method: "POST", url: "/api/v1/learning/visits", body: named.learningVisit };
+assert.equal(run(visit).status, 204);
+assert.equal(run(visit).status, 204);
+assert.equal(run({ ...visit, body: { ...visit.body, sectionId: undefined } }).status, 409);
+
+function checkI02ImplementationStates(operations) {
+  assert.ok(operations.length > 0);
+  for (const operation of operations) {
+    assert.ok(
+      ["planned", "implemented"].includes(operation["x-implementation-status"]),
+      `${operation.operationId} has an unknown implementation state`,
+    );
+  }
+}
+
+const staged = Object.values(spec.paths)
+  .flatMap(Object.values)
+  .filter((op) => op["x-iteration"] === "I02");
+checkI02ImplementationStates(staged);
+const [accepted, pending] = staged;
+checkI02ImplementationStates([
+  { ...accepted, "x-implementation-status": "implemented" },
+  { ...pending, "x-implementation-status": "planned" },
+]);
+assert.throws(() =>
+  checkI02ImplementationStates([{ ...accepted, "x-implementation-status": "unknown" }]),
+);
+
+const materialRun = fixtureApi({ named });
+const [firstTarget, otherTarget, directTarget] = named.materialOpen.targets;
+const visitId = named.learningVisit.visitId;
+const materialHref = (target) => `${target.path}?contentId=${target.contentId}&visitId=${visitId}`;
+const firstUrl = materialHref(firstTarget);
+const redirected = materialRun({ url: firstUrl });
+assert.equal(redirected.status, 302);
+assert.equal(redirected.body, undefined);
+assert.ok(redirected.headers.Location);
+const fact = materialRun.committedMaterialFacts()[0];
+assert.equal(fact.visitId, visitId);
+assert.equal(fact.actorId, named.materialOpen.actorId);
+assert.equal(fact.materialVersionId, firstTarget.materialVersionId);
+assert.equal(fact.sectionId, firstTarget.sectionId);
+assert.equal(fact.source, "REFERENCE");
+assert.equal(materialRun({ url: firstUrl }).status, 302);
+assert.equal(materialRun({ url: materialHref(otherTarget) }).status, 409);
+assert.equal(materialRun({ url: firstUrl, authenticated: false }).status, 401);
+assert.equal(materialRun({ url: firstUrl, materialIsAvailable: false }).status, 404);
+assert.equal(materialRun({ url: firstUrl, courseIsOnline: false }).status, 404);
+assert.deepEqual(materialRun.committedMaterialFacts(), [fact]);
+assert.equal(materialRun({ url: directTarget.path }).status, 302);
+assert.equal(materialRun({ url: directTarget.path }).status, 302);
+const directFacts = materialRun.committedMaterialFacts().slice(1);
+assert.equal(directFacts.length, 2);
+assert.notEqual(directFacts[0].visitId, directFacts[1].visitId);
+assert.equal(directFacts[0].source, "DIRECT_LINK");
+assert.equal(directFacts[0].courseId, undefined);

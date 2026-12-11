@@ -25,8 +25,8 @@ Version-Datetime: 2026-12-09T23:21:00+08:00
 | 名称 | 主要字段 |
 |---|---|
 | `CourseDraftView` | `courseId`、`name`、`intro`、`draftRevision`、`maintainers[{accountId,displayName}]`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title,bindingCount}]}]`、`bindings[{bindingId,targetType,targetId,materialId,materialName,materialOpenable}]`、`published{publishedContentId,publishedAt}`、`openReviewRequest{requestId,type,targetRevision,submittedAt}`、`pendingOfflineRequest{requestId,submittedAt}` |
-| `CourseStudentView` | `courseId`、`name`、`intro`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title}]}]`、`materials[{materialId,materialName,materialType,targetType,targetId}]`、`accessSummary{studentCount}` |
-| `CourseSectionStudentView` | `publishedContentId`、`sectionId`、`courseId`、`title`、`chapterTitle`、`bodyMarkdown`、节资料引用列表与展示方式、可选 `prev`／`next` 节导航 |
+| `CourseStudentView` | `courseId`、`contentId`（当前上线版）、`name`、`intro`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title}]}]`、`materials[{materialId,materialName,materialType,targetType,targetId}]`、`accessSummary{studentCount}` |
+| `CourseSectionStudentView` | `contentId`（当前上线版）、`sectionId`、`courseId`、`title`、`chapterTitle`、`bodyMarkdown`、节资料引用列表与展示方式、可选 `prev`／`next` 节导航 |
 | `ReviewRequestView` | `requestId`、`courseId`、`type`、`status`、`targetRevision`、`applicant{accountId,displayName}`、`reviewer`、`reason`、`requireModification`、`modificationRequirement`、`maintenanceItemId?`、`handoff?`、`submittedAt`、`decidedAt` |
 | `MaintenanceItemView` | `itemId`、`courseId`、`courseName`、`sourceReviewRequestId`、`requirement`、`disposition`、`status`、`assignee?`、`revision`、`progress?`、`conclusion?`、`pendingTransfer?`、`allowedActions[]`、`createdAt`、`updatedAt`、`closedAt?` |
 | `SnapshotView` | `snapshotId`、`event`、`publishedFlag`、`takenAt`、`content{name,intro,chapters,sections}`（节含冻结的正文与引用）、`bindings[{targetType,targetId,materialId,materialName,versionLabel,openable}]` |

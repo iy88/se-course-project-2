@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import { accountLifecycleFixtures, invitationActivationFixtures } from "./account-fixtures.ts";
 import { test } from "node:test";
 import axios, { AxiosError } from "axios";
-import { ApiError, createApiClient } from "../src/index.ts";
+import {
+  ApiError,
+  courseHref,
+  createApiClient,
+  parseCourseReadingPath,
+  sectionReferenceHref,
+} from "../src/index.ts";
 
 test("routes browser requests through the same API prefix and selects CSRF mode", async (t) => {
   const adapter = t.mock.fn(async (config) => ({ data: config, status: 200, headers: {}, config }));
@@ -270,9 +276,13 @@ test("the published lifecycle contract covers I01 without quota or internal hand
     "cancelTeacherInvitation",
   );
 
-  const operations = Object.values(doc.paths).flatMap((item) => Object.values(item));
+  const allOperations = Object.values(doc.paths).flatMap((item) => Object.values(item));
+  const operations = allOperations.filter((operation) => operation["x-iteration"] !== "I02");
   assert.equal(operations.length, 33);
-  assert.equal(new Set(operations.map((operation) => operation.operationId)).size, 33);
+  assert.equal(
+    new Set(allOperations.map((operation) => operation.operationId)).size,
+    allOperations.length,
+  );
   assert.deepEqual(doc.components.schemas.TeacherInvitationStatus.enum, [
     "PENDING",
     "ACCEPTED",
@@ -316,4 +326,29 @@ test("the published lifecycle contract covers I01 without quota or internal hand
     accountLifecycleFixtures.emailVerification.requests.map((item) => item.side),
     ["OLD", "NEW"],
   );
+});
+
+test("I02 navigation uses stable course IDs and a same-origin authorized reference route", () => {
+  const id = (n) => `00000000-0000-4000-8000-00000000000${n}`;
+  assert.equal(courseHref(id(1)), `/courses/${id(1)}`);
+  assert.equal(courseHref(id(1), id(2)), `/courses/${id(1)}/sections/${id(2)}`);
+  const url = sectionReferenceHref(
+    {
+      courseId: id(1),
+      sectionId: id(2),
+      contentId: id(3),
+      referenceId: id(4),
+    },
+    id(5),
+  );
+  assert.ok(url.startsWith(`/api/v1/courses/${id(1)}/sections/${id(2)}/references/${id(4)}/open?`));
+  const { searchParams } = new URL(url, "https://test.invalid");
+  assert.equal(searchParams.get("contentId"), id(3));
+  assert.equal(searchParams.get("visitId"), id(5));
+  assert.throws(() => courseHref("//other.invalid"), TypeError);
+  assert.deepEqual(parseCourseReadingPath(courseHref(id(1), id(2))), {
+    courseId: id(1),
+    sectionId: id(2),
+  });
+  assert.equal(parseCourseReadingPath("//other.invalid"), undefined);
 });

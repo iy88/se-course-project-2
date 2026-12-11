@@ -22,6 +22,7 @@
 
     <modules>
         <module>backend-core</module>
+        <module>course-contracts</module>
         <module>adapter-postgresql</module>
         <module>adapter-redis</module>
         <module>adapter-rabbitmq</module>

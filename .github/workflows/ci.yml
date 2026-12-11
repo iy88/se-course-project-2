@@ -163,7 +163,7 @@ jobs:
           python3 -m unittest discover -s scripts/deploy/tests -v
 
   quality-gate:
-    name: SK-06 Quality Gate
+    name: Quality Gate
     runs-on: ubuntu-latest
     if: ${{ always() }}
     needs: [backend-build, backend-test, frontend, source-metrics]
