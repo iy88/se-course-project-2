@@ -22,7 +22,7 @@
 
 ## 已核对的接口覆盖
 
-当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **17** 个操作均为 planned。以下是已登记路线，不是全部 I02 API：
+当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **25** 个操作均为 planned。以下是已登记路线，不是全部 I02 API：
 
 - `GET /public/course-categories`（`listPublicCourseCategories`）
 - `GET /public/course-discovery`（`discoverCourses`）
@@ -41,15 +41,29 @@
 - `GET /feedbacks/{feedbackId}`（`getFeedback`）
 - `GET /admin/llm-calls/summary`（`summarizeModelCalls`）
 - `GET /admin/llm-calls`（`listModelCalls`）
+- `GET /sections/{sectionId}/visit-count`
+- `GET /materials/{materialId}/visit-count`
+- `POST /material-files/{fileId}/confirm`
+- `PUT /materials/{materialId}/restriction`
+- `POST /courses`
+- `PUT /courses/{courseId}/draft`
+- `PUT /courses/{courseId}/draft/structure`
+- `PUT /courses/{courseId}/draft/bindings`
 
-已在详细设计定义、但未出现在上面 I02 OpenAPI 清单中的例子：01 的草稿绑定保存、送审、审核决定；02 的上传确认、版本送审、撤下确认；04 的本人学习记录、反馈列表／处理、节和资料访问统计。逐项核对 [课程接口](../../detailed-design/interfaces/API-课程模块.md)、[资料接口](../../detailed-design/interfaces/API-资料模块.md)、[反馈接口](../../detailed-design/interfaces/反馈处理.md)、[学习统计接口](../../detailed-design/interfaces/学习统计.md) 和任务卡，补齐正式规范及测试替身，而不是凭接口编号推断路径。
+已在详细设计定义、但未出现在上面 I02 OpenAPI 清单中的例子：01 的草稿读取、课程送审、审核决定；02 的上传开始、版本送审、撤下确认；04 的本人学习记录、反馈列表／处理、节和资料访问统计。逐项核对 [课程接口](../../detailed-design/interfaces/API-课程模块.md)、[资料接口](../../detailed-design/interfaces/API-资料模块.md)、[反馈接口](../../detailed-design/interfaces/反馈处理.md)、[学习统计接口](../../detailed-design/interfaces/学习统计.md) 和任务卡，补齐正式规范及测试替身，而不是凭接口编号推断路径。
+
+## 具体补齐
+
+- [资料打开与学习统计表契约](storage-access-contract.md)：分开 02 事实与 04 课程／节确认及聚合。
+- [I02 MQ 与 Redis 契约](runtime-dependencies-contract.md)：已知任务的生产／消费和持久化边界，列出仍需核对的限流配置。
+- 新增 8 个标准 HTTP 路径的 OpenAPI、生成类型和测试替身；替身同时验权限与重放／修订冲突。
 
 ## 已确认的封板缺口
 
 | 范围 | 已有 | 待封板 |
 | --- | --- | --- |
 | 01 课程 | KD-01 已定义课程、内容版本、章／节、绑定、审核的关系；分类／标签有正式实体 | 定稿节引用、目录提案、课程绑定／资料关系的表字段、组合键及物理 FK 前置；登记 01 的逐表迁移 |
-| 02 资料 | KD-02／03 定义版本、原件、审核、提取源块与撤下 | 定稿资材打开事实的物理表、幂等键和批读游标，核对旧 KD-03 的通用 `access_event` 与 I02 的 02 写素材、04 写课程／节边界，不让两条线共同迁移一张表 |
+| 02 资料 | KD-02／03 定义版本、原件、审核、提取源块与撤下 | 资料事实的表归属和幂等键现在见存储契约；批读游标仍需验证并发晚提交 |
 | 03 检索与模型 | 已有向量快照、ES 可重建投影、`course.search` 信封负载、`model_attempt` 概念和用量字段 | 定稿向量快照源键、执行回执与活动 scope 的列和索引，以及逐索引 ES mapping／权限字段。核对资料索引与清理的精确路由、负载及消费者；不可复用 `course.search` 代替资料契约 |
 | 04 反馈和统计 | 概念表包含 feedback 系列、去重、累计、学习记录；已有跨切片事件批读及课程数端口 | 补齐课程／节事件及各聚合的键、角色快照、重放去重、水位与来源；以 I02 的资料 302 口径更正旧文档差异。独立验证 04 聚合不写资料表 |
 | 公共端口 | 已有 Course／Material／Learning／Feedback／Publication／ModelUsage Java 端口；#83 补激活复核和全窗口聚合 | 方法级落清完整输入、输出和失败；例如 ST-06 按供应商＋模型分组，#83 的内部 ModelTotals 当前只带模型 ID，尚需对齐。共享上传、renderer、反馈及发现组件的实际 TypeScript 接缝也纳入 |

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { businessFixture } from "./test/i02-business-fixture.mjs";
 import { fixtureApi } from "./test/i02-fixture-api.mjs";
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -195,3 +196,48 @@ assert.equal(directFacts.length, 2);
 assert.notEqual(directFacts[0].visitId, directFacts[1].visitId);
 assert.equal(directFacts[0].source, "DIRECT_LINK");
 assert.equal(directFacts[0].courseId, undefined);
+
+const business = businessFixture(named);
+const w = named.writes;
+const draftPath = `/api/v1/courses/${named.section.courseId}/draft`;
+const confirmPath = `/api/v1/material-files/${w.confirmed.fileId}/confirm`;
+const restrictionPath = `/api/v1/materials/${w.materialCount.objectId}/restriction`;
+const cases = [
+  ["POST", "/courses", "/api/v1/courses", w.create, 201],
+  ["PUT", "/courses/{courseId}/draft", draftPath, w.draft, 200],
+  ["PUT", "/courses/{courseId}/draft/structure", `${draftPath}/structure`, w.structure, 200],
+  ["PUT", "/courses/{courseId}/draft/bindings", `${draftPath}/bindings`, w.bindings, 200],
+  ["POST", "/material-files/{fileId}/confirm", confirmPath, w.confirm, 200],
+  ["PUT", "/materials/{materialId}/restriction", restrictionPath, w.restrict, 200],
+  [
+    "GET",
+    "/sections/{sectionId}/visit-count",
+    `/api/v1/sections/${w.sectionCount.objectId}/visit-count`,
+    undefined,
+    200,
+  ],
+  [
+    "GET",
+    "/materials/{materialId}/visit-count",
+    `/api/v1/materials/${w.materialCount.objectId}/visit-count`,
+    undefined,
+    200,
+  ],
+];
+for (const [method, path, pathname, body, status] of cases) {
+  const contract = spec.paths[path][method.toLowerCase()];
+  assert.equal(contract["x-iteration"], "I02");
+  assert.equal(business({ method, pathname, authenticated: false, body }).status, 401);
+  if (method !== "GET") {
+    assert.equal(business({ method, pathname, canMaintain: false, body }).status, 403);
+    assert.ok(matches(contract.requestBody.content["application/json"].schema, body));
+  }
+  const actual = business({ method, pathname, body });
+  assert.equal(actual.status, status);
+  assert.ok(matches(contract.responses[status].content["application/json"].schema, actual.body));
+}
+assert.equal(business({ method: "PUT", pathname: draftPath, body: w.draft }).status, 409);
+assert.deepEqual(
+  business({ method: "POST", pathname: confirmPath, body: w.confirm }).body,
+  w.confirmed,
+);
