@@ -7,6 +7,10 @@ export function fixedBoundaries(examples) {
     if (!example) return undefined;
     if (!authenticated && !example.public)
       return { status: 401, body: { code: "UNAUTHENTICATED", message: "请先登录" } };
-    return { status: example.status, body: structuredClone(example.response) };
+    return {
+      status: example.status,
+      ...(example.headers ? { headers: structuredClone(example.headers) } : {}),
+      ...(example.response === undefined ? {} : { body: structuredClone(example.response) }),
+    };
   };
 }

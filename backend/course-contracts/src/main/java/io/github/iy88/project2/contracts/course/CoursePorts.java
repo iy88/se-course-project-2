@@ -7,6 +7,8 @@ import java.util.UUID;
 public interface CoursePorts {
     record Subject(UUID accountId) { }
 
+    record DraftAccessContext(UUID courseId, UUID contentId, long draftRevision) { }
+
     record SectionContext(UUID courseId, UUID contentId, UUID sectionId) { }
 
     record Binding(UUID bindingId, SectionContext section, UUID materialId) { }
@@ -45,6 +47,12 @@ public interface CoursePorts {
     BrowsePage browse(BrowseFilter filter);
 
     SectionReference resolveReference(Subject viewer, SectionContext section, UUID referenceId);
+
+    // Verify current editor and draft version before a material picker query can read choices.
+    void requireDraftAccess(Subject viewer, DraftAccessContext draft);
+
+    // Draft preview only; never grants access through the published reference route.
+    SectionReference resolveDraftReference(Subject viewer, DraftAccessContext draft, UUID sectionId, UUID referenceId);
 
     TakedownImpact takedownImpact(UUID materialId, UUID materialVersionId);
 

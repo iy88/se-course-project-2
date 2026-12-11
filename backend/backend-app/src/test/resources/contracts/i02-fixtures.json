@@ -1156,6 +1156,157 @@
           "hasNext": false,
           "asOf": "2026-12-11T04:00:00Z"
         }
+      },
+      {
+        "method": "GET",
+        "path": "/me/courses",
+        "status": 200,
+        "response": {
+          "items": [],
+          "total": 0,
+          "page": 1,
+          "size": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/admin/course-review-requests",
+        "status": 200,
+        "response": {
+          "items": [],
+          "total": 0,
+          "page": 1,
+          "size": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/materials/management",
+        "status": 200,
+        "response": {
+          "items": [],
+          "total": 0,
+          "page": 1,
+          "size": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/admin/material-reviews",
+        "status": 200,
+        "response": {
+          "items": [],
+          "total": 0,
+          "page": 1,
+          "size": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/draft/material-options",
+        "status": 200,
+        "response": {
+          "items": [],
+          "total": 0,
+          "page": 1,
+          "size": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/material-versions/{versionId}/preview",
+        "status": 302,
+        "headers": {
+          "Location": "https://fixture.invalid/private-preview",
+          "Cache-Control": "private, no-store"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/draft/sections/{sectionId}/references/{referenceId}/preview",
+        "status": 302,
+        "headers": {
+          "Location": "https://fixture.invalid/private-preview",
+          "Cache-Control": "private, no-store"
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/admin/course-publications/{contentId}/retry",
+        "status": 202,
+        "response": {
+          "candidateId": "00000000-0000-4000-8000-000000000045",
+          "publicationEpoch": 0,
+          "attempt": 1
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/admin/material-publications/{versionId}/retry",
+        "status": 202,
+        "response": {
+          "candidateId": "00000000-0000-4000-8000-000000000045",
+          "publicationEpoch": 0,
+          "attempt": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/notifications",
+        "status": 200,
+        "response": {
+          "items": [],
+          "total": 0,
+          "page": 1,
+          "size": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/notifications/unread-count",
+        "status": 200,
+        "response": {
+          "unreadCount": 0
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/notifications/{notificationId}/read",
+        "status": 200,
+        "response": {
+          "notificationId": "00000000-0000-4000-8000-000000000045",
+          "readAt": "2026-12-11T04:00:00Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/admin/course-review-requests/{requestId}",
+        "status": 200,
+        "response": {
+          "request": {
+            "requestId": "00000000-0000-4000-8000-000000000045",
+            "courseId": "00000000-0000-4000-8000-000000000046",
+            "type": "FIRST_PUBLISH",
+            "status": "OPEN",
+            "targetRevision": 1,
+            "applicant": {
+              "accountId": "00000000-0000-4000-8000-000000000047",
+              "displayName": "示例"
+            },
+            "submittedAt": "2026-12-11T04:00:00Z"
+          },
+          "candidate": {
+            "content": {
+              "name": "示例",
+              "intro": "示例",
+              "chapters": [],
+              "sections": []
+            },
+            "bindings": []
+          },
+          "previous": null,
+          "taxonomy": null
+        }
       }
     ]
   },

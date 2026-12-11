@@ -22,7 +22,7 @@
 
 ## 已核对的接口覆盖
 
-当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **66** 个操作均为 planned。以下是已登记路线，不是全部 I02 API：
+当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **79** 个操作均为 planned。以下是已登记路线，不是全部 I02 API：
 
 - `GET /public/course-categories`（`listPublicCourseCategories`）
 - `GET /public/course-discovery`（`discoverCourses`）
@@ -50,13 +50,13 @@
 - `PUT /courses/{courseId}/draft/structure`
 - `PUT /courses/{courseId}/draft/bindings`
 
-上述清单已覆盖草稿读取、送审／审核、资料上传与撤下、反馈处理和课／节／资料统计。剩余逐任务复核：工作台列表、草稿／资料离线预览、通知复用入口和索引人工重试是否都能由现有 HTTP 路径完成。
+上述清单已覆盖草稿读取、送审／审核、资料上传与撤下、反馈处理和课／节／资料统计。教师／管理工作台、冻结审核详情、草稿预览、人工重试与通知入口也已注册；按各任务实际实现验证，不以静态夹具冒充端到端联调。
 
 ## 具体补齐
 
 - [资料打开与学习统计表契约](storage-access-contract.md)：分开 02 事实与 04 课程／节确认及聚合。
 - [I02 MQ 与 Redis 契约](runtime-dependencies-contract.md)：任务生产／消费、Redis 准入键、TTL 与故障边界，容量由各环境填写。
-- 在原 17 个操作外新增 49 个 HTTP 操作的 OpenAPI、生成类型和测试替身；替身同时验权限与重放／修订冲突。
+- 在原 17 个操作外新增 62 个 HTTP 操作的 OpenAPI、生成类型和测试替身；替身同时验权限与重放／修订冲突。
 
 - C-09 submit course review：`POST /courses/{courseId}/review-requests`
 - C-10 submit course offline request：`POST /courses/{courseId}/offline-requests`
@@ -105,6 +105,22 @@
 
 - [PostgreSQL 列级补充](domain-columns-contract.md) 明确目录、提案、索引及模型事实和个人学习投影。
 
+- List courses maintained by the current account：`GET /me/courses`
+- List course review requests：`GET /admin/course-review-requests`
+- List materials in the authoring workbench：`GET /materials/management`
+- List candidate versions for material review：`GET /admin/material-reviews`
+- List available choices for the current course draft：`GET /courses/{courseId}/draft/material-options`
+- Preview a confirmed material version without recording a visit：`GET /material-versions/{versionId}/preview`
+- Preview a material referenced by the current authorized draft：`GET /courses/{courseId}/draft/sections/{sectionId}/references/{referenceId}/preview`
+- Retry an eligible failed course publication：`POST /admin/course-publications/{contentId}/retry`
+- Retry an eligible failed material publication：`POST /admin/material-publications/{versionId}/retry`
+- NT-01 list current account notifications：`GET /notifications`
+- NT-02 count current account unread notifications：`GET /notifications/unread-count`
+- NT-03 mark one current-account notification read：`POST /notifications/{notificationId}/read`
+- Read the frozen review candidate and previous published snapshot：`GET /admin/course-review-requests/{requestId}`
+
+- [工作台、预览、重试及通知](workbench-contract.md)补充边界和跨模块授权。ST-06 的 `provider + model` 和独立 prepared 计数已在 #83 对齐；#84 不复制实现。
+
 ## 已确认的封板缺口
 
 | 范围 | 已有 | 待封板 |
@@ -113,7 +129,7 @@
 | 02 资料 | KD-02／03 定义版本、原件、审核、提取源块与撤下 | 资料事实的表归属和幂等键现在见存储契约；批读游标仍需验证并发晚提交 |
 | 03 检索与模型 | 已有向量快照、ES 可重建投影、`course.search` 信封负载、`model_attempt` 概念和用量字段 | 定稿向量快照源键、执行回执与活动 scope 的列和索引，以及逐索引 ES mapping／权限字段。核对资料索引与清理的精确路由、负载及消费者；不可复用 `course.search` 代替资料契约 |
 | 04 反馈和统计 | 概念表包含 feedback 系列、去重、累计、学习记录；已有跨切片事件批读及课程数端口 | 补齐课程／节事件及各聚合的键、角色快照、重放去重、水位与来源；以 I02 的资料 302 口径更正旧文档差异。独立验证 04 聚合不写资料表 |
-| 公共端口 | 已有 Course／Material／Learning／Feedback／Publication／ModelUsage Java 端口；#83 补激活复核和全窗口聚合 | 方法级落清完整输入、输出和失败；例如 ST-06 按供应商＋模型分组，#83 的内部 ModelTotals 当前只带模型 ID，尚需对齐。共享上传、renderer、反馈及发现组件的实际 TypeScript 接缝也纳入 |
+| 公共端口 | 已有 Course／Material／Learning／Feedback／Publication／ModelUsage Java 端口；#83 补激活复核和全窗口聚合 | 方法级落清完整输入、输出和失败；ST-06 按供应商＋模型分组，需以 #83 更新后的共享签名为实现基线。共享上传、renderer、反馈及发现组件的实际 TypeScript 接缝也纳入 |
 | MQ／Redis | 已有公共 RabbitMQ 拓扑、Outbox、ACK／重投语义及公共 Redis 命名空间 | 路由、格式、TTL 与准入签名已登记；真实 Redis 容量及故障恢复仍须验收，不引入 QA 缓存键 |
 
 ## 一项怎样算封板

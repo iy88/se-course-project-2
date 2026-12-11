@@ -257,8 +257,17 @@ for (const sample of named.additionalBoundaries) {
   );
   const actual = extraFixtures(sample);
   assert.equal(actual.status, sample.status);
-  const wire = operation.responses[sample.status].content["application/json"].schema;
-  assert.ok(matches(wire, actual.body), operation.operationId);
+  const response = operation.responses[sample.status];
+  if (sample.status === 302) {
+    assert.equal(response.content, undefined);
+    assert.equal(response.headers.Location.required, true);
+    assert.equal(actual.headers["Cache-Control"], response.headers["Cache-Control"].schema.const);
+    assert.ok(actual.headers.Location);
+    assert.equal(actual.body, undefined);
+  } else {
+    const wire = response.content["application/json"].schema;
+    assert.ok(matches(wire, actual.body), operation.operationId);
+  }
   if (sample.request !== undefined) {
     assert.ok(
       matches(operation.requestBody.content["application/json"].schema, sample.request),
