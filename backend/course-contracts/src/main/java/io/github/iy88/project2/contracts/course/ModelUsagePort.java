@@ -20,5 +20,16 @@ public interface ModelUsagePort {
 
     record AttemptPage(List<Attempt> items, long total, String nextCursor, Instant asOf) { }
 
+    record UsageTotals(long preparedCount, long sentCount, long succeededCount, long failedCount, long unknownOutcomeCount,
+            long retryCount, Long knownTokensIn, Long knownTokensOut, Long knownTotalTokens,
+            long unknownUsageCount) { }
+
+    record ModelTotals(String provider, String model, UsageTotals totals) { }
+
+    record Summary(Instant asOf, UsageTotals totals, List<ModelTotals> byModel) { }
+
     AttemptPage read(Filter filter, String cursor, int limit);
+
+    // Aggregates all matching sent attempts from one consistent read, not a page of details.
+    Summary summarize(Filter filter);
 }

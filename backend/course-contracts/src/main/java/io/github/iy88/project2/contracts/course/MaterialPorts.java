@@ -1,6 +1,7 @@
 package io.github.iy88.project2.contracts.course;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface MaterialPorts {
@@ -16,6 +17,18 @@ public interface MaterialPorts {
     record FrozenMaterial(ActiveMaterial source, long extractionAttempt, String contentHash, List<Block> blocks) { }
 
     record ConfirmedOriginal(ActiveMaterial source, UUID fileId, UUID logicalFileId, String mediaType) { }
+
+    // A material-only binding has no logicalFileId or displayMode; a file reference has both.
+    record ActivationTarget(UUID materialId, UUID logicalFileId, CoursePorts.DisplayMode displayMode) { }
+
+    record ActivationEvidence(ActivationTarget target, ActiveMaterial material, UUID fileId) { }
+
+    interface CourseActivation {
+        // Caller owns the transaction. Acquire material/version locks before any course/content
+        // lock. Read current eligibility under those locks and hold them until caller completion.
+        // Optional.empty means an ineligible target; an empty target list is valid and succeeds.
+        Optional<List<ActivationEvidence>> lockAndValidate(List<ActivationTarget> targets);
+    }
 
     LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId);
 
