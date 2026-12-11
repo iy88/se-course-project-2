@@ -22,6 +22,7 @@ Version-Datetime: 2026-12-08T13:50:00+08:00
 - 前后端代码复用现有框架和成熟第三方库，项目代码聚焦业务规则和集成。
 - 后端业务持久化默认用 Spring Data JPA（Hibernate），优先复用仓储或使用 JPQL。已有手写业务查写按 [ADR-08](docs/design/decisions/adr/ADR-08-JPA业务持久化与原生SQL边界.md) 分模块迁移；确需原生 SQL 时在 PR 说明理由、使用参数绑定并验证行为。
 - 共享字段名必须独立说明「对象 + 含义」。API（含筛选参数）、跨模块 DTO／事件、持久化列及其设计文档中，业务状态不使用裸 `status`／`state`；例如 API／Java 用 `teacherQualificationStatus`、`accountStatus`、`applicationStatus`，SQL 对应用 `teacher_qualification_status`、`account_status`、`application_status`。不同对象的状态不得用同一泛名。标准 HTTP／第三方固定字段和作用域内的局部变量不按业务字段改名。命名变更同步迁移、OpenAPI、生成类型、实现、示例和测试；已发布字段按兼容规则演进。
+- 生产模块、包、类型、路由及 CI 检查按职责命名，不嵌入迭代号或任务编号。追踪编号保留在计划、测试及仅供追踪的契约元数据。
 - 界面和接口文案只表达操作、结果和错误，通过布局、控件和必要标签引导用户。
 - 需要解释契约、约束或实现选择时，用英文编写代码注释。注释和文档保持简洁、基于事实。
 

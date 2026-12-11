@@ -9,5 +9,5 @@
         <artifactId>project2-backend</artifactId>
         <version>0.0.1-SNAPSHOT</version>
     </parent>
-    <artifactId>i02-contracts</artifactId>
+    <artifactId>course-contracts</artifactId>
 </project>

@@ -19,7 +19,7 @@
         </dependency>
         <dependency>
             <groupId>io.github.iy88.project2</groupId>
-            <artifactId>i02-contracts</artifactId>
+            <artifactId>course-contracts</artifactId>
             <version>${project.version}</version>
         </dependency>
     </dependencies>

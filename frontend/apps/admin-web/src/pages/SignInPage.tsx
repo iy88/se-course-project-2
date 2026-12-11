@@ -1,4 +1,4 @@
-import { i02AdminPaths } from "@project2/api-client";
+import { adminFeaturePaths } from "@project2/api-client";
 import { toast } from "@project2/ui/notifications";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
@@ -71,11 +71,11 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
         await navigate({ to: "/forbidden" });
         return;
       }
-      const staged = i02AdminPaths.find(
+      const featurePath = adminFeaturePaths.find(
         (path) => redirectTo === path && Object.hasOwn(router.routesByPath, path),
       );
-      if (staged) {
-        await navigate({ href: staged });
+      if (featurePath) {
+        await navigate({ href: featurePath });
       } else {
         await restore(parseRestoreTarget(redirectTo));
       }

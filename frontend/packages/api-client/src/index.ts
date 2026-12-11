@@ -6,10 +6,10 @@ export {
   courseDetailRoute,
   courseHref,
   courseSectionRoute,
-  i02AdminPaths,
   parseCourseReadingPath,
   sectionReferenceHref,
-} from "@project2/contracts/i02-navigation";
+} from "@project2/contracts/course-navigation";
+export { adminFeaturePaths } from "@project2/contracts/admin-feature-paths";
 type ErrorBody = components["schemas"]["ApiError"];
 
 export class ApiError extends Error {

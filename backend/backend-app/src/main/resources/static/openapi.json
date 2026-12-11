@@ -2325,7 +2325,7 @@
     "/public/course-categories": {
       "get": {
         "operationId": "listPublicCourseCategories",
-        "summary": "I02 public categories",
+        "summary": "Public categories",
         "security": [],
         "x-implementation-status": "planned",
         "responses": {
@@ -2345,7 +2345,7 @@
                     "items": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/I02Category"
+                        "$ref": "#/components/schemas/CourseCategory"
                       }
                     }
                   },
@@ -2364,7 +2364,7 @@
     "/public/course-discovery": {
       "get": {
         "operationId": "discoverCourses",
-        "summary": "I02 course discovery",
+        "summary": "Course discovery",
         "security": [],
         "x-implementation-status": "planned",
         "parameters": [
@@ -2378,7 +2378,7 @@
             }
           },
           {
-            "$ref": "#/components/parameters/I02Limit"
+            "$ref": "#/components/parameters/PageItemLimit"
           }
         ],
         "responses": {
@@ -2398,7 +2398,7 @@
                     "items": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/I02DiscoveryCourse"
+                        "$ref": "#/components/schemas/CourseDiscoveryItem"
                       }
                     }
                   },
@@ -2432,7 +2432,7 @@
     "/public/courses": {
       "get": {
         "operationId": "searchPublicCourses",
-        "summary": "I02 public course search",
+        "summary": "Public course search",
         "security": [],
         "x-implementation-status": "planned",
         "parameters": [
@@ -2472,7 +2472,7 @@
             }
           },
           {
-            "$ref": "#/components/parameters/I02Limit"
+            "$ref": "#/components/parameters/PageItemLimit"
           }
         ],
         "responses": {
@@ -2492,7 +2492,7 @@
                     "items": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/I02PublicCourse"
+                        "$ref": "#/components/schemas/PublicCourse"
                       }
                     },
                     "nextCursor": {
@@ -2604,7 +2604,7 @@
                     "items": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/I02SearchCourse"
+                        "$ref": "#/components/schemas/CourseSearchResult"
                       }
                     },
                     "page": {
@@ -2713,7 +2713,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/I02CourseDetail"
+                  "$ref": "#/components/schemas/CourseDetail"
                 }
               }
             }
@@ -2761,7 +2761,7 @@
     "/courses/{courseId}/toc": {
       "get": {
         "operationId": "getCourseToc",
-        "summary": "I02 current course outline",
+        "summary": "Current course outline",
         "security": [
           {
             "session": []
@@ -2790,7 +2790,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/I02CourseToc"
+                  "$ref": "#/components/schemas/CourseOutline"
                 }
               }
             }
@@ -2884,7 +2884,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/I02SectionResponse"
+                  "$ref": "#/components/schemas/CourseSectionResponse"
                 }
               }
             }
@@ -2963,7 +2963,7 @@
     "/courses/{courseId}/draft/sections/{sectionId}/body": {
       "get": {
         "operationId": "getDraftSectionBody",
-        "summary": "I02 draft section read",
+        "summary": "Draft section read",
         "security": [
           {
             "session": []
@@ -3001,7 +3001,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/I02DraftBody"
+                  "$ref": "#/components/schemas/CourseDraftSectionBody"
                 }
               }
             }
@@ -3035,7 +3035,7 @@
       },
       "put": {
         "operationId": "saveDraftSectionBody",
-        "summary": "I02 draft section write",
+        "summary": "Draft section write",
         "security": [
           {
             "session": []
@@ -3073,7 +3073,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/I02DraftBody"
+                "$ref": "#/components/schemas/CourseDraftSectionBody"
               }
             }
           }
@@ -3089,7 +3089,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/I02DraftBody"
+                  "$ref": "#/components/schemas/CourseDraftSectionBody"
                 }
               }
             }
@@ -3158,7 +3158,7 @@
     "/courses/{courseId}/sections/{sectionId}/references/{referenceId}/open": {
       "get": {
         "operationId": "openSectionReference",
-        "summary": "I02 open section material",
+        "summary": "Open section material",
         "security": [
           {
             "session": []
@@ -3203,7 +3203,7 @@
             }
           },
           {
-            "$ref": "#/components/parameters/I02VisitId"
+            "$ref": "#/components/parameters/MaterialVisitId"
           }
         ],
         "responses": {
@@ -3352,7 +3352,7 @@
             }
           },
           {
-            "$ref": "#/components/parameters/I02VisitId"
+            "$ref": "#/components/parameters/MaterialVisitId"
           }
         ],
         "responses": {
@@ -3439,7 +3439,7 @@
     "/learning/visits": {
       "post": {
         "operationId": "recordLearningVisit",
-        "summary": "I02 confirm visible course or section",
+        "summary": "Confirm visible course or section",
         "security": [
           {
             "session": []
@@ -3459,7 +3459,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/I02LearningVisit"
+                "$ref": "#/components/schemas/LearningVisitRequest"
               }
             }
           }
@@ -3560,7 +3560,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/I02CourseVisitCount"
+                  "$ref": "#/components/schemas/CourseVisitCount"
                 }
               }
             }
@@ -3616,7 +3616,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/I02SubmitFeedback"
+                "$ref": "#/components/schemas/SubmitFeedbackRequest"
               }
             }
           }
@@ -3632,7 +3632,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/I02FeedbackSubmitResult"
+                  "$ref": "#/components/schemas/FeedbackSubmitResult"
                 }
               }
             }
@@ -3727,7 +3727,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/I02FeedbackDetail"
+                  "$ref": "#/components/schemas/FeedbackDetail"
                 }
               }
             }
@@ -3797,14 +3797,14 @@
             "in": "query",
             "name": "purpose",
             "schema": {
-              "$ref": "#/components/schemas/I02ModelPurpose"
+              "$ref": "#/components/schemas/ModelCallPurpose"
             }
           },
           {
             "in": "query",
             "name": "outcome",
             "schema": {
-              "$ref": "#/components/schemas/I02ModelOutcome"
+              "$ref": "#/components/schemas/ModelCallOutcome"
             }
           }
         ],
@@ -4064,14 +4064,14 @@
             "in": "query",
             "name": "purpose",
             "schema": {
-              "$ref": "#/components/schemas/I02ModelPurpose"
+              "$ref": "#/components/schemas/ModelCallPurpose"
             }
           },
           {
             "in": "query",
             "name": "outcome",
             "schema": {
-              "$ref": "#/components/schemas/I02ModelOutcome"
+              "$ref": "#/components/schemas/ModelCallOutcome"
             }
           },
           {
@@ -4098,7 +4098,7 @@
                     "items": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/I02ModelAttempt"
+                        "$ref": "#/components/schemas/ModelCallAttempt"
                       }
                     },
                     "page": {
@@ -5206,7 +5206,7 @@
         },
         "required": ["items", "page", "size", "total"]
       },
-      "I02Category": {
+      "CourseCategory": {
         "type": "object",
         "required": ["categoryId", "name"],
         "properties": {
@@ -5220,7 +5220,7 @@
         },
         "additionalProperties": false
       },
-      "I02PublicCourse": {
+      "PublicCourse": {
         "type": "object",
         "required": ["courseId", "name", "intro", "category", "tagIds", "cover"],
         "properties": {
@@ -5237,7 +5237,7 @@
           "category": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/I02Category"
+                "$ref": "#/components/schemas/CourseCategory"
               },
               {
                 "type": "null"
@@ -5278,7 +5278,7 @@
         },
         "additionalProperties": false
       },
-      "I02SearchCourse": {
+      "CourseSearchResult": {
         "type": "object",
         "required": ["courseId", "name", "intro", "category", "tagIds", "cover"],
         "properties": {
@@ -5295,7 +5295,7 @@
           "category": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/I02Category"
+                "$ref": "#/components/schemas/CourseCategory"
               },
               {
                 "type": "null"
@@ -5344,7 +5344,7 @@
         },
         "additionalProperties": false
       },
-      "I02DiscoveryCourse": {
+      "CourseDiscoveryItem": {
         "type": "object",
         "required": ["courseId", "name", "intro", "category", "tagIds", "cover"],
         "properties": {
@@ -5361,7 +5361,7 @@
           "category": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/I02Category"
+                "$ref": "#/components/schemas/CourseCategory"
               },
               {
                 "type": "null"
@@ -5399,7 +5399,7 @@
         },
         "additionalProperties": false
       },
-      "I02SectionReference": {
+      "SectionMaterialReference": {
         "type": "object",
         "required": ["referenceId", "logicalFileId", "displayMode"],
         "properties": {
@@ -5418,7 +5418,7 @@
         },
         "additionalProperties": false
       },
-      "I02SectionBody": {
+      "CourseSectionBody": {
         "type": "object",
         "required": ["courseId", "contentId", "sectionId", "title", "bodyMarkdown", "references"],
         "properties": {
@@ -5446,7 +5446,7 @@
           "references": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/I02SectionReference"
+              "$ref": "#/components/schemas/SectionMaterialReference"
             }
           },
           "prefetchBytes": {
@@ -5484,7 +5484,7 @@
         },
         "additionalProperties": false
       },
-      "I02PrefetchTooLarge": {
+      "SectionPrefetchTooLarge": {
         "type": "object",
         "required": ["prefetchOutcome", "requiredBytes", "contentId"],
         "properties": {
@@ -5503,17 +5503,17 @@
         },
         "additionalProperties": false
       },
-      "I02SectionResponse": {
+      "CourseSectionResponse": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/I02SectionBody"
+            "$ref": "#/components/schemas/CourseSectionBody"
           },
           {
-            "$ref": "#/components/schemas/I02PrefetchTooLarge"
+            "$ref": "#/components/schemas/SectionPrefetchTooLarge"
           }
         ]
       },
-      "I02Chapter": {
+      "CourseChapter": {
         "type": "object",
         "required": ["chapterId", "title", "seq", "sections"],
         "properties": {
@@ -5552,7 +5552,7 @@
         },
         "additionalProperties": false
       },
-      "I02CourseToc": {
+      "CourseOutline": {
         "type": "object",
         "required": ["courseId", "contentId", "chapters"],
         "properties": {
@@ -5567,13 +5567,13 @@
           "chapters": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/I02Chapter"
+              "$ref": "#/components/schemas/CourseChapter"
             }
           }
         },
         "additionalProperties": false
       },
-      "I02CourseDetail": {
+      "CourseDetail": {
         "type": "object",
         "required": ["courseId", "contentId", "name", "intro", "chapters", "materials"],
         "properties": {
@@ -5594,7 +5594,7 @@
           "chapters": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/I02Chapter"
+              "$ref": "#/components/schemas/CourseChapter"
             }
           },
           "materials": {
@@ -5639,7 +5639,7 @@
         },
         "additionalProperties": false
       },
-      "I02DraftBody": {
+      "CourseDraftSectionBody": {
         "type": "object",
         "required": ["draftRevision", "bodyMarkdown", "references"],
         "properties": {
@@ -5653,13 +5653,13 @@
           "references": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/I02SectionReference"
+              "$ref": "#/components/schemas/SectionMaterialReference"
             }
           }
         },
         "additionalProperties": false
       },
-      "I02LearningVisit": {
+      "LearningVisitRequest": {
         "type": "object",
         "required": ["visitId", "courseId", "contentId"],
         "properties": {
@@ -5682,7 +5682,7 @@
         },
         "additionalProperties": false
       },
-      "I02CourseVisitCount": {
+      "CourseVisitCount": {
         "type": "object",
         "required": ["objectType", "objectId", "studentVisits", "asOf"],
         "properties": {
@@ -5723,7 +5723,7 @@
         },
         "additionalProperties": false
       },
-      "I02RelatedMaterial": {
+      "FeedbackRelatedMaterial": {
         "type": "object",
         "required": ["materialId", "materialVersionId"],
         "properties": {
@@ -5738,7 +5738,7 @@
         },
         "additionalProperties": false
       },
-      "I02FeedbackAssignee": {
+      "FeedbackAssignee": {
         "type": "object",
         "required": ["id", "name", "role"],
         "properties": {
@@ -5755,7 +5755,7 @@
         },
         "additionalProperties": false
       },
-      "I02FeedbackSubmitResult": {
+      "FeedbackSubmitResult": {
         "type": "object",
         "required": ["feedbackId", "stage", "revision", "assignee", "transferReason", "duplicate"],
         "properties": {
@@ -5774,7 +5774,7 @@
           "assignee": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/I02FeedbackAssignee"
+                "$ref": "#/components/schemas/FeedbackAssignee"
               },
               {
                 "type": "null"
@@ -5798,15 +5798,15 @@
         },
         "additionalProperties": false
       },
-      "I02ModelOutcome": {
+      "ModelCallOutcome": {
         "type": "string",
         "enum": ["PREPARED", "SUCCEEDED", "FAILED", "UNKNOWN"]
       },
-      "I02ModelPurpose": {
+      "ModelCallPurpose": {
         "type": "string",
         "enum": ["SEARCH_QUERY", "COURSE_INDEX", "MATERIAL_INDEX"]
       },
-      "I02ModelAttempt": {
+      "ModelCallAttempt": {
         "type": "object",
         "required": [
           "callId",
@@ -5842,14 +5842,14 @@
             "enum": ["EMBEDDING", "GENERATION", "RERANK"]
           },
           "purpose": {
-            "$ref": "#/components/schemas/I02ModelPurpose"
+            "$ref": "#/components/schemas/ModelCallPurpose"
           },
           "startedAt": {
             "type": "string",
             "format": "date-time"
           },
           "outcome": {
-            "$ref": "#/components/schemas/I02ModelOutcome"
+            "$ref": "#/components/schemas/ModelCallOutcome"
           },
           "latencyMs": {
             "anyOf": [
@@ -5951,7 +5951,7 @@
         },
         "additionalProperties": false
       },
-      "I02SubmitFeedback": {
+      "SubmitFeedbackRequest": {
         "oneOf": [
           {
             "type": "object",
@@ -6001,7 +6001,7 @@
               "relatedMaterials": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/I02RelatedMaterial"
+                  "$ref": "#/components/schemas/FeedbackRelatedMaterial"
                 }
               }
             },
@@ -6037,7 +6037,7 @@
               "relatedMaterials": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/I02RelatedMaterial"
+                  "$ref": "#/components/schemas/FeedbackRelatedMaterial"
                 }
               }
             },
@@ -6073,7 +6073,7 @@
               "relatedMaterials": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/I02RelatedMaterial"
+                  "$ref": "#/components/schemas/FeedbackRelatedMaterial"
                 }
               }
             },
@@ -6081,7 +6081,7 @@
           }
         ]
       },
-      "I02StudentFeedbackDetail": {
+      "StudentFeedbackDetail": {
         "type": "object",
         "required": [
           "feedbackId",
@@ -6121,7 +6121,7 @@
           "assignee": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/I02FeedbackAssignee"
+                "$ref": "#/components/schemas/FeedbackAssignee"
               },
               {
                 "type": "null"
@@ -6261,7 +6261,7 @@
         },
         "additionalProperties": false
       },
-      "I02HandlerFeedbackDetail": {
+      "HandlerFeedbackDetail": {
         "type": "object",
         "required": [
           "feedbackId",
@@ -6301,7 +6301,7 @@
           "assignee": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/I02FeedbackAssignee"
+                "$ref": "#/components/schemas/FeedbackAssignee"
               },
               {
                 "type": "null"
@@ -6387,13 +6387,13 @@
         },
         "additionalProperties": false
       },
-      "I02FeedbackDetail": {
+      "FeedbackDetail": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/I02StudentFeedbackDetail"
+            "$ref": "#/components/schemas/StudentFeedbackDetail"
           },
           {
-            "$ref": "#/components/schemas/I02HandlerFeedbackDetail"
+            "$ref": "#/components/schemas/HandlerFeedbackDetail"
           },
           {
             "type": "object",
@@ -6427,7 +6427,7 @@
               "assignee": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/I02FeedbackAssignee"
+                    "$ref": "#/components/schemas/FeedbackAssignee"
                   },
                   {
                     "type": "null"
@@ -6759,7 +6759,7 @@
           "type": "string"
         }
       },
-      "I02Limit": {
+      "PageItemLimit": {
         "in": "query",
         "name": "limit",
         "schema": {
@@ -6768,7 +6768,7 @@
         },
         "description": "Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default)."
       },
-      "I02VisitId": {
+      "MaterialVisitId": {
         "in": "query",
         "name": "visitId",
         "schema": {

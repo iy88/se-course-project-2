@@ -24,7 +24,7 @@
         </dependency>
         <dependency>
             <groupId>${project.groupId}</groupId>
-            <artifactId>i02-contracts</artifactId>
+            <artifactId>course-contracts</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

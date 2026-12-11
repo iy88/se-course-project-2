@@ -25,8 +25,6 @@ export function sectionReferenceHref(
   return `/api/v1${route}/references/${resourceId(target.referenceId)}/open?${query}`;
 }
 
-export const i02AdminPaths = ["/courses", "/materials", "/feedback", "/model-usage"] as const;
-
 export function parseCourseReadingPath(pathname?: string) {
   if (!pathname) return undefined;
   const parts = pathname.replace(/\/+$/u, "").split("/");

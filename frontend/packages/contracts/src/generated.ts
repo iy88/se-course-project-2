@@ -547,7 +547,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** I02 public categories */
+        /** Public categories */
         get: operations["listPublicCourseCategories"];
         put?: never;
         post?: never;
@@ -564,7 +564,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** I02 course discovery */
+        /** Course discovery */
         get: operations["discoverCourses"];
         put?: never;
         post?: never;
@@ -581,7 +581,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** I02 public course search */
+        /** Public course search */
         get: operations["searchPublicCourses"];
         put?: never;
         post?: never;
@@ -632,7 +632,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** I02 current course outline */
+        /** Current course outline */
         get: operations["getCourseToc"];
         put?: never;
         post?: never;
@@ -669,9 +669,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** I02 draft section read */
+        /** Draft section read */
         get: operations["getDraftSectionBody"];
-        /** I02 draft section write */
+        /** Draft section write */
         put: operations["saveDraftSectionBody"];
         post?: never;
         delete?: never;
@@ -687,7 +687,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** I02 open section material */
+        /** Open section material */
         get: operations["openSectionReference"];
         put?: never;
         post?: never;
@@ -723,7 +723,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** I02 confirm visible course or section */
+        /** Confirm visible course or section */
         post: operations["recordLearningVisit"];
         delete?: never;
         options?: never;
@@ -1190,17 +1190,17 @@ export interface components {
             size: number;
             total: number;
         };
-        I02Category: {
+        CourseCategory: {
             /** Format: uuid */
             categoryId: string;
             name: string;
         };
-        I02PublicCourse: {
+        PublicCourse: {
             /** Format: uuid */
             courseId: string;
             name: string;
             intro: string;
-            category: components["schemas"]["I02Category"] | null;
+            category: components["schemas"]["CourseCategory"] | null;
             tagIds: string[];
             cover: string | null;
             match?: {
@@ -1209,12 +1209,12 @@ export interface components {
                 excerpt: string;
             };
         };
-        I02SearchCourse: {
+        CourseSearchResult: {
             /** Format: uuid */
             courseId: string;
             name: string;
             intro: string;
-            category: components["schemas"]["I02Category"] | null;
+            category: components["schemas"]["CourseCategory"] | null;
             tagIds: string[];
             cover: string | null;
             match?: {
@@ -1227,19 +1227,19 @@ export interface components {
                 materialId?: string;
             };
         };
-        I02DiscoveryCourse: {
+        CourseDiscoveryItem: {
             /** Format: uuid */
             courseId: string;
             name: string;
             intro: string;
-            category: components["schemas"]["I02Category"] | null;
+            category: components["schemas"]["CourseCategory"] | null;
             tagIds: string[];
             cover: string | null;
             accessSummary?: {
                 studentCount: number;
             };
         };
-        I02SectionReference: {
+        SectionMaterialReference: {
             /** Format: uuid */
             referenceId: string;
             /** Format: uuid */
@@ -1247,7 +1247,7 @@ export interface components {
             /** @enum {string} */
             displayMode: "IMAGE" | "PDF" | "DOWNLOAD";
         };
-        I02SectionBody: {
+        CourseSectionBody: {
             /** Format: uuid */
             courseId: string;
             /** Format: uuid */
@@ -1257,7 +1257,7 @@ export interface components {
             title: string;
             chapterTitle?: string;
             bodyMarkdown: string;
-            references: components["schemas"]["I02SectionReference"][];
+            references: components["schemas"]["SectionMaterialReference"][];
             prefetchBytes?: number;
             prev?: {
                 /** Format: uuid */
@@ -1270,15 +1270,15 @@ export interface components {
                 title: string;
             };
         };
-        I02PrefetchTooLarge: {
+        SectionPrefetchTooLarge: {
             /** @constant */
             prefetchOutcome: "TOO_LARGE";
             requiredBytes: number;
             /** Format: uuid */
             contentId: string;
         };
-        I02SectionResponse: components["schemas"]["I02SectionBody"] | components["schemas"]["I02PrefetchTooLarge"];
-        I02Chapter: {
+        CourseSectionResponse: components["schemas"]["CourseSectionBody"] | components["schemas"]["SectionPrefetchTooLarge"];
+        CourseChapter: {
             /** Format: uuid */
             chapterId: string;
             title: string;
@@ -1290,21 +1290,21 @@ export interface components {
                 seq: number;
             }[];
         };
-        I02CourseToc: {
+        CourseOutline: {
             /** Format: uuid */
             courseId: string;
             /** Format: uuid */
             contentId: string;
-            chapters: components["schemas"]["I02Chapter"][];
+            chapters: components["schemas"]["CourseChapter"][];
         };
-        I02CourseDetail: {
+        CourseDetail: {
             /** Format: uuid */
             courseId: string;
             /** Format: uuid */
             contentId: string;
             name: string;
             intro: string;
-            chapters: components["schemas"]["I02Chapter"][];
+            chapters: components["schemas"]["CourseChapter"][];
             materials: {
                 /** Format: uuid */
                 materialId: string;
@@ -1319,12 +1319,12 @@ export interface components {
                 studentCount: number;
             };
         };
-        I02DraftBody: {
+        CourseDraftSectionBody: {
             draftRevision: number;
             bodyMarkdown: string;
-            references: components["schemas"]["I02SectionReference"][];
+            references: components["schemas"]["SectionMaterialReference"][];
         };
-        I02LearningVisit: {
+        LearningVisitRequest: {
             /** Format: uuid */
             visitId: string;
             /** Format: uuid */
@@ -1334,7 +1334,7 @@ export interface components {
             /** Format: uuid */
             sectionId?: string;
         };
-        I02CourseVisitCount: {
+        CourseVisitCount: {
             /** @constant */
             objectType: "course";
             /** Format: uuid */
@@ -1348,44 +1348,44 @@ export interface components {
                 studentVisits: number;
             }[];
         };
-        I02RelatedMaterial: {
+        FeedbackRelatedMaterial: {
             /** Format: uuid */
             materialId: string;
             /** Format: uuid */
             materialVersionId: string;
         };
-        I02FeedbackAssignee: {
+        FeedbackAssignee: {
             /** Format: uuid */
             id: string;
             name: string;
             role: string;
         };
-        I02FeedbackSubmitResult: {
+        FeedbackSubmitResult: {
             /** Format: uuid */
             feedbackId: string;
             /** @constant */
             stage: "pending";
             revision: number;
-            assignee: components["schemas"]["I02FeedbackAssignee"] | null;
+            assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             /** @constant */
             duplicate: false;
         };
         /** @enum {string} */
-        I02ModelOutcome: "PREPARED" | "SUCCEEDED" | "FAILED" | "UNKNOWN";
+        ModelCallOutcome: "PREPARED" | "SUCCEEDED" | "FAILED" | "UNKNOWN";
         /** @enum {string} */
-        I02ModelPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX";
-        I02ModelAttempt: {
+        ModelCallPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX";
+        ModelCallAttempt: {
             /** Format: uuid */
             callId: string;
             provider: string;
             model: string;
             /** @enum {string} */
             operation: "EMBEDDING" | "GENERATION" | "RERANK";
-            purpose: components["schemas"]["I02ModelPurpose"];
+            purpose: components["schemas"]["ModelCallPurpose"];
             /** Format: date-time */
             startedAt: string;
-            outcome: components["schemas"]["I02ModelOutcome"];
+            outcome: components["schemas"]["ModelCallOutcome"];
             latencyMs: number | null;
             inputCount: number | null;
             dimensions: number | null;
@@ -1396,7 +1396,7 @@ export interface components {
             errorCode: string | null;
             retryOfCallId: string | null;
         };
-        I02SubmitFeedback: {
+        SubmitFeedbackRequest: {
             /** @constant */
             targetType: "material";
             /** Format: uuid */
@@ -1414,7 +1414,7 @@ export interface components {
             description: string;
             /** Format: uuid */
             contentId: string;
-            relatedMaterials?: components["schemas"]["I02RelatedMaterial"][];
+            relatedMaterials?: components["schemas"]["FeedbackRelatedMaterial"][];
         } | {
             /** @constant */
             targetType: "chapter";
@@ -1427,7 +1427,7 @@ export interface components {
             contentId: string;
             /** Format: uuid */
             courseId: string;
-            relatedMaterials?: components["schemas"]["I02RelatedMaterial"][];
+            relatedMaterials?: components["schemas"]["FeedbackRelatedMaterial"][];
         } | {
             /** @constant */
             targetType: "section";
@@ -1440,9 +1440,9 @@ export interface components {
             contentId: string;
             /** Format: uuid */
             courseId: string;
-            relatedMaterials?: components["schemas"]["I02RelatedMaterial"][];
+            relatedMaterials?: components["schemas"]["FeedbackRelatedMaterial"][];
         };
-        I02StudentFeedbackDetail: {
+        StudentFeedbackDetail: {
             /** Format: uuid */
             feedbackId: string;
             type: string;
@@ -1450,7 +1450,7 @@ export interface components {
             revision: number;
             /** @enum {string} */
             targetType: "course" | "chapter" | "section" | "material";
-            assignee: components["schemas"]["I02FeedbackAssignee"] | null;
+            assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
                 result: string;
@@ -1488,7 +1488,7 @@ export interface components {
                 visibleReasonSummary: string;
             }[];
         };
-        I02HandlerFeedbackDetail: {
+        HandlerFeedbackDetail: {
             /** Format: uuid */
             feedbackId: string;
             type: string;
@@ -1496,7 +1496,7 @@ export interface components {
             revision: number;
             /** @enum {string} */
             targetType: "course" | "chapter" | "section" | "material";
-            assignee: components["schemas"]["I02FeedbackAssignee"] | null;
+            assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
                 result: string;
@@ -1521,7 +1521,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
-        I02FeedbackDetail: components["schemas"]["I02StudentFeedbackDetail"] | components["schemas"]["I02HandlerFeedbackDetail"] | {
+        FeedbackDetail: components["schemas"]["StudentFeedbackDetail"] | components["schemas"]["HandlerFeedbackDetail"] | {
             /** Format: uuid */
             feedbackId?: string;
             type: string;
@@ -1529,7 +1529,7 @@ export interface components {
             revision?: number;
             /** @enum {string} */
             targetType?: "course" | "chapter" | "section" | "material";
-            assignee: components["schemas"]["I02FeedbackAssignee"] | null;
+            assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
                 result: string;
@@ -1650,8 +1650,8 @@ export interface components {
         UploadId: string;
         IdempotencyKey: string;
         /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
-        I02Limit: number;
-        I02VisitId: string;
+        PageItemLimit: number;
+        MaterialVisitId: string;
     };
     requestBodies: never;
     headers: {
@@ -2901,7 +2901,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["I02Category"][];
+                        items: components["schemas"]["CourseCategory"][];
                     };
                 };
             };
@@ -2913,7 +2913,7 @@ export interface operations {
             query: {
                 categoryId: string;
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
-                limit?: components["parameters"]["I02Limit"];
+                limit?: components["parameters"]["PageItemLimit"];
             };
             header?: never;
             path?: never;
@@ -2929,7 +2929,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["I02DiscoveryCourse"][];
+                        items: components["schemas"]["CourseDiscoveryItem"][];
                     };
                 };
             };
@@ -2954,7 +2954,7 @@ export interface operations {
                 keyword?: string;
                 cursor?: string;
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
-                limit?: components["parameters"]["I02Limit"];
+                limit?: components["parameters"]["PageItemLimit"];
             };
             header?: never;
             path?: never;
@@ -2970,7 +2970,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["I02PublicCourse"][];
+                        items: components["schemas"]["PublicCourse"][];
                         nextCursor?: string;
                     };
                 };
@@ -3022,7 +3022,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["I02SearchCourse"][];
+                        items: components["schemas"]["CourseSearchResult"][];
                         page: number;
                         size: number;
                         total: number;
@@ -3077,7 +3077,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["I02CourseDetail"];
+                    "application/json": components["schemas"]["CourseDetail"];
                 };
             };
             /** @description Invalid request */
@@ -3122,7 +3122,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["I02CourseToc"];
+                    "application/json": components["schemas"]["CourseOutline"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3162,7 +3162,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["I02SectionResponse"];
+                    "application/json": components["schemas"]["CourseSectionResponse"];
                 };
             };
             /** @description Authorized and current; no response body or access event. */
@@ -3227,7 +3227,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["I02DraftBody"];
+                    "application/json": components["schemas"]["CourseDraftSectionBody"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3260,7 +3260,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["I02DraftBody"];
+                "application/json": components["schemas"]["CourseDraftSectionBody"];
             };
         };
         responses: {
@@ -3271,7 +3271,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["I02DraftBody"];
+                    "application/json": components["schemas"]["CourseDraftSectionBody"];
                 };
             };
             /** @description Invalid request */
@@ -3314,7 +3314,7 @@ export interface operations {
         parameters: {
             query: {
                 contentId: string;
-                visitId?: components["parameters"]["I02VisitId"];
+                visitId?: components["parameters"]["MaterialVisitId"];
             };
             header?: never;
             path: {
@@ -3379,7 +3379,7 @@ export interface operations {
                 source?: "COURSE_PAGE" | "SECTION_PAGE" | "REFERENCE" | "DIRECT_LINK";
                 courseId?: string;
                 sectionId?: string;
-                visitId?: components["parameters"]["I02VisitId"];
+                visitId?: components["parameters"]["MaterialVisitId"];
             };
             header?: never;
             path: {
@@ -3446,7 +3446,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["I02LearningVisit"];
+                "application/json": components["schemas"]["LearningVisitRequest"];
             };
         };
         responses: {
@@ -3510,7 +3510,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["I02CourseVisitCount"];
+                    "application/json": components["schemas"]["CourseVisitCount"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3540,7 +3540,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["I02SubmitFeedback"];
+                "application/json": components["schemas"]["SubmitFeedbackRequest"];
             };
         };
         responses: {
@@ -3551,7 +3551,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["I02FeedbackSubmitResult"];
+                    "application/json": components["schemas"]["FeedbackSubmitResult"];
                 };
             };
             /** @description Invalid request */
@@ -3607,7 +3607,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["I02FeedbackDetail"];
+                    "application/json": components["schemas"]["FeedbackDetail"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -3630,8 +3630,8 @@ export interface operations {
                 from: string;
                 to: string;
                 model?: string;
-                purpose?: components["schemas"]["I02ModelPurpose"];
-                outcome?: components["schemas"]["I02ModelOutcome"];
+                purpose?: components["schemas"]["ModelCallPurpose"];
+                outcome?: components["schemas"]["ModelCallOutcome"];
             };
             header?: never;
             path?: never;
@@ -3697,8 +3697,8 @@ export interface operations {
                 from: string;
                 to: string;
                 model?: string;
-                purpose?: components["schemas"]["I02ModelPurpose"];
-                outcome?: components["schemas"]["I02ModelOutcome"];
+                purpose?: components["schemas"]["ModelCallPurpose"];
+                outcome?: components["schemas"]["ModelCallOutcome"];
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
@@ -3717,7 +3717,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["I02ModelAttempt"][];
+                        items: components["schemas"]["ModelCallAttempt"][];
                         page: number;
                         size: number;
                         total: number;

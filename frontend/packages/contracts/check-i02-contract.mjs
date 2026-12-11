@@ -50,13 +50,13 @@ function matches(shape, value) {
 }
 
 for (const [name, schema] of [
-  ["section", "I02SectionResponse"],
-  ["tooLarge", "I02SectionResponse"],
-  ["learningVisit", "I02LearningVisit"],
-  ["courseWithZero", "I02DiscoveryCourse"],
-  ["courseUnknown", "I02DiscoveryCourse"],
-  ["feedback", "I02SubmitFeedback"],
-  ["embedding", "I02ModelAttempt"],
+  ["section", "CourseSectionResponse"],
+  ["tooLarge", "CourseSectionResponse"],
+  ["learningVisit", "LearningVisitRequest"],
+  ["courseWithZero", "CourseDiscoveryItem"],
+  ["courseUnknown", "CourseDiscoveryItem"],
+  ["feedback", "SubmitFeedbackRequest"],
+  ["embedding", "ModelCallAttempt"],
 ]) {
   assert.ok(
     matches(spec.components.schemas[schema], named[name]),
@@ -65,21 +65,21 @@ for (const [name, schema] of [
 }
 
 assert.equal(
-  matches(spec.components.schemas.I02SectionResponse, {
+  matches(spec.components.schemas.CourseSectionResponse, {
     ...named.tooLarge,
     bodyMarkdown: "Truncated",
   }),
   false,
 );
 assert.equal(
-  matches(spec.components.schemas.I02PublicCourse, {
+  matches(spec.components.schemas.PublicCourse, {
     ...named.courseUnknown,
     match: { kind: "MATERIAL", excerpt: "Hidden" },
   }),
   false,
 );
 assert.equal(
-  matches(spec.components.schemas.I02LearningVisit, {
+  matches(spec.components.schemas.LearningVisitRequest, {
     ...named.learningVisit,
     actorId: named.learningVisit.visitId,
   }),
@@ -112,7 +112,7 @@ for (const { path, redirect } of [boundaries.referenceOpen, boundaries.materialO
 }
 assert.deepEqual(spec.paths["/public/courses"].get.security, []);
 assert.equal(spec.components.parameters.PageSize.schema.maximum, undefined);
-assert.equal(spec.components.parameters.I02Limit.schema.maximum, undefined);
+assert.equal(spec.components.parameters.PageItemLimit.schema.maximum, undefined);
 
 const run = fixtureApi({ named });
 const key = named.section;

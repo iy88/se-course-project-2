@@ -1,4 +1,4 @@
-import { i02AdminPaths } from "@project2/api-client";
+import { adminFeaturePaths } from "@project2/api-client";
 import type { ComponentType } from "react";
 import { NotFoundPage } from "@project2/ui/not-found-page";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -251,10 +251,10 @@ const fallbackRoute = createRoute({
   ),
 });
 
-type I02AdminPages = Partial<Record<(typeof i02AdminPaths)[number], ComponentType>>;
+type AdminFeaturePages = Partial<Record<(typeof adminFeaturePaths)[number], ComponentType>>;
 
-function i02AdminRoutes(pages: I02AdminPages) {
-  return i02AdminPaths.flatMap((path) => {
+function createAdminFeatureRoutes(pages: AdminFeaturePages) {
+  return adminFeaturePaths.flatMap((path) => {
     const Page = pages[path];
     return Page
       ? [
@@ -274,7 +274,7 @@ function i02AdminRoutes(pages: I02AdminPages) {
   });
 }
 
-export function createAppRouter(queryClient: QueryClient, pages: I02AdminPages = {}) {
+export function createAppRouter(queryClient: QueryClient, pages: AdminFeaturePages = {}) {
   const routeTree = rootRoute.addChildren([
     indexRoute,
     signInRoute,
@@ -287,7 +287,7 @@ export function createAppRouter(queryClient: QueryClient, pages: I02AdminPages =
     applicationsRoute,
     applicationDetailRoute,
     inviteTeacherRoute,
-    ...i02AdminRoutes(pages),
+    ...createAdminFeatureRoutes(pages),
     fallbackRoute,
   ]);
   return createRouter({

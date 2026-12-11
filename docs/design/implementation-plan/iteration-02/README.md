@@ -58,7 +58,7 @@
 
 ## 共享基线的接入
 
-- 后端在 `backend/i02-contracts` 提供 Java 端口和事件负载；不向 `backend-core` 加课程业务类型，不注册虚假的生产实现。索引执行仍复用既有 `MessageEnvelope`，不另造信封。
+- 后端在 `backend/course-contracts` 提供 Java 端口和事件负载；不向 `backend-core` 加课程业务类型，不注册虚假的生产实现。索引执行仍复用既有 `MessageEnvelope`，不另造信封。
 - OpenAPI 的 I02 路径标为 `x-iteration: I02`、`x-implementation-status: planned`，并生成 TypeScript。各业务切片验收后由共享文件负责人改对应实现标识。前端路由接入需要真实页面传入；不给当前用户挂占位页面或无效菜单。
 - 业务端 `createAppRouter` 接收课程主页与节页面，Dashboard 接收发现组件；管理端 `createAppRouter` 接收课程审核、资料、反馈和模型用量页面。课程链接和正式引用地址由 `@project2/api-client` 的共用函数构建，不在两边重复拼路径。
 - 执行 `pnpm check:contracts` 验证生成类型、I01 回归和 I02 夹具。前端可在测试时使用同源 test double，覆盖预取预算、复校验、302 与访问重放；它不进入生产依赖。跨域库表及 Flyway 新迁移仍由各切片实现。以 main 已有 V1–V7 为基线，预留 01：V8–V19、02：V20–V31、03：V32–V43、04：V44–V55；依赖多切片表的后置约束从 V56 起集中登记。编号只预留，不提交空迁移；共享环境从完整候选按序迁移，独立切片验收使用各自新库。

@@ -1,4 +1,4 @@
-package io.github.iy88.project2.i02;
+package io.github.iy88.project2.contracts.course;
 
 import java.util.List;
 import java.util.UUID;
