@@ -1,0 +1,60 @@
+# I02 实现契约封板清单
+
+本清单覆盖 [I02 四个业务切片](README.md)，不改变分工、联调顺序或业务规则。**以下是按当前 main 和 #83 核对的覆盖差异，不是已封板声明。** 详细设计若与 I02 已确认口径冲突，须在同一契约变更中对齐，不让切片自行选版本。袁尚峰统一维护共享文件；提供方和消费方核对同一案例。
+
+## 开工凭据
+
+| 类别 | 交付形式 | 完成条件 |
+| --- | --- | --- |
+| HTTP 及前端接缝 | OpenAPI、生成 TS 类型、共享组件 props／回调、正反例 | 每个任务卡里的入口逐一归属；方法、路径、身份、请求与响应、错误、幂等／分页明确；已上线接口兼容；不以说明文档替代生成类型 |
+| 持久化 | 逐表规格与迁移清单，含 PG、ES 持久投影、浏览器存储及 OSS 对象边界 | 表及投影唯一写入方；列、类型、空值／默认、PK/FK/unique/check、索引、生命周期、锁序与迁移前置明确。依赖未落地的跨模块 FK 后置；禁止两人各写同一表或同一迁移 |
+| 跨模块端口 | `backend/course-contracts` 中实际 Java 签名，及已存在的公共运行时端口 | 提供／消费、字段类型与可空、空与失败、调用方事务／锁、版本、幂等、批量和顺序均有单一约定；不跨模块直查私表，不让消费方自行发明 DTO |
+| MQ | 复用现有信封、路由及 Outbox；列出 I02 生产者／消费者和实际负载 | 每个事件／任务的目的地与版本、分片键、最小载荷、提交／ACK、重复、过期及重试可复验；不传私有原文／凭据 |
+| Redis | 记录 I02 每个实际使用的现有或新增键形态 | 所属模块、命名空间、键维度、值类型、TTL、原子性与故障行为明确；不用的能力明确记为不新增，不把 PG 权威业务状态平移进 Redis |
+| 独立验证 | 同一合成夹具供提供方和消费方使用；独立启动脚本／测试入口 | 前端能模拟每个所需 HTTP；后端能通过测试替身验证跨模块与依赖动作；跨模块真实事务与外部依赖验收仍按原计划，不把替身当生产验证 |
+
+## 替身、临时逻辑与调试数据
+
+- 前端用同源 HTTP 替身，后端用测试装配注入固定返回或可断言的模拟端口。数据库写入、Redis 键与 TTL、MQ 发布和持久化／ACK 等分别模拟并断言；用真实数据库验证本切片自行拥有的约束与迁移。保留正向、权限拒绝、版本失效、重放和依赖失败样例。
+- 仅测试源集中的固定替身、合成夹具或模拟行为可提交 Git，临时替身标 `TODO` 并指向对应端口／任务；真实接线时移除临时联调替身，不删除用于回归的契约测试。不注册生产 placeholder 模块，不提交业务路径里写死的结果或绕过授权、落库、MQ 等行为的临时代码。确需临时写死结果，只在未提交的本地调试副本使用。
+- 没有创建／修改入口时，可在个人临时测试库用本地 SQL 写调试数据，遵守约定的键和状态。调试 seed 与数据不入 Git，不进入生产逻辑、正式迁移或交付包；不复用环境凭据。受控测试夹具另归测试源集。
+- 缺未定义或冲突的契约，按现有规则登记缺口，只暂停依赖该契约的实现；不以 TODO、默认值、私有临时接口代替契约。契约未封板不能宣称相关切片可由替身完整验证。
+
+## 已核对的接口覆盖
+
+当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **17** 个操作均为 planned。以下是已登记路线，不是全部 I02 API：
+
+- `GET /public/course-categories`（`listPublicCourseCategories`）
+- `GET /public/course-discovery`（`discoverCourses`）
+- `GET /public/courses`（`searchPublicCourses`）
+- `GET /courses`（`searchCourses`）
+- `GET /courses/{courseId}`（`getCourse`）
+- `GET /courses/{courseId}/toc`（`getCourseToc`）
+- `GET /courses/{courseId}/sections/{sectionId}`（`getCourseSection`）
+- `GET /courses/{courseId}/draft/sections/{sectionId}/body`（`getDraftSectionBody`）
+- `PUT /courses/{courseId}/draft/sections/{sectionId}/body`（`saveDraftSectionBody`）
+- `GET /courses/{courseId}/sections/{sectionId}/references/{referenceId}/open`（`openSectionReference`）
+- `GET /materials/{materialId}/open`（`openMaterial`）
+- `POST /learning/visits`（`recordLearningVisit`）
+- `GET /courses/{courseId}/visit-count`（`getCourseVisitCount`）
+- `POST /feedbacks`（`submitFeedback`）
+- `GET /feedbacks/{feedbackId}`（`getFeedback`）
+- `GET /admin/llm-calls/summary`（`summarizeModelCalls`）
+- `GET /admin/llm-calls`（`listModelCalls`）
+
+已在详细设计定义、但未出现在上面 I02 OpenAPI 清单中的例子：01 的草稿绑定保存、送审、审核决定；02 的上传确认、版本送审、撤下确认；04 的本人学习记录、反馈列表／处理、节和资料访问统计。逐项核对 [课程接口](../../detailed-design/interfaces/API-课程模块.md)、[资料接口](../../detailed-design/interfaces/API-资料模块.md)、[反馈接口](../../detailed-design/interfaces/反馈处理.md)、[学习统计接口](../../detailed-design/interfaces/学习统计.md) 和任务卡，补齐正式规范及测试替身，而不是凭接口编号推断路径。
+
+## 已确认的封板缺口
+
+| 范围 | 已有 | 待封板 |
+| --- | --- | --- |
+| 01 课程 | KD-01 已定义课程、内容版本、章／节、绑定、审核的关系；分类／标签有正式实体 | 定稿节引用、目录提案、课程绑定／资料关系的表字段、组合键及物理 FK 前置；登记 01 的逐表迁移 |
+| 02 资料 | KD-02／03 定义版本、原件、审核、提取源块与撤下 | 定稿资材打开事实的物理表、幂等键和批读游标，核对旧 KD-03 的通用 `access_event` 与 I02 的 02 写素材、04 写课程／节边界，不让两条线共同迁移一张表 |
+| 03 检索与模型 | 已有向量快照、ES 可重建投影、`course.search` 信封负载、`model_attempt` 概念和用量字段 | 定稿向量快照源键、执行回执与活动 scope 的列和索引，以及逐索引 ES mapping／权限字段。核对资料索引与清理的精确路由、负载及消费者；不可复用 `course.search` 代替资料契约 |
+| 04 反馈和统计 | 概念表包含 feedback 系列、去重、累计、学习记录；已有跨切片事件批读及课程数端口 | 补齐课程／节事件及各聚合的键、角色快照、重放去重、水位与来源；以 I02 的资料 302 口径更正旧文档差异。独立验证 04 聚合不写资料表 |
+| 公共端口 | 已有 Course／Material／Learning／Feedback／Publication／ModelUsage Java 端口；#83 补激活复核和全窗口聚合 | 方法级落清完整输入、输出和失败；例如 ST-06 按供应商＋模型分组，#83 的内部 ModelTotals 当前只带模型 ID，尚需对齐。共享上传、renderer、反馈及发现组件的实际 TypeScript 接缝也纳入 |
+| MQ／Redis | 已有公共 RabbitMQ 拓扑、Outbox、ACK／重投语义及公共 Redis 命名空间 | 列出 I02 每条实际任务的队列／路由与负载；从切片调用点确认实际使用的限流和缓存键、TTL、原子操作与故障行为。不得把 QA 专用上下文／SSE 键当成 I02 交付，也不为填表新增无用途 Redis 键 |
+
+## 一项怎样算封板
+
+逐项在规格中标出唯一写入人、实现任务、契约来源和可执行测试入口。没有定义的项目保留缺口，不标通过。重新核对 OpenAPI 及生成类型、Flyway 顺序、跨模块编译、测试替身隔离，以及按切片从 UI 至存储的独立验证；真实依赖测试仍采用原有验收要求。
