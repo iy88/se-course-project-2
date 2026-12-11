@@ -1,6 +1,6 @@
 # I02 联调样例
 
-适用 [公共契约](00-public-contract.md)。下列是生产方和消费方共享的最小样例，ID 是不透明值；样例中的短 ID 只作示意。新增线格式在各切片首批实现时同步 OpenAPI、类型与契约测试。
+适用 [公共契约](00-public-contract.md)。下列是生产方和消费方共享的最小样例，ID 是不透明值；样例中的短 ID 只作示意。跨切片新增线格式由共享基线统一同步 OpenAPI、类型与契约测试，核对 [调用契约](cross-slice-contracts.md)。
 
 ## 发布核验（01／02 ↔ 03）
 
@@ -16,6 +16,16 @@
 成功例：`{kind:"COURSE",subjectId:"c1",candidateId:"p9",publicationEpoch:7,attempt:2,inputDigest:"sha256:example",outcome:"VERIFIED",modelGeneration:"g2",vectorDimensions:1024,indexScope:"p9-g2",expectedDocumentCount:20,actualDocumentCount:20,verificationDigest:"sha256:checked"}`。资料失败例：`{kind:"MATERIAL",subjectId:"m1",candidateId:"mv4",publicationEpoch:4,attempt:3,inputDigest:"sha256:example",sourceRevision:8,fileSetFingerprint:"sha256:file",outcome:"RETRIES_EXHAUSTED",failureCode:"INDEX_DEPENDENCY_UNAVAILABLE"}`。失败不带原始依赖错误或已核验 scope。例中维度不是配置默认值。
 
 验收：epoch 7/attempt 2 成功回执在 epoch 8 或 attempt 3 到达时不生效；同一成功回执重放不重复切换；重试耗尽不影响旧线上版。以测试时钟模拟暂态失败，首次执行之外最多自动重试三次，等待分别为 5／30／120 秒；耗尽失败，旧版不受影响。冲突和作废不生成新的自动重试。
+
+## 跨切片接口验收
+
+| 边界 | 共用输入 | 两边共同断言 |
+| --- | --- | --- |
+| 上传／草稿（02 → 01） | 已确认原件对应 `{materialId:"m1",logicalFileId:"f1",fileName:"讲义.pdf",mediaType:"application/pdf"}`；另一个文件失败 | 01 只插成功项；待审草稿可保存，未成为可用版前不激活课程；换资料版本不重写逻辑引用。 |
+| 发布／检索（01／02 ↔ 03） | 新资料无上线绑定；课程 A 上线后新增真实节绑定；旧 attempt 1 晚于 attempt 2 | 资料本身可先激活，绑定前不被搜到；绑定后无需重算资料向量；旧回执及重复清理不影响新版。 |
+| 阅读／打开／统计（01 → 04、02 → 04） | c1/p7/s1/r42 已预取；随后材料换版或课程下线；相同 visitId 重放 | 乐观渲染无媒体请求；当前引用跟随新可用原件，失效课程不签发；成功跳转的访问事实只提交一次，OSS 后续失败不补记不撤销。 |
+| 发现／模型用量（04 ↔ 03） | c1 权威人数 0、c2 无可信结果；两条真实尝试及一次未出站重播 | c1 显示 0，c2 不显示数；汇总覆盖全时间窗而非当前页，重播不计，已有供应商用量不因本地校验失败而丢弃。 |
+| 反馈（01／02 ↔ 04） | 提交后维护人变更，且 M-06 提交不同资料的 feedbackId | 处理时用当前维护资格；关联不匹配的送审 422，不写候选关联，FB-03 不展示审核内部原文。 |
 
 ## 正文引用与字节预算（01／04）
 

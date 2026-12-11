@@ -2,18 +2,20 @@
 
 适用 [I02 执行计划](README.md)。已有 [课程 API](../../detailed-design/interfaces/API-课程模块.md)、[资料 API](../../detailed-design/interfaces/API-资料模块.md) 和 [学习统计 API](../../detailed-design/interfaces/学习统计.md) 的编号、通用会话、错误信封与幂等约定继续有效。下文新增的线格式和错误码由本 PR 评审并统一落到 OpenAPI 和共享样例，作为四条实现线的共同开工基线，不得由各切片各自定一份。已发布接口不得静默破坏。ID 用服务端生成的不透明值，时间用带时区的 ISO 8601；大整数沿用仓库 JSON 约定。HTTP 错误沿用 {code,message,details?,traceId?}，使用同源 Cookie 和现有 CSRF 保护；公开端点无调用者个性化字段，不复用登录响应缓存；涉及访问确认或 OSS 短签的响应不得共享缓存。客户端不传角色、权限结论、账户 ID、存储地址或向量。
 
+[跨切片调用契约](cross-slice-contracts.md) 固定各端口的输入输出、时点、失败处理和组件边界；切片内部不另写公共约定。
+
 ## 1. 权威数据与提供/消费边界
 
 | 端口（逻辑名） | 提供 → 消费 | 最小输入 / 输出 |
 | --- | --- | --- |
 | CoursePublication | 01 → 03 | 按 courseId、candidateContentId、publicationEpoch、expectedPublishedContentId（首发/重发可空）读取冻结元数据、章节目录、节正文、稳定 ID、目录提案修订和输入摘要；不得读其他草稿。 |
-| CourseBindings | 01 → 02/03/04 | 按 courseId/contentId 或 materialVersionId 批量返回实际有效的课程、节和绑定。验证候选/撤下影响使用独立的带事务复核方法；公开读无候选内容。 |
+| CourseBindings | 01 → 02/03/04 | 按 courseId/contentId 或逻辑 materialId 批量返回实际有效的课程、节和绑定。绑定不固化资料版本；02 的活动资料投影将 materialVersionId 对应到 materialId。验证候选/撤下影响使用独立事务端口；公开读无候选内容。 |
 | MaterialFile | 02 → 01/04 | resolveForDraft 校验调用者、绑定限制和逻辑文件归属；resolvePublished 校验有效绑定、当前资料版本与唯一确认原件；校验后签短期 GET。只返回必要身份、MIME 和签发信息。 |
 | MaterialPublication | 02 → 03 | 复用 readBlocksForPublication 和活动提取读取；返回 materialId、materialVersionId、sourceRevision、publicationEpoch、fileSetFingerprint、稳定块编号、文本及定位；缺块或来源不同不能部分发布。 |
 | IndexVerified | 03 → 01/02 | 候选标识、执行 attempt、模型代/维度、输入摘要、ES scope、预期/实际文档数与校验摘要；仅表示已核验。01 切课程指针，02 切资料指针；03 不直接写业务表。 |
 | CourseRead / SectionRead | 01 → 04 | 01 实现 C-03、线上 TOC、C-04 正常读、预取和复校验；04 消费 GET，不另写一套读接口。 |
 | MaterialOpenContext | 01 → 02 | 按已登录调用者与 courseId/contentId/sectionId/referenceId 解析当前有效节引用和绑定；只查询，不签发或记数。02 拥有两个正式打开 HTTP 入口。 |
-| LearningAccess / CourseCounts | 02 → 04；04 → 03 | 02 按打开契约持久化唯一资料访问事实；04 独占课程／节确认及全部聚合，按 courseIds 批量提供 studentCount、asOf。不返回账号列表或个人记录。 |
+| LearningAccess / CourseCounts | 02 → 04；04 → 01/03 | 02 按打开契约持久化唯一资料访问事实；04 独占课程／节确认及全部聚合，按 courseIds 批量提供 studentCount、asOf。不返回账号列表或个人记录。 |
 | ModelAttemptUsage | 03 → 04 | 每次实际模型出站尝试的模型 ID、用途、状态及供应商用量；管理端聚合和明细共用同一批读取条件。详见 [模型用量契约](06-model-usage.md)。 |
 | MaintainerLookup | 01/02 → 04 | 按可访问目标返回合格当前维护人和版本信息；写反馈复核，处理动作重新授权。02 只提供资料纠错入口和证据端口；04 拥有共用表单、反馈 API 和处理流程，不写资料版本。 |
 
@@ -26,7 +28,7 @@
 - C-07 保存结构时保留仍存在的 sectionId 的正文和绑定，移动节不产生新 ID；删除节要原子删本候选的绑定和引用，历史不变。C-08 的课程级绑定依然支持，不能作为节嵌入的替代绑定。
 - 建议新端点 GET/PUT /api/v1/courses/{courseId}/draft/sections/{sectionId}/body。PUT 输入 {draftRevision,bodyMarkdown,references:[{referenceId,logicalFileId,displayMode}]}，成功回 {draftRevision,bodyMarkdown,references}。displayMode 为 IMAGE/PDF/DOWNLOAD，以验证 MIME 限制；受控标记通过 referenceId 引用，不允许原始 HTML、任意 iframe、脚本协议、Base64 或签名 URL。一个 referenceId 在一节内只对应一处标记；多处引用同一文件用不同 referenceId。
 - 正文和引用、实际节绑定在同一草稿事务落库。每条引用必须引用同 contentId/sectionId 的实际 SECTION 类型 course_binding，且逻辑文件属于该行的 materialId；验证/写入使用同一事务，库约束防跨版本/节绑定。插入引用时创建或复用绑定；删最后一个引用不自动删独立绑定；C-08 去掉仍被引用的绑定返回 409 BINDING_STILL_REFERENCED，不写部分结果。否则检索资格、撤下影响和正文能产生三套不同关联。
-- 课程 TOC 使用登录课程读取，输出 {courseId,contentId,chapters:[{chapterId,title,seq,sections:[{sectionId,title,seq}]}]}，不含正文、短签或访问事件；节读 C-04 附同 contentId。前端发现版本不一致即丢弃旧正文/TOC 组合并重新对齐，不把两个版本拼在一起。
+- 课程 TOC 使用登录课程读取，输出 {courseId,contentId,chapters:[{chapterId,title,seq,sections:[{sectionId,title,seq}]}]}，不含正文、短签或访问事件；节读 C-03 与 TOC 透出当前 contentId；C-04 正常／预取在 I02 共用线格式中统一返回同一 contentId，不再同时定义 publishedContentId 别名。前端发现版本不一致即丢弃旧正文/TOC 组合并重新对齐，不把两个版本拼在一起。
 - 正式内嵌 /api/v1/courses/{courseId}/sections/{sectionId}/references/{referenceId}/open?contentId=…&visitId=… 验证会话、当前版本、节和实际绑定；无权或引用不可见 404，缺会话 401，已过期页面的版本错配 409 COURSE_CONTENT_CHANGED。两个打开入口由 02 实现，节引用资格通过 01 的端口获得；02 签发成功并持久化去重的 MATERIAL 访问事实后返回 302 + Location + Cache-Control: private, no-store；服务端生成 URL。管理预览独立验草稿权限，不计数。逻辑文件换版不改 Markdown 或引用 ID；撤下后拒发新签名，已发短签只存活到 TTL。正式入口不得回退到被替换或撤下版。
 
 示例：V1 已上线。编辑者将同一 PDF 加入节 S 的正文两处，保存 R1/R2，形成一条当前草稿 binding B。删除 R1 后 B 仍存在；直接删 B 返回 409；删除 R2 后可显式删 B。整套动作不影响 V1。对 B 的索引归属和撤下影响均用同一条实际绑定。
