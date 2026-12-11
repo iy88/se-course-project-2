@@ -58,7 +58,7 @@
 
 ## 共享基线的接入
 
-全量核对见[契约封板清单](contract-closure-checklist.md)，其中链接 PostgreSQL 表与列、RabbitMQ 路由及 Redis 准入规格。此清单区分契约定义、实际实现和真实依赖验证。
+全量核对见[契约封板清单](contract-closure-checklist.md)，其中链接 PostgreSQL 表与列、RabbitMQ 路由及 Redis 准入规格。各切片负责人在自己的实施任务细化独立验证；共享基线不代替其验收。
 
 - 后端在 `backend/course-contracts` 提供 Java 端口和事件负载；不向 `backend-core` 加课程业务类型，不注册虚假的生产实现。索引执行仍复用既有 `MessageEnvelope`，不另造信封。
 - OpenAPI 的 I02 路径标为 `x-iteration: I02`、`x-implementation-status: planned`，并生成 TypeScript。各业务切片验收后由共享文件负责人改对应实现标识。前端路由接入需要真实页面传入；不给当前用户挂占位页面或无效菜单。
