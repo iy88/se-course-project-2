@@ -22,7 +22,7 @@
 
 ## 已核对的接口覆盖
 
-当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **25** 个操作均为 planned。以下是已登记路线，不是全部 I02 API：
+当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **54** 个操作均为 planned。以下是已登记路线，不是全部 I02 API：
 
 - `GET /public/course-categories`（`listPublicCourseCategories`）
 - `GET /public/course-discovery`（`discoverCourses`）
@@ -50,13 +50,43 @@
 - `PUT /courses/{courseId}/draft/structure`
 - `PUT /courses/{courseId}/draft/bindings`
 
-已在详细设计定义、但未出现在上面 I02 OpenAPI 清单中的例子：01 的草稿读取、课程送审、审核决定；02 的上传开始、版本送审、撤下确认；04 的本人学习记录、反馈列表／处理、节和资料访问统计。逐项核对 [课程接口](../../detailed-design/interfaces/API-课程模块.md)、[资料接口](../../detailed-design/interfaces/API-资料模块.md)、[反馈接口](../../detailed-design/interfaces/反馈处理.md)、[学习统计接口](../../detailed-design/interfaces/学习统计.md) 和任务卡，补齐正式规范及测试替身，而不是凭接口编号推断路径。
+已在详细设计定义、但未出现在上面 I02 OpenAPI 清单中的例子：01 的草稿读取、课程送审、审核决定；02 的上传开始、版本送审、撤下确认；04 的本人学习记录、反馈列表／处理、节和资料访问统计。逐项核对 [课程接口](../../detailed-design/interfaces/API-课程模块.md)、[资料接口](../../detailed-design/interfaces/API-资料模块.md)、[反馈接口](../../detailed-design/interfaces/反馈处理.md)、[学习统计接口](../../detailed-design/interfaces/学习统计.md) 和任务卡，补齐快照、维护待办、分类／标签提案及通知复用等其余接缝，而不是凭接口编号推断路径。
 
 ## 具体补齐
 
 - [资料打开与学习统计表契约](storage-access-contract.md)：分开 02 事实与 04 课程／节确认及聚合。
 - [I02 MQ 与 Redis 契约](runtime-dependencies-contract.md)：已知任务的生产／消费和持久化边界，列出仍需核对的限流配置。
-- 新增 8 个标准 HTTP 路径的 OpenAPI、生成类型和测试替身；替身同时验权限与重放／修订冲突。
+- 在原 17 个操作外新增 37 个 HTTP 操作的 OpenAPI、生成类型和测试替身；替身同时验权限与重放／修订冲突。
+
+- C-09 submit course review：`POST /courses/{courseId}/review-requests`
+- C-10 submit course offline request：`POST /courses/{courseId}/offline-requests`
+- C-11 decide course review：`POST /review-requests/{requestId}/decisions`
+- C-12 withdraw course review：`POST /review-requests/{requestId}/withdraw`
+- M-01 create material and obtain upload ticket：`POST /materials`
+- M-02 create material version：`POST /materials/{materialId}/versions`
+- M-03 issue or replace file upload：`POST /material-versions/{versionId}/files`
+- M-06 submit material version：`POST /material-versions/{versionId}/submit`
+- M-07 withdraw material version：`POST /material-versions/{versionId}/withdraw`
+- M-08 record material review; approval waits for index verification：`POST /material-reviews/{versionId}/decision`
+- M-17 read material management projection：`GET /materials/{materialId}/management`
+- M-15 change material maintainer：`PUT /materials/{materialId}/maintainer`
+- M-09 request material takedown：`POST /materials/{materialId}/takedown-requests`
+- M-10 read current takedown impact：`GET /materials/{materialId}/takedown-requests/{requestId}/impact`
+- M-11 confirm takedown impact：`POST /takedown-requests/{requestId}/confirmation`
+- M-12 decide material takedown：`POST /takedown-requests/{requestId}/decisions`
+- M-13 withdraw material takedown：`POST /takedown-requests/{requestId}/withdraw`
+- C-05 read authoring draft：`GET /courses/{courseId}/draft`
+- C-15 change course maintainers：`PUT /courses/{courseId}/maintainers`
+- M-18 inspect material extraction：`GET /materials/{materialId}/extraction`
+- M-19 retry material extraction：`POST /material-versions/{versionId}/extraction/retry`
+- FB-02 list my feedback：`GET /feedbacks`
+- FB-04 reopen replied feedback by submitter：`POST /feedbacks/{feedbackId}/disputes`
+- FB-05 record a feedback conclusion：`POST /feedbacks/{feedbackId}/conclusions`
+- FB-06 transfer or assign feedback：`POST /feedbacks/{feedbackId}/assignment`
+- FB-07 list assigned or fallback feedback：`GET /feedback-inbox`
+- FB-09 accept feedback for processing：`POST /feedbacks/{feedbackId}/acceptance`
+- ST-01 read own course and material activity; I02 question lists stay empty：`GET /me/learning-records`
+- ST-05 read aggregate statistics; I02 question count is zero：`GET /admin/statistics`
 
 ## 已确认的封板缺口
 

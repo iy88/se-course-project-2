@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { businessFixture } from "./test/i02-business-fixture.mjs";
+import { fixedBoundaries } from "./test/i02-static-boundaries.mjs";
 import { fixtureApi } from "./test/i02-fixture-api.mjs";
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -36,6 +37,10 @@ function matches(shape, value) {
       return Array.isArray(value) && value.every((item) => matches(shape.items, item));
     case "integer":
       return Number.isSafeInteger(value) && value >= (shape.minimum ?? Number.MIN_SAFE_INTEGER);
+    case "number":
+      return (
+        typeof value === "number" && Number.isFinite(value) && value >= (shape.minimum ?? -Infinity)
+      );
     case "string":
       return (
         typeof value === "string" &&
@@ -241,3 +246,20 @@ assert.deepEqual(
   business({ method: "POST", pathname: confirmPath, body: w.confirm }).body,
   w.confirmed,
 );
+
+const extraFixtures = fixedBoundaries(named.additionalBoundaries);
+for (const sample of named.additionalBoundaries) {
+  const operation = spec.paths[sample.path][sample.method.toLowerCase()];
+  assert.equal(operation["x-iteration"], "I02");
+  assert.equal(extraFixtures({ ...sample, authenticated: false }).status, 401);
+  const actual = extraFixtures(sample);
+  assert.equal(actual.status, sample.status);
+  const wire = operation.responses[sample.status].content["application/json"].schema;
+  assert.ok(matches(wire, actual.body), operation.operationId);
+  if (sample.request !== undefined) {
+    assert.ok(
+      matches(operation.requestBody.content["application/json"].schema, sample.request),
+      operation.operationId,
+    );
+  }
+}
