@@ -20,11 +20,11 @@ public interface ModelUsagePort {
 
     record AttemptPage(List<Attempt> items, long total, String nextCursor, Instant asOf) { }
 
-    record UsageTotals(long sentCount, long succeededCount, long failedCount, long unknownOutcomeCount,
+    record UsageTotals(long preparedCount, long sentCount, long succeededCount, long failedCount, long unknownOutcomeCount,
             long retryCount, Long knownTokensIn, Long knownTokensOut, Long knownTotalTokens,
             long unknownUsageCount) { }
 
-    record ModelTotals(String model, UsageTotals totals) { }
+    record ModelTotals(String provider, String model, UsageTotals totals) { }
 
     record Summary(Instant asOf, UsageTotals totals, List<ModelTotals> byModel) { }
 
