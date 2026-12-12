@@ -9,6 +9,9 @@ public interface PublicCourseTagPort {
 
     record Page(List<CoursePorts.DirectoryEntry> items, String nextCursor) { }
 
-    /** Returns distinct entries in ascending ID order. Cursors are scoped to the filter category. */
+    /**
+     * Returns distinct entries in ascending ID order. Cursors are scoped to the filter category.
+     * Renames become visible under the same ID once publication commits the new directory name.
+     */
     Page list(Filter filter);
 }

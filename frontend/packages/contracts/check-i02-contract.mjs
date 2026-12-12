@@ -79,6 +79,18 @@ assert.deepEqual(
 assert.deepEqual(Object.keys(publicCourseTags.responses), ["200", "400", "503"]);
 const publicTagPage = spec.components.schemas.PublicCourseTagPage;
 assert.ok(matches(publicTagPage, { items: [] }));
+const { proposedName, approvedPendingIndex, publicationFailed, publicationCommitted } =
+  named.publicTagRename;
+for (const page of [approvedPendingIndex, publicationFailed, publicationCommitted]) {
+  assert.ok(matches(publicTagPage, page));
+  assert.equal(page.items.length, 1);
+}
+assert.notEqual(approvedPendingIndex.items[0].name, proposedName);
+assert.deepEqual(publicationFailed, approvedPendingIndex);
+assert.deepEqual(publicationCommitted.items[0], {
+  ...approvedPendingIndex.items[0],
+  name: proposedName,
+});
 assert.ok(!matches(publicTagPage, { items: [{ tagId: "invalid", name: "Invalid" }] }));
 assert.ok(
   !matches(publicTagPage, {

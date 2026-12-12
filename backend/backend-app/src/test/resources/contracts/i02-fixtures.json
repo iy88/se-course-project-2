@@ -1,5 +1,32 @@
 {
   "named": {
+    "publicTagRename": {
+      "proposedName": "机器学习基础",
+      "approvedPendingIndex": {
+        "items": [
+          {
+            "tagId": "00000000-0000-4000-8000-000000000021",
+            "name": "机器学习"
+          }
+        ]
+      },
+      "publicationFailed": {
+        "items": [
+          {
+            "tagId": "00000000-0000-4000-8000-000000000021",
+            "name": "机器学习"
+          }
+        ]
+      },
+      "publicationCommitted": {
+        "items": [
+          {
+            "tagId": "00000000-0000-4000-8000-000000000021",
+            "name": "机器学习基础"
+          }
+        ]
+      }
+    },
     "section": {
       "courseId": "00000000-0000-4000-8000-000000000001",
       "contentId": "00000000-0000-4000-8000-000000000002",

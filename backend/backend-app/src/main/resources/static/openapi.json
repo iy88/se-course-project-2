@@ -6676,7 +6676,7 @@
           }
         },
         "x-iteration": "I02",
-        "description": "Lists currently approved and enabled tags used by at least one currently public course in the selected category, or across all public courses when categoryId is omitted. Items are distinct and ordered by tagId ascending. The cursor is bound to the category scope. Search keywords and other selected tags do not constrain this list.",
+        "description": "Lists active tags used by at least one public course in the category, or across all public courses when categoryId is omitted. A rename becomes visible under the same tagId after the publication transaction commits the new directory name. Pending approval, approval awaiting indexing, and failed publication still return the previous name. Items are distinct and sorted by tagId ascending. Cursors are bound to the category scope. Keywords and selected tags do not constrain the options.",
         "parameters": [
           {
             "in": "query",
