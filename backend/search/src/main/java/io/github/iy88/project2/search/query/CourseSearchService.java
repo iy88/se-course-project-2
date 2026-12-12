@@ -245,6 +245,23 @@ public final class CourseSearchService {
         return results;
     }
 
+    private Map<UUID, MaterialPorts.ActiveMaterial> currentMaterials(List<UUID> materialIds) {
+        if (materialIds.isEmpty()) {
+            return Map.of();
+        }
+        List<MaterialPorts.ActiveMaterial> activeMaterials;
+        try {
+            activeMaterials = materials.activeProjection(materialIds);
+        } catch (RuntimeException failure) {
+            throw new SearchExceptions.SearchUnavailable(failure);
+        }
+        Map<UUID, MaterialPorts.ActiveMaterial> materialMap = new HashMap<>();
+        for (MaterialPorts.ActiveMaterial material : activeMaterials) {
+            materialMap.put(material.materialId(), material);
+        }
+        return materialMap;
+    }
+
     private Verified verify(CoursePorts port, List<SearchCandidate> candidates, UUID categoryId,
             List<UUID> tags, boolean authenticated) {
         List<UUID> courseIds = candidates.stream().map(candidate -> candidate.course().active().courseId()).toList();
@@ -265,6 +282,7 @@ public final class CourseSearchService {
             bindings.add(new MaterialBinding(binding.section().courseId(), binding.section().contentId(),
                     binding.section().sectionId(), binding.materialId()));
         }
+        var currentVersions = currentMaterials(materialIds);
         List<SearchCandidate> verified = new ArrayList<>();
         int dropped = 0;
         for (SearchCandidate candidate : candidates) {
@@ -275,7 +293,7 @@ public final class CourseSearchService {
                 dropped++;
                 continue;
             }
-            if (!verifyEvidence(candidate, bindings, authenticated)) {
+            if (!verifyEvidence(candidate, bindings, currentVersions, authenticated)) {
                 dropped++;
                 continue;
             }
@@ -286,10 +304,15 @@ public final class CourseSearchService {
     }
 
     private static boolean verifyEvidence(SearchCandidate candidate, Set<MaterialBinding> bindings,
-            boolean authenticated) {
+            Map<UUID, MaterialPorts.ActiveMaterial> currentVersions, boolean authenticated) {
         PathCandidate evidence = candidate.evidence();
         if ("MATERIAL".equals(evidence.documentKind())) {
-            return authenticated && evidence.materialId() != null && evidence.materialVersionId() != null
+            if (!authenticated || evidence.materialId() == null) {
+                return false;
+            }
+            var current = currentVersions.get(evidence.materialId());
+            return current != null && current.materialVersionId().equals(evidence.materialVersionId())
+                    && current.publicationEpoch() == evidence.materialEpoch()
                     && evidence.sectionId() != null
                     && bindings.contains(new MaterialBinding(candidate.course().active().courseId(),
                             candidate.course().active().contentId(), evidence.sectionId(),
@@ -323,16 +346,7 @@ public final class CourseSearchService {
             return List.of();
         }
         List<UUID> materialIds = bindings.stream().map(CoursePorts.Binding::materialId).distinct().toList();
-        List<MaterialPorts.ActiveMaterial> activeMaterials;
-        try {
-            activeMaterials = materials.activeProjection(materialIds);
-        } catch (RuntimeException failure) {
-            throw new SearchExceptions.SearchUnavailable(failure);
-        }
-        Map<UUID, MaterialPorts.ActiveMaterial> materialMap = new HashMap<>();
-        for (MaterialPorts.ActiveMaterial material : activeMaterials) {
-            materialMap.put(material.materialId(), material);
-        }
+        var materialMap = currentMaterials(materialIds);
         Map<UUID, ActiveScopeReader.ExpectedScope> expectedMaterials = new LinkedHashMap<>();
         for (MaterialPorts.ActiveMaterial material : materialMap.values()) {
             expectedMaterials.put(material.materialId(),
@@ -402,7 +416,7 @@ public final class CourseSearchService {
                     && !hit.contentId().equals(course.active().contentId().toString()))) {
                 continue;
             }
-            candidates.add(new PathCandidate(courseId, uuid(hit.contentId()), uuid(hit.sectionId()), null, null,
+            candidates.add(new PathCandidate(courseId, uuid(hit.contentId()), uuid(hit.sectionId()), null, null, 0,
                     hit.documentKind(), hit.title(), hit.body(), course.active().firstPublishedAt(), 0));
         }
         return candidates;
@@ -429,7 +443,8 @@ public final class CourseSearchService {
                     continue;
                 }
                 candidates.add(new PathCandidate(course.active().courseId(), null, binding.section().sectionId(),
-                        materialId, versionId, "MATERIAL", hit.title(), hit.body(),
+                        materialId, versionId, materialMap.get(materialId).publicationEpoch(),
+                        "MATERIAL", hit.title(), hit.body(),
                         course.active().firstPublishedAt(), 0));
             }
         }
@@ -508,7 +523,8 @@ public final class CourseSearchService {
 
     private static PathCandidate scored(PathCandidate candidate, double score) {
         return new PathCandidate(candidate.courseId(), candidate.contentId(), candidate.sectionId(),
-                candidate.materialId(), candidate.materialVersionId(), candidate.documentKind(), candidate.title(),
+                candidate.materialId(), candidate.materialVersionId(), candidate.materialEpoch(),
+                candidate.documentKind(), candidate.title(),
                 candidate.body(), candidate.firstPublishedAt(), score);
     }
 
@@ -649,7 +665,7 @@ public final class CourseSearchService {
     }
 
     private record PathCandidate(UUID courseId, UUID contentId, UUID sectionId, UUID materialId,
-            UUID materialVersionId, String documentKind, String title, String body,
+            UUID materialVersionId, long materialEpoch, String documentKind, String title, String body,
             Instant firstPublishedAt, double pathScore) { }
 
     private record SearchCandidate(CoursePorts.BrowseCourse course, CourseCategory category,

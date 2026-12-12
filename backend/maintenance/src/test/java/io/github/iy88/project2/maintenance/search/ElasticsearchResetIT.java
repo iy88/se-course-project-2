@@ -50,6 +50,10 @@ class ElasticsearchResetIT {
                         "create_index","index","read","maintenance"]}]}
                         """.formatted(prefix));
                 admin.send(legacyRole);
+                search.create(open, 3);
+                search.write(open, List.of(new SearchIndex.Document("doc", Map.of(
+                        "document_kind", "chunk", "chunk_id", "chunk", "scope_key", "scope", "body", "synthetic"))));
+                search.refresh(open);
                 initializer.initialize(username, password);
                 initializer.initialize(username, password);
                 var wrongPassword = new ElasticsearchProvisioner(new ElasticsearchProvisioner.Settings(
@@ -59,11 +63,7 @@ class ElasticsearchResetIT {
                                 failure -> assertThat(failure.kind()).isEqualTo(SearchFailure.Kind.AUTHENTICATION));
                 try (var runtime = new ElasticsearchIndex(endpoint, runtimeUser, runtimePassword, 5000);
                         var runtimeRest = new ElasticsearchRest(endpoint, runtimeUser, runtimePassword, 5000)) {
-                    runtime.create(open, 3);
                     runtime.create(closed, 3);
-                    runtime.write(open, List.of(new SearchIndex.Document("doc", Map.of(
-                            "document_kind", "chunk", "chunk_id", "chunk", "scope_key", "scope", "body", "synthetic"))));
-                    runtime.refresh(open);
                     assertThat(runtime.bm25(open, "synthetic", List.of("scope"), 1)).hasSize(1);
                     assertHasPrivileges(runtimeRest, prefix, List.of(
                             "create_index", "index", "read", "maintenance", "view_index_metadata", "delete", "delete_index"));

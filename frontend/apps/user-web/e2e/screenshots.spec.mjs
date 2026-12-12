@@ -260,3 +260,16 @@ test("captures public tag paging, recovery and authorized results", async ({ pag
   await capture(page, "35-material-results");
   await capture(page, "36-material-results-narrow", narrow);
 });
+
+test("captures selected Explore category and tags at both widths", async ({ page }) => {
+  await createAccountDouble().attach(page);
+  await createDiscoveryDouble().attach(page);
+  await page.goto("/courses");
+  await page.getByRole("button", { name: "计算机科学", exact: true }).click();
+  await expect(page).toHaveURL(/category=/);
+  await page.getByRole("button", { name: "数据结构与算法", exact: true }).click();
+  await expect(page).toHaveURL(/tagIds=/);
+  await expect(page.locator(".course-card").first()).toBeVisible();
+  await capture(page, "37-explore-selected");
+  await capture(page, "38-explore-selected-narrow", narrow);
+});

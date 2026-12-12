@@ -50,6 +50,29 @@
 
    Jenkins 的数据库步骤固定为 `db migrate`。演示 seed 与正式管理员另由运维准备，凭据 manifest 只交给授权人员。
 
+## 既有环境升级搜索服务
+
+在触发 Jenkins 发布前，由部署负责人用候选版本的维护 JAR 完成以下操作。先备份并记录原库的迁移版本、历史业务记录、队列绑定和待处理消息、ES 索引 UUID 和文档数。先在保留旧数据的隔离副本演练，全程使用增量迁移，禁止执行 reset。
+
+1. 对照候选版本的 `backend/.env.prod.example` 和 `backend/.env.maintenance.example` 补齐必填项。运行文件新增 `SEARCH_INDEX_SCAN_INTERVAL_MS` 和 `ELASTICSEARCH_INDEX_PREFIX`。核对 `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS`、`EMBEDDING_QUOTA_GROUP`、`EMBEDDING_REQUESTS_PER_MINUTE`、`EMBEDDING_INPUT_UNITS_PER_MINUTE`、`EMBEDDING_MAX_IN_FLIGHT` 和 `EMBEDDING_CALL_TIMEOUT_MS`。两份配置的 ES 地址、索引前缀、运行账号和密码须对应现有部署，并填写 `ELASTICSEARCH_TIMEOUT_MS`。保留已有签名密钥、数据库和 MQ 账号以及 Redis 命名空间。
+2. 在部署主机上使用原维护文件和管理员凭据依次运行下列命令。将路径替换为候选 JAR 和现有维护文件的实际路径。
+
+```bash
+java -jar maintenance.jar mq init --env-file=/etc/project2/maintenance.env --interactive
+java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --interactive
+```
+
+3. 在 RabbitMQ Management 核对原 vhost 下的 direct 交换机 `project2.task`，确认以下 quorum 队列、绑定及原发布和消费账号权限。核对原有队列、绑定和待处理消息仍在。
+
+| 队列 | Routing key |
+| --- | --- |
+| `project2.task.course.search` | `course.search` |
+| `project2.task.qa.index.write` | `qa.index.write` |
+| `project2.task.qa.index.cleanup` | `qa.index.cleanup` |
+
+4. 用 ES 运行账号核对原索引 UUID、文档数和已知文档可查询。确认部署前缀内具备 `create_index`、`index`、`read`、`maintenance`、`view_index_metadata`、`delete`、`delete_index`，前缀外无授权。若旧角色无法识别，停止发布并核查角色归属。
+5. 重跑两个 init，复核原数据和绑定。通过后触发发布。激活脚本执行 db migrate 和 HTTP 健康探针，另需复查历史记录、三条队列的消费者数和 ACK。用受控课程及资料执行发布、检索和退役，确认仅退役内容消失。任一队列无消费者或持续积压时暂停后续发布并查看消费者日志。
+
 ## 切换与回退
 
 推送前由发布负责人确认维护窗口、可用备份与迁移兼容性。发布脚本先确认两个服务账号都能运行 Java 且候选端口空闲，再让源站进入维护态，旧进程退出，使用维护账号运行 `db migrate`，再启动新槽位。**应用发布只检查新槽位的 `/actuator/health` 是否为 `UP`**，通过后 Nginx 一并切换双站目录和 API 上游。

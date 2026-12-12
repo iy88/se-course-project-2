@@ -266,6 +266,26 @@ class CourseSearchServiceTest {
         assertThat(fixture.model.lastRequest.dimensions()).isEqualTo(3);
     }
 
+    @Test
+    void rejectsReplacedMaterialWithUnchangedCourseAndBinding() {
+        assertStaleMaterialRejected(UUID.randomUUID(), 1);
+    }
+
+    @Test
+    void rejectsRepublishedMaterialWithSameVersion() {
+        assertStaleMaterialRejected(materialVersion, 2);
+    }
+
+    private void assertStaleMaterialRejected(UUID version, long epoch) {
+        var fixture = fixture();
+        fixture.projection.materialOnly = true;
+        fixture.materials.afterRecall = List.of(new MaterialPorts.ActiveMaterial(material, version, 1,
+                epoch, "sha256:file", "讲义"));
+        assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "资料", 1, 10))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        assertThat(fixture.materials.calls).isEqualTo(3);
+    }
+
     private Fixture fixture() {
         var courseAValue = active(courseA, contentA, 1, TAG_ONE, NOW.plusSeconds(20));
         var courseBValue = active(courseB, contentB, 1, TAG_TWO, NOW.plusSeconds(10));
@@ -409,6 +429,8 @@ class CourseSearchServiceTest {
         private final List<ActiveMaterial> active;
         private int calls;
 
+        private List<ActiveMaterial> afterRecall;
+
         private FakeMaterials(List<ActiveMaterial> active) {
             this.active = active;
         }
@@ -416,7 +438,8 @@ class CourseSearchServiceTest {
         @Override
         public List<ActiveMaterial> activeProjection(List<UUID> materialIds) {
             calls++;
-            return active.stream().filter(material -> materialIds.contains(material.materialId())).toList();
+            var versions = calls > 1 && afterRecall != null ? afterRecall : active;
+            return versions.stream().filter(material -> materialIds.contains(material.materialId())).toList();
         }
 
         @Override
