@@ -8,6 +8,7 @@ import io.github.iy88.project2.maintenance.database.AsyncRuntimeInitializer;
 import io.github.iy88.project2.maintenance.database.PostgresMaintenance;
 import io.github.iy88.project2.maintenance.messaging.MessagingProbe;
 import io.github.iy88.project2.maintenance.messaging.RabbitMqProvisioner;
+import io.github.iy88.project2.maintenance.search.ElasticsearchProvisioner;
 import io.github.iy88.project2.maintenance.search.ElasticsearchReset;
 import io.github.iy88.project2.maintenance.storage.OssInventory;
 import io.github.iy88.project2.maintenance.storage.OssPurge;
@@ -112,16 +113,24 @@ public final class MaintenanceReset {
         requireTargets(database, messaging, URI.create(settings.redisUrl()), search.endpoint());
         var postgres = new PostgresMaintenance(database);
         postgres.checkResetAdministrator(postgresAdmin, postgresPassword);
+        var roleSettings = ElasticsearchProvisioner.Settings.load(file, overrides);
+        if (!search.equals(roleSettings.target())) {
+            throw new IllegalStateException("Elasticsearch target changed during reset");
+        }
+        var provisioner = new ElasticsearchProvisioner(roleSettings);
+        provisioner.preview(searchAdmin, searchPassword);
         try (var rest = search.connect(searchAdmin, searchPassword)) {
             var elasticsearch = new ElasticsearchReset(rest, search.prefix());
             var searchPreview = elasticsearch.preview();
             String targets = targetManifest(database, messaging, settings, oss, materialBucket, qaBucket)
-                    + "\nPostgreSQL administrator=" + postgresAdmin
+                    + "\nPostgreSQL DROP DATABASE and rebuild, administrator=" + postgresAdmin
+                    + ", cluster/database=" + postgres.resetIdentity()
+                    + "\nElasticsearch provision runtime user=" + roleSettings.runtimeUsername()
                     + (prefix == null ? "\nOSS mode=bucket (whole buckets)" : "\nOSS mode=prefix, object prefix=" + prefix)
                     + "\n" + search.manifest(searchPreview.clusterUuid(), searchAdmin);
             String expected = confirmationFor(database.environment(), targets);
             var request = new ResetRequest(targets, expected, false, materialBucket, qaBucket);
-            String preview = runComponents(database, messaging, settings, oss, elasticsearch, searchPreview,
+            String preview = runComponents(postgres, database, messaging, settings, oss, elasticsearch, searchPreview,
                     request, prefix);
             if (confirmation == null) {
                 return preview;
@@ -131,21 +140,22 @@ public final class MaintenanceReset {
                 return "Reset cancelled";
             }
             requireConfirmation(expected, response);
-            postgres.checkResetAdministrator(postgresAdmin, postgresPassword);
+            postgres.checkResetTarget();
             var executionPreview = elasticsearch.preview();
             if (!searchPreview.clusterUuid().equals(executionPreview.clusterUuid())) {
                 throw new IllegalStateException("Elasticsearch cluster changed after preview");
             }
+            provisioner.initialize(searchAdmin, searchPassword);
             var execution = new ResetRequest(targets, expected, true, materialBucket, qaBucket);
-            return runComponents(database, messaging, settings, oss, elasticsearch, executionPreview, execution, prefix);
+            return runComponents(postgres, database, messaging, settings, oss, elasticsearch, executionPreview, execution, prefix);
         }
     }
 
-    private static String runComponents(DatabaseSettings database, MessagingSettings messaging, ResetSettings settings,
+    private static String runComponents(PostgresMaintenance postgres,
+            DatabaseSettings database, MessagingSettings messaging, ResetSettings settings,
             ExternalSettings oss, ElasticsearchReset elasticsearch,
             ElasticsearchReset.Preview searchPreview, ResetRequest request, String prefix)
             throws IOException, SQLException {
-        var postgres = new PostgresMaintenance(database);
         var rabbit = new RabbitMqProvisioner(messaging);
         var redisClient = RedisClient.create(settings.redisUrl());
         try (var connection = redisClient.connect();
@@ -234,6 +244,7 @@ public final class MaintenanceReset {
             int indexes = elasticsearch.clear(searchPreview);
             stage = "PostgreSQL runtime initialization";
             boolean initialized = AsyncRuntimeInitializer.initialize(database);
+            postgres.completeReset();
             return "Reset " + database.environment() + " components: PostgreSQL migrations=" + applied
                     + ", async runtime state " + (initialized ? "initialized" : "preserved")
                     + "; RabbitMQ vhost recreated and runtime permissions restored; Redis keys deleted=" + deleted

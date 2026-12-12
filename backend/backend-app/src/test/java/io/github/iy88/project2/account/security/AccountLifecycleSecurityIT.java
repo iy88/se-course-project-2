@@ -1,5 +1,7 @@
 package io.github.iy88.project2.account.security;
 
+import io.github.iy88.project2.account.testsupport.RuntimeTestProperties;
+
 import io.github.iy88.project2.account.security.AccountSecurityAccounts;
 import io.github.iy88.project2.account.session.AccountSessionService;
 import io.github.iy88.project2.account.session.AccountRateLimitSettings;
@@ -587,7 +589,7 @@ class AccountLifecycleSecurityIT {
             security = new AccountLifecycleSecurity(beans.getBeanProvider(AccountSecurityAccounts.class), store,
                     crypto, outbox, fixture.redis, settings,
                     new AccountVerificationSettings(invitationTtl, emailVerificationTtl),
-                    AccountRateLimitSettings.defaults(),
+                    AccountRateLimitSettings.from(RuntimeTestProperties.environment()),
                     fixture.service(fixture.redis, null), revoker, fixture.transactions());
             delivery = new AccountVerificationDelivery(store, crypto, outbox, (recipient, subject, body) ->
                     inbox.put(recipient, body), fixture.clock, fixture.transactions(), LINKS);

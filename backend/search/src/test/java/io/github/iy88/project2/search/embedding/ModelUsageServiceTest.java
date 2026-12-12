@@ -1,0 +1,191 @@
+package io.github.iy88.project2.search.embedding;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+class ModelUsageServiceTest {
+    private static final Instant FROM = Instant.parse("2026-12-11T00:00:00Z");
+    private static final Instant TO = Instant.parse("2026-12-12T00:00:00Z");
+
+    @Test
+    void readsIndependentPagesInStableOrderWithoutChangingTheSummary() {
+        List<ModelCall> calls = new ArrayList<>();
+        for (int index = 0; index < 5; index++) {
+            calls.add(call("model-a", ModelUsagePort.Outcome.SUCCEEDED, FROM.plusSeconds(index), null,
+                    10L, 0L, 10L));
+        }
+        var repository = new MemoryRepository(calls);
+        var service = new ModelUsageService(repository);
+        var filter = filter(null);
+        var first = service.read(filter, null, 2);
+        assertThat(first.items()).hasSize(2);
+        assertThat(first.items().getFirst().startedAt()).isAfter(first.items().getLast().startedAt());
+        assertThat(first.total()).isEqualTo(5);
+        assertThat(first.nextCursor()).isNotNull();
+        var second = service.read(filter, first.nextCursor(), 2);
+        assertThat(second.items()).hasSize(2);
+        var third = service.read(filter, second.nextCursor(), 2);
+        assertThat(third.items()).hasSize(1);
+        assertThat(third.nextCursor()).isNull();
+        assertThat(service.summarize(filter).totals().sentCount()).isEqualTo(5);
+    }
+
+    @Test
+    void summarizesTheWholeWindowAndGroupsByProviderAndModel() {
+        List<ModelCall> calls = List.of(
+                callWith("provider-a", "model-x", ModelUsagePort.Outcome.PREPARED, FROM, null, null, null, null),
+                callWith("provider-a", "model-x", ModelUsagePort.Outcome.SUCCEEDED, FROM.plusSeconds(1), null,
+                        10L, 0L, 10L),
+                callWith("provider-a", "model-x", ModelUsagePort.Outcome.FAILED, FROM.plusSeconds(2), null,
+                        4L, null, 4L),
+                callWith("provider-b", "model-y", ModelUsagePort.Outcome.UNKNOWN, FROM.plusSeconds(3), null,
+                        null, null, null),
+                callWith("provider-b", "model-y", ModelUsagePort.Outcome.SUCCEEDED, FROM.plusSeconds(4), null,
+                        0L, null, 0L));
+        var service = new ModelUsageService(new MemoryRepository(calls));
+        var summary = service.summarize(filter(null));
+        assertThat(summary.totals().preparedCount()).isEqualTo(1);
+        assertThat(summary.totals().sentCount()).isEqualTo(4);
+        assertThat(summary.totals().succeededCount()).isEqualTo(2);
+        assertThat(summary.totals().failedCount()).isEqualTo(1);
+        assertThat(summary.totals().unknownOutcomeCount()).isEqualTo(1);
+        assertThat(summary.totals().retryCount()).isEqualTo(0);
+        assertThat(summary.totals().knownTokensIn()).isEqualTo(14);
+        assertThat(summary.totals().knownTotalTokens()).isEqualTo(14);
+        assertThat(summary.totals().unknownUsageCount()).isEqualTo(1);
+        assertThat(summary.byModel()).hasSize(2);
+        assertThat(summary.byModel().getFirst().provider()).isEqualTo("provider-a");
+        assertThat(summary.byModel().getFirst().totals().preparedCount()).isEqualTo(1);
+        assertThat(summary.byModel().getLast().totals().unknownUsageCount()).isEqualTo(1);
+    }
+
+    @Test
+    void countsRetriesOnlyOnTheRealRetryCall() {
+        UUID first = UUID.randomUUID();
+        var retry = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.EMBEDDING,
+                ModelUsagePort.Purpose.SEARCH_QUERY, FROM, ModelUsagePort.Outcome.SUCCEEDED, 1L, 1, 3,
+                8L, null, 8L, "request", null, first);
+        var service = new ModelUsageService(new MemoryRepository(List.of(
+                callWith("provider", "model", ModelUsagePort.Outcome.FAILED, FROM, null, 2L, null, 2L), retry)));
+        assertThat(service.summarize(filter(null)).totals().retryCount()).isEqualTo(1);
+    }
+
+    @Test
+    void emptyWindowHasZeroCountsAndNullTokenTotals() {
+        var summary = new ModelUsageService(new MemoryRepository(List.of())).summarize(filter(null));
+        assertThat(summary.totals().sentCount()).isZero();
+        assertThat(summary.totals().knownTokensIn()).isNull();
+        assertThat(summary.totals().knownTokensOut()).isNull();
+        assertThat(summary.totals().knownTotalTokens()).isNull();
+        assertThat(summary.byModel()).isEmpty();
+    }
+
+    @Test
+    void repositoryFailureDoesNotBecomeAnEmptySummary() {
+        var repository = new MemoryRepository(List.of());
+        repository.fail = true;
+        assertThatThrownBy(() -> new ModelUsageService(repository).summarize(filter(null)))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void outcomeFilterKeepsPreparedSeparate() {
+        var service = new ModelUsageService(new MemoryRepository(List.of(
+                callWith("provider", "model", ModelUsagePort.Outcome.PREPARED, FROM, null, null, null, null),
+                callWith("provider", "model", ModelUsagePort.Outcome.SUCCEEDED, FROM, null, 1L, null, 1L))));
+        var summary = service.summarize(new ModelUsagePort.Filter(FROM, TO, null, null,
+                ModelUsagePort.Outcome.PREPARED));
+        assertThat(summary.totals().preparedCount()).isEqualTo(1);
+        assertThat(summary.totals().sentCount()).isZero();
+    }
+
+    private static ModelUsagePort.Filter filter(String model) {
+        return new ModelUsagePort.Filter(FROM, TO, model, null, null);
+    }
+
+    private static ModelCall call(String model, ModelUsagePort.Outcome outcome, Instant startedAt, UUID retryOf,
+            Long tokensIn, Long tokensOut, Long total) {
+        return callWith("provider", model, outcome, startedAt, retryOf, tokensIn, tokensOut, total);
+    }
+
+    private static ModelCall callWith(String provider, String model, ModelUsagePort.Outcome outcome,
+            Instant startedAt, UUID retryOf, Long tokensIn, Long tokensOut, Long total) {
+        return new ModelCall(UUID.randomUUID(), provider, model, ModelUsagePort.Operation.EMBEDDING,
+                ModelUsagePort.Purpose.SEARCH_QUERY, startedAt, outcome, 1L, 1, 3, tokensIn, tokensOut, total,
+                "request", null, retryOf);
+    }
+
+    private static final class MemoryRepository implements ModelCallRepository {
+        private final List<ModelCall> calls;
+        private boolean fail;
+
+        private MemoryRepository(List<ModelCall> calls) {
+            this.calls = calls;
+        }
+
+        @Override
+        public void prepare(ModelCall call) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void finish(UUID callId, ModelUsagePort.Outcome outcome, Instant finishedAt, Long latencyMs,
+                Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
+                String errorCode) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void notSent(UUID callId, Long latencyMs, String errorCode) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ModelCall> find(ModelUsagePort.Filter filter, Position cursor, int limit) {
+            return filtered(filter).stream()
+                    .filter(call -> cursor == null || call.startedAt().isBefore(cursor.startedAt())
+                            || call.startedAt().equals(cursor.startedAt())
+                            && call.callId().toString().compareTo(cursor.callId().toString()) < 0)
+                    .sorted(Comparator.comparing(ModelCall::startedAt).reversed()
+                            .thenComparing(call -> call.callId().toString(), Comparator.reverseOrder()))
+                    .limit(limit).toList();
+        }
+
+        @Override
+        public List<ModelCall> all(ModelUsagePort.Filter filter) {
+            if (fail) {
+                throw new IllegalStateException("read failed");
+            }
+            return filtered(filter);
+        }
+
+        @Override
+        public long count(ModelUsagePort.Filter filter) {
+            return filtered(filter).size();
+        }
+
+        @Override
+        public Instant asOf() {
+            return TO;
+        }
+
+        private List<ModelCall> filtered(ModelUsagePort.Filter filter) {
+            if (fail) {
+                throw new IllegalStateException("read failed");
+            }
+            return calls.stream().filter(call -> !call.startedAt().isBefore(filter.from()))
+                    .filter(call -> call.startedAt().isBefore(filter.to()))
+                    .filter(call -> filter.model() == null || filter.model().equals(call.model()))
+                    .filter(call -> filter.purpose() == null || filter.purpose() == call.purpose())
+                    .filter(call -> filter.outcome() == null || filter.outcome() == call.outcome()).toList();
+        }
+    }
+}

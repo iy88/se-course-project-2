@@ -56,6 +56,7 @@ class PostgresqlPersistenceIT {
         try {
             createDatabase(adminJdbc, database, ownerRole, ownerPassword, appRole, appPassword);
             var ownerSource = admin.source(database, ownerRole, ownerPassword);
+            new JdbcTemplate(admin.source(database)).execute("CREATE EXTENSION IF NOT EXISTS vector");
             migrate(ownerSource);
             grantApplicationAccess(new JdbcTemplate(ownerSource), appRole);
             var app = new JdbcTemplate(admin.source(database, appRole, appPassword));

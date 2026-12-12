@@ -1,5 +1,7 @@
 package io.github.iy88.project2.account.profile;
 
+import io.github.iy88.project2.account.testsupport.RuntimeTestProperties;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.URI;
@@ -9,6 +11,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
 class OssAccountAvatarStorageTest {
+    @Test
+    void rejectsMissingOrBlankConfigurationAtConstruction() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new OssAccountAvatarStorage(new MockEnvironment()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("OSS_REGION");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new OssAccountAvatarStorage(
+                RuntimeTestProperties.environment()
+                        .withProperty("OSS_PREFIX", "")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("OSS_PREFIX");
+    }
+
     @Test
     void signsUploadSizeMediaTypeAndForbiddenOverwriteForPublicEndpoint() throws Exception {
         var env = new MockEnvironment().withProperty("OSS_REGION", "cn-hangzhou")

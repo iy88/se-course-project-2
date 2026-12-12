@@ -2,6 +2,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 import { accountMenuTrigger, openAccountMenu } from "./support/session.mjs";
 
 // Review evidence only: the PNG files stay in the git-ignored test-results directory.
@@ -28,6 +29,11 @@ async function signIn(page, email) {
 
 test.beforeAll(() => {
   rmSync(outputDirectory, { recursive: true, force: true });
+});
+
+test.beforeEach(async ({ page }) => {
+  const discovery = createDiscoveryDouble();
+  await discovery.attach(page);
 });
 
 test("captures the public entry and the sign-in states", async ({ page }) => {
@@ -189,4 +195,68 @@ test("captures the pending identity and both identity failure surfaces", async (
   await expect(page.getByRole("main")).not.toContainText("示例学生");
   await capture(page, "18-protected-identity-unavailable");
   await other.close();
+});
+
+test("captures discovery, explore results and failure states", async ({ page }) => {
+  const account = createAccountDouble();
+  const discovery = createDiscoveryDouble();
+  await account.attach(page);
+  await discovery.attach(page);
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "发现课程" })).toBeVisible();
+  await capture(page, "25-home-discovery");
+
+  await page.goto("/courses");
+  await page.locator("#course-search-input").fill("图");
+  await page.locator(".course-search-form").getByRole("button", { name: "搜索" }).click();
+  await expect(page.locator(".course-card")).toHaveCount(1);
+  await capture(page, "26-explore-results");
+  await capture(page, "27-explore-results-narrow", narrow);
+
+  await page.locator("#course-search-input").fill("无结果");
+  await page.locator(".course-search-form").getByRole("button", { name: "搜索" }).click();
+  await expect(page.getByText("没有找到符合条件的课程。")).toBeVisible();
+  await page.setViewportSize(desktop);
+  await capture(page, "28-explore-empty");
+
+  discovery.failSearch();
+  await page.locator("#course-search-input").fill("网络");
+  await page.locator(".course-search-form").getByRole("button", { name: "搜索" }).click();
+  await expect(page.getByRole("alert")).toContainText("暂时无法加载课程");
+  await capture(page, "29-explore-failure");
+
+  discovery.clearFailures();
+  account.signInAs("student@example.test");
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "学习空间" })).toBeVisible();
+  await capture(page, "30-dashboard-discovery");
+  await capture(page, "31-dashboard-discovery-narrow", narrow);
+});
+
+test("captures public tag paging, recovery and authorized results", async ({ page }) => {
+  const account = createAccountDouble();
+  const discovery = createDiscoveryDouble();
+  await account.attach(page);
+  await discovery.attach(page);
+  discovery.failTags();
+  await page.goto("/courses");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("暂时无法加载标签");
+  await expect(page.locator(".course-card")).toHaveCount(7);
+  await capture(page, "32-tags-failure");
+  discovery.clearFailures();
+  await alert.getByRole("button", { name: "重试" }).click();
+  await page.getByRole("button", { name: "加载更多标签" }).click();
+  await expect(page.getByRole("button", { name: "编译技术" })).toBeVisible();
+  await capture(page, "33-tags-recovered");
+  await page.getByRole("button", { name: "数据结构与算法" }).click();
+  await expect(page).toHaveURL(/tagIds=/);
+  await expect(page.locator(".course-card")).toHaveCount(2);
+  await capture(page, "34-tags-selected-narrow", narrow);
+  account.signInAs("student@example.test");
+  await page.goto("/courses?keyword=" + encodeURIComponent("资料"));
+  await expect(page.getByText("讲义中的关键段落").first()).toBeVisible();
+  await capture(page, "35-material-results");
+  await capture(page, "36-material-results-narrow", narrow);
 });

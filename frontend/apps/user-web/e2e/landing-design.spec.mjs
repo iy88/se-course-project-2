@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 
 test("landing has a single branded home entry, honest discovery, and a shared footer", async ({
   page,
 }) => {
   await createAccountDouble().attach(page);
+  await createDiscoveryDouble({ empty: true }).attach(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "选一门课，开始学" })).toBeVisible();
   await expect(page.getByRole("link", { name: "课笺首页", exact: true })).toHaveCount(1);
@@ -36,6 +38,7 @@ test("landing has a single branded home entry, honest discovery, and a shared fo
 test("mobile hamburger opens a full-screen drawer with the brand centered", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await createAccountDouble().attach(page);
+  await createDiscoveryDouble().attach(page);
   await page.goto("/");
   const trigger = page.getByRole("button", { name: "打开导航" });
   const brand = page.getByRole("link", { name: "课笺首页" });
@@ -65,7 +68,7 @@ test("mobile hamburger opens a full-screen drawer with the brand centered", asyn
   await trigger.click();
   if (!(await category.isVisible())) await menu.getByText("探索课程").click();
   await category.click();
-  await expect(page).toHaveURL(/\/courses\?category=computing$/);
+  await expect(page).toHaveURL(/\/courses\?category=00000000-0000-4000-8000-000000001001$/);
   await expect(page.getByRole("heading", { name: "计算机科学", level: 1 })).toBeVisible();
   await expect(menu).toBeHidden();
 });

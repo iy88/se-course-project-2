@@ -47,7 +47,13 @@ export function useSignInForm(redirectTo: string | undefined) {
       setEntryExpired(false);
       const target = parseCourseReadingPath(redirectTo);
       const route = target?.sectionId ? courseSectionRoute : courseDetailRoute;
-      if (target && Object.hasOwn(router.routesByPath, route)) {
+      const routesByPath = router.routesByPath as Record<
+        string,
+        { options: { staticData?: { courseReadingMounted?: boolean } } }
+      >;
+      const courseReadingMounted =
+        routesByPath[route]?.options.staticData?.courseReadingMounted === true;
+      if (target && courseReadingMounted) {
         if (canUse(identity, "student")) {
           void router.navigate({ href: courseHref(target.courseId, target.sectionId) });
         } else {

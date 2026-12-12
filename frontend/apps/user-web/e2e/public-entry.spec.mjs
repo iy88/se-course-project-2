@@ -1,9 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 
 test("the public entry offers one primary sign-in and no unearned entries", async ({ page }) => {
   const account = createAccountDouble();
+  const discovery = createDiscoveryDouble();
   await account.attach(page);
+  await discovery.attach(page);
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "选一门课，开始学", level: 1 })).toBeVisible();
@@ -20,7 +23,9 @@ test("the public entry offers one primary sign-in and no unearned entries", asyn
 
 test("a direct deep link to a guarded page is refused until sign-in", async ({ page }) => {
   const account = createAccountDouble();
+  const discovery = createDiscoveryDouble();
   await account.attach(page);
+  await discovery.attach(page);
 
   await page.goto("/teacher");
   await expect(page).toHaveURL(/\/login\?redirect=%2Fteacher$/);
@@ -29,7 +34,9 @@ test("a direct deep link to a guarded page is refused until sign-in", async ({ p
 
 test("the refusal page requires a restored identity", async ({ page }) => {
   const account = createAccountDouble();
+  const discovery = createDiscoveryDouble();
   await account.attach(page);
+  await discovery.attach(page);
 
   await page.goto("/forbidden");
   await expect(page).toHaveURL(/\/login\?redirect=%2Fforbidden$/);

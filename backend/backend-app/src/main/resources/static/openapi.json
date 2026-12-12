@@ -6600,7 +6600,7 @@
         "operationId": "listPublicCourseCategories",
         "summary": "Public categories",
         "security": [],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "responses": {
           "200": {
             "description": "Success",
@@ -6704,7 +6704,7 @@
         "operationId": "discoverCourses",
         "summary": "Course discovery",
         "security": [],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -6772,7 +6772,7 @@
         "operationId": "searchPublicCourses",
         "summary": "Public course search",
         "security": [],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -6952,7 +6952,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",

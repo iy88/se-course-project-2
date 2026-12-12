@@ -39,6 +39,7 @@
         <module>notification</module>
         <module>statistics</module>
         <module>model</module>
+        <module>search</module>
         <module>backend-app</module>
         <module>maintenance</module>
         <module>coverage-report</module>
@@ -118,6 +119,28 @@
     </build>
 
     <profiles>
+        <profile>
+            <id>macos-native-dns-tests</id>
+            <activation><os><family>mac</family></os></activation>
+            <build>
+                <pluginManagement>
+                    <plugins>
+                        <plugin>
+                            <artifactId>maven-surefire-plugin</artifactId>
+                            <configuration>
+                                <argLine>@{argLine} --enable-native-access=ALL-UNNAMED</argLine>
+                            </configuration>
+                        </plugin>
+                        <plugin>
+                            <artifactId>maven-failsafe-plugin</artifactId>
+                            <configuration>
+                                <argLine>@{argLine} --enable-native-access=ALL-UNNAMED</argLine>
+                            </configuration>
+                        </plugin>
+                    </plugins>
+                </pluginManagement>
+            </build>
+        </profile>
         <profile>
             <id>integration</id>
             <build>

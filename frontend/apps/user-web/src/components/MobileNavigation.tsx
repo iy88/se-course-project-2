@@ -1,8 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { NavigationDrawer } from "@project2/ui/shell";
-import { courseCategories } from "../course-categories";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../api";
 
 export function MobileNavigation({ teacher }: { teacher: boolean }) {
+  const categories = useQuery({
+    queryKey: ["course-categories"],
+    queryFn: () => api.courses.categories(),
+    staleTime: 60_000,
+  });
   return (
     <NavigationDrawer>
       {(close) => (
@@ -10,10 +16,10 @@ export function MobileNavigation({ teacher }: { teacher: boolean }) {
           <details>
             <summary>探索课程</summary>
             <ul>
-              {courseCategories.map(({ id, title }) => (
-                <li key={id}>
-                  <Link to="/courses" search={{ category: id }} onClick={close}>
-                    {title}
+              {categories.data?.items.map((category) => (
+                <li key={category.categoryId}>
+                  <Link to="/courses" search={{ category: category.categoryId }} onClick={close}>
+                    {category.name}
                   </Link>
                 </li>
               ))}
@@ -24,6 +30,9 @@ export function MobileNavigation({ teacher }: { teacher: boolean }) {
               </li>
             </ul>
           </details>
+          <Link to="/courses" search={{}} onClick={close}>
+            搜索课程
+          </Link>
           <Link to="/questions" onClick={close}>
             问答
           </Link>

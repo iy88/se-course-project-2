@@ -79,6 +79,31 @@ class PostgresqlInitIT {
             assertEquals(Map.of("gate_state", "FENCED", "recovery_epoch", epoch, "topology_version", "sk03-init-test"),
                     jdbc.queryForMap("SELECT gate_state, recovery_epoch, topology_version FROM public.async_runtime_state"));
 
+            var legacy = new JdbcTemplate(freshSettings.ownerDataSource());
+            legacy.execute("CREATE SCHEMA obsolete");
+            legacy.update("UPDATE public.flyway_schema_history SET checksum = checksum + 1 WHERE checksum IS NOT NULL");
+            initializer.checkResetAdministrator(adminSettings.username(), adminPassword);
+            try (var session = freshSettings.ownerDataSource().getConnection()) {
+                assertTrue(session.isValid(1));
+                assertThrows(IllegalStateException.class, initializer::resetData);
+            }
+            assertThrows(FlywayValidateException.class, initializer::migrate);
+            assertTrue(initializer.resetData() > 0);
+            assertFalse(initializer.isInitialized());
+            assertTrue(legacy.queryForObject("SELECT to_regnamespace('obsolete') IS NULL", Boolean.class));
+            assertEquals(0, initializer.migrate());
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.async_runtime_state", Integer.class));
+            assertTrue(AsyncRuntimeInitializer.initialize(freshSettings));
+            initializer.completeReset();
+            assertTrue(initializer.isInitialized());
+            assertFalse(epoch.equals(jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state", UUID.class)));
+            assertThrows(IllegalStateException.class, initializer::resetData);
+            admin.execute("DROP DATABASE " + fresh);
+            initializer.checkResetAdministrator(adminSettings.username(), adminPassword);
+            assertTrue(initializer.resetData() > 0);
+            assertTrue(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')",
+                    Boolean.class));
+
             // The generated names contain only fixed ASCII prefixes and UUID hex digits.
             admin.execute("CREATE DATABASE " + existing + " OWNER " + owner);
             admin.execute("REVOKE CONNECT ON DATABASE " + existing + " FROM PUBLIC");

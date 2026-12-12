@@ -1,5 +1,7 @@
 package io.github.iy88.project2.account.session;
 
+import io.github.iy88.project2.account.testsupport.RuntimeTestProperties;
+
 import io.github.iy88.project2.account.testsupport.SessionTestFixture;
 
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.AccountIdentity;
@@ -162,7 +164,7 @@ class AccountSessionIT {
                     .thenReturn(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
             MockMvc mvc = build(fixture, fixture.redis, account);
             String[] context = entry(mvc);
-            var defaults = AccountRateLimitSettings.defaults();
+            var defaults = AccountRateLimitSettings.from(RuntimeTestProperties.environment());
             int loginLimit = java.util.stream.Stream.of(AccountRateLimitSettings.Bucket.LOGIN_IP,
                             AccountRateLimitSettings.Bucket.LOGIN_EMAIL, AccountRateLimitSettings.Bucket.LOGIN_ENTRY)
                     .mapToInt(bucket -> defaults.rule(bucket).maximum()).min().orElseThrow();

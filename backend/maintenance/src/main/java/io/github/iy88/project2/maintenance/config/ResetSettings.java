@@ -1,5 +1,6 @@
 package io.github.iy88.project2.maintenance.config;
 
+import io.github.iy88.project2.search.ElasticsearchIndexNames;
 import io.github.iy88.project2.search.ElasticsearchRest;
 import java.io.IOException;
 import java.net.URI;
@@ -47,11 +48,8 @@ public record ResetSettings(String environment, String redisUrl, String redisNam
             } catch (NumberFormatException failure) {
                 throw new IllegalArgumentException("ELASTICSEARCH_TIMEOUT_MS must be an integer for reset");
             }
-            String prefix = required(properties, "ELASTICSEARCH_RESET_INDEX_PREFIX");
-            if (!prefix.matches("rag-chunks-g[a-z0-9][a-z0-9_-]{0,62}-")) {
-                throw new IllegalArgumentException("ELASTICSEARCH_RESET_INDEX_PREFIX requires a deployment-specific "
-                        + "rag-chunks-g prefix ending in '-'");
-            }
+            String prefix = ElasticsearchIndexNames.requirePrefix(
+                    required(properties, "ELASTICSEARCH_INDEX_PREFIX"));
             return new SearchTarget(endpoint, timeout, prefix);
         }
 

@@ -103,6 +103,8 @@ export function createApiClient(onUnauthorized?: () => void) {
     xsrfCookieName: "__Host-p2_csrf",
     xsrfHeaderName: csrfHeader,
     timeout: 10_000,
+    // Spring binds repeated query parameters, not a bracketed array name.
+    paramsSerializer: { indexes: null },
   });
 
   async function request<T>(path: string, options: Options = {}): Promise<T> {
@@ -136,6 +138,7 @@ export function createApiClient(onUnauthorized?: () => void) {
   return {
     request,
     adminAccounts: adminAccountMethods(request),
+    courses: courseMethods(request),
     account: {
       ...accountLifecycleMethods(request),
       entryContext: () => request<components["schemas"]["EntryContext"]>("/account/entry-context"),
@@ -310,6 +313,57 @@ function adminAccountMethods(request: AccountRequest) {
       request<Schemas["TeacherDecisionResult"]>(`${applications}/${segment(id)}/reject`, {
         method: "POST",
         body,
+      }),
+  };
+}
+
+function courseMethods(request: AccountRequest) {
+  return {
+    categories: () => request<{ items: Schemas["CourseCategory"][] }>("/public/course-categories"),
+    tags: (query: { categoryId?: string; cursor?: string; limit?: number }) =>
+      request<Schemas["PublicCourseTagPage"]>("/public/course-tags", {
+        query: {
+          ...query,
+          categoryId: query.categoryId === undefined ? undefined : segment(query.categoryId),
+        },
+      }),
+    discovery: (categoryId: string, limit: number) =>
+      request<{ items: Schemas["CourseDiscoveryItem"][] }>("/public/course-discovery", {
+        query: { categoryId: segment(categoryId), limit },
+      }),
+    searchPublic: (query: {
+      categoryId?: string;
+      tagIds?: readonly string[];
+      keyword?: string;
+      cursor?: string;
+      limit?: number;
+    }) =>
+      request<{ items: Schemas["PublicCourse"][]; nextCursor?: string }>("/public/courses", {
+        query: {
+          ...query,
+          categoryId: query.categoryId === undefined ? undefined : segment(query.categoryId),
+          tagIds: query.tagIds?.map(segment),
+        },
+      }),
+    search: (query: {
+      categoryId?: string;
+      tagIds?: readonly string[];
+      keyword?: string;
+      page?: number;
+      size?: number;
+    }) =>
+      request<{
+        items: Schemas["CourseSearchResult"][];
+        page: number;
+        size: number;
+        total: number;
+        hasNext: boolean;
+      }>("/courses", {
+        query: {
+          ...query,
+          categoryId: query.categoryId === undefined ? undefined : segment(query.categoryId),
+          tagIds: query.tagIds?.map(segment),
+        },
       }),
   };
 }

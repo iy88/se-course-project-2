@@ -1,11 +1,23 @@
 import type { ReactNode } from "react";
 
-export function NotFoundPage({ children }: { children: ReactNode }) {
+type Props = {
+  children: ReactNode;
+  code?: "403" | "404";
+  title?: string;
+  description?: string | null;
+};
+
+export function NotFoundPage({
+  children,
+  code = "404",
+  title = "页面未找到",
+  description = "请检查网址，或返回首页继续浏览。",
+}: Props) {
   return (
     <section className="not-found-page" aria-labelledby="not-found-title">
-      <p className="not-found-code">404</p>
-      <h1 id="not-found-title">页面未找到</h1>
-      <p className="not-found-description">请检查网址，或返回首页继续浏览。</p>
+      <p className="not-found-code">{code}</p>
+      <h1 id="not-found-title">{title}</h1>
+      {description && <p className="not-found-description">{description}</p>}
       {children}
     </section>
   );

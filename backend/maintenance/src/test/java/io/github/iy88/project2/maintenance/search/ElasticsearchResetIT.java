@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import co.elastic.clients.transport.rest5_client.low_level.Request;
 import io.github.iy88.project2.search.ElasticsearchIndex;
+import io.github.iy88.project2.search.ElasticsearchProjection;
 import io.github.iy88.project2.search.ElasticsearchRest;
 import io.github.iy88.project2.search.SearchFailure;
 import io.github.iy88.project2.search.SearchIndex;
@@ -32,6 +33,7 @@ class ElasticsearchResetIT {
         String prefix = "rag-chunks-gsk07-" + nonce + "-";
         String open = prefix + "open";
         String closed = prefix + "closed";
+        String retired = prefix + "retired";
         String neighbor = "rag-chunks-gsk07-other-" + nonce;
         String runtimeUser = "project2-sk07-runtime-" + nonce;
         String runtimePassword = UUID.randomUUID().toString();
@@ -42,6 +44,12 @@ class ElasticsearchResetIT {
         try (var admin = new ElasticsearchRest(endpoint, username, password, 5000);
                 var search = new ElasticsearchIndex(endpoint, username, password, 5000)) {
             try {
+                var legacyRole = new Request("PUT", "/_security/role/" + initializer.roleName());
+                legacyRole.setJsonEntity("""
+                        {"cluster":[],"indices":[{"names":["%s*"],"privileges":[
+                        "create_index","index","read","maintenance"]}]}
+                        """.formatted(prefix));
+                admin.send(legacyRole);
                 initializer.initialize(username, password);
                 initializer.initialize(username, password);
                 var wrongPassword = new ElasticsearchProvisioner(new ElasticsearchProvisioner.Settings(
@@ -57,9 +65,18 @@ class ElasticsearchResetIT {
                             "document_kind", "chunk", "chunk_id", "chunk", "scope_key", "scope", "body", "synthetic"))));
                     runtime.refresh(open);
                     assertThat(runtime.bm25(open, "synthetic", List.of("scope"), 1)).hasSize(1);
-                    assertThatThrownBy(() -> runtimeRest.send(new Request("DELETE", "/" + open)))
-                            .isInstanceOfSatisfying(SearchFailure.class,
-                                    failure -> assertThat(failure.kind()).isEqualTo(SearchFailure.Kind.AUTHORIZATION));
+                    assertHasPrivileges(runtimeRest, prefix, List.of(
+                            "create_index", "index", "read", "maintenance", "view_index_metadata", "delete", "delete_index"));
+                    try (var projection = new ElasticsearchProjection(
+                            endpoint, runtimeUser, runtimePassword, 5000)) {
+                        assertThat(projection.deleteScope(open, "scope")).isEqualTo(1);
+                    }
+                    runtime.refresh(open);
+                    assertThat(runtime.bm25(open, "synthetic", List.of("scope"), 1)).isEmpty();
+                    runtime.create(retired, 3);
+                    assertThat(runtimeRest.send(new Request("DELETE", "/" + retired))
+                            .path("acknowledged").asBoolean()).isTrue();
+                    assertNotHasPrivileges(runtimeRest, "rag-chunks-goutside-test-", List.of("delete_index"));
                 }
                 search.create(neighbor, 3);
                 admin.send(new Request("POST", "/" + closed + "/_close"));
@@ -72,10 +89,25 @@ class ElasticsearchResetIT {
                 assertThat(admin.send(new Request("GET", "/" + neighbor)).has(neighbor)).isTrue();
                 initializer.initialize(username, password);
             } finally {
-                deleteCreatedTargets(admin, List.of(open, closed, neighbor),
+                deleteCreatedTargets(admin, List.of(open, closed, retired, neighbor),
                         List.of(runtimeUser), List.of(initializer.roleName()));
             }
         }
+    }
+
+    private static void assertHasPrivileges(ElasticsearchRest runtime, String prefix, List<String> privileges) {
+        assertThat(hasPrivileges(runtime, prefix, privileges)).isTrue();
+    }
+
+    private static void assertNotHasPrivileges(ElasticsearchRest runtime, String prefix, List<String> privileges) {
+        assertThat(hasPrivileges(runtime, prefix, privileges)).isFalse();
+    }
+
+    private static boolean hasPrivileges(ElasticsearchRest runtime, String prefix, List<String> privileges) {
+        var request = new Request("POST", "/_security/user/_has_privileges");
+        request.setJsonEntity(tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(
+                Map.of("index", List.of(Map.of("names", List.of(prefix + "*"), "privileges", privileges)))));
+        return runtime.send(request).path("has_all_requested").asBoolean(false);
     }
 
     private static void deleteCreatedTargets(ElasticsearchRest admin, List<String> indices,

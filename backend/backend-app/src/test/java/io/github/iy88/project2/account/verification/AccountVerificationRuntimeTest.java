@@ -3,7 +3,6 @@ package io.github.iy88.project2.account.verification;
 import io.github.iy88.project2.account.session.EntryTokenCodec;
 import io.github.iy88.project2.account.session.SessionSettings;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
-import io.github.iy88.project2.http.ApiFailure;
 import io.github.iy88.project2.smtp.MailDelivery;
 import io.github.iy88.project2.smtp.SmtpDelivery;
 
@@ -18,6 +17,7 @@ import java.util.Base64;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import io.github.iy88.project2.account.testsupport.RuntimeTestProperties;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -41,7 +41,7 @@ class AccountVerificationRuntimeTest {
         runtimeContext(environment(), "").run(context -> {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure()).hasRootCauseMessage(
-                    "ACCOUNT_VERIFICATION_KEY is required for verification delivery");
+                    "ACCOUNT_VERIFICATION_KEY must contain 32 random bytes");
         });
     }
 
@@ -69,10 +69,9 @@ class AccountVerificationRuntimeTest {
         var config = new AccountVerificationDeliveryConfiguration();
         assertThatThrownBy(() -> config.accountSmtpDelivery(environment().withProperty("SMTP_HOST", "")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("SMTP_HOST");
-        assertThatThrownBy(() -> config.accountVerificationMessaging(null, new AccountVerificationCrypto(""),
-                null, null, null, new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)),
-                null, null, environment())).isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("ACCOUNT_VERIFICATION_KEY");
+        assertThatThrownBy(() -> config.accountSmtpDelivery(
+                environment().withProperty("SMTP_READ_TIMEOUT_MS", "")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("SMTP_READ_TIMEOUT_MS");
         var id = java.util.UUID.randomUUID();
         var key = Base64.getUrlEncoder().encodeToString(new byte[32]);
         var crypto = new AccountVerificationCrypto(key);
@@ -86,7 +85,8 @@ class AccountVerificationRuntimeTest {
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> crypto.unprotect(id, "AAAA")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AccountVerificationCrypto("AAAA")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new AccountVerificationCrypto("").digest("test")).isInstanceOf(ApiFailure.class);
+        assertThatThrownBy(() -> new AccountVerificationCrypto("")).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ACCOUNT_VERIFICATION_KEY");
     }
 
     @Test
@@ -120,7 +120,7 @@ class AccountVerificationRuntimeTest {
     }
 
     private static MockEnvironment environment() {
-        return new MockEnvironment().withProperty("APP_ENV", "dev").withProperty("SMTP_HOST", "example.test")
+        return RuntimeTestProperties.environment().withProperty("APP_ENV", "dev").withProperty("SMTP_HOST", "example.test")
                 .withProperty("SMTP_PORT", "587").withProperty("SMTP_SECURITY", "STARTTLS")
                 .withProperty("SMTP_USERNAME", "synthetic-user").withProperty("SMTP_PASSWORD", "synthetic-password")
                 .withProperty("SMTP_FROM", "sender@example.test")

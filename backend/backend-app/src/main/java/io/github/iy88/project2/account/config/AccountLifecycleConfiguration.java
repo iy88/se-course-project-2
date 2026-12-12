@@ -31,9 +31,9 @@ class AccountLifecycleConfiguration {
 
     @Bean
     AccountVerificationSettings accountVerificationSettings(
-            @Value("${ACCOUNT_INVITATION_TTL:P1D}") String invitationTtl,
-            @Value("${ACCOUNT_EMAIL_VERIFICATION_TTL:PT10M}") String emailVerificationTtl,
-            @Value("${ACCOUNT_VERIFICATION_RETENTION:P1D}") String expiredVerificationRetention) {
+            @Value("${ACCOUNT_INVITATION_TTL}") String invitationTtl,
+            @Value("${ACCOUNT_EMAIL_VERIFICATION_TTL}") String emailVerificationTtl,
+            @Value("${ACCOUNT_VERIFICATION_RETENTION}") String expiredVerificationRetention) {
         return AccountVerificationSettings.parse(invitationTtl, emailVerificationTtl,
                 expiredVerificationRetention);
     }

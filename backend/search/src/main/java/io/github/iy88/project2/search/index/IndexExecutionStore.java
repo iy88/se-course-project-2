@@ -1,0 +1,593 @@
+package io.github.iy88.project2.search.index;
+
+import io.github.iy88.project2.contracts.course.PublicationPort;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Conditional attempt writes and exact-scope state for the shared publication receipt port. */
+public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
+    private static final int MAX_ATTEMPTS = 4;
+    private static final Duration STALE_RUNNING_AFTER = Duration.ofMinutes(15);
+    private static final Duration STALE_CLEANUP_AFTER = Duration.ofMinutes(15);
+    private final JdbcTemplate jdbc;
+    private final Clock clock;
+
+    public IndexExecutionStore(JdbcTemplate jdbc, Clock clock) {
+        this.jdbc = jdbc;
+        this.clock = clock;
+    }
+
+    @Override
+    @Transactional
+    public void register(Intent intent) {
+        Candidate candidate = intent.candidate();
+        jdbc.update("""
+                INSERT INTO search_index_attempt
+                (kind, subject_id, candidate_id, publication_epoch, attempt, input_digest,
+                 expected_published_content_id, source_revision, file_set_fingerprint, status,
+                 next_attempt_at, created_at, updated_at)
+                SELECT ?, ?, ?, ?, 1, ?, ?, ?, ?, 'PENDING', ?, ?, ?
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM search_scope_retirement retired
+                    WHERE retired.kind = ? AND retired.subject_id = ?
+                      AND retired.candidate_id = ? AND retired.publication_epoch = ?)
+                ON CONFLICT (kind, subject_id, candidate_id, publication_epoch, attempt) DO NOTHING
+                """, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
+                candidate.publicationEpoch(), candidate.inputDigest(), intent.expectedPublishedContentId(),
+                intent.sourceRevision(), intent.fileSetFingerprint(), timestamp(clock.instant()),
+                timestamp(clock.instant()), timestamp(clock.instant()), candidate.kind().name(),
+                candidate.subjectId(), candidate.candidateId(), candidate.publicationEpoch());
+    }
+
+    @Override
+    @Transactional
+    public ExecutionKey requestRetry(Candidate candidate, String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new IllegalArgumentException("A retry idempotency key is required");
+        }
+        List<ExecutionKey> existing = jdbc.query("""
+                SELECT kind, subject_id, candidate_id, publication_epoch, attempt
+                FROM search_index_retry WHERE idempotency_key = ?
+                """, (row, index) -> new ExecutionKey(new Candidate(PublicationPort.Kind.valueOf(row.getString("kind")),
+                row.getObject("subject_id", UUID.class), row.getObject("candidate_id", UUID.class),
+                row.getLong("publication_epoch"), candidate.inputDigest()), row.getLong("attempt")),
+                idempotencyKey);
+        if (!existing.isEmpty()) {
+            ExecutionKey accepted = existing.getFirst();
+            if (!sameIdentity(accepted.candidate(), candidate)) {
+                throw new IllegalStateException("A retry key cannot be reused for another candidate");
+            }
+            return accepted;
+        }
+        if (isRetired(candidate)) {
+            throw new IllegalStateException("A retired index candidate cannot be retried");
+        }
+        List<IndexAttempt> latest = jdbc.query("""
+                SELECT * FROM search_index_attempt
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
+                ORDER BY attempt DESC LIMIT 1 FOR UPDATE
+                """, IndexExecutionStore::map, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
+                candidate.publicationEpoch());
+        if (latest.isEmpty()) {
+            throw new IllegalStateException("No index intent exists for the retry");
+        }
+        IndexAttempt current = latest.getFirst();
+        if (current.status().equals("PENDING") || current.status().equals("RUNNING")
+                || current.status().equals("RETRY_WAIT")) {
+            insertRetryKey(idempotencyKey, candidate, current.attempt());
+            return current.key();
+        }
+        insertAttempt(current, current.attempt() + 1, "PENDING", clock.instant());
+        IndexAttempt accepted = latest(candidate).orElseThrow(
+                () -> new IllegalStateException("The retry attempt was not accepted"));
+        insertRetryKey(idempotencyKey, candidate, accepted.attempt());
+        return accepted.key();
+    }
+
+    private Optional<IndexAttempt> latest(Candidate candidate) {
+        return jdbc.query("""
+                SELECT * FROM search_index_attempt
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
+                ORDER BY attempt DESC LIMIT 1
+                """, IndexExecutionStore::map, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
+                candidate.publicationEpoch()).stream().findFirst();
+    }
+
+    private boolean isRetired(Candidate candidate) {
+        Integer count = jdbc.queryForObject("""
+                SELECT count(*) FROM search_scope_retirement
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
+                """, Integer.class, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
+                candidate.publicationEpoch());
+        return count != null && count > 0;
+    }
+
+    private static boolean sameIdentity(Candidate left, Candidate right) {
+        return left.kind() == right.kind() && left.subjectId().equals(right.subjectId())
+                && left.candidateId().equals(right.candidateId())
+                && left.publicationEpoch() == right.publicationEpoch();
+    }
+
+    private void insertRetryKey(String idempotencyKey, Candidate candidate, long attempt) {
+        jdbc.update("""
+                INSERT INTO search_index_retry
+                (idempotency_key, kind, subject_id, candidate_id, publication_epoch, attempt)
+                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING
+                """, idempotencyKey, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
+                candidate.publicationEpoch(), attempt);
+    }
+
+    @Override
+    @Transactional
+    public Optional<Receipt> lockCurrentReceipt(ExecutionKey expected) {
+        List<IndexAttempt> attempts = jdbc.query("""
+                SELECT * FROM search_index_attempt
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
+                ORDER BY attempt DESC FOR UPDATE
+                """, IndexExecutionStore::map, expected.candidate().kind().name(), expected.candidate().subjectId(),
+                expected.candidate().candidateId(), expected.candidate().publicationEpoch());
+        if (attempts.isEmpty() || attempts.getFirst().attempt() != expected.attempt()) {
+            return Optional.empty();
+        }
+        return receipt(attempts.getFirst());
+    }
+
+    @Override
+    @Transactional
+    public void retire(RetiredScope retired) {
+        Candidate candidate = retired.candidate();
+        String scope = retired.scope();
+        if (candidate == null || candidate.kind() == null || candidate.subjectId() == null
+                || candidate.candidateId() == null || scope == null || scope.isBlank()) {
+            throw new IllegalArgumentException("A retirement requires an exact scope and candidate identity");
+        }
+        List<IndexAttempt> matches = jdbc.query("""
+                SELECT * FROM search_index_attempt
+                WHERE index_scope = ? AND kind = ? AND subject_id = ? AND candidate_id = ?
+                  AND publication_epoch = ?
+                ORDER BY attempt DESC LIMIT 1 FOR UPDATE
+                """, IndexExecutionStore::map, scope, candidate.kind().name(), candidate.subjectId(),
+                candidate.candidateId(), candidate.publicationEpoch());
+        if (matches.isEmpty()) {
+            throw new IllegalArgumentException("Retirement does not match an exact index attempt");
+        }
+        jdbc.update("""
+                INSERT INTO search_scope_retirement
+                (index_scope, kind, subject_id, candidate_id, publication_epoch, retired_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (index_scope) DO NOTHING
+                """, scope, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
+                candidate.publicationEpoch(), timestamp(clock.instant()));
+        ScopeIdentity recorded = jdbc.query("""
+                SELECT kind, subject_id, candidate_id, publication_epoch
+                FROM search_scope_retirement WHERE index_scope = ?
+                """, (row, index) -> new ScopeIdentity(PublicationPort.Kind.valueOf(row.getString("kind")),
+                row.getObject("subject_id", UUID.class), row.getObject("candidate_id", UUID.class),
+                row.getLong("publication_epoch")), scope).stream().findFirst().orElseThrow();
+        if (!recorded.matches(candidate)) {
+            throw new IllegalArgumentException("Retirement identity differs from the recorded scope");
+        }
+        jdbc.update("""
+                INSERT INTO search_index_cleanup
+                (index_scope, kind, subject_id, candidate_id, publication_epoch, status,
+                 cleanup_attempt, next_attempt_at)
+                VALUES (?, ?, ?, ?, ?, 'PENDING', 1, ?)
+                ON CONFLICT (index_scope) DO NOTHING
+                """, scope, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
+                candidate.publicationEpoch(), timestamp(clock.instant()));
+        ScopeIdentity cleanup = jdbc.query("""
+                SELECT kind, subject_id, candidate_id, publication_epoch
+                FROM search_index_cleanup WHERE index_scope = ?
+                """, (row, index) -> new ScopeIdentity(PublicationPort.Kind.valueOf(row.getString("kind")),
+                row.getObject("subject_id", UUID.class), row.getObject("candidate_id", UUID.class),
+                row.getLong("publication_epoch")), scope).stream().findFirst().orElseThrow();
+        if (!cleanup.matches(candidate)) {
+            throw new IllegalArgumentException("Cleanup identity differs from the retired scope");
+        }
+        jdbc.update("""
+                UPDATE search_index_cleanup
+                SET status = CASE WHEN status = 'FAILED' THEN 'PENDING' ELSE status END,
+                    failure_code = CASE WHEN status = 'FAILED' THEN NULL ELSE failure_code END,
+                    next_attempt_at = CASE WHEN status = 'FAILED' THEN ? ELSE next_attempt_at END,
+                    updated_at = ?
+                WHERE index_scope = ? AND status <> 'DONE'
+                """, timestamp(clock.instant()), timestamp(clock.instant()), scope);
+        jdbc.update("""
+                DELETE FROM search_active_scope WHERE index_scope = ? AND subject_kind = ? AND subject_id = ?
+                  AND candidate_id = ? AND publication_epoch = ?
+                """, scope, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
+                candidate.publicationEpoch());
+        // A retired candidate must not start or keep waiting for another automatic attempt.
+        jdbc.update("""
+                UPDATE search_index_attempt
+                SET status = 'SUPERSEDED', outcome = 'SUPERSEDED', failure_code = 'INDEX_SCOPE_RETIRED',
+                    finished_at = ?, updated_at = ?
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
+                  AND status IN ('PENDING', 'RETRY_WAIT')
+                """, timestamp(clock.instant()), timestamp(clock.instant()), candidate.kind().name(),
+                candidate.subjectId(), candidate.candidateId(), candidate.publicationEpoch());
+    }
+
+    @Transactional
+    public Optional<IndexAttempt> claimDue() {
+        Instant now = clock.instant();
+        List<IndexAttempt> due = jdbc.query("""
+                SELECT * FROM search_index_attempt a
+                WHERE (
+                    (a.status IN ('PENDING', 'RETRY_WAIT') AND a.next_attempt_at <= ?
+                     AND NOT EXISTS (SELECT 1 FROM search_scope_retirement retired
+                                     WHERE retired.kind = a.kind AND retired.subject_id = a.subject_id
+                                       AND retired.candidate_id = a.candidate_id
+                                       AND retired.publication_epoch = a.publication_epoch))
+                    OR (a.status = 'RUNNING' AND a.started_at <= ?)
+                )
+                  AND NOT EXISTS (SELECT 1 FROM search_index_attempt later
+                                  WHERE later.kind = a.kind AND later.subject_id = a.subject_id
+                                    AND later.candidate_id = a.candidate_id
+                                    AND later.publication_epoch = a.publication_epoch
+                                    AND later.attempt > a.attempt)
+                ORDER BY COALESCE(a.next_attempt_at, a.started_at), a.created_at
+                LIMIT 1 FOR UPDATE SKIP LOCKED
+                """, IndexExecutionStore::map, timestamp(now), timestamp(now.minus(STALE_RUNNING_AFTER)));
+        if (due.isEmpty()) {
+            return Optional.empty();
+        }
+        IndexAttempt selected = due.getFirst();
+        boolean interrupted = "RUNNING".equals(selected.status());
+        if (interrupted && isRetired(selected.candidate())) {
+            supersede(selected, "RUNNING", "INDEX_EXECUTION_INTERRUPTED");
+            return Optional.empty();
+        }
+        if (interrupted || "RETRY_WAIT".equals(selected.status())) {
+            if (selected.attempt() >= MAX_ATTEMPTS) {
+                terminal(selected, selected.status(), "FAILED", "RETRIES_EXHAUSTED",
+                        "INDEX_EXECUTION_INTERRUPTED");
+                return Optional.empty();
+            }
+            long attempt = selected.attempt() + 1;
+            insertAttempt(selected, attempt, "RUNNING", now);
+            supersede(selected, selected.status(), "INDEX_EXECUTION_INTERRUPTED");
+            return find(selected.kind(), selected.subjectId(), selected.candidateId(),
+                    selected.publicationEpoch(), attempt);
+        }
+        jdbc.update("""
+                UPDATE search_index_attempt SET status = 'RUNNING', started_at = ?, updated_at = ?
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ? AND attempt = ?
+                """, timestamp(now), timestamp(now), selected.kind().name(),
+                selected.subjectId(), selected.candidateId(), selected.publicationEpoch(), selected.attempt());
+        return find(selected.kind(), selected.subjectId(), selected.candidateId(), selected.publicationEpoch(),
+                selected.attempt());
+    }
+
+    private void supersede(IndexAttempt attempt, String expectedStatus, String failureCode) {
+        terminal(attempt, expectedStatus, "SUPERSEDED", "SUPERSEDED", failureCode);
+    }
+
+    private void insertAttempt(IndexAttempt source, long attempt, String status, Instant startedAt) {
+        jdbc.update("""
+                INSERT INTO search_index_attempt
+                (kind, subject_id, candidate_id, publication_epoch, attempt, input_digest,
+                 expected_published_content_id, source_revision, file_set_fingerprint, status,
+                 next_attempt_at, started_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (kind, subject_id, candidate_id, publication_epoch, attempt) DO NOTHING
+                """, source.kind().name(), source.subjectId(), source.candidateId(), source.publicationEpoch(),
+                attempt, source.inputDigest(), source.expectedPublishedContentId(), source.sourceRevision(),
+                source.fileSetFingerprint(), status, timestamp(startedAt),
+                "RUNNING".equals(status) ? timestamp(startedAt) : null,
+                timestamp(clock.instant()), timestamp(clock.instant()));
+    }
+
+    private Optional<IndexAttempt> find(PublicationPort.Kind kind, UUID subjectId, UUID candidateId, long epoch,
+            long attempt) {
+        return jdbc.query("""
+                SELECT * FROM search_index_attempt
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ? AND attempt = ?
+                """, IndexExecutionStore::map, kind.name(), subjectId, candidateId, epoch, attempt).stream().findFirst();
+    }
+
+    @Transactional
+    public boolean markVerified(IndexAttempt attempt, Verification verification, int actualCount) {
+        int updated = jdbc.update("""
+                UPDATE search_index_attempt current
+                SET status = 'VERIFIED', outcome = 'VERIFIED', model_generation = ?, vector_dimensions = ?,
+                    index_scope = ?, expected_document_count = ?, actual_document_count = ?,
+                    verification_digest = ?, finished_at = ?, updated_at = ?
+                WHERE current.kind = ? AND current.subject_id = ? AND current.candidate_id = ?
+                  AND current.publication_epoch = ? AND current.attempt = ?
+                  AND current.status = 'RUNNING'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM search_scope_retirement retired
+                      WHERE retired.kind = current.kind AND retired.subject_id = current.subject_id
+                        AND retired.candidate_id = current.candidate_id
+                        AND retired.publication_epoch = current.publication_epoch)
+                """, verification.modelGeneration(), verification.vectorDimensions(), verification.indexScope(),
+                verification.expectedDocumentCount(), actualCount, verification.verificationDigest(),
+                timestamp(clock.instant()), timestamp(clock.instant()), attempt.kind().name(),
+                attempt.subjectId(), attempt.candidateId(), attempt.publicationEpoch(), attempt.attempt());
+        if (updated == 0) {
+            return false;
+        }
+        jdbc.update("""
+                INSERT INTO search_active_scope
+                (subject_kind, subject_id, candidate_id, publication_epoch, attempt, model_generation,
+                 vector_dimensions, index_scope, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (subject_kind, subject_id) DO UPDATE
+                SET candidate_id = EXCLUDED.candidate_id, publication_epoch = EXCLUDED.publication_epoch,
+                    attempt = EXCLUDED.attempt, model_generation = EXCLUDED.model_generation,
+                    vector_dimensions = EXCLUDED.vector_dimensions, index_scope = EXCLUDED.index_scope,
+                    updated_at = EXCLUDED.updated_at
+                WHERE EXCLUDED.publication_epoch > search_active_scope.publication_epoch
+                   OR (EXCLUDED.publication_epoch = search_active_scope.publication_epoch
+                       AND EXCLUDED.attempt >= search_active_scope.attempt)
+                """, attempt.kind().name(), attempt.subjectId(), attempt.candidateId(),
+                attempt.publicationEpoch(), attempt.attempt(), verification.modelGeneration(),
+                verification.vectorDimensions(), verification.indexScope(), timestamp(clock.instant()));
+        return true;
+    }
+
+    @Transactional
+    public void markRetryable(IndexAttempt attempt, String failureCode, Duration delay) {
+        jdbc.update("""
+                UPDATE search_index_attempt
+                SET status = 'RETRY_WAIT', outcome = 'RETRYABLE_FAILURE', failure_code = ?,
+                    next_attempt_at = ?, finished_at = ?, updated_at = ?
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ? AND attempt = ?
+                  AND status = 'RUNNING'
+                """, failureCode, timestamp(clock.instant().plus(delay)), timestamp(clock.instant()),
+                timestamp(clock.instant()), attempt.kind().name(), attempt.subjectId(), attempt.candidateId(),
+                attempt.publicationEpoch(), attempt.attempt());
+    }
+
+    @Transactional
+    public void markExhausted(IndexAttempt attempt, String failureCode) {
+        terminal(attempt, "RUNNING", "FAILED", "RETRIES_EXHAUSTED", failureCode);
+    }
+
+    @Transactional
+    public void markSuperseded(IndexAttempt attempt, String failureCode) {
+        terminal(attempt, "RUNNING", "SUPERSEDED", "SUPERSEDED", failureCode);
+    }
+
+    private void terminal(IndexAttempt attempt, String expectedStatus, String status, String outcome,
+            String failureCode) {
+        jdbc.update("""
+                UPDATE search_index_attempt
+                SET status = ?, outcome = ?, failure_code = ?, finished_at = ?, updated_at = ?
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ? AND attempt = ?
+                  AND status = ?
+                """, status, outcome, failureCode, timestamp(clock.instant()), timestamp(clock.instant()),
+                attempt.kind().name(), attempt.subjectId(), attempt.candidateId(), attempt.publicationEpoch(),
+                attempt.attempt(), expectedStatus);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, String> activeScopes(PublicationPort.Kind kind, Collection<UUID> subjectIds) {
+        if (subjectIds.isEmpty()) {
+            return Map.of();
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(subjectIds.size(), "?"));
+        List<Object> arguments = new java.util.ArrayList<>();
+        arguments.add(kind.name());
+        arguments.addAll(subjectIds);
+        Map<UUID, String> scopes = new HashMap<>();
+        jdbc.query("SELECT subject_id, index_scope, candidate_id, publication_epoch FROM search_active_scope "
+                + "WHERE subject_kind = ? AND subject_id IN (" + placeholders + ")",
+                row -> {
+                    scopes.put(row.getObject("subject_id", UUID.class), row.getString("index_scope"));
+                }, arguments.toArray());
+        return scopes;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, ActiveScope> activeScopeDetails(PublicationPort.Kind kind, Collection<UUID> subjectIds) {
+        if (subjectIds.isEmpty()) {
+            return Map.of();
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(subjectIds.size(), "?"));
+        List<Object> arguments = new java.util.ArrayList<>();
+        arguments.add(kind.name());
+        arguments.addAll(subjectIds);
+        Map<UUID, ActiveScope> scopes = new HashMap<>();
+        jdbc.query("SELECT subject_id, candidate_id, publication_epoch, attempt, model_generation, "
+                + "vector_dimensions, index_scope FROM search_active_scope "
+                + "WHERE subject_kind = ? AND subject_id IN (" + placeholders + ")",
+                row -> {
+                    scopes.put(row.getObject("subject_id", UUID.class), new ActiveScope(
+                            row.getObject("candidate_id", UUID.class), row.getLong("publication_epoch"),
+                            row.getLong("attempt"), row.getString("model_generation"),
+                            row.getInt("vector_dimensions"), row.getString("index_scope")));
+                }, arguments.toArray());
+        return scopes;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, ActiveScope> verifiedScopes(PublicationPort.Kind kind,
+            Map<UUID, ExpectedScope> expected) {
+        if (expected.isEmpty()) {
+            return Map.of();
+        }
+        String placeholders = String.join(",",
+                java.util.Collections.nCopies(expected.size(), "(?, ?, ?)"));
+        List<Object> arguments = new java.util.ArrayList<>();
+        arguments.add(kind.name());
+        for (Map.Entry<UUID, ExpectedScope> entry : expected.entrySet()) {
+            arguments.add(entry.getKey());
+            arguments.add(entry.getValue().candidateId());
+            arguments.add(entry.getValue().publicationEpoch());
+        }
+        Map<UUID, ActiveScope> scopes = new java.util.LinkedHashMap<>();
+        jdbc.query("SELECT subject_id, candidate_id, publication_epoch, attempt, "
+                + "COALESCE(projection_generation, model_generation) AS model_generation, "
+                + "COALESCE(projection_dimensions, vector_dimensions) AS vector_dimensions, "
+                + "index_scope FROM search_index_attempt "
+                + "WHERE kind = ? AND status = 'VERIFIED' "
+                + "AND NOT EXISTS (SELECT 1 FROM search_scope_retirement retired "
+                + "WHERE retired.index_scope = search_index_attempt.index_scope) "
+                + "AND (subject_id, candidate_id, publication_epoch) IN (" + placeholders + ") "
+                + "ORDER BY subject_id, attempt DESC",
+                row -> {
+                    UUID subject = row.getObject("subject_id", UUID.class);
+                    scopes.putIfAbsent(subject, new ActiveScope(
+                            row.getObject("candidate_id", UUID.class), row.getLong("publication_epoch"),
+                            row.getLong("attempt"), row.getString("model_generation"),
+                            row.getInt("vector_dimensions"), row.getString("index_scope")));
+                }, arguments.toArray());
+        return scopes;
+    }
+
+    @Transactional
+    public void enqueueCleanup(IndexAttempt attempt, String scope) {
+        jdbc.update("""
+                INSERT INTO search_index_cleanup
+                (index_scope, kind, subject_id, candidate_id, publication_epoch, status,
+                 cleanup_attempt, next_attempt_at)
+                VALUES (?, ?, ?, ?, ?, 'PENDING', 1, ?)
+                ON CONFLICT (index_scope) DO NOTHING
+                """, scope, attempt.kind().name(), attempt.subjectId(), attempt.candidateId(),
+                attempt.publicationEpoch(), timestamp(clock.instant()));
+    }
+
+    @Transactional
+    public Optional<Cleanup> claimCleanup() {
+        Instant now = clock.instant();
+        List<Cleanup> claimed = jdbc.query("""
+                WITH candidate AS (
+                    SELECT index_scope
+                    FROM search_index_cleanup
+                    WHERE (status IN ('PENDING', 'FAILED') AND next_attempt_at <= ?)
+                       OR (status = 'RUNNING' AND updated_at <= ?)
+                    ORDER BY COALESCE(next_attempt_at, updated_at), created_at
+                    LIMIT 1 FOR UPDATE SKIP LOCKED
+                )
+                UPDATE search_index_cleanup cleanup
+                SET status = 'RUNNING', cleanup_attempt = cleanup.cleanup_attempt + 1,
+                    updated_at = ?, next_attempt_at = NULL
+                FROM candidate
+                WHERE cleanup.index_scope = candidate.index_scope
+                RETURNING cleanup.index_scope, cleanup.kind, cleanup.subject_id, cleanup.candidate_id,
+                          cleanup.publication_epoch, cleanup.cleanup_attempt
+                """, (row, index) -> new Cleanup(row.getString("index_scope"),
+                PublicationPort.Kind.valueOf(row.getString("kind")),
+                row.getObject("subject_id", UUID.class), row.getObject("candidate_id", UUID.class),
+                row.getLong("publication_epoch"), row.getLong("cleanup_attempt")),
+                timestamp(now), timestamp(now.minus(STALE_CLEANUP_AFTER)), timestamp(now));
+        return claimed.stream().findFirst();
+    }
+
+    @Transactional(readOnly = true)
+    public boolean cleanupStillSafe(Cleanup cleanup) {
+        // A builder may still be copying this scope from an earlier inventory.
+        if (!Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT pg_try_advisory_xact_lock_shared(hashtext('search_generation_build'))", Boolean.class))) {
+            return false;
+        }
+        Integer running = jdbc.queryForObject("""
+                SELECT count(*) FROM search_index_attempt
+                WHERE index_scope = ? AND status = 'RUNNING'
+                """, Integer.class, cleanup.scope());
+        if (running != null && running > 0) {
+            return false;
+        }
+        // The legacy active-scope snapshot is only diagnostic. The exact verified attempt and a
+        // trusted retirement decide whether an old scope may still be recalled.
+        Integer active = jdbc.queryForObject("""
+                SELECT count(*) FROM search_index_attempt attempt
+                WHERE attempt.index_scope = ? AND attempt.status = 'VERIFIED'
+                  AND attempt.attempt = (
+                      SELECT max(latest.attempt) FROM search_index_attempt latest
+                      WHERE latest.kind = attempt.kind AND latest.subject_id = attempt.subject_id
+                        AND latest.candidate_id = attempt.candidate_id
+                        AND latest.publication_epoch = attempt.publication_epoch
+                        AND latest.status = 'VERIFIED')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM search_scope_retirement retired
+                      WHERE retired.kind = attempt.kind AND retired.subject_id = attempt.subject_id
+                        AND retired.candidate_id = attempt.candidate_id
+                        AND retired.publication_epoch = attempt.publication_epoch)
+                """, Integer.class, cleanup.scope());
+        return active == null || active == 0;
+    }
+
+    @Transactional
+    public void finishCleanup(Cleanup cleanup, boolean success, String failureCode) {
+        jdbc.update("""
+                UPDATE search_index_cleanup
+                SET status = ?, failure_code = ?, next_attempt_at = ?, updated_at = ?
+                WHERE index_scope = ? AND cleanup_attempt = ? AND status = 'RUNNING'
+                """, success ? "DONE" : "FAILED", failureCode,
+                success ? null : timestamp(clock.instant().plusSeconds(30)), timestamp(clock.instant()),
+                cleanup.scope(), cleanup.cleanupAttempt());
+    }
+
+    private Optional<Receipt> receipt(IndexAttempt attempt) {
+        if (attempt.status() == null || !attempt.status().equals("VERIFIED")) {
+            if (attempt.outcome() != null) {
+                Outcome outcome = Outcome.valueOf(attempt.outcome());
+                return Optional.of(new Receipt(attempt.key(), outcome, null,
+                        attempt.failureCode() == null ? "INDEX_NOT_VERIFIED" : attempt.failureCode()));
+            }
+            return Optional.empty();
+        }
+        Verification verification = new Verification(attempt.modelGeneration(), attempt.vectorDimensions(),
+                attempt.indexScope(), attempt.expectedDocumentCount(), attempt.actualDocumentCount(),
+                attempt.verificationDigest());
+        return Optional.of(new Receipt(attempt.key(), Outcome.VERIFIED, verification, null));
+    }
+
+    static IndexAttempt map(ResultSet row, int index) throws SQLException {
+        String projection = row.getString("projection_generation");
+        return new IndexAttempt(PublicationPort.Kind.valueOf(row.getString("kind")),
+                row.getObject("subject_id", UUID.class), row.getObject("candidate_id", UUID.class),
+                row.getLong("publication_epoch"), row.getLong("attempt"), row.getString("input_digest"),
+                row.getObject("expected_published_content_id", UUID.class), nullableLong(row, "source_revision"),
+                row.getString("file_set_fingerprint"), row.getString("status"),
+                projection == null ? row.getString("model_generation") : projection,
+                row.getString("index_scope"),
+                nullableInteger(row, projection == null ? "vector_dimensions" : "projection_dimensions"),
+                nullableInteger(row, "expected_document_count"), nullableInteger(row, "actual_document_count"),
+                row.getString("verification_digest"), row.getString("outcome"), row.getString("failure_code"));
+    }
+
+    private static Long nullableLong(ResultSet row, String column) throws SQLException {
+        long value = row.getLong(column);
+        return row.wasNull() ? null : value;
+    }
+
+    private static Integer nullableInteger(ResultSet row, String column) throws SQLException {
+        int value = row.getInt(column);
+        return row.wasNull() ? null : value;
+    }
+
+    private static java.sql.Timestamp timestamp(Instant instant) {
+        return java.sql.Timestamp.from(instant);
+    }
+
+    public record ActiveScope(UUID candidateId, long publicationEpoch, long attempt, String modelGeneration,
+            int vectorDimensions, String indexScope) { }
+
+    public record Cleanup(String scope, PublicationPort.Kind kind, UUID subjectId, UUID candidateId,
+            long publicationEpoch, long cleanupAttempt) { }
+
+    private record ScopeIdentity(PublicationPort.Kind kind, UUID subjectId, UUID candidateId,
+            long publicationEpoch) {
+        private boolean matches(PublicationPort.Candidate candidate) {
+            return kind == candidate.kind() && subjectId.equals(candidate.subjectId())
+                    && candidateId.equals(candidate.candidateId())
+                    && publicationEpoch == candidate.publicationEpoch();
+        }
+    }
+}
