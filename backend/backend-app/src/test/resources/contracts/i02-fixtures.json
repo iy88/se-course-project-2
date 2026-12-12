@@ -970,6 +970,30 @@
       },
       {
         "method": "GET",
+        "path": "/public/course-tags",
+        "status": 200,
+        "response": {
+          "items": [
+            {
+              "tagId": "00000000-0000-4000-8000-000000000021",
+              "name": "机器学习"
+            }
+          ],
+          "nextCursor": "fixture-tag-page-2"
+        },
+        "public": true
+      },
+      {
+        "method": "GET",
+        "path": "/public/course-tags",
+        "status": 200,
+        "response": {
+          "items": []
+        },
+        "public": true
+      },
+      {
+        "method": "GET",
         "path": "/public/course-discovery",
         "status": 200,
         "response": {
