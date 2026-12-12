@@ -70,6 +70,40 @@ for (const [name, schema] of [
   );
 }
 
+const publicCourseTags = spec.paths["/public/course-tags"].get;
+assert.deepEqual(publicCourseTags.security, []);
+assert.deepEqual(
+  publicCourseTags.parameters.map((parameter) => parameter.name ?? parameter.$ref),
+  ["categoryId", "cursor", "#/components/parameters/PageItemLimit"],
+);
+assert.deepEqual(Object.keys(publicCourseTags.responses), ["200", "400", "503"]);
+const publicTagPage = spec.components.schemas.PublicCourseTagPage;
+assert.ok(matches(publicTagPage, { items: [] }));
+const { proposedName, approvedPendingIndex, publicationFailed, publicationCommitted } =
+  named.publicTagRename;
+for (const page of [approvedPendingIndex, publicationFailed, publicationCommitted]) {
+  assert.ok(matches(publicTagPage, page));
+  assert.equal(page.items.length, 1);
+}
+assert.notEqual(approvedPendingIndex.items[0].name, proposedName);
+assert.deepEqual(publicationFailed, approvedPendingIndex);
+assert.deepEqual(publicationCommitted.items[0], {
+  ...approvedPendingIndex.items[0],
+  name: proposedName,
+});
+assert.ok(!matches(publicTagPage, { items: [{ tagId: "invalid", name: "Invalid" }] }));
+assert.ok(
+  !matches(publicTagPage, {
+    items: [
+      {
+        tagId: "00000000-0000-4000-8000-000000000021",
+        name: "机器学习",
+        status: "PROPOSED",
+      },
+    ],
+  }),
+);
+
 assert.equal(
   matches(spec.components.schemas.CourseSectionResponse, {
     ...named.tooLarge,

@@ -6634,6 +6634,71 @@
         "x-iteration": "I02"
       }
     },
+    "/public/course-tags": {
+      "get": {
+        "operationId": "listPublicCourseTags",
+        "summary": "Public course tag options",
+        "security": [],
+        "x-implementation-status": "planned",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicCourseTagPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02",
+        "description": "Lists active tags used by at least one public course in the category, or across all public courses when categoryId is omitted. A rename becomes visible under the same tagId after the publication transaction commits the new directory name. Pending approval, approval awaiting indexing, and failed publication still return the previous name. Items are distinct and sorted by tagId ascending. Cursors are bound to the category scope. Keywords and selected tags do not constrain the options.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "categoryId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/PageItemLimit"
+          }
+        ]
+      }
+    },
     "/public/course-discovery": {
       "get": {
         "operationId": "discoverCourses",
@@ -14142,6 +14207,43 @@
           }
         },
         "required": ["items", "page", "size", "total"]
+      },
+      "PublicCourseTag": {
+        "type": "object",
+        "required": [
+          "tagId",
+          "name"
+        ],
+        "properties": {
+          "tagId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublicCourseTagPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicCourseTag"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "description": "Opaque cursor for the same category scope. Omitted on the final page."
+          }
+        },
+        "additionalProperties": false
       },
       "CourseCategory": {
         "type": "object",

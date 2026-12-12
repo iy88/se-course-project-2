@@ -1581,6 +1581,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/course-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public course tag options
+         * @description Lists active tags used by at least one public course in the category, or across all public courses when categoryId is omitted. A rename becomes visible under the same tagId after the publication transaction commits the new directory name. Pending approval, approval awaiting indexing, and failed publication still return the previous name. Items are distinct and sorted by tagId ascending. Cursors are bound to the category scope. Keywords and selected tags do not constrain the options.
+         */
+        get: operations["listPublicCourseTags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/course-discovery": {
         parameters: {
             query?: never;
@@ -3253,6 +3273,16 @@ export interface components {
             page: number;
             size: number;
             total: number;
+        };
+        PublicCourseTag: {
+            /** Format: uuid */
+            tagId: string;
+            name: string;
+        };
+        PublicCourseTagPage: {
+            items: components["schemas"]["PublicCourseTag"][];
+            /** @description Opaque cursor for the same category scope. Omitted on the final page. */
+            nextCursor?: string;
         };
         CourseCategory: {
             /** Format: uuid */
@@ -6979,6 +7009,43 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["CourseCategory"][];
                     };
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listPublicCourseTags: {
+        parameters: {
+            query?: {
+                categoryId?: string;
+                cursor?: string;
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                limit?: components["parameters"]["PageItemLimit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicCourseTagPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             503: components["responses"]["Unavailable"];

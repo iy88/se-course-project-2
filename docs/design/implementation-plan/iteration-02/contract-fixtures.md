@@ -45,6 +45,8 @@
 
 ## 搜索与发现（03）
 
+公开标签选项样例：A 类公开课采用 T1、T2，B 类公开课采用 T1，无分类公开课采用 T3。全部返回 T1、T2、T3；A 返回 T1、T2；B 仅返回 T1。仅在草稿、历史版本或下线课程采用的标签，以及待审、停用标签均不出现在选项。T1 的待审改名、批准待索引和发布失败均返回旧名；发布事务成功提交后才以同一 tagId 返回新名。共享夹具使用 `named.publicTagRename` 表达批准待索引、失败和发布成功三个阶段。验证标签选项分页、末页省略游标、跨分类游标返回 400、无可用标签返回空数组、目录故障返回 503。
+
 公用筛选 `categoryId?`、`keyword?`、重复查询参数 `tagIds`（例 `?categoryId=cat1&tagIds=t1&tagIds=t2`）。重复 ID 去重；逻辑为 `cat1 AND (t1 OR t2)`，只匹配当前有效目录项。C-02 保留既有 `page,size`／`{items,page,size,total,hasNext}`；非空关键词的 total 是有界候选窗口去重结果数，不作全库精确命中数。新增匿名搜索按 `cursor?,limit?`／`{items,nextCursor?}`；游标不透明并绑定原筛选、关键词和查询范围，换筛选须重开；无下一页省略 nextCursor。
 
 匿名命中只输出 `match:{kind,excerpt}`，kind 为 `COURSE_METADATA|OUTLINE_TITLE`，不给内部节 ID、资料 ID 或正文。登录匹配用同一摘要方式，允许 `SECTION_CONTENT|MATERIAL` 并按授权附 `sectionId?`、`materialId?`；结果始终每课一条。必要召回失败维持 500，不返回部分结果。验收包含小 kNN 窗口：更近但已下线、旧版或不满足标签的候选不能挤掉有效候选，过滤后仍返有资格的结果。
