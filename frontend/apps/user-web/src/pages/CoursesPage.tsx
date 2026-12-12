@@ -444,7 +444,7 @@ function SearchResults({
     <>
       <div className="search-summary">
         <span>
-          共 {total ?? items.length} 门课程
+          {total == null ? "本页" : "共"} {total ?? items.length} 门课程
           {authenticated ? "" : "（公开结果）"}
         </span>
       </div>

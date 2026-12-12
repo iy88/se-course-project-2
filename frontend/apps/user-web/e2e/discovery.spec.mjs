@@ -67,6 +67,7 @@ test("tag and category filters are applied together and remain removable", async
     /filter-chip-selected/,
   );
   await expect(page.locator(".course-card")).toHaveCount(2);
+  await expect(page.locator(".search-summary")).toHaveText("本页 2 门课程（公开结果）");
 
   await page.getByRole("button", { name: "数学", exact: true }).click();
   await expect(page.getByRole("heading", { name: "数学", level: 1 })).toBeVisible();
