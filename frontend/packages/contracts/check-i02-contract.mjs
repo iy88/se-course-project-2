@@ -17,6 +17,7 @@ function matches(shape, value) {
   }
   if (shape.oneOf)
     return shape.oneOf.filter((alternative) => matches(alternative, value)).length === 1;
+  if (shape.allOf) return shape.allOf.every((alternative) => matches(alternative, value));
   if (shape.anyOf) return shape.anyOf.some((alternative) => matches(alternative, value));
   if ("const" in shape && !Object.is(shape.const, value)) return false;
   if (shape.enum && !shape.enum.includes(value)) return false;
@@ -53,6 +54,37 @@ function matches(shape, value) {
     default:
       throw new Error(`Unsupported fixture schema type: ${shape.type}`);
   }
+}
+
+function resolveSchema(shape) {
+  if (!shape?.$ref) return shape;
+  const name = shape.$ref.split("/").at(-1);
+  return resolveSchema(spec.components.schemas[name]);
+}
+
+function responseShapes(shape) {
+  const resolved = resolveSchema(shape);
+  if (resolved.oneOf) return resolved.oneOf.flatMap(responseShapes);
+  if (resolved.allOf) return resolved.allOf.flatMap(responseShapes);
+  return [resolved];
+}
+
+function requiredFields(shape) {
+  return resolveSchema(shape).required ?? [];
+}
+
+function hasProperty(shape, name) {
+  return Object.hasOwn(resolveSchema(shape).properties ?? {}, name);
+}
+
+function operationParameter(operation, name) {
+  for (const parameter of operation.parameters ?? []) {
+    const resolved = parameter.$ref
+      ? spec.components.parameters[parameter.$ref.split("/").at(-1)]
+      : parameter;
+    if (resolved.name === name) return resolved;
+  }
+  return undefined;
 }
 
 for (const [name, schema] of [
@@ -153,6 +185,108 @@ for (const { path, redirect } of [boundaries.referenceOpen, boundaries.materialO
 assert.deepEqual(spec.paths["/public/courses"].get.security, []);
 assert.equal(spec.components.parameters.PageSize.schema.maximum, undefined);
 assert.equal(spec.components.parameters.PageItemLimit.schema.maximum, undefined);
+
+const searchIdSample = "00000000-0000-4000-8000-000000009999";
+for (const path of ["/public/courses", "/courses"]) {
+  const operation = spec.paths[path].get;
+  for (const name of ["page", "size", "searchId"]) {
+    assert.ok(operationParameter(operation, name), `${path} is missing ${name}`);
+  }
+  const searchId = operationParameter(operation, "searchId");
+  assert.ok(!searchId.required, `${path} must not require searchId`);
+  assert.ok(matches(searchId.schema, searchIdSample), `${path} searchId must be a UUID`);
+  assert.equal(
+    matches(searchId.schema, "not-a-uuid"),
+    false,
+    `${path} searchId must reject non-UUIDs`,
+  );
+  assert.ok(operation.responses["410"], `${path} needs a snapshot expiry response`);
+  assert.ok(operation.responses["500"], `${path} needs an unavailable dependency response`);
+}
+
+const publicCourseSearch = spec.paths["/public/courses"].get;
+assert.ok(operationParameter(publicCourseSearch, "cursor"));
+assert.ok(operationParameter(publicCourseSearch, "limit"));
+const publicPageShapes = responseShapes(
+  publicCourseSearch.responses["200"].content["application/json"].schema,
+);
+assert.equal(publicPageShapes.length, 2, "public search must publish both response shapes");
+const publicKeywordPage =
+  publicPageShapes.find((shape) =>
+    ["items", "page", "size", "total", "hasNext", "searchId"].every((name) =>
+      requiredFields(shape).includes(name),
+    ),
+  ) ?? publicPageShapes.find((shape) => hasProperty(shape, "searchId"));
+assert.ok(publicKeywordPage, "public keyword search must publish a snapshot page");
+assert.ok(
+  ["items", "page", "size", "total", "hasNext", "searchId"].every((name) =>
+    hasProperty(publicKeywordPage, name),
+  ),
+  "public keyword search must publish page, size, total, hasNext and searchId",
+);
+assert.ok(
+  matches(publicKeywordPage, {
+    items: [],
+    page: 1,
+    size: 12,
+    total: 0,
+    hasNext: false,
+    searchId: searchIdSample,
+  }),
+);
+const publicDirectoryPage = publicPageShapes.find((shape) => hasProperty(shape, "nextCursor"));
+assert.ok(publicDirectoryPage, "public directory search must keep the cursor page");
+assert.ok(matches(publicDirectoryPage, { items: [], nextCursor: "12" }));
+
+const sessionCourseSearch = spec.paths["/courses"].get;
+const sessionPageShapes = responseShapes(
+  sessionCourseSearch.responses["200"].content["application/json"].schema,
+);
+assert.equal(sessionPageShapes.length, 2, "session search must publish both response shapes");
+const sessionKeywordPage =
+  sessionPageShapes.find((shape) =>
+    ["items", "page", "size", "total", "hasNext", "searchId"].every((name) =>
+      requiredFields(shape).includes(name),
+    ),
+  ) ?? sessionPageShapes.find((shape) => hasProperty(shape, "searchId"));
+assert.ok(sessionKeywordPage, "signed-in keyword search must publish a snapshot page");
+assert.ok(
+  ["items", "page", "size", "total", "hasNext", "searchId"].every((name) =>
+    hasProperty(sessionKeywordPage, name),
+  ),
+  "signed-in keyword search must publish page, size, total, hasNext and searchId",
+);
+assert.ok(
+  matches(sessionKeywordPage, {
+    items: [],
+    page: 1,
+    size: 12,
+    total: 0,
+    hasNext: false,
+    searchId: searchIdSample,
+  }),
+);
+const sessionDirectoryPage =
+  sessionPageShapes.find(
+    (shape) =>
+      ["items", "page", "size", "total", "hasNext"].every((name) =>
+        requiredFields(shape).includes(name),
+      ) && !hasProperty(shape, "searchId"),
+  ) ??
+  sessionPageShapes.find((shape) =>
+    ["items", "page", "size", "total", "hasNext"].every((name) => hasProperty(shape, name)),
+  );
+assert.ok(sessionDirectoryPage, "signed-in directory search must keep the page envelope");
+assert.ok(!requiredFields(sessionDirectoryPage).includes("searchId"));
+assert.ok(
+  matches(sessionDirectoryPage, {
+    items: [],
+    page: 1,
+    size: 12,
+    total: 0,
+    hasNext: false,
+  }),
+);
 
 const run = fixtureApi({ named });
 const key = named.section;

@@ -173,8 +173,11 @@ test("a delayed anonymous session sends no search until the session is ready", a
   await expect(page.locator(".course-card")).toHaveCount(1);
   await expect.poll(() => searches.length).toBe(1);
   expect(searches[0].pathname).toBe("/api/v1/public/courses");
+  expect(searches[0].searchParams.get("page")).toBe("1");
+  expect(searches[0].searchParams.get("size")).toBe("12");
+  expect(searches[0].searchParams.get("searchId")).toBeNull();
   expect(searches[0].searchParams.get("cursor")).toBeNull();
-  expect(searches[0].searchParams.get("limit")).toBe("12");
+  expect(searches[0].searchParams.get("limit")).toBeNull();
 });
 
 test("a delayed signed-in session sends only the authenticated search after it is ready", async ({
@@ -201,6 +204,9 @@ test("a delayed signed-in session sends only the authenticated search after it i
   expect(searches[0].pathname).toBe("/api/v1/courses");
   expect(searches[0].searchParams.get("page")).toBe("1");
   expect(searches[0].searchParams.get("size")).toBe("12");
+  expect(searches[0].searchParams.get("searchId")).toBeNull();
+  expect(searches[0].searchParams.get("cursor")).toBeNull();
+  expect(searches[0].searchParams.get("limit")).toBeNull();
 });
 
 test("an unavailable session shows the shell retry and sends no search", async ({ page }) => {

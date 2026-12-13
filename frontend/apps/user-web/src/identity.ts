@@ -133,9 +133,15 @@ export function useIdentity() {
 
 const protectedQueryRoot = "protected";
 
-/** Drops every cached view that was loaded with the signed-in identity. */
+/**
+ * Drops every cached view that was loaded with the signed-in identity, together with the public
+ * search snapshots. A snapshot id is scoped to the identity and filters that created it, so it
+ * must not survive a session change in this tab.
+ */
 export function clearProtectedCaches(queryClient: QueryClient) {
   queryClient.removeQueries({ queryKey: [protectedQueryRoot] });
+  queryClient.removeQueries({ queryKey: ["public", "course-search"] });
+  queryClient.removeQueries({ queryKey: ["public", "course-directory"] });
 }
 
 /**

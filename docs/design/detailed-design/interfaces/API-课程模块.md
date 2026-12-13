@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.13
-Version-Datetime: 2026-12-09T23:21:00+08:00
+Version: 0.1.14
+Version-Datetime: 2026-12-13T13:19:35+08:00
 -->
 
 # 课程模块接口契约
@@ -36,14 +36,18 @@ Version-Datetime: 2026-12-09T23:21:00+08:00
 
 `pendingTransfer` 只显示当前有效待确认请求，字段为 `transferId`、发起人、受邀人和发起时间；资格变化时立即移除接受入口。事项状态冲突返回 `MAINTENANCE_ITEM_CONFLICT`，当前修订不符返回 `MAINTENANCE_REVISION_CONFLICT`，重复键负载冲突返回 `IDEMPOTENCY_CONFLICT`，目标失格沿用 `MAINTAINER_INELIGIBLE`。
 
-C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合检索设计](../key-designs/课程与关联资料混合检索.md)返回当前课程、章／节或关联可用资料的命中；独立匿名端点只召回公开摘要及章／节标题，返回[公开课程信息和公开命中摘要](../key-designs/课程分类与公开发现.md#公开读边界)。匿名端点命名及 OpenAPI 字段定义另行对齐，不放宽 C-02。首页「课程发现」与 Dashboard 卡片批量附带 ST-02 的课程汇总，匿名首页仅投影 `accessSummary.studentCount`（统计不可用则省略），不返回节／资料统计或个人记录，ST-02 本身仍需登录。
+非空关键词在匿名和登录端均使用 `page,size,searchId?`，成功返回 `{items,page,size,total,hasNext,searchId}`。页大小沿用全站上限。首次请求可指定任意有效页，服务端从第 1 名起融合、去重，最多保存 100 门课程。total 为快照可翻数量，空集仅第 1 页有效。空词匿名目录保留 cursor/limit，登录目录保留 page/size。
+
+相同规范化查询、分类、标签、可见范围、排名规则、模型代和索引版本在所有用户和实例间共享 Redis 快照。读不延长 300 秒有效期。翻页重传原筛选和 searchId，仅批量复核当页资格和来源版本。有效 ID 遇到索引版本或模型代变化时重新查找或生成当前排名，按原页取数，后续使用响应的新 ID。越界返回 400 INVALID_REQUEST。过期、被淘汰、范围不符或同版本当页复核失败返回 410 SEARCH_SNAPSHOT_EXPIRED，清除旧 ID 并提示重新搜索。Redis 故障返回 500 COURSE_SEARCH_UNAVAILABLE。
+
+C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合检索设计](../key-designs/课程与关联资料混合检索.md)返回当前课程、章／节或关联可用资料的命中；独立匿名端点只召回公开摘要及章／节标题，返回[公开课程信息和公开命中摘要](../key-designs/课程分类与公开发现.md#公开读边界)。匿名端点为 `GET /public/courses`。首页「课程发现」与 Dashboard 卡片批量附带 ST-02 的课程汇总，匿名首页仅投影 `accessSummary.studentCount`（统计不可用则省略），不返回节／资料统计或个人记录，ST-02 本身仍需登录。
 
 ## 接口清单
 
 | 编号 | 方法 与路径 | 调用者及权限 | 请求 | 成功响应 | 失败 | 并发与幂等 | 事务 | 测试 |
 |---|---|---|---|---|---|---|---|---|
 | C-01 | `POST /courses` | 获批教师、管理员 | `{name,intro?}` | 201 `{courseId,draftRevision}` | 401、403（待批教师／学生）、409 | 每次创建产生新课程，不支持重放去重 | 插 `course` + `course_maintainer` + `DRAFT` 内容 | TC-01 |
-| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | 分页、`keyword?`、分类／标签筛选 | 200 课程摘要；空关键词按发布时间，关键词按混合排名，附已授权的命中摘要；每课一条 | 401；关键词检索依赖失败返回 500 `COURSE_SEARCH_UNAVAILABLE` | 只读 | 无 | TC-02、TC-28 |
+| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | 分页、`keyword?`、`searchId?`、分类／标签筛选 | 200 课程摘要；空关键词按发布时间，关键词按混合排名，附已授权的命中摘要；每课一条 | 400 越界或参数错误；401；410 快照失效；关键词检索依赖失败返回 500 `COURSE_SEARCH_UNAVAILABLE` | 只读 | 无 | TC-02、TC-28 |
 | C-03 | `GET /courses/{courseId}` | 学生；教师／管理员 | `materialType?`、`page`、`size` | 200 `CourseStudentView`，资料按 `bindingCreatedAt ASC, bindingId ASC` | 401、404（未开放或不存在） | 只读 | 无 | TC-02 |
 | C-04 | `GET /courses/{courseId}/sections/{sectionId}` | 学生；教师／管理员 | 无 | 200 `CourseSectionStudentView`，资料同 C-03 排序 | 401、404 | 只读 | 无 | TC-02 |
 | C-05 | `GET /courses/{courseId}/draft` | 当前维护教师、管理员 | 无 | 200 `CourseDraftView` | 401、403、404 | 只读 | 无 | TC-03 |

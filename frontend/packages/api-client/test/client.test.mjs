@@ -251,6 +251,110 @@ test("A-19 checks the retained invitation token and resends it in place", async 
   assert.deepEqual(JSON.parse(resend.data), resendBody);
 });
 
+test("course search keeps keyword snapshots and directory paging on separate shapes", async (t) => {
+  t.mock.method(
+    axios,
+    "create",
+    (config) =>
+      new axios.Axios({
+        ...axios.defaults,
+        ...config,
+        adapter: async (c) => ({ data: c, status: 200, headers: {}, config: c }),
+      }),
+  );
+  const { courses } = createApiClient();
+  const searchId = "00000000-0000-4000-8000-000000009999";
+  const categoryId = "00000000-0000-4000-8000-000000001001";
+  const tagA = "00000000-0000-4000-8000-000000003001";
+  const tagB = "00000000-0000-4000-8000-000000003002";
+
+  const keyword = await courses.searchPublic({
+    categoryId,
+    tagIds: [tagB, tagA, tagB],
+    keyword: "  应用   统计 ",
+    page: 3,
+    size: 12,
+    searchId,
+  });
+  assert.equal(keyword.url, "/public/courses");
+  assert.equal(keyword.params.categoryId, categoryId);
+  assert.deepEqual(keyword.params.tagIds, [tagA, tagB]);
+  assert.equal(keyword.params.keyword, "应用 统计");
+  assert.equal(keyword.params.page, 3);
+  assert.equal(keyword.params.size, 12);
+  assert.equal(keyword.params.searchId, searchId);
+  assert.equal(keyword.params.cursor, undefined);
+  assert.equal(keyword.params.limit, undefined);
+
+  const directory = await courses.searchPublic({
+    categoryId,
+    tagIds: [tagB, tagA],
+    cursor: "12",
+    limit: 12,
+  });
+  assert.equal(directory.url, "/public/courses");
+  assert.equal(directory.params.cursor, "12");
+  assert.equal(directory.params.limit, 12);
+  assert.equal(directory.params.keyword, undefined);
+  assert.equal(directory.params.page, undefined);
+  assert.equal(directory.params.size, undefined);
+  assert.equal(directory.params.searchId, undefined);
+
+  const signedIn = await courses.search({
+    tagIds: [tagA],
+    keyword: "图",
+    page: 2,
+    size: 12,
+    searchId,
+  });
+  assert.equal(signedIn.url, "/courses");
+  assert.equal(signedIn.params.keyword, "图");
+  assert.equal(signedIn.params.page, 2);
+  assert.equal(signedIn.params.size, 12);
+  assert.equal(signedIn.params.searchId, searchId);
+  assert.equal(signedIn.params.cursor, undefined);
+  assert.equal(signedIn.params.limit, undefined);
+
+  const signedInDirectory = await courses.search({ page: 4, size: 12 });
+  assert.equal(signedInDirectory.url, "/courses");
+  assert.equal(signedInDirectory.params.page, 4);
+  assert.equal(signedInDirectory.params.size, 12);
+  assert.equal(signedInDirectory.params.searchId, undefined);
+
+  assert.throws(() => courses.searchPublic({ keyword: "图", searchId: "not-a-uuid" }), TypeError);
+  assert.throws(() => courses.searchPublic({ keyword: "   " }), TypeError);
+});
+
+test("course search skips the network when a mount signal aborts synchronously", async (t) => {
+  const adapter = t.mock.fn(async (config) => ({ data: config, status: 200, headers: {}, config }));
+  t.mock.method(
+    axios,
+    "create",
+    (config) => new axios.Axios({ ...axios.defaults, ...config, adapter }),
+  );
+  const { courses } = createApiClient();
+
+  const directoryController = new AbortController();
+  const directory = courses.searchPublic(
+    { cursor: "12", limit: 12 },
+    { signal: directoryController.signal },
+  );
+  directoryController.abort();
+  await assert.rejects(directory, { name: "AbortError" });
+
+  const keywordController = new AbortController();
+  const keyword = courses.search({ keyword: "图" }, { signal: keywordController.signal });
+  keywordController.abort();
+  await assert.rejects(keyword, { name: "AbortError" });
+  assert.equal(adapter.mock.callCount(), 0);
+
+  const liveController = new AbortController();
+  const sent = await courses.searchPublic({ limit: 12 }, { signal: liveController.signal });
+  assert.equal(sent.url, "/public/courses");
+  assert.equal(sent.signal, liveController.signal);
+  assert.equal(adapter.mock.callCount(), 1);
+});
+
 test("the published lifecycle contract covers I01 without quota or internal handoff routes", () => {
   const doc = JSON.parse(
     readFileSync(

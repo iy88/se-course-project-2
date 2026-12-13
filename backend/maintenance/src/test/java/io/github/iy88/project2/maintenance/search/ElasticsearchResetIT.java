@@ -44,12 +44,6 @@ class ElasticsearchResetIT {
         try (var admin = new ElasticsearchRest(endpoint, username, password, 5000);
                 var search = new ElasticsearchIndex(endpoint, username, password, 5000)) {
             try {
-                var legacyRole = new Request("PUT", "/_security/role/" + initializer.roleName());
-                legacyRole.setJsonEntity("""
-                        {"cluster":[],"indices":[{"names":["%s*"],"privileges":[
-                        "create_index","index","read","maintenance"]}]}
-                        """.formatted(prefix));
-                admin.send(legacyRole);
                 search.create(open, 3);
                 search.write(open, List.of(new SearchIndex.Document("doc", Map.of(
                         "document_kind", "chunk", "chunk_id", "chunk", "scope_key", "scope", "body", "synthetic"))));

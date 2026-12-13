@@ -56,6 +56,13 @@ public final class SearchDtos {
         }
     }
 
+    public record PublicSearchPage(List<PublicCourse> items, int page, int size, long total, boolean hasNext,
+            UUID searchId) {
+        public PublicSearchPage {
+            items = List.copyOf(items);
+        }
+    }
+
     public record CategoryList(List<CourseCategory> items) {
         public CategoryList {
             items = List.copyOf(items);
@@ -68,9 +75,14 @@ public final class SearchDtos {
         }
     }
 
-    public record SessionPage(List<CourseSearchResult> items, int page, int size, long total, boolean hasNext) {
+    public record SessionPage(List<CourseSearchResult> items, int page, int size, long total, boolean hasNext,
+            @JsonInclude(JsonInclude.Include.NON_NULL) UUID searchId) {
         public SessionPage {
             items = List.copyOf(items);
+        }
+
+        public SessionPage(List<CourseSearchResult> items, int page, int size, long total, boolean hasNext) {
+            this(items, page, size, total, hasNext, null);
         }
     }
 }

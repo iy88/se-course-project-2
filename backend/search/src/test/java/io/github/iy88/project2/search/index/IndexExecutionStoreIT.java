@@ -81,6 +81,8 @@ class IndexExecutionStoreIT {
                          search_index_cleanup, search_scope_retirement, search_vector_snapshot,
                          search_embedding_generation
                 """);
+        context.getBean(JdbcTemplate.class).update(
+                "UPDATE public.search_index_revision SET revision = 0 WHERE singleton");
         runtime.reset();
     }
 
@@ -389,6 +391,203 @@ class IndexExecutionStoreIT {
     }
 
     @Test
+    void sameGenerationVerificationsAndExactRetirementsAdvanceTheIndexRevision() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var first = course("sha256:revision-one");
+        store.register(new PublicationPort.Intent(first, null, null, null));
+        var claim = store.claimDue().orElseThrow();
+        // Claiming an ordinary attempt changes no searchable projection.
+        assertThat(store.indexRevision()).isZero();
+
+        assertThat(store.markVerified(claim,
+                new Verification("gtest", 3, "scope-revision-one", 1, 1, "sha256:revision-one"), 1)).isTrue();
+        assertThat(store.indexRevision()).isEqualTo(1);
+        verified(store, "sha256:revision-two", "scope-revision-two");
+        assertThat(store.indexRevision()).isEqualTo(2);
+
+        var wrongDigest = new Candidate(PublicationPort.Kind.COURSE, first.subjectId(),
+                first.candidateId(), first.publicationEpoch(), "sha256:wrong");
+        assertThatThrownBy(() -> store.retire(new PublicationPort.RetiredScope(wrongDigest, "scope-revision-one")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(store.indexRevision()).isEqualTo(2);
+        assertThat(store.lockLatestReceipt(first)).isPresent();
+
+        store.retire(new PublicationPort.RetiredScope(first, "scope-revision-one"));
+        assertThat(store.indexRevision()).isEqualTo(3);
+        assertThat(store.lockLatestReceipt(first)).isEmpty();
+        store.retire(new PublicationPort.RetiredScope(first, "scope-revision-one"));
+        assertThat(store.indexRevision()).isEqualTo(3);
+    }
+
+    @Test
+    void aBatchProjectionSwitchAdvancesTheIndexRevisionOncePerStatement() {
+        var store = context.getBean(IndexExecutionStore.class);
+        verified(store, "sha256:projection-one", "scope-projection-one");
+        verified(store, "sha256:projection-two", "scope-projection-two");
+        var jdbc = context.getBean(JdbcTemplate.class);
+        long before = store.indexRevision();
+
+        jdbc.update("""
+                UPDATE search_index_attempt
+                SET projection_generation = 'gtest-next', projection_dimensions = 4
+                WHERE kind = 'COURSE' AND status = 'VERIFIED'
+                """);
+        assertThat(store.indexRevision()).isEqualTo(before + 1);
+
+        jdbc.update("""
+                UPDATE search_index_attempt SET projection_rules = 'text-next'
+                WHERE kind = 'COURSE' AND status = 'VERIFIED'
+                """);
+        assertThat(store.indexRevision()).isEqualTo(before + 2);
+
+        jdbc.update("""
+                UPDATE search_index_attempt SET updated_at = updated_at
+                WHERE kind = 'COURSE' AND status = 'VERIFIED'
+                """);
+        assertThat(store.indexRevision()).isEqualTo(before + 2);
+    }
+
+    @Test
+    void oneBatchRebuildTransactionAdvancesTheIndexRevisionOnce() {
+        var store = context.getBean(IndexExecutionStore.class);
+        verified(store, "sha256:batch-one", "scope-batch-one");
+        var jdbc = context.getBean(JdbcTemplate.class);
+        long before = store.indexRevision();
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+
+        transactions.executeWithoutResult(status -> {
+            jdbc.update("""
+                    UPDATE search_index_attempt SET projection_rules = 'text-batch'
+                    WHERE kind = 'COURSE' AND status = 'VERIFIED'
+                    """);
+            jdbc.update("""
+                    UPDATE search_index_attempt
+                    SET projection_digest = 'sha256:batch', projection_document_count = 1
+                    WHERE kind = 'COURSE' AND status = 'VERIFIED'
+                    """);
+            assertThat(store.indexRevision()).isEqualTo(before + 1);
+            status.setRollbackOnly();
+        });
+        assertThat(store.indexRevision()).isEqualTo(before);
+    }
+
+    @Test
+    void anActiveGenerationSwitchAdvancesTheIndexRevisionOnce() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var jdbc = context.getBean(JdbcTemplate.class);
+        long before = store.indexRevision();
+        jdbc.update("""
+                INSERT INTO search_embedding_generation
+                (generation, model_id, vector_dimensions, index_name, generation_status)
+                VALUES ('revision-a', 'model', 3, 'revision-a-index', 'PREPARED'),
+                       ('revision-b', 'model', 4, 'revision-b-index', 'PREPARED')
+                """);
+        assertThat(store.indexRevision()).isEqualTo(before);
+
+        jdbc.update("""
+                UPDATE search_embedding_generation
+                SET generation_status = 'ACTIVE', activated_at = now()
+                WHERE generation = 'revision-a'
+                """);
+        assertThat(store.indexRevision()).isEqualTo(before + 1);
+
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        transactions.executeWithoutResult(status -> {
+            jdbc.update("""
+                    UPDATE search_embedding_generation
+                    SET generation_status = 'RETIRED', cleanup_after = now()
+                    WHERE generation = 'revision-a'
+                    """);
+            jdbc.update("""
+                    UPDATE search_embedding_generation
+                    SET generation_status = 'ACTIVE', activated_at = now()
+                    WHERE generation = 'revision-b'
+                    """);
+        });
+        assertThat(store.indexRevision()).isEqualTo(before + 2);
+    }
+
+    @Test
+    void revisionChangesRollBackWithTheirTransaction() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = course("sha256:rollback");
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        var claim = store.claimDue().orElseThrow();
+        var verification = new Verification("gtest", 3, "scope-rollback", 1, 1, "sha256:rollback");
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        long before = store.indexRevision();
+
+        transactions.executeWithoutResult(status -> {
+            assertThat(store.markVerified(claim, verification, 1)).isTrue();
+            store.visibilityChanged();
+            assertThat(store.indexRevision()).isEqualTo(before + 2);
+            status.setRollbackOnly();
+        });
+
+        assertThat(store.indexRevision()).isEqualTo(before);
+        assertThat(store.lockLatestReceipt(candidate)).isEmpty();
+
+        var retired = verified(store, "sha256:rollback-retire", "scope-rollback-retire");
+        long afterVerification = store.indexRevision();
+        transactions.executeWithoutResult(status -> {
+            store.retire(new PublicationPort.RetiredScope(retired, "scope-rollback-retire"));
+            assertThat(store.indexRevision()).isEqualTo(afterVerification + 1);
+            status.setRollbackOnly();
+        });
+        assertThat(store.indexRevision()).isEqualTo(afterVerification);
+        assertThat(store.lockLatestReceipt(retired)).isPresent();
+    }
+
+    @Test
+    void aBusinessVisibilityChangeAdvancesTheRevisionInsideItsTransaction() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var jdbc = context.getBean(JdbcTemplate.class);
+        long before = store.indexRevision();
+        assertThatThrownBy(store::visibilityChanged)
+                .isInstanceOf(org.springframework.transaction.IllegalTransactionStateException.class);
+
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        transactions.executeWithoutResult(status -> {
+            store.visibilityChanged();
+            assertThat(store.indexRevision()).isEqualTo(before + 1);
+        });
+
+        assertThat(store.indexRevision()).isEqualTo(before + 1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM search_index_attempt", Integer.class)).isZero();
+    }
+
+    @Test
+    void theLatestReceiptFollowsAttemptAdvanceAndRejectsAnotherDigest() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = course("sha256:latest");
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        var first = store.claimDue().orElseThrow();
+        assertThat(store.markVerified(first,
+                new Verification("gtest", 3, "scope-latest", 1, 1, "sha256:latest"), 1)).isTrue();
+
+        assertThat(store.lockLatestReceipt(candidate)).get()
+                .extracting(receipt -> receipt.execution().attempt()).isEqualTo(1L);
+
+        assertThat(store.requestRetry(candidate, "latest-receipt").attempt()).isEqualTo(2);
+        assertThat(store.lockLatestReceipt(candidate)).isEmpty();
+        assertThat(store.lockCurrentReceipt(first.attempt().key())).isEmpty();
+
+        var second = store.claimDue().orElseThrow();
+        assertThat(store.markVerified(second,
+                new Verification("gtest", 3, "scope-latest-two", 1, 1, "sha256:latest"), 1)).isTrue();
+        assertThat(store.lockLatestReceipt(candidate)).get()
+                .extracting(receipt -> receipt.verification().indexScope())
+                .isEqualTo("scope-latest-two");
+
+        var drifted = new Candidate(PublicationPort.Kind.COURSE, candidate.subjectId(),
+                candidate.candidateId(), candidate.publicationEpoch(), "sha256:drifted");
+        assertThat(store.lockLatestReceipt(drifted)).isEmpty();
+
+        store.retire(new PublicationPort.RetiredScope(candidate, "scope-latest-two"));
+        assertThat(store.lockLatestReceipt(candidate)).isEmpty();
+    }
+
+    @Test
     void aRetryKeySharedByTwoFailedCandidatesAcceptsOnlyTheFirstContender() throws Exception {
         var store = context.getBean(IndexExecutionStore.class);
         var winner = failed(store, "sha256:key-winner");
@@ -507,6 +706,15 @@ class IndexExecutionStoreIT {
 
     private static Candidate course(String digest) {
         return new Candidate(PublicationPort.Kind.COURSE, UUID.randomUUID(), UUID.randomUUID(), 1, digest);
+    }
+
+    /** Registers a course candidate and leaves its first attempt verified with the given scope. */
+    private static Candidate verified(IndexExecutionStore store, String digest, String scope) {
+        var candidate = course(digest);
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        var claim = store.claimDue().orElseThrow();
+        assertThat(store.markVerified(claim, new Verification("gtest", 3, scope, 1, 1, digest), 1)).isTrue();
+        return candidate;
     }
 
     private static IndexAttempt pending(Candidate candidate) {

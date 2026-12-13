@@ -14,85 +14,55 @@ import io.github.iy88.project2.search.query.SearchDtos.CourseSearchResult;
 import io.github.iy88.project2.search.query.SearchDtos.Match;
 import io.github.iy88.project2.search.query.SearchDtos.PublicCourse;
 import io.github.iy88.project2.search.query.SearchDtos.PublicPage;
+import io.github.iy88.project2.search.query.SearchDtos.PublicSearchPage;
 import io.github.iy88.project2.search.query.SearchDtos.SessionPage;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 
 /**
- * Keyword search over the course projection, with directory browsing for an empty keyword. Reading
- * eligibility, recalling, merging and rechecking the result form one attempt: a result that changed,
- * or that cannot be proven complete, is attempted once more on fresh eligibility and then fails
- * instead of returning a part of the answer.
+ * Keyword search over the course projection. The first attempt builds one bounded ranking snapshot
+ * for the whole search scope; later pages read that snapshot and only recheck the courses of the
+ * requested page. The snapshot records the index generation and revision it was built from, so an
+ * index update makes the scope a cache miss instead of serving a ranking over the previous index.
+ * The directory path for an empty keyword keeps its own pagination.
  */
 public final class CourseSearchService {
     private static final int SEARCH_ATTEMPTS = 2;
+    private static final int SNAPSHOT_LIMIT = 100;
     private final CoursePorts courses;
     private final EmbeddingService embeddings;
     private final SearchProjection projection;
     private final CourseEligibility eligibility;
     private final CourseRecall recall;
     private final GenerationReader generations;
+    private final SearchSnapshotStore snapshots;
+    private final LongSupplier indexRevisions;
 
     public CourseSearchService(CoursePorts courses, MaterialPorts materials, EmbeddingService embeddings,
-            SearchProjection projection, ActiveScopeReader scopes, GenerationReader generations) {
+            SearchProjection projection, ActiveScopeReader scopes, GenerationReader generations,
+            SearchSnapshotStore snapshots, LongSupplier indexRevisions) {
         this.courses = courses;
         this.embeddings = embeddings;
         this.projection = projection;
         this.eligibility = new CourseEligibility(courses, materials);
         this.recall = new CourseRecall(courses, materials, scopes, eligibility);
         this.generations = generations;
+        this.snapshots = snapshots;
+        this.indexRevisions = Objects.requireNonNull(indexRevisions, "indexRevisions");
     }
 
-    public PublicPage publicSearch(UUID categoryId, List<UUID> tagIds, String keyword, String cursor, int limit) {
-        List<UUID> tags = CourseEligibility.normalizeTags(tagIds);
-        if (isBlank(keyword)) {
-            return publicBrowse(categoryId, tags, cursor, limit);
-        }
-        SearchCursor searchCursor = new SearchCursor(filterHash(categoryId, tags, keyword, false));
-        int offset = searchCursor.decode(cursor);
-        List<SearchCandidate> results = search(categoryId, tags, keyword, false);
-        List<PublicCourse> items = new ArrayList<>();
-        for (int index = offset; index < Math.min(results.size(), offset + limit); index++) {
-            items.add(publicCourse(results.get(index), false));
-        }
-        String next = offset + limit < results.size() ? searchCursor.encode(offset + limit) : null;
-        return new PublicPage(items, next);
-    }
-
-    public SessionPage sessionSearch(UUID categoryId, List<UUID> tagIds, String keyword, int page, int size) {
-        List<UUID> tags = CourseEligibility.normalizeTags(tagIds);
-        int offset = Math.multiplyExact(page - 1, size);
-        if (isBlank(keyword)) {
-            List<CoursePorts.BrowseCourse> all = eligibility.browseAll(categoryId, tags);
-            Map<UUID, String> categories = eligibility.categoryNames(all);
-            List<CourseSearchResult> items = new ArrayList<>();
-            for (int index = offset; index < Math.min(all.size(), offset + size); index++) {
-                CoursePorts.BrowseCourse course = all.get(index);
-                items.add(sessionCourse(course, CourseRecall.category(course.active().categoryId(), categories),
-                        null));
-            }
-            return new SessionPage(items, page, size, all.size(), offset + size < all.size());
-        }
-        List<SearchCandidate> results = search(categoryId, tags, keyword, true);
-        List<CourseSearchResult> items = new ArrayList<>();
-        for (int index = offset; index < Math.min(results.size(), offset + size); index++) {
-            SearchCandidate candidate = results.get(index);
-            items.add(sessionCourse(candidate, candidate.category(), match(candidate.evidence(), true)));
-        }
-        return new SessionPage(items, page, size, results.size(), offset + size < results.size());
-    }
-
-    private PublicPage publicBrowse(UUID categoryId, List<UUID> tags, String cursor, int limit) {
+    /** Empty-keyword public directory: cursor pagination, never a snapshot. */
+    public PublicPage publicBrowse(UUID categoryId, List<UUID> tagIds, String cursor, int limit) {
+        List<UUID> tags = SearchFingerprint.normalizeTags(tagIds);
         if (courses == null) {
             throw new SearchExceptions.SearchUnavailable();
         }
@@ -109,28 +79,196 @@ public final class CourseSearchService {
         return new PublicPage(items, page.nextCursor());
     }
 
-    private List<SearchCandidate> search(UUID categoryId, List<UUID> tags, String keyword,
-            boolean authenticated) {
+    /**
+     * Keyword search for anonymous callers. Without a search id the first page of the scope builds or
+     * reuses the snapshot; with an id the exact same-scope snapshot is read and the page rechecked,
+     * never recomputed, unless the index moved past the recorded revision.
+     */
+    public PublicSearchPage publicSearch(UUID categoryId, List<UUID> tagIds, String keyword, int page, int size,
+            UUID searchId) {
+        SearchRequest query = request(categoryId, tagIds, keyword, false, page, size);
+        PageData data = page(query, searchId, page, size);
+        List<PublicCourse> items = data.window().slice(data.resolved().snapshot().items()).stream()
+                .map(CourseSearchService::publicCourse).toList();
+        return new PublicSearchPage(items, page, size, data.total(), data.window().hasNext(),
+                data.resolved().snapshot().searchId());
+    }
+
+    /** Empty-keyword logged-in directory: page/size pagination, never a snapshot. */
+    public SessionPage sessionBrowse(UUID categoryId, List<UUID> tagIds, int page, int size) {
+        List<UUID> tags = SearchFingerprint.normalizeTags(tagIds);
+        long offset = offset(page, size);
+        List<CoursePorts.BrowseCourse> all = eligibility.browseAll(categoryId, tags);
+        Map<UUID, String> categories = eligibility.categoryNames(all);
+        List<CourseSearchResult> items = new ArrayList<>();
+        long end = Math.min(all.size(), offset + size);
+        for (long index = offset; index < end; index++) {
+            CoursePorts.BrowseCourse course = all.get((int) index);
+            items.add(sessionCourse(course, CourseRecall.category(course.active().categoryId(), categories), null));
+        }
+        return new SessionPage(items, page, size, all.size(), offset + size < all.size(), null);
+    }
+
+    /** Keyword search for signed-in callers; the audience is part of the snapshot scope. */
+    public SessionPage sessionSearch(UUID categoryId, List<UUID> tagIds, String keyword, int page, int size,
+            UUID searchId) {
+        SearchRequest query = request(categoryId, tagIds, keyword, true, page, size);
+        PageData data = page(query, searchId, page, size);
+        List<CourseSearchResult> items = data.window().slice(data.resolved().snapshot().items()).stream()
+                .map(candidate -> sessionCourse(candidate, candidate.category(),
+                        match(candidate.evidence(), candidate.authenticated()))).toList();
+        return new SessionPage(items, page, size, data.total(), data.window().hasNext(),
+                data.resolved().snapshot().searchId());
+    }
+
+    private static SearchRequest request(UUID categoryId, List<UUID> tagIds, String keyword,
+            boolean authenticated, int page, int size) {
+        validatePage(page, size);
+        return new SearchRequest(categoryId, SearchFingerprint.normalizeTags(tagIds), requireKeyword(keyword),
+                authenticated);
+    }
+
+    /**
+     * Resolves and checks one requested page. The index version is read before and after both a build
+     * and a page recheck; one change is retried once with a fresh snapshot, while a scope that keeps
+     * moving fails closed instead of returning a page from a different index version. A page that no
+     * longer matches at the same version invalidates exactly the snapshot it was read from, so the
+     * next search cannot reuse it.
+     */
+    private PageData page(SearchRequest query, UUID searchId, int page, int size) {
+        Resolved resolved = resolve(query, searchId);
+        boolean rebuiltWithoutId = false;
+        for (int attempt = 0; attempt < SEARCH_ATTEMPTS; attempt++) {
+            PageAttempt outcome = attemptPage(query, searchId, page, size, resolved, rebuiltWithoutId,
+                    attempt + 1 < SEARCH_ATTEMPTS);
+            if (outcome.data() != null) {
+                return outcome.data();
+            }
+            if (!outcome.retryable()) {
+                break;
+            }
+            resolved = outcome.resolved();
+            rebuiltWithoutId = outcome.rebuiltWithoutId();
+        }
+        throw new SearchExceptions.SearchUnavailable();
+    }
+
+    /** Runs one page attempt against the resolved scope. */
+    private PageAttempt attemptPage(SearchRequest query, UUID searchId, int page, int size, Resolved resolved,
+            boolean rebuiltWithoutId, boolean canRetry) {
+        Version before = version();
+        if (!resolved.matches(before)) {
+            // The version moved since resolve. The old id belongs to the previous version, so the
+            // retry resolves the scope from its current publication instead of requiring that id.
+            return retry(query, canRetry, rebuiltWithoutId);
+        }
+        SnapshotWindow window = SnapshotWindow.of(page, size, resolved.snapshot().items().size());
+        try {
+            if (!resolved.verified()) {
+                verifyPage(resolved.snapshot(), window, query);
+            }
+        } catch (SearchExceptions.SearchSnapshotExpired expired) {
+            return failedRecheck(query, resolved, before, searchId, rebuiltWithoutId, canRetry, expired);
+        }
+        Version after = version();
+        if (sameVersion(before, after) && resolved.matches(after)) {
+            return PageAttempt.success(new PageData(resolved, window));
+        }
+        return retry(query, canRetry, rebuiltWithoutId);
+    }
+
+    /**
+     * Handles a page recheck that dropped a course. A moved index version is retried against the
+     * current index and never turns the caller's old id into a 410; a same-version failure invalidates
+     * exactly the snapshot it was read from and rebuilds once for an id-less search.
+     */
+    private PageAttempt failedRecheck(SearchRequest query, Resolved resolved, Version before, UUID searchId,
+            boolean rebuiltWithoutId, boolean canRetry, SearchExceptions.SearchSnapshotExpired expired) {
+        if (!sameVersion(before, version())) {
+            return retry(query, canRetry, rebuiltWithoutId);
+        }
+        snapshots.invalidate(resolved.fingerprint(), resolved.snapshot().searchId());
+        if (searchId != null || rebuiltWithoutId) {
+            throw expired;
+        }
+        return retry(query, canRetry, true);
+    }
+
+    private PageAttempt retry(SearchRequest query, boolean canRetry, boolean rebuiltWithoutId) {
+        return canRetry ? PageAttempt.retry(resolve(query, null), rebuiltWithoutId) : PageAttempt.stop();
+    }
+
+    /** Finds the current snapshot of a scope, using the exact id when it is still on the same index. */
+    private Resolved resolve(SearchRequest query, UUID searchId) {
+        String fingerprint = SearchFingerprint.of(query.categoryId(), query.tags(), query.keyword(),
+                query.authenticated());
+        if (searchId == null) {
+            // firstSearch reads the version once; an extra read here would only be discarded.
+            return firstSearch(query, fingerprint);
+        }
+        Version version = version();
+        SearchSnapshotStore.Snapshot exact = snapshots.findById(fingerprint, searchId)
+                .orElseThrow(SearchExceptions.SearchSnapshotExpired::new);
+        if (matches(exact, version)) {
+            return new Resolved(exact, fingerprint, false);
+        }
+        // The index moved since this id was published. Reuse a newer publication of the same scope or
+        // build one; the old record stays readable for callers that still hold its id only for reads.
+        return firstSearch(query, fingerprint);
+    }
+
+    /** Reuses the newest publication of the scope when it is current, otherwise rebuilds from rank one. */
+    private Resolved firstSearch(SearchRequest query, String fingerprint) {
+        Version version = version();
+        Optional<SearchSnapshotStore.Snapshot> latest = snapshots.find(fingerprint);
+        if (latest.isPresent() && matches(latest.get(), version)) {
+            return new Resolved(latest.get(), fingerprint, false);
+        }
+        return resolved(build(query, fingerprint));
+    }
+
+    private Built build(SearchRequest query, String fingerprint) {
         if (courses == null || embeddings == null || projection == null) {
             throw new SearchExceptions.SearchUnavailable();
         }
-        CourseRecall.Query query = new CourseRecall.Query(categoryId, tags, keyword, authenticated);
-        IndexGeneration generation = generations.active().orElseThrow(SearchExceptions.SearchUnavailable::new);
-        EmbeddingService.Result embedded = embed(generation, keyword);
+        IndexGeneration generation = activeGeneration();
+        EmbeddingService.Result embedded = embed(generation, query.keyword());
         for (int attempt = 1; attempt <= SEARCH_ATTEMPTS; attempt++) {
-            IndexGeneration current = generations.active().orElseThrow(SearchExceptions.SearchUnavailable::new);
-            if (!current.generation().equals(generation.generation())) {
-                // A generation rolled over between the attempts; vectors of the previous one are not comparable.
-                generation = current;
-                embedded = embed(current, keyword);
+            Version current = version();
+            if (!current.generation().generation().equals(generation.generation())) {
+                // Vectors and scopes of the previous generation are not comparable.
+                generation = current.generation();
+                embedded = embed(generation, query.keyword());
             }
-            CourseRecall.Recall recalled = recall.recall(projection, current, embedded.vectors().getFirst(), query);
-            Verified verified = verify(recalled.items(), categoryId, tags, authenticated);
-            if (!recalled.incomplete() && verified.dropped() == 0) {
-                return verified.items();
+            CourseRecall.Query recallQuery = new CourseRecall.Query(query.categoryId(), query.tags(),
+                    query.keyword(), query.authenticated());
+            CourseRecall.Recall recalled = recall.recall(projection, generation, embedded.vectors().getFirst(),
+                    recallQuery);
+            Verified verified = verify(recalled.items(), query);
+            if (recalled.incomplete() || verified.dropped() > 0) {
+                continue;
+            }
+            Version checked = version();
+            if (!sameVersion(checked, current)) {
+                continue;
+            }
+            Built built = publish(fingerprint, checked, verified.items());
+            Version after = version();
+            if (sameVersion(after, checked) && built.snapshot().revision() == checked.revision()
+                    && built.snapshot().generation().equals(checked.generation().generation())) {
+                return built;
             }
         }
         throw new SearchExceptions.SearchUnavailable();
+    }
+
+    private Built publish(String fingerprint, Version version, List<SearchCandidate> verified) {
+        List<SearchCandidate> items = verified.stream().limit(SNAPSHOT_LIMIT).map(CourseSearchService::compact)
+                .toList();
+        SearchSnapshotStore.Snapshot candidate = new SearchSnapshotStore.Snapshot(UUID.randomUUID(), items,
+                version.revision(), version.generation().generation());
+        SearchSnapshotStore.Snapshot published = snapshots.publish(fingerprint, candidate);
+        return new Built(published, fingerprint, candidate.searchId().equals(published.searchId()));
     }
 
     private EmbeddingService.Result embed(IndexGeneration generation, String keyword) {
@@ -142,65 +280,120 @@ public final class CourseSearchService {
         }
     }
 
-    /** Rechecks the recalled courses, their evidence and the filters against the current projection. */
-    private Verified verify(List<SearchCandidate> candidates, UUID categoryId, List<UUID> tags,
-            boolean authenticated) {
-        List<UUID> courseIds = candidates.stream().map(candidate -> candidate.course().active().courseId()).toList();
-        List<UUID> materialIds = candidates.stream().map(candidate -> candidate.evidence().materialId())
-                .filter(Objects::nonNull).distinct().toList();
-        CoursePorts.ActiveProjection current;
-        try {
-            current = courses.activeProjection(courseIds, materialIds);
-        } catch (RuntimeException failure) {
-            throw new SearchExceptions.SearchUnavailable(failure);
+    private void verifyPage(SearchSnapshotStore.Snapshot snapshot, SnapshotWindow window, SearchRequest query) {
+        List<SearchCandidate> page = window.slice(snapshot.items());
+        if (page.isEmpty()) {
+            return;
         }
+        if (verify(page, query).dropped() > 0) {
+            throw new SearchExceptions.SearchSnapshotExpired();
+        }
+    }
+
+    /**
+     * Rechecks one batch of courses, their evidence and the filters against the current projection. A
+     * dependency failure is not an invalidation: it becomes search unavailable instead of a 410.
+     */
+    private Verified verify(List<SearchCandidate> candidates, SearchRequest query) {
+        List<UUID> courseIds = candidates.stream().map(candidate -> candidate.course().active().courseId()).toList();
+        List<UUID> materialIds = candidates.stream().map(SearchCandidate::evidence)
+                .filter(Objects::nonNull).map(PathCandidate::materialId).filter(Objects::nonNull).distinct()
+                .toList();
+        CoursePorts.ActiveProjection current = activeProjection(courseIds, materialIds);
         Map<UUID, CoursePorts.ActiveCourse> active = new HashMap<>();
         for (CoursePorts.ActiveCourse course : current.courses()) {
             active.put(course.courseId(), course);
         }
+        Set<MaterialBinding> bindings = bindings(current);
+        var currentVersions = eligibility.currentMaterials(materialIds);
+        List<SearchCandidate> verified = new ArrayList<>();
+        int dropped = 0;
+        for (SearchCandidate candidate : candidates) {
+            if (isCurrent(candidate, active.get(candidate.course().active().courseId()), query.categoryId(),
+                    query.tags(), bindings, currentVersions, query.authenticated())) {
+                verified.add(new SearchCandidate(candidate.course(), candidate.category(), candidate.evidence(),
+                        query.authenticated()));
+            } else {
+                dropped++;
+            }
+        }
+        return new Verified(verified, dropped);
+    }
+
+    private CoursePorts.ActiveProjection activeProjection(List<UUID> courseIds, List<UUID> materialIds) {
+        try {
+            return courses.activeProjection(courseIds, materialIds);
+        } catch (RuntimeException failure) {
+            throw new SearchExceptions.SearchUnavailable(failure);
+        }
+    }
+
+    private static Set<MaterialBinding> bindings(CoursePorts.ActiveProjection current) {
         Set<MaterialBinding> bindings = new HashSet<>();
         for (CoursePorts.Binding binding : current.sectionBindings()) {
             bindings.add(new MaterialBinding(binding.section().courseId(), binding.section().contentId(),
                     binding.section().sectionId(), binding.materialId()));
         }
-        var currentVersions = eligibility.currentMaterials(materialIds);
-        List<SearchCandidate> verified = new ArrayList<>();
-        int dropped = 0;
-        for (SearchCandidate candidate : candidates) {
-            CoursePorts.ActiveCourse actual = active.get(candidate.course().active().courseId());
-            if (actual == null || !actual.contentId().equals(candidate.course().active().contentId())
-                    || actual.publicationEpoch() != candidate.course().active().publicationEpoch()
-                    || !CourseEligibility.matches(actual, categoryId, tags)
-                    || !verifyEvidence(candidate, bindings, currentVersions, authenticated)) {
-                dropped++;
-                continue;
-            }
-            verified.add(new SearchCandidate(candidate.course(), candidate.category(), candidate.evidence(),
-                    authenticated));
+        return bindings;
+    }
+
+    private static boolean isCurrent(SearchCandidate candidate, CoursePorts.ActiveCourse actual, UUID categoryId,
+            List<UUID> tags, Set<MaterialBinding> bindings,
+            Map<UUID, MaterialPorts.ActiveMaterial> currentVersions, boolean authenticated) {
+        if (actual == null) {
+            return false;
         }
-        return new Verified(verified, dropped);
+        CoursePorts.ActiveCourse stored = candidate.course().active();
+        return actual.contentId().equals(stored.contentId())
+                && actual.publicationEpoch() == stored.publicationEpoch()
+                && CourseEligibility.matches(actual, categoryId, tags)
+                && verifyEvidence(candidate, bindings, currentVersions, authenticated);
     }
 
     private static boolean verifyEvidence(SearchCandidate candidate, Set<MaterialBinding> bindings,
             Map<UUID, MaterialPorts.ActiveMaterial> currentVersions, boolean authenticated) {
         PathCandidate evidence = candidate.evidence();
+        if (evidence == null) {
+            return true;
+        }
         if ("MATERIAL".equals(evidence.documentKind())) {
-            if (!authenticated || evidence.materialId() == null) {
-                return false;
-            }
-            var current = currentVersions.get(evidence.materialId());
-            return current != null && current.materialVersionId().equals(evidence.materialVersionId())
-                    && current.publicationEpoch() == evidence.materialEpoch()
-                    && evidence.sectionId() != null
-                    && bindings.contains(new MaterialBinding(candidate.course().active().courseId(),
-                            candidate.course().active().contentId(), evidence.sectionId(),
-                            evidence.materialId()));
+            return materialEvidence(candidate, evidence, bindings, currentVersions, authenticated);
         }
-        if (evidence.sectionId() != null) {
-            return evidence.contentId() != null
-                    && evidence.contentId().equals(candidate.course().active().contentId());
+        return sectionEvidence(candidate, evidence);
+    }
+
+    private static boolean materialEvidence(SearchCandidate candidate, PathCandidate evidence,
+            Set<MaterialBinding> bindings, Map<UUID, MaterialPorts.ActiveMaterial> currentVersions,
+            boolean authenticated) {
+        if (!authenticated || evidence.materialId() == null) {
+            return false;
         }
-        return true;
+        var current = currentVersions.get(evidence.materialId());
+        return current != null && current.materialVersionId().equals(evidence.materialVersionId())
+                && current.publicationEpoch() == evidence.materialEpoch()
+                && evidence.sectionId() != null
+                && bindings.contains(new MaterialBinding(candidate.course().active().courseId(),
+                        candidate.course().active().contentId(), evidence.sectionId(), evidence.materialId()));
+    }
+
+    private static boolean sectionEvidence(SearchCandidate candidate, PathCandidate evidence) {
+        if (evidence.sectionId() == null) {
+            return true;
+        }
+        return evidence.contentId() != null
+                && evidence.contentId().equals(candidate.course().active().contentId());
+    }
+
+    /** Keeps only the card data and the trimmed evidence ids and versions needed by a later page. */
+    private static SearchCandidate compact(SearchCandidate candidate) {
+        PathCandidate evidence = candidate.evidence();
+        if (evidence == null) {
+            return candidate;
+        }
+        PathCandidate trimmed = new PathCandidate(evidence.courseId(), evidence.contentId(), evidence.sectionId(),
+                evidence.materialId(), evidence.materialVersionId(), evidence.materialEpoch(),
+                evidence.documentKind(), null, excerpt(evidence.body()), null, 0);
+        return new SearchCandidate(candidate.course(), candidate.category(), trimmed, candidate.authenticated());
     }
 
     private static Match match(PathCandidate evidence, boolean authenticated) {
@@ -212,11 +405,10 @@ public final class CourseSearchService {
                 authenticated && "MATERIAL".equals(evidence.documentKind()) ? evidence.materialId() : null);
     }
 
-    private static PublicCourse publicCourse(SearchCandidate candidate, boolean authenticated) {
-        Match match = match(candidate.evidence(), authenticated);
+    private static PublicCourse publicCourse(SearchCandidate candidate) {
         return new PublicCourse(candidate.course().active().courseId(), candidate.course().name(),
                 candidate.course().intro(), candidate.category(), candidate.course().active().tagIds(),
-                candidate.course().cover(), match);
+                candidate.course().cover(), match(candidate.evidence(), candidate.authenticated()));
     }
 
     private static CourseSearchResult sessionCourse(SearchCandidate candidate, CourseCategory category,
@@ -254,20 +446,91 @@ public final class CourseSearchService {
         return new String(points, 0, 100) + "…";
     }
 
-    private static boolean isBlank(String value) {
-        return value == null || value.isBlank();
+    private static String requireKeyword(String keyword) {
+        String normalized = SearchFingerprint.normalizeKeyword(keyword);
+        if (normalized.isEmpty()) {
+            throw new SearchExceptions.InvalidSearchRequest("Keyword search requires a keyword.");
+        }
+        return normalized;
     }
 
-    private static String filterHash(UUID categoryId, List<UUID> tags, String keyword, boolean authenticated) {
-        String source = (categoryId == null ? "" : categoryId) + "|" + tags.stream().sorted().toList()
-                + "|" + keyword.strip() + "|" + authenticated;
-        try {
-            return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(source.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IllegalStateException(failure);
+    private static void validatePage(int page, int size) {
+        if (page < 1 || size < 1) {
+            throw new SearchExceptions.InvalidSearchRequest("Invalid search page or size.");
         }
     }
+
+    private static long offset(int page, int size) {
+        validatePage(page, size);
+        return (page - 1L) * size;
+    }
+
+    private IndexGeneration activeGeneration() {
+        return generations.active().orElseThrow(SearchExceptions.SearchUnavailable::new);
+    }
+
+    /** Current generation and revision of the searchable index, read as one version pair. */
+    private Version version() {
+        IndexGeneration generation = activeGeneration();
+        long revision;
+        try {
+            revision = indexRevisions.getAsLong();
+        } catch (RuntimeException failure) {
+            throw new SearchExceptions.SearchUnavailable(failure);
+        }
+        return new Version(generation, revision);
+    }
+
+    private static boolean matches(SearchSnapshotStore.Snapshot snapshot, Version version) {
+        return snapshot.revision() == version.revision()
+                && snapshot.generation().equals(version.generation().generation());
+    }
+
+    private static boolean sameVersion(Version left, Version right) {
+        return left.revision() == right.revision()
+                && left.generation().generation().equals(right.generation().generation());
+    }
+
+    private static Resolved resolved(Built built) {
+        return new Resolved(built.snapshot(), built.fingerprint(), built.own());
+    }
+
+    private record SearchRequest(UUID categoryId, List<UUID> tags, String keyword, boolean authenticated) { }
+
+    private record Version(IndexGeneration generation, long revision) { }
+
+    private record Resolved(SearchSnapshotStore.Snapshot snapshot, String fingerprint, boolean verified) {
+        private boolean matches(Version version) {
+            return CourseSearchService.matches(snapshot, version);
+        }
+    }
+
+    private record PageData(Resolved resolved, SnapshotWindow window) {
+        private long total() {
+            return resolved.snapshot().items().size();
+        }
+    }
+
+    /** One page attempt's outcome: the checked page, the next resolved scope, or a terminal stop. */
+    private record PageAttempt(PageData data, Resolved resolved, boolean rebuiltWithoutId) {
+        private static PageAttempt success(PageData data) {
+            return new PageAttempt(data, null, false);
+        }
+
+        private static PageAttempt retry(Resolved resolved, boolean rebuiltWithoutId) {
+            return new PageAttempt(null, resolved, rebuiltWithoutId);
+        }
+
+        private static PageAttempt stop() {
+            return new PageAttempt(null, null, false);
+        }
+
+        private boolean retryable() {
+            return resolved != null;
+        }
+    }
+
+    private record Built(SearchSnapshotStore.Snapshot snapshot, String fingerprint, boolean own) { }
 
     private record Verified(List<SearchCandidate> items, int dropped) { }
 

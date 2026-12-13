@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.IndexMessageCodec;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
@@ -32,6 +33,7 @@ class SearchMessagingTest {
     private final UUID version = UUID.randomUUID();
     private final PublicationPort publications = mock(PublicationPort.class);
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
+    private final IndexMessageCodec indexCodec = new IndexMessageCodec();
     private final MockEnvironment env = new MockEnvironment().withProperty("RABBITMQ_HOST", "127.0.0.1")
             .withProperty("RABBITMQ_PORT", "5672").withProperty("RABBITMQ_VHOST", "local-test")
             .withProperty("RABBITMQ_CONSUMER_USERNAME", "consumer").withProperty("RABBITMQ_CONSUMER_PASSWORD", "test");
@@ -62,6 +64,37 @@ class SearchMessagingTest {
     }
 
     @Test
+    void roundTripsProductionEncodedMessagesThroughTheTaskEnvelope() {
+        state(AsyncRuntimeState.GateState.OPEN, epoch);
+        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, env)) {
+            var courseCandidate = new PublicationPort.Candidate(
+                    PublicationPort.Kind.COURSE, subject, version, 2, "input");
+            var course = new PublicationPort.Intent(courseCandidate, version, null, null);
+            assertThat(consumer.process(message(indexCodec.encode(course))))
+                    .isEqualTo(DeliveryDisposition.PROCESSED);
+            verify(publications).register(course);
+
+            var materialId = UUID.randomUUID();
+            var materialCandidate = new PublicationPort.Candidate(
+                    PublicationPort.Kind.MATERIAL, subject, materialId, 3, "material-input");
+            var material = new PublicationPort.Intent(materialCandidate, null, 4L, "files");
+            assertThat(consumer.process(message(indexCodec.encode(material))))
+                    .isEqualTo(DeliveryDisposition.PROCESSED);
+            verify(publications).register(material);
+
+            var courseCleanup = new PublicationPort.RetiredScope(courseCandidate, "scope-course");
+            assertThat(consumer.process(message(indexCodec.encode(courseCleanup))))
+                    .isEqualTo(DeliveryDisposition.PROCESSED);
+            verify(publications).retire(courseCleanup);
+
+            var materialCleanup = new PublicationPort.RetiredScope(materialCandidate, "scope-material");
+            assertThat(consumer.process(message(indexCodec.encode(materialCleanup))))
+                    .isEqualTo(DeliveryDisposition.PROCESSED);
+            verify(publications).retire(materialCleanup);
+        }
+    }
+
+    @Test
     void checksSourceIdentityAndRetiresOnlyTheSuppliedScope() {
         state(AsyncRuntimeState.GateState.OPEN, epoch);
         try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, env)) {
@@ -82,14 +115,50 @@ class SearchMessagingTest {
             assertThat(consumer.process(message("qa.index.write", material))).isEqualTo(DeliveryDisposition.PROCESSED);
             var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, subject, version, 2, "input");
             verify(publications).register(new PublicationPort.Intent(candidate, null, 4L, "files"));
-            material.put("scope", "scope-2");
-            assertThat(consumer.process(message("qa.index.cleanup", material))).isEqualTo(DeliveryDisposition.PROCESSED);
+            var cleanup = payload("MATERIAL");
+            cleanup.put("scope", "scope-2");
+            assertThat(consumer.process(message("qa.index.cleanup", cleanup))).isEqualTo(DeliveryDisposition.PROCESSED);
             verify(publications).retire(new PublicationPort.RetiredScope(candidate, "scope-2"));
             course.put("publicationEpoch", 2);
             course.put("expectedPublishedContentId", version);
             assertThat(consumer.process(message("course.search", course))).isEqualTo(DeliveryDisposition.PROCESSED);
             verify(publications).register(new PublicationPort.Intent(new PublicationPort.Candidate(
                     PublicationPort.Kind.COURSE, subject, version, 2, "input"), version, null, null));
+        }
+    }
+
+    @Test
+    void rejectsUnexpectedFieldsDuplicateKeysTrailingJsonAndForeignEnvelopes() {
+        state(AsyncRuntimeState.GateState.OPEN, epoch);
+        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, env)) {
+            var material = payload("MATERIAL");
+            material.put("sourceRevision", 4);
+            material.put("fileSetFingerprint", "files");
+            material.put("expectedPublishedContentId", version);
+            var unexpectedMaterial = consumer.settle(message("qa.index.write", material));
+            assertThat(unexpectedMaterial.disposition()).isEqualTo(DeliveryDisposition.STALE);
+            assertThat(unexpectedMaterial.problem())
+                    .isEqualTo("Index payload field expectedPublishedContentId is not allowed");
+
+            var course = payload("COURSE");
+            course.put("scope", "scope-1");
+            assertThat(consumer.settle(message("course.search", course)).problem())
+                    .isEqualTo("Index payload field scope is not allowed");
+
+            assertThat(consumer.settle(raw("course.search", "{\"kind\":\"COURSE\",\"kind\":\"COURSE\"}")).problem())
+                    .isEqualTo("the payload is not JSON");
+            String trailing = JsonMapper.builder().build().writeValueAsString(payload("COURSE")) + "{}";
+            assertThat(consumer.settle(raw("course.search", trailing)).problem())
+                    .isEqualTo("the payload is not JSON");
+
+            String payloadRef = JsonMapper.builder().build().writeValueAsString(payload("COURSE"));
+            assertThat(consumer.settle(raw("course.search", payloadRef, MessageKind.EVENT, "1", subject)).problem())
+                    .isEqualTo("Index envelope kind is not TASK");
+            assertThat(consumer.settle(raw("course.search", payloadRef, MessageKind.TASK, "2", subject)).problem())
+                    .isEqualTo("Index envelope schemaVersion is not 1");
+            assertThat(consumer.settle(raw("course.search", payloadRef, MessageKind.TASK, "1", UUID.randomUUID()))
+                    .problem()).isEqualTo("Index envelope sourceId differs from payload subjectId");
+            verifyNoInteractions(publications);
         }
     }
 
@@ -177,10 +246,20 @@ class SearchMessagingTest {
         return raw(route, JsonMapper.builder().build().writeValueAsString(payload));
     }
 
+    private ReceivedMessage message(IndexMessageCodec.RoutedPayload encoded) {
+        return raw(encoded.routingKey(), encoded.payloadRef());
+    }
+
     private ReceivedMessage raw(String route, String payloadRef) {
+        return raw(route, payloadRef, MessageKind.TASK, "1", subject);
+    }
+
+    private ReceivedMessage raw(String route, String payloadRef, MessageKind kind, String schemaVersion,
+            UUID sourceId) {
         var id = UUID.randomUUID();
-        var message = new MessageEnvelope(id, epoch, MessageKind.TASK, "1", "search",
-                "publication", subject, 1, UUID.randomUUID(), "project2.task", route, 1, payloadRef, null, null);
+        var message = new MessageEnvelope(id, epoch, kind, schemaVersion, "search",
+                "publication", sourceId, 1, UUID.randomUUID(), IndexMessageCodec.DESTINATION, route, 1,
+                payloadRef, null, null);
         return new ReceivedMessage(id, true, new MessageEnvelopeCodec().encode(message));
     }
 }

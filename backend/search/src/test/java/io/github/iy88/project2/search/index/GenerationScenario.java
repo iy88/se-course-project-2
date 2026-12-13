@@ -22,6 +22,7 @@ import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import io.github.iy88.project2.search.embedding.EmbeddingUnavailable;
 import io.github.iy88.project2.search.embedding.ModelCallRepository;
 import io.github.iy88.project2.search.query.CourseSearchService;
+import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -105,8 +106,8 @@ final class GenerationScenario {
         search(next, old);
         badVector = false;
         holdOldQuery = true;
-        var service = new CourseSearchService(courses, null, embedding(next), projection, attempts, generations);
-        var inFlight = CompletableFuture.supplyAsync(() -> service.publicSearch(null, null, "title", null, 10));
+        var service = searchService(embedding(next));
+        var inFlight = CompletableFuture.supplyAsync(() -> service.publicSearch(null, null, "title", 1, 10, null));
         try {
             assertThat(pinned.await(5, TimeUnit.SECONDS)).isTrue();
             worker.runDue();
@@ -136,6 +137,33 @@ final class GenerationScenario {
         assertThat(projection.verify(active.indexName(), verification.indexScope()).documentCount()).isZero();
         search(next, new EmbeddingSettings(next.provider(), next.model(), next.dimensions(), next.callTimeoutMillis(),
                 prefix, active.generation(), active.indexName()));
+    }
+
+    private CourseSearchService searchService(EmbeddingService embedding) {
+        // Generation scenarios assert every attempt, so this double never reuses a snapshot.
+        SearchSnapshotStore snapshots = new SearchSnapshotStore() {
+            @Override
+            public Optional<SearchSnapshotStore.Snapshot> find(String fingerprint) {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<SearchSnapshotStore.Snapshot> findById(String fingerprint, UUID searchId) {
+                return Optional.empty();
+            }
+
+            @Override
+            public SearchSnapshotStore.Snapshot publish(String fingerprint,
+                    SearchSnapshotStore.Snapshot candidate) {
+                return candidate;
+            }
+
+            @Override
+            public void invalidate(String fingerprint, UUID searchId) {
+            }
+        };
+        return new CourseSearchService(courses, null, embedding, projection, attempts, generations, snapshots,
+                attempts::indexRevision);
     }
 
     private IndexAttempt emptyMaterial() {
@@ -220,8 +248,8 @@ final class GenerationScenario {
     }
 
     private void searchDuringPublication(EmbeddingSettings next) {
-        var service = new CourseSearchService(courses, null, embedding(next), projection, attempts, generations);
-        assertThat(service.publicSearch(null, null, "title", null, 10).items()).hasSize(1);
+        var service = searchService(embedding(next));
+        assertThat(service.publicSearch(null, null, "title", 1, 10, null).items()).hasSize(1);
         assertThat(last.dimensions()).isEqualTo(old.dimensions());
         assertThat(generations.active().orElseThrow().generation()).isEqualTo(old.generation());
     }
@@ -291,8 +319,8 @@ final class GenerationScenario {
     }
 
     private void search(EmbeddingSettings configured, EmbeddingSettings expected) {
-        var service = new CourseSearchService(courses, null, embedding(configured), projection, attempts, generations);
-        assertThat(service.publicSearch(null, null, "title", null, 10).items())
+        var service = searchService(embedding(configured));
+        assertThat(service.publicSearch(null, null, "title", 1, 10, null).items())
                 .singleElement().satisfies(item -> assertThat(item.courseId()).isEqualTo(course));
         float[] vector = new float[expected.dimensions()];
         vector[0] = 1;

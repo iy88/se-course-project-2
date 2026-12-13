@@ -24,6 +24,8 @@ import io.github.iy88.project2.search.index.ProjectionWriter;
 import io.github.iy88.project2.search.index.SnapshotStore;
 import io.github.iy88.project2.search.query.CourseDiscoveryService;
 import io.github.iy88.project2.search.query.CourseSearchService;
+import io.github.iy88.project2.search.query.RedisSearchSnapshotStore;
+import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
@@ -111,9 +113,16 @@ public class SearchInfrastructureConfiguration {
     CourseSearchService courseSearchService(ObjectProvider<CoursePorts> courses,
             ObjectProvider<MaterialPorts> materials, EmbeddingService embeddings,
             SearchProjection projection, IndexExecutionStore scopes,
-            IndexGenerationStore generations) {
+            IndexGenerationStore generations, SearchSnapshotStore snapshots) {
         return new CourseSearchService(courses.getIfAvailable(), materials.getIfAvailable(),
-                embeddings, projection, scopes, generations);
+                embeddings, projection, scopes, generations, snapshots, scopes::indexRevision);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(SearchSnapshotStore.class)
+    SearchSnapshotStore searchSnapshotStore(StatefulRedisConnection<String, String> connection,
+            Environment environment) {
+        return new RedisSearchSnapshotStore(connection.sync(), required(environment, "REDIS_NAMESPACE"));
     }
 
     @Bean

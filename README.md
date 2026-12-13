@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.29
-Version-Datetime: 2026-12-07T10:50:00+08:00
+Version: 0.1.30
+Version-Datetime: 2026-12-13T13:19:41+08:00
 -->
 
 # 课笺（Kejian）
@@ -155,7 +155,7 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq init --en
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.maintenance --interactive
 ```
 
-`es init` 为指定索引前缀创建缺失的运行账号及角色。运行账号可在部署专属前缀内创建索引、批写、刷新、查询、删除退役模型代的索引和清理指定 scope。重跑会升级已识别的旧角色，并验证运行权限和配置中的密码。 [Elasticsearch 初始化配置](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#账号初始化)
+`es init` 为指定索引前缀创建缺失的运行账号及角色。运行账号可在部署专属前缀内创建索引、批写、刷新、查询、删除退役模型代的索引和清理指定 scope。重跑验证当前权限和配置中的密码，已有角色授权不匹配时停止。 [Elasticsearch 初始化配置](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#账号初始化)
 
 变更 `DASHSCOPE_EMBEDDING_MODEL` 或 `EMBEDDING_DIMENSIONS` 后重启应用。构建期间保留旧模型访问权限。应用核验新索引后自动切换，失败时继续使用旧代。切换后等待两分钟，再由应用定期清理旧索引。整个活动索引丢失时，应用从 PostgreSQL 向量快照恢复并核验，恢复不调用模型。详见[模型换代与旧索引清理](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#模型换代与旧索引清理)。
 
@@ -175,7 +175,7 @@ Elasticsearch 的运行时和维护文件必须使用同一个部署独占 `ELAS
 
 执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令删除并重建 PostgreSQL 专用库，从头执行迁移，旧 Flyway 历史和自定义 schema 均会丢失，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，按所选范围分页批量删除两个 OSS 桶中的对象并保留桶配置，每批最多 1,000 个，逐项核对成功结果，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
-切换到顺序编号的 Flyway 基线时，旧专用开发库不保留。停应用后删除该库，沿用原 `DATABASE_URL` 运行 `db init` 重建空库；需要演示账号时才执行 `db seed`。不要只清表、修改 Flyway 历史，或运行会清理其他依赖的统一 `reset`。
+开发环境如与当前结构不匹配，先停服务，核对专属目标并确认可丢弃范围后再按需执行 init 或 reset。保留 Flyway 增量迁移。统一 reset 会重建整个专用数据库和 vhost，删除自建 schema、迁移历史、消息、Redis 命名空间数据、指定前缀的 ES 索引以及两个 OSS 目标选中范围的对象。仅需重建单项时避免扩大清理范围。参见[下一次 Demo 更新清单](scripts/deploy/README.md#下一次-demo-更新清单)。
 
 真实集成验证需要一份独立环境文件，设置 `APP_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。运行整个后端的真实集成测试时，把下文的 RabbitMQ 测试配置也放在同一份环境文件中。各适配器可单独运行。
 

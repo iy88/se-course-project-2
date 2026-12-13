@@ -17,6 +17,16 @@ public final class SearchExceptions {
         }
     }
 
+    /** The requested snapshot is gone or its page no longer matches the current catalog. */
+    public static class SearchSnapshotExpired extends RuntimeException {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+
+        public SearchSnapshotExpired() {
+            super("The course search snapshot is no longer available");
+        }
+    }
+
     public static class DiscoveryUnavailable extends RuntimeException {
         @java.io.Serial
         private static final long serialVersionUID = 1L;

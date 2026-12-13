@@ -160,6 +160,35 @@ export function createApiClient(onUnauthorized?: () => void) {
 
 type AccountRequest = <T>(path: string, options?: Options) => Promise<T>;
 type Schemas = components["schemas"];
+export type CourseFilterQuery = { categoryId?: string; tagIds?: readonly string[] };
+export type KeywordCourseSearchQuery = CourseFilterQuery & {
+  keyword: string;
+  page?: number;
+  size?: number;
+  searchId?: string;
+};
+export type PublicCourseDirectoryQuery = CourseFilterQuery & { cursor?: string; limit?: number };
+export type CourseDirectoryQuery = CourseFilterQuery & { page?: number; size?: number };
+export type CourseSearchPage<T> = {
+  items: T[];
+  page: number;
+  size: number;
+  total: number;
+  hasNext: boolean;
+  searchId: string;
+};
+export type PublicCourseDirectoryPage = {
+  items: Schemas["PublicCourse"][];
+  nextCursor?: string;
+};
+export type CourseDirectoryPage = {
+  items: Schemas["CourseSearchResult"][];
+  page: number;
+  size: number;
+  total: number;
+  hasNext: boolean;
+};
+type RequestOptions = { signal?: AbortSignal };
 type PageQuery = { page?: number; size?: number; sort?: string };
 type AccountListQuery = PageQuery & {
   query?: string;
@@ -187,6 +216,40 @@ function segment(id: string): string {
     throw new TypeError("Expected a UUID resource identifier.");
   }
   return encodeURIComponent(id);
+}
+
+/** The server trims and collapses whitespace without changing letter case. */
+export function normalizeCourseKeyword(keyword: string): string {
+  return keyword.trim().replace(/\s+/gu, " ");
+}
+
+/** Course tag filters are unordered and repeated IDs have one meaning. */
+export function normalizeCourseTagIds(tagIds: readonly string[]): string[] {
+  return [...new Set(tagIds)].sort();
+}
+
+function courseFilterParams(query: CourseFilterQuery) {
+  return {
+    categoryId: query.categoryId === undefined ? undefined : segment(query.categoryId),
+    tagIds:
+      query.tagIds === undefined ? undefined : normalizeCourseTagIds(query.tagIds).map(segment),
+  };
+}
+
+function keywordParam(keyword: string): string {
+  const normalized = normalizeCourseKeyword(keyword);
+  if (normalized.length === 0) throw new TypeError("Expected a non-empty course keyword.");
+  return normalized;
+}
+
+function searchIdParam(searchId: string | undefined): string | undefined {
+  return searchId === undefined ? undefined : segment(searchId);
+}
+
+function isKeywordQuery(
+  query: KeywordCourseSearchQuery | PublicCourseDirectoryQuery | CourseDirectoryQuery,
+): query is KeywordCourseSearchQuery {
+  return "keyword" in query;
 }
 
 function revisionTag(revision: number): string {
@@ -331,39 +394,100 @@ function courseMethods(request: AccountRequest) {
       request<{ items: Schemas["CourseDiscoveryItem"][] }>("/public/course-discovery", {
         query: { categoryId: segment(categoryId), limit },
       }),
-    searchPublic: (query: {
-      categoryId?: string;
-      tagIds?: readonly string[];
-      keyword?: string;
-      cursor?: string;
-      limit?: number;
-    }) =>
-      request<{ items: Schemas["PublicCourse"][]; nextCursor?: string }>("/public/courses", {
-        query: {
-          ...query,
-          categoryId: query.categoryId === undefined ? undefined : segment(query.categoryId),
-          tagIds: query.tagIds?.map(segment),
-        },
-      }),
-    search: (query: {
-      categoryId?: string;
-      tagIds?: readonly string[];
-      keyword?: string;
-      page?: number;
-      size?: number;
-    }) =>
-      request<{
-        items: Schemas["CourseSearchResult"][];
-        page: number;
-        size: number;
-        total: number;
-        hasNext: boolean;
-      }>("/courses", {
-        query: {
-          ...query,
-          categoryId: query.categoryId === undefined ? undefined : segment(query.categoryId),
-          tagIds: query.tagIds?.map(segment),
-        },
-      }),
+    searchPublic: publicCourseSearch(request),
+    search: sessionCourseSearch(request),
   };
+}
+
+/**
+ * TanStack Query can abort a superseded mount signal in the same tick. Deferring one
+ * microtask keeps a synchronously cancelled search from reaching the network.
+ */
+function requestUnlessAborted<T>(
+  signal: AbortSignal | undefined,
+  send: () => Promise<T>,
+): Promise<T> {
+  if (signal === undefined) return send();
+  return Promise.resolve().then(() => {
+    signal.throwIfAborted();
+    return send();
+  });
+}
+
+function publicCourseSearch(request: AccountRequest) {
+  function searchPublic(
+    query: KeywordCourseSearchQuery,
+    options?: RequestOptions,
+  ): Promise<CourseSearchPage<Schemas["PublicCourse"]>>;
+  function searchPublic(
+    query: PublicCourseDirectoryQuery,
+    options?: RequestOptions,
+  ): Promise<PublicCourseDirectoryPage>;
+  function searchPublic(
+    query: KeywordCourseSearchQuery | PublicCourseDirectoryQuery,
+    options?: RequestOptions,
+  ): Promise<CourseSearchPage<Schemas["PublicCourse"]> | PublicCourseDirectoryPage> {
+    const filters = courseFilterParams(query);
+    if (isKeywordQuery(query)) {
+      const params = {
+        ...filters,
+        keyword: keywordParam(query.keyword),
+        page: query.page,
+        size: query.size,
+        searchId: searchIdParam(query.searchId),
+      };
+      return requestUnlessAborted(options?.signal, () =>
+        request<CourseSearchPage<Schemas["PublicCourse"]>>("/public/courses", {
+          query: params,
+          signal: options?.signal,
+        }),
+      );
+    }
+    return requestUnlessAborted(options?.signal, () =>
+      request<PublicCourseDirectoryPage>("/public/courses", {
+        query: { ...filters, cursor: query.cursor, limit: query.limit },
+        signal: options?.signal,
+      }),
+    );
+  }
+  return searchPublic;
+}
+
+function sessionCourseSearch(request: AccountRequest) {
+  function search(
+    query: KeywordCourseSearchQuery,
+    options?: RequestOptions,
+  ): Promise<CourseSearchPage<Schemas["CourseSearchResult"]>>;
+  function search(
+    query: CourseDirectoryQuery,
+    options?: RequestOptions,
+  ): Promise<CourseDirectoryPage>;
+  function search(
+    query: KeywordCourseSearchQuery | CourseDirectoryQuery,
+    options?: RequestOptions,
+  ): Promise<CourseSearchPage<Schemas["CourseSearchResult"]> | CourseDirectoryPage> {
+    const filters = courseFilterParams(query);
+    if (isKeywordQuery(query)) {
+      const params = {
+        ...filters,
+        keyword: keywordParam(query.keyword),
+        page: query.page,
+        size: query.size,
+        searchId: searchIdParam(query.searchId),
+      };
+      return requestUnlessAborted(options?.signal, () =>
+        request<CourseSearchPage<Schemas["CourseSearchResult"]>>("/courses", {
+          query: params,
+          signal: options?.signal,
+        }),
+      );
+    }
+    return requestUnlessAborted(options?.signal, () =>
+      request<CourseDirectoryPage>("/courses", {
+        query: { ...filters, page: query.page, size: query.size },
+        signal: options?.signal,
+      }),
+    );
+  }
+  return search;
 }

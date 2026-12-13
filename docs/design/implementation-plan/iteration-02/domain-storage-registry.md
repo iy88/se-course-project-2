@@ -37,3 +37,7 @@
 ## 迁移与验证归属
 
 表归属和主要关系不代表全部 DDL 已完成。[列级补充](domain-columns-contract.md) 与 [访问事实契约](storage-access-contract.md) 已收拢目录提案、模型与索引事实及学习游标。实际迁移仍须验证历史约束的兼容，并回归真实依赖。SQL 迁移、Java ORM、ES 程序配置均由各自实现切片落地，不从本文直接运行。
+
+## 检索排名版本
+
+03 负责 V40 的 `public.search_index_revision`。以 singleton=true 为单行主键，revision bigint 初值为 0。核验、退役、活动代切换及提供方通过 visibilityChanged 登记的资格变化随事务递增。版本只比较相等性，回滚不失效。

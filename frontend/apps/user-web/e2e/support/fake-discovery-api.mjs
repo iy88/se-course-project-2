@@ -104,6 +104,9 @@ export function course(courseId, name, intro, category, tagIds, firstPublishedAt
   return { courseId, name, intro, category, tagIds, cover: null, firstPublishedAt, studentCount };
 }
 
+const maxPageSize = 100;
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+
 function publicItem(item, keyword) {
   return {
     courseId: item.courseId,
@@ -132,6 +135,50 @@ function sessionItem(item, keyword) {
         }
       : {}),
   };
+}
+
+function normalizeKeyword(value) {
+  return (value ?? "").trim().replace(/\s+/gu, " ");
+}
+
+function normalizeTagIds(values) {
+  return [...new Set(values)].sort();
+}
+
+function positiveInteger(value, fallback) {
+  if (value === null) return fallback;
+  if (!/^[0-9]+$/u.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function pageSize(value, fallback) {
+  const parsed = positiveInteger(value, fallback);
+  return parsed !== undefined && parsed <= maxPageSize ? parsed : undefined;
+}
+
+function invalid(route, message = "请求参数无效。") {
+  return route.fulfill({ status: 400, json: { code: "INVALID_REQUEST", message } });
+}
+
+function expired(route) {
+  return route.fulfill({
+    status: 410,
+    json: {
+      code: "SEARCH_SNAPSHOT_EXPIRED",
+      message: "搜索结果已失效，请重新搜索。",
+    },
+  });
+}
+
+function unavailable(route, discovery = false) {
+  return route.fulfill({
+    status: discovery ? 503 : 500,
+    json: {
+      code: discovery ? "COURSE_DISCOVERY_UNAVAILABLE" : "COURSE_SEARCH_UNAVAILABLE",
+      message: discovery ? "课程目录暂时不可用。" : "暂时无法搜索课程，请重试。",
+    },
+  });
 }
 
 async function listTags(route, state, availableCourses) {
@@ -190,99 +237,265 @@ async function listDiscovery(route, state, availableCourses) {
   return route.fulfill({ json: { items } });
 }
 
+function matchesFilters(item, categoryId, tagIds) {
+  return (
+    (!categoryId || item.category.categoryId === categoryId) &&
+    (tagIds.length === 0 || item.tagIds.some((tag) => tagIds.includes(tag)))
+  );
+}
+
+function matchesKeyword(item, keyword) {
+  return (
+    item.name.includes(keyword) ||
+    item.intro.includes(keyword) ||
+    (keyword === "资料" && item.category.categoryId === categories[0].categoryId)
+  );
+}
+
+function newSearchId(context) {
+  context.searchSequence += 1;
+  return `00000000-0000-4000-8000-${String(context.searchSequence).padStart(12, "0")}`;
+}
+
+function buildSnapshot(context, keyword, query, authenticated) {
+  const items = context.availableCourses
+    .filter((item) => matchesFilters(item, query.categoryId, query.tagIds))
+    .filter((item) => matchesKeyword(item, keyword))
+    .slice(0, 100)
+    .map((item) => (authenticated ? sessionItem(item, keyword) : publicItem(item, keyword)));
+  return {
+    searchId: newSearchId(context),
+    authenticated,
+    keyword,
+    categoryId: query.categoryId,
+    tagIds: query.tagIds,
+    items,
+  };
+}
+
+function sameSnapshot(snapshot, keyword, query, authenticated) {
+  return (
+    snapshot.authenticated === authenticated &&
+    snapshot.keyword === keyword &&
+    snapshot.categoryId === query.categoryId &&
+    snapshot.tagIds.length === query.tagIds.length &&
+    snapshot.tagIds.every((tagId, index) => tagId === query.tagIds[index])
+  );
+}
+
+function activateSnapshot(context, keyword, query, authenticated) {
+  const snapshot = buildSnapshot(context, keyword, query, authenticated);
+  context.snapshots.set(snapshot.searchId, snapshot);
+  return snapshot;
+}
+
+function resolveSnapshot(context, keyword, query, authenticated) {
+  if (query.searchId === null) {
+    context.rotateOnNextSearch = false;
+    return activateSnapshot(context, keyword, query, authenticated);
+  }
+  let snapshot = context.snapshots.get(query.searchId);
+  if (!snapshot || !sameSnapshot(snapshot, keyword, query, authenticated)) {
+    return undefined;
+  }
+  if (context.rotateOnNextSearch) {
+    // A new index revision replaces the live ranking. The old id stops working, but a request
+    // holding it is still answered from the new ranking and learns the new id from the page.
+    context.rotateOnNextSearch = false;
+    context.snapshots.clear();
+    snapshot = activateSnapshot(context, keyword, query, authenticated);
+  }
+  return snapshot;
+}
+
+function readKeywordQuery(url) {
+  const page = positiveInteger(url.searchParams.get("page"), 1);
+  const size = pageSize(url.searchParams.get("size"), 12);
+  if (page === undefined || size === undefined) {
+    return { error: "分页参数无效。" };
+  }
+  const searchId = url.searchParams.get("searchId");
+  if (searchId !== null && !uuidPattern.test(searchId)) {
+    return { error: "搜索标识无效。" };
+  }
+  return {
+    page,
+    size,
+    categoryId: url.searchParams.get("categoryId"),
+    tagIds: normalizeTagIds(url.searchParams.getAll("tagIds")),
+    searchId,
+  };
+}
+
+function fulfillKeywordPage(route, snapshot, page, size) {
+  const start = (page - 1) * size;
+  return route.fulfill({
+    json: {
+      items: snapshot.items.slice(start, start + size),
+      page,
+      size,
+      total: snapshot.items.length,
+      hasNext: start + size < snapshot.items.length,
+      searchId: snapshot.searchId,
+    },
+  });
+}
+
+async function keywordSearch(context, route, url, keyword, authenticated) {
+  if (url.searchParams.has("cursor") || url.searchParams.has("limit")) {
+    return invalid(route, "关键词搜索不接受游标分页。");
+  }
+  const query = readKeywordQuery(url);
+  if (query.error) {
+    return invalid(route, query.error);
+  }
+  const snapshot = resolveSnapshot(context, keyword, query, authenticated);
+  if (!snapshot) {
+    return expired(route);
+  }
+  const lastPage = Math.max(1, Math.ceil(snapshot.items.length / query.size));
+  if (query.page > lastPage) {
+    return invalid(route, "请求页超出可翻范围。");
+  }
+  return fulfillKeywordPage(route, snapshot, query.page, query.size);
+}
+
+function listAuthenticatedCatalogue(route, url, matched) {
+  if (url.searchParams.has("searchId")) {
+    return invalid(route, "课程目录不接受搜索标识。");
+  }
+  const page = positiveInteger(url.searchParams.get("page"), 1);
+  const size = pageSize(url.searchParams.get("size"), 12);
+  if (page === undefined || size === undefined) {
+    return invalid(route, "分页参数无效。");
+  }
+  const start = (page - 1) * size;
+  return route.fulfill({
+    json: {
+      items: matched.slice(start, start + size).map((item) => publicItem(item)),
+      page,
+      size,
+      total: matched.length,
+      hasNext: start + size < matched.length,
+    },
+  });
+}
+
+function listPublicCatalogue(route, url, matched) {
+  if (
+    url.searchParams.has("page") ||
+    url.searchParams.has("size") ||
+    url.searchParams.has("searchId")
+  ) {
+    return invalid(route, "公开目录只接受游标分页。");
+  }
+  const limit = pageSize(url.searchParams.get("limit"), 12);
+  const cursor = url.searchParams.get("cursor");
+  if (limit === undefined) return invalid(route, "分页大小无效。");
+  let offset = 0;
+  if (cursor !== null) {
+    if (!/^[0-9]+$/u.test(cursor)) return invalid(route, "游标无效。");
+    offset = Number(cursor);
+    if (!Number.isSafeInteger(offset)) return invalid(route, "游标无效。");
+  }
+  const items = matched.slice(offset, offset + limit).map((item) => publicItem(item));
+  const nextCursor = offset + limit < matched.length ? String(offset + limit) : undefined;
+  return route.fulfill({
+    json: nextCursor === undefined ? { items } : { items, nextCursor },
+  });
+}
+
+async function listCatalogue(context, route, url, authenticated) {
+  const categoryId = url.searchParams.get("categoryId");
+  const tagIds = normalizeTagIds(url.searchParams.getAll("tagIds"));
+  const matched = context.availableCourses.filter((item) =>
+    matchesFilters(item, categoryId, tagIds),
+  );
+  return authenticated
+    ? listAuthenticatedCatalogue(route, url, matched)
+    : listPublicCatalogue(route, url, matched);
+}
+
+async function search(context, route, authenticated) {
+  const url = new URL(route.request().url());
+  const keyword = normalizeKeyword(url.searchParams.get("keyword"));
+  const { state } = context;
+  if (state.failSearch) {
+    return unavailable(route, keyword.length === 0);
+  }
+  if (state.delaySearchMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, state.delaySearchMs));
+  } else if (context.nextDelayMs > 0) {
+    const delay = context.nextDelayMs;
+    context.nextDelayMs = 0;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  return keyword.length > 0
+    ? keywordSearch(context, route, url, keyword, authenticated)
+    : listCatalogue(context, route, url, authenticated);
+}
+
+async function attach(context, page) {
+  await page.route("**/api/v1/public/course-categories", (route) =>
+    route.fulfill({ json: { items: categories } }),
+  );
+  await page.route("**/api/v1/public/course-tags**", (route) =>
+    listTags(route, context.state, context.availableCourses),
+  );
+  await page.route("**/api/v1/public/course-discovery?**", (route) =>
+    listDiscovery(route, context.state, context.availableCourses),
+  );
+  await page.route("**/api/v1/public/courses?**", (route) => search(context, route, false));
+  await page.route("**/api/v1/courses?**", (route) => search(context, route, true));
+}
+
+// The option is a course array. No inner helper may reuse this name: a same-named function
+// shadowed the option and made `availableCourses.filter` fail for every caller-provided catalogue.
 export function createDiscoveryDouble({ empty = false, catalogue = courses } = {}) {
-  const availableCourses = empty ? [] : catalogue;
-  const state = {
-    failSearch: false,
-    failDiscovery: false,
-    failTags: false,
-    delaySearchMs: 0,
-    tagNames: { ...tagNames },
+  const context = {
+    availableCourses: empty ? [] : catalogue,
+    snapshots: new Map(),
+    searchSequence: 0,
+    nextDelayMs: 0,
+    rotateOnNextSearch: false,
+    state: {
+      failSearch: false,
+      failDiscovery: false,
+      failTags: false,
+      delaySearchMs: 0,
+      tagNames: { ...tagNames },
+    },
   };
 
-  async function attach(page) {
-    await page.route("**/api/v1/public/course-categories", (route) =>
-      route.fulfill({ json: { items: categories } }),
-    );
-    await page.route("**/api/v1/public/course-tags**", (route) =>
-      listTags(route, state, availableCourses),
-    );
-    await page.route("**/api/v1/public/course-discovery?**", (route) =>
-      listDiscovery(route, state, availableCourses),
-    );
-    await page.route("**/api/v1/public/courses?**", (route) => search(route, false));
-    await page.route("**/api/v1/courses?**", (route) => search(route, true));
-  }
-
-  async function search(route, authenticated) {
-    if (state.failSearch) {
-      return route.fulfill({
-        status: 500,
-        json: { code: "COURSE_SEARCH_UNAVAILABLE", message: "暂时无法搜索课程，请重试。" },
-      });
-    }
-    if (state.delaySearchMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, state.delaySearchMs));
-    }
-    const url = new URL(route.request().url());
-    const keyword = url.searchParams.get("keyword") ?? "";
-    const categoryId = url.searchParams.get("categoryId");
-    const tagIds = url.searchParams.getAll("tagIds");
-    if (keyword.includes("无结果")) {
-      return route.fulfill({
-        json: authenticated
-          ? { items: [], page: 1, size: 12, total: 0, hasNext: false }
-          : { items: [] },
-      });
-    }
-    const matched = availableCourses
-      .filter((item) => !categoryId || item.category.categoryId === categoryId)
-      .filter((item) => tagIds.length === 0 || item.tagIds.some((tag) => tagIds.includes(tag)))
-      .filter(
-        (item) =>
-          !keyword ||
-          item.name.includes(keyword) ||
-          item.intro.includes(keyword) ||
-          (keyword === "资料" && item.category.categoryId === categories[0].categoryId),
-      )
-      .map((item) => (authenticated ? sessionItem(item, keyword) : publicItem(item, keyword)));
-    if (!authenticated) {
-      const limit = Number(url.searchParams.get("limit") ?? "12");
-      const offset = Number(url.searchParams.get("cursor") ?? "0");
-      const items = matched.slice(offset, offset + limit);
-      const nextCursor = offset + limit < matched.length ? String(offset + limit) : undefined;
-      return route.fulfill({
-        json: nextCursor === undefined ? { items } : { items, nextCursor },
-      });
-    }
-    const page = Number(url.searchParams.get("page") ?? "1");
-    const size = Number(url.searchParams.get("size") ?? "12");
-    return route.fulfill({
-      json: {
-        items: matched.slice((page - 1) * size, page * size),
-        page,
-        size,
-        total: matched.length,
-        hasNext: page * size < matched.length,
-      },
-    });
-  }
-
   return {
-    attach,
+    attach: (page) => attach(context, page),
     failSearch() {
-      state.failSearch = true;
+      context.state.failSearch = true;
     },
     failTags() {
-      state.failTags = true;
+      context.state.failTags = true;
+    },
+    delayNextSearch(milliseconds) {
+      context.nextDelayMs = milliseconds;
+    },
+    expireSearches() {
+      context.rotateOnNextSearch = false;
+      context.snapshots.clear();
+    },
+    reindex(nextCatalogue = context.availableCourses) {
+      context.availableCourses = nextCatalogue;
+      context.rotateOnNextSearch = true;
+    },
+    latestSearchId() {
+      return [...context.snapshots.values()].at(-1)?.searchId;
     },
     renameTag(tagId, name) {
-      state.tagNames[tagId] = name;
+      context.state.tagNames[tagId] = name;
     },
     clearFailures() {
-      state.failSearch = false;
-      state.failDiscovery = false;
-      state.failTags = false;
+      context.state.failSearch = false;
+      context.state.failDiscovery = false;
+      context.state.failTags = false;
     },
   };
 }

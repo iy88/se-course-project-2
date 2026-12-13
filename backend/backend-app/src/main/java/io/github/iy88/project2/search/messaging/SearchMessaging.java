@@ -1,5 +1,6 @@
 package io.github.iy88.project2.search.messaging;
 
+import io.github.iy88.project2.contracts.course.IndexMessageCodec;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
@@ -11,34 +12,26 @@ import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 import jakarta.annotation.PostConstruct;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Existing task envelope consumer for course and material index intents and exact-scope cleanup.
- * The payload of an index envelope is one JSON object whose fields are kind, subjectId, candidateId,
- * publicationEpoch and inputDigest; a material index intent adds sourceRevision and
- * fileSetFingerprint, and a cleanup adds scope.
+ * Task envelope consumer for course and material index intents and exact-scope cleanup.
+ * The payload is decoded by the shared {@link IndexMessageCodec}; this consumer owns delivery
+ * guards, registration, retirement, and retry rather than payload parsing.
  */
 public final class SearchMessaging implements AutoCloseable {
     public static final String COURSE_QUEUE = "project2.task.course.search";
     public static final String MATERIAL_QUEUE = "project2.task.qa.index.write";
     public static final String CLEANUP_QUEUE = "project2.task.qa.index.cleanup";
-    static final String EXCHANGE = "project2.task";
-    static final String COURSE_ROUTING = "course.search";
-    static final String MATERIAL_ROUTING = "qa.index.write";
-    static final String CLEANUP_ROUTING = "qa.index.cleanup";
+    static final String EXCHANGE = IndexMessageCodec.DESTINATION;
     private static final Logger LOG = LoggerFactory.getLogger(SearchMessaging.class);
-    private static final JsonMapper JSON = JsonMapper.builder().build();
     private final PublicationPort publications;
     private final RuntimeStateStore runtime;
     private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
+    private final IndexMessageCodec indexCodec = new IndexMessageCodec();
     private final RabbitPushConsumer consumer;
     private final List<SimpleMessageListenerContainer> containers = new java.util.ArrayList<>(3);
     private boolean started;
@@ -117,20 +110,11 @@ public final class SearchMessaging implements AutoCloseable {
         if (state.get().gateState() != AsyncRuntimeState.GateState.OPEN) {
             return Settlement.DEFERRED;
         }
-        JsonNode payload;
         try {
-            payload = JSON.readTree(envelope.payloadRef());
-        } catch (JacksonException invalid) {
-            return Settlement.malformed("the payload is not JSON");
-        }
-        if (!payload.isObject()) {
-            return Settlement.malformed("the payload is not a JSON object");
-        }
-        try {
-            if (CLEANUP_ROUTING.equals(envelope.routingKey())) {
-                publications.retire(retired(payload));
+            if (IndexMessageCodec.CLEANUP_ROUTING_KEY.equals(envelope.routingKey())) {
+                publications.retire(indexCodec.decodeRetiredScope(envelope));
             } else {
-                publications.register(intent(envelope.routingKey(), payload));
+                publications.register(indexCodec.decodeIntent(envelope));
             }
             return Settlement.PROCESSED;
         } catch (IllegalArgumentException invalid) {
@@ -146,70 +130,9 @@ public final class SearchMessaging implements AutoCloseable {
         if (!EXCHANGE.equals(envelope.destination())) {
             return false;
         }
-        return COURSE_ROUTING.equals(envelope.routingKey()) || MATERIAL_ROUTING.equals(envelope.routingKey())
-                || CLEANUP_ROUTING.equals(envelope.routingKey());
-    }
-
-    private static PublicationPort.Intent intent(String routingKey, JsonNode payload) {
-        PublicationPort.Kind kind = kind(payload);
-        if (routingKey.equals(COURSE_ROUTING) && kind != PublicationPort.Kind.COURSE
-                || routingKey.equals(MATERIAL_ROUTING) && kind != PublicationPort.Kind.MATERIAL) {
-            throw new IllegalArgumentException("Index route and candidate kind differ");
-        }
-        var candidate = new PublicationPort.Candidate(kind, uuid(payload, "subjectId"),
-                uuid(payload, "candidateId"), number(payload, "publicationEpoch"),
-                text(payload, "inputDigest"));
-        Long sourceRevision = payload.hasNonNull("sourceRevision") ? number(payload, "sourceRevision") : null;
-        String fingerprint = payload.hasNonNull("fileSetFingerprint")
-                ? text(payload, "fileSetFingerprint") : null;
-        if (kind == PublicationPort.Kind.MATERIAL && (sourceRevision == null || fingerprint == null)) {
-            throw new IllegalArgumentException("Material index intent lacks source identity");
-        }
-        UUID expected = payload.hasNonNull("expectedPublishedContentId")
-                ? uuid(payload, "expectedPublishedContentId") : null;
-        return new PublicationPort.Intent(candidate, expected, sourceRevision, fingerprint);
-    }
-
-    private static PublicationPort.RetiredScope retired(JsonNode payload) {
-        var candidate = new PublicationPort.Candidate(kind(payload), uuid(payload, "subjectId"),
-                uuid(payload, "candidateId"),
-                number(payload, "publicationEpoch"), text(payload, "inputDigest"));
-        return new PublicationPort.RetiredScope(candidate, text(payload, "scope"));
-    }
-
-    private static String text(JsonNode payload, String field) {
-        JsonNode value = payload.path(field);
-        if (!value.isString() || value.asText().isBlank()) {
-            throw new IllegalArgumentException("Index payload field " + field + " is missing or not text");
-        }
-        return value.asText();
-    }
-
-    private static UUID uuid(JsonNode payload, String field) {
-        String value = text(payload, field);
-        try {
-            return UUID.fromString(value);
-        } catch (IllegalArgumentException invalid) {
-            // The rejected value is payload data and stays out of the log.
-            throw new IllegalArgumentException("Index payload field " + field + " is not a UUID");
-        }
-    }
-
-    private static PublicationPort.Kind kind(JsonNode payload) {
-        String value = text(payload, "kind");
-        try {
-            return PublicationPort.Kind.valueOf(value);
-        } catch (IllegalArgumentException invalid) {
-            throw new IllegalArgumentException("Index payload field kind is unknown");
-        }
-    }
-
-    private static long number(JsonNode payload, String field) {
-        JsonNode value = payload.path(field);
-        if (!value.isIntegralNumber() || !value.canConvertToLong() || value.asLong() < 0) {
-            throw new IllegalArgumentException("Index payload number " + field + " is invalid");
-        }
-        return value.asLong();
+        return IndexMessageCodec.COURSE_ROUTING_KEY.equals(envelope.routingKey())
+                || IndexMessageCodec.MATERIAL_ROUTING_KEY.equals(envelope.routingKey())
+                || IndexMessageCodec.CLEANUP_ROUTING_KEY.equals(envelope.routingKey());
     }
 
     @Override

@@ -57,21 +57,28 @@ public class CourseSearchController {
 
     @GetMapping("/public/courses")
     @ApiAccess(ApiAccess.Mode.PUBLIC_READ)
-    public SearchDtos.PublicPage publicSearch(@RequestParam(required = false) UUID categoryId,
+    public Object publicSearch(@RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) List<UUID> tagIds,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String cursor,
-            @RequestParam(required = false) Integer limit) {
+            @RequestParam(required = false) Integer limit,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) UUID searchId) {
+        if (keyword != null && !keyword.isBlank()) {
+            return keywordPublicSearch(categoryId, tagIds, keyword, cursor, limit, page, size, searchId);
+        }
+        if (searchId != null) {
+            throw invalid("A searchId is only valid for keyword search.");
+        }
+        if (page != null || size != null) {
+            throw invalid("Directory browsing uses cursor and limit.");
+        }
         try {
-            return requireSearch().publicSearch(categoryId, tagIds, keyword, cursor, limits.resolve(limit));
+            return requireSearch().publicBrowse(categoryId, tagIds, cursor, limits.resolve(limit));
         } catch (SearchExceptions.InvalidSearchRequest invalid) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", invalid.getMessage());
-        } catch (SearchExceptions.SearchUnavailable unavailable) {
-            if (keyword == null || keyword.isBlank()) {
-                throw discoveryUnavailable();
-            }
-            throw searchUnavailable();
-        } catch (SearchExceptions.DiscoveryUnavailable unavailable) {
+            throw invalidRequest(invalid);
+        } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
             throw discoveryUnavailable();
         }
     }
@@ -81,16 +88,57 @@ public class CourseSearchController {
     public SearchDtos.SessionPage sessionSearch(@RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) List<UUID> tagIds,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer limit,
             @RequestParam(required = false) Integer page,
-            @RequestParam(required = false) Integer size, HttpServletRequest request) {
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) UUID searchId, HttpServletRequest request) {
         PageRequest paging = PageRequest.parse(page, size, null, Set.of("courseId"), "courseId", limits);
         if (request.getAttribute(ApiAccess.IDENTITY) == null) {
             throw new ApiFailure(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_REQUIRED", "Sign in to continue.");
         }
+        if (keyword != null && !keyword.isBlank()) {
+            if (cursor != null || limit != null) {
+                throw invalid("Keyword search uses page and size.");
+            }
+            try {
+                return requireSearch().sessionSearch(categoryId, tagIds, keyword, paging.page(), paging.size(),
+                        searchId);
+            } catch (SearchExceptions.InvalidSearchRequest invalid) {
+                throw invalidRequest(invalid);
+            } catch (SearchExceptions.SearchSnapshotExpired expired) {
+                throw snapshotExpired();
+            } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
+                throw searchUnavailable();
+            }
+        }
+        if (searchId != null) {
+            throw invalid("A searchId is only valid for keyword search.");
+        }
+        if (cursor != null || limit != null) {
+            throw invalid("Directory browsing uses page and size.");
+        }
         try {
-            return requireSearch().sessionSearch(categoryId, tagIds, keyword, paging.page(), paging.size());
+            return requireSearch().sessionBrowse(categoryId, tagIds, paging.page(), paging.size());
         } catch (SearchExceptions.InvalidSearchRequest invalid) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", invalid.getMessage());
+            throw invalidRequest(invalid);
+        } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
+            throw searchUnavailable();
+        }
+    }
+
+    private Object keywordPublicSearch(UUID categoryId, List<UUID> tagIds, String keyword, String cursor,
+            Integer limit, Integer page, Integer size, UUID searchId) {
+        if (cursor != null || limit != null) {
+            throw invalid("Keyword search uses page and size.");
+        }
+        PageRequest paging = PageRequest.parse(page, size, null, Set.of("courseId"), "courseId", limits);
+        try {
+            return requireSearch().publicSearch(categoryId, tagIds, keyword, paging.page(), paging.size(), searchId);
+        } catch (SearchExceptions.InvalidSearchRequest invalid) {
+            throw invalidRequest(invalid);
+        } catch (SearchExceptions.SearchSnapshotExpired expired) {
+            throw snapshotExpired();
         } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
             throw searchUnavailable();
         }
@@ -110,6 +158,19 @@ public class CourseSearchController {
             throw discoveryUnavailable();
         }
         return service;
+    }
+
+    private static ApiFailure invalid(String message) {
+        return new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", message);
+    }
+
+    private static ApiFailure invalidRequest(SearchExceptions.InvalidSearchRequest invalid) {
+        return new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", invalid.getMessage());
+    }
+
+    private static ApiFailure snapshotExpired() {
+        return new ApiFailure(HttpStatus.GONE, "SEARCH_SNAPSHOT_EXPIRED",
+                "搜索结果已失效，请重新搜索。");
     }
 
     private static ApiFailure discoveryUnavailable() {

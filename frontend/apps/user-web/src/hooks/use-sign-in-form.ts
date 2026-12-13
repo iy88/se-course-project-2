@@ -12,6 +12,7 @@ import { useRouter } from "@tanstack/react-router";
 import { api } from "../api";
 import {
   canUse,
+  clearProtectedCaches,
   entryContextQuery,
   identityQueryKey,
   publishIdentityEvent,
@@ -42,6 +43,7 @@ export function useSignInForm(redirectTo: string | undefined) {
       return api.account.signIn({ email, password }, entryContext.data.csrfToken);
     },
     onSuccess: (identity: Identity) => {
+      clearProtectedCaches(queryClient);
       queryClient.setQueryData(identityQueryKey, identity);
       publishIdentityEvent({ type: "signed-in", issuedAt: identity.session.issuedAt });
       setEntryExpired(false);

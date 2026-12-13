@@ -16,7 +16,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** Conditional attempt writes and exact-scope state for the shared publication receipt port. */
 public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
@@ -135,12 +137,7 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     @Override
     @Transactional
     public Optional<Receipt> lockCurrentReceipt(ExecutionKey expected) {
-        List<IndexAttempt> attempts = jdbc.query("""
-                SELECT * FROM search_index_attempt
-                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
-                ORDER BY attempt DESC FOR UPDATE
-                """, IndexExecutionStore::map, expected.candidate().kind().name(), expected.candidate().subjectId(),
-                expected.candidate().candidateId(), expected.candidate().publicationEpoch());
+        List<IndexAttempt> attempts = lockAttempts(expected.candidate());
         // A retired candidate has no current receipt, and the receipt binds the whole candidate identity:
         // an attempt or input digest that drifted belongs to another execution.
         if (attempts.isEmpty() || isRetired(expected.candidate())) {
@@ -152,6 +149,45 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
             return Optional.empty();
         }
         return receipt(latest);
+    }
+
+    @Override
+    @Transactional
+    public Optional<Receipt> lockLatestReceipt(Candidate candidate) {
+        List<IndexAttempt> attempts = lockAttempts(candidate);
+        // The business transaction applies the current execution only while the candidate is active and
+        // still has the input digest that was verified.
+        if (attempts.isEmpty() || isRetired(candidate)) {
+            return Optional.empty();
+        }
+        IndexAttempt latest = attempts.getFirst();
+        if (!latest.inputDigest().equals(candidate.inputDigest())) {
+            return Optional.empty();
+        }
+        return receipt(latest);
+    }
+
+    private List<IndexAttempt> lockAttempts(Candidate candidate) {
+        return jdbc.query("""
+                SELECT * FROM search_index_attempt
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
+                ORDER BY attempt DESC FOR UPDATE
+                """, IndexExecutionStore::map, candidate.kind().name(), candidate.subjectId(),
+                candidate.candidateId(), candidate.publicationEpoch());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void visibilityChanged() {
+        // The caller owns the business transaction; this update commits or rolls back with it.
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Visibility changes require the surrounding transaction");
+        }
+        int updated = jdbc.update(
+                "UPDATE public.search_index_revision SET revision = revision + 1 WHERE singleton");
+        if (updated != 1) {
+            throw new IllegalStateException("The search index revision row is missing");
+        }
     }
 
     @Override
@@ -172,6 +208,9 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 candidate.candidateId(), candidate.publicationEpoch());
         if (matches.isEmpty()) {
             throw new IllegalArgumentException("Retirement does not match an exact index attempt");
+        }
+        if (!matches.getFirst().inputDigest().equals(candidate.inputDigest())) {
+            throw new IllegalArgumentException("Retirement input digest differs from the indexed candidate");
         }
         jdbc.update("""
                 INSERT INTO search_scope_retirement
@@ -459,6 +498,17 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                             row.getInt("vector_dimensions"), row.getString("index_scope")));
                 }, arguments.toArray());
         return scopes;
+    }
+
+    /** Current committed revision of the searchable index, advanced by visibility changes. */
+    @Transactional(readOnly = true)
+    public long indexRevision() {
+        Long revision = jdbc.queryForObject(
+                "SELECT revision FROM public.search_index_revision WHERE singleton", Long.class);
+        if (revision == null) {
+            throw new IllegalStateException("The search index revision row is missing");
+        }
+        return revision;
     }
 
     @Override

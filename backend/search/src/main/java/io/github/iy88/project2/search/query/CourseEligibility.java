@@ -70,6 +70,9 @@ final class CourseEligibility {
         if (materialIds.isEmpty()) {
             return Map.of();
         }
+        if (materials == null) {
+            throw new SearchExceptions.SearchUnavailable();
+        }
         List<MaterialPorts.ActiveMaterial> active;
         try {
             active = materials.activeProjection(materialIds);

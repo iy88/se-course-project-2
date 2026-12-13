@@ -291,7 +291,7 @@ test("captures a signed-in search before and after paging and a filter change", 
 
   await page.goto(`/courses?keyword=${encodeURIComponent(pagedKeyword)}`);
   await expect(page.locator(".course-card")).toHaveCount(12);
-  await expect(page.locator(".search-summary")).toContainText("共 14 门课程");
+  await expect(page.locator(".search-summary")).toContainText("可翻 14 门课程");
   await capture(page, "39-search-signed-in-page-1");
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("2");
@@ -315,4 +315,25 @@ test("captures five course page shortcuts", async ({ page }) => {
   await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("3");
   await capture(page, "43-course-pages");
   await capture(page, "44-course-pages-narrow", narrow);
+});
+
+test("captures an expired search snapshot and its first-page recovery", async ({ page }) => {
+  const account = createAccountDouble();
+  const discovery = createDiscoveryDouble({ catalogue: cataloguePages(65) });
+  await account.attach(page);
+  await discovery.attach(page);
+
+  await page.goto(`/courses?keyword=${encodeURIComponent(pagedKeyword)}`);
+  await expect(page.locator(".course-card")).toHaveCount(12);
+  discovery.expireSearches();
+  await page.getByRole("button", { name: "第 3 页" }).click();
+  await expect(page.getByText("搜索结果已失效，请重新搜索")).toBeVisible();
+  await capture(page, "45-search-expired");
+  await capture(page, "45-search-expired-narrow", narrow);
+
+  await page.setViewportSize(desktop);
+  await page.getByRole("button", { name: "重新搜索" }).click();
+  await expect(page.locator(".course-card")).toHaveCount(12);
+  await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("1");
+  await capture(page, "46-search-recovered");
 });

@@ -49,7 +49,9 @@
 
 用具有有效索引范围的关键词验并发。匿名的元数据、公开章／节标题各发 BM25 和 kNN，共 4 个 ES 查询。登录的元数据、章节（含正文）、资料各发 BM25 和 kNN，共 6 个 ES 查询。测试阻塞各查询，直到该请求的所有应执行查询已开始才放行。同一 HTTP 请求只调用一次查询 Embedding，所有路共享返回向量。
 
-公用筛选 `categoryId?`、`keyword?`、重复查询参数 `tagIds`（例 `?categoryId=cat1&tagIds=t1&tagIds=t2`）。重复 ID 去重；逻辑为 `cat1 AND (t1 OR t2)`，只匹配当前有效目录项。C-02 保留既有 `page,size`／`{items,page,size,total,hasNext}`；非空关键词的 total 是有界候选窗口去重结果数，不作全库精确命中数。新增匿名搜索按 `cursor?,limit?`／`{items,nextCursor?}`；游标不透明并绑定原筛选、关键词和查询范围，换筛选须重开；无下一页省略 nextCursor。
+筛选示例 `?categoryId=cat1&tagIds=t1&tagIds=t2` 表示 cat1 AND (t1 OR t2)，重复标签去重。空词匿名目录使用 cursor/limit，登录目录使用 page/size。
+
+冷缓存首搜 page=3、size=12，融合去重后有 65 门，返回第 25–36 名、total=65、hasNext=true 和 ID A。另一实例同范围用户跳到第 6 页得到 5 门，调用计数不增加。第 7 页返回 400。换身份范围重放 A 返回 410。同代索引更新后重放仍有效的 A，按新排名返回 ID B。再用 A 命中 B，无重复召回。超过 300 秒重放 A 返回 410，Redis 断开返回 500。
 
 匿名命中只输出 `match:{kind,excerpt}`，kind 为 `COURSE_METADATA|OUTLINE_TITLE`，不给内部节 ID、资料 ID 或正文。登录匹配用同一摘要方式，允许 `SECTION_CONTENT|MATERIAL` 并按授权附 `sectionId?`、`materialId?`；结果始终每课一条。必要召回失败维持 500，不返回部分结果。验收包含小 kNN 窗口：更近但已下线、旧版或不满足标签的候选不能挤掉有效候选，过滤后仍返有资格的结果。
 

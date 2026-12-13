@@ -6,6 +6,7 @@ import io.github.iy88.project2.acceptance.AcceptanceCoursePorts;
 import io.github.iy88.project2.acceptance.AcceptanceFixtureStore;
 import io.github.iy88.project2.acceptance.AcceptanceMaterialPorts;
 import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.IndexMessageCodec;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.contracts.course.PublicationPort;
@@ -81,12 +82,13 @@ import tools.jackson.databind.json.JsonMapper;
 @ContextConfiguration(initializers = SearchRabbitDeliveryIT.EnvironmentInitializer.class)
 class SearchRabbitDeliveryIT {
     private static final String NAMESPACE = "i0203-search-acceptance";
-    private static final String EXCHANGE = "project2.task";
-    private static final String ROUTING_KEY = "course.search";
+    private static final String EXCHANGE = IndexMessageCodec.DESTINATION;
+    private static final String ROUTING_KEY = IndexMessageCodec.COURSE_ROUTING_KEY;
     private static final String QUEUE = "project2.task.course.search";
     private static final OutboxRoute ROUTE = new OutboxRoute(EXCHANGE, ROUTING_KEY);
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final MessageEnvelopeCodec CODEC = new MessageEnvelopeCodec();
+    private static final IndexMessageCodec INDEX_MESSAGES = new IndexMessageCodec();
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -153,12 +155,12 @@ class SearchRabbitDeliveryIT {
                 "该正文只用于 #81 的真实 RabbitMQ 端到端验收，并应通过真实 Embedding 写入索引。");
 
         inputDigest = fixtures.courseDigest(fixtures.course(courseId));
-        payloadRef = JSON.writeValueAsString(Map.of(
-                "kind", PublicationPort.Kind.COURSE.name(),
-                "subjectId", courseId.toString(),
-                "candidateId", contentId.toString(),
-                "publicationEpoch", 1L,
-                "inputDigest", inputDigest));
+        var courseCandidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE, courseId,
+                contentId, 1, inputDigest);
+        var courseMessage = INDEX_MESSAGES.encode(
+                new PublicationPort.Intent(courseCandidate, null, null, null));
+        assertThat(courseMessage.routingKey()).isEqualTo(ROUTING_KEY);
+        payloadRef = courseMessage.payloadRef();
         recoveryEpoch = runtime.current()
                 .orElseThrow(() -> new IllegalStateException("Async runtime state is unavailable"))
                 .recoveryEpoch();
@@ -223,12 +225,13 @@ class SearchRabbitDeliveryIT {
     private void verifyMaterialAndCleanup(StableState course) throws Exception {
         var material = fixtures.activeMaterials().stream().filter(item -> item.publicationEpoch() == 1)
                 .findFirst().orElseThrow();
-        Map<String, Object> payload = new LinkedHashMap<>(Map.of(
-                "kind", "MATERIAL", "subjectId", material.materialId(), "candidateId", material.versionId(),
-                "sourceRevision", material.sourceRevision(), "fileSetFingerprint", material.fileSetFingerprint(),
-                "publicationEpoch", material.publicationEpoch(), "inputDigest", fixtures.materialHash(material.versionId())));
+        var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.materialId(),
+                material.versionId(), material.publicationEpoch(), fixtures.materialHash(material.versionId()));
+        var materialMessage = INDEX_MESSAGES.encode(new PublicationPort.Intent(candidate, null,
+                material.sourceRevision(), material.fileSetFingerprint()));
+        assertThat(materialMessage.routingKey()).isEqualTo(IndexMessageCodec.MATERIAL_ROUTING_KEY);
         String index = generations.active().orElseThrow().indexName();
-        replayRoute("qa.index.write", material.materialId(), payload, () -> {
+        replayRoute(materialMessage, material.materialId(), () -> {
             String scope = materialScope(material.versionId());
             var manifest = projection.verify(index, scope);
             assertThat(manifest.documentCount()).isPositive();
@@ -240,8 +243,9 @@ class SearchRabbitDeliveryIT {
             assertStable(course);
         });
         String scope = materialScope(material.versionId());
-        payload.put("scope", scope);
-        replayRoute("qa.index.cleanup", material.materialId(), payload, () -> {
+        var cleanup = INDEX_MESSAGES.encode(new PublicationPort.RetiredScope(candidate, scope));
+        assertThat(cleanup.routingKey()).isEqualTo(IndexMessageCodec.CLEANUP_ROUTING_KEY);
+        replayRoute(cleanup, material.materialId(), () -> {
             assertThat(count("SELECT count(*) FROM search_scope_retirement WHERE index_scope = ?", scope)).isOne();
             assertThat(count("SELECT count(*) FROM search_index_cleanup WHERE index_scope = ? AND status = 'DONE'",
                     scope)).isOne();
@@ -273,8 +277,9 @@ class SearchRabbitDeliveryIT {
                 """, String.class, versionId);
     }
 
-    private void replayRoute(String route, UUID subject, Map<String, Object> payload, Runnable verify)
+    private void replayRoute(IndexMessageCodec.RoutedPayload routed, UUID subject, Runnable verify)
             throws Exception {
+        String route = routed.routingKey();
         String queue = EXCHANGE + "." + route;
         waitUntil("route consumer", Duration.ofSeconds(30), () -> rabbitAdmin.queue(queue).consumers() > 0);
         long baseline = rabbitAdmin.queue(queue).ack();
@@ -288,7 +293,7 @@ class SearchRabbitDeliveryIT {
                 var event = UUID.randomUUID();
                 var intent = new MessageEnvelope(UUID.randomUUID(), recoveryEpoch, MessageKind.TASK, "1",
                         "search-acceptance", "material.publication", subject, 1, event, EXCHANGE, route, 1,
-                        JSON.writeValueAsString(payload), event, event);
+                        routed.payloadRef(), event, event);
                 message = intent;
                 new TransactionTemplate(transactions).executeWithoutResult(status ->
                         outbox.persist(new MessageIntent(intent, digest(route + intent.payloadRef()), Instant.now())));

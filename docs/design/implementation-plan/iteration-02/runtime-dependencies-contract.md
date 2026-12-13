@@ -4,20 +4,22 @@
 
 ## RabbitMQ
 
-沿用已部署 vhost、`project2.task` Direct、`project2.event` Topic、`project2.dead` Direct。任务键 `queueGroup.shard`，事件键 `eventType.subscriber.shard`。分片以业务 UUID 规范字符串的 UTF-8 SHA-256 前四字节无符号值对实际分片数取模；同一工作重放保留登记时的精确路由。每条消息只传冻结数据的引用（`payloadRef`）和运行时信封，不传正文、向量、OSS Key、签名 URL 或密钥。
+沿用已部署 vhost、`project2.task` Direct、`project2.event` Topic、`project2.dead` Direct。三条索引任务使用[Q-03](../../decisions/questions/Q-03-索引消息负载格式与投递交接.md) 固定键，其他任务键 `queueGroup.shard`，事件键 `eventType.subscriber.shard`。分片以业务 UUID 规范字符串的 UTF-8 SHA-256 前四字节无符号值对实际分片数取模；同一工作重放保留登记时的精确路由。每条消息只传冻结数据的引用（`payloadRef`）和运行时信封，不传正文、向量、OSS Key、签名 URL 或密钥。
 
 | 队列组 | 业务键／提供与消费 | 冻结业务负载 |
 | --- | --- | --- |
 | `material.extract` | 资料版本 ID；02 登记、02 执行 | materialId、materialVersionId、fileId、fileSetFingerprint、extractionAttempt；写回校验仍是同一版本、文件和代次 |
 | `material.repair`（仅现有资料设计所需派生修复） | 资料版本 ID；02 登记、02 执行 | 上述提取身份＋要修复的派生定位；修复新一轮不能写旧结果 |
-| `course.search` | 课程 ID；01 在审核事务登记、03 执行 | `PublicationPort.Intent`（COURSE，candidateId 指向冻结内容，expectedPublishedContentId 可空）；执行身份、回执及清理按共享端口 |
-| `qa.index.write` | 资料 ID；02 在审核事务登记、03 执行 | `PublicationPort.Intent`（MATERIAL，candidateId 指向版本，须携带 sourceRevision 和 fileSetFingerprint）；这里只复用现有索引路由，不开启问答 |
-| `qa.index.cleanup` | 资料 ID；02 关联退役、03 执行 | `PublicationPort.RetiredScope`；只处理精确旧 scope，核实不可激活后删除 |
+| `course.search` | 01 登记并发布，03 执行 | COURSE 平铺写入负载 |
+| `qa.index.write` | 02 登记并发布，03 执行 | MATERIAL 平铺写入负载 |
+| `qa.index.cleanup` | 01/02 登记，02 发布，03 执行 | COURSE 或 MATERIAL 精确 scope 退役负载 |
 | `notification.inbox`、`oss.cleanup` | 已有通知意图／对象清理请求 ID | 复用各自模块已定义负载；I02 不自建通知信封，也不让索引 worker 执行 OSS 清理 |
 
-资料索引不得发送到 `course.search`。课程退役使用同一课程任务边界及精确 scope，不按 courseId 删整课索引；独立的全库重建沿用已有恢复设计，本契约不增加新的操作者入口。多阶段写回以当前 attempt、来源指纹及恢复代次条件更新；ACK 只在业务状态／下一 Outbox／回执提交后发送。重复或失效投递不改变活动指针。暂态错误由现有延迟 Outbox 处理，不即时无限 requeue。测试替身断言入队引用及顺序，不用进程内数组声称验证了真实 broker ACK。
+资料索引不得发送到 `course.search`。课程和资料退役均投递到 `qa.index.cleanup`及精确 scope，不按 courseId 删整课索引；独立的全库重建沿用已有恢复设计，本契约不增加新的操作者入口。多阶段写回以当前 attempt、来源指纹及恢复代次条件更新；ACK 只在业务状态／下一 Outbox／回执提交后发送。重复或失效投递不改变活动指针。暂态错误由现有延迟 Outbox 处理，不即时无限 requeue。测试替身断言入队引用及顺序，不用进程内数组声称验证了真实 broker ACK。
 
 ## Redis
+
+排名同槽键为 `<namespace>:search:ranking:v1:{<范围摘要>}:latest` 和同前缀的 UUID 键。原子发布有界排名，记录模型代与 PG 索引修订号。两键 300 秒到期，读取不续期，旧 ID 仅用于校验原范围和版本。
 
 - 不为 I02 新建课程、资料资格、草稿、访问统计、读者缓存或 ES 活动指针键；权威数据留在 PostgreSQL。相邻节预取仍是浏览器当前标签内存；会话结束清掉，不进 Redis、IndexedDB 或 service worker。
 - 账号会话／登录与已有请求限制沿用 I01。业务端读、管理端审核和资料打开均复用既有会话与角色解析，不另增 key 或延长既有 TTL。

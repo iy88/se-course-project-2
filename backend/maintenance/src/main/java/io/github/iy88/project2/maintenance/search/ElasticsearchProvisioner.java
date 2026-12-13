@@ -17,10 +17,6 @@ public final class ElasticsearchProvisioner {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Set<String> CURRENT_INDEX_PRIVILEGES = Set.of(
             "create_index", "index", "read", "maintenance", "view_index_metadata", "delete", "delete_index");
-    private static final Set<String> SCOPE_CLEANUP_INDEX_PRIVILEGES = Set.of(
-            "create_index", "index", "read", "maintenance", "view_index_metadata", "delete");
-    private static final Set<String> LEGACY_INDEX_PRIVILEGES = Set.of(
-            "create_index", "index", "read", "maintenance");
     private final Settings settings;
     private final Connector connector;
 
@@ -64,19 +60,19 @@ public final class ElasticsearchProvisioner {
 
     private Plan inspect(ElasticsearchRest admin, Account account) throws IOException {
         var role = admin.find(new Request("GET", account.rolePath())).map(body -> body.required(account.roleName()));
-        RoleState roleState = role.map(existing -> roleState(existing, account)).orElse(RoleState.MISSING);
+        role.ifPresent(existing -> requireCurrentRole(existing, account));
         var user = admin.find(new Request("GET", account.userPath())).flatMap(body -> body.optional(account.username()));
         if (user.isPresent()) {
-            if (roleState == RoleState.MISSING || !user.get().path("enabled").asBoolean(false)
+            if (role.isEmpty() || !user.get().path("enabled").asBoolean(false)
                     || !strings(user.get().path("roles")).equals(Set.of(account.roleName()))) {
                 throw new IllegalStateException("Existing Elasticsearch account does not match its Project2 role");
             }
             verifyLogin(account);
         }
-        return new Plan(account, roleState != RoleState.CURRENT, user.isEmpty());
+        return new Plan(account, role.isEmpty(), user.isEmpty());
     }
 
-    private RoleState roleState(JsonNode role, Account account) {
+    private void requireCurrentRole(JsonNode role, Account account) {
         JsonNode indices = role.path("indices");
         if (!role.path("cluster").isEmpty()
                 || indices.size() != 1
@@ -86,13 +82,12 @@ public final class ElasticsearchProvisioner {
             throw new IllegalStateException("Existing Elasticsearch role does not match the configured Project2 privileges");
         }
         Set<String> privileges = strings(indices.path(0).path("privileges"));
-        if (privileges.equals(account.indexPrivileges())) {
-            return RoleState.CURRENT;
+        if (!privileges.equals(account.indexPrivileges())) {
+            // Older privilege sets belonged to intermediate development builds. A clean environment
+            // recreates the role; silently rewriting it could weaken an operator-managed grant.
+            throw new IllegalStateException(
+                    "Existing Elasticsearch role privileges do not match the configured Project2 privileges");
         }
-        if (privileges.equals(LEGACY_INDEX_PRIVILEGES) || privileges.equals(SCOPE_CLEANUP_INDEX_PRIVILEGES)) {
-            return RoleState.UPGRADEABLE;
-        }
-        throw new IllegalStateException("Existing Elasticsearch role does not match a known Project2 privilege version");
     }
 
     private boolean matchesIndexGrant(JsonNode grant) {
@@ -188,12 +183,6 @@ public final class ElasticsearchProvisioner {
     @FunctionalInterface
     interface Connector {
         ElasticsearchRest connect(String username, String password);
-    }
-
-    private enum RoleState {
-        MISSING,
-        UPGRADEABLE,
-        CURRENT
     }
 
     private record Plan(Account account, boolean writeRole, boolean createUser) {}

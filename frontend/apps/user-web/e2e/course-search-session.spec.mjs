@@ -10,11 +10,12 @@ import { collectCourseSearches } from "./support/course-search.mjs";
 import { signOut } from "./support/session.mjs";
 
 const computerScience = "00000000-0000-4000-8000-000000001001";
-for (const [visitor, endpoint, position] of [
-  ["an anonymous", "/api/v1/public/courses", "cursor"],
-  ["a signed-in", "/api/v1/courses", "page"],
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+for (const [visitor, endpoint] of [
+  ["an anonymous", "/api/v1/public/courses"],
+  ["a signed-in", "/api/v1/courses"],
 ]) {
-  test(`${visitor} filter change starts at the first page and sends no previous ${position}`, async ({
+  test(`${visitor} filter change starts at the first page and sends no previous search id`, async ({
     page,
   }) => {
     const account = createAccountDouble();
@@ -28,17 +29,24 @@ for (const [visitor, endpoint, position] of [
     await page.getByRole("button", { name: "下一页" }).click();
     await expect(page.locator(".course-card")).toHaveCount(2);
     expect(searches.map((url) => url.pathname)).toEqual([endpoint, endpoint]);
-    expect(searches[1].searchParams.get(position)).toBe(position === "page" ? "2" : "12");
+    expect(searches[0].searchParams.get("page")).toBe("1");
+    expect(searches[0].searchParams.get("size")).toBe("12");
+    expect(searches[0].searchParams.get("searchId")).toBeNull();
+    expect(searches[1].searchParams.get("page")).toBe("2");
+    const searchId = searches[1].searchParams.get("searchId");
+    expect(searchId).toMatch(uuidPattern);
 
     await page.getByRole("button", { name: "计算机科学", exact: true }).click();
     await expect(page.getByText("没有找到符合条件的课程。")).toBeVisible();
     await page.waitForTimeout(300);
-    // The new filter sends exactly one request, and it starts at the first page.
-    expect(
-      searches
-        .slice(2)
-        .map((url) => [url.searchParams.get("categoryId"), url.searchParams.get(position)]),
-    ).toEqual([[computerScience, position === "page" ? "1" : null]]);
+    // The new filter sends exactly one first-page request without the previous snapshot id.
+    const filterChange = searches.slice(2);
+    expect(filterChange).toHaveLength(1);
+    expect(filterChange[0].pathname).toBe(endpoint);
+    expect(filterChange[0].searchParams.get("categoryId")).toBe(computerScience);
+    expect(filterChange[0].searchParams.get("page")).toBe("1");
+    expect(filterChange[0].searchParams.get("size")).toBe("12");
+    expect(filterChange[0].searchParams.get("searchId")).toBeNull();
   });
 }
 

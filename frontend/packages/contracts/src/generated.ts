@@ -1625,7 +1625,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Public course search */
+        /**
+         * Public course search
+         * @description Blank keyword uses cursor/limit and returns items and optional nextCursor. For a nonblank keyword, send page/size and the same filters on every page. Omit searchId to build or reuse a shared ranking starting at rank 1, even for a first request to a later page. Send searchId to read that ranking while current. For a live ID in the same scope, a changed index revision or active generation is a cache miss. Build or reuse the current ranking, apply the requested page to it and use the returned new searchId for subsequent pages. No cursor or limit on keyword searches. Original global size limit applies. Rankings are isolated by visibility, normalized query, category, tags, active model generation and ranking rules. Each requested page is checked against current visibility and source versions before returning any items.
+         */
         get: operations["searchPublicCourses"];
         put?: never;
         post?: never;
@@ -1642,7 +1645,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** C-02 session course search */
+        /**
+         * C-02 session course search
+         * @description Blank keyword keeps session page/size browsing. For a nonblank keyword, send page/size and the same filters on every page. Omit searchId to build or reuse a shared ranking starting at rank 1, even for a first request to a later page. Send searchId to read that ranking while current. For a live ID in the same scope, a changed index revision or active generation is a cache miss. Build or reuse the current ranking, apply the requested page to it and use the returned new searchId for subsequent pages. No cursor or limit on keyword searches. Original global size limit applies. Rankings are isolated by visibility, normalized query, category, tags, active model generation and ranking rules. Each requested page is checked against current visibility and source versions before returning any items.
+         */
         get: operations["searchCourses"];
         put?: never;
         /** C-01 create course draft */
@@ -7098,6 +7104,11 @@ export interface operations {
                 cursor?: string;
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 limit?: components["parameters"]["PageItemLimit"];
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+                /** @description Keyword pages only. Repeat the original query and filters. Omit to start a new search. */
+                searchId?: string;
             };
             header?: never;
             path?: never;
@@ -7115,10 +7126,22 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["PublicCourse"][];
                         nextCursor?: string;
+                    } | {
+                        items: components["schemas"]["PublicCourse"][];
+                        page: number;
+                        size: number;
+                        /** @description Number of distinct courses in the pageable Top 100 ranking, not the corpus hit count. */
+                        total: number;
+                        hasNext: boolean;
+                        /**
+                         * Format: uuid
+                         * @description Opaque keyword ranking ID. Expires 300 seconds after publication. Reading does not extend its lifetime.
+                         */
+                        searchId: string;
                     };
                 };
             };
-            /** @description Invalid request */
+            /** @description INVALID_REQUEST for incompatible paging modes, malformed parameters, or a page beyond the ranking. An empty ranking permits page 1 only. */
             400: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7128,7 +7151,23 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Required search dependency unavailable */
+            /** @description SEARCH_SNAPSHOT_EXPIRED when the ranking expired, was evicted, does not match the current scope or filters, or any item on the requested page became invalid. Discard the ID and explicitly start a new search. */
+            410: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "SEARCH_SNAPSHOT_EXPIRED",
+                     *       "message": "搜索结果已失效，请重新搜索。"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking. */
             500: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7150,6 +7189,8 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
+                /** @description Keyword pages only. Repeat the original query and filters. Omit to start a new search. */
+                searchId?: string;
             };
             header?: never;
             path?: never;
@@ -7170,10 +7211,22 @@ export interface operations {
                         size: number;
                         total: number;
                         hasNext: boolean;
+                    } | {
+                        items: components["schemas"]["CourseSearchResult"][];
+                        page: number;
+                        size: number;
+                        /** @description Number of distinct courses in the pageable Top 100 ranking, not the corpus hit count. */
+                        total: number;
+                        hasNext: boolean;
+                        /**
+                         * Format: uuid
+                         * @description Opaque keyword ranking ID. Expires 300 seconds after publication. Reading does not extend its lifetime.
+                         */
+                        searchId: string;
                     };
                 };
             };
-            /** @description Invalid request */
+            /** @description INVALID_REQUEST for incompatible paging modes, malformed parameters, or a page beyond the ranking. An empty ranking permits page 1 only. */
             400: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7184,7 +7237,23 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Required search dependency unavailable */
+            /** @description SEARCH_SNAPSHOT_EXPIRED when the ranking expired, was evicted, does not match the current scope or filters, or any item on the requested page became invalid. Discard the ID and explicitly start a new search. */
+            410: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": "SEARCH_SNAPSHOT_EXPIRED",
+                     *       "message": "搜索结果已失效，请重新搜索。"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking. */
             500: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
