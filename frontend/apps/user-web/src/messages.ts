@@ -75,3 +75,53 @@ export function signOutErrorMessage(error: unknown): string {
   }
   return "退出未完成，请重试。";
 }
+
+/** Copy for a failed course, outline or section read; the caller keeps a retry control. */
+export function readingErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return "无法读取内容，请检查网络后重试。";
+  }
+  switch (error.status) {
+    case 401:
+      return "登录状态已失效，请重新登录后继续。";
+    case 404:
+      return "课程或本节已下线。";
+    case 409:
+      return "内容已更新，请刷新版本后重试。";
+    case 503:
+      return "阅读服务暂不可用，请稍后重试。";
+    default:
+      return error.message || "无法读取内容，请重试。";
+  }
+}
+
+/** Copy for a failed access confirmation; a 409 is a real conflict and is never hidden. */
+export function visitErrorMessage(error: unknown): string {
+  if (error instanceof ApiError && error.status === 409) {
+    return "访问确认未通过：内容版本已更新，请刷新版本后重试。";
+  }
+  if (error instanceof ApiError && error.status === 503) {
+    return "访问确认暂不可用，请稍后重试。";
+  }
+  return "访问确认未完成，请重试。";
+}
+
+/** Copy for a failed feedback submit, including the readable 404/409/503 contracts. */
+export function feedbackErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return "反馈未能提交，请检查网络后重试。";
+  }
+  switch (error.status) {
+    case 400:
+    case 422:
+      return "内容不可反馈或填写不完整，请刷新后重试。";
+    case 404:
+      return "反馈目标已不可见，请刷新页面后重试。";
+    case 409:
+      return "相同反馈已提交，请在我的反馈中查看。";
+    case 503:
+      return "反馈服务暂不可用，请稍后重试。";
+    default:
+      return error.message || "反馈未能提交，请重试。";
+  }
+}

@@ -5,6 +5,8 @@ import { createRoot } from "react-dom/client";
 import { NotificationHost } from "@project2/ui/notifications";
 import "@project2/account-ui/account-settings.css";
 import { createAppRouter } from "./router";
+import { CoursePage } from "./pages/CoursePage";
+import { SectionPage } from "./pages/SectionPage";
 import "@project2/ui/shell.css";
 import "./styles.css";
 import "./site.css";
@@ -19,7 +21,7 @@ const queryClient = new QueryClient({
   },
 });
 
-const router = createAppRouter(queryClient);
+const router = createAppRouter(queryClient, { CoursePage, SectionPage });
 
 const container = document.getElementById("root");
 if (!container) {

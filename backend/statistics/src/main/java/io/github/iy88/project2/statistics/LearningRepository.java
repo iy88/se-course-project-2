@@ -1,0 +1,141 @@
+package io.github.iy88.project2.statistics;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import jakarta.persistence.EntityManager;
+import org.springframework.stereotype.Repository;
+
+/** JPQL reads and writes for the learning aggregate tables. */
+@Repository
+class LearningRepository {
+    private final EntityManager em;
+
+    LearningRepository(EntityManager em) {
+        this.em = em;
+    }
+
+    Optional<LearningVisitEntity> findVisit(UUID accountId, UUID visitId) {
+        return em.createQuery("FROM LearningVisitEntity v WHERE v.accountId = :accountId AND v.visitId = :visitId",
+                LearningVisitEntity.class).setParameter("accountId", accountId).setParameter("visitId", visitId)
+                .getResultList().stream().findFirst();
+    }
+
+    void insertVisit(LearningVisitEntity visit) {
+        em.persist(visit);
+        em.flush();
+    }
+
+    Map<UUID, Long> courseStudentCounts(Collection<UUID> courseIds) {
+        if (courseIds.isEmpty()) {
+            return Map.of();
+        }
+        var rows = em.createQuery("SELECT v.courseId, COUNT(DISTINCT v.accountId) FROM LearningVisitEntity v"
+                + " WHERE v.courseId IN :courseIds AND v.countsAsStudent = true GROUP BY v.courseId",
+                Object[].class).setParameter("courseIds", courseIds).getResultList();
+        return counts(rows);
+    }
+
+    long courseStudentCount(UUID courseId) {
+        return em.createQuery("SELECT COUNT(DISTINCT v.accountId) FROM LearningVisitEntity v"
+                + " WHERE v.courseId = :courseId AND v.countsAsStudent = true", Long.class)
+                .setParameter("courseId", courseId).getSingleResult();
+    }
+
+    long sectionStudentCount(UUID sectionId) {
+        return em.createQuery("SELECT COUNT(DISTINCT v.accountId) FROM LearningVisitEntity v"
+                + " WHERE v.sectionId = :sectionId AND v.countsAsStudent = true", Long.class)
+                .setParameter("sectionId", sectionId).getSingleResult();
+    }
+
+    Map<UUID, Long> sectionStudentCounts(Collection<UUID> sectionIds) {
+        if (sectionIds.isEmpty()) {
+            return Map.of();
+        }
+        var rows = em.createQuery("SELECT v.sectionId, COUNT(DISTINCT v.accountId) FROM LearningVisitEntity v"
+                + " WHERE v.sectionId IN :sectionIds AND v.countsAsStudent = true GROUP BY v.sectionId",
+                Object[].class).setParameter("sectionIds", sectionIds).getResultList();
+        return counts(rows);
+    }
+
+    long courseVisits(UUID courseId, Instant from, Instant to) {
+        return em.createQuery("SELECT COUNT(v) FROM LearningVisitEntity v WHERE v.courseId = :courseId"
+                + " AND v.countsAsStudent = true AND v.occurredAt >= :from AND v.occurredAt < :to", Long.class)
+                .setParameter("courseId", courseId).setParameter("from", from).setParameter("to", to)
+                .getSingleResult();
+    }
+
+    long sectionVisits(UUID sectionId, Instant from, Instant to) {
+        return em.createQuery("SELECT COUNT(v) FROM LearningVisitEntity v WHERE v.sectionId = :sectionId"
+                + " AND v.countsAsStudent = true AND v.occurredAt >= :from AND v.occurredAt < :to", Long.class)
+                .setParameter("sectionId", sectionId).setParameter("from", from).setParameter("to", to)
+                .getSingleResult();
+    }
+
+    long courseVisitsInPeriod(Instant from, Instant to) {
+        return em.createQuery("SELECT COUNT(v) FROM LearningVisitEntity v WHERE v.countsAsStudent = true"
+                + " AND v.occurredAt >= :from AND v.occurredAt < :to", Long.class)
+                .setParameter("from", from).setParameter("to", to).getSingleResult();
+    }
+
+    long sectionVisitsInPeriod(Instant from, Instant to) {
+        return em.createQuery("SELECT COUNT(v) FROM LearningVisitEntity v WHERE v.countsAsStudent = true"
+                + " AND v.sectionId IS NOT NULL AND v.occurredAt >= :from AND v.occurredAt < :to", Long.class)
+                .setParameter("from", from).setParameter("to", to).getSingleResult();
+    }
+
+    long activeStudents(Instant from, Instant to) {
+        return em.createQuery("SELECT COUNT(DISTINCT v.accountId) FROM LearningVisitEntity v"
+                + " WHERE v.countsAsStudent = true AND v.occurredAt >= :from AND v.occurredAt < :to", Long.class)
+                .setParameter("from", from).setParameter("to", to).getSingleResult();
+    }
+
+    void insertMaterialOpen(MaterialOpenEntity fact) {
+        em.persist(fact);
+        em.flush();
+    }
+
+    boolean materialOpenExists(UUID eventId) {
+        return em.createQuery("SELECT COUNT(m) FROM MaterialOpenEntity m WHERE m.eventId = :eventId", Long.class)
+                .setParameter("eventId", eventId).getSingleResult() > 0;
+    }
+
+    long materialVisitsInPeriod(Instant from, Instant to) {
+        return em.createQuery("SELECT COUNT(m) FROM MaterialOpenEntity m WHERE m.countsAsStudent = true"
+                + " AND m.occurredAt >= :from AND m.occurredAt < :to", Long.class)
+                .setParameter("from", from).setParameter("to", to).getSingleResult();
+    }
+
+    long materialStudentCount(UUID materialId) {
+        return em.createQuery("SELECT COUNT(DISTINCT m.accountId) FROM MaterialOpenEntity m"
+                + " WHERE m.materialId = :materialId AND m.countsAsStudent = true", Long.class)
+                .setParameter("materialId", materialId).getSingleResult();
+    }
+
+    long materialVisits(UUID materialId, Instant from, Instant to) {
+        return em.createQuery("SELECT COUNT(m) FROM MaterialOpenEntity m WHERE m.materialId = :materialId"
+                + " AND m.countsAsStudent = true AND m.occurredAt >= :from AND m.occurredAt < :to", Long.class)
+                .setParameter("materialId", materialId).setParameter("from", from).setParameter("to", to)
+                .getSingleResult();
+    }
+
+    List<MaterialOpenEntity> recentMaterialOpens(UUID accountId, Instant from, Instant to, int limit) {
+        return em.createQuery("FROM MaterialOpenEntity m WHERE m.accountId = :accountId"
+                + " AND m.occurredAt >= :from AND m.occurredAt < :to ORDER BY m.occurredAt DESC", MaterialOpenEntity.class)
+                .setParameter("accountId", accountId).setParameter("from", from).setParameter("to", to)
+                .setMaxResults(limit).getResultList();
+    }
+
+    private static Map<UUID, Long> counts(List<Object[]> rows) {
+        Map<UUID, Long> result = new HashMap<>();
+        for (Object[] row : rows) {
+            result.put((UUID) row[0], (Long) row[1]);
+        }
+        return result;
+    }
+}

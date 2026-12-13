@@ -2,6 +2,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { READING_IDS, createReadingDouble } from "./support/fake-reading-api.mjs";
 import { accountMenuTrigger, openAccountMenu } from "./support/session.mjs";
 
 // Review evidence only: the PNG files stay in the git-ignored test-results directory.
@@ -189,4 +190,36 @@ test("captures the pending identity and both identity failure surfaces", async (
   await expect(page.getByRole("main")).not.toContainText("示例学生");
   await capture(page, "18-protected-identity-unavailable");
   await other.close();
+});
+
+test("captures the course reading and the section reading", async ({ page }) => {
+  const account = createAccountDouble();
+  const reading = createReadingDouble();
+  await account.attach(page);
+  await reading.attach(page);
+  await signIn(page, "student@example.test");
+  await page.waitForURL(/\/dashboard$/);
+
+  const coursePath = `/courses/${READING_IDS.courseId}`;
+  await page.goto(coursePath);
+  await expect(page.getByRole("heading", { name: "数据结构示例课", level: 1 })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "课程目录" })).toContainText("1.1 准备开始");
+  await capture(page, "25-course-reading");
+
+  await page.goto(`${coursePath}/sections/${READING_IDS.sections.concept}`);
+  await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
+  await expect(page.getByText("（第 1 版）")).toBeVisible();
+  await capture(page, "26-section-reading");
+
+  await page.getByRole("button", { name: "反馈本节内容" }).click();
+  await expect(page.getByRole("region", { name: "反馈本节内容" })).toBeVisible();
+  await capture(page, "27-section-feedback");
+  await page.getByRole("button", { name: "取消" }).click();
+
+  await page.setViewportSize(narrow);
+  await page.getByRole("button", { name: "展开课程目录" }).click();
+  await expect(
+    page.getByRole("navigation", { name: "课程目录" }).getByRole("link", { name: "2.1 跨章进阶" }),
+  ).toBeVisible();
+  await capture(page, "28-section-reading-narrow", narrow, false);
 });

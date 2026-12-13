@@ -312,3 +312,251 @@ section[id] {
     gap: 0.65rem;
   }
 }
+
+/* ---------- course reading ---------- */
+
+.reading-page {
+  display: grid;
+  width: min(calc(100% - 2rem), 1200px);
+  margin: clamp(1.25rem, 3vw, 2rem) auto 0;
+  gap: 1.5rem;
+  align-items: start;
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+
+.reading-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.reading-breadcrumb {
+  font-size: 0.875rem;
+}
+
+.reading-breadcrumb a {
+  text-decoration: none;
+}
+
+.reading-course-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.reading-course-actions,
+.reading-main-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.reading-toc {
+  position: sticky;
+  top: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.reading-toc-status {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.reading-toc-toggle {
+  display: none;
+}
+
+.reading-toc-chapters {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.reading-toc-chapters ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0;
+  margin: 0.35rem 0 0;
+  list-style: none;
+}
+
+.reading-toc-chapter {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.reading-toc-link {
+  display: block;
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.reading-toc-link:hover,
+.reading-toc-link.is-current {
+  background: var(--brand-50);
+  color: var(--brand-strong);
+}
+
+.reading-toc-link.is-current {
+  font-weight: 650;
+}
+
+.reading-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.reading-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.reading-section-chapter {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.reading-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 0.25rem;
+}
+
+.reading-body-text {
+  margin: 0;
+  padding: 0;
+  color: var(--ink);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reading-references {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.reading-reference-open {
+  padding: 0.45rem 0.7rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.reading-section-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.reading-section-link {
+  color: var(--brand-strong);
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+
+.reading-section-next {
+  margin-left: auto;
+  text-align: right;
+}
+
+.feedback-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.feedback-panel h3 {
+  font-size: 1rem;
+}
+
+.feedback-field textarea {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.feedback-counter {
+  font-size: 0.8rem;
+}
+
+.feedback-actions {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.feedback-result {
+  color: var(--brand-strong);
+}
+
+@media (max-width: 900px) {
+  .reading-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .reading-toc {
+    position: static;
+  }
+
+  .reading-toc-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0.35rem 0.8rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 0.88rem;
+    cursor: pointer;
+  }
+
+  .reading-toc[data-open="false"] .reading-toc-body {
+    display: none;
+  }
+
+  .reading-toc[data-open="true"] .reading-toc-body {
+    margin-top: 0.75rem;
+  }
+}

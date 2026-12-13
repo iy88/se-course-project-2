@@ -27,6 +27,20 @@ function AdminNavigation({ pathname }: { pathname: string }) {
       >
         教师资格
       </Link>
+      <Link
+        to="/model-usage"
+        className="site-navigation-link"
+        aria-current={currentPage(pathname, "/model-usage")}
+      >
+        模型用量
+      </Link>
+      <Link
+        to="/feedback"
+        className="site-navigation-link"
+        aria-current={currentPage(pathname, "/feedback")}
+      >
+        反馈处理
+      </Link>
     </SiteNavigation>
   );
 }
@@ -58,6 +72,16 @@ function AdminMobileNavigation({
               onClick={close}
             >
               教师资格
+            </Link>
+            <Link
+              to="/model-usage"
+              aria-current={currentPage(pathname, "/model-usage")}
+              onClick={close}
+            >
+              模型用量
+            </Link>
+            <Link to="/feedback" aria-current={currentPage(pathname, "/feedback")} onClick={close}>
+              反馈处理
             </Link>
           </>
         ) : (

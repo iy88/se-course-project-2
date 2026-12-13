@@ -9,6 +9,7 @@ import {
   type Identity,
 } from "../identity";
 import { signOutErrorMessage } from "../messages";
+import { clearReadingCaches } from "../reading/section-cache";
 
 /** Owns the sign-out request and its confirmed/failed states for the shell. */
 export function useSignOut() {
@@ -22,6 +23,7 @@ export function useSignOut() {
       queryClient.setQueryData(identityQueryKey, null);
       clearProtectedCaches(queryClient);
       queryClient.removeQueries({ queryKey: ["account", "entry-context"] });
+      clearReadingCaches();
       if (current) {
         publishIdentityEvent({ type: "signed-out", issuedAt: current.session.issuedAt });
       }

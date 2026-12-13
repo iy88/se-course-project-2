@@ -1,12 +1,97 @@
-import { createApiClient } from "@project2/api-client";
+import { createApiClient, type components, type paths } from "@project2/api-client";
 
 // The shared client reports an expired session through this hook. The shell installs it once so
 // any business request that returns 401 drops the local identity in one place.
 let unauthorizedHandler: (() => void) | undefined;
 
-export const api = createApiClient(() => {
+const client = createApiClient(() => {
   unauthorizedHandler?.();
 });
+
+type Schemas = components["schemas"];
+
+export type ModelCallAttempt = Schemas["ModelCallAttempt"];
+export type ModelCallOperation = ModelCallAttempt["operation"];
+export type ModelCallOutcome = Schemas["ModelCallOutcome"];
+export type ModelCallPurpose = Schemas["ModelCallPurpose"];
+
+/** ST-06/ST-07 share one half-open window and the same optional filters. */
+export type ModelUsageFilters = {
+  from: string;
+  to: string;
+  model?: string;
+  purpose?: ModelCallPurpose;
+  outcome?: ModelCallOutcome;
+};
+
+export type ModelCallQuery = ModelUsageFilters & { page: number; size: number };
+
+export type ModelUsageSummary =
+  paths["/admin/llm-calls/summary"]["get"]["responses"][200]["content"]["application/json"];
+export type ModelUsageByModel = ModelUsageSummary["byModel"][number];
+export type ModelCallPage =
+  paths["/admin/llm-calls"]["get"]["responses"][200]["content"]["application/json"];
+
+export type FeedbackStage = "pending" | "in_progress" | "replied";
+export type FeedbackInboxStage = "pending" | "in_progress";
+export type FeedbackInboxItem = Schemas["FeedbackInboxItem"];
+export type FeedbackInboxPage = Schemas["FeedbackInboxPage"];
+export type FeedbackDetail = Schemas["FeedbackDetail"];
+export type FeedbackAssignmentRequest = Schemas["FeedbackAssignmentRequest"];
+export type FeedbackAssignmentResult = Schemas["FeedbackAssignmentResult"];
+export type FeedbackConclusionRequest = Schemas["FeedbackConclusionRequest"];
+export type FeedbackConcluded = Schemas["FeedbackConcluded"];
+
+export type FeedbackInboxQuery = {
+  stage?: FeedbackInboxStage;
+  fallback?: boolean;
+  page: number;
+  size: number;
+};
+
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+
+/** Rejects anything that is not an opaque UUID before it reaches a path segment. */
+function resourceId(value: string): string {
+  if (!uuidPattern.test(value)) {
+    throw new TypeError("Expected a UUID resource identifier.");
+  }
+  return encodeURIComponent(value);
+}
+
+type ApiRequest = typeof client.request;
+
+function modelUsageMethods(request: ApiRequest) {
+  return {
+    summary: (query: ModelUsageFilters) =>
+      request<ModelUsageSummary>("/admin/llm-calls/summary", { query }),
+    calls: (query: ModelCallQuery) => request<ModelCallPage>("/admin/llm-calls", { query }),
+  };
+}
+
+function feedbackMethods(request: ApiRequest) {
+  const detail = (feedbackId: string) => `/feedbacks/${resourceId(feedbackId)}`;
+  return {
+    inbox: (query: FeedbackInboxQuery) => request<FeedbackInboxPage>("/feedback-inbox", { query }),
+    detail: (feedbackId: string) => request<FeedbackDetail>(detail(feedbackId)),
+    assign: (feedbackId: string, body: FeedbackAssignmentRequest) =>
+      request<FeedbackAssignmentResult>(`${detail(feedbackId)}/assignment`, {
+        method: "POST",
+        body,
+      }),
+    conclude: (feedbackId: string, body: FeedbackConclusionRequest) =>
+      request<FeedbackConcluded>(`${detail(feedbackId)}/conclusions`, {
+        method: "POST",
+        body,
+      }),
+  };
+}
+
+export const api = {
+  ...client,
+  adminModelUsage: modelUsageMethods(client.request),
+  adminFeedback: feedbackMethods(client.request),
+};
 
 export function setUnauthorizedHandler(handler: (() => void) | undefined) {
   unauthorizedHandler = handler;

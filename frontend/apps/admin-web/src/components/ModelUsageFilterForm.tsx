@@ -1,0 +1,109 @@
+import type { FormEvent } from "react";
+import type { ModelUsageFilters } from "../api";
+import { modelCallOutcomeLabels, modelCallPurposeLabels } from "../labels";
+import {
+  outcomeOptions,
+  purposeOptions,
+  selectField,
+  textField,
+  windowInputIso,
+  windowInputValue,
+  type FilterInput,
+  type ModelOption,
+} from "../model-usage-window";
+import { RefreshButton } from "./RefreshButton";
+
+export function ModelUsageFilterForm({
+  applied,
+  options,
+  formVersion,
+  error,
+  onSubmit,
+  onClear,
+  onRefresh,
+}: {
+  applied: ModelUsageFilters;
+  options: readonly ModelOption[];
+  formVersion: number;
+  error?: string;
+  onSubmit: (values: FilterInput) => void;
+  onClear: () => void;
+  onRefresh: () => void;
+}) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    onSubmit({
+      from: windowInputIso(data.get("from")),
+      to: windowInputIso(data.get("to")),
+      model: textField(data.get("model")),
+      purpose: selectField(data.get("purpose"), purposeOptions),
+      outcome: selectField(data.get("outcome"), outcomeOptions),
+    });
+  }
+
+  return (
+    <form
+      className="filters"
+      key={`${formVersion}:${JSON.stringify(applied)}`}
+      onSubmit={submit}
+      noValidate
+    >
+      <label className="field">
+        <span>开始时间</span>
+        <input type="datetime-local" name="from" defaultValue={windowInputValue(applied.from)} />
+      </label>
+      <label className="field">
+        <span>结束时间</span>
+        <input type="datetime-local" name="to" defaultValue={windowInputValue(applied.to)} />
+      </label>
+      <label className="field">
+        <span>模型</span>
+        <select name="model" defaultValue={applied.model ?? ""}>
+          <option value="">全部</option>
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>用途</span>
+        <select name="purpose" defaultValue={applied.purpose ?? ""}>
+          <option value="">全部</option>
+          {purposeOptions.map((value) => (
+            <option key={value} value={value}>
+              {modelCallPurposeLabels[value]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>结果</span>
+        <select name="outcome" defaultValue={applied.outcome ?? ""}>
+          <option value="">全部</option>
+          {outcomeOptions.map((value) => (
+            <option key={value} value={value}>
+              {modelCallOutcomeLabels[value]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="filters-actions">
+        <button type="submit" className="button button-primary">
+          查询
+        </button>
+        <button type="button" className="button" onClick={onClear}>
+          清除
+        </button>
+      </div>
+      <RefreshButton onClick={onRefresh} />
+      {error ? (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </form>
+  );
+}

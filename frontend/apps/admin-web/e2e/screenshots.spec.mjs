@@ -184,6 +184,42 @@ test("管理员激活与重新获取链接", async ({ page }) => {
   await shot(page, "27-admin-activated");
 });
 
+test("模型用量与反馈处理", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  const calls = page.getByRole("table", { name: "模型调用明细" });
+  await page.goto("/model-usage");
+  await calls.waitFor();
+  await shot(page, "34-model-usage-summary");
+
+  await calls
+    .locator("tbody tr")
+    .filter({ hasText: "req-embed-0001" })
+    .getByRole("button", { name: "展开" })
+    .click();
+  // Clicking the trailing action scrolled the wide table; show it from its first column instead.
+  await calls.evaluate((table) => table.parentElement?.scrollTo({ left: 0 }));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, "35-model-usage-call-detail");
+
+  const inbox = page.getByRole("table", { name: "反馈处理列表" });
+  await page.goto("/feedback");
+  await inbox.waitFor();
+  await shot(page, "36-feedback-inbox");
+
+  await inbox
+    .locator("tbody tr")
+    .filter({
+      has: page.getByRole("cell", { name: "示例课程 A · 第 2 章 · 第 1 节", exact: true }),
+    })
+    .getByRole("button", { name: "查看" })
+    .click();
+  await page.getByRole("heading", { name: "反馈详情", level: 2 }).waitFor();
+  await page.getByRole("button", { name: "查看异议（1）" }).click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, "37-feedback-detail");
+});
+
 async function invitationCancellation(page) {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
