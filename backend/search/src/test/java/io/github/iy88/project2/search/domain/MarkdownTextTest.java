@@ -67,6 +67,20 @@ class MarkdownTextTest {
                 "标题 引用 要点 代码 甲 乙 ::material{x} System.out.println(\"*\"); 缩进 *原样*");
     }
 
+    @Test
+    void removesPairedSingleLetterTagsButKeepsComparisonsAndTypeParameters() {
+        String body = "前 <b>粗体</b> 与 <i>斜体</i> 后 a<b>c List<T>";
+        String text = MarkdownText.sanitize(body);
+        assertThat(collapsed(text)).isEqualTo("前 粗体 与 斜体 后 a<b>c List<T>");
+        assertThat(text.indexOf("粗体")).isEqualTo(body.indexOf("粗体"));
+    }
+
+    @Test
+    void distinguishesEmptyFencesFromAnUnclosedBlockWithAShorterFence() {
+        assertThat(MarkdownText.sanitize("~~~java\n~~~")).isBlank();
+        assertThat(collapsed(MarkdownText.sanitize("~~~~\n~~~"))).isEqualTo("~~~");
+    }
+
     private static String collapsed(String value) {
         return value.replaceAll("\\s+", " ").strip();
     }

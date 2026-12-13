@@ -59,7 +59,7 @@ public final class MarkdownText {
         } else if (node instanceof Code code) {
             keepCode(code, source, ranges);
         } else if (node instanceof FencedCodeBlock block) {
-            keepFenced(block, source, ranges);
+            keepFenced(block, ranges);
         } else if (node instanceof HtmlInline html && !markup(html, source)) {
             ranges.readable(html);
         } else if (node instanceof Link link) {
@@ -108,15 +108,14 @@ public final class MarkdownText {
         ranges.verbatim(start, end);
     }
 
-    private static void keepFenced(FencedCodeBlock block, String source, SourceRanges ranges) {
+    private static void keepFenced(FencedCodeBlock block, SourceRanges ranges) {
         List<SourceSpan> spans = block.getSourceSpans();
         if (spans.size() < 2) {
             return;
         }
         SourceSpan last = spans.getLast();
         int end = last.getInputIndex() + last.getLength();
-        String fence = "[" + block.getFenceCharacter() + "]{3,}";
-        if (spans.size() > 2 && source.substring(last.getInputIndex(), end).strip().matches(fence)) {
+        if (block.getClosingFenceLength() != null) {
             end = last.getInputIndex();
         }
         ranges.verbatim(spans.get(1).getInputIndex(), end);
@@ -131,7 +130,12 @@ public final class MarkdownText {
             return true;
         }
         String element = name.group(1);
-        return tag.charAt(1) == '/' || element.length() > 1 && element.equals(element.toLowerCase(Locale.ROOT));
+        // Keep comparisons such as a<b>c and generic type parameters such as <T>.
+        if (element.length() == 1 && tag.length() == 3) {
+            return Character.isLowerCase(element.charAt(0))
+                    && source.indexOf("</" + element + ">", span.getInputIndex() + span.getLength()) >= 0;
+        }
+        return tag.charAt(1) == '/' || element.equals(element.toLowerCase(Locale.ROOT));
     }
 
     /** Keeps $…$ and $$…$$ formulas as written, so emphasis rules leave mathematics such as $a*b*c$ alone. */
