@@ -12,6 +12,7 @@ import java.util.Optional;
  * the record, so a newer index forces a cache miss without changing the key.
  */
 public interface SearchSnapshotStore {
+    int MAX_ITEMS = 100;
 
     /**
      * One published ranking, ordered best first. {@code items} is capped at the agreed Top N
@@ -34,15 +35,9 @@ public interface SearchSnapshotStore {
         }
     }
 
-    /** Returns the live snapshot for the fingerprint, or empty when it expired or was evicted. */
-    Optional<Snapshot> find(String fingerprint);
+    /** Atomically renews and returns only the ranking matching the current PostgreSQL version. */
+    Optional<Snapshot> findAndRefresh(String fingerprint, long revision, String generation);
 
     /** Publishes the candidate once and returns the snapshot that won the concurrent race. */
     Snapshot publish(String fingerprint, Snapshot candidate);
-
-    /**
-     * Deletes the record only while it is still exactly the expected publication. A newer winning
-     * publication is never removed by a stale recheck.
-     */
-    void invalidate(String fingerprint, Snapshot expected);
 }

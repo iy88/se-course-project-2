@@ -33,7 +33,7 @@
 - **冻结构建不授予搜索资格。** 01 按候选提供课程详情、稳定章／节 ID、标题与正文、目录修订及输入摘要。02 复用 [KD-03 冻结读取](../../detailed-design/key-designs/KD-03-资料提取检索资格与访问事件.md) 交提取代、指纹、完整稳定块及有权展示的定位。03 从 01 节正文及 02 冻结块生成[检索切片](../../detailed-design/key-designs/课程与关联资料混合检索.md#检索切片)，不改写源块；切片实现和参数由 03 单独维护。没有已上线课程绑定不妨碍资料构建、核验和激活；否则新资料与首发课程互相等待。实际搜索仍要求有效上线节绑定。
 - **公开标签选项。** 课程目录提供 `PublicCourseTagPort`，从当前公开上线课程使用的有效标签计算分类范围内的分页投影。#81 的搜索界面及 #85 的公开标签交付共同使用此契约。读取发布事务已提交生效的目录名称。HTTP 层将 `DirectoryEntry.id` 映射为 `tagId`；搜索筛选继续传稳定 ID。
 
-- **召回与输出都用当前资格。** 01 批量提供课程 `{courseId,contentId,publicationEpoch,firstPublishedAt,categoryId?,tagIds}`、当前目录名称，以及实际上线节绑定 `{bindingId,courseId,contentId,sectionId,materialId}`；02 批量提供活动资料 `{materialId,materialVersionId,sourceRevision,publicationEpoch,fileSetFingerprint}` 及允许展示的名称、定位。03 合并各自资格与活动索引 scope，召回前限定条件，输出前按同样身份和筛选复核。一料可反查多课；课程级绑定、草稿、旧版不进入资料搜索，匿名不读私有分支。空集合与查询失败须区分，非空搜索的必要资格读取失败仍为 500。
+- **召回与输出都用当前资格。** 01 批量提供课程 `{courseId,contentId,publicationEpoch,firstPublishedAt,categoryId?,tagIds}`、当前目录名称，以及实际上线节绑定 `{bindingId,courseId,contentId,sectionId,materialId}`；02 批量提供活动资料 `{materialId,materialVersionId,sourceRevision,publicationEpoch,fileSetFingerprint}` 及允许展示的名称、定位。03 建榜时合并各自资格与活动索引 scope，召回前限定条件，建榜发布前按同样身份和筛选复核。命中同版排名不按页重查：01／02 在所有影响线上结果的事务内调用 `PublicationPort.visibilityChanged()`；03 每次查 PG 版本，按身份隔离缓存。一料可反查多课；课程级绑定、草稿、旧版不进入资料搜索，匿名不读私有分支。空集合与查询失败须区分，非空搜索的必要资格读取失败仍为 500。
 - **退役由业务登记，清理由 03 执行。** 01／02 切换或下线时在同一业务事务登记需清理的准确 scope／来源身份和发布代。03 只处理该身份，清理前复核不再活动且不可激活，不按整个 courseId／materialId 删除。重播或迟到清理不删新上线或仍可激活的重建投影，不负责 OSS 清理。
 
 验收：attempt 1 迟到而 attempt 2 已开始，不应用旧回执；尚无绑定的资料可激活但搜不到，课程上线有效节绑定后可搜，无需重算资料向量。A/B 当前绑定、C 只有草稿时只归 A/B；版本变化不复用旧绑定。

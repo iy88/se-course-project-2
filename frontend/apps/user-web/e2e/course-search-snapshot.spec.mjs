@@ -13,6 +13,7 @@ const tagId = "00000000-0000-4000-8000-000000003004";
 const keywordUrl = `/courses?keyword=${encodeURIComponent(pagedKeyword)}`;
 const filteredKeywordUrl = `${keywordUrl}&category=${categoryId}&tagIds=${tagId}`;
 const pageSize = 12;
+const resetNotice = "搜索结果已更新，已返回第 1 页";
 
 function taggedCatalogue(length) {
   return cataloguePages(length).map((item) => ({ ...item, tagIds: [tagId] }));
@@ -121,6 +122,8 @@ for (const signedIn of [true, false]) {
     expectKeywordRequest(searches[0], endpoint, 1, undefined);
     expectKeywordRequest(searches[1], endpoint, 2, "gtest:1");
 
+    await expect(page.getByText(resetNotice)).toHaveCount(0);
+    if (!signedIn) await page.setViewportSize({ width: 390, height: 844 });
     // Another user already published the same-generation revision, so the new ranking is warm.
     discovery.reindex(renamedCatalogue(30, "新版"), { warm: true });
     // Requesting page 2 with the old version comes back as the first page of the new ranking.
@@ -130,6 +133,7 @@ for (const signedIn of [true, false]) {
     await expect(page.locator(".search-summary")).toContainText("可翻 30 门课程");
     await expect(firstTitle).toHaveText(`${pagedKeyword}新版 1`);
     await expect(numbers).toHaveText(["1", "2", "3"]);
+    await expect(page.getByText(resetNotice)).toBeInViewport();
     await expect.poll(() => searches.length).toBe(3);
     expectKeywordRequest(searches[2], endpoint, 2, "gtest:1");
     await page.waitForTimeout(250);
@@ -139,6 +143,7 @@ for (const signedIn of [true, false]) {
     await page.getByRole("button", { name: "下一页" }).click();
     await expect(current).toHaveText("2");
     await expect(firstTitle).toHaveText(`${pagedKeyword}新版 13`);
+    await expect(page.getByText(resetNotice)).toHaveCount(0);
     await expect.poll(() => searches.length).toBe(4);
     expectKeywordRequest(searches[3], endpoint, 2, "gtest:2");
     await page.waitForTimeout(250);
@@ -177,6 +182,7 @@ for (const signedIn of [true, false]) {
     await page.getByRole("button", { name: "下一页" }).click();
     await expect(current).toHaveText("3");
     await expect(firstTitle).toHaveText(`${pagedKeyword}过期后 25`);
+    await expect(page.getByText(resetNotice)).toHaveCount(0);
     await expect.poll(() => searches.length).toBe(3);
     expectKeywordRequest(searches[2], endpoint, 3, "gtest:1");
     await page.waitForTimeout(250);
@@ -191,6 +197,25 @@ for (const signedIn of [true, false]) {
     expect(searches).toHaveLength(4);
   });
 }
+
+test("an index change to zero results still explains the reset without another request", async ({
+  page,
+}) => {
+  await createAccountDouble().attach(page);
+  const discovery = createDiscoveryDouble({ catalogue: cataloguePages(30) });
+  await discovery.attach(page);
+  const searches = collectCourseSearches(page);
+  await page.goto(keywordUrl);
+  await expect(page.locator(".course-card")).toHaveCount(12);
+  await expect(page.getByText(resetNotice)).toHaveCount(0);
+  discovery.reindex([], { warm: true });
+  await page.getByRole("button", { name: "第 3 页" }).click();
+  await expect(page.getByText(resetNotice)).toBeVisible();
+  await expect(page.getByText("没有找到符合条件的课程。")).toBeVisible();
+  await expect(page.locator(".search-pagination")).toHaveCount(0);
+  expect(searches).toHaveLength(2);
+  expectPlainKeywordRequest(searches[1], "/api/v1/public/courses", 3, "gtest:1");
+});
 
 test("a retry keeps the requested page and the original filters", async ({ page }) => {
   const account = createAccountDouble();

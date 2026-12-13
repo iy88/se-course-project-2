@@ -56,8 +56,13 @@ public final class SearchDtos {
         }
     }
 
+    public enum PageResetReason {
+        MISSING_INDEX_VERSION, INDEX_VERSION_CHANGED
+    }
+
     public record PublicSearchPage(List<PublicCourse> items, int page, int size, long total, boolean hasNext,
-            String indexVersion) {
+            String indexVersion,
+            @JsonInclude(JsonInclude.Include.NON_NULL) PageResetReason pageResetReason) {
         public PublicSearchPage {
             items = List.copyOf(items);
         }
@@ -76,7 +81,8 @@ public final class SearchDtos {
     }
 
     public record SessionPage(List<CourseSearchResult> items, int page, int size, long total, boolean hasNext,
-            @JsonInclude(JsonInclude.Include.NON_NULL) String indexVersion) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) String indexVersion,
+            @JsonInclude(JsonInclude.Include.NON_NULL) PageResetReason pageResetReason) {
         public SessionPage {
             items = List.copyOf(items);
         }

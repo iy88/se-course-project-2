@@ -75,7 +75,7 @@ class CourseSearchControllerTest {
         when(search.publicSearch(any(), any(), any(), anyInt(), anyInt(), any())).thenReturn(
                 new SearchDtos.PublicSearchPage(List.of(new SearchDtos.PublicCourse(courseId, "课程", "简介",
                         new SearchDtos.CourseCategory(UUID.randomUUID(), "计算机"), List.of(), null, null)),
-                        1, 20, 1, false, "gtest:1"));
+                        1, 20, 1, false, "gtest:1", SearchDtos.PageResetReason.INDEX_VERSION_CHANGED));
 
         mvc.perform(get("/api/v1/public/courses").param("keyword", "图").param("page", "1").param("size", "20")
                         .header("X-Course-Index-Version", "gtest:0"))
@@ -86,6 +86,7 @@ class CourseSearchControllerTest {
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.hasNext").value(false))
                 .andExpect(jsonPath("$.indexVersion").value("gtest:1"))
+                .andExpect(jsonPath("$.pageResetReason").value("INDEX_VERSION_CHANGED"))
                 .andExpect(jsonPath("$.searchId").doesNotExist());
         verify(search).publicSearch(any(), any(), any(), anyInt(), anyInt(), eq("gtest:0"));
     }
@@ -93,15 +94,17 @@ class CourseSearchControllerTest {
     @Test
     void keywordSearchReportsTheServedPageAndCurrentIndexVersion() throws Exception {
         when(search.publicSearch(any(), any(), any(), anyInt(), anyInt(), any())).thenReturn(
-                new SearchDtos.PublicSearchPage(List.of(), 1, 20, 0, false, "gtest:2"));
+                new SearchDtos.PublicSearchPage(List.of(), 1, 20, 0, false, "gtest:2",
+                        SearchDtos.PageResetReason.MISSING_INDEX_VERSION));
 
         mvc.perform(get("/api/v1/public/courses").param("keyword", "图").param("page", "3")
-                        .param("size", "20").header("X-Course-Index-Version", "gtest:1"))
+                        .param("size", "20"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.page").value(1))
                 .andExpect(jsonPath("$.indexVersion").value("gtest:2"))
+                .andExpect(jsonPath("$.pageResetReason").value("MISSING_INDEX_VERSION"))
                 .andExpect(jsonPath("$.searchId").doesNotExist());
-        verify(search).publicSearch(any(), any(), any(), anyInt(), anyInt(), eq("gtest:1"));
+        verify(search).publicSearch(any(), any(), any(), eq(3), eq(20), org.mockito.ArgumentMatchers.isNull());
     }
 
     @Test
@@ -114,6 +117,7 @@ class CourseSearchControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isArray())
                 .andExpect(jsonPath("$.indexVersion").doesNotExist())
+                .andExpect(jsonPath("$.pageResetReason").doesNotExist())
                 .andExpect(jsonPath("$.searchId").doesNotExist());
         verify(search).publicBrowse(any(), any(), any(), anyInt());
         verify(search, never()).publicSearch(any(), any(), any(), anyInt(), anyInt(), any());
@@ -178,7 +182,7 @@ class CourseSearchControllerTest {
         when(sessions.resolve("session-token")).thenReturn(java.util.Optional.of(
                 new SessionAccess.Identity(account, AccessLevel.STUDENT)));
         when(search.sessionBrowse(any(), any(), anyInt(), anyInt())).thenReturn(
-                new SearchDtos.SessionPage(List.of(), 1, 20, 0, false, null));
+                new SearchDtos.SessionPage(List.of(), 1, 20, 0, false, null, null));
         mvc.perform(get("/api/v1/courses").cookie(new jakarta.servlet.http.Cookie(
                         SessionAccess.SESSION_COOKIE, "session-token")).param("size", "51"))
                 .andExpect(status().isBadRequest())
@@ -193,6 +197,7 @@ class CourseSearchControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isArray())
                 .andExpect(jsonPath("$.indexVersion").doesNotExist())
+                .andExpect(jsonPath("$.pageResetReason").doesNotExist())
                 .andExpect(jsonPath("$.searchId").doesNotExist());
         verify(search).sessionBrowse(any(), any(), anyInt(), anyInt());
     }
@@ -203,7 +208,8 @@ class CourseSearchControllerTest {
         when(sessions.resolve("session-token")).thenReturn(java.util.Optional.of(
                 new SessionAccess.Identity(account, AccessLevel.STUDENT)));
         when(search.sessionSearch(any(), any(), any(), anyInt(), anyInt(), any())).thenReturn(
-                new SearchDtos.SessionPage(List.of(), 1, 20, 0, false, "gtest:1"));
+                new SearchDtos.SessionPage(List.of(), 1, 20, 0, false, "gtest:1",
+                        SearchDtos.PageResetReason.INDEX_VERSION_CHANGED));
 
         mvc.perform(get("/api/v1/courses").cookie(new jakarta.servlet.http.Cookie(
                         SessionAccess.SESSION_COOKIE, "session-token")).param("keyword", "图")
@@ -212,6 +218,7 @@ class CourseSearchControllerTest {
                 .andExpect(jsonPath("$.page").value(1))
                 .andExpect(jsonPath("$.size").value(20))
                 .andExpect(jsonPath("$.indexVersion").value("gtest:1"))
+                .andExpect(jsonPath("$.pageResetReason").value("INDEX_VERSION_CHANGED"))
                 .andExpect(jsonPath("$.searchId").doesNotExist());
         verify(search).sessionSearch(any(), any(), any(), anyInt(), anyInt(), eq("gtest:0"));
     }

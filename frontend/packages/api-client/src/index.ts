@@ -180,6 +180,7 @@ export type CourseSearchPage<T> = {
   hasNext: boolean;
   /** Present for keyword pages; a directory envelope has no index version. */
   indexVersion?: string;
+  pageResetReason?: Schemas["CoursePageResetReason"];
 };
 /** A keyword response always carries the version its ranking was built from. */
 export type KeywordCourseSearchPage<T> = CourseSearchPage<T> & { indexVersion: string };
@@ -189,7 +190,7 @@ export type PublicCourseDirectoryPage = {
 };
 export type CourseDirectoryPage = Omit<
   CourseSearchPage<Schemas["CourseSearchResult"]>,
-  "indexVersion"
+  "indexVersion" | "pageResetReason"
 >;
 type RequestOptions = { signal?: AbortSignal; indexVersion?: string };
 type PageQuery = { page?: number; size?: number; sort?: string };

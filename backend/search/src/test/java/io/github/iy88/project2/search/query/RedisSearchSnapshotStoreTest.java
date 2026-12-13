@@ -4,11 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -44,7 +42,7 @@ class RedisSearchSnapshotStoreTest {
     }
 
     @Test
-    void publishesOneBoundedRankingUnderASingleV2KeyWithAnAbsoluteTtl() {
+    void publishesOneBoundedRankingUnderASingleV2KeyWithInitialTtl() {
         List<SearchCandidate> candidates = IntStream.range(0, 150)
                 .mapToObj(RedisSearchSnapshotStoreTest::materialCandidate).toList();
         Snapshot candidate = new Snapshot(candidates, 7L, "gen-7");
@@ -117,12 +115,14 @@ class RedisSearchSnapshotStoreTest {
     }
 
     @Test
-    void findReadsTheSingleRecordWithoutRenewingTheTtl() {
+    void readsAndRenewsTheMatchingVersionInOneRedisCall() {
         Snapshot snapshot = new Snapshot(
                 List.of(materialCandidate(7), metadataCandidate(8)), 3L, "gen-b");
-        when(redis.get(KEY)).thenReturn(RedisSearchSnapshotStore.encode(snapshot));
+        when(redis.eval(eq(RedisSearchSnapshotStore.FIND_AND_REFRESH), eq(ScriptOutputType.VALUE),
+                aryEq(new String[] {KEY}), eq("3"), eq("gen-b"), eq(TTL)))
+                .thenReturn(RedisSearchSnapshotStore.encode(snapshot));
 
-        assertThat(store.find(FINGERPRINT)).contains(snapshot);
+        assertThat(store.findAndRefresh(FINGERPRINT, 3L, "gen-b")).contains(snapshot);
         PathCandidate evidence = snapshot.items().getFirst().evidence();
         assertThat(evidence.firstPublishedAt()).isEqualTo(PUBLISHED.plusSeconds(7));
         assertThat(evidence.materialId()).isNotNull();
@@ -142,23 +142,19 @@ class RedisSearchSnapshotStoreTest {
                     assertThat(metadata.firstPublishedAt()).isEqualTo(PUBLISHED.plusSeconds(8));
                     assertThat(metadata.pathScore()).isEqualTo(0.25);
                 });
-        verify(redis, never()).expire(anyString(), anyLong());
-        verify(redis, never()).pexpire(anyString(), anyLong());
     }
 
     @Test
     void aMissingOrEvictedRecordReadsAsEmpty() {
-        when(redis.get(KEY)).thenReturn(null);
-
-        assertThat(store.find(FINGERPRINT)).isEmpty();
-        verify(redis, never()).expire(anyString(), anyLong());
-        verify(redis, never()).pexpire(anyString(), anyLong());
+        assertThat(store.findAndRefresh(FINGERPRINT, 3L, "gen-b")).isEmpty();
     }
 
     @Test
     void malformedStoredValuesAreUnavailableInsteadOfBeingRecomputed() {
-        when(redis.get(KEY)).thenReturn("not-a-snapshot");
-        assertThatThrownBy(() -> store.find(FINGERPRINT))
+        when(redis.eval(eq(RedisSearchSnapshotStore.FIND_AND_REFRESH), eq(ScriptOutputType.VALUE),
+                aryEq(new String[] {KEY}), eq("3"), eq("gen-b"), eq(TTL)))
+                .thenReturn("not-a-snapshot");
+        assertThatThrownBy(() -> store.findAndRefresh(FINGERPRINT, 3L, "gen-b"))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
 
         Snapshot candidate = new Snapshot(List.of(materialCandidate(9)), 1L, "gen-a");
@@ -170,49 +166,30 @@ class RedisSearchSnapshotStoreTest {
     @Test
     void redisFailuresOnEveryOperationAreUnavailable() {
         Snapshot candidate = new Snapshot(List.of(materialCandidate(10)), 1L, "gen-a");
-        when(redis.get(KEY)).thenThrow(new RedisException("down"));
+        when(redis.eval(eq(RedisSearchSnapshotStore.FIND_AND_REFRESH), eq(ScriptOutputType.VALUE),
+                aryEq(new String[] {KEY}), eq("3"), eq("gen-b"), eq(TTL)))
+                .thenThrow(new RedisException("down"));
         when(redis.eval(anyString(), eq(ScriptOutputType.VALUE), any(String[].class),
-                anyString(), anyString(), anyString(), anyString())).thenThrow(new RedisException("down"));
-        assertThatThrownBy(() -> store.find(FINGERPRINT))
+                anyString(), anyString(), anyString(), anyString()))
+                .thenThrow(new RedisException("down"));
+        assertThatThrownBy(() -> store.findAndRefresh(FINGERPRINT, 3L, "gen-b"))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class)
                 .hasCauseInstanceOf(RedisException.class);
         assertThatThrownBy(() -> store.publish(FINGERPRINT, candidate))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class)
                 .hasCauseInstanceOf(RedisException.class);
-
-        when(redis.eval(anyString(), eq(ScriptOutputType.INTEGER), any(String[].class), anyString()))
-                .thenThrow(new RedisException("down"));
-        assertThatThrownBy(() -> store.invalidate(FINGERPRINT, candidate))
-                .isInstanceOf(SearchExceptions.SearchUnavailable.class)
-                .hasCauseInstanceOf(RedisException.class);
-    }
-
-    @Test
-    void invalidationDeletesOnlyTheExactExpectedRecord() {
-        Snapshot expected = new Snapshot(List.of(materialCandidate(11)), 2L, "gen-a");
-        when(redis.eval(anyString(), eq(ScriptOutputType.INTEGER), any(String[].class), anyString()))
-                .thenReturn(1L);
-
-        store.invalidate(FINGERPRINT, expected);
-
-        verify(redis).eval(eq(RedisSearchSnapshotStore.INVALIDATE), eq(ScriptOutputType.INTEGER),
-                aryEq(new String[] {KEY}), eq(RedisSearchSnapshotStore.encode(expected)));
-        assertThat(RedisSearchSnapshotStore.INVALIDATE)
-                .contains("redis.call('GET', KEYS[1])", "~= ARGV[1]", "redis.call('DEL', KEYS[1])")
-                .doesNotContain("KEYS[2]");
     }
 
     @Test
     void rejectsInvalidInputBeforeTouchingRedis() {
         Snapshot snapshot = new Snapshot(List.of(materialCandidate(12)), 1L, "gen-a");
-        assertThatThrownBy(() -> store.find(" ")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> store.find("has{braces}")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> store.publish(" ", snapshot)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.findAndRefresh(" ", 3L, "gen-b"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.findAndRefresh("has{braces}", 3L, "gen-b"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.publish(" ", snapshot))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> store.publish(FINGERPRINT, null))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> store.invalidate(FINGERPRINT, null))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> store.invalidate(" ", snapshot))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(redis);
     }

@@ -61,7 +61,6 @@ final class SearchTestDoubles {
     static class FakeCourses implements CoursePorts {
         private final List<ActiveCourse> active;
         private final TestIds ids;
-        final List<List<UUID>> projectionCourseIds = new CopyOnWriteArrayList<>();
         final CountDownLatch materialProjectionEntered = new CountDownLatch(1);
         final CountDownLatch releaseMaterialProjection = new CountDownLatch(1);
         final Set<UUID> offlineCourses = new HashSet<>();
@@ -94,7 +93,6 @@ final class SearchTestDoubles {
         @Override
         public ActiveProjection activeProjection(List<UUID> courseIds, List<UUID> materialIds) {
             projectionCalls++;
-            projectionCourseIds.add(List.copyOf(courseIds));
             onProjection.accept(projectionCalls);
             if (projectionCalls >= offlineAt && !offline) {
                 offline = true;

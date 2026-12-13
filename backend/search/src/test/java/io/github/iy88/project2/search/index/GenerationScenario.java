@@ -143,7 +143,7 @@ final class GenerationScenario {
         // Generation scenarios assert every attempt, so this double never reuses a snapshot.
         SearchSnapshotStore snapshots = new SearchSnapshotStore() {
             @Override
-            public Optional<SearchSnapshotStore.Snapshot> find(String fingerprint) {
+            public Optional<Snapshot> findAndRefresh(String fingerprint, long revision, String generation) {
                 return Optional.empty();
             }
 
@@ -151,10 +151,6 @@ final class GenerationScenario {
             public SearchSnapshotStore.Snapshot publish(String fingerprint,
                     SearchSnapshotStore.Snapshot candidate) {
                 return candidate;
-            }
-
-            @Override
-            public void invalidate(String fingerprint, SearchSnapshotStore.Snapshot expected) {
             }
         };
         return new CourseSearchService(courses, null, embedding, projection, attempts, generations, snapshots,

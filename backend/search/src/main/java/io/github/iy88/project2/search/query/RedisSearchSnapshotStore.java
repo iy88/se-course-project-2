@@ -8,25 +8,10 @@ import java.util.Optional;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Redis-backed shared ranking snapshot.
- *
- * <p>One fingerprint scope owns one immutable record key. The record stores the index revision and
- * generation together with the bounded ranking. A newer revision replaces the record; an equal
- * revision keeps the published generation unless a rollover publishes another generation. The
- * absolute TTL is applied only when a winning candidate is written, so reads and lost publication
- * races never extend the lifetime of a ranking.
- *
- * <p>Publishing and invalidation are single-key Lua operations. Publishing compares the candidate
- * version with the record inside the script, so concurrent publishers observe one winner even when
- * an older request arrives late. Invalidation compares the whole expected record before deleting,
- * so a stale page recheck cannot remove the snapshot that replaced it.
- *
- * <p>The fingerprint must be an opaque digest supplied by the caller; raw query text never enters
- * a key.
+ * A single bounded ranking per opaque scope digest. Lua checks both version fields before renewing
+ * a hit, and compares revisions on publication so a late writer cannot replace a newer revision.
  */
 public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
-    /** Agreed Top N bound shared by the keyword search contract. */
-    public static final int MAX_ITEMS = 100;
     static final int TTL_SECONDS = 300;
     // The record starts with revision and generation so the script can compare versions atomically.
     static final String PUBLISH = """
@@ -53,11 +38,14 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
             redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
             return 'W' .. ARGV[1]
             """;
-    static final String INVALIDATE = """
+    static final String FIND_AND_REFRESH = """
             local current = redis.call('GET', KEYS[1])
-            if not current then return 0 end
-            if current ~= ARGV[1] then return 0 end
-            return redis.call('DEL', KEYS[1])
+            if not current then return nil end
+            local revision, generation = string.match(current, '^(%d+)\\n([^\\n]+)\\n')
+            if not revision then return redis.error_reply('Malformed ranking version') end
+            if revision ~= ARGV[1] or generation ~= ARGV[2] then return nil end
+            redis.call('EXPIRE', KEYS[1], ARGV[3])
+            return current
             """;
     private static final String KEY_PREFIX = ":search:ranking:v2:";
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -73,10 +61,11 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
     }
 
     @Override
-    public Optional<Snapshot> find(String fingerprint) {
+    public Optional<Snapshot> findAndRefresh(String fingerprint, long revision, String generation) {
         String key = key(fingerprint);
         try {
-            String stored = redis.get(key);
+            String stored = redis.eval(FIND_AND_REFRESH, ScriptOutputType.VALUE, new String[] {key},
+                    Long.toString(revision), generation, Integer.toString(TTL_SECONDS));
             return stored == null ? Optional.empty() : Optional.of(decode(stored));
         } catch (SearchExceptions.SearchUnavailable unavailable) {
             throw unavailable;
@@ -101,19 +90,6 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
                 return decode(outcome.substring(1));
             }
             throw new SearchExceptions.SearchUnavailable();
-        } catch (SearchExceptions.SearchUnavailable unavailable) {
-            throw unavailable;
-        } catch (RuntimeException unavailable) {
-            throw new SearchExceptions.SearchUnavailable(unavailable);
-        }
-    }
-
-    @Override
-    public void invalidate(String fingerprint, Snapshot expected) {
-        String key = key(fingerprint);
-        String encoded = encode(bounded(expected));
-        try {
-            redis.eval(INVALIDATE, ScriptOutputType.INTEGER, new String[] {key}, encoded);
         } catch (SearchExceptions.SearchUnavailable unavailable) {
             throw unavailable;
         } catch (RuntimeException unavailable) {

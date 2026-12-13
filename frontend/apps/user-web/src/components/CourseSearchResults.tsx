@@ -32,15 +32,27 @@ export function CourseSearchResults({
   if (results.isError) {
     return <SearchError onRetry={results.refetch} />;
   }
+  const notice =
+    results.data?.pageResetReason === "INDEX_VERSION_CHANGED" ? (
+      <span className="search-reset-notice" role="status">
+        搜索结果已更新，已返回第 1 页
+      </span>
+    ) : null;
   if (items.length === 0) {
-    return <p className="section-empty">没有找到符合条件的课程。</p>;
+    return (
+      <>
+        {notice}
+        <p className="section-empty">没有找到符合条件的课程。</p>
+      </>
+    );
   }
 
   return (
     <>
-      {summary ? (
+      {summary || notice ? (
         <div className="search-summary">
-          <span>{summary}</span>
+          {summary ? <span>{summary}</span> : null}
+          {notice}
         </div>
       ) : null}
       <ul className="course-grid">

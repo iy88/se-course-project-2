@@ -200,7 +200,7 @@ const pageSample = {
   size: 12,
   total: 0,
   hasNext: false,
-  indexVersion: "2026-12-08T00:00:00Z",
+  indexVersion: "gtest:2",
 };
 
 for (const path of ["/public/courses", "/courses"]) {
@@ -284,6 +284,15 @@ assert.match(
   "signed-in keyword total must document the 100 course ranking limit",
 );
 assert.ok(matches(sessionPage, pageSample));
+for (const shape of [publicKeywordPage, sessionPage]) {
+  assert.ok(hasProperty(shape, "pageResetReason"));
+  assert.equal(requiredFields(shape).includes("pageResetReason"), false);
+  for (const reason of ["MISSING_INDEX_VERSION", "INDEX_VERSION_CHANGED"]) {
+    assert.ok(matches(shape, { ...pageSample, pageResetReason: reason }));
+  }
+  assert.ok(!matches(shape, { ...pageSample, pageResetReason: "CACHE_MISS" }));
+}
+assert.equal(hasProperty(publicDirectoryPage, "pageResetReason"), false);
 const { indexVersion: _keywordVersion, ...directorySample } = pageSample;
 assert.ok(matches(sessionPage, directorySample), "signed-in directory pages omit the version");
 assert.equal(

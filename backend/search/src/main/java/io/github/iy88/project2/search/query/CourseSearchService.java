@@ -12,10 +12,12 @@ import io.github.iy88.project2.search.index.IndexGeneration;
 import io.github.iy88.project2.search.query.SearchDtos.CourseCategory;
 import io.github.iy88.project2.search.query.SearchDtos.CourseSearchResult;
 import io.github.iy88.project2.search.query.SearchDtos.Match;
+import io.github.iy88.project2.search.query.SearchDtos.PageResetReason;
 import io.github.iy88.project2.search.query.SearchDtos.PublicCourse;
 import io.github.iy88.project2.search.query.SearchDtos.PublicPage;
 import io.github.iy88.project2.search.query.SearchDtos.PublicSearchPage;
 import io.github.iy88.project2.search.query.SearchDtos.SessionPage;
+import io.github.iy88.project2.search.query.SearchSnapshotStore.Snapshot;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -23,24 +25,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 
-/**
- * Keyword search over the course projection. The first request of a scope builds one bounded
- * ranking snapshot for the whole search scope; later pages read that snapshot and only recheck the
- * courses of the requested page. The snapshot records the index generation and revision it was
- * built from, so an index update makes the scope a cache miss instead of serving a ranking over the
- * previous index. Expired or evicted snapshots, and snapshots from an older index version, are
- * rebuilt transparently. A page whose recheck drops a course invalidates exactly the snapshot it
- * read and searches again, so callers never have to retry by hand. The directory path for an empty
- * keyword keeps its own pagination.
- */
+/** Builds a verified keyword ranking per audience and query. Directory browsing is independent. */
 public final class CourseSearchService {
     private static final int SEARCH_ATTEMPTS = 2;
-    private static final int SNAPSHOT_LIMIT = 100;
     private final CoursePorts courses;
     private final EmbeddingService embeddings;
     private final SearchProjection projection;
@@ -82,29 +73,18 @@ public final class CourseSearchService {
         return new PublicPage(items, page.nextCursor());
     }
 
-    /**
-     * Keyword search for anonymous callers. The first request of a scope builds or reuses the
-     * snapshot and every page rechecks only its own courses. An expired, evicted or older-index
-     * snapshot is transparently rebuilt and published under the same scope.
-     */
     public PublicSearchPage publicSearch(UUID categoryId, List<UUID> tagIds, String keyword, int page, int size) {
         return publicSearch(categoryId, tagIds, keyword, page, size, null);
     }
 
-    /**
-     * Keyword search for anonymous callers. The first request of a scope builds or reuses the
-     * snapshot and every page rechecks only its own courses. An expired, evicted or older-index
-     * snapshot is transparently rebuilt and published under the same scope. A caller that carries
-     * the index version of its previous page is moved to page one when the index moved.
-     */
     public PublicSearchPage publicSearch(UUID categoryId, List<UUID> tagIds, String keyword, int page, int size,
             String requestedIndexVersion) {
         SearchRequest query = request(categoryId, tagIds, keyword, false, page, size);
         PageData data = page(query, requestedIndexVersion, page, size);
-        List<PublicCourse> items = data.window().slice(data.resolved().snapshot().items()).stream()
+        List<PublicCourse> items = data.window().slice(data.snapshot().items()).stream()
                 .map(CourseSearchService::publicCourse).toList();
-        return new PublicSearchPage(items, data.window().page(), size, data.total(), data.window().hasNext(),
-                indexVersion(data.resolved().snapshot()));
+        return new PublicSearchPage(items, data.window().page(), size, data.window().total(), data.window().hasNext(),
+                indexVersion(data.snapshot()), data.resetReason());
     }
 
     /** Empty-keyword logged-in directory: page/size pagination, never a snapshot. */
@@ -119,7 +99,7 @@ public final class CourseSearchService {
             CoursePorts.BrowseCourse course = all.get((int) index);
             items.add(sessionCourse(course, CourseRecall.category(course.active().categoryId(), categories), null));
         }
-        return new SessionPage(items, page, size, all.size(), offset + size < all.size(), null);
+        return new SessionPage(items, page, size, all.size(), offset + size < all.size(), null, null);
     }
 
     /** Keyword search for signed-in callers; the audience is part of the snapshot scope. */
@@ -132,11 +112,11 @@ public final class CourseSearchService {
             String requestedIndexVersion) {
         SearchRequest query = request(categoryId, tagIds, keyword, true, page, size);
         PageData data = page(query, requestedIndexVersion, page, size);
-        List<CourseSearchResult> items = data.window().slice(data.resolved().snapshot().items()).stream()
+        List<CourseSearchResult> items = data.window().slice(data.snapshot().items()).stream()
                 .map(candidate -> sessionCourse(candidate, candidate.category(),
                         match(candidate.evidence(), candidate.authenticated()))).toList();
-        return new SessionPage(items, data.window().page(), size, data.total(), data.window().hasNext(),
-                indexVersion(data.resolved().snapshot()));
+        return new SessionPage(items, data.window().page(), size, data.window().total(), data.window().hasNext(),
+                indexVersion(data.snapshot()), data.resetReason());
     }
 
     private static SearchRequest request(UUID categoryId, List<UUID> tagIds, String keyword,
@@ -146,99 +126,35 @@ public final class CourseSearchService {
                 authenticated);
     }
 
-    /**
-     * Resolves and checks one requested page. The index version is read before and after both a build
-     * and a page recheck; one change is retried once with a fresh snapshot, while a scope that keeps
-     * moving fails closed instead of returning a page from a different index version. A page that no
-     * longer matches at the same version invalidates exactly the snapshot it was read from and is
-     * rebuilt once.
-     */
     private PageData page(SearchRequest query, String requestedIndexVersion, int page, int size) {
-        Resolved resolved = resolve(query);
+        String fingerprint = SearchFingerprint.of(query.categoryId(), query.tags(), query.keyword(),
+                query.authenticated());
         for (int attempt = 0; attempt < SEARCH_ATTEMPTS; attempt++) {
-            PageAttempt outcome = attemptPage(query, requestedIndexVersion, resolved, page, size,
-                    attempt + 1 < SEARCH_ATTEMPTS);
-            if (outcome.data() != null) {
-                return outcome.data();
+            Version current = version();
+            Snapshot snapshot = snapshots.findAndRefresh(fingerprint, current.revision(),
+                    current.generation().generation()).orElseGet(() -> build(query, fingerprint, current));
+            // Detect a concurrent publication before applying page bounds, even on a warm hit.
+            if (matches(snapshot, version())) {
+                PageResetReason reason = resetReason(requestedIndexVersion, snapshot);
+                SnapshotWindow window = SnapshotWindow.of(reason == null ? page : 1, size, snapshot.items().size());
+                return new PageData(snapshot, window, reason);
             }
-            if (!outcome.retryable()) {
-                break;
-            }
-            resolved = outcome.resolved();
         }
         throw new SearchExceptions.SearchUnavailable();
     }
 
-    /** Runs one page attempt against the resolved scope. */
-    private PageAttempt attemptPage(SearchRequest query, String requestedIndexVersion, Resolved resolved,
-            int page, int size, boolean canRetry) {
-        Version before = version();
-        if (!resolved.matches(before)) {
-            // The version moved since resolve. The retry resolves the scope from its current
-            // publication instead of requiring the resolved record to still be current.
-            return retry(query, canRetry);
+    private static PageResetReason resetReason(String requestedIndexVersion, Snapshot snapshot) {
+        if (requestedIndexVersion == null || requestedIndexVersion.isBlank()) {
+            return PageResetReason.MISSING_INDEX_VERSION;
         }
-        int effectivePage = requestedVersionMatches(requestedIndexVersion, before) ? page : 1;
-        SnapshotWindow window;
-        try {
-            window = SnapshotWindow.of(effectivePage, size, resolved.snapshot().items().size());
-        } catch (SearchExceptions.InvalidSearchRequest outside) {
-            // A page jump is only invalid once the version that produced the ranking is stable. If
-            // the index moved, retry against the latest version before deciding the page is out of
-            // range, so an old version can still restart at page one.
-            if (!sameVersion(before, version())) {
-                return retry(query, canRetry);
-            }
-            throw outside;
-        }
-        if (!resolved.verified() && !verifyPage(resolved.snapshot(), window, query)) {
-            return failedRecheck(query, resolved, before, canRetry);
-        }
-        Version after = version();
-        if (sameVersion(before, after) && resolved.matches(after)) {
-            return PageAttempt.success(new PageData(resolved, window));
-        }
-        return retry(query, canRetry);
+        return requestedIndexVersion.equals(indexVersion(snapshot)) ? null : PageResetReason.INDEX_VERSION_CHANGED;
     }
 
-    /**
-     * Handles a page recheck that dropped a course. A moved index version is retried against the
-     * current index; a same-version source takedown or material change invalidates exactly the
-     * snapshot it was read from and rebuilds once.
-     */
-    private PageAttempt failedRecheck(SearchRequest query, Resolved resolved, Version before,
-            boolean canRetry) {
-        if (!sameVersion(before, version())) {
-            return retry(query, canRetry);
-        }
-        snapshots.invalidate(resolved.fingerprint(), resolved.snapshot());
-        return retry(query, canRetry);
-    }
-
-    private PageAttempt retry(SearchRequest query, boolean canRetry) {
-        return canRetry ? PageAttempt.retry(resolve(query)) : PageAttempt.stop();
-    }
-
-    /**
-     * Finds the current snapshot of a scope. The published record is reused only while it still
-     * matches the current index version; every other case is a normal cache miss that rebuilds.
-     */
-    private Resolved resolve(SearchRequest query) {
-        String fingerprint = SearchFingerprint.of(query.categoryId(), query.tags(), query.keyword(),
-                query.authenticated());
-        Version version = version();
-        Optional<SearchSnapshotStore.Snapshot> current = snapshots.find(fingerprint);
-        if (current.isPresent() && matches(current.get(), version)) {
-            return new Resolved(current.get(), fingerprint, false);
-        }
-        return resolved(build(query, fingerprint));
-    }
-
-    private Built build(SearchRequest query, String fingerprint) {
+    private Snapshot build(SearchRequest query, String fingerprint, Version initial) {
         if (courses == null || embeddings == null || projection == null) {
             throw new SearchExceptions.SearchUnavailable();
         }
-        IndexGeneration generation = activeGeneration();
+        IndexGeneration generation = initial.generation();
         EmbeddingService.Result embedded = embed(generation, query.keyword());
         for (int attempt = 1; attempt <= SEARCH_ATTEMPTS; attempt++) {
             Version current = version();
@@ -259,23 +175,16 @@ public final class CourseSearchService {
             if (!sameVersion(checked, current)) {
                 continue;
             }
-            Built built = publish(fingerprint, checked, verified.items());
-            Version after = version();
-            if (sameVersion(after, checked) && built.snapshot().revision() == checked.revision()
-                    && built.snapshot().generation().equals(checked.generation().generation())) {
-                return built;
-            }
+            return publish(fingerprint, checked, verified.items());
         }
         throw new SearchExceptions.SearchUnavailable();
     }
 
-    private Built publish(String fingerprint, Version version, List<SearchCandidate> verified) {
-        List<SearchCandidate> items = verified.stream().limit(SNAPSHOT_LIMIT).map(CourseSearchService::compact)
-                .toList();
-        SearchSnapshotStore.Snapshot candidate = new SearchSnapshotStore.Snapshot(items, version.revision(),
-                version.generation().generation());
-        SearchSnapshotStore.Snapshot published = snapshots.publish(fingerprint, candidate);
-        return new Built(published, fingerprint, candidate.equals(published));
+    private Snapshot publish(String fingerprint, Version version, List<SearchCandidate> verified) {
+        List<SearchCandidate> items = verified.stream().limit(SearchSnapshotStore.MAX_ITEMS)
+                .map(CourseSearchService::compact).toList();
+        return snapshots.publish(fingerprint, new Snapshot(items, version.revision(),
+                version.generation().generation()));
     }
 
     private EmbeddingService.Result embed(IndexGeneration generation, String keyword) {
@@ -285,15 +194,6 @@ public final class CourseSearchService {
         } catch (EmbeddingUnavailable | IllegalArgumentException unavailable) {
             throw new SearchExceptions.SearchUnavailable(unavailable);
         }
-    }
-
-    private boolean verifyPage(SearchSnapshotStore.Snapshot snapshot, SnapshotWindow window,
-            SearchRequest query) {
-        List<SearchCandidate> page = window.slice(snapshot.items());
-        if (page.isEmpty()) {
-            return true;
-        }
-        return verify(page, query).dropped() == 0;
     }
 
     /**
@@ -471,41 +371,22 @@ public final class CourseSearchService {
         return (page - 1L) * size;
     }
 
-    private IndexGeneration activeGeneration() {
-        return generations.active().orElseThrow(SearchExceptions.SearchUnavailable::new);
-    }
-
-    /** Current generation and revision of the searchable index, read as one version pair. */
     private Version version() {
-        IndexGeneration generation = activeGeneration();
-        long revision;
         try {
-            revision = indexRevisions.getAsLong();
+            IndexGeneration generation = generations.active().orElseThrow(SearchExceptions.SearchUnavailable::new);
+            return new Version(generation, indexRevisions.getAsLong());
         } catch (RuntimeException failure) {
             throw new SearchExceptions.SearchUnavailable(failure);
         }
-        return new Version(generation, revision);
     }
 
-    private static boolean matches(SearchSnapshotStore.Snapshot snapshot, Version version) {
+    private static boolean matches(Snapshot snapshot, Version version) {
         return snapshot.revision() == version.revision()
                 && snapshot.generation().equals(version.generation().generation());
     }
 
-    private static boolean requestedVersionMatches(String requestedIndexVersion, Version version) {
-        return requestedIndexVersion == null || requestedIndexVersion.equals(indexVersion(version));
-    }
-
-    private static String indexVersion(SearchSnapshotStore.Snapshot snapshot) {
-        return indexVersion(snapshot.generation(), snapshot.revision());
-    }
-
-    private static String indexVersion(Version version) {
-        return indexVersion(version.generation().generation(), version.revision());
-    }
-
-    private static String indexVersion(String generation, long revision) {
-        return generation + ":" + revision;
+    private static String indexVersion(Snapshot snapshot) {
+        return snapshot.generation() + ":" + snapshot.revision();
     }
 
     private static boolean sameVersion(Version left, Version right) {
@@ -513,46 +394,11 @@ public final class CourseSearchService {
                 && left.generation().generation().equals(right.generation().generation());
     }
 
-    private static Resolved resolved(Built built) {
-        return new Resolved(built.snapshot(), built.fingerprint(), built.own());
-    }
-
     private record SearchRequest(UUID categoryId, List<UUID> tags, String keyword, boolean authenticated) { }
 
     private record Version(IndexGeneration generation, long revision) { }
 
-    private record Resolved(SearchSnapshotStore.Snapshot snapshot, String fingerprint, boolean verified) {
-        private boolean matches(Version version) {
-            return CourseSearchService.matches(snapshot, version);
-        }
-    }
-
-    private record PageData(Resolved resolved, SnapshotWindow window) {
-        private long total() {
-            return resolved.snapshot().items().size();
-        }
-    }
-
-    /** One page attempt's outcome: the checked page, the next resolved scope, or a terminal stop. */
-    private record PageAttempt(PageData data, Resolved resolved) {
-        private static PageAttempt success(PageData data) {
-            return new PageAttempt(data, null);
-        }
-
-        private static PageAttempt retry(Resolved resolved) {
-            return new PageAttempt(null, resolved);
-        }
-
-        private static PageAttempt stop() {
-            return new PageAttempt(null, null);
-        }
-
-        private boolean retryable() {
-            return resolved != null;
-        }
-    }
-
-    private record Built(SearchSnapshotStore.Snapshot snapshot, String fingerprint, boolean own) { }
+    private record PageData(Snapshot snapshot, SnapshotWindow window, PageResetReason resetReason) { }
 
     private record Verified(List<SearchCandidate> items, int dropped) { }
 

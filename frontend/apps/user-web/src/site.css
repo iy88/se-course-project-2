@@ -587,8 +587,18 @@ section[id] {
 }
 
 .search-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 1rem;
   color: var(--muted);
   font-size: 0.86rem;
+}
+
+.search-reset-notice {
+  color: var(--brand-strong);
+  font-size: 0.9rem;
+  font-weight: 600;
 }
 
 .search-pagination {

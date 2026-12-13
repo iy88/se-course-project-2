@@ -1,5 +1,9 @@
 import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
-import { normalizeCourseKeyword, normalizeCourseTagIds } from "@project2/api-client";
+import {
+  type CourseSearchPage,
+  normalizeCourseKeyword,
+  normalizeCourseTagIds,
+} from "@project2/api-client";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../api";
 import type { CourseCardModel } from "../components/CourseCard";
@@ -17,6 +21,7 @@ export type CourseSearchResponse = {
   page?: number;
   size?: number;
   indexVersion?: string;
+  pageResetReason?: CourseSearchPage<CourseCardModel>["pageResetReason"];
 };
 
 type CourseSearchInput = {

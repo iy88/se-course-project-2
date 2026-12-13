@@ -10,15 +10,21 @@ import java.util.Optional;
  * fingerprint scope, replaced only by a winning index version.
  */
 final class FakeSnapshotStore implements SearchSnapshotStore {
-    private static final int MAX_ITEMS = 100;
     private final Map<String, SearchSnapshotStore.Snapshot> records = new HashMap<>();
-    private final Map<String, Integer> invalidations = new HashMap<>();
+    Runnable onHit = () -> { };
+    int renewals;
     private boolean fail;
 
     @Override
-    public Optional<SearchSnapshotStore.Snapshot> find(String fingerprint) {
+    public Optional<Snapshot> findAndRefresh(String fingerprint, long revision, String generation) {
         checkAvailable();
-        return Optional.ofNullable(records.get(fingerprint));
+        Snapshot found = records.get(fingerprint);
+        if (found == null || found.revision() != revision || !found.generation().equals(generation)) {
+            return Optional.empty();
+        }
+        renewals++;
+        onHit.run();
+        return Optional.of(found);
     }
 
     @Override
@@ -37,16 +43,6 @@ final class FakeSnapshotStore implements SearchSnapshotStore {
         return candidate.revision() > current.revision()
                 || (candidate.revision() == current.revision()
                         && !candidate.generation().equals(current.generation()));
-    }
-
-    @Override
-    public void invalidate(String fingerprint, SearchSnapshotStore.Snapshot expected) {
-        checkAvailable();
-        SearchSnapshotStore.Snapshot current = records.get(fingerprint);
-        if (current != null && current.equals(bounded(expected))) {
-            records.remove(fingerprint);
-        }
-        invalidations.merge(fingerprint, 1, Integer::sum);
     }
 
     private void checkAvailable() {
@@ -80,9 +76,5 @@ final class FakeSnapshotStore implements SearchSnapshotStore {
 
     int records() {
         return records.size();
-    }
-
-    int invalidations() {
-        return invalidations.values().stream().mapToInt(Integer::intValue).sum();
     }
 }

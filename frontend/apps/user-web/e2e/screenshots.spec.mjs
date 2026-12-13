@@ -350,6 +350,7 @@ for (const signedIn of [true, false]) {
     await expect(currentPage).toHaveText("1");
     await expect(page.locator(".search-summary")).toContainText("可翻 30 门课程");
     await expect(firstTitle).toHaveText("应用统计新版 1");
+    await expect(page.getByText("搜索结果已更新，已返回第 1 页")).toBeVisible();
     await capture(page, `45-search-reindexed-page-1-${visitor}`);
     await capture(page, `45-search-reindexed-page-1-${visitor}-narrow`, narrow);
 
@@ -372,5 +373,12 @@ for (const signedIn of [true, false]) {
     await expect(currentPage).toHaveText("4");
     await expect(firstTitle).toHaveText("应用统计过期后 37");
     await capture(page, `48-search-expired-page-4-${visitor}`);
+
+    discovery.reindex([], { warm: true });
+    await page.getByRole("button", { name: "上一页" }).click();
+    await expect(page.getByText("搜索结果已更新，已返回第 1 页")).toBeVisible();
+    await expect(page.getByText("没有找到符合条件的课程。")).toBeVisible();
+    await capture(page, `49-search-reindexed-empty-${visitor}`);
+    await capture(page, `49-search-reindexed-empty-${visitor}-narrow`, narrow);
   });
 }

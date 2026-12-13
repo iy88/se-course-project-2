@@ -305,7 +305,7 @@ function readKeywordQuery(url) {
   };
 }
 
-function fulfillKeywordPage(route, ranking, page, size, indexVersion) {
+function fulfillKeywordPage(route, ranking, page, size, indexVersion, pageResetReason) {
   const start = (page - 1) * size;
   return route.fulfill({
     json: {
@@ -315,6 +315,7 @@ function fulfillKeywordPage(route, ranking, page, size, indexVersion) {
       total: ranking.length,
       hasNext: start + size < ranking.length,
       indexVersion,
+      pageResetReason,
     },
   });
 }
@@ -325,14 +326,25 @@ async function keywordSearch(context, route, url, keyword, authenticated) {
     return invalid(route, query.error);
   }
   const sentVersion = route.request().headers()["x-course-index-version"];
-  const effectivePage =
-    sentVersion === undefined || sentVersion === context.indexVersion ? query.page : 1;
+  const pageResetReason = !sentVersion
+    ? "MISSING_INDEX_VERSION"
+    : sentVersion !== context.indexVersion
+      ? "INDEX_VERSION_CHANGED"
+      : undefined;
+  const effectivePage = pageResetReason ? 1 : query.page;
   const ranking = rankingFor(context, keyword, query, authenticated);
   const lastPage = Math.max(1, Math.ceil(ranking.length / query.size));
   if (effectivePage > lastPage) {
     return invalid(route, "请求页超出可翻范围。");
   }
-  return fulfillKeywordPage(route, ranking, effectivePage, query.size, context.indexVersion);
+  return fulfillKeywordPage(
+    route,
+    ranking,
+    effectivePage,
+    query.size,
+    context.indexVersion,
+    pageResetReason,
+  );
 }
 
 function listAuthenticatedCatalogue(route, url, matched) {

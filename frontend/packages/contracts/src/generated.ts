@@ -1627,7 +1627,7 @@ export interface paths {
         };
         /**
          * Public course search
-         * @description Blank keyword uses cursor/limit and returns items and optional nextCursor. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. It checks the index revision and model generation, automatically retrieves and caches a fresh ranking on a cache miss, and checks visibility and source versions on the requested page. Rankings contain at most 100 courses and expire after 300 seconds without renewal. For paging from an earlier index version, the same response contains page 1 and the current indexVersion. A cache miss with an unchanged index version preserves the requested page.
+         * @description Blank keyword uses cursor/limit and returns items and optional nextCursor. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. PostgreSQL supplies the current index revision and model generation on every request. A matching Redis ranking is sliced directly and its 300-second TTL is renewed. A miss rebuilds a verified ranking of at most 100 distinct courses. Only a matching request version preserves the requested page, even on a cache miss. Otherwise use the returned first page without another request.
          */
         get: operations["searchPublicCourses"];
         put?: never;
@@ -1647,7 +1647,7 @@ export interface paths {
         };
         /**
          * C-02 session course search
-         * @description Blank keyword keeps session page/size browsing. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. It checks the index revision and model generation, automatically retrieves and caches a fresh ranking on a cache miss, and checks visibility and source versions on the requested page. Rankings contain at most 100 courses and expire after 300 seconds without renewal. For paging from an earlier index version, the same response contains page 1 and the current indexVersion. A cache miss with an unchanged index version preserves the requested page.
+         * @description Blank keyword keeps session page/size browsing. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. PostgreSQL supplies the current index revision and model generation on every request. A matching Redis ranking is sliced directly and its 300-second TTL is renewed. A miss rebuilds a verified ranking of at most 100 distinct courses. Only a matching request version preserves the requested page, even on a cache miss. Otherwise use the returned first page without another request.
          */
         get: operations["searchCourses"];
         put?: never;
@@ -3309,6 +3309,11 @@ export interface components {
                 excerpt: string;
             };
         };
+        /**
+         * @description MISSING_INDEX_VERSION starts at page 1, including first requests. INDEX_VERSION_CHANGED restarts at page 1 and notifies the user. Omitted on matching versions and directory pages.
+         * @enum {string}
+         */
+        CoursePageResetReason: "MISSING_INDEX_VERSION" | "INDEX_VERSION_CHANGED";
         CourseSearchResult: {
             /** Format: uuid */
             courseId: string;
@@ -7109,7 +7114,7 @@ export interface operations {
                 size?: components["parameters"]["PageSize"];
             };
             header?: {
-                /** @description For keyword paging, the indexVersion returned by the previous successful response for the same query. If it differs from the current index version, the server returns page 1 of the current ranking. Omit it for a direct request to any valid page. */
+                /** @description For a keyword search, repeat the previous indexVersion for the same query and audience to request another page. A missing or stale version always returns page 1 with the requested size, current indexVersion and pageResetReason. Ignored for directory browsing. */
                 "X-Course-Index-Version"?: string;
             };
             path?: never;
@@ -7136,10 +7141,11 @@ export interface operations {
                         hasNext: boolean;
                         /** @description Opaque index version for keyword paging. */
                         indexVersion: string;
+                        pageResetReason?: components["schemas"]["CoursePageResetReason"];
                     };
                 };
             };
-            /** @description INVALID_REQUEST for incompatible paging modes, malformed parameters, or a page beyond the ranking. An empty ranking permits page 1 only. */
+            /** @description INVALID_REQUEST for incompatible paging modes, malformed parameters, or an out-of-range page with a matching index version. An empty ranking permits page 1 only. */
             400: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7173,7 +7179,7 @@ export interface operations {
                 size?: components["parameters"]["PageSize"];
             };
             header?: {
-                /** @description For keyword paging, the indexVersion returned by the previous successful response for the same query. If it differs from the current index version, the server returns page 1 of the current ranking. Omit it for a direct request to any valid page. */
+                /** @description For a keyword search, repeat the previous indexVersion for the same query and audience to request another page. A missing or stale version always returns page 1 with the requested size, current indexVersion and pageResetReason. Ignored for directory browsing. */
                 "X-Course-Index-Version"?: string;
             };
             path?: never;
@@ -7197,10 +7203,11 @@ export interface operations {
                         hasNext: boolean;
                         /** @description Opaque index version for keyword paging. Omitted for directory browsing. */
                         indexVersion?: string;
+                        pageResetReason?: components["schemas"]["CoursePageResetReason"];
                     };
                 };
             };
-            /** @description INVALID_REQUEST for incompatible paging modes, malformed parameters, or a page beyond the ranking. An empty ranking permits page 1 only. */
+            /** @description INVALID_REQUEST for incompatible paging modes, malformed parameters, or an out-of-range page with a matching index version. An empty ranking permits page 1 only. */
             400: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
