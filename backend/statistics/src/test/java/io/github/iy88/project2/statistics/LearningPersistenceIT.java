@@ -15,10 +15,15 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -53,6 +58,7 @@ class LearningPersistenceIT {
             UUID course = UUID.randomUUID();
             UUID content = UUID.randomUUID();
             UUID section = UUID.randomUUID();
+            UUID material = UUID.randomUUID();
             UUID student = UUID.randomUUID();
             UUID teacher = UUID.randomUUID();
             var courses = mock(CoursePorts.class);
@@ -62,16 +68,24 @@ class LearningPersistenceIT {
             var facts = mock(LearningPorts.MaterialOpenFacts.class);
             when(facts.readCommitted(any(), any(Integer.class))).thenReturn(new LearningPorts.MaterialOpenPage(
                     List.of(new LearningPorts.MaterialOpen(UUID.randomUUID(), UUID.randomUUID(), student,
-                            LearningPorts.ActorRole.STUDENT, true, Instant.now(), UUID.randomUUID(),
+                            LearningPorts.ActorRole.STUDENT, true, Instant.now(), material,
                             UUID.randomUUID(), UUID.randomUUID(),
                             LearningPorts.MaterialSource.COURSE_PAGE, course, content, section)),
                     null));
+            var titles = mock(LearningPorts.CourseRecordTitles.class);
+            when(titles.readCurrentTitles(any(), anyList(), anyList())).thenReturn(new LearningPorts.CourseTitles(
+                    Map.of(course, "数据结构"),
+                    Map.of(new LearningPorts.SectionKey(course, section), "第一个概念")));
+            var materialTitles = mock(LearningPorts.MaterialRecordTitles.class);
+            when(materialTitles.readCurrentTitles(any(), anyList())).thenReturn(Map.of(material, "讲义.pdf"));
 
-            try (var context = context(source, courses, facts)) {
+            try (var context = context(source, courses, facts, titles, materialTitles)) {
                 var visits = context.getBean(LearningVisits.class);
                 var counts = context.getBean(CourseStudentCounts.class);
                 var statistics = context.getBean(LearningStatistics.class);
                 var projector = context.getBean(MaterialOpenProjector.class);
+                var records = context.getBean(PersonalLearningRecords.class);
+                var jdbc = new JdbcTemplate(source);
 
                 UUID studentVisit = UUID.randomUUID();
                 visits.confirm(student, AccessLevel.STUDENT,
@@ -89,6 +103,10 @@ class LearningPersistenceIT {
                         new LearningViews.VisitRequest(UUID.randomUUID(), course, UUID.randomUUID(), null)))
                         .isInstanceOfSatisfying(LearningFailure.class,
                                 failure -> assertThat(failure.code()).isEqualTo("COURSE_CONTENT_CHANGED"));
+                assertThatThrownBy(() -> visits.confirm(student, AccessLevel.STUDENT,
+                        new LearningViews.VisitRequest(UUID.randomUUID(), course, content, UUID.randomUUID())))
+                        .isInstanceOfSatisfying(LearningFailure.class,
+                                failure -> assertThat(failure.code()).isEqualTo("SECTION_NOT_FOUND"));
 
                 assertThat(counts.courseCount(course).items().getFirst().studentCount()).isEqualTo(1);
                 assertThat(counts.sectionCounts(List.of(section)).items().getFirst().studentCount()).isEqualTo(1);
@@ -98,20 +116,64 @@ class LearningPersistenceIT {
                 assertThat(projector.projectPending()).isZero();
 
                 Instant to = Instant.now().plusSeconds(60);
-                var aggregates = statistics.read("course", course, to.minusSeconds(3600), to);
-                assertThat(aggregates.object().studentsTotal()).isEqualTo(1);
-                assertThat(aggregates.activeStudents()).isEqualTo(1);
-                assertThat(aggregates.courseVisits()).isEqualTo(1);
-                assertThat(aggregates.sectionVisits()).isEqualTo(1);
-                assertThat(aggregates.materialVisits()).isEqualTo(1);
+                var overview = statistics.overview(to.minusSeconds(3600), to);
+                assertThat(overview.activeStudents()).isEqualTo(1);
+                assertThat(overview.courseVisits()).isEqualTo(1);
+                assertThat(overview.sectionVisits()).isEqualTo(1);
+                assertThat(overview.materialVisits()).isEqualTo(1);
+                assertThat(overview.daily()).isNotEmpty();
+                var object = statistics.object("course", course, to.minusSeconds(3600), to);
+                assertThat(object.studentsTotal()).isEqualTo(1);
+                assertThat(object.visitsInPeriod()).isEqualTo(1);
+                assertThat(object.daily()).isNotEmpty();
+
+                var personal = records.read(student, null, null);
+                assertThat(personal.courses()).hasSize(1);
+                assertThat(personal.courses().getFirst().title()).isEqualTo("数据结构");
+                assertThat(personal.courses().getFirst().sections().getFirst().title()).isEqualTo("第一个概念");
+                assertThat(personal.courses().getFirst().materials().getFirst().title()).isEqualTo("讲义.pdf");
+
+                assertConcurrentConfirmationIsIdempotent(visits, jdbc, student, course, content, section);
             }
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
     }
 
+    /** Two transactions confirm the same visit at once; one row must remain and neither must fail. */
+    private static void assertConcurrentConfirmationIsIdempotent(LearningVisits visits, JdbcTemplate jdbc,
+            UUID student, UUID course, UUID content, UUID section) throws Exception {
+        UUID visitId = UUID.randomUUID();
+        var request = new LearningViews.VisitRequest(visitId, course, content, section);
+        var latch = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Throwable>> futures = new ArrayList<>();
+            for (int index = 0; index < 2; index++) {
+                futures.add(pool.submit(() -> {
+                    latch.await();
+                    try {
+                        visits.confirm(student, AccessLevel.STUDENT, request);
+                        return null;
+                    } catch (Throwable failure) {
+                        return failure;
+                    }
+                }));
+            }
+            latch.countDown();
+            for (Future<Throwable> future : futures) {
+                assertThat(future.get()).as("concurrent confirmation failure").isNull();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.learning_visit WHERE visit_id = ?",
+                Integer.class, visitId)).isEqualTo(1);
+    }
+
     private static AnnotationConfigApplicationContext context(PGSimpleDataSource source, CoursePorts courses,
-            LearningPorts.MaterialOpenFacts facts) {
+            LearningPorts.MaterialOpenFacts facts, LearningPorts.CourseRecordTitles titles,
+            LearningPorts.MaterialRecordTitles materialTitles) {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("learning-it", Map.of(
                 "spring.flyway.enabled", "false",
@@ -120,8 +182,11 @@ class LearningPersistenceIT {
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(CoursePorts.class, () -> courses);
         context.registerBean(LearningPorts.MaterialOpenFacts.class, () -> facts);
-        context.register(JpaIntegrationConfiguration.class, LearningRepository.class, LearningVisits.class,
-                CourseStudentCounts.class, LearningStatistics.class, MaterialOpenProjector.class);
+        context.registerBean(LearningPorts.CourseRecordTitles.class, () -> titles);
+        context.registerBean(LearningPorts.MaterialRecordTitles.class, () -> materialTitles);
+        context.register(JpaIntegrationConfiguration.class, LearningRepository.class, LearningVisitStore.class, LearningVisits.class,
+                CourseStudentCounts.class, LearningStatistics.class, MaterialOpenProjector.class,
+                PersonalLearningRecords.class);
         context.refresh();
         return context;
     }

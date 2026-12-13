@@ -3,7 +3,6 @@ package io.github.iy88.project2.feedback;
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -11,66 +10,68 @@ import java.util.UUID;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-/** Submits feedback with the evidence snapshot, idempotent receipt, and handler assignment. */
+/** Submits feedback idempotently; the write itself commits in one transaction owned by the writer. */
 @Service
 public class FeedbackSubmissions {
+    static final String NO_MAINTAINER = "NO_ELIGIBLE_MAINTAINER";
     private static final int DESCRIPTION_MAX_LENGTH = 2000;
     private static final int IDEMPOTENCY_KEY_MAX_LENGTH = 200;
-    private static final String NO_MAINTAINER = "NO_ELIGIBLE_MAINTAINER";
 
-    private final FeedbackRepository feedbacks;
+    private final FeedbackSubmissionStore store;
+    private final FeedbackSubmissionWriter writer;
     private final FeedbackTargets targets;
 
-    FeedbackSubmissions(FeedbackRepository feedbacks, FeedbackTargets targets) {
-        this.feedbacks = feedbacks;
+    public FeedbackSubmissions(FeedbackSubmissionStore store, FeedbackSubmissionWriter writer,
+            FeedbackTargets targets) {
+        this.store = store;
+        this.writer = writer;
         this.targets = targets;
     }
 
-    @Transactional
+    /**
+     * Not transactional on purpose: a concurrent duplicate aborts the inserting transaction, so the
+     * recovery read must open its own transaction.
+     */
     public FeedbackViews.FeedbackSubmitResult submit(UUID actorId, AccessLevel accessLevel, String idempotencyKey,
             FeedbackCommands.SubmitFeedback input) {
         String key = requireIdempotencyKey(idempotencyKey);
-        ParsedSubmission parsed = parse(input);
-        String payloadHash = targets.payloadHash(parsed.type(), parsed.targetId(), parsed.description(),
-                parsed.courseId(), parsed.contentId(), input.relatedMaterials());
+        FeedbackDraft draft = parse(input);
+        String payloadHash = targets.payloadHash(draft.type(), draft.targetId(), draft.description(),
+                draft.courseId(), draft.contentId(), input.relatedMaterials());
 
-        var earlier = feedbacks.findSubmission(actorId, key);
+        var earlier = store.findSubmission(actorId, key);
         if (earlier.isPresent()) {
             return replay(earlier.get(), payloadHash);
         }
 
-        FeedbackPorts.Evidence evidence = targets.resolve(actorId, parsed.type(), parsed.targetId(),
-                parsed.courseId(), parsed.contentId(), targets.requestedMaterials(input));
+        FeedbackPorts.Evidence evidence = targets.resolve(actorId, draft.type(), draft.targetId(), draft.courseId(),
+                draft.contentId(), targets.requestedMaterials(input));
         List<FeedbackViews.FeedbackRelatedMaterial> materials = targets.authorizedMaterials(evidence);
-        String fingerprint = targets.evidenceFingerprint(parsed.type(), evidence, materials);
-        var duplicate = feedbacks.findByBusinessKey(actorId, fingerprint, parsed.type());
-        if (duplicate.isPresent()) {
-            throw FeedbackFailure.alreadySubmitted(duplicate.get().id(), duplicate.get().stage().wireValue());
-        }
-
-        FeedbackViews.FeedbackAssignee assignee = targets.maintainer(evidence);
-        String transferReason = assignee == null ? NO_MAINTAINER : null;
-        Instant now = Instant.now();
-        var draft = new FeedbackEntity.Draft(actorId, evidence.target(), evidence.label(), evidence.fileId(),
-                parsed.type(), parsed.description(), now);
-        var feedback = FeedbackEntity.create(UUID.randomUUID(), draft, assignee, transferReason, fingerprint, key,
-                payloadHash);
+        String fingerprint = targets.evidenceFingerprint(draft.type(), evidence, materials);
         try {
-            feedbacks.add(feedback);
+            return writer.create(actorId, accessLevel, key, payloadHash, draft, evidence, fingerprint, materials);
         } catch (DataIntegrityViolationException race) {
-            return resolveRace(actorId, key, payloadHash, fingerprint, parsed.type());
+            return resolveRace(actorId, key, payloadHash, fingerprint, draft.type());
         }
-        feedbacks.addRelatedMaterials(feedback.id(), materials);
-        feedbacks.addEvent(FeedbackEventEntity.record(feedback.id(), FeedbackEventEntity.Kind.SUBMITTED,
-                targets.actor(actorId, FeedbackTargets.roleOf(accessLevel)), null, FeedbackStage.PENDING, null,
-                feedback.revision(), now));
-        return feedback.submissionReceipt();
+    }
+
+    private FeedbackViews.FeedbackSubmitResult resolveRace(UUID actorId, String key, String payloadHash,
+            String fingerprint, FeedbackType type) {
+        var stored = store.findSubmission(actorId, key).or(() -> store.findByBusinessKey(actorId, fingerprint, type));
+        if (stored.isEmpty()) {
+            throw new FeedbackFailure(409, "FEEDBACK_ALREADY_SUBMITTED", "你已提交过同一反馈，可查看原反馈记录。");
+        }
+        FeedbackEntity feedback = stored.get();
+        if (key.equals(feedback.submissionIdempotencyKey())) {
+            return replay(feedback, payloadHash);
+        }
+        throw FeedbackFailure.alreadySubmitted(feedback.id(), feedback.stage().wireValue());
     }
 
     private static String requireIdempotencyKey(String idempotencyKey) {
-        if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > IDEMPOTENCY_KEY_MAX_LENGTH) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()
+                || idempotencyKey.length() > IDEMPOTENCY_KEY_MAX_LENGTH) {
             throw new FeedbackFailure(400, "INVALID_REQUEST", "请提供 Idempotency-Key 请求头。",
                     Map.of("fields", List.of("Idempotency-Key")));
         }
@@ -85,21 +86,7 @@ public class FeedbackSubmissions {
         return feedback.submissionReceipt();
     }
 
-    private FeedbackViews.FeedbackSubmitResult resolveRace(UUID actorId, String key, String payloadHash,
-            String fingerprint, FeedbackType type) {
-        var stored = feedbacks.findSubmission(actorId, key)
-                .or(() -> feedbacks.findByBusinessKey(actorId, fingerprint, type));
-        if (stored.isEmpty()) {
-            throw new FeedbackFailure(409, "FEEDBACK_ALREADY_SUBMITTED", "你已提交过同一反馈，可查看原反馈记录。");
-        }
-        FeedbackEntity feedback = stored.get();
-        if (key.equals(feedback.submissionIdempotencyKey())) {
-            return replay(feedback, payloadHash);
-        }
-        throw FeedbackFailure.alreadySubmitted(feedback.id(), feedback.stage().wireValue());
-    }
-
-    private static ParsedSubmission parse(FeedbackCommands.SubmitFeedback input) {
+    private static FeedbackDraft parse(FeedbackCommands.SubmitFeedback input) {
         if (input == null) {
             throw FeedbackFailure.input("targetType");
         }
@@ -107,13 +94,14 @@ public class FeedbackSubmissions {
         if (input.targetId() == null) {
             throw FeedbackFailure.input("targetId");
         }
-        String description = requireDescription(input.description());
-        requireTargetContext(type, input);
-        requireRelatedMaterials(type, input.relatedMaterials());
-        return new ParsedSubmission(type, input.targetId(), description, input.courseId(), input.contentId());
+        String description = description(input.description());
+        requireContentTarget(type, input.contentId());
+        requireCourseTarget(type, input.courseId());
+        validateMaterials(type, input.relatedMaterials());
+        return new FeedbackDraft(type, input.targetId(), description, input.courseId(), input.contentId());
     }
 
-    private static String requireDescription(String raw) {
+    private static String description(String raw) {
         String description = raw == null ? "" : raw.strip();
         if (description.isEmpty() || description.length() > DESCRIPTION_MAX_LENGTH) {
             throw FeedbackFailure.input("description");
@@ -121,17 +109,19 @@ public class FeedbackSubmissions {
         return description;
     }
 
-    private static void requireTargetContext(FeedbackType type, FeedbackCommands.SubmitFeedback input) {
-        if (type != FeedbackType.MATERIAL_CONTENT && input.contentId() == null) {
+    private static void requireContentTarget(FeedbackType type, UUID contentId) {
+        if (type != FeedbackType.MATERIAL_CONTENT && contentId == null) {
             throw FeedbackFailure.input("contentId");
         }
-        boolean needsCourse = type == FeedbackType.CHAPTER_METADATA || type == FeedbackType.SECTION_CONTENT;
-        if (needsCourse && input.courseId() == null) {
+    }
+
+    private static void requireCourseTarget(FeedbackType type, UUID courseId) {
+        if ((type == FeedbackType.CHAPTER_METADATA || type == FeedbackType.SECTION_CONTENT) && courseId == null) {
             throw FeedbackFailure.input("courseId");
         }
     }
 
-    private static void requireRelatedMaterials(FeedbackType type, List<FeedbackCommands.RelatedMaterial> materials) {
+    private static void validateMaterials(FeedbackType type, List<FeedbackCommands.RelatedMaterial> materials) {
         if (materials == null) {
             return;
         }
@@ -144,7 +134,4 @@ public class FeedbackSubmissions {
             }
         }
     }
-
-    private record ParsedSubmission(FeedbackType type, UUID targetId, String description, UUID courseId,
-            UUID contentId) { }
 }

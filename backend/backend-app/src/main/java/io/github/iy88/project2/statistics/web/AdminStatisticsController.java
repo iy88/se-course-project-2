@@ -1,13 +1,17 @@
 package io.github.iy88.project2.statistics.web;
 
-import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.feedback.FeedbackStatistics;
 import io.github.iy88.project2.feedback.stats.FeedbackMetrics;
 import io.github.iy88.project2.http.ApiAccess;
+import io.github.iy88.project2.statistics.LearningStatistics;
 import io.github.iy88.project2.statistics.LearningViews;
 import io.github.iy88.project2.statistics.StatisticsOverview;
+import io.github.iy88.project2.statistics.StatisticsPeriods;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,60 +19,79 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** ST-05 administrator statistics. Reads one consistent snapshot of every aggregate section. */
+/** ST-05 administrator statistics: learning overview, correction metrics, and one object's reach. */
 @RestController
 @RequestMapping("/api/v1/admin/statistics")
 @ApiAccess(value = ApiAccess.Mode.SESSION, minimum = AccessLevel.ADMIN)
 public class AdminStatisticsController {
-    private final StatisticsOverview statistics;
+    private final StatisticsOverview overview;
+    private final LearningStatistics learning;
+    private final FeedbackStatistics feedback;
 
-    public AdminStatisticsController(StatisticsOverview statistics) {
-        this.statistics = statistics;
+    public AdminStatisticsController(StatisticsOverview overview, LearningStatistics learning,
+            FeedbackStatistics feedback) {
+        this.overview = overview;
+        this.learning = learning;
+        this.feedback = feedback;
     }
 
     @GetMapping
-    AdminStatisticsView read(@RequestParam(required = false) String period,
-            @RequestParam(required = false) String objectType, @RequestParam(required = false) UUID objectId) {
-        StatisticsOverview.View view = statistics.read(period, objectType, objectId);
-        return new AdminStatisticsView(object(view.learning().object()), feedback(view.feedback()),
-                new LearningMetrics(view.learning().activeStudents(), view.learning().courseVisits(),
-                        view.learning().sectionVisits(), view.learning().materialVisits(), 0),
-                llm(view.llm()), view.asOf());
+    LearningOverviewView overview(@RequestParam(required = false) String period) {
+        LearningViews.LearningOverview view = overview.read(period);
+        return new LearningOverviewView(view.activeStudents(), view.courseVisits(), view.sectionVisits(),
+                view.materialVisits(), view.from(), view.to(), view.asOf(), view.daily().stream()
+                        .map(bucket -> new DailyLearningView(bucket.bucketFrom(), bucket.bucketTo(),
+                                bucket.activeStudents(), bucket.courseVisits(), bucket.sectionVisits(),
+                                bucket.materialVisits()))
+                        .toList());
     }
 
-    private static ObjectMetrics object(LearningViews.ObjectAggregate object) {
-        return object == null ? null : new ObjectMetrics(object.objectType(), object.objectId(),
-                object.studentsTotal(), object.visitsInPeriod());
+    @GetMapping("/feedback")
+    FeedbackStatisticsView feedback(@RequestParam(required = false) String period) {
+        Duration window = StatisticsPeriods.of(period);
+        Instant to = Instant.now();
+        FeedbackStatistics.View view = feedback.read(to.minus(window), to);
+        FeedbackMetrics.Snapshot totals = view.totals();
+        return new FeedbackStatisticsView(totals.total(), totals.pending(), totals.inProgress(), totals.replied(),
+                totals.avgReplySeconds(), totals.disputeCount(), totals.fallbackCount(), view.from(), view.to(),
+                view.asOf(), view.daily().stream()
+                        .map(bucket -> new DailyFeedbackView(bucket.bucketFrom(), bucket.bucketTo(),
+                                bucket.submitted(), bucket.replied()))
+                        .toList());
     }
 
-    private static FeedbackMetricsView feedback(FeedbackMetrics.Snapshot snapshot) {
-        return new FeedbackMetricsView(snapshot.total(), snapshot.pending(), snapshot.inProgress(), snapshot.replied(),
-                snapshot.avgReplySeconds(), snapshot.disputeCount(), snapshot.fallbackCount());
+    @GetMapping("/objects")
+    ObjectStatisticsView objects(@RequestParam(required = false) String period,
+            @RequestParam String objectType, @RequestParam UUID objectId) {
+        Duration window = StatisticsPeriods.of(period);
+        Instant to = Instant.now();
+        LearningViews.ObjectStatistics view = learning.object(objectType, objectId, to.minus(window), to);
+        return new ObjectStatisticsView(view.objectType(), view.objectId(), view.studentsTotal(),
+                view.visitsInPeriod(), view.from(), view.to(), view.asOf(), view.daily().stream()
+                        .map(bucket -> new DailyObjectView(bucket.bucketFrom(), bucket.bucketTo(), bucket.visits()))
+                        .toList());
     }
 
-    private static LlmMetrics llm(ModelUsagePort.Summary summary) {
-        ModelUsagePort.UsageTotals totals = summary.totals();
-        return new LlmMetrics(totals.preparedCount(), totals.sentCount(), totals.succeededCount(), totals.failedCount(),
-                totals.unknownOutcomeCount(), totals.retryCount(), totals.knownTokensIn(), totals.knownTokensOut(),
-                totals.knownTotalTokens(), totals.unknownUsageCount());
+    record LearningOverviewView(long activeStudents, long courseVisits, long sectionVisits, long materialVisits,
+            Instant from, Instant to, Instant asOf, List<DailyLearningView> daily) {
     }
 
-    record AdminStatisticsView(ObjectMetrics object, FeedbackMetricsView feedback, LearningMetrics learning,
-            LlmMetrics llm, Instant asOf) {
+    record DailyLearningView(Instant bucketFrom, Instant bucketTo, long activeStudents, long courseVisits,
+            long sectionVisits, long materialVisits) {
     }
 
-    record ObjectMetrics(String objectType, UUID objectId, long studentsTotal, long visitsInPeriod) {
+    record FeedbackStatisticsView(long total, long pending, long inProgress, long replied, Long avgReplySeconds,
+            long disputeCount, long fallbackCount, Instant from, Instant to, Instant asOf,
+            List<DailyFeedbackView> daily) {
     }
 
-    record FeedbackMetricsView(long total, long pending, long inProgress, long replied, Long avgReplySeconds,
-            long disputeCount, long fallbackCount) {
+    record DailyFeedbackView(Instant bucketFrom, Instant bucketTo, long submitted, long replied) {
     }
 
-    record LearningMetrics(long activeStudents, long courseVisits, long sectionVisits, long materialVisits,
-            int questions) {
+    record ObjectStatisticsView(String objectType, UUID objectId, long studentsTotal, long visitsInPeriod,
+            Instant from, Instant to, Instant asOf, List<DailyObjectView> daily) {
     }
 
-    record LlmMetrics(long prepared, long calls, long succeeded, long failed, long unknown, long retried,
-            Long tokensIn, Long tokensOut, Long totalTokens, long unknownUsage) {
+    record DailyObjectView(Instant bucketFrom, Instant bucketTo, long visits) {
     }
 }

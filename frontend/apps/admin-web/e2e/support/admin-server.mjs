@@ -20,7 +20,12 @@ import {
   inbox as listFeedbackInbox,
   seedFeedback,
 } from "./feedback-api.mjs";
-import { read as readStatistics, STATISTICS_OBJECT_IDS } from "./statistics-api.mjs";
+import {
+  feedback as readFeedbackStatistics,
+  learning as readLearningStatistics,
+  objects as readObjectStatistics,
+  STATISTICS_OBJECT_IDS,
+} from "./statistics-api.mjs";
 
 export const MOCK_ENTRY_TOKEN = "admin-entry-token";
 export const MOCK_PASSWORD = "mock-pass-1234";
@@ -584,7 +589,9 @@ const routes = [
   ["POST", /^\/admin\/teacher-applications\/([0-9a-f-]+)\/(approve|reject)$/, decide],
   ["GET", /^\/admin\/llm-calls\/summary$/, modelUsageSummary],
   ["GET", /^\/admin\/llm-calls$/, listModelCalls],
-  ["GET", /^\/admin\/statistics$/, readStatistics],
+  ["GET", /^\/admin\/statistics$/, readLearningStatistics],
+  ["GET", /^\/admin\/statistics\/feedback$/, readFeedbackStatistics],
+  ["GET", /^\/admin\/statistics\/objects$/, readObjectStatistics],
   ["GET", /^\/feedback-inbox$/, listFeedbackInbox],
   ["GET", /^\/feedbacks\/([0-9a-f-]+)$/, feedbackDetail],
   ["POST", /^\/feedbacks\/([0-9a-f-]+)\/assignment$/, assignFeedback],

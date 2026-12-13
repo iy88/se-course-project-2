@@ -188,7 +188,7 @@ test("模型用量与反馈处理", async ({ page }) => {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
   const calls = page.getByRole("table", { name: "模型调用明细" });
-  await page.goto("/model-usage");
+  await page.goto("/statistics/model-usage");
   await calls.waitFor();
   await shot(page, "34-model-usage-summary");
 
@@ -224,8 +224,25 @@ test("管理端统计", async ({ page }) => {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
   await page.goto("/statistics");
-  await page.getByText(/统计读取时间/).waitFor();
+  await page.getByRole("heading", { name: "统计概览" }).waitFor();
   await shot(page, "38-statistics-desktop");
+
+  await page.goto("/statistics/learning");
+  await page.getByRole("heading", { name: "学习统计" }).waitFor();
+  await page.locator("figure.daily-chart").first().waitFor();
+  await shot(page, "40-statistics-learning");
+
+  await page.goto("/statistics/feedback");
+  await page.getByRole("heading", { name: "纠错统计" }).waitFor();
+  await page.getByText("1.5 小时").waitFor();
+  await shot(page, "41-statistics-feedback");
+
+  await page.goto(
+    `/statistics/objects?objectType=course&objectId=${server.statisticsObjectIds.course}`,
+  );
+  await page.getByRole("heading", { name: "对象统计" }).waitFor();
+  await page.getByText("128").waitFor();
+  await shot(page, "42-statistics-objects");
 });
 
 async function invitationCancellation(page) {
@@ -283,7 +300,11 @@ test.describe("移动端管理界面", () => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
     await page.goto("/statistics");
-    await page.getByText(/统计读取时间/).waitFor();
+    await page.getByRole("heading", { name: "统计概览" }).waitFor();
     await shot(page, "39-statistics-mobile");
+
+    await page.goto("/statistics/learning");
+    await page.getByRole("heading", { name: "学习统计" }).waitFor();
+    await shot(page, "43-statistics-learning-mobile");
   });
 });

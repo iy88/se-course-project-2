@@ -41,7 +41,9 @@ class FeedbackSubmissionsTest {
 
     @BeforeEach
     void setUp() {
-        submissions = new FeedbackSubmissions(feedbacks, new FeedbackTargets(evidencePorts(evidence), actors));
+        var targets = new FeedbackTargets(evidencePorts(evidence), actors);
+        submissions = new FeedbackSubmissions(new FeedbackSubmissionStore(feedbacks),
+                new FeedbackSubmissionWriter(feedbacks, targets), targets);
         when(actors.find(any())).thenReturn(Optional.empty());
         when(actors.find(MAINTAINER)).thenReturn(Optional.of(
                 new FeedbackActors.Actor(MAINTAINER, "李老师", "teacher")));
@@ -83,7 +85,9 @@ class FeedbackSubmissionsTest {
 
     @Test
     void reportsUnavailableWhenTheEvidencePortIsMissing() {
-        var withoutEvidence = new FeedbackSubmissions(feedbacks, new FeedbackTargets(emptyEvidencePorts(), actors));
+        var targets = new FeedbackTargets(emptyEvidencePorts(), actors);
+        var withoutEvidence = new FeedbackSubmissions(new FeedbackSubmissionStore(feedbacks),
+                new FeedbackSubmissionWriter(feedbacks, targets), targets);
 
         assertThatThrownBy(() -> withoutEvidence.submit(ACTOR, AccessLevel.STUDENT, IDEMPOTENCY_KEY,
                 sectionFeedback())).isInstanceOfSatisfying(FeedbackFailure.class, failure -> {

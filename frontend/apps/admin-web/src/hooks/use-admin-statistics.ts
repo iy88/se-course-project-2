@@ -1,9 +1,7 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   api,
-  isUuid,
-  type StatisticsFilters,
+  type ObjectStatisticsQuery,
   type StatisticsObjectType,
   type StatisticsPeriod,
 } from "../api";
@@ -16,91 +14,52 @@ export const statisticsObjectTypes: readonly StatisticsObjectType[] = [
   "material",
 ];
 
-export const defaultStatisticsFilters: StatisticsFilters = { period: "7d" };
+const statisticsRoot = "statistics";
 
-/** Raw form input; the page decides whether the object dimension is usable. */
-export type StatisticsFilterInput = {
-  period: StatisticsPeriod;
-  objectType?: StatisticsObjectType;
-  objectId?: string;
-};
-
-/** Drops blank object filters so the request carries only a selected dimension. */
-export function submittedStatisticsFilters(filters: StatisticsFilters) {
-  return {
-    period: filters.period,
-    ...(filters.objectType ? { objectType: filters.objectType } : {}),
-    ...(filters.objectId ? { objectId: filters.objectId } : {}),
-  };
+/**
+ * Every statistics read has its own query, so one failing endpoint only replaces the block that
+ * read it. `requestRevision` forces a fresh read even when the filters did not change.
+ */
+export function learningStatisticsQueryKey(period: StatisticsPeriod, requestRevision: number) {
+  return protectedQueryKey(statisticsRoot, "learning", period, requestRevision);
 }
 
-export function adminStatisticsQueryKey(filters: StatisticsFilters, requestRevision: number) {
-  return protectedQueryKey("statistics", submittedStatisticsFilters(filters), requestRevision);
+export function feedbackStatisticsQueryKey(period: StatisticsPeriod, requestRevision: number) {
+  return protectedQueryKey(statisticsRoot, "feedback", period, requestRevision);
 }
 
-export function useAdminStatistics(filters: StatisticsFilters, requestRevision: number) {
+export function objectStatisticsQueryKey(query: ObjectStatisticsQuery, requestRevision: number) {
+  return protectedQueryKey(
+    statisticsRoot,
+    "object",
+    query.period,
+    query.objectType,
+    query.objectId,
+    requestRevision,
+  );
+}
+
+export function useLearningStatistics(period: StatisticsPeriod, requestRevision: number) {
   return useQuery({
-    queryKey: adminStatisticsQueryKey(filters, requestRevision),
-    queryFn: () => api.adminStatistics.read(submittedStatisticsFilters(filters)),
+    queryKey: learningStatisticsQueryKey(period, requestRevision),
+    queryFn: () => api.adminStatistics.learning(period),
     retry: false,
   });
 }
 
-/**
- * The contract treats the object filters as one pair: a type without an identifier (or the reverse)
- * is not a dimension, and the identifier must already look like the UUID the API accepts. Checking
- * here keeps an obviously invalid value from becoming a request.
- */
-export function statisticsFilterError(values: StatisticsFilterInput): string | undefined {
-  const objectId = values.objectId?.trim();
-  if (values.objectType && !objectId) {
-    return "选择对象类型后请填写对象 ID。";
-  }
-  if (objectId && !values.objectType) {
-    return "填写对象 ID 前请先选择对象类型。";
-  }
-  if (objectId && !isUuid(objectId)) {
-    return "对象 ID 需为 UUID 格式。";
-  }
-  return undefined;
+export function useFeedbackStatistics(period: StatisticsPeriod, requestRevision: number) {
+  return useQuery({
+    queryKey: feedbackStatisticsQueryKey(period, requestRevision),
+    queryFn: () => api.adminStatistics.feedback(period),
+    retry: false,
+  });
 }
 
-/** Applied filter state for the statistics page; only an accepted query bumps the revision. */
-export function useStatisticsFilters() {
-  const [applied, setApplied] = useState<StatisticsFilters>(defaultStatisticsFilters);
-  const [requestRevision, setRequestRevision] = useState(0);
-  const [formVersion, setFormVersion] = useState(0);
-  const [filterError, setFilterError] = useState<string>();
-
-  function apply(values: StatisticsFilterInput): boolean {
-    const rejected = statisticsFilterError(values);
-    if (rejected) {
-      setFilterError(rejected);
-      return false;
-    }
-    const objectId = values.objectId?.trim();
-    setFilterError(undefined);
-    setApplied(
-      values.objectType && objectId
-        ? { period: values.period, objectType: values.objectType, objectId }
-        : { period: values.period },
-    );
-    // Reload even when the operator submits the same period and dimension again.
-    setRequestRevision((revision) => revision + 1);
-    setFormVersion((version) => version + 1);
-    return true;
-  }
-
-  function clear() {
-    setFilterError(undefined);
-    setApplied(defaultStatisticsFilters);
-    setRequestRevision((revision) => revision + 1);
-    setFormVersion((version) => version + 1);
-  }
-
-  function refresh() {
-    setRequestRevision((revision) => revision + 1);
-  }
-
-  return { applied, formVersion, filterError, requestRevision, apply, clear, refresh };
+/** The single-object read runs for the one object a page has already resolved. */
+export function useObjectStatistics(query: ObjectStatisticsQuery, requestRevision: number) {
+  return useQuery({
+    queryKey: objectStatisticsQueryKey(query, requestRevision),
+    queryFn: () => api.adminStatistics.object(query),
+    retry: false,
+  });
 }

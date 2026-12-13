@@ -14,9 +14,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -72,6 +77,7 @@ class FeedbackPersistenceIT {
                 var handling = context.getBean(FeedbackHandling.class);
                 var queries = context.getBean(FeedbackQueries.class);
                 var metrics = context.getBean(FeedbackMetrics.class);
+                var statistics = context.getBean(FeedbackStatistics.class);
 
                 var request = new FeedbackCommands.SubmitFeedback("course", course, "course_metadata",
                         "第 2 章正文与资料不一致", content, null, List.of());
@@ -127,10 +133,42 @@ class FeedbackPersistenceIT {
                 assertThat(snapshot.total()).isEqualTo(1);
                 assertThat(snapshot.inProgress()).isEqualTo(1);
                 assertThat(snapshot.disputeCount()).isEqualTo(1);
+                var statisticsView = statistics.read(now.minusSeconds(3600), now.plusSeconds(60));
+                assertThat(statisticsView.totals().total()).isEqualTo(1);
+                assertThat(statisticsView.daily()).isNotEmpty();
+
+                var jdbc = new JdbcTemplate(source);
+                assertConcurrentSubmissionIsIdempotent(submissions, jdbc, student, course, content);
             }
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    /** Two transactions submit the same idempotency key at once; one row and one receipt remain. */
+    private static void assertConcurrentSubmissionIsIdempotent(FeedbackSubmissions submissions, JdbcTemplate jdbc,
+            UUID student, UUID course, UUID content) throws Exception {
+        var request = new FeedbackCommands.SubmitFeedback("section", UUID.randomUUID(), "section_content",
+                "并发提交的纠错说明", content, course, List.of());
+        var latch = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<FeedbackViews.FeedbackSubmitResult>> futures = new ArrayList<>();
+            for (int index = 0; index < 2; index++) {
+                futures.add(pool.submit(() -> {
+                    latch.await();
+                    return submissions.submit(student, AccessLevel.STUDENT, "concurrent-key", request);
+                }));
+            }
+            latch.countDown();
+            UUID first = futures.get(0).get().feedbackId();
+            UUID second = futures.get(1).get().feedbackId();
+            assertThat(second).isEqualTo(first);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.feedback WHERE submission_idempotency_key = ?",
+                Integer.class, "concurrent-key")).isEqualTo(1);
     }
 
     private static AnnotationConfigApplicationContext context(PGSimpleDataSource source,
@@ -144,8 +182,8 @@ class FeedbackPersistenceIT {
         context.registerBean(FeedbackPorts.TargetEvidence.class, () -> evidence);
         context.registerBean(FeedbackActors.class, () -> actors);
         context.register(JpaIntegrationConfiguration.class, FeedbackRepository.class, FeedbackTargets.class,
-                FeedbackSubmissions.class, FeedbackHandling.class, FeedbackQueries.class,
-                JpaFeedbackMetrics.class);
+                FeedbackSubmissions.class, FeedbackSubmissionStore.class, FeedbackSubmissionWriter.class,
+                FeedbackHandling.class, FeedbackQueries.class, JpaFeedbackMetrics.class, FeedbackStatistics.class);
         context.refresh();
         return context;
     }

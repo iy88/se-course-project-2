@@ -1,13 +1,16 @@
 package io.github.iy88.project2.modelusage;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.http.ApiFailure;
 import io.github.iy88.project2.http.PaginationLimits;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.List;
@@ -18,7 +21,9 @@ import org.springframework.beans.factory.ObjectProvider;
 
 class ModelUsageQueriesTest {
     private final ModelUsagePort port = mock(ModelUsagePort.class);
-    private final ModelUsageQueries queries = new ModelUsageQueries(provider(port), new PaginationLimits(100));
+    private final ModelUsagePort.DailyAnalytics analytics = mock(ModelUsagePort.DailyAnalytics.class);
+    private final ModelUsageQueries queries = new ModelUsageQueries(provider(port), provider(analytics),
+            new PaginationLimits(100));
     private final Instant from = Instant.parse("2026-12-01T00:00:00Z");
     private final Instant to = Instant.parse("2026-12-08T00:00:00Z");
     private final ModelUsagePort.Filter filter = new ModelUsagePort.Filter(from, to, null, null, null);
@@ -34,11 +39,34 @@ class ModelUsageQueriesTest {
     }
 
     @Test
+    void dailyAnalyticsIsUsedWhenRequested() {
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, null, 27L, 0);
+        var summary = new ModelUsagePort.Summary(Instant.now(), totals, List.of());
+        var bucket = new ModelUsagePort.DailyBucket(from, from.plusSeconds(86_400), totals);
+        when(analytics.summarizeWithDaily(filter))
+                .thenReturn(new ModelUsagePort.SummaryWithDaily(summary, List.of(bucket)));
+
+        var result = queries.summaryWithDaily(window());
+
+        assertThat(result.daily()).containsExactly(bucket);
+        verify(port, never()).summarize(any());
+    }
+
+    @Test
+    void missingDailyAnalyticsIsUnavailable() {
+        var withoutDaily = new ModelUsageQueries(provider(port), provider(null), new PaginationLimits(100));
+
+        assertThatThrownBy(() -> withoutDaily.summaryWithDaily(window()))
+                .isInstanceOfSatisfying(ApiFailure.class, failure ->
+                        assertThat(failure.status().value()).isEqualTo(503));
+    }
+
+    @Test
     void pageWalksCursorAndSlices() {
         var first = attempt();
         var second = attempt();
         var third = attempt();
-        when(port.read(filter, null, 4)).thenReturn(new ModelUsagePort.AttemptPage(List.of(first, second), 3,
+        when(port.read(filter, null, 2)).thenReturn(new ModelUsagePort.AttemptPage(List.of(first, second), 3,
                 "next", Instant.now()));
         when(port.read(filter, "next", 2)).thenReturn(new ModelUsagePort.AttemptPage(List.of(third), 3, null,
                 Instant.now()));
@@ -52,8 +80,28 @@ class ModelUsageQueriesTest {
     }
 
     @Test
+    void pageBeyondTotalReturnsEmptyAfterOneRead() {
+        when(port.read(filter, null, 20)).thenReturn(new ModelUsagePort.AttemptPage(List.of(attempt()), 1,
+                null, Instant.now()));
+
+        ModelUsageQueries.Attempts page = queries.attempts(window(), 5, 20);
+
+        assertThat(page.items()).isEmpty();
+        assertThat(page.hasNext()).isFalse();
+        verify(port).read(filter, null, 20);
+    }
+
+    @Test
+    void deepPageIsRejectedWithoutWalking() {
+        assertThatThrownBy(() -> queries.attempts(window(), 1_000_000, 20))
+                .isInstanceOfSatisfying(ApiFailure.class, failure ->
+                        assertThat(failure.status().value()).isEqualTo(400));
+        verify(port, never()).read(any(), any(), any(Integer.class));
+    }
+
+    @Test
     void unavailablePortReportsServiceUnavailable() {
-        var unavailable = new ModelUsageQueries(provider(null), new PaginationLimits(100));
+        var unavailable = new ModelUsageQueries(provider(null), provider(null), new PaginationLimits(100));
 
         assertThatThrownBy(() -> unavailable.summary(window())).isInstanceOfSatisfying(ApiFailure.class, failure ->
                 assertThat(failure.status().value()).isEqualTo(503));
@@ -93,8 +141,8 @@ class ModelUsageQueriesTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static ObjectProvider<ModelUsagePort> provider(ModelUsagePort value) {
-        ObjectProvider<ModelUsagePort> provider = mock(ObjectProvider.class);
+    private static <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(value);
         return provider;
     }

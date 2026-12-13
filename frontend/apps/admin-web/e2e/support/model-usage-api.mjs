@@ -228,12 +228,37 @@ export function summary(state, request) {
   if (isFailure(admin)) return admin;
   const rows = filterModelCalls(state.modelCalls, request.query ?? {});
   if (!rows) return failure(400, "INVALID_REQUEST", "时间窗无效。");
+  const includeDaily =
+    request.query?.includeDaily === true || request.query?.includeDaily === "true";
   return ok(200, {
     ...usageTotals(rows),
     byModel: byModelRows(rows),
     // Seeded calls are placed relative to the real clock, so the read time must be real too.
     asOf: new Date().toISOString(),
+    ...(includeDaily ? { daily: dailyUsage(rows) } : {}),
   });
+}
+
+/** One bucket per UTC day that has a call; the chart never spreads the window total. */
+function dailyUsage(rows) {
+  const byDay = new Map();
+  for (const row of rows) {
+    const day = row.startedAt.slice(0, 10);
+    const list = byDay.get(day) ?? [];
+    list.push(row);
+    byDay.set(day, list);
+  }
+  return [...byDay.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([day, list]) => {
+      const next = new Date(`${day}T00:00:00.000Z`);
+      next.setUTCDate(next.getUTCDate() + 1);
+      return {
+        bucketFrom: `${day}T00:00:00.000Z`,
+        bucketTo: next.toISOString(),
+        ...usageTotals(list),
+      };
+    });
 }
 
 export function list(state, request) {

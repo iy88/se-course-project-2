@@ -1,9 +1,82 @@
 import { useState } from "react";
+import type { ModelUsageFilters } from "../api";
+import { DailyTrendChart, type TrendSeries } from "../components/DailyTrendChart";
 import { ModelCallSection } from "../components/ModelCallSection";
 import { ModelUsageFilterForm } from "../components/ModelUsageFilterForm";
 import { ModelUsageSummarySection } from "../components/ModelUsageSummarySection";
+import { StatisticsFailureState } from "../components/StatisticsFailureState";
+import { LoadingScreen } from "../components/StatusPanel";
+import { useModelUsageDaily } from "../hooks/use-model-usage-daily";
 import { useModelUsageFilters } from "../hooks/use-model-usage";
 import type { FilterInput } from "../model-usage-window";
+import { statisticsFailure } from "../statistics-failure";
+
+const DAILY_WINDOW_LIMIT_DAYS = 31;
+
+/** Daily calls and token outcomes: the chart reads its own buckets and never spreads the totals. */
+function ModelUsageDailySection({
+  filters,
+  requestRevision,
+}: {
+  filters: ModelUsageFilters;
+  requestRevision: number;
+}) {
+  const daily = useModelUsageDaily(filters, requestRevision);
+  const widthDays = (Date.parse(filters.to) - Date.parse(filters.from)) / 86_400_000;
+  if (widthDays > DAILY_WINDOW_LIMIT_DAYS) {
+    return (
+      <section className="panel">
+        <div className="panel-heading">
+          <h3>按日趋势</h3>
+        </div>
+        <p className="panel-hint">日趋势最多查看 31 天，请缩短时间窗后再查看。</p>
+      </section>
+    );
+  }
+  const buckets = daily.data?.daily ?? [];
+  const series: TrendSeries[] = [
+    {
+      key: "calls",
+      label: "已发送",
+      tone: "course",
+      values: buckets.map((bucket) => bucket.calls),
+    },
+    {
+      key: "succeeded",
+      label: "成功",
+      tone: "section",
+      values: buckets.map((bucket) => bucket.succeeded),
+    },
+    {
+      key: "failed",
+      label: "失败",
+      tone: "material",
+      values: buckets.map((bucket) => bucket.failed),
+    },
+  ];
+  return (
+    <section className="panel">
+      <div className="panel-heading">
+        <h3>按日趋势</h3>
+      </div>
+      {daily.isPending ? <LoadingScreen label="正在加载按日趋势…" /> : null}
+      {daily.isError ? (
+        <StatisticsFailureState
+          failure={statisticsFailure(daily.error, "按日趋势加载失败，请重试。")}
+          onRetry={() => void daily.refetch()}
+        />
+      ) : null}
+      {daily.data === undefined ? null : (
+        <DailyTrendChart
+          caption="按模型调用起点归入 UTC 自然日；未出站请求不计入已发送。"
+          buckets={buckets}
+          series={series}
+          emptyMessage="该时间窗没有调用记录。"
+        />
+      )}
+    </section>
+  );
+}
 
 export function ModelUsagePage() {
   const filters = useModelUsageFilters();
@@ -40,9 +113,6 @@ export function ModelUsagePage() {
   return (
     <div className="page-stack">
       <section className="panel">
-        <div className="panel-heading">
-          <h2>模型用量</h2>
-        </div>
         <p className="panel-hint">
           按时间窗、模型、用途和结果筛选。汇总覆盖整个时间窗，不随明细翻页改变。
         </p>
@@ -60,6 +130,7 @@ export function ModelUsagePage() {
           requestRevision={filters.requestRevision}
         />
       </section>
+      <ModelUsageDailySection filters={filters.applied} requestRevision={filters.requestRevision} />
       <section className="panel">
         <div className="panel-heading">
           <h3>调用明细</h3>

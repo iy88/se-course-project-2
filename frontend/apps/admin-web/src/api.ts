@@ -26,9 +26,13 @@ export type ModelUsageFilters = {
 
 export type ModelCallQuery = ModelUsageFilters & { page: number; size: number };
 
+/** Daily buckets are read only when the caller sets `includeDaily`; the summary itself is unchanged. */
+export type ModelUsageSummaryQuery = ModelUsageFilters & { includeDaily?: boolean };
+
 export type ModelUsageSummary =
   paths["/admin/llm-calls/summary"]["get"]["responses"][200]["content"]["application/json"];
 export type ModelUsageByModel = ModelUsageSummary["byModel"][number];
+export type ModelDailyUsage = NonNullable<ModelUsageSummary["daily"]>[number];
 export type ModelCallPage =
   paths["/admin/llm-calls"]["get"]["responses"][200]["content"]["application/json"];
 
@@ -53,16 +57,19 @@ export type FeedbackInboxQuery = {
 export type StatisticsPeriod = "7d" | "30d";
 export type StatisticsObjectType = "course" | "section" | "material";
 
-/** The object dimension is a pair: a type alone or an identifier alone is not a filter. */
-export type StatisticsFilters = {
+export type LearningStatistics = Schemas["AdminLearningStatistics"];
+export type LearningDailyBucket = LearningStatistics["daily"][number];
+export type FeedbackStatistics = Schemas["AdminFeedbackStatistics"];
+export type FeedbackDailyBucket = FeedbackStatistics["daily"][number];
+export type ObjectStatistics = Schemas["AdminObjectStatistics"];
+export type ObjectDailyBucket = ObjectStatistics["daily"][number];
+
+/** The object dimension is one pair: a type alone or an identifier alone is not a query. */
+export type ObjectStatisticsQuery = {
   period: StatisticsPeriod;
-  objectType?: StatisticsObjectType;
-  objectId?: string;
+  objectType: StatisticsObjectType;
+  objectId: string;
 };
-
-export type AdminStatistics = Schemas["AdminLearningStatistics"];
-
-export type StatisticsObjectDimension = NonNullable<AdminStatistics["object"]>;
 
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
@@ -91,7 +98,7 @@ type ApiRequest = typeof client.request;
 
 function modelUsageMethods(request: ApiRequest) {
   return {
-    summary: (query: ModelUsageFilters) =>
+    summary: (query: ModelUsageSummaryQuery) =>
       request<ModelUsageSummary>("/admin/llm-calls/summary", { query }),
     calls: (query: ModelCallQuery) => request<ModelCallPage>("/admin/llm-calls", { query }),
   };
@@ -117,12 +124,16 @@ function feedbackMethods(request: ApiRequest) {
 
 function statisticsMethods(request: ApiRequest) {
   return {
-    read: (filters: StatisticsFilters) =>
-      request<AdminStatistics>("/admin/statistics", {
+    learning: (period: StatisticsPeriod) =>
+      request<LearningStatistics>("/admin/statistics", { query: { period } }),
+    feedback: (period: StatisticsPeriod) =>
+      request<FeedbackStatistics>("/admin/statistics/feedback", { query: { period } }),
+    object: (query: ObjectStatisticsQuery) =>
+      request<ObjectStatistics>("/admin/statistics/objects", {
         query: {
-          period: filters.period,
-          ...(filters.objectType ? { objectType: filters.objectType } : {}),
-          ...(filters.objectId ? { objectId: uuidValue(filters.objectId) } : {}),
+          period: query.period,
+          objectType: query.objectType,
+          objectId: uuidValue(query.objectId),
         },
       }),
   };

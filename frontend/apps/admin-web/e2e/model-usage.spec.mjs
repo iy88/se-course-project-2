@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 
-const USAGE_BASE = "/model-usage";
+const USAGE_BASE = "/statistics/model-usage";
 
 async function openModelUsage(page) {
   const server = await mockAdminApi(page);
@@ -30,7 +30,12 @@ test.describe("模型用量汇总与明细", () => {
     const { calls } = await openModelUsage(page);
 
     const navigation = page.getByRole("navigation", { name: "管理功能" });
-    await expect(navigation.getByRole("link", { name: "模型用量" })).toHaveAttribute(
+    await expect(navigation.getByRole("link", { name: "统计" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    const subnav = page.getByRole("navigation", { name: "统计子页" });
+    await expect(subnav.getByRole("link", { name: /模型用量/ })).toHaveAttribute(
       "aria-current",
       "page",
     );

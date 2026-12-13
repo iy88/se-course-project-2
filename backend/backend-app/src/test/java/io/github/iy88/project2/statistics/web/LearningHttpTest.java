@@ -20,6 +20,7 @@ import io.github.iy88.project2.modelusage.ModelUsageController;
 import io.github.iy88.project2.modelusage.ModelUsageQueries;
 import io.github.iy88.project2.statistics.CourseStudentCounts;
 import io.github.iy88.project2.statistics.LearningVisits;
+import io.github.iy88.project2.statistics.PersonalLearningRecords;
 
 import jakarta.servlet.http.Cookie;
 import java.util.Optional;
@@ -45,8 +46,8 @@ class LearningHttpTest {
     void setUp() {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
-        ModelUsageQueries queries = new ModelUsageQueries(provider(null), new PaginationLimits(100));
-        mvc = MockMvcBuilders.standaloneSetup(new LearningController(visits, counts),
+        ModelUsageQueries queries = new ModelUsageQueries(provider(null), provider((ModelUsagePort.DailyAnalytics) null), new PaginationLimits(100));
+        mvc = MockMvcBuilders.standaloneSetup(new LearningController(visits, counts, mock(PersonalLearningRecords.class)),
                         new ModelUsageController(queries))
                 .setControllerAdvice(new LearningErrorAdvice(), new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
@@ -102,7 +103,7 @@ class LearningHttpTest {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         var custom = MockMvcBuilders
-                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider(port), new PaginationLimits(100))))
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider(port), provider((ModelUsagePort.DailyAnalytics) null), new PaginationLimits(100))))
                 .setControllerAdvice(new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
@@ -122,7 +123,7 @@ class LearningHttpTest {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         var custom = MockMvcBuilders
-                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider(port),
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider(port), provider((ModelUsagePort.DailyAnalytics) null),
                         new PaginationLimits(100))))
                 .setControllerAdvice(new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
@@ -139,6 +140,29 @@ class LearningHttpTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void modelUsageSummaryIncludesDailyBucketsWhenRequested() throws Exception {
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, null, 27L, 0);
+        var summary = new ModelUsagePort.Summary(java.time.Instant.now(), totals, java.util.List.of());
+        var bucket = new ModelUsagePort.DailyBucket(java.time.Instant.now(), java.time.Instant.now(), totals);
+        var analytics = mock(ModelUsagePort.DailyAnalytics.class);
+        when(analytics.summarizeWithDaily(any())).thenReturn(
+                new ModelUsagePort.SummaryWithDaily(summary, java.util.List.of(bucket)));
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("sessions", sessions);
+        var custom = MockMvcBuilders
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider((ModelUsagePort) null),
+                        provider(analytics), new PaginationLimits(100))))
+                .setControllerAdvice(new ApiErrorAdvice())
+                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addFilters(new RequestCorrelation()).build();
+
+        custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z")
+                        .param("includeDaily", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.daily[0].calls").value(1));
+    }
+
     private static String visitJson() {
         return "{\"visitId\":\"" + UUID.randomUUID() + "\",\"courseId\":\"" + UUID.randomUUID()
                 + "\",\"contentId\":\"" + UUID.randomUUID() + "\"}";
@@ -153,8 +177,8 @@ class LearningHttpTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static ObjectProvider<ModelUsagePort> provider(ModelUsagePort port) {
-        ObjectProvider<ModelUsagePort> provider = mock(ObjectProvider.class);
+    private static <T> ObjectProvider<T> provider(T port) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(port);
         return provider;
     }

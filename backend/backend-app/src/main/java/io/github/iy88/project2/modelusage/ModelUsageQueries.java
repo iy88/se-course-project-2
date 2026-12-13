@@ -17,17 +17,31 @@ import org.springframework.stereotype.Service;
 @Service
 public class ModelUsageQueries {
     private static final int MAX_PAGE = 100;
+    // The port exposes a cursor, not an offset; refuse deep pages instead of walking the whole history.
+    private static final int MAX_OFFSET = 10_000;
 
     private final ObjectProvider<ModelUsagePort> usage;
+    private final ObjectProvider<ModelUsagePort.DailyAnalytics> daily;
     private final PaginationLimits limits;
 
-    public ModelUsageQueries(ObjectProvider<ModelUsagePort> usage, PaginationLimits limits) {
+    public ModelUsageQueries(ObjectProvider<ModelUsagePort> usage,
+            ObjectProvider<ModelUsagePort.DailyAnalytics> daily, PaginationLimits limits) {
         this.usage = usage;
+        this.daily = daily;
         this.limits = limits;
     }
 
     public ModelUsagePort.Summary summary(Window window) {
         return port().summarize(window.filter());
+    }
+
+    public ModelUsagePort.SummaryWithDaily summaryWithDaily(Window window) {
+        ModelUsagePort.DailyAnalytics analytics = daily.getIfAvailable();
+        if (analytics == null) {
+            throw new ApiFailure(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_USAGE_UNAVAILABLE",
+                    "Model usage is temporarily unavailable.");
+        }
+        return analytics.summarizeWithDaily(window.filter());
     }
 
     /** The port pages by cursor; the published API pages by number, so a bounded window is walked. */
@@ -37,25 +51,30 @@ public class ModelUsageQueries {
         if (number < 1) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Invalid page or size.");
         }
-        int skip = (number - 1) * limit;
-        List<ModelUsagePort.Attempt> collected = new ArrayList<>();
-        String cursor = null;
-        long total = 0;
-        Instant asOf = null;
-        while (collected.size() < skip + limit) {
-            int batch = Math.min(MAX_PAGE, skip + limit - collected.size());
+        long offset = ((long) number - 1) * limit;
+        if (offset > MAX_OFFSET) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Page is too deep.");
+        }
+        ModelUsagePort.AttemptPage first = port().read(window.filter(), null, limit);
+        long total = first.total();
+        Instant asOf = first.asOf();
+        if (offset >= total) {
+            return new Attempts(List.of(), number, limit, total, false, asOf);
+        }
+        List<ModelUsagePort.Attempt> collected = new ArrayList<>(first.items());
+        String cursor = first.nextCursor();
+        while (collected.size() < offset + limit && cursor != null) {
+            int batch = (int) Math.min(MAX_PAGE, offset + limit - collected.size());
             ModelUsagePort.AttemptPage chunk = port().read(window.filter(), cursor, batch);
-            total = chunk.total();
-            asOf = chunk.asOf();
-            collected.addAll(chunk.items());
-            cursor = chunk.nextCursor();
-            if (cursor == null || chunk.items().isEmpty()) {
+            if (chunk.items().isEmpty()) {
                 break;
             }
+            collected.addAll(chunk.items());
+            cursor = chunk.nextCursor();
         }
-        int from = Math.min(skip, collected.size());
-        int to = Math.min(skip + limit, collected.size());
-        boolean hasNext = (long) number * limit < total;
+        int from = (int) Math.min(offset, collected.size());
+        int to = (int) Math.min(offset + limit, collected.size());
+        boolean hasNext = offset + limit < total;
         return new Attempts(collected.subList(from, to), number, limit, total, hasNext, asOf);
     }
 

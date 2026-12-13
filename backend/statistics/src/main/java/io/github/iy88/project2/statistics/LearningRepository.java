@@ -138,4 +138,73 @@ class LearningRepository {
         }
         return result;
     }
+
+    // UTC calendar days need date_trunc AT TIME ZONE, which JPQL cannot express.
+    List<Object[]> dailyLearning(Instant from, Instant to) {
+        return em.createNativeQuery("""
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day,
+                       COUNT(DISTINCT account_id) AS students,
+                       COUNT(*) AS course_visits,
+                       COUNT(*) FILTER (WHERE section_id IS NOT NULL) AS section_visits
+                FROM public.learning_visit
+                WHERE counts_as_student AND occurred_at >= :from AND occurred_at < :to
+                GROUP BY 1 ORDER BY 1
+                """).setParameter("from", from).setParameter("to", to).getResultList();
+    }
+
+    List<Object[]> dailyMaterialVisits(Instant from, Instant to) {
+        return em.createNativeQuery("""
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day, COUNT(*) AS visits
+                FROM public.material_open_projection
+                WHERE counts_as_student AND occurred_at >= :from AND occurred_at < :to
+                GROUP BY 1 ORDER BY 1
+                """).setParameter("from", from).setParameter("to", to).getResultList();
+    }
+
+    List<Object[]> dailyCourseVisits(UUID courseId, Instant from, Instant to) {
+        return em.createNativeQuery("""
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day, COUNT(*) AS visits
+                FROM public.learning_visit
+                WHERE counts_as_student AND course_id = :courseId AND occurred_at >= :from AND occurred_at < :to
+                GROUP BY 1 ORDER BY 1
+                """).setParameter("courseId", courseId).setParameter("from", from).setParameter("to", to)
+                .getResultList();
+    }
+
+    List<Object[]> dailySectionVisits(UUID sectionId, Instant from, Instant to) {
+        return em.createNativeQuery("""
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day, COUNT(*) AS visits
+                FROM public.learning_visit
+                WHERE counts_as_student AND section_id = :sectionId AND occurred_at >= :from AND occurred_at < :to
+                GROUP BY 1 ORDER BY 1
+                """).setParameter("sectionId", sectionId).setParameter("from", from).setParameter("to", to)
+                .getResultList();
+    }
+
+    List<Object[]> dailyMaterialVisitsOf(UUID materialId, Instant from, Instant to) {
+        return em.createNativeQuery("""
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day, COUNT(*) AS visits
+                FROM public.material_open_projection
+                WHERE counts_as_student AND material_id = :materialId AND occurred_at >= :from AND occurred_at < :to
+                GROUP BY 1 ORDER BY 1
+                """).setParameter("materialId", materialId).setParameter("from", from).setParameter("to", to)
+                .getResultList();
+    }
+
+    List<Object[]> ownCourseSections(UUID accountId, Instant from, Instant to) {
+        return em.createQuery("SELECT v.courseId, v.sectionId, MAX(v.occurredAt) FROM LearningVisitEntity v"
+                + " WHERE v.accountId = :accountId AND v.occurredAt >= :from AND v.occurredAt < :to"
+                + " GROUP BY v.courseId, v.sectionId", Object[].class)
+                .setParameter("accountId", accountId).setParameter("from", from).setParameter("to", to)
+                .getResultList();
+    }
+
+    List<Object[]> ownMaterialOpens(UUID accountId, Instant from, Instant to) {
+        return em.createQuery("SELECT m.materialId, m.courseId, m.sectionId, m.source, MAX(m.occurredAt)"
+                + " FROM MaterialOpenEntity m WHERE m.accountId = :accountId"
+                + " AND m.occurredAt >= :from AND m.occurredAt < :to"
+                + " GROUP BY m.materialId, m.courseId, m.sectionId, m.source", Object[].class)
+                .setParameter("accountId", accountId).setParameter("from", from).setParameter("to", to)
+                .getResultList();
+    }
 }

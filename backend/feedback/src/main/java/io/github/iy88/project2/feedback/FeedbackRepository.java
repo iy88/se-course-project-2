@@ -165,6 +165,25 @@ class FeedbackRepository {
                 .setParameter("to", to).getSingleResult();
     }
 
+    // UTC calendar days need date_trunc AT TIME ZONE, which JPQL cannot express.
+    List<Object[]> dailySubmitted(Instant from, Instant to) {
+        return em.createNativeQuery("""
+                SELECT (date_trunc('day', submitted_at AT TIME ZONE 'UTC'))::date AS day, COUNT(*) AS submitted
+                FROM public.feedback
+                WHERE submitted_at >= :from AND submitted_at < :to
+                GROUP BY 1 ORDER BY 1
+                """).setParameter("from", from).setParameter("to", to).getResultList();
+    }
+
+    List<Object[]> dailyReplied(Instant from, Instant to) {
+        return em.createNativeQuery("""
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day, COUNT(*) AS replied
+                FROM public.feedback_event
+                WHERE event_type = 'CONCLUDED' AND occurred_at >= :from AND occurred_at < :to
+                GROUP BY 1 ORDER BY 1
+                """).setParameter("from", from).setParameter("to", to).getResultList();
+    }
+
     private static String ownFilter(FeedbackStage stage) {
         return " WHERE f.submitterId = :submitterId" + (stage == null ? "" : " AND f.stage = :stage");
     }
