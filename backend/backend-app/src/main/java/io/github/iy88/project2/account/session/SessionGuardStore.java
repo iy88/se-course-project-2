@@ -47,15 +47,22 @@ public class SessionGuardStore {
 
     public List<String> revokeAll(UUID accountId, Instant now) {
         // All login and credential writes serialize on the owning account row.
-        List<String> digests = entities.createQuery("""
-                select g.tokenDigest from SessionGuardEntity g where g.accountId = :accountId
-                """, String.class).setParameter("accountId", accountId).getResultList();
         // Bulk revocation uses the same atomic unique-key claim for every guarded session.
-        entities.createNativeQuery("""
+        List<UUID> revoked = entities.createNativeQuery("""
                 INSERT INTO public.session_revocation (session_id,revoked_at)
                 SELECT session_id,:now FROM public.session_guard WHERE account_id=:accountId ORDER BY session_id
                 ON CONFLICT (session_id) DO NOTHING
-                """).setParameter("accountId", accountId).setParameter("now", Timestamp.from(now)).executeUpdate();
-        return digests;
+                RETURNING session_id
+                """, UUID.class).setParameter("accountId", accountId).setParameter("now", Timestamp.from(now))
+                .getResultList();
+        if (revoked.isEmpty()) {
+            return List.of();
+        }
+        // The database revocation is authoritative and authentication stops at the absolute expiry,
+        // so only sessions revoked by this call can still own a cache entry worth purging.
+        return entities.createQuery("""
+                select g.tokenDigest from SessionGuardEntity g
+                where g.sessionId in :sessionIds and g.absoluteExpiresAt > :now
+                """, String.class).setParameter("sessionIds", revoked).setParameter("now", now).getResultList();
     }
 }
