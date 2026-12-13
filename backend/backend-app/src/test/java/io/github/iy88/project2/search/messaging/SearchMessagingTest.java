@@ -17,6 +17,7 @@ import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+import java.math.BigInteger;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -92,6 +93,77 @@ class SearchMessagingTest {
         }
     }
 
+    @Test
+    void aPayloadThatIsNotJsonIsDroppedInsteadOfBeingRetriedForever() {
+        state(AsyncRuntimeState.GateState.OPEN, epoch);
+        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, env)) {
+            for (String payloadRef : new String[] {"not json", "[]", "\"text\"", "{}"}) {
+                assertThat(consumer.process(raw("course.search", payloadRef))).isEqualTo(DeliveryDisposition.STALE);
+                assertThat(consumer.process(raw("qa.index.cleanup", payloadRef))).isEqualTo(DeliveryDisposition.STALE);
+            }
+            verifyNoInteractions(publications);
+        }
+    }
+
+    @Test
+    void namesTheFormatProblemOfADroppedDeliveryAndReportsNothingForAnExpiredOne() {
+        state(AsyncRuntimeState.GateState.OPEN, epoch);
+        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, env)) {
+            assertThat(consumer.settle(new ReceivedMessage(UUID.randomUUID(), false, new byte[] {1})).problem())
+                    .isEqualTo("the task envelope cannot be decoded");
+            var delivery = message("course.search", payload("COURSE"));
+            assertThat(consumer.settle(new ReceivedMessage(UUID.randomUUID(), false, delivery.body())).problem())
+                    .isEqualTo("the envelope messageId differs from the delivery");
+            assertThat(consumer.settle(message("other.route", payload("COURSE"))).problem())
+                    .isEqualTo("route other.route to project2.task is not an index route");
+            assertThat(consumer.settle(raw("course.search", "not json")).problem())
+                    .isEqualTo("the payload is not JSON");
+            assertThat(consumer.settle(raw("course.search", "[]")).problem())
+                    .isEqualTo("the payload is not a JSON object");
+
+            // The sample of the public contract and a serialized Intent both lack the accepted fields.
+            for (String sample : new String[] {
+                "{\"courseId\":\"c1\",\"candidateContentId\":\"p9\",\"reviewRequestId\":\"r9\","
+                        + "\"publicationEpoch\":7,\"expectedPublishedContentId\":\"p7\","
+                        + "\"inputDigest\":\"sha256:example\"}",
+                "{\"candidate\":{\"kind\":\"COURSE\",\"subjectId\":\"" + subject + "\","
+                        + "\"candidateId\":\"" + version + "\",\"publicationEpoch\":2,"
+                        + "\"inputDigest\":\"input\"},\"expectedPublishedContentId\":null}"}) {
+                var settlement = consumer.settle(raw("course.search", sample));
+                assertThat(settlement.disposition()).isEqualTo(DeliveryDisposition.STALE);
+                assertThat(settlement.problem()).isEqualTo("Index payload field kind is missing or not text");
+            }
+
+            Map<String, Object> course = payload("COURSE");
+            course.put("subjectId", "not-a-uuid");
+            assertThat(consumer.settle(message("course.search", course)).problem())
+                    .isEqualTo("Index payload field subjectId is not a UUID");
+            course.put("subjectId", subject);
+            course.put("kind", "LECTURE");
+            assertThat(consumer.settle(message("course.search", course)).problem())
+                    .isEqualTo("Index payload field kind is unknown");
+            course.put("kind", "MATERIAL");
+            assertThat(consumer.settle(message("course.search", course)).problem())
+                    .isEqualTo("Index route and candidate kind differ");
+            course.put("kind", "COURSE");
+            // An epoch beyond a long must not silently become another number, such as zero.
+            course.put("publicationEpoch", new BigInteger("18446744073709551616"));
+            assertThat(consumer.settle(message("course.search", course)).problem())
+                    .isEqualTo("Index payload number publicationEpoch is invalid");
+            assertThat(consumer.settle(message("qa.index.write", payload("MATERIAL"))).problem())
+                    .isEqualTo("Material index intent lacks source identity");
+            assertThat(consumer.settle(message("qa.index.cleanup", Map.of("kind", "MATERIAL"))).problem())
+                    .isEqualTo("Index payload field subjectId is missing or not text");
+
+            // A delivery of an earlier recovery is expired, which is no format problem.
+            state(AsyncRuntimeState.GateState.OPEN, UUID.randomUUID());
+            var expired = consumer.settle(delivery);
+            assertThat(expired.disposition()).isEqualTo(DeliveryDisposition.STALE);
+            assertThat(expired.problem()).isNull();
+            verifyNoInteractions(publications);
+        }
+    }
+
     private void state(AsyncRuntimeState.GateState gate, UUID recovery) {
         when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(gate, recovery, "1")));
     }
@@ -102,10 +174,13 @@ class SearchMessagingTest {
     }
 
     private ReceivedMessage message(String route, Map<String, Object> payload) {
+        return raw(route, JsonMapper.builder().build().writeValueAsString(payload));
+    }
+
+    private ReceivedMessage raw(String route, String payloadRef) {
         var id = UUID.randomUUID();
         var message = new MessageEnvelope(id, epoch, MessageKind.TASK, "1", "search",
-                "publication", subject, 1, UUID.randomUUID(), "project2.task", route, 1,
-                JsonMapper.builder().build().writeValueAsString(payload), null, null);
+                "publication", subject, 1, UUID.randomUUID(), "project2.task", route, 1, payloadRef, null, null);
         return new ReceivedMessage(id, true, new MessageEnvelopeCodec().encode(message));
     }
 }
