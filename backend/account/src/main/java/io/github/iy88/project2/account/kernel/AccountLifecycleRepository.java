@@ -83,6 +83,15 @@ public class AccountLifecycleRepository {
                 new AccountLifecycleFailure(404, "ACCOUNT_NOT_FOUND", "Account not found."));
     }
 
+    /**
+     * Writes the superseded invitation before its replacement is inserted. A single flush would order
+     * the INSERT ahead of this UPDATE, and both rows would be PENDING under the pending-email index.
+     */
+    public void expireBeforeReplacement(AccountInvitationEntity invitation) {
+        invitation.expire();
+        em.flush();
+    }
+
     public Optional<AccountInvitationEntity> activeInvitation(String email, boolean lock, Instant timestamp) {
         return openInvitation(email, lock).filter(invitation -> invitation.expiresAt().isAfter(timestamp));
     }
