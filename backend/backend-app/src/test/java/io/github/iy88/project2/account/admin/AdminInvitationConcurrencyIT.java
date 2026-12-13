@@ -17,8 +17,10 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -139,6 +141,71 @@ class AdminInvitationConcurrencyIT {
         }
     }
 
+    @Test
+    void activationCommittedWhileCancellationWaitsForTheEmailLockIsNotOverwritten() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            String email = "activate-before-cancel@example.test";
+            UUID invitationId = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email).invitationId();
+            var operations = operations(fixture, admin, invitationId);
+
+            Runnable activation = () -> assertThat(operations.activation().get()).isEqualTo("TEACHER");
+            assertThat(outcome(() -> withEmailLock(fixture, email, operations.cancellation(), activation)))
+                    .isEqualTo("INVITATION_NOT_PENDING");
+
+            var invitation = fixture.jdbc().queryForMap("""
+                    SELECT invitation_status, accepted_at, accepted_account_id
+                    FROM public.account_invitation WHERE id = ?
+                    """, invitationId);
+            var account = fixture.jdbc().queryForMap("""
+                    SELECT id, role, teacher_qualification_status FROM public.account
+                    WHERE email_normalized = ?
+                    """, email);
+            assertThat(invitation.get("invitation_status")).isEqualTo("ACCEPTED");
+            assertThat(invitation.get("accepted_at")).isNotNull();
+            assertThat(account.get("id")).isEqualTo(invitation.get("accepted_account_id"));
+            assertThat(account.get("role")).isEqualTo("TEACHER");
+            assertThat(account.get("teacher_qualification_status")).isEqualTo("APPROVED");
+            assertThat(count(fixture, "account", "email_normalized", email)).isEqualTo(1);
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT count(*) FROM public.teacher_qualification_application WHERE account_id = ?
+                    """, Integer.class, account.get("id"))).isEqualTo(1);
+            var credential = fixture.jdbc().queryForMap("""
+                    SELECT consumed_at, revoked_at FROM public.account_email_verification
+                    WHERE invitation_id = ?
+                    """, invitationId);
+            assertThat(credential.get("consumed_at")).isNotNull();
+            assertThat(credential.get("revoked_at")).isNull();
+            assertThat(activeVerificationCount(fixture, invitationId)).isZero();
+        }
+    }
+
+    @Test
+    void cancellationCommittedWhileActivationWaitsForTheEmailLockRejectsTheActivation() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            String email = "cancel-before-activate@example.test";
+            UUID invitationId = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email).invitationId();
+            var operations = operations(fixture, admin, invitationId);
+
+            Runnable cancellation = () -> assertThat(operations.cancellation().get()).isEqualTo("CANCELLED");
+            assertThat(outcome(() -> withEmailLock(fixture, email, operations.activation(), cancellation)))
+                    .isEqualTo("EMAIL_VERIFICATION_INVALID");
+
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                    """, String.class, invitationId)).isEqualTo("CANCELLED");
+            assertThat(count(fixture, "account", "email_normalized", email)).isZero();
+            var credential = fixture.jdbc().queryForMap("""
+                    SELECT consumed_at, revoked_at FROM public.account_email_verification
+                    WHERE invitation_id = ?
+                    """, invitationId);
+            assertThat(credential.get("consumed_at")).isNull();
+            assertThat(credential.get("revoked_at")).isNotNull();
+            assertThat(activeVerificationCount(fixture, invitationId)).isZero();
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void cancellationAndResendFollowTheOrderOfTheEmailLock(boolean cancelFirst) throws Exception {
@@ -210,6 +277,80 @@ class AdminInvitationConcurrencyIT {
         }
     }
 
+    @Test
+    void expiredPendingInvitationIsReplacedWhenTheAdministratorInvitesAgain() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            var enrollment = fixture.bean(AccountEnrollment.class);
+            String email = "reinvite-expired@example.test";
+            UUID previous = enrollment.inviteTeacher(admin, email).invitationId();
+            String original = token(fixture, previous);
+            expire(fixture, previous, Instant.now().minusSeconds(1));
+
+            var replacement = enrollment.inviteTeacher(admin, email);
+
+            assertThat(replacement.invitationId()).isNotEqualTo(previous);
+            assertThat(replacement.invitationStatus().name()).isEqualTo("PENDING");
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                    """, String.class, previous)).isEqualTo("EXPIRED");
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT count(*) FROM public.account_invitation
+                    WHERE email_normalized = ? AND invitation_status = 'PENDING'
+                    """, Integer.class, email)).isEqualTo(1);
+            assertThat(activeVerificationCount(fixture, previous)).isZero();
+            assertThat(fixture.bean(AccountEmailCodes.class).invitationState(original)).isEmpty();
+            assertThat(queuedMail(fixture, replacement.invitationId())).isEqualTo(1);
+            assertThat(queuedMail(fixture, previous)).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void unexpiredPendingInvitationIsReturnedWithoutAnotherMail() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            var enrollment = fixture.bean(AccountEnrollment.class);
+            String email = "reinvite-unexpired@example.test";
+            var invitation = enrollment.inviteTeacher(admin, email);
+            var stored = fixture.jdbc().queryForMap("""
+                    SELECT created_at, expires_at FROM public.account_invitation WHERE id = ?
+                    """, invitation.invitationId());
+            var repeated = enrollment.inviteTeacher(admin, email);
+
+            assertThat(repeated.invitationId()).isEqualTo(invitation.invitationId());
+            assertThat(repeated.email()).isEqualTo(invitation.email());
+            assertThat(repeated.invitationStatus()).isEqualTo(invitation.invitationStatus());
+            assertThat(repeated.cancellable()).isEqualTo(invitation.cancellable());
+            assertThat(repeated.acceptedAt()).isEqualTo(invitation.acceptedAt());
+            assertThat(repeated.acceptedAccountId()).isEqualTo(invitation.acceptedAccountId());
+            // The first call can return nanoseconds; PostgreSQL stores microseconds.
+            assertThat(repeated.createdAt()).isEqualTo(((Timestamp) stored.get("created_at")).toInstant());
+            assertThat(repeated.expiresAt()).isEqualTo(((Timestamp) stored.get("expires_at")).toInstant());
+            assertThat(queuedMail(fixture, invitation.invitationId())).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void invitationExpiringWhileTheAdministratorWaitsForTheEmailLockIsReplaced() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            var enrollment = fixture.bean(AccountEnrollment.class);
+            String email = "reinvite-lock@example.test";
+            UUID previous = enrollment.inviteTeacher(admin, email).invitationId();
+            Instant expiresAt = Instant.now().plusSeconds(5);
+            expire(fixture, previous, expiresAt);
+
+            var replacement = withEmailLock(fixture, email,
+                    () -> enrollment.inviteTeacher(admin, email), () -> awaitInstant(expiresAt.plusMillis(500)));
+
+            assertThat(replacement.invitationId()).isNotEqualTo(previous);
+            assertThat(replacement.invitationStatus().name()).isEqualTo("PENDING");
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                    """, String.class, previous)).isEqualTo("EXPIRED");
+        }
+    }
+
     private static <T> T withEmailLock(SessionTestFixture fixture, String email, Supplier<T> waitingOperation,
             Runnable beforeUnlock) throws Exception {
         var transactions = new TransactionTemplate(fixture.transactions());
@@ -226,6 +367,33 @@ class AdminInvitationConcurrencyIT {
                 return task;
             });
             return waiting.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    /** Both operations join the transaction of the caller, which must already hold the email lock. */
+    private record InvitationOperations(Supplier<String> activation, Supplier<String> cancellation) { }
+
+    private static InvitationOperations operations(SessionTestFixture fixture, UUID admin, UUID invitationId) {
+        var enrollment = fixture.bean(AccountEnrollment.class);
+        var administration = administration(fixture);
+        var entry = fixture.settings().entry().issue(fixture.clock.instant());
+        var request = new AccountEnrollment.ActivationRequest(token(fixture, invitationId), Role.TEACHER,
+                "并发教师", "concurrent-password");
+        var activationEntry = new AccountEnrollment.EntryContext(entry.cookie(), entry.csrf(), "127.0.0.1");
+        return new InvitationOperations(
+                () -> enrollment.activate(request, activationEntry).role().name(),
+                () -> administration.cancelTeacherInvitation(admin, invitationId).invitationStatus().name());
+    }
+
+    /** The waiting operation rolls back on rejection, so its failure surfaces wrapped in the future. */
+    private static String outcome(Callable<String> operation) throws Exception {
+        try {
+            return operation.call();
+        } catch (ExecutionException failure) {
+            if (failure.getCause() instanceof AccountLifecycleFailure rejection) {
+                return rejection.code();
+            }
+            throw failure;
         }
     }
 
@@ -286,6 +454,13 @@ class AdminInvitationConcurrencyIT {
                 SELECT count(*) FROM public.account_email_verification
                 WHERE invitation_id = ? AND consumed_at IS NULL AND revoked_at IS NULL
                 """, Integer.class, invitationId);
+    }
+
+    private static void awaitInstant(Instant instant) {
+        long remaining;
+        while ((remaining = Duration.between(Instant.now(), instant).toNanos()) > 0) {
+            LockSupport.parkNanos(remaining);
+        }
     }
 
     private static void expire(SessionTestFixture fixture, UUID invitationId, Instant expiresAt) {

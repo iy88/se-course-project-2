@@ -18,6 +18,7 @@
     <properties>
         <java.version>27</java.version>
         <elasticsearch-client.version>9.5.0</elasticsearch-client.version>
+        <argLine/>
     </properties>
 
     <modules>
@@ -43,6 +44,15 @@
         <module>maintenance</module>
         <module>coverage-report</module>
     </modules>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
     <build>
         <plugins>
             <plugin>
@@ -54,6 +64,23 @@
                         <goals><goal>prepare-agent</goal></goals>
                     </execution>
                 </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals><goal>properties</goal></goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- Keep JaCoCo's late-bound agent and load Mockito before tests start. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>@{argLine} -javaagent:"${org.mockito:mockito-core:jar}"</argLine>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -125,6 +152,9 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-failsafe-plugin</artifactId>
+                        <configuration>
+                            <argLine>@{argLine} -javaagent:"${org.mockito:mockito-core:jar}"</argLine>
+                        </configuration>
                         <executions>
                             <execution>
                                 <goals>

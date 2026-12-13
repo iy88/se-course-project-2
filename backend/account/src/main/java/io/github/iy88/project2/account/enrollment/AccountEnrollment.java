@@ -57,10 +57,11 @@ public class AccountEnrollment {
     @Transactional
     public TeacherInvitation inviteTeacher(UUID actor, String address) {
         String email = AccountLifecycleRules.email(address);
-        Instant now = Instant.now();
         accounts.lockEmail(email);
         AccountLifecycleRules.requireAdmin(accounts.requireAccount(actor, true));
         requireUnoccupied(email);
+        // Sampled once the email lock is held: waiting for it may cross the previous expiry.
+        Instant now = Instant.now();
         var previous = accounts.openInvitation(email, true).orElse(null);
         if (previous != null && previous.expiresAt().isAfter(now)) {
             if (previous.role() != Role.TEACHER) {
@@ -69,7 +70,7 @@ public class AccountEnrollment {
             return previous.view(now);
         }
         if (previous != null) {
-            previous.expire();
+            accounts.expireBeforeReplacement(previous);
         }
         var expiresAt = now.plus(settings.invitationTtl());
         var invitation = new AccountInvitationEntity(email, Role.TEACHER, actor, now, expiresAt);
