@@ -2,7 +2,11 @@ import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
-import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
+import {
+  createDiscoveryDouble,
+  pagedCatalogue,
+  pagedKeyword,
+} from "./support/fake-discovery-api.mjs";
 import { accountMenuTrigger, openAccountMenu } from "./support/session.mjs";
 
 // Review evidence only: the PNG files stay in the git-ignored test-results directory.
@@ -272,4 +276,28 @@ test("captures selected Explore category and tags at both widths", async ({ page
   await expect(page.locator(".course-card").first()).toBeVisible();
   await capture(page, "37-explore-selected");
   await capture(page, "38-explore-selected-narrow", narrow);
+});
+
+test("captures a signed-in search before and after paging and a filter change", async ({
+  page,
+}) => {
+  const account = createAccountDouble();
+  account.signInAs("student@example.test");
+  await account.attach(page);
+  await createDiscoveryDouble({ catalogue: pagedCatalogue }).attach(page);
+
+  await page.goto(`/courses?keyword=${encodeURIComponent(pagedKeyword)}`);
+  await expect(page.locator(".course-card")).toHaveCount(12);
+  await expect(page.locator(".search-summary")).toContainText("共 14 门课程");
+  await capture(page, "39-search-signed-in-page-1");
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.locator(".search-pagination")).toContainText("第 2 页");
+  await capture(page, "40-search-signed-in-page-2");
+
+  // A new filter starts at the first page.
+  await page.locator(".filter-options").getByRole("button", { name: "数学基础" }).click();
+  await expect(page.locator(".course-card")).toHaveCount(9);
+  await expect(page.locator(".search-pagination")).toContainText("第 1 页");
+  await capture(page, "41-search-filter-changed");
+  await capture(page, "42-search-filter-changed-narrow", narrow);
 });

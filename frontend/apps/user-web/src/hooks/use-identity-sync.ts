@@ -8,6 +8,7 @@ import {
   identityQueryKey,
   isProtectedPath,
   normalizeEntryPath,
+  sameSession,
   subscribeIdentityEvents,
   type Identity,
 } from "../identity";
@@ -49,6 +50,7 @@ export function useIdentitySync() {
     latestCheck.current = run;
     setCheck({ status: "checking" });
 
+    const previous = queryClient.getQueryData<Identity | null>(identityQueryKey);
     let next: Identity | null;
     try {
       next = await queryClient.fetchQuery({ ...identityQuery, staleTime: 0 });
@@ -66,7 +68,9 @@ export function useIdentitySync() {
       return;
     }
 
-    if (next === null) {
+    if (!sameSession(previous, next)) {
+      // Another tab can replace the session without a sign-out this tab ever sees, so data of
+      // the previous account or session is dropped, like it is on a 401 and on a sign-out.
       clearProtectedCaches(queryClient);
     }
     // A changed access level may change the allowed entry, and a 401 must reach the login page.

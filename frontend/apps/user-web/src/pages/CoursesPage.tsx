@@ -10,6 +10,7 @@ import {
 } from "react";
 import { api } from "../api";
 import { CourseCard, type CourseCardModel } from "../components/CourseCard";
+import { protectedQueryKey } from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
 
 const SEARCH_LIMIT = 12;
@@ -28,6 +29,8 @@ type SearchResponse = {
 
 type TagOption = { tagId: string; name?: string };
 
+type Paging = { scope: string | null; page: number; cursorStack: string[] };
+
 export function CoursesPage({ category, keyword, tagIds }: Props) {
   const navigate = useNavigate();
   const session = useSessionState();
@@ -35,27 +38,27 @@ export function CoursesPage({ category, keyword, tagIds }: Props) {
   const sessionReady = session.status === "ready";
   const authenticated = identity !== null;
   const [term, setTerm] = useState(keyword);
-  const [page, setPage] = useState(1);
-  const [cursorStack, setCursorStack] = useState<string[]>([]);
-  const cursor = cursorStack.at(-1);
   const categories = useQuery({
     queryKey: ["course-categories"],
     queryFn: () => api.courses.categories(),
     staleTime: 60_000,
   });
   const tagKey = tagIds.join(",");
+  // Paging belongs to one identity and one set of filters, and follows a change of either at once.
+  const scope = sessionReady
+    ? JSON.stringify([identity?.accountId, identity?.session.issuedAt, category, keyword, tagKey])
+    : null;
+  const { page, setPage, cursorStack, setCursorStack } = usePaging(scope);
+  const cursor = cursorStack.at(-1);
 
   useEffect(() => {
     setTerm(keyword);
   }, [keyword]);
 
-  useEffect(() => {
-    setPage(1);
-    setCursorStack([]);
-  }, [category, keyword, tagKey]);
-
   const results = useQuery<SearchResponse>({
-    queryKey: ["course-search", authenticated, category, keyword, tagIds, page, cursor],
+    queryKey: identity
+      ? protectedQueryKey(identity, "course-search", category, keyword, tagIds, page)
+      : ["public", "course-search", category, keyword, tagIds, cursor],
     enabled: sessionReady,
     queryFn: async () =>
       authenticated
@@ -129,6 +132,36 @@ export function CoursesPage({ category, keyword, tagIds }: Props) {
       />
     </section>
   );
+}
+
+/**
+ * Page and cursor stack of the search. A new scope starts at its first page in the same render
+ * that sees the scope, so no request leaves with the position of the scope the user just left.
+ * While the identity is unknown the previous position is kept but not used.
+ */
+function usePaging(scope: string | null) {
+  const first = { scope, page: 1, cursorStack: [] };
+  const [paging, setPaging] = useState<Paging>(first);
+  if (scope !== null && paging.scope !== scope) {
+    setPaging(first);
+  }
+  const current = paging.scope === scope ? paging : first;
+  return {
+    page: current.page,
+    cursorStack: current.cursorStack,
+    setPage(update: SetStateAction<number>) {
+      setPaging((previous) => ({
+        ...previous,
+        page: typeof update === "function" ? update(previous.page) : update,
+      }));
+    },
+    setCursorStack(update: SetStateAction<string[]>) {
+      setPaging((previous) => ({
+        ...previous,
+        cursorStack: typeof update === "function" ? update(previous.cursorStack) : update,
+      }));
+    },
+  };
 }
 
 function SearchHeading({ name, keyword }: { name?: string; keyword: string }) {

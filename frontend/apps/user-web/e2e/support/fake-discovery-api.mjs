@@ -81,7 +81,23 @@ const courses = [
   ),
 ];
 
-function course(courseId, name, intro, category, tagIds, firstPublishedAt, studentCount) {
+export const pagedKeyword = "应用统计";
+
+/** Fourteen courses share a keyword, one page more than the twelve results of a search page. */
+export const pagedCatalogue = Array.from({ length: 14 }, (_, index) =>
+  course(
+    `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    `${pagedKeyword}专题 ${index + 1}`,
+    "从数据出发理解统计推断。",
+    categories[1],
+    index < 9 ? ["00000000-0000-4000-8000-000000003004"] : [],
+    "2026-12-08T00:00:00Z",
+    index,
+  ),
+);
+
+/** A catalogue entry; tests pass their own list when they need more courses than the default seven. */
+export function course(courseId, name, intro, category, tagIds, firstPublishedAt, studentCount) {
   return { courseId, name, intro, category, tagIds, cover: null, firstPublishedAt, studentCount };
 }
 
@@ -171,8 +187,8 @@ async function listDiscovery(route, state, availableCourses) {
   return route.fulfill({ json: { items } });
 }
 
-export function createDiscoveryDouble({ empty = false } = {}) {
-  const availableCourses = empty ? [] : courses;
+export function createDiscoveryDouble({ empty = false, catalogue = courses } = {}) {
+  const availableCourses = empty ? [] : catalogue;
   const state = {
     failSearch: false,
     failDiscovery: false,
@@ -229,7 +245,12 @@ export function createDiscoveryDouble({ empty = false } = {}) {
       .map((item) => (authenticated ? sessionItem(item, keyword) : publicItem(item, keyword)));
     if (!authenticated) {
       const limit = Number(url.searchParams.get("limit") ?? "12");
-      return route.fulfill({ json: { items: matched.slice(0, limit) } });
+      const offset = Number(url.searchParams.get("cursor") ?? "0");
+      const items = matched.slice(offset, offset + limit);
+      const nextCursor = offset + limit < matched.length ? String(offset + limit) : undefined;
+      return route.fulfill({
+        json: nextCursor === undefined ? { items } : { items, nextCursor },
+      });
     }
     const page = Number(url.searchParams.get("page") ?? "1");
     const size = Number(url.searchParams.get("size") ?? "12");

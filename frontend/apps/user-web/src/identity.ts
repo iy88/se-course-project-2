@@ -138,6 +138,28 @@ export function clearProtectedCaches(queryClient: QueryClient) {
   queryClient.removeQueries({ queryKey: [protectedQueryRoot] });
 }
 
+/**
+ * Key of a query whose data belongs to one signed-in session. The account and the issue time of
+ * its session are part of the key, so the data never reaches another session, and
+ * `clearProtectedCaches` removes it.
+ */
+export function protectedQueryKey(identity: Identity, ...key: readonly unknown[]): unknown[] {
+  return [protectedQueryRoot, identity.accountId, identity.session.issuedAt, ...key];
+}
+
+/** True when both identities are the same account of the same session. */
+export function sameSession(
+  left: Identity | null | undefined,
+  right: Identity | null | undefined,
+): boolean {
+  return (
+    left != null &&
+    right != null &&
+    left.accountId === right.accountId &&
+    left.session.issuedAt === right.session.issuedAt
+  );
+}
+
 export type IdentityEvent = { type: "signed-in" | "signed-out"; issuedAt: string };
 
 const identityChannelName = "p2-identity";
