@@ -54,7 +54,7 @@ class CourseSearchServiceTest {
     @Test
     void anonymousQueryRunsOnlyPublicPaths() {
         var fixture = fixture();
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
         assertThat(page.items()).allSatisfy(course -> {
@@ -72,7 +72,7 @@ class CourseSearchServiceTest {
     void loggedQueryAddsBodyAndMaterialAndMapsMaterialToEachBoundCourse() {
         var fixture = fixture();
         fixture.projection.materialOnly = true;
-        var page = fixture.service.sessionSearch(null, null, "资料", 1, 10, null);
+        var page = fixture.service.sessionSearch(null, null, "资料", 1, 10);
         assertThat(page.items()).extracting(SearchDtos.CourseSearchResult::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
         assertThat(page.items()).allSatisfy(course -> {
@@ -92,7 +92,7 @@ class CourseSearchServiceTest {
         var fixture = fixture();
         fixture.projection.expectConcurrentLegs(4);
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
@@ -112,7 +112,7 @@ class CourseSearchServiceTest {
         var fixture = fixture();
         fixture.projection.expectConcurrentLegs(6);
 
-        var page = fixture.service.sessionSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.sessionSearch(null, null, "图", 1, 10);
 
         assertThat(page.items()).extracting(SearchDtos.CourseSearchResult::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
@@ -134,7 +134,7 @@ class CourseSearchServiceTest {
         fixture.courses.blockMaterialProjection();
         fixture.projection.expectLegsStarted(4);
         var future = CompletableFuture.supplyAsync(
-                () -> fixture.service.sessionSearch(null, null, "图", 1, 10, null));
+                () -> fixture.service.sessionSearch(null, null, "图", 1, 10));
 
         try {
             assertThat(fixture.courses.materialProjectionEntered.await(5, TimeUnit.SECONDS)).isTrue();
@@ -154,8 +154,8 @@ class CourseSearchServiceTest {
     void bodyHitIsVisibleOnlyAfterAuthentication() {
         var fixture = fixture();
         fixture.projection.bodyOnly = true;
-        assertThat(fixture.service.publicSearch(null, null, "正文", 1, 10, null).items()).isEmpty();
-        var logged = fixture.service.sessionSearch(null, null, "正文", 1, 10, null);
+        assertThat(fixture.service.publicSearch(null, null, "正文", 1, 10).items()).isEmpty();
+        var logged = fixture.service.sessionSearch(null, null, "正文", 1, 10);
         assertThat(logged.items()).hasSize(1);
         assertThat(logged.items().getFirst().match().kind()).isEqualTo("SECTION_CONTENT");
         assertThat(logged.items().getFirst().match().sectionId()).isEqualTo(sectionA);
@@ -164,14 +164,14 @@ class CourseSearchServiceTest {
     @Test
     void tagFilterKeepsTheOrGroupAndDropsTheOtherCourse() {
         var fixture = fixture();
-        var page = fixture.service.publicSearch(CATEGORY, List.of(TAG_TWO), "图", 1, 10, null);
+        var page = fixture.service.publicSearch(CATEGORY, List.of(TAG_TWO), "图", 1, 10);
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
     }
 
     @Test
     void pendingPublicationKeepsTheOldFormalCourseScopeInRecall() {
         var fixture = fixture();
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
         assertThat(fixture.projection.queries).isNotEmpty().allSatisfy(query -> {
@@ -184,7 +184,7 @@ class CourseSearchServiceTest {
     void pendingPublicationKeepsTheOldFormalMaterialScopeInRecall() {
         var fixture = fixture();
         fixture.projection.materialOnly = true;
-        var page = fixture.service.sessionSearch(null, null, "资料", 1, 10, null);
+        var page = fixture.service.sessionSearch(null, null, "资料", 1, 10);
         assertThat(page.items()).extracting(SearchDtos.CourseSearchResult::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
         assertThat(fixture.projection.queries).filteredOn(query ->
@@ -198,7 +198,7 @@ class CourseSearchServiceTest {
     void staleContentVersionCannotBeReturned() {
         var fixture = fixture();
         fixture.courses.changeCurrentVersion = true;
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, null))
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
     }
 
@@ -206,7 +206,7 @@ class CourseSearchServiceTest {
     void oneFailedBranchMakesTheWholeSearchUnavailable() {
         var fixture = fixture();
         fixture.projection.failKnn = true;
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, null))
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
     }
 
@@ -220,24 +220,122 @@ class CourseSearchServiceTest {
     }
 
     @Test
-    void searchIdIsBoundToTheFilterAndKeyword() {
+    void theSameScopeKeepsPaginationStableAcrossPages() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 1, null);
+        var first = fixture.service.publicSearch(null, null, "图", 1, 1);
         assertThat(first.items()).hasSize(1);
-        assertThat(first.searchId()).isNotNull();
         assertThat(first.total()).isEqualTo(2);
         assertThat(first.hasNext()).isTrue();
-        var second = fixture.service.publicSearch(null, null, "图", 2, 1, first.searchId());
+        var second = fixture.service.publicSearch(null, null, "图", 2, 1);
         assertThat(second.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
         assertThat(second.hasNext()).isFalse();
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "另一个词", 1, 1, first.searchId()))
-                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
+        assertThat(fixture.model.calls).isEqualTo(1);
+    }
+
+    @Test
+    void theSameIndexVersionPinsPagingAndAChangedVersionRestartsAtPageOne() {
+        var fixture = fixture();
+        ranked(fixture, courseA, contentA, "a", courseB, contentB, "b");
+        var first = fixture.service.publicSearch(null, null, "图", 1, 1);
+        assertThat(first.page()).isEqualTo(1);
+        assertThat(first.indexVersion()).isNotBlank();
+        assertThat(first.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
+
+        var second = fixture.service.publicSearch(null, null, "图", 2, 1, first.indexVersion());
+
+        assertThat(second.page()).isEqualTo(2);
+        assertThat(second.indexVersion()).isEqualTo(first.indexVersion());
+        assertThat(second.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
+        assertThat(fixture.model.calls).isEqualTo(1);
+
+        fixture.revision.incrementAndGet();
+        ranked(fixture, courseB, contentB, "b", courseA, contentA, "a");
+        var restarted = fixture.service.publicSearch(null, null, "图", 2, 1, first.indexVersion());
+
+        assertThat(restarted.page()).isEqualTo(1);
+        assertThat(restarted.indexVersion()).isNotEqualTo(first.indexVersion());
+        assertThat(restarted.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
+        assertThat(fixture.model.calls).isEqualTo(2);
+    }
+
+    @Test
+    void anotherRequestsFreshSnapshotStillResetsAnOlderVersionPageToPageOne() {
+        var fixture = fixture();
+        ranked(fixture, courseA, contentA, "a", courseB, contentB, "b");
+        var first = fixture.service.publicSearch(null, null, "图", 1, 1);
+        assertThat(first.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
+
+        fixture.revision.incrementAndGet();
+        ranked(fixture, courseB, contentB, "b", courseA, contentA, "a");
+        var refreshed = fixture.service.publicSearch(null, null, "图", 1, 1);
+        assertThat(refreshed.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
+
+        // The fresh snapshot was published by another request; this client still holds the old version.
+        var oldPage = fixture.service.publicSearch(null, null, "图", 2, 1, first.indexVersion());
+
+        assertThat(oldPage.page()).isEqualTo(1);
+        assertThat(oldPage.indexVersion()).isEqualTo(refreshed.indexVersion());
+        assertThat(oldPage.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
+        assertThat(fixture.model.calls).isEqualTo(2);
+    }
+
+    @Test
+    void anOlderVersionPageBeyondTheNewRankingRestartsAtPageOne() {
+        var fixture = fixture();
+        ranked(fixture, courseA, contentA, "a", courseB, contentB, "b");
+        var first = fixture.service.publicSearch(null, null, "图", 1, 1);
+        assertThat(first.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
+
+        // The new ranking has one item, so page two would be out of range if it were checked first.
+        fixture.revision.incrementAndGet();
+        fixture.projection.legs.put("COURSE_METADATA bm25", limit -> List.of(
+                hit("COURSE_METADATA", courseB, contentB, null, 0.9, "b")));
+        var restarted = fixture.service.publicSearch(null, null, "图", 2, 1, first.indexVersion());
+
+        assertThat(restarted.page()).isEqualTo(1);
+        assertThat(restarted.total()).isEqualTo(1);
+        assertThat(restarted.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
+        assertThat(fixture.model.calls).isEqualTo(2);
+    }
+
+    @Test
+    void aRetryComparesThePageAgainstTheLatestVersionAfterAVerificationMove() {
+        UUID courseC = UUID.randomUUID();
+        UUID contentC = UUID.randomUUID();
+        var fixture = threeCourses(courseC, contentC);
+        fixture.projection.legs.put("COURSE_METADATA bm25", limit -> List.of(
+                hit("COURSE_METADATA", courseA, contentA, null, 0.9, "a"),
+                hit("COURSE_METADATA", courseB, contentB, null, 0.8, "b"),
+                hit("COURSE_METADATA", courseC, contentC, null, 0.7, "c")));
+        fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> List.of());
+        fixture.projection.legs.put("COURSE_METADATA knn", limit -> List.of());
+        var first = fixture.service.publicSearch(null, null, "图", 1, 1);
+        assertThat(first.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
+
+        int verification = fixture.courses.projectionCalls + 1;
+        fixture.courses.onProjection = calls -> {
+            if (calls == verification) {
+                fixture.revision.incrementAndGet();
+            }
+        };
+        // The rebuild after the move ranks C first, so a stale page two would return A instead.
+        fixture.projection.legs.put("COURSE_METADATA bm25", limit -> List.of(
+                hit("COURSE_METADATA", courseC, contentC, null, 0.9, "c"),
+                hit("COURSE_METADATA", courseA, contentA, null, 0.8, "a"),
+                hit("COURSE_METADATA", courseB, contentB, null, 0.7, "b")));
+
+        var restarted = fixture.service.publicSearch(null, null, "图", 2, 1, first.indexVersion());
+
+        assertThat(restarted.page()).isEqualTo(1);
+        assertThat(restarted.indexVersion()).isNotEqualTo(first.indexVersion());
+        assertThat(restarted.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseC);
+        assertThat(fixture.model.calls).isEqualTo(2);
     }
 
     @Test
     void categoriesAndTagsComeFromTheCurrentProjection() {
         var fixture = fixture();
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
         assertThat(page.items()).allSatisfy(course -> {
             assertThat(course.category().name()).isEqualTo("计算机");
             assertThat(course.tagIds()).containsAnyOf(TAG_ONE, TAG_TWO);
@@ -263,7 +361,7 @@ class CourseSearchServiceTest {
     @Test
     void queriesWithThePublishedModelAndDimensionsWhileNewSettingsArePending() {
         var fixture = fixture();
-        assertThat(fixture.service.publicSearch(null, null, "图", 1, 10, null).items()).isNotEmpty();
+        assertThat(fixture.service.publicSearch(null, null, "图", 1, 10).items()).isNotEmpty();
         assertThat(fixture.model.lastRequest.model()).isEqualTo("model");
         assertThat(fixture.model.lastRequest.dimensions()).isEqualTo(3);
     }
@@ -282,7 +380,7 @@ class CourseSearchServiceTest {
     void aCourseWithoutVerifiedScopeIsNotReportedAsNoMatch() {
         var fixture = fixture(scopes -> scopes.remove(courseB));
 
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, null))
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
         // Eligibility is read once more before failing closed; nothing is asked of the index.
         assertThat(fixture.courses.browseCalls).isEqualTo(2);
@@ -301,7 +399,7 @@ class CourseSearchServiceTest {
             scopes.put(courseB, List.of(otherDimension));
         });
 
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, null))
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
         assertThat(fixture.projection.queries).isEmpty();
     }
@@ -310,7 +408,7 @@ class CourseSearchServiceTest {
     void aBoundMaterialWithoutVerifiedScopeIsNotSkippedSilently() {
         var fixture = fixture(scopes -> scopes.put(material, List.of()));
 
-        assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "资料", 1, 10, null))
+        assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "资料", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
     }
 
@@ -326,7 +424,7 @@ class CourseSearchServiceTest {
                     .toList();
         });
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
@@ -343,7 +441,7 @@ class CourseSearchServiceTest {
                         1.0 - index / 10_000.0, "chunk-" + index))
                 .toList());
 
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, null))
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
         // The 801st hit of course B is never read because the leg stops at the 800-document window.
         assertThat(fixture.projection.queries).filteredOn(query ->
@@ -358,7 +456,7 @@ class CourseSearchServiceTest {
                 hit("COURSE_METADATA", courseA, contentA, null, 0.8, "a2"),
                 hit("COURSE_METADATA", courseB, contentB, null, 0.7, "b1")));
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
@@ -379,7 +477,7 @@ class CourseSearchServiceTest {
                 hit("COURSE_METADATA", courseB, contentB, null, 1.0, "a"),
                 hit("COURSE_METADATA", courseC, contentC, null, 1.0, "b")));
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactly(courseB, courseC, courseA);
@@ -403,7 +501,7 @@ class CourseSearchServiceTest {
                 hit("COURSE_METADATA", courseC, contentC, null, 0.88, "c1"),
                 hit("COURSE_METADATA", courseA, contentA, null, 0.86, "a1")));
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactly(courseB, courseA, courseC);
@@ -414,7 +512,7 @@ class CourseSearchServiceTest {
         var fixture = fixture();
         fixture.courses.offlineAt = 2;
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
         assertThat(fixture.projection.queries).hasSize(8);
@@ -426,7 +524,7 @@ class CourseSearchServiceTest {
         var fixture = fixture();
         fixture.courses.changeCurrentVersion = true;
 
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, null))
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
         assertThat(fixture.projection.queries).hasSize(8);
         assertThat(fixture.model.calls).isEqualTo(1);
@@ -441,7 +539,7 @@ class CourseSearchServiceTest {
         fixture.courses.offlineAt = 2;
         fixture.courses.onOffline = () -> active.set(next);
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
         assertThat(fixture.model.calls).isEqualTo(2);
@@ -457,13 +555,12 @@ class CourseSearchServiceTest {
                         1.0 - index, "chunk-" + index)).toList());
 
         var seen = new HashSet<UUID>();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 1, null);
+        var first = fixture.service.publicSearch(null, null, "图", 1, 1);
         first.items().forEach(course -> assertThat(seen.add(course.courseId())).isTrue());
         int pages = 1;
         boolean hasNext = first.hasNext();
-        UUID searchId = first.searchId();
         while (hasNext) {
-            var page = fixture.service.publicSearch(null, null, "图", pages + 1, 1, searchId);
+            var page = fixture.service.publicSearch(null, null, "图", pages + 1, 1);
             page.items().forEach(course -> assertThat(seen.add(course.courseId())).isTrue());
             pages++;
             hasNext = page.hasNext();
@@ -487,16 +584,15 @@ class CourseSearchServiceTest {
         fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> List.of());
         fixture.projection.legs.put("COURSE_METADATA knn", limit -> List.of());
 
-        var page = fixture.service.publicSearch(null, null, "图", 2, 1, null);
+        var page = fixture.service.publicSearch(null, null, "图", 2, 1);
 
         assertThat(page.items()).hasSize(1);
         assertThat(page.total()).isEqualTo(3);
         assertThat(page.hasNext()).isTrue();
-        assertThat(page.searchId()).isNotNull();
         assertThat(fixture.model.calls).isEqualTo(1);
         assertThat(fixture.projection.queries).hasSize(4);
-        var firstPage = fixture.service.publicSearch(null, null, "图", 1, 1, page.searchId());
-        var lastPage = fixture.service.publicSearch(null, null, "图", 3, 1, page.searchId());
+        var firstPage = fixture.service.publicSearch(null, null, "图", 1, 1);
+        var lastPage = fixture.service.publicSearch(null, null, "图", 3, 1);
         assertThat(firstPage.items()).hasSize(1);
         assertThat(lastPage.items()).hasSize(1);
         assertThat(lastPage.hasNext()).isFalse();
@@ -507,15 +603,16 @@ class CourseSearchServiceTest {
     @Test
     void sameScopeSnapshotIsSharedWithoutAnotherEmbeddingOrRecall() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, List.of(TAG_ONE, TAG_TWO, TAG_ONE), "  图   像 ", 1, 10, null);
+        var first = fixture.service.publicSearch(null, List.of(TAG_ONE, TAG_TWO, TAG_ONE), "  图   像 ", 1, 10);
         int queries = fixture.projection.queries.size();
         // No user id enters the fingerprint; the same visible scope shares one snapshot.
-        var second = fixture.service.publicSearch(null, List.of(TAG_TWO, TAG_ONE), "图 像", 1, 10, null);
+        var second = fixture.service.publicSearch(null, List.of(TAG_TWO, TAG_ONE), "图 像", 1, 10);
 
-        assertThat(second.searchId()).isEqualTo(first.searchId());
         assertThat(second.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactlyInAnyOrderElementsOf(first.items().stream()
                         .map(SearchDtos.PublicCourse::courseId).toList());
+        assertThat(second.indexVersion()).isEqualTo(first.indexVersion());
+        assertThat(fixture.snapshots.records()).isEqualTo(1);
         assertThat(fixture.model.calls).isEqualTo(1);
         assertThat(fixture.projection.queries).hasSize(queries);
     }
@@ -523,78 +620,53 @@ class CourseSearchServiceTest {
     @Test
     void anonymousAndSessionScopesDoNotShareASnapshot() {
         var fixture = fixture();
-        var anonymous = fixture.service.publicSearch(null, null, "图", 1, 10, null);
-        var session = fixture.service.sessionSearch(null, null, "图", 1, 10, null);
+        var anonymous = fixture.service.publicSearch(null, null, "图", 1, 10);
+        var session = fixture.service.sessionSearch(null, null, "图", 1, 10);
 
-        assertThat(session.searchId()).isNotEqualTo(anonymous.searchId());
+        assertThat(anonymous.items()).isNotEmpty();
+        assertThat(session.items()).isNotEmpty();
+        assertThat(fixture.snapshots.records()).isEqualTo(2);
         assertThat(fixture.model.calls).isEqualTo(2);
-        assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "图", 1, 10, anonymous.searchId()))
-                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, session.searchId()))
-                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
     }
 
     @Test
-    void anExpiredSameScopeIdRebuildsPageTwoAndThenBothIdsReuseItWithoutRecall() {
+    void anExpiredSnapshotRebuildsTheRequestedPageWithTheNewRanking() {
         var fixture = fixture();
         ranked(fixture, courseA, contentA, "a", courseB, contentB, "b");
-        var first = fixture.service.publicSearch(null, null, "图", 1, 1, null);
+        var first = fixture.service.publicSearch(null, null, "图", 1, 1);
         assertThat(first.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
         fixture.snapshots.expireAll();
         // The rebuild reads the current catalog, so the new page two differs from the expired one.
         ranked(fixture, courseB, contentB, "b", courseA, contentA, "a");
 
-        var second = fixture.service.publicSearch(null, null, "图", 2, 1, first.searchId());
+        var second = fixture.service.publicSearch(null, null, "图", 2, 1);
 
-        assertThat(second.searchId()).isNotEqualTo(first.searchId());
         assertThat(second.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
         assertThat(fixture.model.calls).isEqualTo(2);
         assertThat(fixture.projection.queries).hasSize(8);
-        var byOldId = fixture.service.publicSearch(null, null, "图", 2, 1, first.searchId());
-        var byNewId = fixture.service.publicSearch(null, null, "图", 2, 1, second.searchId());
+        var refreshedFirst = fixture.service.publicSearch(null, null, "图", 1, 1);
+        var refreshedSecond = fixture.service.publicSearch(null, null, "图", 2, 1);
 
-        assertThat(byOldId.searchId()).isEqualTo(second.searchId());
-        assertThat(byNewId.searchId()).isEqualTo(second.searchId());
-        assertThat(byOldId.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
-        assertThat(byNewId.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
+        assertThat(refreshedFirst.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
+        assertThat(refreshedSecond.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
         assertThat(fixture.model.calls).isEqualTo(2);
         assertThat(fixture.projection.queries).hasSize(8);
     }
 
     @Test
-    void anIdCannotCrossItsScopeEvenWhenTheSnapshotExpired() {
+    void anExpiredSnapshotWithTheSameIndexVersionKeepsTheRequestedPage() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        ranked(fixture, courseA, contentA, "a", courseB, contentB, "b");
+        var first = fixture.service.publicSearch(null, null, "图", 1, 1);
+        assertThat(first.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
+
         fixture.snapshots.expireAll();
-        int queries = fixture.projection.queries.size();
+        var second = fixture.service.publicSearch(null, null, "图", 2, 1, first.indexVersion());
 
-        assertThatThrownBy(() -> fixture.service.publicSearch(CATEGORY, null, "图", 1, 10, first.searchId()))
-                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
-        assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "图", 1, 10, first.searchId()))
-                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
-        assertThat(fixture.model.calls).isEqualTo(1);
-        assertThat(fixture.projection.queries).hasSize(queries);
-    }
-
-    @Test
-    void redisFailureOnAValidIdIsUnavailable() {
-        var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
-        fixture.snapshots.fail();
-
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, first.searchId()))
-                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
-        assertThat(fixture.model.calls).isEqualTo(1);
-    }
-
-    @Test
-    void anUnsignedIdIsRejectedWithoutReuseOrRecall() {
-        var fixture = fixture();
-
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, new UUID(0L, 0L)))
-                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
-        assertThat(fixture.model.calls).isZero();
-        assertThat(fixture.projection.queries).isEmpty();
+        assertThat(second.page()).isEqualTo(2);
+        assertThat(second.indexVersion()).isEqualTo(first.indexVersion());
+        assertThat(second.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
+        assertThat(fixture.model.calls).isEqualTo(2);
     }
 
     @Test
@@ -602,7 +674,7 @@ class CourseSearchServiceTest {
         var fixture = fixture();
         fixture.snapshots.fail();
 
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, null))
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
         assertThat(fixture.model.calls).isZero();
         assertThat(fixture.projection.queries).isEmpty();
@@ -611,12 +683,11 @@ class CourseSearchServiceTest {
     @Test
     void aSameVersionCourseTakedownInvalidatesTheExactSnapshotAndRebuildsOnce() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.service.publicSearch(null, null, "图", 1, 10);
         fixture.courses.takeOffline(courseA);
 
-        var rebuilt = fixture.service.publicSearch(null, null, "图", 1, 10, first.searchId());
+        var rebuilt = fixture.service.publicSearch(null, null, "图", 1, 10);
 
-        assertThat(rebuilt.searchId()).isNotEqualTo(first.searchId());
         assertThat(rebuilt.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
         assertThat(fixture.snapshots.invalidations()).isEqualTo(1);
         assertThat(fixture.model.calls).isEqualTo(2);
@@ -624,22 +695,21 @@ class CourseSearchServiceTest {
     }
 
     @Test
-    void aPageInvalidatedWhileTheIndexMovesRebuildsEvenWhenItsIdWasEvicted() {
+    void aPageInvalidatedWhileTheIndexMovesRebuildsEvenWhenItsRecordWasEvicted() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.service.publicSearch(null, null, "图", 1, 10);
         fixture.courses.takeOffline(courseA);
         int invalidatedCheck = fixture.courses.projectionCalls + 1;
         fixture.courses.onProjection = calls -> {
             if (calls == invalidatedCheck) {
-                // Another request evicts the id while the index revision moves during the recheck.
+                // Another request evicts the record while the index revision moves during the recheck.
                 fixture.revision.incrementAndGet();
                 fixture.snapshots.expireAll();
             }
         };
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, first.searchId());
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
 
-        assertThat(page.searchId()).isNotEqualTo(first.searchId());
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
         assertThat(fixture.model.calls).isEqualTo(2);
         assertThat(fixture.projection.queries).hasSize(8);
@@ -648,13 +718,12 @@ class CourseSearchServiceTest {
     @Test
     void aFirstSearchInvalidatesAnUnusableCachedPageAndBuildsOnceMore() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.service.publicSearch(null, null, "图", 1, 10);
         fixture.courses.takeOffline(courseA);
 
-        var second = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var second = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(second.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
-        assertThat(second.searchId()).isNotEqualTo(first.searchId());
         assertThat(fixture.snapshots.invalidations()).isEqualTo(1);
         assertThat(fixture.model.calls).isEqualTo(2);
     }
@@ -662,11 +731,9 @@ class CourseSearchServiceTest {
     @Test
     void aPageOutsideTheSnapshotIsAnInvalidRequest() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.service.publicSearch(null, null, "图", 1, 10);
 
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 3, 10, first.searchId()))
-                .isInstanceOf(SearchExceptions.InvalidSearchRequest.class);
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 3, 10, null))
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 3, 10))
                 .isInstanceOf(SearchExceptions.InvalidSearchRequest.class);
     }
 
@@ -677,26 +744,23 @@ class CourseSearchServiceTest {
         fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> List.of());
         fixture.projection.legs.put("COURSE_METADATA knn", limit -> List.of());
 
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var first = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(first.items()).isEmpty();
         assertThat(first.total()).isZero();
         assertThat(first.hasNext()).isFalse();
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 2, 10, first.searchId()))
-                .isInstanceOf(SearchExceptions.InvalidSearchRequest.class);
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 2, 10, null))
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 2, 10))
                 .isInstanceOf(SearchExceptions.InvalidSearchRequest.class);
     }
 
     @Test
     void anIndexRevisionChangeRebuildsTheSameScopeInsteadOfServingTheOldRanking() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.service.publicSearch(null, null, "图", 1, 10);
         fixture.revision.incrementAndGet();
 
-        var refreshed = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var refreshed = fixture.service.publicSearch(null, null, "图", 1, 10);
 
-        assertThat(refreshed.searchId()).isNotEqualTo(first.searchId());
         assertThat(refreshed.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
         assertThat(fixture.model.calls).isEqualTo(2);
@@ -704,34 +768,34 @@ class CourseSearchServiceTest {
     }
 
     @Test
-    void oldIdsAfterAnIndexUpdateConvergeOnOneFreshSnapshotWithoutRecall() {
+    void repeatedReadsAfterAnIndexUpdateKeepOneFreshSnapshot() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.service.publicSearch(null, null, "图", 1, 10);
         fixture.revision.incrementAndGet();
-        var second = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.service.publicSearch(null, null, "图", 1, 10);
         fixture.revision.incrementAndGet();
-        var third = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.service.publicSearch(null, null, "图", 1, 10);
         assertThat(fixture.model.calls).isEqualTo(3);
         int queries = fixture.projection.queries.size();
 
-        var fromFirst = fixture.service.publicSearch(null, null, "图", 1, 10, first.searchId());
-        var fromSecond = fixture.service.publicSearch(null, null, "图", 1, 10, second.searchId());
+        var fromFirst = fixture.service.publicSearch(null, null, "图", 1, 10);
+        var fromSecond = fixture.service.publicSearch(null, null, "图", 1, 10);
 
-        assertThat(fromFirst.searchId()).isEqualTo(third.searchId());
-        assertThat(fromSecond.searchId()).isEqualTo(third.searchId());
+        assertThat(fromFirst).isEqualTo(fromSecond);
+        assertThat(fixture.snapshots.records()).isEqualTo(1);
         assertThat(fixture.model.calls).isEqualTo(3);
         assertThat(fixture.projection.queries).hasSize(queries);
     }
 
     @Test
-    void oldIdPagingAfterARevisionChangeReadsTheNewRankingOrder() {
+    void aRevisionChangeBetweenPagesReadsTheNewRankingOrder() {
         var fixture = fixture();
         fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> List.of());
         fixture.projection.legs.put("COURSE_METADATA knn", limit -> List.of());
         fixture.projection.legs.put("COURSE_METADATA bm25", limit -> List.of(
                 hit("COURSE_METADATA", courseA, contentA, null, 0.9, "a"),
                 hit("COURSE_METADATA", courseB, contentB, null, 0.8, "b")));
-        var first = fixture.service.publicSearch(null, null, "图", 1, 1, null);
+        var first = fixture.service.publicSearch(null, null, "图", 1, 1);
         assertThat(first.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
 
         // The same generation publishes a new revision with the opposite rank order.
@@ -740,13 +804,11 @@ class CourseSearchServiceTest {
                 hit("COURSE_METADATA", courseB, contentB, null, 0.9, "b"),
                 hit("COURSE_METADATA", courseA, contentA, null, 0.8, "a")));
 
-        var second = fixture.service.publicSearch(null, null, "图", 2, 1, first.searchId());
-        var refreshedFirst = fixture.service.publicSearch(null, null, "图", 1, 1, first.searchId());
+        var second = fixture.service.publicSearch(null, null, "图", 2, 1);
+        var refreshedFirst = fixture.service.publicSearch(null, null, "图", 1, 1);
 
-        assertThat(second.searchId()).isNotEqualTo(first.searchId());
         // The old page two would have returned B; the new snapshot order puts A there instead.
         assertThat(second.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
-        assertThat(refreshedFirst.searchId()).isEqualTo(second.searchId());
         assertThat(refreshedFirst.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
         assertThat(fixture.model.calls).isEqualTo(2);
         assertThat(fixture.projection.queries).hasSize(8);
@@ -756,12 +818,11 @@ class CourseSearchServiceTest {
     void aGenerationChangeRebuildsTheSnapshotForTheNewGeneration() {
         var active = new java.util.concurrent.atomic.AtomicReference<>(GENERATION);
         var fixture = fixture(scopes -> { }, active::get);
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.service.publicSearch(null, null, "图", 1, 10);
         active.set(new IndexGeneration("gnext", "model-next", 3, "rag-chunks-gtest-gnext", "ACTIVE"));
 
-        var refreshed = fixture.service.publicSearch(null, null, "图", 1, 10, first.searchId());
+        var refreshed = fixture.service.publicSearch(null, null, "图", 1, 10);
 
-        assertThat(refreshed.searchId()).isNotEqualTo(first.searchId());
         assertThat(refreshed.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
         assertThat(fixture.model.calls).isEqualTo(2);
@@ -777,7 +838,7 @@ class CourseSearchServiceTest {
             }
         };
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
                 .containsExactlyInAnyOrder(courseA, courseB);
@@ -790,7 +851,7 @@ class CourseSearchServiceTest {
         var fixture = fixture();
         fixture.courses.onProjection = calls -> fixture.revision.incrementAndGet();
 
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, null))
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
         assertThat(fixture.model.calls).isEqualTo(1);
         assertThat(fixture.projection.queries).hasSize(8);
@@ -799,7 +860,7 @@ class CourseSearchServiceTest {
     @Test
     void aRevisionChangeDuringPageVerificationRetriesWithTheCurrentIndex() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.service.publicSearch(null, null, "图", 1, 10);
         int nextCheck = fixture.courses.projectionCalls + 1;
         fixture.courses.onProjection = calls -> {
             if (calls == nextCheck) {
@@ -807,9 +868,8 @@ class CourseSearchServiceTest {
             }
         };
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, first.searchId());
+        fixture.service.publicSearch(null, null, "图", 1, 10);
 
-        assertThat(page.searchId()).isNotEqualTo(first.searchId());
         assertThat(fixture.model.calls).isEqualTo(2);
     }
 
@@ -824,11 +884,11 @@ class CourseSearchServiceTest {
                 hit("COURSE_METADATA", courseC, contentC, null, 0.7, "c")));
         fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> List.of());
         fixture.projection.legs.put("COURSE_METADATA knn", limit -> List.of());
-        var first = fixture.service.publicSearch(null, null, "图", 1, 1, null);
+        fixture.service.publicSearch(null, null, "图", 1, 1);
         int queries = fixture.projection.queries.size();
         fixture.courses.projectionCourseIds.clear();
 
-        var second = fixture.service.publicSearch(null, null, "图", 2, 1, first.searchId());
+        var second = fixture.service.publicSearch(null, null, "图", 2, 1);
 
         assertThat(second.items()).hasSize(1);
         assertThat(fixture.courses.projectionCourseIds.getLast())
@@ -841,13 +901,12 @@ class CourseSearchServiceTest {
     void aHiddenMaterialInvalidatesTheExactSnapshotAndRebuildsOnce() {
         var fixture = fixture();
         fixture.projection.materialOnly = true;
-        var first = fixture.service.sessionSearch(null, null, "资料", 1, 10, null);
+        var first = fixture.service.sessionSearch(null, null, "资料", 1, 10);
         assertThat(first.items()).isNotEmpty();
         fixture.materials.afterRecall = List.of();
 
-        var rebuilt = fixture.service.sessionSearch(null, null, "资料", 1, 10, first.searchId());
+        var rebuilt = fixture.service.sessionSearch(null, null, "资料", 1, 10);
 
-        assertThat(rebuilt.searchId()).isNotEqualTo(first.searchId());
         assertThat(rebuilt.items()).isEmpty();
         assertThat(fixture.snapshots.invalidations()).isEqualTo(1);
         assertThat(fixture.model.calls).isEqualTo(2);
@@ -866,7 +925,7 @@ class CourseSearchServiceTest {
         fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> List.of());
         fixture.projection.legs.put("COURSE_METADATA knn", limit -> List.of());
 
-        var page = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        var page = fixture.service.publicSearch(null, null, "图", 1, 10);
 
         assertThat(page.total()).isEqualTo(100);
         assertThat(page.hasNext()).isTrue();
@@ -883,7 +942,7 @@ class CourseSearchServiceTest {
         fixture.projection.materialOnly = true;
         fixture.materials.afterRecall = List.of(new MaterialPorts.ActiveMaterial(material, version, 1,
                 epoch, "sha256:file", "讲义"));
-        assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "资料", 1, 10, null))
+        assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "资料", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
         // The second attempt reads the material path again and stops at the uncovered material.
         assertThat(fixture.materials.calls).isEqualTo(3);
@@ -891,7 +950,6 @@ class CourseSearchServiceTest {
 
     private static final IndexGeneration GENERATION = new IndexGeneration("gtest", "model", 3,
             "rag-chunks-gtest-gtest", "ACTIVE");
-    private static final String SEARCH_ID_KEY = "course-search-test-signing-key-0123456789";
 
     private static void ranked(Fixture fixture, UUID firstCourse, UUID firstContent, String firstId,
             UUID secondCourse, UUID secondContent, String secondId) {
@@ -949,8 +1007,7 @@ class CourseSearchServiceTest {
                 Clock.fixed(NOW, ZoneOffset.UTC));
         var snapshots = new FakeSnapshotStore();
         var service = new CourseSearchService(courses, materials, embedding, projection, scopes,
-                (GenerationReader) () -> java.util.Optional.of(generation.get()), snapshots, revision::get,
-                new SearchIdCodec(SEARCH_ID_KEY));
+                (GenerationReader) () -> java.util.Optional.of(generation.get()), snapshots, revision::get);
         return new Fixture(service, courses, materials, projection, model, snapshots, revision);
     }
 

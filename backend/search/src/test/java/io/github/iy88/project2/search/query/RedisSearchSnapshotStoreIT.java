@@ -48,32 +48,28 @@ class RedisSearchSnapshotStoreIT {
     }
 
     @Test
-    void publishesBothSlotKeysWithAnAbsoluteTtlAndReusesThemAcrossInstances() {
+    void publishesOneKeyWithAnAbsoluteTtlAndReusesItAcrossInstances() {
         RedisCommands<String, String> commands = connection.sync();
         var first = new RedisSearchSnapshotStore(commands, namespace);
         Snapshot published = first.publish("reuse", snapshot(3L, "gen-a", materialCandidate(0),
                 metadataCandidate(1)));
-        String latest = latest("reuse");
-        String record = record("reuse", published.searchId());
+        String key = key("reuse");
 
-        assertThat(commands.exists(latest)).isEqualTo(1L);
-        assertThat(commands.exists(record)).isEqualTo(1L);
-        assertThat(commands.ttl(latest)).isBetween(1L, 300L);
-        assertThat(commands.ttl(record)).isBetween(1L, 300L);
-        assertThat(commands.get(latest)).isEqualTo(published.searchId().toString());
+        assertThat(commands.keys(namespace + "*")).containsExactly(key);
+        assertThat(commands.ttl(key)).isBetween(1L, 300L);
+        assertThat(key).contains(":search:ranking:v2:{").doesNotContain(":latest");
 
         try (StatefulRedisConnection<String, String> secondConnection = client.connect()) {
             var second = new RedisSearchSnapshotStore(secondConnection.sync(), namespace);
             assertThat(second.find("reuse")).contains(published);
         }
-        long ttlBeforeRead = commands.pttl(latest);
+        long ttlBeforeRead = commands.pttl(key);
         assertThat(first.find("reuse")).contains(published);
-        assertThat(commands.pttl(latest)).isLessThanOrEqualTo(ttlBeforeRead);
+        assertThat(commands.pttl(key)).isLessThanOrEqualTo(ttlBeforeRead);
 
-        commands.pexpire(latest, 5_000L);
-        commands.pexpire(record, 5_000L);
+        commands.pexpire(key, 5_000L);
         assertThat(first.find("reuse")).contains(published);
-        assertThat(commands.pttl(latest)).isBetween(1L, 5_000L);
+        assertThat(commands.pttl(key)).isBetween(1L, 5_000L);
     }
 
     @Test
@@ -97,90 +93,82 @@ class RedisSearchSnapshotStoreIT {
     }
 
     @Test
-    void keepsSupersededVersionsAddressableUntilTheirOriginalTtlWithoutRefreshingThem() {
+    void rejectsALowerRevisionAndKeepsTheHigherRevisionRecord() {
         RedisCommands<String, String> commands = connection.sync();
         var store = new RedisSearchSnapshotStore(commands, namespace);
-        Snapshot old = store.publish("versions", snapshot(4L, "gen-a", materialCandidate(4)));
-        commands.pexpire(record("versions", old.searchId()), 60_000L);
-
-        Snapshot newer = store.publish("versions", snapshot(5L, "gen-a", materialCandidate(5)));
-
-        assertThat(newer.searchId()).isNotEqualTo(old.searchId());
-        assertThat(store.find("versions")).contains(newer);
-        assertThat(store.findById("versions", old.searchId())).contains(old);
-        assertThat(store.findById("versions", newer.searchId())).contains(newer);
-        assertThat(commands.get(latest("versions"))).isEqualTo(newer.searchId().toString());
-        assertThat(commands.pttl(record("versions", old.searchId()))).isBetween(1L, 60_000L);
-        assertThat(store.findById("versions", UUID.randomUUID())).isEmpty();
-    }
-
-    @Test
-    void rejectsALowerRevisionAndNeverWritesItBack() {
-        RedisCommands<String, String> commands = connection.sync();
-        var store = new RedisSearchSnapshotStore(commands, namespace);
-        Snapshot newest = store.publish("lower", snapshot(5L, "gen-a", materialCandidate(6)));
-        Snapshot lower = snapshot(4L, "gen-a", materialCandidate(7));
+        Snapshot newest = store.publish("lower", snapshot(5L, "gen-a", materialCandidate(4)));
+        Snapshot lower = snapshot(4L, "gen-a", materialCandidate(5));
+        commands.pexpire(key("lower"), 60_000L);
 
         assertThat(store.publish("lower", lower)).isEqualTo(newest);
         assertThat(store.find("lower")).contains(newest);
-        assertThat(store.findById("lower", lower.searchId())).isEmpty();
-        assertThat(commands.get(latest("lower"))).isEqualTo(newest.searchId().toString());
-        assertThat(commands.exists(record("lower", lower.searchId()))).isZero();
+        assertThat(commands.keys(namespace + "*")).containsExactly(key("lower"));
+        assertThat(commands.pttl(key("lower"))).isBetween(1L, 60_000L);
     }
 
     @Test
-    void letsANewGenerationReplaceTheSameRevisionWhileKeepingTheOldId() {
+    void acceptsAHigherRevisionBeyondDoublePrecision() {
         var store = new RedisSearchSnapshotStore(connection.sync(), namespace);
-        Snapshot oldGeneration = store.publish("generation", snapshot(5L, "gen-a", materialCandidate(8)));
-        Snapshot newGeneration = store.publish("generation", snapshot(5L, "gen-b", materialCandidate(9)));
+        long precise = 9_007_199_254_740_992L;
+        Snapshot lower = store.publish("bigint", snapshot(precise, "gen-a", materialCandidate(17)));
+        Snapshot higher = snapshot(precise + 1, "gen-a", materialCandidate(18));
 
-        assertThat(newGeneration.searchId()).isNotEqualTo(oldGeneration.searchId());
+        Snapshot winner = store.publish("bigint", higher);
+
+        assertThat(winner.revision()).isEqualTo(precise + 1);
+        assertThat(winner).isEqualTo(higher);
+        assertThat(store.find("bigint")).contains(higher);
+        assertThat(lower.revision()).isEqualTo(precise);
+    }
+
+    @Test
+    void letsANewGenerationReplaceTheSameRevision() {
+        var store = new RedisSearchSnapshotStore(connection.sync(), namespace);
+        Snapshot oldGeneration = store.publish("generation", snapshot(5L, "gen-a", materialCandidate(6)));
+        Snapshot newGeneration = store.publish("generation", snapshot(5L, "gen-b", materialCandidate(7)));
+
         assertThat(store.find("generation")).contains(newGeneration);
         assertThat(store.find("generation").orElseThrow().generation()).isEqualTo("gen-b");
-        assertThat(store.findById("generation", oldGeneration.searchId())).contains(oldGeneration);
+        assertThat(oldGeneration.items()).isNotEqualTo(newGeneration.items());
     }
 
     @Test
-    void anIdempotentPublishKeepsTheExistingWinnerAndDoesNotRefreshItsRecordTtl() {
+    void anIdempotentPublishKeepsTheExistingWinnerAndDoesNotRefreshItsTtl() {
         RedisCommands<String, String> commands = connection.sync();
         var store = new RedisSearchSnapshotStore(commands, namespace);
-        Snapshot published = store.publish("idempotent", snapshot(5L, "gen-a", materialCandidate(10)));
-        commands.pexpire(record("idempotent", published.searchId()), 60_000L);
-        Snapshot retry = snapshot(5L, "gen-a", materialCandidate(11));
+        Snapshot published = store.publish("idempotent", snapshot(5L, "gen-a", materialCandidate(8)));
+        commands.pexpire(key("idempotent"), 60_000L);
+        Snapshot retry = snapshot(5L, "gen-a", materialCandidate(9));
 
         assertThat(store.publish("idempotent", retry)).isEqualTo(published);
         assertThat(store.find("idempotent")).contains(published);
-        assertThat(store.findById("idempotent", retry.searchId())).isEmpty();
-        assertThat(commands.get(latest("idempotent"))).isEqualTo(published.searchId().toString());
-        assertThat(commands.pttl(record("idempotent", published.searchId()))).isBetween(1L, 60_000L);
+        assertThat(commands.pttl(key("idempotent"))).isBetween(1L, 60_000L);
     }
 
     @Test
-    void restoresTheLatestPointerFromAnExactRecordAndRebuildsAfterFullEviction() {
+    void invalidationRemovesOnlyTheExactExpectedRecord() {
         RedisCommands<String, String> commands = connection.sync();
         var store = new RedisSearchSnapshotStore(commands, namespace);
-        Snapshot published = store.publish("restore", snapshot(5L, "gen-a", materialCandidate(12)));
+        Snapshot old = store.publish("invalidate", snapshot(1L, "gen-a", materialCandidate(10)));
+        Snapshot newer = store.publish("invalidate", snapshot(2L, "gen-a", materialCandidate(11)));
 
-        commands.del(latest("restore"));
-        assertThat(store.find("restore")).isEmpty();
-        assertThat(store.findById("restore", published.searchId())).contains(published);
+        store.invalidate("invalidate", snapshot(1L, "gen-a", materialCandidate(10)));
+        assertThat(store.find("invalidate")).contains(newer);
+        assertThat(commands.exists(key("invalidate"))).isEqualTo(1L);
 
-        assertThat(store.publish("restore", published)).isEqualTo(published);
-        assertThat(store.find("restore")).contains(published);
+        store.invalidate("invalidate", old);
+        assertThat(store.find("invalidate")).contains(newer);
 
-        commands.del(latest("restore"), record("restore", published.searchId()));
-        assertThat(store.find("restore")).isEmpty();
-        assertThat(store.findById("restore", published.searchId())).isEmpty();
-        Snapshot rebuilt = store.publish("restore", snapshot(6L, "gen-a", materialCandidate(13)));
-        assertThat(rebuilt.revision()).isEqualTo(6L);
-        assertThat(store.find("restore")).contains(rebuilt);
+        store.invalidate("invalidate", newer);
+        assertThat(store.find("invalidate")).isEmpty();
+        assertThat(commands.exists(key("invalidate"))).isZero();
     }
 
     @Test
     void concurrentPublishersConvergeOnTheHighestRevision() throws Exception {
         var first = new RedisSearchSnapshotStore(connection.sync(), namespace);
-        Snapshot lower = snapshot(1L, "gen-a", materialCandidate(14));
-        Snapshot higher = snapshot(2L, "gen-a", materialCandidate(15));
+        Snapshot lower = snapshot(1L, "gen-a", materialCandidate(12));
+        Snapshot higher = snapshot(2L, "gen-a", materialCandidate(13));
         Snapshot[] outcomes = new Snapshot[2];
         var start = new CountDownLatch(1);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -202,59 +190,32 @@ class RedisSearchSnapshotStoreIT {
             assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
         }
 
-        assertThat(List.of(outcomes[0].searchId(), outcomes[1].searchId()))
-                .containsAnyOf(lower.searchId(), higher.searchId());
+        assertThat(List.of(outcomes[0], outcomes[1])).contains(higher);
         Snapshot winner = first.find("race").orElseThrow();
         assertThat(winner.revision()).isEqualTo(2L);
-        assertThat(winner.searchId()).isEqualTo(higher.searchId());
-    }
-
-    @Test
-    void invalidatesTheExactIdAndTheLatestPointerOnlyWhenItStillPointsAtIt() {
-        RedisCommands<String, String> commands = connection.sync();
-        var store = new RedisSearchSnapshotStore(commands, namespace);
-        Snapshot old = store.publish("invalidate", snapshot(1L, "gen-a", materialCandidate(16)));
-        Snapshot newer = store.publish("invalidate", snapshot(2L, "gen-a", materialCandidate(17)));
-
-        store.invalidate("invalidate", UUID.randomUUID());
-        assertThat(store.findById("invalidate", old.searchId())).contains(old);
-        assertThat(commands.get(latest("invalidate"))).isEqualTo(newer.searchId().toString());
-
-        store.invalidate("invalidate", old.searchId());
-        assertThat(store.findById("invalidate", old.searchId())).isEmpty();
-        assertThat(commands.exists(record("invalidate", old.searchId()))).isZero();
-        assertThat(store.find("invalidate")).contains(newer);
-
-        store.invalidate("invalidate", newer.searchId());
-        assertThat(store.find("invalidate")).isEmpty();
-        assertThat(store.findById("invalidate", newer.searchId())).isEmpty();
-        assertThat(commands.exists(latest("invalidate"))).isZero();
+        assertThat(winner).isEqualTo(higher);
     }
 
     @Test
     void expiredSnapshotsReadAsEmpty() throws Exception {
         var store = new RedisSearchSnapshotStore(connection.sync(), namespace);
-        Snapshot published = store.publish("expire", snapshot(1L, "gen-a", materialCandidate(18)));
+        store.publish("expire", snapshot(1L, "gen-a", materialCandidate(14)));
 
-        connection.sync().pexpire(latest("expire"), 10L);
-        connection.sync().pexpire(record("expire", published.searchId()), 10L);
+        connection.sync().pexpire(key("expire"), 10L);
         Thread.sleep(100L);
 
         assertThat(store.find("expire")).isEmpty();
-        assertThat(store.findById("expire", published.searchId())).isEmpty();
     }
 
     @Test
     void isolatesFingerprintsAndNamespaces() {
         var store = new RedisSearchSnapshotStore(connection.sync(), namespace);
-        Snapshot published = store.publish("same", snapshot(1L, "gen-a", materialCandidate(19)));
+        Snapshot published = store.publish("same", snapshot(1L, "gen-a", materialCandidate(15)));
 
         assertThat(store.find("same")).contains(published);
         assertThat(store.find("different")).isEmpty();
-        assertThat(store.findById("different", published.searchId())).isEmpty();
         var other = new RedisSearchSnapshotStore(connection.sync(), namespace + ":other");
         assertThat(other.find("same")).isEmpty();
-        assertThat(other.findById("same", published.searchId())).isEmpty();
     }
 
     @Test
@@ -262,32 +223,26 @@ class RedisSearchSnapshotStoreIT {
         RedisClient isolatedClient = RedisClient.create(System.getenv("I02_REDIS_TEST_URL"));
         StatefulRedisConnection<String, String> isolated = isolatedClient.connect();
         var store = new RedisSearchSnapshotStore(isolated.sync(), namespace + ":failure");
-        Snapshot candidate = snapshot(1L, "gen-a", materialCandidate(20));
+        Snapshot candidate = snapshot(1L, "gen-a", materialCandidate(16));
         isolated.close();
         try {
             assertThatThrownBy(() -> store.find("failure"))
                     .isInstanceOf(SearchExceptions.SearchUnavailable.class);
-            assertThatThrownBy(() -> store.findById("failure", candidate.searchId()))
-                    .isInstanceOf(SearchExceptions.SearchUnavailable.class);
             assertThatThrownBy(() -> store.publish("failure", candidate))
                     .isInstanceOf(SearchExceptions.SearchUnavailable.class);
-            assertThatThrownBy(() -> store.invalidate("failure", candidate.searchId()))
+            assertThatThrownBy(() -> store.invalidate("failure", candidate))
                     .isInstanceOf(SearchExceptions.SearchUnavailable.class);
         } finally {
             isolatedClient.shutdown();
         }
     }
 
-    private String latest(String fingerprint) {
-        return namespace + ":search:ranking:v1:{" + fingerprint + "}:latest";
-    }
-
-    private String record(String fingerprint, UUID searchId) {
-        return namespace + ":search:ranking:v1:{" + fingerprint + "}:" + searchId;
+    private String key(String fingerprint) {
+        return namespace + ":search:ranking:v2:{" + fingerprint + "}";
     }
 
     private static Snapshot snapshot(long revision, String generation, SearchCandidate... items) {
-        return new Snapshot(UUID.randomUUID(), List.of(items), revision, generation);
+        return new Snapshot(List.of(items), revision, generation);
     }
 
     private static SearchCandidate materialCandidate(int index) {

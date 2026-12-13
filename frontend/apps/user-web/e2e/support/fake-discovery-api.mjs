@@ -105,7 +105,6 @@ export function course(courseId, name, intro, category, tagIds, firstPublishedAt
 }
 
 const maxPageSize = 100;
-const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
 function publicItem(item, keyword) {
   return {
@@ -161,14 +160,8 @@ function invalid(route, message = "请求参数无效。") {
   return route.fulfill({ status: 400, json: { code: "INVALID_REQUEST", message } });
 }
 
-function expired(route) {
-  return route.fulfill({
-    status: 410,
-    json: {
-      code: "SEARCH_SNAPSHOT_EXPIRED",
-      message: "搜索结果已失效，请重新搜索。",
-    },
-  });
+function unexpectedParameter(url, allowed) {
+  return [...url.searchParams.keys()].find((name) => !allowed.has(name));
 }
 
 function unavailable(route, discovery = false) {
@@ -252,139 +245,99 @@ function matchesKeyword(item, keyword) {
   );
 }
 
-function newSearchId(context) {
-  context.searchSequence += 1;
-  return `00000000-0000-4000-8000-${String(context.searchSequence).padStart(12, "0")}`;
+function rankingKey(keyword, query, authenticated) {
+  return JSON.stringify([authenticated, keyword, query.categoryId ?? null, query.tagIds]);
 }
 
-function buildSnapshot(context, keyword, query, authenticated) {
-  const items = context.availableCourses
+function buildRanking(context, keyword, query, authenticated) {
+  return context.availableCourses
     .filter((item) => matchesFilters(item, query.categoryId, query.tagIds))
     .filter((item) => matchesKeyword(item, keyword))
     .slice(0, 100)
     .map((item) => (authenticated ? sessionItem(item, keyword) : publicItem(item, keyword)));
-  return {
-    searchId: newSearchId(context),
-    authenticated,
-    keyword,
-    categoryId: query.categoryId,
-    tagIds: query.tagIds,
-    items,
-  };
 }
 
-function sameSnapshot(scope, keyword, query, authenticated) {
-  return (
-    scope.authenticated === authenticated &&
-    scope.keyword === keyword &&
-    scope.categoryId === query.categoryId &&
-    scope.tagIds.length === query.tagIds.length &&
-    scope.tagIds.every((tagId, index) => tagId === query.tagIds[index])
-  );
+/** Reuses the cached ranking for the same scope and version, or rebuilds it. */
+function rankingFor(context, keyword, query, authenticated) {
+  const key = rankingKey(keyword, query, authenticated);
+  const cached = context.rankings.get(key);
+  if (cached !== undefined && cached.indexVersion === context.indexVersion) {
+    return cached.items;
+  }
+  const items = buildRanking(context, keyword, query, authenticated);
+  context.rankings.set(key, { indexVersion: context.indexVersion, items });
+  return items;
 }
 
-/** Keeps only the scope of a ranking whose cache entry expired or was evicted. */
-function expiredScope(snapshot) {
-  return {
-    authenticated: snapshot.authenticated,
-    keyword: snapshot.keyword,
-    categoryId: snapshot.categoryId,
-    tagIds: snapshot.tagIds,
-  };
+function warmRankings(context, keys) {
+  for (const key of keys) {
+    const [authenticated, keyword, categoryId, tagIds] = JSON.parse(key);
+    const items = buildRanking(context, keyword, { categoryId, tagIds }, authenticated);
+    context.rankings.set(key, { indexVersion: context.indexVersion, items });
+  }
 }
 
-function activateSnapshot(context, keyword, query, authenticated) {
-  const snapshot = buildSnapshot(context, keyword, query, authenticated);
-  context.snapshots.set(snapshot.searchId, snapshot);
-  return snapshot;
-}
-
-function resolveSnapshot(context, keyword, query, authenticated) {
-  if (query.searchId === null) {
-    context.rotateOnNextSearch = false;
-    return activateSnapshot(context, keyword, query, authenticated);
-  }
-  const snapshot = context.snapshots.get(query.searchId);
-  if (!snapshot) {
-    const expiredEntry = context.expiredSnapshots.get(query.searchId);
-    if (!expiredEntry || !sameSnapshot(expiredEntry, keyword, query, authenticated)) {
-      return undefined;
-    }
-    // An expired or evicted ranking is a cache miss, not a client error: rebuild the ranking
-    // for the same identity and filters, then answer the requested page under a new id.
-    context.expiredSnapshots.delete(query.searchId);
-    context.rotateOnNextSearch = false;
-    return activateSnapshot(context, keyword, query, authenticated);
-  }
-  if (!sameSnapshot(snapshot, keyword, query, authenticated)) {
-    return undefined;
-  }
-  if (context.rotateOnNextSearch) {
-    // A new index revision replaces the live ranking. The old id stops working, but a request
-    // holding it is still answered from the new ranking and learns the new id from the page.
-    context.rotateOnNextSearch = false;
-    context.snapshots.clear();
-    return activateSnapshot(context, keyword, query, authenticated);
-  }
-  return snapshot;
+function advanceIndex(context, nextCatalogue, warm) {
+  const previousKeys = [...context.rankings.keys()];
+  context.availableCourses = nextCatalogue;
+  context.revision += 1;
+  context.indexVersion = `gtest:${context.revision}`;
+  context.rankings.clear();
+  if (warm) warmRankings(context, previousKeys);
 }
 
 function readKeywordQuery(url) {
+  const unexpected = unexpectedParameter(
+    url,
+    new Set(["keyword", "page", "size", "categoryId", "tagIds"]),
+  );
+  if (unexpected !== undefined) return { error: "关键词搜索参数无效。" };
   const page = positiveInteger(url.searchParams.get("page"), 1);
   const size = pageSize(url.searchParams.get("size"), 12);
   if (page === undefined || size === undefined) {
     return { error: "分页参数无效。" };
-  }
-  const searchId = url.searchParams.get("searchId");
-  if (searchId !== null && !uuidPattern.test(searchId)) {
-    return { error: "搜索标识无效。" };
   }
   return {
     page,
     size,
     categoryId: url.searchParams.get("categoryId"),
     tagIds: normalizeTagIds(url.searchParams.getAll("tagIds")),
-    searchId,
   };
 }
 
-function fulfillKeywordPage(route, snapshot, page, size) {
+function fulfillKeywordPage(route, ranking, page, size, indexVersion) {
   const start = (page - 1) * size;
   return route.fulfill({
     json: {
-      items: snapshot.items.slice(start, start + size),
+      items: ranking.slice(start, start + size),
       page,
       size,
-      total: snapshot.items.length,
-      hasNext: start + size < snapshot.items.length,
-      searchId: snapshot.searchId,
+      total: ranking.length,
+      hasNext: start + size < ranking.length,
+      indexVersion,
     },
   });
 }
 
 async function keywordSearch(context, route, url, keyword, authenticated) {
-  if (url.searchParams.has("cursor") || url.searchParams.has("limit")) {
-    return invalid(route, "关键词搜索不接受游标分页。");
-  }
   const query = readKeywordQuery(url);
   if (query.error) {
     return invalid(route, query.error);
   }
-  const snapshot = resolveSnapshot(context, keyword, query, authenticated);
-  if (!snapshot) {
-    return expired(route);
-  }
-  const lastPage = Math.max(1, Math.ceil(snapshot.items.length / query.size));
-  if (query.page > lastPage) {
+  const sentVersion = route.request().headers()["x-course-index-version"];
+  const effectivePage =
+    sentVersion === undefined || sentVersion === context.indexVersion ? query.page : 1;
+  const ranking = rankingFor(context, keyword, query, authenticated);
+  const lastPage = Math.max(1, Math.ceil(ranking.length / query.size));
+  if (effectivePage > lastPage) {
     return invalid(route, "请求页超出可翻范围。");
   }
-  return fulfillKeywordPage(route, snapshot, query.page, query.size);
+  return fulfillKeywordPage(route, ranking, effectivePage, query.size, context.indexVersion);
 }
 
 function listAuthenticatedCatalogue(route, url, matched) {
-  if (url.searchParams.has("searchId")) {
-    return invalid(route, "课程目录不接受搜索标识。");
-  }
+  const unexpected = unexpectedParameter(url, new Set(["page", "size", "categoryId", "tagIds"]));
+  if (unexpected !== undefined) return invalid(route, "课程目录参数无效。");
   const page = positiveInteger(url.searchParams.get("page"), 1);
   const size = pageSize(url.searchParams.get("size"), 12);
   if (page === undefined || size === undefined) {
@@ -403,13 +356,8 @@ function listAuthenticatedCatalogue(route, url, matched) {
 }
 
 function listPublicCatalogue(route, url, matched) {
-  if (
-    url.searchParams.has("page") ||
-    url.searchParams.has("size") ||
-    url.searchParams.has("searchId")
-  ) {
-    return invalid(route, "公开目录只接受游标分页。");
-  }
+  const unexpected = unexpectedParameter(url, new Set(["cursor", "limit", "categoryId", "tagIds"]));
+  if (unexpected !== undefined) return invalid(route, "公开目录只接受游标分页。");
   const limit = pageSize(url.searchParams.get("limit"), 12);
   const cursor = url.searchParams.get("cursor");
   if (limit === undefined) return invalid(route, "分页大小无效。");
@@ -437,6 +385,13 @@ async function listCatalogue(context, route, url, authenticated) {
     : listPublicCatalogue(route, url, matched);
 }
 
+async function waitForSearch(route, milliseconds) {
+  if (milliseconds <= 0) return true;
+  await new Promise((resolve) => setTimeout(resolve, milliseconds));
+  // A superseded request is aborted by the client; it no longer needs a response.
+  return route.request().failure() === null;
+}
+
 async function search(context, route, authenticated) {
   const url = new URL(route.request().url());
   const keyword = normalizeKeyword(url.searchParams.get("keyword"));
@@ -444,13 +399,9 @@ async function search(context, route, authenticated) {
   if (state.failSearch) {
     return unavailable(route, keyword.length === 0);
   }
-  if (state.delaySearchMs > 0) {
-    await new Promise((resolve) => setTimeout(resolve, state.delaySearchMs));
-  } else if (context.nextDelayMs > 0) {
-    const delay = context.nextDelayMs;
-    context.nextDelayMs = 0;
-    await new Promise((resolve) => setTimeout(resolve, delay));
-  }
+  const delay = state.delaySearchMs > 0 ? state.delaySearchMs : context.nextDelayMs;
+  if (state.delaySearchMs === 0 && context.nextDelayMs > 0) context.nextDelayMs = 0;
+  if (!(await waitForSearch(route, delay))) return;
   return keyword.length > 0
     ? keywordSearch(context, route, url, keyword, authenticated)
     : listCatalogue(context, route, url, authenticated);
@@ -475,11 +426,10 @@ async function attach(context, page) {
 export function createDiscoveryDouble({ empty = false, catalogue = courses } = {}) {
   const context = {
     availableCourses: empty ? [] : catalogue,
-    snapshots: new Map(),
-    expiredSnapshots: new Map(),
-    searchSequence: 0,
+    rankings: new Map(),
+    indexVersion: "gtest:1",
+    revision: 1,
     nextDelayMs: 0,
-    rotateOnNextSearch: false,
     state: {
       failSearch: false,
       failDiscovery: false,
@@ -500,27 +450,19 @@ export function createDiscoveryDouble({ empty = false, catalogue = courses } = {
     delayNextSearch(milliseconds) {
       context.nextDelayMs = milliseconds;
     },
-    expireSearches() {
-      // Simulate the Redis TTL or an eviction: the scope stays verifiable, but the ranking must
-      // be rebuilt on the next request instead of rejecting the page with 410.
-      for (const snapshot of context.snapshots.values()) {
-        context.expiredSnapshots.set(snapshot.searchId, expiredScope(snapshot));
-      }
-      context.snapshots.clear();
-      context.rotateOnNextSearch = false;
+    indexVersion() {
+      return context.indexVersion;
     },
-    /** Simulates a forged or deleted id, which remains the only 410 path. */
-    invalidateSearches() {
-      context.snapshots.clear();
-      context.expiredSnapshots.clear();
-      context.rotateOnNextSearch = false;
-    },
-    reindex(nextCatalogue = context.availableCourses) {
+    expireSearches(nextCatalogue = context.availableCourses) {
+      // Simulate a cache TTL or eviction at the same index version. The next request rebuilds the
+      // ranking and keeps the requested page because the version did not move.
       context.availableCourses = nextCatalogue;
-      context.rotateOnNextSearch = true;
+      context.rankings.clear();
     },
-    latestSearchId() {
-      return [...context.snapshots.values()].at(-1)?.searchId;
+    reindex(nextCatalogue = context.availableCourses, { warm = false } = {}) {
+      // Simulate a new revision in the same generation. A warm cache models another user having
+      // already published the new ranking before this request arrives.
+      advanceIndex(context, nextCatalogue, warm);
     },
     renameTag(tagId, name) {
       context.state.tagNames[tagId] = name;

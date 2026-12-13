@@ -61,7 +61,6 @@ export function CoursesPage({ category, keyword, tagIds }: Props) {
         page={search.page}
         lastPage={search.lastPage}
         onSelect={selectPage}
-        onRestart={search.restartSearch}
       />
     </section>
   );

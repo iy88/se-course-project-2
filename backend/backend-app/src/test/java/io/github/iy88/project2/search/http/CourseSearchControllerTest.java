@@ -2,7 +2,10 @@ package io.github.iy88.project2.search.http;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -68,21 +71,52 @@ class CourseSearchControllerTest {
 
     @Test
     void publicKeywordSearchReturnsASnapshotPage() throws Exception {
-        UUID searchId = UUID.randomUUID();
         UUID courseId = UUID.randomUUID();
         when(search.publicSearch(any(), any(), any(), anyInt(), anyInt(), any())).thenReturn(
                 new SearchDtos.PublicSearchPage(List.of(new SearchDtos.PublicCourse(courseId, "课程", "简介",
                         new SearchDtos.CourseCategory(UUID.randomUUID(), "计算机"), List.of(), null, null)),
-                        1, 20, 1, false, searchId));
+                        1, 20, 1, false, "gtest:1"));
 
-        mvc.perform(get("/api/v1/public/courses").param("keyword", "图").param("page", "1").param("size", "20"))
+        mvc.perform(get("/api/v1/public/courses").param("keyword", "图").param("page", "1").param("size", "20")
+                        .header("X-Course-Index-Version", "gtest:0"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].courseId").value(courseId.toString()))
                 .andExpect(jsonPath("$.page").value(1))
                 .andExpect(jsonPath("$.size").value(20))
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.hasNext").value(false))
-                .andExpect(jsonPath("$.searchId").value(searchId.toString()));
+                .andExpect(jsonPath("$.indexVersion").value("gtest:1"))
+                .andExpect(jsonPath("$.searchId").doesNotExist());
+        verify(search).publicSearch(any(), any(), any(), anyInt(), anyInt(), eq("gtest:0"));
+    }
+
+    @Test
+    void keywordSearchReportsTheServedPageAndCurrentIndexVersion() throws Exception {
+        when(search.publicSearch(any(), any(), any(), anyInt(), anyInt(), any())).thenReturn(
+                new SearchDtos.PublicSearchPage(List.of(), 1, 20, 0, false, "gtest:2"));
+
+        mvc.perform(get("/api/v1/public/courses").param("keyword", "图").param("page", "3")
+                        .param("size", "20").header("X-Course-Index-Version", "gtest:1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.indexVersion").value("gtest:2"))
+                .andExpect(jsonPath("$.searchId").doesNotExist());
+        verify(search).publicSearch(any(), any(), any(), anyInt(), anyInt(), eq("gtest:1"));
+    }
+
+    @Test
+    void anEmptyKeywordIgnoresTheIndexVersionHeader() throws Exception {
+        when(search.publicBrowse(any(), any(), any(), anyInt())).thenReturn(
+                new SearchDtos.PublicPage(List.of(), null));
+
+        mvc.perform(get("/api/v1/public/courses").param("keyword", " ")
+                        .header("X-Course-Index-Version", "gtest:0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isArray())
+                .andExpect(jsonPath("$.indexVersion").doesNotExist())
+                .andExpect(jsonPath("$.searchId").doesNotExist());
+        verify(search).publicBrowse(any(), any(), any(), anyInt());
+        verify(search, never()).publicSearch(any(), any(), any(), anyInt(), anyInt(), any());
     }
 
     @Test
@@ -96,10 +130,7 @@ class CourseSearchControllerTest {
     }
 
     @Test
-    void emptyKeywordDirectoryRejectsASearchIdAndPageParameters() throws Exception {
-        mvc.perform(get("/api/v1/public/courses").param("keyword", " ").param("searchId", UUID.randomUUID().toString()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    void emptyKeywordDirectoryRejectsPageParameters() throws Exception {
         mvc.perform(get("/api/v1/public/courses").param("keyword", " ").param("page", "1"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
@@ -113,16 +144,6 @@ class CourseSearchControllerTest {
         mvc.perform(get("/api/v1/public/courses").param("keyword", "图").param("page", "3"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-    }
-
-    @Test
-    void anExpiredSnapshotIsGoneInsteadOfRecomputed() throws Exception {
-        when(search.publicSearch(any(), any(), any(), anyInt(), anyInt(), any()))
-                .thenThrow(new SearchExceptions.SearchSnapshotExpired());
-        mvc.perform(get("/api/v1/public/courses").param("keyword", "图")
-                        .param("searchId", UUID.randomUUID().toString()))
-                .andExpect(status().isGone())
-                .andExpect(jsonPath("$.code").value("SEARCH_SNAPSHOT_EXPIRED"));
     }
 
     @Test
@@ -167,36 +188,31 @@ class CourseSearchControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(get("/api/v1/courses").cookie(new jakarta.servlet.http.Cookie(
-                        SessionAccess.SESSION_COOKIE, "session-token")))
+                        SessionAccess.SESSION_COOKIE, "session-token"))
+                        .header("X-Course-Index-Version", "gtest:0"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isArray())
+                .andExpect(jsonPath("$.indexVersion").doesNotExist())
                 .andExpect(jsonPath("$.searchId").doesNotExist());
+        verify(search).sessionBrowse(any(), any(), anyInt(), anyInt());
     }
 
     @Test
-    void sessionKeywordSearchCarriesTheSnapshotId() throws Exception {
+    void sessionKeywordSearchReturnsTheSharedPageShape() throws Exception {
         UUID account = UUID.randomUUID();
-        UUID searchId = UUID.randomUUID();
         when(sessions.resolve("session-token")).thenReturn(java.util.Optional.of(
                 new SessionAccess.Identity(account, AccessLevel.STUDENT)));
         when(search.sessionSearch(any(), any(), any(), anyInt(), anyInt(), any())).thenReturn(
-                new SearchDtos.SessionPage(List.of(), 1, 20, 0, false, searchId));
+                new SearchDtos.SessionPage(List.of(), 1, 20, 0, false, "gtest:1"));
 
         mvc.perform(get("/api/v1/courses").cookie(new jakarta.servlet.http.Cookie(
-                        SessionAccess.SESSION_COOKIE, "session-token")).param("keyword", "图"))
+                        SessionAccess.SESSION_COOKIE, "session-token")).param("keyword", "图")
+                        .header("X-Course-Index-Version", "gtest:0"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.searchId").value(searchId.toString()));
-    }
-
-    @Test
-    void sessionDirectoryRejectsASearchId() throws Exception {
-        UUID account = UUID.randomUUID();
-        when(sessions.resolve("session-token")).thenReturn(java.util.Optional.of(
-                new SessionAccess.Identity(account, AccessLevel.STUDENT)));
-        mvc.perform(get("/api/v1/courses").cookie(new jakarta.servlet.http.Cookie(
-                        SessionAccess.SESSION_COOKIE, "session-token"))
-                        .param("searchId", UUID.randomUUID().toString()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+                .andExpect(jsonPath("$.page").value(1))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.indexVersion").value("gtest:1"))
+                .andExpect(jsonPath("$.searchId").doesNotExist());
+        verify(search).sessionSearch(any(), any(), any(), anyInt(), anyInt(), eq("gtest:0"));
     }
 }

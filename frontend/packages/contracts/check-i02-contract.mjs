@@ -37,10 +37,17 @@ function matches(shape, value) {
     case "array":
       return Array.isArray(value) && value.every((item) => matches(shape.items, item));
     case "integer":
-      return Number.isSafeInteger(value) && value >= (shape.minimum ?? Number.MIN_SAFE_INTEGER);
+      return (
+        Number.isSafeInteger(value) &&
+        value >= (shape.minimum ?? Number.MIN_SAFE_INTEGER) &&
+        value <= (shape.maximum ?? Number.MAX_SAFE_INTEGER)
+      );
     case "number":
       return (
-        typeof value === "number" && Number.isFinite(value) && value >= (shape.minimum ?? -Infinity)
+        typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= (shape.minimum ?? -Infinity) &&
+        value <= (shape.maximum ?? Infinity)
       );
     case "string":
       return (
@@ -186,21 +193,36 @@ assert.deepEqual(spec.paths["/public/courses"].get.security, []);
 assert.equal(spec.components.parameters.PageSize.schema.maximum, undefined);
 assert.equal(spec.components.parameters.PageItemLimit.schema.maximum, undefined);
 
-const searchIdSample = "00000000-0000-4000-8000-000000009999";
+const pageFields = ["items", "page", "size", "total", "hasNext"];
+const pageSample = {
+  items: [],
+  page: 1,
+  size: 12,
+  total: 0,
+  hasNext: false,
+  indexVersion: "2026-12-08T00:00:00Z",
+};
+
 for (const path of ["/public/courses", "/courses"]) {
   const operation = spec.paths[path].get;
-  for (const name of ["page", "size", "searchId"]) {
+  for (const name of ["page", "size"]) {
     assert.ok(operationParameter(operation, name), `${path} is missing ${name}`);
   }
-  const searchId = operationParameter(operation, "searchId");
-  assert.ok(!searchId.required, `${path} must not require searchId`);
-  assert.ok(matches(searchId.schema, searchIdSample), `${path} searchId must be a UUID`);
   assert.equal(
-    matches(searchId.schema, "not-a-uuid"),
-    false,
-    `${path} searchId must reject non-UUIDs`,
+    operationParameter(operation, "searchId"),
+    undefined,
+    `${path} must not accept a search id`,
   );
-  assert.ok(operation.responses["410"], `${path} needs a snapshot expiry response`);
+  const indexVersionHeader = operationParameter(operation, "X-Course-Index-Version");
+  assert.ok(indexVersionHeader, `${path} must accept the index version header`);
+  assert.equal(indexVersionHeader.in, "header");
+  assert.equal(indexVersionHeader.required, undefined);
+  assert.equal(indexVersionHeader.schema.type, "string");
+  assert.equal(
+    operation.responses["410"],
+    undefined,
+    `${path} must not expose a snapshot expiry response`,
+  );
   assert.ok(operation.responses["500"], `${path} needs an unavailable dependency response`);
 }
 
@@ -211,81 +233,63 @@ const publicPageShapes = responseShapes(
   publicCourseSearch.responses["200"].content["application/json"].schema,
 );
 assert.equal(publicPageShapes.length, 2, "public search must publish both response shapes");
-const publicKeywordPage =
-  publicPageShapes.find((shape) =>
-    ["items", "page", "size", "total", "hasNext", "searchId"].every((name) =>
-      requiredFields(shape).includes(name),
-    ),
-  ) ?? publicPageShapes.find((shape) => hasProperty(shape, "searchId"));
-assert.ok(publicKeywordPage, "public keyword search must publish a snapshot page");
-assert.ok(
-  ["items", "page", "size", "total", "hasNext", "searchId"].every((name) =>
-    hasProperty(publicKeywordPage, name),
-  ),
-  "public keyword search must publish page, size, total, hasNext and searchId",
+const publicKeywordPage = publicPageShapes.find((shape) =>
+  pageFields.every((name) => requiredFields(shape).includes(name)),
 );
+assert.ok(publicKeywordPage, "public keyword search must publish a numeric page");
 assert.ok(
-  matches(publicKeywordPage, {
-    items: [],
-    page: 1,
-    size: 12,
-    total: 0,
-    hasNext: false,
-    searchId: searchIdSample,
-  }),
+  pageFields.every((name) => hasProperty(publicKeywordPage, name)),
+  "public keyword search must publish page, size, total and hasNext",
 );
-const publicDirectoryPage = publicPageShapes.find((shape) => hasProperty(shape, "nextCursor"));
+assert.equal(hasProperty(publicKeywordPage, "searchId"), false);
+assert.ok(
+  requiredFields(publicKeywordPage).includes("indexVersion"),
+  "public keyword paging must publish the index version",
+);
+assert.equal(
+  resolveSchema(publicKeywordPage.properties.total).maximum,
+  100,
+  "public keyword total must cap the pageable ranking at 100",
+);
+assert.ok(matches(publicKeywordPage, pageSample));
+assert.ok(!matches(publicKeywordPage, { ...pageSample, total: 101 }));
+const publicDirectoryPage = publicPageShapes.find((shape) => shape !== publicKeywordPage);
 assert.ok(publicDirectoryPage, "public directory search must keep the cursor page");
+assert.ok(hasProperty(publicDirectoryPage, "nextCursor"));
 assert.ok(matches(publicDirectoryPage, { items: [], nextCursor: "12" }));
+assert.ok(matches(publicDirectoryPage, { items: [] }));
 
 const sessionCourseSearch = spec.paths["/courses"].get;
 const sessionPageShapes = responseShapes(
   sessionCourseSearch.responses["200"].content["application/json"].schema,
 );
-assert.equal(sessionPageShapes.length, 2, "session search must publish both response shapes");
-const sessionKeywordPage =
-  sessionPageShapes.find((shape) =>
-    ["items", "page", "size", "total", "hasNext", "searchId"].every((name) =>
-      requiredFields(shape).includes(name),
-    ),
-  ) ?? sessionPageShapes.find((shape) => hasProperty(shape, "searchId"));
-assert.ok(sessionKeywordPage, "signed-in keyword search must publish a snapshot page");
+assert.equal(sessionPageShapes.length, 1, "session search must publish one page envelope");
+const sessionPage = sessionPageShapes[0];
 assert.ok(
-  ["items", "page", "size", "total", "hasNext", "searchId"].every((name) =>
-    hasProperty(sessionKeywordPage, name),
-  ),
-  "signed-in keyword search must publish page, size, total, hasNext and searchId",
+  pageFields.every((name) => requiredFields(sessionPage).includes(name)),
+  "signed-in search must require page, size, total and hasNext",
 );
-assert.ok(
-  matches(sessionKeywordPage, {
-    items: [],
-    page: 1,
-    size: 12,
-    total: 0,
-    hasNext: false,
-    searchId: searchIdSample,
-  }),
+assert.ok(pageFields.every((name) => hasProperty(sessionPage, name)));
+assert.equal(hasProperty(sessionPage, "searchId"), false);
+assert.equal(requiredFields(sessionPage).includes("indexVersion"), false);
+assert.ok(hasProperty(sessionPage, "indexVersion"));
+assert.equal(
+  resolveSchema(sessionPage.properties.total).maximum,
+  undefined,
+  "the signed-in envelope total must not cap blank-keyword directories at 100",
 );
-const sessionDirectoryPage =
-  sessionPageShapes.find(
-    (shape) =>
-      ["items", "page", "size", "total", "hasNext"].every((name) =>
-        requiredFields(shape).includes(name),
-      ) && !hasProperty(shape, "searchId"),
-  ) ??
-  sessionPageShapes.find((shape) =>
-    ["items", "page", "size", "total", "hasNext"].every((name) => hasProperty(shape, name)),
-  );
-assert.ok(sessionDirectoryPage, "signed-in directory search must keep the page envelope");
-assert.ok(!requiredFields(sessionDirectoryPage).includes("searchId"));
-assert.ok(
-  matches(sessionDirectoryPage, {
-    items: [],
-    page: 1,
-    size: 12,
-    total: 0,
-    hasNext: false,
-  }),
+assert.match(
+  resolveSchema(sessionPage.properties.total).description,
+  /at most 100/u,
+  "signed-in keyword total must document the 100 course ranking limit",
+);
+assert.ok(matches(sessionPage, pageSample));
+const { indexVersion: _keywordVersion, ...directorySample } = pageSample;
+assert.ok(matches(sessionPage, directorySample), "signed-in directory pages omit the version");
+assert.equal(
+  matches(publicKeywordPage, directorySample),
+  false,
+  "public keyword pages require the version",
 );
 
 const run = fixtureApi({ named });

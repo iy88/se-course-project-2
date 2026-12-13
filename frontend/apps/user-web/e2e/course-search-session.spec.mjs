@@ -10,12 +10,11 @@ import { collectCourseSearches } from "./support/course-search.mjs";
 import { signOut } from "./support/session.mjs";
 
 const computerScience = "00000000-0000-4000-8000-000000001001";
-const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 for (const [visitor, endpoint] of [
   ["an anonymous", "/api/v1/public/courses"],
   ["a signed-in", "/api/v1/courses"],
 ]) {
-  test(`${visitor} filter change starts at the first page and sends no previous search id`, async ({
+  test(`${visitor} filter change starts at the first page with the original keyword`, async ({
     page,
   }) => {
     const account = createAccountDouble();
@@ -29,24 +28,34 @@ for (const [visitor, endpoint] of [
     await page.getByRole("button", { name: "下一页" }).click();
     await expect(page.locator(".course-card")).toHaveCount(2);
     expect(searches.map((url) => url.pathname)).toEqual([endpoint, endpoint]);
+    expect([...searches[0].searchParams.keys()].sort()).toEqual(["keyword", "page", "size"]);
+    expect(searches[0].searchParams.get("keyword")).toBe(pagedKeyword);
     expect(searches[0].searchParams.get("page")).toBe("1");
     expect(searches[0].searchParams.get("size")).toBe("12");
-    expect(searches[0].searchParams.get("searchId")).toBeNull();
+    expect(searches[1].searchParams.get("keyword")).toBe(pagedKeyword);
     expect(searches[1].searchParams.get("page")).toBe("2");
-    const searchId = searches[1].searchParams.get("searchId");
-    expect(searchId).toMatch(uuidPattern);
+    expect(searches[0].sentIndexVersion).toBeUndefined();
+    expect(searches[1].sentIndexVersion).toBe("gtest:1");
 
     await page.getByRole("button", { name: "计算机科学", exact: true }).click();
     await expect(page.getByText("没有找到符合条件的课程。")).toBeVisible();
     await page.waitForTimeout(300);
-    // The new filter sends exactly one first-page request without the previous snapshot id.
+    // The new filter sends exactly one first-page request with the same keyword.
     const filterChange = searches.slice(2);
     expect(filterChange).toHaveLength(1);
     expect(filterChange[0].pathname).toBe(endpoint);
+    expect([...filterChange[0].searchParams.keys()].sort()).toEqual([
+      "categoryId",
+      "keyword",
+      "page",
+      "size",
+    ]);
     expect(filterChange[0].searchParams.get("categoryId")).toBe(computerScience);
+    expect(filterChange[0].searchParams.get("keyword")).toBe(pagedKeyword);
     expect(filterChange[0].searchParams.get("page")).toBe("1");
     expect(filterChange[0].searchParams.get("size")).toBe("12");
-    expect(filterChange[0].searchParams.get("searchId")).toBeNull();
+    // The new filter scope has no successful version yet.
+    expect(filterChange[0].sentIndexVersion).toBeUndefined();
   });
 }
 

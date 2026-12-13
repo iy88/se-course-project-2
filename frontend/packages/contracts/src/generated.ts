@@ -1627,7 +1627,7 @@ export interface paths {
         };
         /**
          * Public course search
-         * @description Blank keyword uses cursor/limit and returns items and optional nextCursor. For a nonblank keyword, send page/size and the same filters on every page. Omit searchId to build or reuse a shared ranking starting at rank 1, even for a first request to a later page. Send searchId to read that ranking while current. For a valid ID in the same scope, expiration, eviction and changes to the index revision or active generation are cache misses. The server automatically reuses the current ranking or rebuilds and caches it in the same request. A failed visibility recheck invalidates the affected ranking and triggers one bounded refresh. The requested page applies to the new ranking. Use the returned searchId on subsequent pages. No cursor or limit on keyword searches. Original global size limit applies. Rankings are isolated by visibility, normalized query, category, tags, active model generation and ranking rules. Each requested page is checked against current visibility and source versions before returning any items.
+         * @description Blank keyword uses cursor/limit and returns items and optional nextCursor. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. It checks the index revision and model generation, automatically retrieves and caches a fresh ranking on a cache miss, and checks visibility and source versions on the requested page. Rankings contain at most 100 courses and expire after 300 seconds without renewal. For paging from an earlier index version, the same response contains page 1 and the current indexVersion. A cache miss with an unchanged index version preserves the requested page.
          */
         get: operations["searchPublicCourses"];
         put?: never;
@@ -1647,7 +1647,7 @@ export interface paths {
         };
         /**
          * C-02 session course search
-         * @description Blank keyword keeps session page/size browsing. For a nonblank keyword, send page/size and the same filters on every page. Omit searchId to build or reuse a shared ranking starting at rank 1, even for a first request to a later page. Send searchId to read that ranking while current. For a valid ID in the same scope, expiration, eviction and changes to the index revision or active generation are cache misses. The server automatically reuses the current ranking or rebuilds and caches it in the same request. A failed visibility recheck invalidates the affected ranking and triggers one bounded refresh. The requested page applies to the new ranking. Use the returned searchId on subsequent pages. No cursor or limit on keyword searches. Original global size limit applies. Rankings are isolated by visibility, normalized query, category, tags, active model generation and ranking rules. Each requested page is checked against current visibility and source versions before returning any items.
+         * @description Blank keyword keeps session page/size browsing. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. It checks the index revision and model generation, automatically retrieves and caches a fresh ranking on a cache miss, and checks visibility and source versions on the requested page. Rankings contain at most 100 courses and expire after 300 seconds without renewal. For paging from an earlier index version, the same response contains page 1 and the current indexVersion. A cache miss with an unchanged index version preserves the requested page.
          */
         get: operations["searchCourses"];
         put?: never;
@@ -7107,10 +7107,11 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
-                /** @description Keyword pages only. Repeat the original query and filters. Omit to start a new search. */
-                searchId?: string;
             };
-            header?: never;
+            header?: {
+                /** @description For keyword paging, the indexVersion returned by the previous successful response for the same query. If it differs from the current index version, the server returns page 1 of the current ranking. Omit it for a direct request to any valid page. */
+                "X-Course-Index-Version"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7133,11 +7134,8 @@ export interface operations {
                         /** @description Number of distinct courses in the pageable Top 100 ranking, not the corpus hit count. */
                         total: number;
                         hasNext: boolean;
-                        /**
-                         * Format: uuid
-                         * @description Signed, scope-bound ranking ID. Redis retains rankings for 300 seconds without renewal. A valid ID remains usable after eviction or expiry.
-                         */
-                        searchId: string;
+                        /** @description Opaque index version for keyword paging. */
+                        indexVersion: string;
                     };
                 };
             };
@@ -7148,22 +7146,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
-            /** @description SEARCH_SNAPSHOT_EXPIRED when the ID signature is invalid for this scope, query or filters. Discard the rejected ID. */
-            410: {
-                headers: {
-                    "X-Request-Id": components["headers"]["RequestId"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    /**
-                     * @example {
-                     *       "code": "SEARCH_SNAPSHOT_EXPIRED",
-                     *       "message": "搜索结果已失效，请重新搜索。"
-                     *     }
-                     */
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
@@ -7189,10 +7171,11 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
-                /** @description Keyword pages only. Repeat the original query and filters. Omit to start a new search. */
-                searchId?: string;
             };
-            header?: never;
+            header?: {
+                /** @description For keyword paging, the indexVersion returned by the previous successful response for the same query. If it differs from the current index version, the server returns page 1 of the current ranking. Omit it for a direct request to any valid page. */
+                "X-Course-Index-Version"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7209,20 +7192,11 @@ export interface operations {
                         items: components["schemas"]["CourseSearchResult"][];
                         page: number;
                         size: number;
+                        /** @description Number of directory entries for blank keywords, or the number of ranked courses available for paging (at most 100) for keyword searches. */
                         total: number;
                         hasNext: boolean;
-                    } | {
-                        items: components["schemas"]["CourseSearchResult"][];
-                        page: number;
-                        size: number;
-                        /** @description Number of distinct courses in the pageable Top 100 ranking, not the corpus hit count. */
-                        total: number;
-                        hasNext: boolean;
-                        /**
-                         * Format: uuid
-                         * @description Signed, scope-bound ranking ID. Redis retains rankings for 300 seconds without renewal. A valid ID remains usable after eviction or expiry.
-                         */
-                        searchId: string;
+                        /** @description Opaque index version for keyword paging. Omitted for directory browsing. */
+                        indexVersion?: string;
                     };
                 };
             };
@@ -7237,22 +7211,6 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description SEARCH_SNAPSHOT_EXPIRED when the ID signature is invalid for this scope, query or filters. Discard the rejected ID. */
-            410: {
-                headers: {
-                    "X-Request-Id": components["headers"]["RequestId"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    /**
-                     * @example {
-                     *       "code": "SEARCH_SNAPSHOT_EXPIRED",
-                     *       "message": "搜索结果已失效，请重新搜索。"
-                     *     }
-                     */
-                    "application/json": components["schemas"]["ApiError"];
-                };
-            };
             /** @description COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking. */
             500: {
                 headers: {

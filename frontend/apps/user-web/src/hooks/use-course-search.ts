@@ -8,8 +8,6 @@ import { sessionIdentity, useSessionState } from "../session";
 import { signOutMutationKey } from "./use-sign-out";
 
 const SEARCH_LIMIT = 12;
-// A snapshot is built once and can be paged for its full server-side lifetime.
-const SNAPSHOT_TTL_MS = 300_000;
 
 export type CourseSearchResponse = {
   items: CourseCardModel[];
@@ -18,7 +16,7 @@ export type CourseSearchResponse = {
   hasNext?: boolean;
   page?: number;
   size?: number;
-  searchId?: string;
+  indexVersion?: string;
 };
 
 type CourseSearchInput = {
@@ -28,8 +26,6 @@ type CourseSearchInput = {
 };
 
 type Paging = { scope: string | null; page: number; cursorStack: string[]; visit: number };
-
-type SearchState = { scope: string | null; epoch: number; searchId?: string };
 
 type KeywordResultsInput = {
   identity: Identity | null;
@@ -41,9 +37,8 @@ type KeywordResultsInput = {
   category?: string;
   keyword: string;
   tagIds: readonly string[];
-  searchId?: string;
   enabled: boolean;
-  adoptSearchId: (searchId: string) => void;
+  onPageSync: (page: number) => void;
 };
 
 type DirectoryResultsInput = {
@@ -67,33 +62,31 @@ export function useCourseSearch({ category, keyword, tagIds }: CourseSearchInput
   const normalizedKeyword = normalizeCourseKeyword(keyword);
   const keywordSearch = normalizedKeyword.length > 0;
   const sortedTagIds = normalizeCourseTagIds(tagIds);
-  // Paging and a keyword snapshot belong to one identity and one set of filters, and follow a
-  // change of either at once.
+  // Paging belongs to one identity and one set of filters, and follows a change of either at once.
   const scope = sessionReady
     ? searchScope(identity, category, normalizedKeyword, sortedTagIds)
     : null;
-  const { currentSearch, adoptSearchId, restartSearch } = useSearchState(scope);
-  const pagingScope = scope === null ? null : `${scope}\u0000${currentSearch.epoch}`;
+  const epoch = useScopeEpoch(scope);
+  const pagingScope = scope === null ? null : `${scope}\u0000${epoch}`;
   const paging = usePaging(pagingScope);
   const searchInstance = useId();
   const keywordResults = useKeywordResults({
     identity,
     scope,
-    epoch: currentSearch.epoch,
+    epoch,
     searchInstance,
     visit: paging.visit,
     page: paging.page,
     category,
     keyword: normalizedKeyword,
     tagIds: sortedTagIds,
-    searchId: currentSearch.searchId,
     enabled: sessionReady && keywordSearch && !signingOut,
-    adoptSearchId,
+    onPageSync: paging.syncPage,
   });
   const directoryResults = useDirectoryResults({
     identity,
     scope,
-    epoch: currentSearch.epoch,
+    epoch,
     page: paging.page,
     cursor: paging.cursor,
     category,
@@ -112,8 +105,11 @@ export function useCourseSearch({ category, keyword, tagIds }: CourseSearchInput
   const nextCursor = !keywordSearch && !identity ? results.data?.nextCursor : undefined;
   const summary = searchSummary(keywordSearch, total, identity !== null, items.length);
   // A cursor-only directory knows just one forward page: the cursor it already received. Keyword
-  // snapshots publish their reachable range, so any valid page can be requested directly.
-  const lastPage = lastPageOf(keywordSearch || identity !== null, total, paging.page, nextCursor);
+  // searches and signed-in directories publish their reachable range, so any valid page can be
+  // requested directly. A stale keyword page is answered with page 1, so the response page wins
+  // until the paging state follows it.
+  const page = keywordSearch ? (keywordResults.data?.page ?? paging.page) : paging.page;
+  const lastPage = lastPageOf(keywordSearch || identity !== null, total, page, nextCursor);
 
   return {
     sessionStatus: session.status,
@@ -122,10 +118,9 @@ export function useCourseSearch({ category, keyword, tagIds }: CourseSearchInput
     results,
     items,
     summary,
-    page: paging.page,
+    page,
     lastPage,
     nextCursor,
-    restartSearch,
     goTo: paging.goTo,
   };
 }
@@ -154,34 +149,33 @@ function usePaging(scope: string | null) {
           : stack.concat(forward.slice(0, target - current.page));
       setPaging({ scope, page: target, cursorStack, visit: current.visit + 1 });
     },
+    // A response can move the requested page back to one without a new user visit. The current
+    // visit keeps its key so the prefilled page is reused instead of fetched again.
+    syncPage(target: number) {
+      setPaging((value) => {
+        if (value.scope !== scope || value.page === target) return value;
+        return {
+          ...value,
+          page: target,
+          cursorStack: target <= 1 ? [] : value.cursorStack.slice(0, target - 1),
+        };
+      });
+    },
   };
 }
 
-function useSearchState(scope: string | null) {
-  const [storedSearch, setStoredSearch] = useState<SearchState>({ scope, epoch: 0 });
-  const currentSearch =
-    storedSearch.scope === scope
-      ? storedSearch
-      : { scope, epoch: storedSearch.epoch + 1, searchId: undefined };
-  if (storedSearch.scope !== scope) {
-    setStoredSearch(currentSearch);
-  }
-  const epoch = currentSearch.epoch;
-
-  function adoptSearchId(searchId: string) {
-    setStoredSearch((current) =>
-      current.scope === scope && current.epoch === epoch ? { ...current, searchId } : current,
-    );
-  }
-
-  // Re-searching advances the epoch, which also resets the page before an old id can be used.
-  function restartSearch() {
-    setStoredSearch((current) =>
-      current.scope === scope ? { scope, epoch: current.epoch + 1 } : current,
-    );
-  }
-
-  return { currentSearch, adoptSearchId, restartSearch };
+/**
+ * Advances when the identity or filters change. A scope that is revisited therefore requests the
+ * current ranking instead of reusing results cached before the user left it.
+ */
+function useScopeEpoch(scope: string | null) {
+  const [stored, setStored] = useState<{ scope: string | null; epoch: number }>({
+    scope,
+    epoch: 0,
+  });
+  if (stored.scope === scope) return stored.epoch;
+  setStored({ scope, epoch: stored.epoch + 1 });
+  return stored.epoch + 1;
 }
 
 function useKeywordResults({
@@ -194,23 +188,22 @@ function useKeywordResults({
   category,
   keyword,
   tagIds,
-  searchId,
   enabled,
-  adoptSearchId,
+  onPageSync,
 }: KeywordResultsInput) {
   const queryClient = useQueryClient();
-  // A response may arrive after the user left its page; only the mounted page may replace the id.
-  const activePage = useRef(page);
-  useEffect(() => {
-    activePage.current = page;
-  }, [page]);
-  // Every mount and page visit gets its own key: a page shown earlier is always checked with the
-  // server again, while a response for a rotated id stays under the key of the page it belongs to.
-  const keywordKey = (id: string | undefined, searchPage = page) =>
-    courseSearchKey(identity, scope, epoch, searchInstance, visit, searchPage, id);
+  // The server accepts one version per scope. A first search has none, so it sends no header.
+  const versions = useRef(new Map<string, string>());
+  // The key of the requested page after a response moved the search to another page. It is
+  // removed once the new page is active, so the superseded page cannot be shown from cache.
+  const discardedKey = useRef<readonly unknown[] | null>(null);
+  const queryKey = courseSearchKey(identity, scope, epoch, searchInstance, visit, page);
+  const requestedVersion = scope === null ? undefined : versions.current.get(scope);
 
-  return useQuery<CourseSearchResponse>({
-    queryKey: keywordKey(searchId),
+  // Every mount and page visit gets its own key, so every keyword page and every return to an
+  // earlier page requests the current ranking with the original filters.
+  const result = useQuery<CourseSearchResponse>({
+    queryKey,
     queryFn: async ({ signal }) => {
       const request = {
         categoryId: category,
@@ -218,25 +211,57 @@ function useKeywordResults({
         keyword,
         page,
         size: SEARCH_LIMIT,
-        ...(searchId === undefined ? {} : { searchId }),
       };
       const response = identity
-        ? await api.courses.search(request, { signal })
-        : await api.courses.searchPublic(request, { signal });
-      // A live id can be replaced when the index revision changes. The response is already the
-      // requested page of the new ranking, so cache it under the returned id before switching;
-      // the next page or revisit then follows the new id without requesting this page twice.
-      const nextSearchId = response.searchId;
-      if (nextSearchId !== undefined && nextSearchId !== searchId && activePage.current === page) {
-        queryClient.setQueryData(keywordKey(nextSearchId, page), response);
-        adoptSearchId(nextSearchId);
+        ? await api.courses.search(request, { signal, indexVersion: requestedVersion })
+        : await api.courses.searchPublic(request, { signal, indexVersion: requestedVersion });
+      if (typeof response.indexVersion !== "string" || response.indexVersion.length === 0) {
+        throw new Error("Course search response is missing indexVersion.");
       }
       return response;
     },
     enabled,
-    staleTime: SNAPSHOT_TTL_MS,
+    staleTime: 30_000,
     retry: false,
   });
+
+  useEffect(() => {
+    const response = result.data;
+    if (!enabled || response === undefined || response.indexVersion === undefined) return;
+    if (scope !== null) {
+      versions.current.set(scope, response.indexVersion);
+    }
+    if (response.page === undefined || response.page === page) return;
+    // The response page is already the ranking the user should see. Cache it under that page's
+    // key and let the next render switch pages without asking the server for it again.
+    queryClient.setQueryData(
+      courseSearchKey(identity, scope, epoch, searchInstance, visit, response.page),
+      response,
+    );
+    discardedKey.current = queryKey;
+    onPageSync(response.page);
+  }, [
+    enabled,
+    result.data,
+    scope,
+    page,
+    identity,
+    epoch,
+    searchInstance,
+    visit,
+    queryClient,
+    onPageSync,
+    queryKey,
+  ]);
+
+  useEffect(() => {
+    const discarded = discardedKey.current;
+    if (discarded === null) return;
+    discardedKey.current = null;
+    queryClient.removeQueries({ queryKey: discarded, exact: true });
+  }, [page, queryClient]);
+
+  return result;
 }
 
 function useDirectoryResults({
@@ -304,9 +329,8 @@ function courseSearchKey(
   searchInstance: string,
   visit: number,
   page: number,
-  searchId: string | undefined,
 ) {
-  const key = [scope, epoch, searchInstance, visit, page, searchId ?? "new"];
+  const key = [scope, epoch, searchInstance, visit, page];
   return identity
     ? protectedQueryKey(identity, "course-search", ...key)
     : ["public", "course-search", ...key];

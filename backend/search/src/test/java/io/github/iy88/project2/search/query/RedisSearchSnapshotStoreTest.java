@@ -9,7 +9,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -31,8 +30,7 @@ import org.junit.jupiter.api.Test;
 class RedisSearchSnapshotStoreTest {
     private static final String NAMESPACE = "project2";
     private static final String FINGERPRINT = "f3a1c2d4e5b6a7c8d9e0f1a2b3c4d5e6";
-    private static final String LATEST = NAMESPACE + ":search:ranking:v1:{" + FINGERPRINT + "}:latest";
-    private static final String NIL = RedisSearchSnapshotStore.NIL;
+    private static final String KEY = NAMESPACE + ":search:ranking:v2:{" + FINGERPRINT + "}";
     private static final String TTL = Integer.toString(RedisSearchSnapshotStore.TTL_SECONDS);
     private static final Instant PUBLISHED = Instant.parse("2026-12-11T01:00:00Z");
 
@@ -46,17 +44,13 @@ class RedisSearchSnapshotStoreTest {
     }
 
     @Test
-    void publishesOneBoundedRankingWithItsRevisionAndGenerationUnderTwoSlotKeys() {
-        UUID searchId = UUID.randomUUID();
+    void publishesOneBoundedRankingUnderASingleV2KeyWithAnAbsoluteTtl() {
         List<SearchCandidate> candidates = IntStream.range(0, 150)
                 .mapToObj(RedisSearchSnapshotStoreTest::materialCandidate).toList();
-        Snapshot candidate = new Snapshot(searchId, candidates, 7L, "gen-7");
-        Snapshot bounded = new Snapshot(searchId,
-                candidates.subList(0, RedisSearchSnapshotStore.MAX_ITEMS), 7L, "gen-7");
+        Snapshot candidate = new Snapshot(candidates, 7L, "gen-7");
+        Snapshot bounded = new Snapshot(candidates.subList(0, RedisSearchSnapshotStore.MAX_ITEMS), 7L, "gen-7");
         String encoded = RedisSearchSnapshotStore.encode(bounded);
-        when(redis.get(LATEST)).thenReturn(null);
-        when(redis.get(record(searchId))).thenReturn(null);
-        stubEval("W" + encoded);
+        stubPublish("W" + encoded);
 
         Snapshot winner = store.publish(FINGERPRINT, candidate);
 
@@ -64,145 +58,88 @@ class RedisSearchSnapshotStoreTest {
         assertThat(winner.items()).hasSize(RedisSearchSnapshotStore.MAX_ITEMS);
         assertThat(winner.revision()).isEqualTo(7L);
         assertThat(winner.generation()).isEqualTo("gen-7");
-        verifyPublish(new String[] {LATEST, record(searchId), record(searchId)},
-                NIL, NIL, NIL, "write", encoded, searchId.toString());
+        verifyPublish(encoded, "7", "gen-7");
         assertThat(RedisSearchSnapshotStore.PUBLISH)
-                .contains("redis.call('SET', KEYS[2]", "redis.call('SET', KEYS[1]",
-                        "'EX', ARGV[6]", "return 'X'");
-        assertThat(LATEST).isEqualTo(NAMESPACE + ":search:ranking:v1:{" + FINGERPRINT + "}:latest");
-        assertThat(record(searchId))
-                .isEqualTo(NAMESPACE + ":search:ranking:v1:{" + FINGERPRINT + "}:" + searchId);
+                .contains("redis.call('GET', KEYS[1])", "redis.call('SET', KEYS[1]",
+                        "'EX', ARGV[2]", "revisionLess(ARGV[3], revision)", "return 'R' .. current");
+        assertThat(KEY)
+                .isEqualTo(NAMESPACE + ":search:ranking:v2:{" + FINGERPRINT + "}")
+                .doesNotContain(":latest");
     }
 
     @Test
     void returnsTheLiveSnapshotForTheSameRevisionAndGenerationWithoutWriting() {
-        Snapshot live = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(1)), 5L, "gen-a");
-        Snapshot candidate = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(2)), 5L, "gen-a");
-        when(redis.get(LATEST)).thenReturn(live.searchId().toString());
-        when(redis.get(record(live.searchId()))).thenReturn(RedisSearchSnapshotStore.encode(live));
-        when(redis.get(record(candidate.searchId()))).thenReturn(null);
-        stubEval("R" + RedisSearchSnapshotStore.encode(live));
+        Snapshot live = new Snapshot(List.of(materialCandidate(1)), 5L, "gen-a");
+        Snapshot candidate = new Snapshot(List.of(materialCandidate(2)), 5L, "gen-a");
+        stubPublish("R" + RedisSearchSnapshotStore.encode(live));
 
         assertThat(store.publish(FINGERPRINT, candidate)).isEqualTo(live);
-        verifyPublish(new String[] {LATEST, record(candidate.searchId()), record(live.searchId())},
-                live.searchId().toString(), RedisSearchSnapshotStore.encode(live), NIL, "return",
-                RedisSearchSnapshotStore.encode(candidate), candidate.searchId().toString());
+        verifyPublish(RedisSearchSnapshotStore.encode(candidate), "5", "gen-a");
     }
 
     @Test
     void rejectsALowerRevisionAndReturnsThePublishedWinner() {
-        Snapshot live = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(3)), 9L, "gen-a");
-        Snapshot candidate = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(4)), 8L, "gen-a");
-        when(redis.get(LATEST)).thenReturn(live.searchId().toString());
-        when(redis.get(record(live.searchId()))).thenReturn(RedisSearchSnapshotStore.encode(live));
-        when(redis.get(record(candidate.searchId()))).thenReturn(null);
-        stubEval("R" + RedisSearchSnapshotStore.encode(live));
+        Snapshot live = new Snapshot(List.of(materialCandidate(3)), 9L, "gen-a");
+        Snapshot candidate = new Snapshot(List.of(materialCandidate(4)), 8L, "gen-a");
+        stubPublish("R" + RedisSearchSnapshotStore.encode(live));
 
         assertThat(store.publish(FINGERPRINT, candidate)).isEqualTo(live);
-        verifyPublish(new String[] {LATEST, record(candidate.searchId()), record(live.searchId())},
-                live.searchId().toString(), RedisSearchSnapshotStore.encode(live), NIL, "return",
-                RedisSearchSnapshotStore.encode(candidate), candidate.searchId().toString());
+        verifyPublish(RedisSearchSnapshotStore.encode(candidate), "8", "gen-a");
     }
 
     @Test
-    void acceptsAHigherRevisionAndMovesTheLatestPointer() {
-        Snapshot live = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(5)), 4L, "gen-a");
-        Snapshot candidate = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(6)), 5L, "gen-a");
+    void acceptsAHigherRevisionAndReplacesTheRecord() {
+        Snapshot candidate = new Snapshot(List.of(materialCandidate(5)), 5L, "gen-a");
         String encoded = RedisSearchSnapshotStore.encode(candidate);
-        when(redis.get(LATEST)).thenReturn(live.searchId().toString());
-        when(redis.get(record(live.searchId()))).thenReturn(RedisSearchSnapshotStore.encode(live));
-        when(redis.get(record(candidate.searchId()))).thenReturn(null);
-        stubEval("W" + encoded);
+        stubPublish("W" + encoded);
 
         assertThat(store.publish(FINGERPRINT, candidate)).isEqualTo(candidate);
-        verifyPublish(new String[] {LATEST, record(candidate.searchId()), record(live.searchId())},
-                live.searchId().toString(), RedisSearchSnapshotStore.encode(live), NIL, "write",
-                encoded, candidate.searchId().toString());
+        verifyPublish(encoded, "5", "gen-a");
     }
 
     @Test
     void acceptsANewGenerationForTheSameRevision() {
-        Snapshot live = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(7)), 5L, "gen-a");
-        Snapshot candidate = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(8)), 5L, "gen-b");
+        Snapshot candidate = new Snapshot(List.of(materialCandidate(6)), 5L, "gen-b");
         String encoded = RedisSearchSnapshotStore.encode(candidate);
-        when(redis.get(LATEST)).thenReturn(live.searchId().toString());
-        when(redis.get(record(live.searchId()))).thenReturn(RedisSearchSnapshotStore.encode(live));
-        when(redis.get(record(candidate.searchId()))).thenReturn(null);
-        stubEval("W" + encoded);
+        stubPublish("W" + encoded);
 
         assertThat(store.publish(FINGERPRINT, candidate)).isEqualTo(candidate);
-        verifyPublish(new String[] {LATEST, record(candidate.searchId()), record(live.searchId())},
-                live.searchId().toString(), RedisSearchSnapshotStore.encode(live), NIL, "write",
-                encoded, candidate.searchId().toString());
+        verifyPublish(encoded, "5", "gen-b");
     }
 
     @Test
-    void restoresTheLatestPointerWhenOnlyTheExactRecordSurvives() {
-        Snapshot existing = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(9)), 5L, "gen-a");
-        String encoded = RedisSearchSnapshotStore.encode(existing);
-        when(redis.get(LATEST)).thenReturn(null);
-        when(redis.get(record(existing.searchId()))).thenReturn(encoded);
-        stubEval("R" + encoded);
-
-        assertThat(store.publish(FINGERPRINT, existing)).isEqualTo(existing);
-        verifyPublish(new String[] {LATEST, record(existing.searchId()), record(existing.searchId())},
-                NIL, encoded, encoded, "restore", encoded, existing.searchId().toString());
+    void comparesRevisionsAsDecimalStringsBeyondDoublePrecision() {
+        assertThat(RedisSearchSnapshotStore.PUBLISH)
+                .contains("local function revisionLess(left, right)",
+                        "if #left ~= #right then return #left < #right end",
+                        "return left < right", "validRevision(revision)", "validRevision(ARGV[3])")
+                .doesNotContain("tonumber(revision)", "tonumber(ARGV[3])");
     }
 
     @Test
-    void rebuildsWhenTheLatestPointerLostItsRecord() {
-        UUID staleId = UUID.randomUUID();
-        Snapshot candidate = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(10)), 6L, "gen-a");
-        String encoded = RedisSearchSnapshotStore.encode(candidate);
-        when(redis.get(LATEST)).thenReturn(staleId.toString());
-        when(redis.get(record(staleId))).thenReturn(null);
-        when(redis.get(record(candidate.searchId()))).thenReturn(null);
-        stubEval("W" + encoded);
-
-        assertThat(store.publish(FINGERPRINT, candidate)).isEqualTo(candidate);
-        verifyPublish(new String[] {LATEST, record(candidate.searchId()), record(staleId)},
-                staleId.toString(), NIL, NIL, "write", encoded, candidate.searchId().toString());
-    }
-
-    @Test
-    void retriesTheCompareAndSetWhenAnotherPublisherWinsTheRace() {
-        Snapshot candidate = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(11)), 1L, "gen-a");
-        String encoded = RedisSearchSnapshotStore.encode(candidate);
-        when(redis.get(LATEST)).thenReturn(null);
-        when(redis.get(record(candidate.searchId()))).thenReturn(null);
-        stubEval("X", "W" + encoded);
-
-        assertThat(store.publish(FINGERPRINT, candidate)).isEqualTo(candidate);
-        verify(redis, times(2)).eval(anyString(), eq(ScriptOutputType.VALUE), any(String[].class),
-                anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
-    }
-
-    @Test
-    void findReadsTheLatestPointerAndItsFullRecordWithoutRenewingTheTtl() {
-        Snapshot snapshot = new Snapshot(UUID.randomUUID(),
-                List.of(materialCandidate(12), metadataCandidate(13)), 3L, "gen-b");
-        when(redis.get(LATEST)).thenReturn(snapshot.searchId().toString());
-        when(redis.get(record(snapshot.searchId())))
-                .thenReturn(RedisSearchSnapshotStore.encode(snapshot));
+    void findReadsTheSingleRecordWithoutRenewingTheTtl() {
+        Snapshot snapshot = new Snapshot(
+                List.of(materialCandidate(7), metadataCandidate(8)), 3L, "gen-b");
+        when(redis.get(KEY)).thenReturn(RedisSearchSnapshotStore.encode(snapshot));
 
         assertThat(store.find(FINGERPRINT)).contains(snapshot);
         PathCandidate evidence = snapshot.items().getFirst().evidence();
-        assertThat(evidence.firstPublishedAt()).isEqualTo(PUBLISHED.plusSeconds(12));
+        assertThat(evidence.firstPublishedAt()).isEqualTo(PUBLISHED.plusSeconds(7));
         assertThat(evidence.materialId()).isNotNull();
         assertThat(evidence.materialVersionId()).isNotNull();
-        assertThat(evidence.materialEpoch()).isEqualTo(13L);
-        assertThat(evidence.body()).isEqualTo("正文 12");
+        assertThat(evidence.materialEpoch()).isEqualTo(8L);
+        assertThat(evidence.body()).isEqualTo("正文 7");
         assertThat(snapshot.items().getLast().evidence())
                 .isNotNull()
                 .satisfies(metadata -> {
                     assertThat(metadata.documentKind()).isEqualTo("COURSE_METADATA");
-                    assertThat(metadata.title()).isEqualTo("课程 13");
-                    assertThat(metadata.body()).isEqualTo("简介 13");
+                    assertThat(metadata.title()).isEqualTo("课程 8");
+                    assertThat(metadata.body()).isEqualTo("简介 8");
                     assertThat(metadata.sectionId()).isNull();
                     assertThat(metadata.materialId()).isNull();
                     assertThat(metadata.materialVersionId()).isNull();
                     assertThat(metadata.materialEpoch()).isZero();
-                    assertThat(metadata.firstPublishedAt()).isEqualTo(PUBLISHED.plusSeconds(13));
+                    assertThat(metadata.firstPublishedAt()).isEqualTo(PUBLISHED.plusSeconds(8));
                     assertThat(metadata.pathScore()).isEqualTo(0.25);
                 });
         verify(redis, never()).expire(anyString(), anyLong());
@@ -210,64 +147,33 @@ class RedisSearchSnapshotStoreTest {
     }
 
     @Test
-    void findByIdReachesAnExactRecordWithoutConsultingTheLatestPointer() {
-        Snapshot superseded = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(14)), 2L, "gen-a");
-        when(redis.get(record(superseded.searchId())))
-                .thenReturn(RedisSearchSnapshotStore.encode(superseded));
+    void aMissingOrEvictedRecordReadsAsEmpty() {
+        when(redis.get(KEY)).thenReturn(null);
 
-        assertThat(store.findById(FINGERPRINT, superseded.searchId())).contains(superseded);
-        verify(redis, never()).get(LATEST);
-    }
-
-    @Test
-    void missingOrEvictedRecordsReadAsEmpty() {
-        when(redis.get(LATEST)).thenReturn(null);
         assertThat(store.find(FINGERPRINT)).isEmpty();
-
-        UUID missing = UUID.randomUUID();
-        when(redis.get(record(missing))).thenReturn(null);
-        assertThat(store.findById(FINGERPRINT, missing)).isEmpty();
         verify(redis, never()).expire(anyString(), anyLong());
         verify(redis, never()).pexpire(anyString(), anyLong());
     }
 
     @Test
     void malformedStoredValuesAreUnavailableInsteadOfBeingRecomputed() {
-        when(redis.get(LATEST)).thenReturn("not-a-search-id");
+        when(redis.get(KEY)).thenReturn("not-a-snapshot");
         assertThatThrownBy(() -> store.find(FINGERPRINT))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
 
-        UUID searchId = UUID.randomUUID();
-        when(redis.get(LATEST)).thenReturn(searchId.toString());
-        when(redis.get(record(searchId))).thenReturn("not-a-snapshot");
-        assertThatThrownBy(() -> store.find(FINGERPRINT))
-                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
-
-        when(redis.get(record(searchId))).thenReturn(searchId + "\nnot-a-revision\ngen\n[]");
-        assertThatThrownBy(() -> store.findById(FINGERPRINT, searchId))
-                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
-    }
-
-    @Test
-    void aRecordWhoseIdDoesNotMatchItsKeyIsUnavailable() {
-        UUID requested = UUID.randomUUID();
-        Snapshot other = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(15)), 1L, "gen-a");
-        when(redis.get(record(requested))).thenReturn(RedisSearchSnapshotStore.encode(other));
-
-        assertThatThrownBy(() -> store.findById(FINGERPRINT, requested))
+        Snapshot candidate = new Snapshot(List.of(materialCandidate(9)), 1L, "gen-a");
+        stubPublish("E");
+        assertThatThrownBy(() -> store.publish(FINGERPRINT, candidate))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
     }
 
     @Test
     void redisFailuresOnEveryOperationAreUnavailable() {
-        UUID searchId = UUID.randomUUID();
-        Snapshot candidate = new Snapshot(searchId, List.of(materialCandidate(16)), 1L, "gen-a");
-        when(redis.get(LATEST)).thenThrow(new RedisException("down"));
-        when(redis.get(record(searchId))).thenThrow(new RedisException("down"));
+        Snapshot candidate = new Snapshot(List.of(materialCandidate(10)), 1L, "gen-a");
+        when(redis.get(KEY)).thenThrow(new RedisException("down"));
+        when(redis.eval(anyString(), eq(ScriptOutputType.VALUE), any(String[].class),
+                anyString(), anyString(), anyString(), anyString())).thenThrow(new RedisException("down"));
         assertThatThrownBy(() -> store.find(FINGERPRINT))
-                .isInstanceOf(SearchExceptions.SearchUnavailable.class)
-                .hasCauseInstanceOf(RedisException.class);
-        assertThatThrownBy(() -> store.findById(FINGERPRINT, searchId))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class)
                 .hasCauseInstanceOf(RedisException.class);
         assertThatThrownBy(() -> store.publish(FINGERPRINT, candidate))
@@ -276,69 +182,61 @@ class RedisSearchSnapshotStoreTest {
 
         when(redis.eval(anyString(), eq(ScriptOutputType.INTEGER), any(String[].class), anyString()))
                 .thenThrow(new RedisException("down"));
-        assertThatThrownBy(() -> store.invalidate(FINGERPRINT, searchId))
+        assertThatThrownBy(() -> store.invalidate(FINGERPRINT, candidate))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class)
                 .hasCauseInstanceOf(RedisException.class);
     }
 
     @Test
-    void invalidationDeletesTheExactRecordAndOnlyAMatchingLatestPointer() {
-        UUID searchId = UUID.randomUUID();
+    void invalidationDeletesOnlyTheExactExpectedRecord() {
+        Snapshot expected = new Snapshot(List.of(materialCandidate(11)), 2L, "gen-a");
         when(redis.eval(anyString(), eq(ScriptOutputType.INTEGER), any(String[].class), anyString()))
                 .thenReturn(1L);
 
-        store.invalidate(FINGERPRINT, searchId);
+        store.invalidate(FINGERPRINT, expected);
 
         verify(redis).eval(eq(RedisSearchSnapshotStore.INVALIDATE), eq(ScriptOutputType.INTEGER),
-                aryEq(new String[] {LATEST, record(searchId)}), eq(searchId.toString()));
+                aryEq(new String[] {KEY}), eq(RedisSearchSnapshotStore.encode(expected)));
         assertThat(RedisSearchSnapshotStore.INVALIDATE)
-                .contains("redis.call('GET', KEYS[1])", "== ARGV[1]", "redis.call('DEL', KEYS[1])",
-                        "redis.call('DEL', KEYS[2])");
+                .contains("redis.call('GET', KEYS[1])", "~= ARGV[1]", "redis.call('DEL', KEYS[1])")
+                .doesNotContain("KEYS[2]");
     }
 
     @Test
     void rejectsInvalidInputBeforeTouchingRedis() {
-        Snapshot snapshot = new Snapshot(UUID.randomUUID(), List.of(materialCandidate(17)), 1L, "gen-a");
+        Snapshot snapshot = new Snapshot(List.of(materialCandidate(12)), 1L, "gen-a");
         assertThatThrownBy(() -> store.find(" ")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> store.find("has{braces}")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> store.findById(FINGERPRINT, null))
-                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> store.publish(" ", snapshot)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> store.publish(FINGERPRINT, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> store.invalidate(FINGERPRINT, null))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.invalidate(" ", snapshot))
+                .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(redis);
     }
 
     @Test
-    void snapshotRequiresAnIdentityAndAValidIndexVersion() {
-        UUID searchId = UUID.randomUUID();
-        assertThatThrownBy(() -> new Snapshot(null, List.of(), 0L, "gen-a"))
+    void snapshotRequiresARankingAndAValidIndexVersion() {
+        assertThatThrownBy(() -> new Snapshot(null, 0L, "gen-a"))
                 .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new Snapshot(searchId, List.of(), -1L, "gen-a"))
+        assertThatThrownBy(() -> new Snapshot(List.of(), -1L, "gen-a"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Snapshot(searchId, List.of(), 0L, " "))
+        assertThatThrownBy(() -> new Snapshot(List.of(), 0L, " "))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new Snapshot(searchId, List.of(), 0L, "gen\na"))
+        assertThatThrownBy(() -> new Snapshot(List.of(), 0L, "gen\na"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
-    private void stubEval(String first, String... rest) {
+    private void stubPublish(String outcome) {
         when(redis.eval(anyString(), eq(ScriptOutputType.VALUE), any(String[].class),
-                anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
-                .thenReturn(first, rest);
+                anyString(), anyString(), anyString(), anyString())).thenReturn(outcome);
     }
 
-    private void verifyPublish(String[] keys, String latest, String current, String candidate,
-            String action, String encoded, String searchId) {
+    private void verifyPublish(String encoded, String revision, String generation) {
         verify(redis).eval(eq(RedisSearchSnapshotStore.PUBLISH), eq(ScriptOutputType.VALUE),
-                aryEq(keys), eq(latest), eq(current), eq(candidate), eq(action), eq(encoded),
-                eq(TTL), eq(searchId));
-    }
-
-    private static String record(UUID searchId) {
-        return NAMESPACE + ":search:ranking:v1:{" + FINGERPRINT + "}:" + searchId;
+                aryEq(new String[] {KEY}), eq(encoded), eq(TTL), eq(revision), eq(generation));
     }
 
     private static SearchCandidate materialCandidate(int index) {

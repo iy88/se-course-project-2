@@ -4,59 +4,32 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
- * Process-local store double that mirrors the shared contract: one latest pointer per fingerprint
- * scope plus one immutable record per search id. Superseded records remain readable until expiry.
+ * Process-local store double that mirrors the shared contract: one immutable record per
+ * fingerprint scope, replaced only by a winning index version.
  */
 final class FakeSnapshotStore implements SearchSnapshotStore {
     private static final int MAX_ITEMS = 100;
-    private final Map<String, Map<UUID, SearchSnapshotStore.Snapshot>> records = new HashMap<>();
-    private final Map<String, UUID> latest = new HashMap<>();
+    private final Map<String, SearchSnapshotStore.Snapshot> records = new HashMap<>();
     private final Map<String, Integer> invalidations = new HashMap<>();
     private boolean fail;
 
     @Override
     public Optional<SearchSnapshotStore.Snapshot> find(String fingerprint) {
         checkAvailable();
-        UUID searchId = latest.get(fingerprint);
-        if (searchId == null) {
-            return Optional.empty();
-        }
-        Map<UUID, SearchSnapshotStore.Snapshot> scope = records.get(fingerprint);
-        return Optional.ofNullable(scope == null ? null : scope.get(searchId));
-    }
-
-    @Override
-    public Optional<SearchSnapshotStore.Snapshot> findById(String fingerprint, UUID searchId) {
-        checkAvailable();
-        Map<UUID, SearchSnapshotStore.Snapshot> scope = records.get(fingerprint);
-        return Optional.ofNullable(scope == null ? null : scope.get(searchId));
+        return Optional.ofNullable(records.get(fingerprint));
     }
 
     @Override
     public SearchSnapshotStore.Snapshot publish(String fingerprint, SearchSnapshotStore.Snapshot candidate) {
         checkAvailable();
         SearchSnapshotStore.Snapshot bounded = bounded(candidate);
-        Map<UUID, SearchSnapshotStore.Snapshot> scope = records.computeIfAbsent(fingerprint,
-                ignored -> new HashMap<>());
-        SearchSnapshotStore.Snapshot current = find(fingerprint).orElse(null);
-        if (current != null) {
-            if (!wins(bounded, current)) {
-                return current;
-            }
-            scope.put(bounded.searchId(), bounded);
-            latest.put(fingerprint, bounded.searchId());
-            return bounded;
+        SearchSnapshotStore.Snapshot current = records.get(fingerprint);
+        if (current != null && !wins(bounded, current)) {
+            return current;
         }
-        SearchSnapshotStore.Snapshot existing = scope.get(bounded.searchId());
-        if (existing != null && !wins(bounded, existing)) {
-            latest.put(fingerprint, existing.searchId());
-            return existing;
-        }
-        scope.put(bounded.searchId(), bounded);
-        latest.put(fingerprint, bounded.searchId());
+        records.put(fingerprint, bounded);
         return bounded;
     }
 
@@ -67,17 +40,11 @@ final class FakeSnapshotStore implements SearchSnapshotStore {
     }
 
     @Override
-    public void invalidate(String fingerprint, UUID searchId) {
+    public void invalidate(String fingerprint, SearchSnapshotStore.Snapshot expected) {
         checkAvailable();
-        Map<UUID, SearchSnapshotStore.Snapshot> scope = records.get(fingerprint);
-        if (scope != null) {
-            scope.remove(searchId);
-            if (scope.isEmpty()) {
-                records.remove(fingerprint);
-            }
-        }
-        if (searchId.equals(latest.get(fingerprint))) {
-            latest.remove(fingerprint);
+        SearchSnapshotStore.Snapshot current = records.get(fingerprint);
+        if (current != null && current.equals(bounded(expected))) {
+            records.remove(fingerprint);
         }
         invalidations.merge(fingerprint, 1, Integer::sum);
     }
@@ -89,10 +56,13 @@ final class FakeSnapshotStore implements SearchSnapshotStore {
     }
 
     private static SearchSnapshotStore.Snapshot bounded(SearchSnapshotStore.Snapshot candidate) {
+        if (candidate == null) {
+            throw new IllegalArgumentException("snapshot candidate is required");
+        }
         if (candidate.items().size() <= MAX_ITEMS) {
             return candidate;
         }
-        return new SearchSnapshotStore.Snapshot(candidate.searchId(),
+        return new SearchSnapshotStore.Snapshot(
                 List.copyOf(candidate.items().subList(0, MAX_ITEMS)), candidate.revision(), candidate.generation());
     }
 
@@ -102,12 +72,14 @@ final class FakeSnapshotStore implements SearchSnapshotStore {
 
     void expireAll() {
         records.clear();
-        latest.clear();
     }
 
     List<SearchCandidate> cached() {
-        return records.values().stream().flatMap(scope -> scope.values().stream())
-                .flatMap(snapshot -> snapshot.items().stream()).toList();
+        return records.values().stream().flatMap(snapshot -> snapshot.items().stream()).toList();
+    }
+
+    int records() {
+        return records.size();
     }
 
     int invalidations() {

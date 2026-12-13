@@ -44,7 +44,11 @@ type Options = {
   csrf?: { entryToken: string } | "origin-only";
   signal?: AbortSignal;
   handleUnauthorized?: boolean;
-  headers?: { "Idempotency-Key"?: string; "If-Match"?: string };
+  headers?: {
+    "Idempotency-Key"?: string;
+    "If-Match"?: string;
+    "X-Course-Index-Version"?: string;
+  };
 };
 
 const prefix = "/api/v1";
@@ -165,7 +169,6 @@ export type KeywordCourseSearchQuery = CourseFilterQuery & {
   keyword: string;
   page?: number;
   size?: number;
-  searchId?: string;
 };
 export type PublicCourseDirectoryQuery = CourseFilterQuery & { cursor?: string; limit?: number };
 export type CourseDirectoryQuery = CourseFilterQuery & { page?: number; size?: number };
@@ -175,20 +178,20 @@ export type CourseSearchPage<T> = {
   size: number;
   total: number;
   hasNext: boolean;
-  searchId: string;
+  /** Present for keyword pages; a directory envelope has no index version. */
+  indexVersion?: string;
 };
+/** A keyword response always carries the version its ranking was built from. */
+export type KeywordCourseSearchPage<T> = CourseSearchPage<T> & { indexVersion: string };
 export type PublicCourseDirectoryPage = {
   items: Schemas["PublicCourse"][];
   nextCursor?: string;
 };
-export type CourseDirectoryPage = {
-  items: Schemas["CourseSearchResult"][];
-  page: number;
-  size: number;
-  total: number;
-  hasNext: boolean;
-};
-type RequestOptions = { signal?: AbortSignal };
+export type CourseDirectoryPage = Omit<
+  CourseSearchPage<Schemas["CourseSearchResult"]>,
+  "indexVersion"
+>;
+type RequestOptions = { signal?: AbortSignal; indexVersion?: string };
 type PageQuery = { page?: number; size?: number; sort?: string };
 type AccountListQuery = PageQuery & {
   query?: string;
@@ -230,9 +233,10 @@ export function normalizeCourseTagIds(tagIds: readonly string[]): string[] {
 
 function courseFilterParams(query: CourseFilterQuery) {
   return {
-    categoryId: query.categoryId === undefined ? undefined : segment(query.categoryId),
-    tagIds:
-      query.tagIds === undefined ? undefined : normalizeCourseTagIds(query.tagIds).map(segment),
+    ...(query.categoryId === undefined ? {} : { categoryId: segment(query.categoryId) }),
+    ...(query.tagIds === undefined
+      ? {}
+      : { tagIds: normalizeCourseTagIds(query.tagIds).map(segment) }),
   };
 }
 
@@ -242,8 +246,13 @@ function keywordParam(keyword: string): string {
   return normalized;
 }
 
-function searchIdParam(searchId: string | undefined): string | undefined {
-  return searchId === undefined ? undefined : segment(searchId);
+/** `undefined` keeps a first search free of the paging header; the value itself is opaque. */
+function indexVersionHeader(indexVersion: string | undefined) {
+  if (indexVersion === undefined) return undefined;
+  if (indexVersion.length === 0 || /[\r\n]/u.test(indexVersion)) {
+    throw new TypeError("Expected a non-empty single-line index version.");
+  }
+  return { "X-Course-Index-Version": indexVersion };
 }
 
 function isKeywordQuery(
@@ -418,7 +427,7 @@ function publicCourseSearch(request: AccountRequest) {
   function searchPublic(
     query: KeywordCourseSearchQuery,
     options?: RequestOptions,
-  ): Promise<CourseSearchPage<Schemas["PublicCourse"]>>;
+  ): Promise<KeywordCourseSearchPage<Schemas["PublicCourse"]>>;
   function searchPublic(
     query: PublicCourseDirectoryQuery,
     options?: RequestOptions,
@@ -426,7 +435,7 @@ function publicCourseSearch(request: AccountRequest) {
   function searchPublic(
     query: KeywordCourseSearchQuery | PublicCourseDirectoryQuery,
     options?: RequestOptions,
-  ): Promise<CourseSearchPage<Schemas["PublicCourse"]> | PublicCourseDirectoryPage> {
+  ): Promise<KeywordCourseSearchPage<Schemas["PublicCourse"]> | PublicCourseDirectoryPage> {
     const filters = courseFilterParams(query);
     if (isKeywordQuery(query)) {
       const params = {
@@ -434,12 +443,13 @@ function publicCourseSearch(request: AccountRequest) {
         keyword: keywordParam(query.keyword),
         page: query.page,
         size: query.size,
-        searchId: searchIdParam(query.searchId),
       };
+      const headers = indexVersionHeader(options?.indexVersion);
       return requestUnlessAborted(options?.signal, () =>
-        request<CourseSearchPage<Schemas["PublicCourse"]>>("/public/courses", {
+        request<KeywordCourseSearchPage<Schemas["PublicCourse"]>>("/public/courses", {
           query: params,
           signal: options?.signal,
+          ...(headers === undefined ? {} : { headers }),
         }),
       );
     }
@@ -457,7 +467,7 @@ function sessionCourseSearch(request: AccountRequest) {
   function search(
     query: KeywordCourseSearchQuery,
     options?: RequestOptions,
-  ): Promise<CourseSearchPage<Schemas["CourseSearchResult"]>>;
+  ): Promise<KeywordCourseSearchPage<Schemas["CourseSearchResult"]>>;
   function search(
     query: CourseDirectoryQuery,
     options?: RequestOptions,
@@ -465,7 +475,7 @@ function sessionCourseSearch(request: AccountRequest) {
   function search(
     query: KeywordCourseSearchQuery | CourseDirectoryQuery,
     options?: RequestOptions,
-  ): Promise<CourseSearchPage<Schemas["CourseSearchResult"]> | CourseDirectoryPage> {
+  ): Promise<KeywordCourseSearchPage<Schemas["CourseSearchResult"]> | CourseDirectoryPage> {
     const filters = courseFilterParams(query);
     if (isKeywordQuery(query)) {
       const params = {
@@ -473,12 +483,13 @@ function sessionCourseSearch(request: AccountRequest) {
         keyword: keywordParam(query.keyword),
         page: query.page,
         size: query.size,
-        searchId: searchIdParam(query.searchId),
       };
+      const headers = indexVersionHeader(options?.indexVersion);
       return requestUnlessAborted(options?.signal, () =>
-        request<CourseSearchPage<Schemas["CourseSearchResult"]>>("/courses", {
+        request<KeywordCourseSearchPage<Schemas["CourseSearchResult"]>>("/courses", {
           query: params,
           signal: options?.signal,
+          ...(headers === undefined ? {} : { headers }),
         }),
       );
     }

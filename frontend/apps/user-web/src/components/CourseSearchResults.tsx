@@ -1,4 +1,3 @@
-import { ApiError } from "@project2/api-client";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { CourseSearchResponse } from "../hooks/use-course-search";
 import type { SessionState } from "../session";
@@ -12,7 +11,6 @@ export function CourseSearchResults({
   page,
   lastPage,
   onSelect,
-  onRestart,
 }: {
   sessionStatus: SessionState["status"];
   results: UseQueryResult<CourseSearchResponse>;
@@ -21,7 +19,6 @@ export function CourseSearchResults({
   page: number;
   lastPage: number;
   onSelect: (page: number) => void;
-  onRestart: () => void;
 }) {
   if (sessionStatus !== "ready" && sessionStatus !== "checking") return null;
   const pending = sessionStatus === "checking" || results.isPending;
@@ -33,7 +30,7 @@ export function CourseSearchResults({
     );
   }
   if (results.isError) {
-    return <SearchError error={results.error} onRestart={onRestart} onRetry={results.refetch} />;
+    return <SearchError onRetry={results.refetch} />;
   }
   if (items.length === 0) {
     return <p className="section-empty">没有找到符合条件的课程。</p>;
@@ -56,27 +53,7 @@ export function CourseSearchResults({
   );
 }
 
-function SearchError({
-  error,
-  onRestart,
-  onRetry,
-}: {
-  error: Error;
-  onRestart: () => void;
-  onRetry: () => void;
-}) {
-  const expired =
-    error instanceof ApiError && (error.status === 410 || error.code === "SEARCH_SNAPSHOT_EXPIRED");
-  if (expired) {
-    return (
-      <div className="section-empty" role="alert">
-        <p>搜索结果已失效，请重新搜索</p>
-        <button type="button" className="button button-secondary button-sm" onClick={onRestart}>
-          重新搜索
-        </button>
-      </div>
-    );
-  }
+function SearchError({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="section-empty" role="alert">
       <p>暂时无法加载课程，请稍后重试。</p>

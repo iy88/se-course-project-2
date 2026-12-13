@@ -22,7 +22,6 @@ import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import io.github.iy88.project2.search.embedding.EmbeddingUnavailable;
 import io.github.iy88.project2.search.embedding.ModelCallRepository;
 import io.github.iy88.project2.search.query.CourseSearchService;
-import io.github.iy88.project2.search.query.SearchIdCodec;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import java.time.Clock;
 import java.time.Instant;
@@ -39,7 +38,6 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 final class GenerationScenario {
-    private static final String SEARCH_ID_KEY = "generation-scenario-search-id-key-0123456789";
     private final String prefix = "rag-chunks-g" + UUID.randomUUID() + "-";
     private final UUID course = UUID.randomUUID();
     private final UUID content = UUID.randomUUID();
@@ -109,7 +107,7 @@ final class GenerationScenario {
         badVector = false;
         holdOldQuery = true;
         var service = searchService(embedding(next));
-        var inFlight = CompletableFuture.supplyAsync(() -> service.publicSearch(null, null, "title", 1, 10, null));
+        var inFlight = CompletableFuture.supplyAsync(() -> service.publicSearch(null, null, "title", 1, 10));
         try {
             assertThat(pinned.await(5, TimeUnit.SECONDS)).isTrue();
             worker.runDue();
@@ -150,22 +148,17 @@ final class GenerationScenario {
             }
 
             @Override
-            public Optional<SearchSnapshotStore.Snapshot> findById(String fingerprint, UUID searchId) {
-                return Optional.empty();
-            }
-
-            @Override
             public SearchSnapshotStore.Snapshot publish(String fingerprint,
                     SearchSnapshotStore.Snapshot candidate) {
                 return candidate;
             }
 
             @Override
-            public void invalidate(String fingerprint, UUID searchId) {
+            public void invalidate(String fingerprint, SearchSnapshotStore.Snapshot expected) {
             }
         };
         return new CourseSearchService(courses, null, embedding, projection, attempts, generations, snapshots,
-                attempts::indexRevision, new SearchIdCodec(SEARCH_ID_KEY));
+                attempts::indexRevision);
     }
 
     private IndexAttempt emptyMaterial() {
@@ -251,7 +244,7 @@ final class GenerationScenario {
 
     private void searchDuringPublication(EmbeddingSettings next) {
         var service = searchService(embedding(next));
-        assertThat(service.publicSearch(null, null, "title", 1, 10, null).items()).hasSize(1);
+        assertThat(service.publicSearch(null, null, "title", 1, 10).items()).hasSize(1);
         assertThat(last.dimensions()).isEqualTo(old.dimensions());
         assertThat(generations.active().orElseThrow().generation()).isEqualTo(old.generation());
     }
@@ -322,7 +315,7 @@ final class GenerationScenario {
 
     private void search(EmbeddingSettings configured, EmbeddingSettings expected) {
         var service = searchService(embedding(configured));
-        assertThat(service.publicSearch(null, null, "title", 1, 10, null).items())
+        assertThat(service.publicSearch(null, null, "title", 1, 10).items())
                 .singleElement().satisfies(item -> assertThat(item.courseId()).isEqualTo(course));
         float[] vector = new float[expected.dimensions()];
         vector[0] = 1;

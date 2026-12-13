@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
  * the published snapshot instead of becoming a different cache key.
  */
 final class SearchFingerprint {
-    static final String RANKING_VERSION = "course-search-snapshot-v1";
+    static final String RANKING_VERSION = "course-search-snapshot-v2";
     private static final String SHA_256 = "SHA-256";
 
     private SearchFingerprint() {

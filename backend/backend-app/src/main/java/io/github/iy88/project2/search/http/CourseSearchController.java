@@ -16,6 +16,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -64,12 +65,9 @@ public class CourseSearchController {
             @RequestParam(required = false) Integer limit,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
-            @RequestParam(required = false) UUID searchId) {
+            @RequestHeader(name = "X-Course-Index-Version", required = false) String indexVersion) {
         if (keyword != null && !keyword.isBlank()) {
-            return keywordPublicSearch(categoryId, tagIds, keyword, cursor, limit, page, size, searchId);
-        }
-        if (searchId != null) {
-            throw invalid("A searchId is only valid for keyword search.");
+            return keywordPublicSearch(categoryId, tagIds, keyword, cursor, limit, page, size, indexVersion);
         }
         if (page != null || size != null) {
             throw invalid("Directory browsing uses cursor and limit.");
@@ -92,7 +90,8 @@ public class CourseSearchController {
             @RequestParam(required = false) Integer limit,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
-            @RequestParam(required = false) UUID searchId, HttpServletRequest request) {
+            @RequestHeader(name = "X-Course-Index-Version", required = false) String indexVersion,
+            HttpServletRequest request) {
         PageRequest paging = PageRequest.parse(page, size, null, Set.of("courseId"), "courseId", limits);
         if (request.getAttribute(ApiAccess.IDENTITY) == null) {
             throw new ApiFailure(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_REQUIRED", "Sign in to continue.");
@@ -103,17 +102,12 @@ public class CourseSearchController {
             }
             try {
                 return requireSearch().sessionSearch(categoryId, tagIds, keyword, paging.page(), paging.size(),
-                        searchId);
+                        indexVersion);
             } catch (SearchExceptions.InvalidSearchRequest invalid) {
                 throw invalidRequest(invalid);
-            } catch (SearchExceptions.SearchSnapshotExpired expired) {
-                throw snapshotExpired();
             } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
                 throw searchUnavailable();
             }
-        }
-        if (searchId != null) {
-            throw invalid("A searchId is only valid for keyword search.");
         }
         if (cursor != null || limit != null) {
             throw invalid("Directory browsing uses page and size.");
@@ -128,17 +122,16 @@ public class CourseSearchController {
     }
 
     private Object keywordPublicSearch(UUID categoryId, List<UUID> tagIds, String keyword, String cursor,
-            Integer limit, Integer page, Integer size, UUID searchId) {
+            Integer limit, Integer page, Integer size, String indexVersion) {
         if (cursor != null || limit != null) {
             throw invalid("Keyword search uses page and size.");
         }
         PageRequest paging = PageRequest.parse(page, size, null, Set.of("courseId"), "courseId", limits);
         try {
-            return requireSearch().publicSearch(categoryId, tagIds, keyword, paging.page(), paging.size(), searchId);
+            return requireSearch().publicSearch(categoryId, tagIds, keyword, paging.page(), paging.size(),
+                    indexVersion);
         } catch (SearchExceptions.InvalidSearchRequest invalid) {
             throw invalidRequest(invalid);
-        } catch (SearchExceptions.SearchSnapshotExpired expired) {
-            throw snapshotExpired();
         } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
             throw searchUnavailable();
         }
@@ -166,11 +159,6 @@ public class CourseSearchController {
 
     private static ApiFailure invalidRequest(SearchExceptions.InvalidSearchRequest invalid) {
         return new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", invalid.getMessage());
-    }
-
-    private static ApiFailure snapshotExpired() {
-        return new ApiFailure(HttpStatus.GONE, "SEARCH_SNAPSHOT_EXPIRED",
-                "搜索结果已失效，请重新搜索。");
     }
 
     private static ApiFailure discoveryUnavailable() {

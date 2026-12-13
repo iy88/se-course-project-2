@@ -251,22 +251,29 @@ test("A-19 checks the retained invitation token and resends it in place", async 
   assert.deepEqual(JSON.parse(resend.data), resendBody);
 });
 
-test("course search keeps keyword snapshots and directory paging on separate shapes", async (t) => {
+const echoAdapter = async (config) => ({
+  data: config,
+  status: 200,
+  headers: {},
+  config,
+});
+
+const createCourseSearchContext = (t) => {
   t.mock.method(
     axios,
     "create",
-    (config) =>
-      new axios.Axios({
-        ...axios.defaults,
-        ...config,
-        adapter: async (c) => ({ data: c, status: 200, headers: {}, config: c }),
-      }),
+    (config) => new axios.Axios({ ...axios.defaults, ...config, adapter: echoAdapter }),
   );
-  const { courses } = createApiClient();
-  const searchId = "00000000-0000-4000-8000-000000009999";
-  const categoryId = "00000000-0000-4000-8000-000000001001";
-  const tagA = "00000000-0000-4000-8000-000000003001";
-  const tagB = "00000000-0000-4000-8000-000000003002";
+  return {
+    courses: createApiClient().courses,
+    categoryId: "00000000-0000-4000-8000-000000001001",
+    tagA: "00000000-0000-4000-8000-000000003001",
+    tagB: "00000000-0000-4000-8000-000000003002",
+  };
+};
+
+test("course keyword search keeps filter shape and carries the query version", async (t) => {
+  const { courses, categoryId, tagA, tagB } = createCourseSearchContext(t);
 
   const keyword = await courses.searchPublic({
     categoryId,
@@ -274,55 +281,110 @@ test("course search keeps keyword snapshots and directory paging on separate sha
     keyword: "  应用   统计 ",
     page: 3,
     size: 12,
-    searchId,
   });
   assert.equal(keyword.url, "/public/courses");
+  assert.deepEqual(Object.keys(keyword.params).sort(), [
+    "categoryId",
+    "keyword",
+    "page",
+    "size",
+    "tagIds",
+  ]);
   assert.equal(keyword.params.categoryId, categoryId);
   assert.deepEqual(keyword.params.tagIds, [tagA, tagB]);
   assert.equal(keyword.params.keyword, "应用 统计");
   assert.equal(keyword.params.page, 3);
   assert.equal(keyword.params.size, 12);
-  assert.equal(keyword.params.searchId, searchId);
-  assert.equal(keyword.params.cursor, undefined);
-  assert.equal(keyword.params.limit, undefined);
+  // A first search has no version yet and must not send the paging header.
+  assert.equal(keyword.headers.has("X-Course-Index-Version"), false);
 
-  const directory = await courses.searchPublic({
-    categoryId,
-    tagIds: [tagB, tagA],
-    cursor: "12",
-    limit: 12,
-  });
-  assert.equal(directory.url, "/public/courses");
-  assert.equal(directory.params.cursor, "12");
-  assert.equal(directory.params.limit, 12);
-  assert.equal(directory.params.keyword, undefined);
-  assert.equal(directory.params.page, undefined);
-  assert.equal(directory.params.size, undefined);
-  assert.equal(directory.params.searchId, undefined);
+  // A later page repeats the original filters, changes only the page and carries the version.
+  const laterPage = await courses.searchPublic(
+    {
+      categoryId,
+      tagIds: [tagB, tagA],
+      keyword: "应用 统计",
+      page: 4,
+      size: 12,
+    },
+    { indexVersion: "gtest:7" },
+  );
+  assert.equal(laterPage.url, "/public/courses");
+  assert.deepEqual(Object.keys(laterPage.params).sort(), [
+    "categoryId",
+    "keyword",
+    "page",
+    "size",
+    "tagIds",
+  ]);
+  assert.equal(laterPage.params.categoryId, categoryId);
+  assert.deepEqual(laterPage.params.tagIds, [tagA, tagB]);
+  assert.equal(laterPage.params.keyword, "应用 统计");
+  assert.equal(laterPage.params.page, 4);
+  assert.equal(laterPage.params.size, 12);
+  assert.equal(laterPage.headers.get("X-Course-Index-Version"), "gtest:7");
 
-  const signedIn = await courses.search({
-    tagIds: [tagA],
-    keyword: "图",
-    page: 2,
-    size: 12,
-    searchId,
-  });
+  const signedIn = await courses.search(
+    {
+      categoryId,
+      tagIds: [tagA],
+      keyword: "图",
+      page: 2,
+      size: 12,
+    },
+    { indexVersion: "gtest:8" },
+  );
   assert.equal(signedIn.url, "/courses");
+  assert.deepEqual(Object.keys(signedIn.params).sort(), [
+    "categoryId",
+    "keyword",
+    "page",
+    "size",
+    "tagIds",
+  ]);
+  assert.equal(signedIn.params.categoryId, categoryId);
   assert.equal(signedIn.params.keyword, "图");
   assert.equal(signedIn.params.page, 2);
   assert.equal(signedIn.params.size, 12);
-  assert.equal(signedIn.params.searchId, searchId);
-  assert.equal(signedIn.params.cursor, undefined);
-  assert.equal(signedIn.params.limit, undefined);
+  assert.equal(signedIn.headers.get("X-Course-Index-Version"), "gtest:8");
 
-  const signedInDirectory = await courses.search({ page: 4, size: 12 });
+  assert.throws(() => courses.searchPublic({ keyword: "   " }), TypeError);
+  assert.throws(() => courses.searchPublic({ keyword: "图" }, { indexVersion: "" }), TypeError);
+});
+
+test("course directory paging stays keyword-free and omits the query version", async (t) => {
+  const { courses, categoryId, tagA, tagB } = createCourseSearchContext(t);
+
+  // The empty-keyword directory never sends the keyword paging header.
+  const directory = await courses.searchPublic(
+    {
+      categoryId,
+      tagIds: [tagB, tagA],
+      cursor: "12",
+      limit: 12,
+    },
+    { indexVersion: "gtest:7" },
+  );
+  assert.equal(directory.url, "/public/courses");
+  assert.deepEqual(Object.keys(directory.params).sort(), [
+    "categoryId",
+    "cursor",
+    "limit",
+    "tagIds",
+  ]);
+  assert.equal(directory.params.cursor, "12");
+  assert.equal(directory.params.limit, 12);
+  assert.equal(directory.headers.has("X-Course-Index-Version"), false);
+
+  const signedInDirectory = await courses.search(
+    { page: 4, size: 12 },
+    { indexVersion: "gtest:8" },
+  );
   assert.equal(signedInDirectory.url, "/courses");
+  assert.deepEqual(Object.keys(signedInDirectory.params).sort(), ["page", "size"]);
   assert.equal(signedInDirectory.params.page, 4);
   assert.equal(signedInDirectory.params.size, 12);
-  assert.equal(signedInDirectory.params.searchId, undefined);
-
-  assert.throws(() => courses.searchPublic({ keyword: "图", searchId: "not-a-uuid" }), TypeError);
-  assert.throws(() => courses.searchPublic({ keyword: "   " }), TypeError);
+  assert.equal(signedInDirectory.headers.has("X-Course-Index-Version"), false);
 });
 
 test("course search skips the network when a mount signal aborts synchronously", async (t) => {
