@@ -250,11 +250,11 @@ class CourseSearchServiceTest {
             many.add(active(UUID.randomUUID(), UUID.randomUUID(), 1,
                     index % 2 == 0 ? TAG_ONE : TAG_TWO, NOW.plusSeconds(index)));
         }
-        var service = new CourseSearchService(new FakeCourses(many), null, null, null, null, null);
-        var method = CourseSearchService.class.getDeclaredMethod("browseAllEligible", UUID.class, List.class);
+        var method = CourseEligibility.class.getDeclaredMethod("browseAll", UUID.class, List.class);
         method.setAccessible(true);
         @SuppressWarnings("unchecked")
-        var result = (List<CoursePorts.BrowseCourse>) method.invoke(service, null, List.of());
+        var result = (List<CoursePorts.BrowseCourse>) method.invoke(
+                new CourseEligibility(new FakeCourses(many), null), null, List.of());
         assertThat(result).hasSize(205);
     }
 
@@ -276,6 +276,166 @@ class CourseSearchServiceTest {
         assertStaleMaterialRejected(materialVersion, 2);
     }
 
+    @Test
+    void aCourseWithoutVerifiedScopeIsNotReportedAsNoMatch() {
+        var fixture = fixture(scopes -> scopes.remove(courseB));
+
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", null, 10))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        // Eligibility is read once more before failing closed; nothing is asked of the index.
+        assertThat(fixture.courses.browseCalls).isEqualTo(2);
+        assertThat(fixture.projection.queries).isEmpty();
+    }
+
+    @Test
+    void aScopeOfAnotherModelGenerationOrDimensionLeavesTheCourseUncovered() {
+        var previousGeneration = new ScopedCandidate(contentA, 1,
+                generation -> new IndexExecutionStore.ActiveScope(contentA, 1, 1, generation + "-previous", 3,
+                        "scope-a"));
+        var otherDimension = new ScopedCandidate(contentB, 1,
+                generation -> new IndexExecutionStore.ActiveScope(contentB, 1, 1, generation, 768, "scope-b"));
+        var fixture = fixture(scopes -> {
+            scopes.put(courseA, List.of(previousGeneration));
+            scopes.put(courseB, List.of(otherDimension));
+        });
+
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", null, 10))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        assertThat(fixture.projection.queries).isEmpty();
+    }
+
+    @Test
+    void aBoundMaterialWithoutVerifiedScopeIsNotSkippedSilently() {
+        var fixture = fixture(scopes -> scopes.put(material, List.of()));
+
+        assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "资料", 1, 10))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+    }
+
+    @Test
+    void aCourseBehindTheChunksOfAnotherCourseIsStillRecalled() {
+        var fixture = fixture();
+        fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> {
+            // The first read is filled by course A alone; course B only appears behind it.
+            int count = limit <= 200 ? 200 : 201;
+            return java.util.stream.IntStream.range(0, count)
+                    .mapToObj(index -> hit("COURSE_OUTLINE", index < 200 ? courseA : courseB,
+                            index < 200 ? contentA : contentB, sectionB, 1.0 - index / 10_000.0, "chunk-" + index))
+                    .toList();
+        });
+
+        var page = fixture.service.publicSearch(null, null, "图", null, 10);
+
+        assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
+                .containsExactlyInAnyOrder(courseA, courseB);
+        assertThat(fixture.projection.queries).filteredOn(query ->
+                query.documentKinds().contains("COURSE_OUTLINE") && query.candidates() == 800)
+                .extracting(SearchProjection.Query::limit).containsExactly(400);
+    }
+
+    @Test
+    void equalScoresKeepAFixedOrder() {
+        UUID courseC = UUID.randomUUID();
+        UUID contentC = UUID.randomUUID();
+        var fixture = threeCourses(courseC, contentC);
+        // Only the metadata path answers, so the order comes from this leg alone.
+        fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> List.of());
+        fixture.projection.legs.put("COURSE_METADATA bm25", limit -> List.of(
+                hit("COURSE_METADATA", courseA, contentA, null, 1.0, "c"),
+                hit("COURSE_METADATA", courseB, contentB, null, 1.0, "a"),
+                hit("COURSE_METADATA", courseC, contentC, null, 1.0, "b")));
+
+        var page = fixture.service.publicSearch(null, null, "图", null, 10);
+
+        assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
+                .containsExactly(courseB, courseC, courseA);
+    }
+
+    @Test
+    void repeatedChunksOfACourseDoNotTakeRankPlaces() {
+        UUID courseC = UUID.randomUUID();
+        UUID contentC = UUID.randomUUID();
+        var fixture = threeCourses(courseC, contentC);
+        // Only the metadata path answers; course A leads while its repeated chunks leave course B at rank four.
+        fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> List.of());
+        fixture.projection.legs.put("COURSE_METADATA bm25", limit -> List.of(
+                hit("COURSE_METADATA", courseA, contentA, null, 0.9, "a1"),
+                hit("COURSE_METADATA", courseA, contentA, null, 0.8, "a2"),
+                hit("COURSE_METADATA", courseA, contentA, null, 0.7, "a3"),
+                hit("COURSE_METADATA", courseB, contentB, null, 0.6, "b1")));
+        fixture.projection.legs.put("COURSE_METADATA knn", limit -> List.of(
+                // The vector scores stay inside the relevance window of 0.06.
+                hit("COURSE_METADATA", courseB, contentB, null, 0.9, "b1"),
+                hit("COURSE_METADATA", courseC, contentC, null, 0.88, "c1"),
+                hit("COURSE_METADATA", courseA, contentA, null, 0.86, "a1")));
+
+        var page = fixture.service.publicSearch(null, null, "图", null, 10);
+
+        assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
+                .containsExactly(courseB, courseA, courseC);
+    }
+
+    @Test
+    void aCourseThatWentOfflineIsRecalledAgainInsteadOfFilteringTheOldResult() {
+        var fixture = fixture();
+        fixture.courses.offlineAt = 2;
+
+        var page = fixture.service.publicSearch(null, null, "图", null, 10);
+
+        assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
+        assertThat(fixture.projection.queries).hasSize(8);
+        assertThat(fixture.model.calls).isEqualTo(1);
+    }
+
+    @Test
+    void anUnstableResultFailsAfterOneNewRecallWithTheSameQueryVector() {
+        var fixture = fixture();
+        fixture.courses.changeCurrentVersion = true;
+
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", null, 10))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        assertThat(fixture.projection.queries).hasSize(8);
+        assertThat(fixture.model.calls).isEqualTo(1);
+    }
+
+    @Test
+    void aGenerationChangeBetweenRecallAndRecheckEmbedsAgainForTheNewGeneration() {
+        var next = new IndexGeneration("gnext", "model-next", 3, "rag-chunks-gtest-gnext", "ACTIVE");
+        // The generation rolls over at the moment the first recheck finds course A offline.
+        var active = new java.util.concurrent.atomic.AtomicReference<>(GENERATION);
+        var fixture = fixture(scopes -> { }, active::get);
+        fixture.courses.offlineAt = 2;
+        fixture.courses.onOffline = () -> active.set(next);
+
+        var page = fixture.service.publicSearch(null, null, "图", null, 10);
+
+        assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
+        assertThat(fixture.model.calls).isEqualTo(2);
+        assertThat(fixture.model.lastRequest.model()).isEqualTo("model-next");
+    }
+
+    @Test
+    void pagesOfAQueryNeverRepeatACourse() {
+        UUID[] courses = {courseA, courseB};
+        var fixture = fixture();
+        fixture.projection.legs.put("COURSE_METADATA bm25", limit -> java.util.stream.IntStream.range(0, 2)
+                .mapToObj(index -> hit("COURSE_METADATA", courses[index], index == 0 ? contentA : contentB, null,
+                        1.0 - index, "chunk-" + index)).toList());
+
+        var seen = new HashSet<UUID>();
+        String cursor = null;
+        int pages = 0;
+        do {
+            var page = fixture.service.publicSearch(null, null, "图", cursor, 1);
+            page.items().forEach(course -> assertThat(seen.add(course.courseId())).isTrue());
+            cursor = page.nextCursor();
+            pages++;
+        } while (cursor != null);
+
+        assertThat(seen).containsExactlyInAnyOrder(courseA, courseB);
+        assertThat(pages).isEqualTo(2);
+    }
+
     private void assertStaleMaterialRejected(UUID version, long epoch) {
         var fixture = fixture();
         fixture.projection.materialOnly = true;
@@ -283,41 +443,78 @@ class CourseSearchServiceTest {
                 epoch, "sha256:file", "讲义"));
         assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "资料", 1, 10))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        // The second attempt reads the material path again and stops at the uncovered material.
         assertThat(fixture.materials.calls).isEqualTo(3);
     }
 
+    private static final IndexGeneration GENERATION = new IndexGeneration("gtest", "model", 3,
+            "rag-chunks-gtest-gtest", "ACTIVE");
+
     private Fixture fixture() {
-        var courseAValue = active(courseA, contentA, 1, TAG_ONE, NOW.plusSeconds(20));
-        var courseBValue = active(courseB, contentB, 1, TAG_TWO, NOW.plusSeconds(10));
-        var courses = new FakeCourses(List.of(courseAValue, courseBValue));
+        return fixture(scopes -> { }, () -> GENERATION);
+    }
+
+    private Fixture threeCourses(UUID courseC, UUID contentC) {
+        return fixture(List.of(active(courseA, contentA, 1, TAG_ONE, NOW),
+                active(courseB, contentB, 1, TAG_TWO, NOW), active(courseC, contentC, 1, TAG_ONE, NOW)),
+                scopes -> { }, () -> GENERATION);
+    }
+
+    private Fixture fixture(java.util.function.Consumer<Map<UUID, List<ScopedCandidate>>> scopes) {
+        return fixture(scopes, () -> GENERATION);
+    }
+
+    private Fixture fixture(java.util.function.Consumer<Map<UUID, List<ScopedCandidate>>> change,
+            java.util.function.Supplier<IndexGeneration> generation) {
+        return fixture(List.of(active(courseA, contentA, 1, TAG_ONE, NOW.plusSeconds(20)),
+                active(courseB, contentB, 1, TAG_TWO, NOW.plusSeconds(10))), change, generation);
+    }
+
+    private Fixture fixture(List<CoursePorts.ActiveCourse> active,
+            java.util.function.Consumer<Map<UUID, List<ScopedCandidate>>> change,
+            java.util.function.Supplier<IndexGeneration> generation) {
+        var courses = new FakeCourses(active);
         var materials = new FakeMaterials(List.of(new MaterialPorts.ActiveMaterial(material, materialVersion, 1,
                 1, "sha256:file", "讲义")));
         var projection = new FakeProjection();
         // The second candidate in each list is verified but not yet published by the business slice.
-        var scopes = new FakeScopes(Map.of(
-                courseA, List.of(scope(contentA, 1, 1, "scope-a"),
-                        scope(UUID.randomUUID(), 2, 2, "scope-a-pending")),
-                courseB, List.of(scope(contentB, 1, 1, "scope-b")),
-                material, List.of(scope(materialVersion, 1, 1, "scope-m"),
-                        scope(UUID.randomUUID(), 2, 2, "scope-m-pending"))));
+        Map<UUID, List<ScopedCandidate>> known = new HashMap<>();
+        for (var course : active) {
+            known.put(course.courseId(), course.contentId().equals(contentA)
+                    ? List.of(scope(course.contentId(), 1, 1, "scope-a"),
+                            scope(UUID.randomUUID(), 2, 2, "scope-a-pending"))
+                    : List.of(scope(course.contentId(), 1, 1, "scope-b")));
+        }
+        known.put(material, List.of(scope(materialVersion, 1, 1, "scope-m"),
+                scope(UUID.randomUUID(), 2, 2, "scope-m-pending")));
+        change.accept(known);
+        var scopes = new FakeScopes(known, () -> generation.get().generation());
         var model = new FakeModel();
         var embedding = new EmbeddingService(model, new FakeAdmission(), new FakeRepository(),
                 new EmbeddingSettings("dashscope", "pending-model", 4, 1000, "rag-chunks-gtest-", "pending",
                         "rag-chunks-gtest-pending"),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         var service = new CourseSearchService(courses, materials, embedding, projection, scopes,
-                (GenerationReader) () -> java.util.Optional.of(new IndexGeneration("gtest", "model", 3,
-                        "rag-chunks-gtest-gtest", "ACTIVE")));
+                (GenerationReader) () -> java.util.Optional.of(generation.get()));
         return new Fixture(service, courses, materials, projection, model);
+    }
+
+    private static SearchProjection.Hit hit(String kind, UUID course, UUID content, UUID section, double score,
+            String documentId) {
+        return new SearchProjection.Hit(documentId, "chunk-" + documentId, kind, course.toString(),
+                content == null ? null : content.toString(), section == null ? null : section.toString(), null, null,
+                "标题", "正文", "", "SOURCE", "locator", score);
     }
 
     private static ScopedCandidate scope(UUID candidateId, long epoch, long attempt, String indexScope) {
         return new ScopedCandidate(candidateId, epoch,
-                new IndexExecutionStore.ActiveScope(candidateId, epoch, attempt, "gtest", 3, indexScope));
+                generation -> new IndexExecutionStore.ActiveScope(candidateId, epoch, attempt, generation, 3,
+                        indexScope));
     }
 
+    /** A verified candidate; its scope is formed when it is read, in the generation read at that time. */
     private record ScopedCandidate(UUID candidateId, long publicationEpoch,
-            IndexExecutionStore.ActiveScope scope) { }
+            java.util.function.Function<String, IndexExecutionStore.ActiveScope> scope) { }
 
     private CoursePorts.ActiveCourse active(UUID courseId, UUID contentId, long epoch, UUID tag,
             Instant firstPublishedAt) {
@@ -334,6 +531,10 @@ class CourseSearchServiceTest {
         private boolean changeCurrentVersion;
         private boolean blockMaterialProjection;
         private int projectionCalls;
+        private int offlineAt = Integer.MAX_VALUE;
+        private int browseCalls;
+        private volatile boolean offline;
+        private volatile Runnable onOffline = () -> { };
 
         private FakeCourses(List<ActiveCourse> active) {
             this.active = active;
@@ -350,6 +551,10 @@ class CourseSearchServiceTest {
         @Override
         public ActiveProjection activeProjection(List<UUID> courseIds, List<UUID> materialIds) {
             projectionCalls++;
+            if (projectionCalls >= offlineAt && !offline) {
+                offline = true;
+                onOffline.run();
+            }
             if (blockMaterialProjection && projectionCalls == 2) {
                 materialProjectionEntered.countDown();
                 try {
@@ -362,6 +567,7 @@ class CourseSearchServiceTest {
                 }
             }
             List<ActiveCourse> selected = active.stream()
+                    .filter(course -> !offline || !course.courseId().equals(courseA))
                     .filter(course -> courseIds.isEmpty() || courseIds.contains(course.courseId()))
                     .map(course -> changeCurrentVersion && projectionCalls >= 2 && course.courseId().equals(courseA)
                             ? new ActiveCourse(course.courseId(), UUID.randomUUID(), course.publicationEpoch() + 1,
@@ -377,7 +583,9 @@ class CourseSearchServiceTest {
 
         @Override
         public BrowsePage browse(BrowseFilter filter) {
+            browseCalls++;
             List<BrowseCourse> items = active.stream()
+                    .filter(course -> !offline || !course.courseId().equals(courseA))
                     .filter(course -> filter.categoryId() == null || filter.categoryId().equals(course.categoryId()))
                     .filter(course -> filter.tagIds() == null || filter.tagIds().isEmpty()
                             || !java.util.Collections.disjoint(filter.tagIds(), course.tagIds()))
@@ -466,6 +674,7 @@ class CourseSearchServiceTest {
         private boolean bodyOnly;
         private boolean metadataOnlyOne;
         private boolean failKnn;
+        private final Map<String, java.util.function.Function<Integer, List<Hit>>> legs = new HashMap<>();
 
         @Override
         public void ensureIndex(String index, int dimensions) {
@@ -495,6 +704,10 @@ class CourseSearchServiceTest {
         @Override
         public List<Hit> bm25(String index, Query query) {
             legStarted(query);
+            String key = query.documentKinds().iterator().next() + " bm25";
+            if (legs.containsKey(key)) {
+                return legs.get(key).apply(query.limit());
+            }
             if (materialOnly) {
                 return query.documentKinds().contains("MATERIAL") ? List.of(materialHit()) : List.of();
             }
@@ -522,6 +735,10 @@ class CourseSearchServiceTest {
             legStarted(query);
             if (failKnn) {
                 throw new SearchFailure(SearchFailure.Kind.UNAVAILABLE, "synthetic");
+            }
+            String key = query.documentKinds().iterator().next() + " knn";
+            if (legs.containsKey(key)) {
+                return legs.get(key).apply(query.limit());
             }
             if (materialOnly || bodyOnly || metadataOnlyOne) {
                 return List.of();
@@ -575,9 +792,12 @@ class CourseSearchServiceTest {
 
     private static final class FakeScopes implements ActiveScopeReader {
         private final Map<UUID, List<ScopedCandidate>> scopes;
+        private final java.util.function.Supplier<String> generation;
 
-        private FakeScopes(Map<UUID, List<ScopedCandidate>> scopes) {
+        private FakeScopes(Map<UUID, List<ScopedCandidate>> scopes,
+                java.util.function.Supplier<String> generation) {
             this.scopes = scopes;
+            this.generation = generation;
         }
 
         @Override
@@ -587,7 +807,7 @@ class CourseSearchServiceTest {
             for (UUID id : subjectIds) {
                 List<ScopedCandidate> candidates = scopes.get(id);
                 if (candidates != null && !candidates.isEmpty()) {
-                    result.put(id, candidates.getLast().scope());
+                    result.put(id, candidates.getLast().scope().apply(generation.get()));
                 }
             }
             return result;
@@ -607,7 +827,7 @@ class CourseSearchServiceTest {
                                 .equals(entry.getValue().candidateId())
                                 && candidate.publicationEpoch() == entry.getValue().publicationEpoch())
                         .findFirst()
-                        .ifPresent(candidate -> result.put(entry.getKey(), candidate.scope()));
+                        .ifPresent(candidate -> result.put(entry.getKey(), candidate.scope().apply(generation.get())));
             }
             return result;
         }
@@ -625,7 +845,6 @@ class CourseSearchServiceTest {
     }
 
     private static final class FakeModel implements TextEmbeddingModel {
-        private final float[] vector = new float[] {1, 0, 0};
         private int calls;
         private Request lastRequest;
 
@@ -633,6 +852,8 @@ class CourseSearchServiceTest {
         public Result embed(Request request) {
             calls++;
             lastRequest = request;
+            float[] vector = new float[request.dimensions()];
+            vector[0] = 1;
             return new Result("request", 1L, 1L, List.of(new Item(0, vector)));
         }
     }

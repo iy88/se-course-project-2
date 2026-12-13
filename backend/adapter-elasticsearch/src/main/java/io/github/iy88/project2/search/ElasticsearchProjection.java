@@ -109,15 +109,19 @@ public final class ElasticsearchProjection implements SearchProjection, AutoClos
 
     @Override
     public List<Hit> bm25(String index, Query query) {
-        return search(index, query, "query", Map.of("bool", Map.of("filter", filters(query),
+        // Equal scores keep one order for a given index state, so a page does not move after a merge.
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("query", Map.of("bool", Map.of("filter", filters(query),
                 "must", Map.of("multi_match", Map.of("query", query.text(), "type", "cross_fields",
                         "fields", List.of("title^2", "section", "body"))))));
+        body.put("sort", List.of("_score", "scope_key", "chunk_id"));
+        return search(index, query, body);
     }
 
     @Override
     public List<Hit> knn(String index, Query query) {
-        return search(index, query, "knn", Map.of("field", "embedding", "query_vector", query.vector(),
-                "k", query.limit(), "num_candidates", query.candidates(), "filter", filters(query)));
+        return search(index, query, Map.of("knn", Map.of("field", "embedding", "query_vector", query.vector(),
+                "k", query.limit(), "num_candidates", query.candidates(), "filter", filters(query))));
     }
 
     private static List<Map<String, ?>> filters(Query query) {
@@ -126,11 +130,14 @@ public final class ElasticsearchProjection implements SearchProjection, AutoClos
                 Map.of("term", Map.of("model_generation", query.modelGeneration())));
     }
 
-    private List<Hit> search(String index, Query query, String clause, Map<String, ?> body) {
+    private List<Hit> search(String index, Query query, Map<String, ?> body) {
         var request = new Request("POST", path(index) + "/_search");
         request.addParameter("allow_partial_search_results", "false");
-        JsonNode response = exchange(request, jsonEntity(Map.of(
-                "size", query.limit(), "_source", SOURCE_FIELDS, clause, body)));
+        Map<String, Object> search = new java.util.LinkedHashMap<>();
+        search.put("size", query.limit());
+        search.put("_source", SOURCE_FIELDS);
+        search.putAll(body);
+        JsonNode response = exchange(request, jsonEntity(search));
         requireCompleteShards(response);
         JsonNode hits = response.path("hits").path("hits");
         if (response.path("timed_out").asBoolean(true) || !hits.isArray()) {
