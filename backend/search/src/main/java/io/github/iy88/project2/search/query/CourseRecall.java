@@ -23,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
@@ -35,9 +36,11 @@ import java.util.function.Function;
 final class CourseRecall {
     /** Stable retrieval window: distinct courses kept from one leg, the same for every page of a query. */
     static final int RECALL_COURSES = 100;
-    /** Documents of the first read of a leg and the most it reads before it counts as exhausted. */
+    /** Documents of the first read of a leg and the most it reads before it must prove exhaustion. */
     private static final int RECALL_STEP = 200;
     private static final int RECALL_SCAN_LIMIT = 800;
+    /** Default Elasticsearch terms query limit. Larger active scope sets are read in cohorts. */
+    static final int MAX_SCOPE_TERMS = 65_536;
     // Cosine similarity is not a calibrated probability; a small relative window removes weak
     // kNN neighbors while preserving a genuinely semantic paraphrase.
     private static final double ANONYMOUS_VECTOR_FLOOR = 0.68;
@@ -68,6 +71,9 @@ final class CourseRecall {
         private static final PathRecall EMPTY = new PathRecall(List.of(), false);
         private static final PathRecall INCOMPLETE = new PathRecall(List.of(), true);
     }
+
+    /** One bounded read of a leg; exhausted means every scope cohort returned a short page. */
+    record LegRead(List<SearchProjection.Hit> hits, boolean exhausted) { }
 
     CourseRecall(CoursePorts courses, MaterialPorts materials, ActiveScopeReader scopes,
             CourseEligibility eligibility) {
@@ -148,14 +154,15 @@ final class CourseRecall {
         if (scopeKeys.isEmpty()) {
             return PathRecall.EMPTY;
         }
+        List<List<String>> cohorts = scopeCohorts(scopeKeys);
         boolean anonymous = !query.authenticated();
-        var keyword = CompletableFuture.supplyAsync(() -> leg(
-                step -> index.bm25(generation.indexName(), searchQuery(kinds, scopeKeys, generation, vector, query,
-                        step)),
+        var keyword = CompletableFuture.supplyAsync(() -> leg(cohorts,
+                (step, cohort) -> index.bm25(generation.indexName(),
+                        searchQuery(kinds, cohort, generation, vector, query, step)),
                 hits -> distinct(courseCandidates(hits, eligible))), SEARCH_IO);
-        var semantic = CompletableFuture.supplyAsync(() -> leg(
-                step -> index.knn(generation.indexName(), searchQuery(kinds, scopeKeys, generation, vector, query,
-                        step)),
+        var semantic = CompletableFuture.supplyAsync(() -> leg(cohorts,
+                (step, cohort) -> index.knn(generation.indexName(),
+                        searchQuery(kinds, cohort, generation, vector, query, step)),
                 hits -> distinct(courseCandidates(relevanceWindow(hits, anonymous), eligible))), SEARCH_IO);
         try {
             return fuse(keyword.join(), semantic.join());
@@ -197,13 +204,14 @@ final class CourseRecall {
         for (CoursePorts.Binding binding : bindings) {
             byMaterial.computeIfAbsent(binding.materialId(), ignored -> new ArrayList<>()).add(binding);
         }
-        var keyword = CompletableFuture.supplyAsync(() -> leg(
-                step -> index.bm25(generation.indexName(), searchQuery(Set.of("MATERIAL"), materialScopes.get(),
-                        generation, vector, query, step)),
+        List<List<String>> cohorts = scopeCohorts(materialScopes.get());
+        var keyword = CompletableFuture.supplyAsync(() -> leg(cohorts,
+                (step, cohort) -> index.bm25(generation.indexName(),
+                        searchQuery(Set.of("MATERIAL"), cohort, generation, vector, query, step)),
                 hits -> distinct(materialCandidates(hits, eligible, versions, byMaterial))), SEARCH_IO);
-        var semantic = CompletableFuture.supplyAsync(() -> leg(
-                step -> index.knn(generation.indexName(), searchQuery(Set.of("MATERIAL"), materialScopes.get(),
-                        generation, vector, query, step)),
+        var semantic = CompletableFuture.supplyAsync(() -> leg(cohorts,
+                (step, cohort) -> index.knn(generation.indexName(),
+                        searchQuery(Set.of("MATERIAL"), cohort, generation, vector, query, step)),
                 hits -> distinct(materialCandidates(relevanceWindow(hits, false), eligible, versions,
                         byMaterial))), SEARCH_IO);
         try {
@@ -240,16 +248,64 @@ final class CourseRecall {
     }
 
     /**
-     * Reads one leg in growing steps until it ranks enough distinct courses or the scan limit is reached.
-     * Every read starts from the top of the leg, so the courses of a smaller step keep their ranks.
+     * Splits a large scope set into deterministic cohorts below the Elasticsearch terms limit. The
+     * stable hash and key order make the partition independent of the order the scopes were read.
      */
-    private static List<PathCandidate> leg(Function<Integer, List<SearchProjection.Hit>> read,
+    static List<List<String>> scopeCohorts(List<String> scopeKeys) {
+        if (scopeKeys.size() <= MAX_SCOPE_TERMS) {
+            return List.of(List.copyOf(scopeKeys));
+        }
+        List<String> ordered = new ArrayList<>(scopeKeys);
+        ordered.sort(Comparator.comparingInt(String::hashCode).thenComparing(Comparator.naturalOrder()));
+        List<List<String>> cohorts = new ArrayList<>();
+        for (int start = 0; start < ordered.size(); start += MAX_SCOPE_TERMS) {
+            cohorts.add(List.copyOf(ordered.subList(start,
+                    Math.min(ordered.size(), start + MAX_SCOPE_TERMS))));
+        }
+        return List.copyOf(cohorts);
+    }
+
+    /**
+     * Reads every cohort at the same step and merges the results by {@link #HIT_ORDER} before they are
+     * projected. A short page from every cohort proves exhaustion; otherwise only the global top step
+     * is kept so one read stays bounded.
+     */
+    static LegRead readCohorts(List<List<String>> cohorts, int step,
+            BiFunction<Integer, List<String>, List<SearchProjection.Hit>> read) {
+        List<SearchProjection.Hit> merged = new ArrayList<>();
+        boolean exhausted = true;
+        for (List<String> cohort : cohorts) {
+            List<SearchProjection.Hit> hits = read.apply(step, cohort);
+            merged.addAll(hits);
+            exhausted &= hits.size() < step;
+        }
+        merged.sort(HIT_ORDER);
+        if (merged.size() > step) {
+            exhausted = false;
+            merged = new ArrayList<>(merged.subList(0, step));
+        }
+        return new LegRead(List.copyOf(merged), exhausted);
+    }
+
+    /**
+     * Reads one leg in growing steps until it ranks enough distinct courses or the scan limit is
+     * reached. Every read starts from the top of the leg, so the courses of a smaller step keep their
+     * ranks. A full scan window that still lacks the target cannot prove exhaustion and fails closed.
+     */
+    static List<PathCandidate> leg(List<List<String>> cohorts,
+            BiFunction<Integer, List<String>, List<SearchProjection.Hit>> read,
             Function<List<SearchProjection.Hit>, List<PathCandidate>> project) {
         for (int step = RECALL_STEP; ; step = Math.min(RECALL_SCAN_LIMIT, step * 2)) {
-            List<SearchProjection.Hit> hits = read.apply(step);
-            List<PathCandidate> ranked = project.apply(hits.stream().sorted(HIT_ORDER).toList());
-            if (ranked.size() >= RECALL_COURSES || hits.size() < step || step >= RECALL_SCAN_LIMIT) {
+            LegRead page = readCohorts(cohorts, step, read);
+            List<PathCandidate> ranked = project.apply(page.hits());
+            if (ranked.size() >= RECALL_COURSES) {
                 return ranked.stream().limit(RECALL_COURSES).toList();
+            }
+            if (page.exhausted()) {
+                return ranked;
+            }
+            if (step >= RECALL_SCAN_LIMIT) {
+                throw new SearchExceptions.SearchUnavailable();
             }
         }
     }

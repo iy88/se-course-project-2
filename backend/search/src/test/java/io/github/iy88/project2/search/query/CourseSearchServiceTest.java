@@ -335,6 +335,38 @@ class CourseSearchServiceTest {
     }
 
     @Test
+    void aFullScanWindowFilledByDuplicateChunksFailsClosed() {
+        var fixture = fixture();
+        fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> java.util.stream.IntStream.range(0, limit)
+                .mapToObj(index -> hit("COURSE_OUTLINE", courseA, contentA, sectionA,
+                        1.0 - index / 10_000.0, "chunk-" + index))
+                .toList());
+
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", null, 10))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        // The 801st hit of course B is never read because the leg stops at the 800-document window.
+        assertThat(fixture.projection.queries).filteredOn(query ->
+                query.documentKinds().contains("COURSE_OUTLINE") && query.limit() == 800).isNotEmpty();
+    }
+
+    @Test
+    void aShortRecallPageKeepsItsFewDistinctCourses() {
+        var fixture = fixture();
+        fixture.projection.legs.put("COURSE_METADATA bm25", limit -> List.of(
+                hit("COURSE_METADATA", courseA, contentA, null, 0.9, "a1"),
+                hit("COURSE_METADATA", courseA, contentA, null, 0.8, "a2"),
+                hit("COURSE_METADATA", courseB, contentB, null, 0.7, "b1")));
+
+        var page = fixture.service.publicSearch(null, null, "图", null, 10);
+
+        assertThat(page.items()).extracting(SearchDtos.PublicCourse::courseId)
+                .containsExactlyInAnyOrder(courseA, courseB);
+        assertThat(fixture.projection.queries).filteredOn(query ->
+                query.documentKinds().contains("COURSE_METADATA")).extracting(SearchProjection.Query::limit)
+                .containsOnly(200);
+    }
+
+    @Test
     void equalScoresKeepAFixedOrder() {
         UUID courseC = UUID.randomUUID();
         UUID contentC = UUID.randomUUID();
