@@ -17,8 +17,10 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -139,6 +141,71 @@ class AdminInvitationConcurrencyIT {
         }
     }
 
+    @Test
+    void activationCommittedWhileCancellationWaitsForTheEmailLockIsNotOverwritten() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            String email = "activate-before-cancel@example.test";
+            UUID invitationId = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email).invitationId();
+            var operations = operations(fixture, admin, invitationId);
+
+            Runnable activation = () -> assertThat(operations.activation().get()).isEqualTo("TEACHER");
+            assertThat(outcome(() -> withEmailLock(fixture, email, operations.cancellation(), activation)))
+                    .isEqualTo("INVITATION_NOT_PENDING");
+
+            var invitation = fixture.jdbc().queryForMap("""
+                    SELECT invitation_status, accepted_at, accepted_account_id
+                    FROM public.account_invitation WHERE id = ?
+                    """, invitationId);
+            var account = fixture.jdbc().queryForMap("""
+                    SELECT id, role, teacher_qualification_status FROM public.account
+                    WHERE email_normalized = ?
+                    """, email);
+            assertThat(invitation.get("invitation_status")).isEqualTo("ACCEPTED");
+            assertThat(invitation.get("accepted_at")).isNotNull();
+            assertThat(account.get("id")).isEqualTo(invitation.get("accepted_account_id"));
+            assertThat(account.get("role")).isEqualTo("TEACHER");
+            assertThat(account.get("teacher_qualification_status")).isEqualTo("APPROVED");
+            assertThat(count(fixture, "account", "email_normalized", email)).isEqualTo(1);
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT count(*) FROM public.teacher_qualification_application WHERE account_id = ?
+                    """, Integer.class, account.get("id"))).isEqualTo(1);
+            var credential = fixture.jdbc().queryForMap("""
+                    SELECT consumed_at, revoked_at FROM public.account_email_verification
+                    WHERE invitation_id = ?
+                    """, invitationId);
+            assertThat(credential.get("consumed_at")).isNotNull();
+            assertThat(credential.get("revoked_at")).isNull();
+            assertThat(activeVerificationCount(fixture, invitationId)).isZero();
+        }
+    }
+
+    @Test
+    void cancellationCommittedWhileActivationWaitsForTheEmailLockRejectsTheActivation() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            String email = "cancel-before-activate@example.test";
+            UUID invitationId = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email).invitationId();
+            var operations = operations(fixture, admin, invitationId);
+
+            Runnable cancellation = () -> assertThat(operations.cancellation().get()).isEqualTo("CANCELLED");
+            assertThat(outcome(() -> withEmailLock(fixture, email, operations.activation(), cancellation)))
+                    .isEqualTo("EMAIL_VERIFICATION_INVALID");
+
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                    """, String.class, invitationId)).isEqualTo("CANCELLED");
+            assertThat(count(fixture, "account", "email_normalized", email)).isZero();
+            var credential = fixture.jdbc().queryForMap("""
+                    SELECT consumed_at, revoked_at FROM public.account_email_verification
+                    WHERE invitation_id = ?
+                    """, invitationId);
+            assertThat(credential.get("consumed_at")).isNull();
+            assertThat(credential.get("revoked_at")).isNotNull();
+            assertThat(activeVerificationCount(fixture, invitationId)).isZero();
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void cancellationAndResendFollowTheOrderOfTheEmailLock(boolean cancelFirst) throws Exception {
@@ -226,6 +293,33 @@ class AdminInvitationConcurrencyIT {
                 return task;
             });
             return waiting.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    /** Both operations join the transaction of the caller, which must already hold the email lock. */
+    private record InvitationOperations(Supplier<String> activation, Supplier<String> cancellation) { }
+
+    private static InvitationOperations operations(SessionTestFixture fixture, UUID admin, UUID invitationId) {
+        var enrollment = fixture.bean(AccountEnrollment.class);
+        var administration = administration(fixture);
+        var entry = fixture.settings().entry().issue(fixture.clock.instant());
+        var request = new AccountEnrollment.ActivationRequest(token(fixture, invitationId), Role.TEACHER,
+                "并发教师", "concurrent-password");
+        var activationEntry = new AccountEnrollment.EntryContext(entry.cookie(), entry.csrf(), "127.0.0.1");
+        return new InvitationOperations(
+                () -> enrollment.activate(request, activationEntry).role().name(),
+                () -> administration.cancelTeacherInvitation(admin, invitationId).invitationStatus().name());
+    }
+
+    /** The waiting operation rolls back on rejection, so its failure surfaces wrapped in the future. */
+    private static String outcome(Callable<String> operation) throws Exception {
+        try {
+            return operation.call();
+        } catch (ExecutionException failure) {
+            if (failure.getCause() instanceof AccountLifecycleFailure rejection) {
+                return rejection.code();
+            }
+            throw failure;
         }
     }
 
