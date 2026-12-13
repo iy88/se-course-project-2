@@ -1,8 +1,8 @@
 // In-memory model of the account and teacher-application endpoints this SPA calls. It follows the
 // published contract for A-00, A-02/A-03/A-04, A-08—A-16, A-18 and A-19: entry context with a
 // CSRF token, session recovery, invitations, account listing, status changes, teacher application
-// decisions and the shared route table. Model usage and feedback handlers live in their own
-// modules. Nothing is persisted; every scenario starts from the same seed.
+// decisions and the shared route table. Model usage, feedback and statistics handlers live in their
+// own modules. Nothing is persisted; every scenario starts from the same seed.
 
 import { failure, isFailure, now, ok, paginate, requireAdmin, sessionAccount } from "./http.mjs";
 import {
@@ -20,6 +20,7 @@ import {
   inbox as listFeedbackInbox,
   seedFeedback,
 } from "./feedback-api.mjs";
+import { read as readStatistics, STATISTICS_OBJECT_IDS } from "./statistics-api.mjs";
 
 export const MOCK_ENTRY_TOKEN = "admin-entry-token";
 export const MOCK_PASSWORD = "mock-pass-1234";
@@ -583,6 +584,7 @@ const routes = [
   ["POST", /^\/admin\/teacher-applications\/([0-9a-f-]+)\/(approve|reject)$/, decide],
   ["GET", /^\/admin\/llm-calls\/summary$/, modelUsageSummary],
   ["GET", /^\/admin\/llm-calls$/, listModelCalls],
+  ["GET", /^\/admin\/statistics$/, readStatistics],
   ["GET", /^\/feedback-inbox$/, listFeedbackInbox],
   ["GET", /^\/feedbacks\/([0-9a-f-]+)$/, feedbackDetail],
   ["POST", /^\/feedbacks\/([0-9a-f-]+)\/assignment$/, assignFeedback],
@@ -616,6 +618,8 @@ export function createAdminServer() {
     invitations: seedInvitations(),
     modelCalls: seedModelCalls(),
     feedback: seedFeedback(accounts),
+    // Each statistics read appends its filters, so a spec can assert what the page requested.
+    statisticsRequests: [],
     session: null,
     issuedAt: null,
     failure: undefined,
@@ -627,6 +631,7 @@ export function createAdminServer() {
     accountIds: ACCOUNT_IDS,
     modelCallIds: MODEL_CALL_IDS,
     feedbackIds: FEEDBACK_IDS,
+    statisticsObjectIds: STATISTICS_OBJECT_IDS,
     /** Signs a seeded account in on the server without going through the form. */
     signInAs(role) {
       const account = state.accounts.find(

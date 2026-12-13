@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { createAppRouter } from "./router";
 import { FeedbackPage } from "./pages/FeedbackPage";
 import { ModelUsagePage } from "./pages/ModelUsagePage";
+import { StatisticsPage } from "./pages/StatisticsPage";
 import "@project2/ui/shell.css";
 import "./app.css";
 
@@ -23,6 +24,7 @@ const queryClient = new QueryClient({
 const router = createAppRouter(queryClient, {
   "/feedback": FeedbackPage,
   "/model-usage": ModelUsagePage,
+  "/statistics": StatisticsPage,
 });
 
 const container = document.getElementById("root");

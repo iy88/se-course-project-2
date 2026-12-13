@@ -1,4 +1,5 @@
 import type { components } from "@project2/api-client";
+import type { StatisticsObjectType, StatisticsPeriod } from "./api";
 
 type AccountRole = components["schemas"]["AccountRole"];
 type AccountStatus = components["schemas"]["AccountStatus"];
@@ -189,4 +190,51 @@ export function latencyText(value: number | null): string {
 
 export function providerRequestIdText(value: string | null): string {
   return value ?? "无";
+}
+
+export const statisticsPeriodLabels: Record<StatisticsPeriod, string> = {
+  "7d": "近 7 天",
+  "30d": "近 30 天",
+};
+
+export const statisticsObjectTypeLabels: Record<StatisticsObjectType, string> = {
+  course: "课程",
+  section: "节",
+  material: "资料",
+};
+
+const countFormat = new Intl.NumberFormat("en-US");
+
+/** Aggregate counts keep thousands separators; the API value stays a plain integer. */
+export function groupedCountText(value: number): string {
+  return countFormat.format(value);
+}
+
+function trimmedDecimal(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+/**
+ * Reply latency is published in seconds but read as a duration: seconds below a minute, minutes
+ * below an hour, hours below a day, days beyond it. A null average means none was recorded.
+ */
+export function replyDurationText(seconds: number | null): string {
+  if (seconds === null) {
+    return "未知";
+  }
+  if (seconds < 60) {
+    return `${Math.round(seconds)} 秒`;
+  }
+  if (seconds < 3600) {
+    return `${trimmedDecimal(seconds / 60)} 分钟`;
+  }
+  if (seconds < 86_400) {
+    return `${trimmedDecimal(seconds / 3600)} 小时`;
+  }
+  return `${trimmedDecimal(seconds / 86_400)} 天`;
+}
+
+/** Token totals are aggregates: a missing value is unknown, a reported zero stays zero. */
+export function statisticsTokenText(value: number | null): string {
+  return value === null ? "未知" : groupedCountText(value);
 }

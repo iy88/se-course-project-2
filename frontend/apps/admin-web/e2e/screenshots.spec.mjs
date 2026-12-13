@@ -220,6 +220,14 @@ test("模型用量与反馈处理", async ({ page }) => {
   await shot(page, "37-feedback-detail");
 });
 
+test("管理端统计", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/statistics");
+  await page.getByText(/统计读取时间/).waitFor();
+  await shot(page, "38-statistics-desktop");
+});
+
 async function invitationCancellation(page) {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
@@ -269,5 +277,13 @@ test.describe("移动端管理界面", () => {
       .getByRole("region", { name: "教师邀请记录" })
       .evaluate((region) => region.scrollTo({ left: 0 }));
     await shot(page, "33-invitation-cancel-result-mobile");
+  });
+
+  test("管理端统计（移动）", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.goto("/statistics");
+    await page.getByText(/统计读取时间/).waitFor();
+    await shot(page, "39-statistics-mobile");
   });
 });

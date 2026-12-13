@@ -41,6 +41,13 @@ function AdminNavigation({ pathname }: { pathname: string }) {
       >
         反馈处理
       </Link>
+      <Link
+        to="/statistics"
+        className="site-navigation-link"
+        aria-current={currentPage(pathname, "/statistics")}
+      >
+        统计
+      </Link>
     </SiteNavigation>
   );
 }
@@ -82,6 +89,13 @@ function AdminMobileNavigation({
             </Link>
             <Link to="/feedback" aria-current={currentPage(pathname, "/feedback")} onClick={close}>
               反馈处理
+            </Link>
+            <Link
+              to="/statistics"
+              aria-current={currentPage(pathname, "/statistics")}
+              onClick={close}
+            >
+              统计
             </Link>
           </>
         ) : (

@@ -49,14 +49,42 @@ export type FeedbackInboxQuery = {
   size: number;
 };
 
+/** ST-05 reads one rolling window that ends at the server read time. */
+export type StatisticsPeriod = "7d" | "30d";
+export type StatisticsObjectType = "course" | "section" | "material";
+
+/** The object dimension is a pair: a type alone or an identifier alone is not a filter. */
+export type StatisticsFilters = {
+  period: StatisticsPeriod;
+  objectType?: StatisticsObjectType;
+  objectId?: string;
+};
+
+export type AdminStatistics = Schemas["AdminLearningStatistics"];
+
+export type StatisticsObjectDimension = NonNullable<AdminStatistics["object"]>;
+
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+
+/** The one UUID shape rule shared by path segments and statistics filters. */
+export function isUuid(value: string): boolean {
+  return uuidPattern.test(value);
+}
 
 /** Rejects anything that is not an opaque UUID before it reaches a path segment. */
 function resourceId(value: string): string {
-  if (!uuidPattern.test(value)) {
+  if (!isUuid(value)) {
     throw new TypeError("Expected a UUID resource identifier.");
   }
   return encodeURIComponent(value);
+}
+
+/** Rejects a filter value that the contract would refuse as a query parameter. */
+function uuidValue(value: string): string {
+  if (!isUuid(value)) {
+    throw new TypeError("Expected a UUID filter value.");
+  }
+  return value;
 }
 
 type ApiRequest = typeof client.request;
@@ -87,10 +115,24 @@ function feedbackMethods(request: ApiRequest) {
   };
 }
 
+function statisticsMethods(request: ApiRequest) {
+  return {
+    read: (filters: StatisticsFilters) =>
+      request<AdminStatistics>("/admin/statistics", {
+        query: {
+          period: filters.period,
+          ...(filters.objectType ? { objectType: filters.objectType } : {}),
+          ...(filters.objectId ? { objectId: uuidValue(filters.objectId) } : {}),
+        },
+      }),
+  };
+}
+
 export const api = {
   ...client,
   adminModelUsage: modelUsageMethods(client.request),
   adminFeedback: feedbackMethods(client.request),
+  adminStatistics: statisticsMethods(client.request),
 };
 
 export function setUnauthorizedHandler(handler: (() => void) | undefined) {
