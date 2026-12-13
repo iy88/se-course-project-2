@@ -64,6 +64,9 @@ public class ModelCallEntity {
     @Column(name = "retry_of_call_id")
     private UUID retryOfCallId;
 
+    @Column(name = "request_key")
+    private String requestKey;
+
     protected ModelCallEntity() {
     }
 
@@ -134,7 +137,7 @@ public class ModelCallEntity {
     ModelCall toCall() {
         return new ModelCall(callId, provider, model, operation, purpose, startedAt, outcome, latencyMs,
                 inputCount, dimensions, tokensIn, tokensOut, totalTokens, providerRequestId, errorCode,
-                retryOfCallId);
+                retryOfCallId, requestKey);
     }
 
     static ModelCallEntity prepared(ModelCall call) {
@@ -155,6 +158,7 @@ public class ModelCallEntity {
         entity.providerRequestId = call.providerRequestId();
         entity.errorCode = call.errorCode();
         entity.retryOfCallId = call.retryOfCallId();
+        entity.requestKey = call.requestKey();
         return entity;
     }
 }

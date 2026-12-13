@@ -3,6 +3,7 @@ package io.github.iy88.project2.search.embedding;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface ModelCallRepository {
@@ -21,6 +22,9 @@ public interface ModelCallRepository {
     long count(ModelUsagePort.Filter filter);
 
     Instant asOf();
+
+    /** The latest call of an identified request that was sent; an unsent or unconfirmed one is not sent. */
+    Optional<ModelCall> lastSentCall(String requestKey);
 
     record Position(Instant startedAt, UUID callId) { }
 }

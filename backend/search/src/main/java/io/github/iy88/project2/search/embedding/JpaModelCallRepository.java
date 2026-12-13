@@ -5,6 +5,7 @@ import jakarta.persistence.EntityManager;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -80,6 +81,18 @@ public class JpaModelCallRepository implements ModelCallRepository {
         var query = entities.createQuery(jpql.toString(), Long.class);
         bind(query, filter, null);
         return query.getSingleResult();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ModelCall> lastSentCall(String requestKey) {
+        return entities.createQuery("""
+                SELECT call FROM ModelCallEntity call
+                WHERE call.requestKey = :requestKey AND call.outcome <> :prepared
+                ORDER BY call.startedAt DESC, call.callId DESC
+                """, ModelCallEntity.class).setParameter("requestKey", requestKey)
+                .setParameter("prepared", ModelUsagePort.Outcome.PREPARED).setMaxResults(1).getResultList()
+                .stream().findFirst().map(ModelCallEntity::toCall);
     }
 
     @Override

@@ -56,6 +56,18 @@ class JpaModelCallRepositoryIT {
                     assertThat(row.errorCode()).isEqualTo("DIMENSION");
                     assertThat(row.providerRequestId()).isEqualTo("request");
                 });
+                // A resend of a request is linked to the call that was sent, never to one that was not.
+                String requestKey = "sha256:batch";
+                var unsent = call(time.plusSeconds(1), requestKey);
+                var sent = call(time.plusSeconds(2), requestKey);
+                repository.prepare(unsent);
+                repository.prepare(sent);
+                repository.notSent(unsent.callId(), 1L, "EXPIRED");
+                repository.finish(sent.callId(), Outcome.FAILED, time, 9L, 3, 7L, null, 7L, "request", "FAILED");
+                session.clear();
+                assertThat(repository.lastSentCall(requestKey)).get().extracting(ModelCall::callId)
+                        .isEqualTo(sent.callId());
+                assertThat(repository.lastSentCall("sha256:another-batch")).isEmpty();
             } finally {
                 tx.rollback();
             }
@@ -63,7 +75,12 @@ class JpaModelCallRepositoryIT {
     }
 
     private ModelCall call(Instant time) {
+        return call(time, null);
+    }
+
+    private ModelCall call(Instant time, String requestKey) {
         return new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.EMBEDDING,
-                Purpose.MATERIAL_INDEX, time, Outcome.PREPARED, null, 2, null, null, null, null, null, null, null);
+                Purpose.MATERIAL_INDEX, time, Outcome.PREPARED, null, 2, null, null, null, null, null, null, null,
+                requestKey);
     }
 }

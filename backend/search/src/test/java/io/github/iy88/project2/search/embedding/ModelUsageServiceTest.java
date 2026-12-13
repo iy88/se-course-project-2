@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -170,6 +171,14 @@ class ModelUsageServiceTest {
         @Override
         public long count(ModelUsagePort.Filter filter) {
             return filtered(filter).size();
+        }
+
+        @Override
+        public Optional<ModelCall> lastSentCall(String requestKey) {
+            return calls.stream().filter(call -> requestKey.equals(call.requestKey())
+                            && call.outcome() != ModelUsagePort.Outcome.PREPARED)
+                    .max(Comparator.comparing(ModelCall::startedAt)
+                            .thenComparing(call -> call.callId().toString()));
         }
 
         @Override

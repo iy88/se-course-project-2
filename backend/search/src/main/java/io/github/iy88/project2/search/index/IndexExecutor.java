@@ -8,11 +8,14 @@ import io.github.iy88.project2.search.SearchFailure;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingUnavailable;
+import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -166,17 +169,36 @@ public final class IndexExecutor {
         List<float[]> vectors = new ArrayList<>(inputs.size());
         ModelUsagePort.Purpose purpose = attempt.kind() == PublicationPort.Kind.COURSE
                 ? ModelUsagePort.Purpose.COURSE_INDEX : ModelUsagePort.Purpose.MATERIAL_INDEX;
+        String generation = embedding.settings().generation();
         for (int start = 0; start < inputs.size(); start += BATCH) {
-            int end = Math.min(inputs.size(), start + BATCH);
-            List<SnapshotStore.SnapshotInput> batch = inputs.subList(start, end);
-            UUID callId = UUID.randomUUID();
-            var result = embedding.embed(callId, callId, null, purpose, TextEmbeddingModel.TextType.DOCUMENT,
-                    batch.stream().map(SnapshotStore.SnapshotInput::text).toList());
-            snapshots.save(attempt, embedding.settings().generation(), embedding.settings().model(),
-                    embedding.settings().dimensions(), batch, result.vectors());
+            List<SnapshotStore.SnapshotInput> batch = inputs.subList(start, Math.min(inputs.size(), start + BATCH));
+            // A batch that an earlier attempt of the same input saved is not sent again.
+            Optional<List<float[]>> saved = snapshots.find(attempt, generation, attempt.inputDigest(), batch);
+            if (saved.isPresent()) {
+                vectors.addAll(saved.get());
+                continue;
+            }
+            List<String> texts = batch.stream().map(SnapshotStore.SnapshotInput::text).toList();
+            var result = embedding.embedBatch(UUID.randomUUID(), purpose, texts,
+                    requestKey(attempt, embedding.settings(), batch));
+            snapshots.save(attempt, generation, embedding.settings().model(), embedding.settings().dimensions(),
+                    batch, result.vectors());
             vectors.addAll(result.vectors());
         }
         return List.copyOf(vectors);
+    }
+
+    /**
+     * Identifies one batch of one candidate under one model, so that a resend is linked to the call that was
+     * sent for the same content before.
+     */
+    static String requestKey(IndexAttempt attempt, EmbeddingSettings settings,
+            List<SnapshotStore.SnapshotInput> batch) {
+        String content = batch.stream()
+                .map(input -> input.chunkKey() + "\u0000" + input.text()).collect(Collectors.joining("\n"));
+        return IndexDocument.digest(String.join("|", attempt.kind().name(), attempt.subjectId().toString(),
+                attempt.candidateId().toString(), Long.toString(attempt.publicationEpoch()), settings.model(),
+                Integer.toString(settings.dimensions()), IndexDocument.digest(content)));
     }
 
     private static List<SnapshotStore.SnapshotInput> inputs(List<IndexDocument> documents) {

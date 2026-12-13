@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CompletableFuture;
@@ -886,6 +887,11 @@ class CourseSearchServiceTest {
         @Override
         public long count(ModelUsagePort.Filter filter) {
             return 0;
+        }
+
+        @Override
+        public Optional<ModelCall> lastSentCall(String requestKey) {
+            return Optional.empty();
         }
 
         @Override

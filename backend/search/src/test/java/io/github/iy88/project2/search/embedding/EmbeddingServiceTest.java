@@ -11,7 +11,11 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class EmbeddingServiceTest {
@@ -38,7 +42,7 @@ class EmbeddingServiceTest {
         assertThat(repository.prepared.getFirst().inputCount()).isEqualTo(2);
         assertThat(repository.finished.outcome()).isEqualTo(ModelUsagePort.Outcome.SUCCEEDED);
         assertThat(repository.finished.tokensIn()).isEqualTo(27);
-        assertThat(admission.released).isTrue();
+        assertThat(admission.released()).isTrue();
     }
 
     @Test
@@ -74,7 +78,7 @@ class EmbeddingServiceTest {
         assertThat(repository.finished.tokensIn()).isEqualTo(9);
         assertThat(repository.finished.totalTokens()).isEqualTo(10);
         assertThat(repository.finished.providerRequestId()).isEqualTo("provider-4");
-        assertThat(admission.released).isTrue();
+        assertThat(admission.released()).isTrue();
     }
 
     @Test
@@ -123,7 +127,7 @@ class EmbeddingServiceTest {
                 .hasMessageContaining("EMBEDDING_SEND_WINDOW_EXPIRED");
         assertThat(repository.prepared).isEmpty();
         assertThat(model.lastRequest).isNull();
-        assertThat(admission.released).isTrue();
+        assertThat(admission.released()).isTrue();
     }
 
     @Test
@@ -133,7 +137,100 @@ class EmbeddingServiceTest {
                 TextEmbeddingModel.TextType.QUERY, List.of("查询")))
                 .isInstanceOf(EmbeddingUnavailable.class).hasMessageContaining("EMBEDDING_PREPARE_FAILED");
         assertThat(model.lastRequest).isNull();
-        assertThat(admission.released).isTrue();
+        assertThat(admission.released()).isTrue();
+    }
+
+    @Test
+    void aTimeoutKeepsThePermitUntilTheModelTaskHasEnded() throws Exception {
+        model.blockUntil = new CountDownLatch(1);
+        var outcome = new CompletableFuture<Throwable>();
+        var caller = calling(outcome);
+        caller.start();
+
+        assertThat(outcome.get(5, TimeUnit.SECONDS)).isInstanceOf(EmbeddingUnavailable.class);
+        // The caller gave up, but the request to the provider is still running.
+        assertThat(admission.released()).isFalse();
+        assertThat(repository.finished.outcome()).isEqualTo(ModelUsagePort.Outcome.UNKNOWN);
+        model.blockUntil.countDown();
+        assertThat(admission.awaitRelease(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void anInterruptedCallerStopsTheModelTaskBeforeThePermitIsReleased() throws Exception {
+        model.entered = new CountDownLatch(1);
+        model.blockUntil = new CountDownLatch(1);
+        model.interruptible = true;
+        var outcome = new CompletableFuture<Throwable>();
+        var caller = calling(outcome);
+        caller.start();
+        assertThat(model.entered.await(5, TimeUnit.SECONDS)).isTrue();
+
+        caller.interrupt();
+
+        assertThat(outcome.get(5, TimeUnit.SECONDS)).isInstanceOf(EmbeddingUnavailable.class)
+                .extracting(failure -> ((EmbeddingUnavailable) failure).code()).isEqualTo("EMBEDDING_INTERRUPTED");
+        assertThat(model.interrupted).isTrue();
+        assertThat(admission.awaitRelease(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void aResentBatchIsRecordedAsTheRetryOfTheCallThatFailed() {
+        model.failure = new TextEmbeddingModel.CallFailure(true, false, "EMBEDDING_PROVIDER_FAILURE", null, null,
+                null, null);
+        assertThatThrownBy(() -> service().embedBatch(attempt, ModelUsagePort.Purpose.COURSE_INDEX, List.of("正文"),
+                "sha256:batch")).isInstanceOf(EmbeddingUnavailable.class);
+        UUID failed = repository.prepared.getFirst().callId();
+        model.failure = null;
+        model.result = new TextEmbeddingModel.Result("provider-1", 1L, 1L,
+                List.of(new TextEmbeddingModel.Item(0, new float[] {1, 2, 3})));
+
+        service().embedBatch(attempt, ModelUsagePort.Purpose.COURSE_INDEX, List.of("正文"), "sha256:batch");
+
+        assertThat(repository.prepared.getLast().requestKey()).isEqualTo("sha256:batch");
+        assertThat(repository.prepared.getLast().retryOfCallId()).isEqualTo(failed);
+        assertThat(repository.prepared.getLast().outcome()).isEqualTo(ModelUsagePort.Outcome.PREPARED);
+    }
+
+    @Test
+    void aResentBatchAfterAnUnknownResultIsRecordedAsItsRetry() {
+        var blocked = new CountDownLatch(1);
+        model.blockUntil = blocked;
+        assertThatThrownBy(() -> service().embedBatch(attempt, ModelUsagePort.Purpose.COURSE_INDEX, List.of("正文"),
+                "sha256:batch")).isInstanceOf(EmbeddingUnavailable.class);
+        UUID unknown = repository.prepared.getFirst().callId();
+        assertThat(repository.finished.outcome()).isEqualTo(ModelUsagePort.Outcome.UNKNOWN);
+        model.blockUntil = null;
+        model.result = new TextEmbeddingModel.Result("provider-1", 1L, 1L,
+                List.of(new TextEmbeddingModel.Item(0, new float[] {1, 2, 3})));
+
+        service().embedBatch(attempt, ModelUsagePort.Purpose.COURSE_INDEX, List.of("正文"), "sha256:batch");
+
+        assertThat(repository.prepared.getLast().retryOfCallId()).isEqualTo(unknown);
+        blocked.countDown();
+    }
+
+    @Test
+    void aResentBatchAfterASuccessIsANewCallAndNotARetry() {
+        model.result = new TextEmbeddingModel.Result("provider-1", 1L, 1L,
+                List.of(new TextEmbeddingModel.Item(0, new float[] {1, 2, 3})));
+        service().embedBatch(attempt, ModelUsagePort.Purpose.COURSE_INDEX, List.of("正文"), "sha256:batch");
+
+        service().embedBatch(attempt, ModelUsagePort.Purpose.COURSE_INDEX, List.of("正文"), "sha256:batch");
+
+        assertThat(repository.prepared.getFirst().retryOfCallId()).isNull();
+        assertThat(repository.prepared.getLast().retryOfCallId()).isNull();
+        assertThat(model.lastRequest.textType()).isEqualTo(TextEmbeddingModel.TextType.DOCUMENT);
+    }
+
+    private Thread calling(CompletableFuture<Throwable> outcome) {
+        return new Thread(() -> {
+            try {
+                service().embed(attempt, call, null, ModelUsagePort.Purpose.COURSE_INDEX,
+                        TextEmbeddingModel.TextType.DOCUMENT, List.of("正文"));
+            } catch (RuntimeException failure) {
+                outcome.complete(failure);
+            }
+        });
     }
 
     private EmbeddingService service() {
@@ -144,8 +241,16 @@ class EmbeddingServiceTest {
     private static final class FakeAdmission implements EmbeddingAdmissionPort {
         private Admission allocated = new Allocated(UUID.randomUUID(), NOW, NOW.plusSeconds(1),
                 NOW.plusSeconds(2));
+        private final CountDownLatch released = new CountDownLatch(1);
         private Denied denied;
-        private boolean released;
+
+        boolean released() {
+            return released.getCount() == 0;
+        }
+
+        boolean awaitRelease(long timeout, TimeUnit unit) throws InterruptedException {
+            return released.await(timeout, unit);
+        }
 
         @Override
         public Admission acquire(UUID attemptId, long inputUnits) {
@@ -157,7 +262,7 @@ class EmbeddingServiceTest {
 
         @Override
         public void release(UUID permitId) {
-            released = true;
+            released.countDown();
         }
     }
 
@@ -165,14 +270,40 @@ class EmbeddingServiceTest {
         private Result result;
         private CallFailure failure;
         private Request lastRequest;
+        private CountDownLatch entered;
+        private CountDownLatch blockUntil;
+        private volatile boolean interrupted;
+        private volatile boolean interruptible;
 
         @Override
         public Result embed(Request request) {
             lastRequest = request;
+            if (entered != null) {
+                entered.countDown();
+            }
+            if (blockUntil != null) {
+                awaitRelease();
+            }
             if (failure != null) {
                 throw failure;
             }
             return result;
+        }
+
+        /** Waits like a provider connection that an interrupt ends only when it can be stopped. */
+        private void awaitRelease() {
+            boolean waiting = true;
+            while (waiting) {
+                try {
+                    blockUntil.await();
+                    waiting = false;
+                } catch (InterruptedException interrupted) {
+                    this.interrupted = true;
+                    if (interruptible) {
+                        throw new IllegalStateException("model task interrupted", interrupted);
+                    }
+                }
+            }
         }
     }
 
@@ -198,12 +329,17 @@ class EmbeddingServiceTest {
             finished = new ModelCall(original.callId(), original.provider(), original.model(),
                     original.operation(), original.purpose(), original.startedAt(), outcome, latencyMs,
                     original.inputCount(), dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
-                    errorCode, original.retryOfCallId());
+                    errorCode, original.retryOfCallId(), original.requestKey());
         }
 
         @Override
         public void notSent(UUID callId, Long latencyMs, String errorCode) {
             notSent = true;
+        }
+
+        @Override
+        public Optional<ModelCall> lastSentCall(String requestKey) {
+            return Optional.ofNullable(finished).filter(call -> requestKey.equals(call.requestKey()));
         }
 
         @Override
