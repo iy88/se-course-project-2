@@ -82,7 +82,10 @@ class PostgresqlInitIT {
             var legacy = new JdbcTemplate(freshSettings.ownerDataSource());
             legacy.execute("CREATE SCHEMA obsolete");
             legacy.update("UPDATE public.flyway_schema_history SET checksum = checksum + 1 WHERE checksum IS NOT NULL");
-            initializer.checkResetAdministrator(adminSettings.username(), adminPassword);
+            // Repeated previews must observe the previous validation connections as closed.
+            for (int preview = 0; preview < 5; preview++) {
+                initializer.checkResetAdministrator(adminSettings.username(), adminPassword);
+            }
             try (var session = freshSettings.ownerDataSource().getConnection()) {
                 assertTrue(session.isValid(1));
                 assertThrows(IllegalStateException.class, initializer::resetData);

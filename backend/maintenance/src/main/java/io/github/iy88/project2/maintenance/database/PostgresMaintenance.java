@@ -7,6 +7,8 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import org.flywaydb.core.Flyway;
 import org.postgresql.PGConnection;
@@ -217,10 +219,14 @@ public final class PostgresMaintenance {
             if (!settings.owner().equals(currentOwner)) {
                 throw new IllegalStateException("The configured owner does not own the existing database");
             }
+            int ownerPid;
+            int appPid;
             try (Connection owner = connect(ownerSource)) {
                 requireOwner(owner);
-                requireApplicationConnection();
+                ownerPid = owner.unwrap(PGConnection.class).getBackendPID();
+                appPid = requireApplicationConnection();
             }
+            awaitProbeDisconnect(connection, ownerPid, appPid);
             requireIdleDatabase(connection);
         }
     }
@@ -273,11 +279,36 @@ public final class PostgresMaintenance {
         }
     }
 
-    private void requireApplicationConnection() throws SQLException {
+    // JDBC close can return before PostgreSQL removes the two probes from pg_stat_activity.
+    // Never filter them out of the subsequent all-session check.
+    private void awaitProbeDisconnect(Connection admin, int ownerPid, int appPid) throws SQLException {
+        long start = System.nanoTime();
+        try (var statement = admin.prepareStatement("""
+                SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname = ? AND pid IN (?, ?)
+                """)) {
+            statement.setString(1, database);
+            statement.setInt(2, ownerPid);
+            statement.setInt(3, appPid);
+            while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(1)) {
+                try (var rows = statement.executeQuery()) {
+                    if (!rows.next()) {
+                        return;
+                    }
+                }
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new SQLException("Interrupted while waiting for PostgreSQL validation sessions");
+                }
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+            }
+        }
+    }
+
+    private int requireApplicationConnection() throws SQLException {
         try (Connection app = connect(settings.dataSource())) {
             if (!app.isValid(5)) {
                 throw new IllegalStateException("PostgreSQL application connection validation failed");
             }
+            return app.unwrap(PGConnection.class).getBackendPID();
         }
     }
 
