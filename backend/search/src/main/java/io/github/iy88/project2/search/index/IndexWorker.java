@@ -23,12 +23,12 @@ public final class IndexWorker {
     @Scheduled(fixedDelayString = "${SEARCH_INDEX_SCAN_INTERVAL_MS}")
     public void runDue() {
         for (int count = 0; count < 8; count++) {
-            Optional<IndexAttempt> attempt = store.claimDue();
-            if (attempt.isEmpty()) {
+            Optional<IndexExecutionStore.Claim> claim = store.claimDue();
+            if (claim.isEmpty()) {
                 break;
             }
             try {
-                executor.execute(attempt.get());
+                executor.execute(claim.get());
             } catch (RuntimeException failure) {
                 LoggerFactory.getLogger(IndexWorker.class).warn("Index worker deferred an attempt ({})",
                         failure.getClass().getSimpleName());
@@ -51,6 +51,11 @@ public final class IndexWorker {
         }
         if (!store.cleanupStillSafe(cleanup)) {
             store.finishCleanup(cleanup, false, "SCOPE_STILL_ACTIVE");
+            return;
+        }
+        // Scope deletion starts only while the claimed recovery epoch is current; a cleanup that
+        // outlived it stays running for the stale-claim recovery.
+        if (!store.isCurrentRecovery(cleanup.recoveryEpoch())) {
             return;
         }
         try {

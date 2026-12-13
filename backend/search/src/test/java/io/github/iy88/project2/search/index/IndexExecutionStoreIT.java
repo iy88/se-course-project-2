@@ -5,6 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.contracts.course.PublicationPort.Candidate;
+import io.github.iy88.project2.contracts.course.PublicationPort.ExecutionKey;
+import io.github.iy88.project2.contracts.course.PublicationPort.Verification;
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -12,7 +17,15 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,10 +39,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class IndexExecutionStoreIT {
     private static AnnotationConfigApplicationContext context;
     private static MutableClock clock;
+    private static MutableRuntime runtime;
 
     @BeforeAll
     static void start() {
@@ -42,6 +57,7 @@ class IndexExecutionStoreIT {
         source.setPassword(System.getenv().getOrDefault("I02_PG_TEST_PASSWORD", ""));
         Flyway.configure().dataSource(source).load().migrate();
         clock = new MutableClock(Instant.parse("2026-12-11T01:00:00Z"));
+        runtime = new MutableRuntime();
         context = new AnnotationConfigApplicationContext();
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(JdbcTemplate.class, () -> new JdbcTemplate(source));
@@ -65,6 +81,7 @@ class IndexExecutionStoreIT {
                          search_index_cleanup, search_scope_retirement, search_vector_snapshot,
                          search_embedding_generation
                 """);
+        runtime.reset();
     }
 
     @Test
@@ -75,23 +92,26 @@ class IndexExecutionStoreIT {
         var intent = new PublicationPort.Intent(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
                 courseId, contentId, 1, "sha256:input"), null, null, null);
         store.register(intent);
-        var attemptOne = store.claimDue().orElseThrow();
+        var claimOne = store.claimDue().orElseThrow();
+        assertThat(claimOne.recoveryEpoch()).isEqualTo(runtime.epoch());
+        var attemptOne = claimOne.attempt();
         assertThat(attemptOne.attempt()).isEqualTo(1);
         assertThat(attemptOne.status()).isEqualTo("RUNNING");
 
-        store.markRetryable(attemptOne, "INDEX_DEPENDENCY_UNAVAILABLE", Duration.ofSeconds(5));
+        store.markRetryable(claimOne, "INDEX_DEPENDENCY_UNAVAILABLE", Duration.ofSeconds(5));
         assertThat(store.claimDue()).isEmpty();
         clock.advance(Duration.ofSeconds(5));
-        var attemptTwo = store.claimDue().orElseThrow();
+        var claimTwo = store.claimDue().orElseThrow();
+        var attemptTwo = claimTwo.attempt();
         assertThat(attemptTwo.attempt()).isEqualTo(2);
 
         var verification = new PublicationPort.Verification("gtest", 3, "scope-one", 2, 2, "sha256:digest");
-        assertThat(store.markVerified(attemptTwo, verification, 2)).isTrue();
+        assertThat(store.markVerified(claimTwo, verification, 2)).isTrue();
         var receipt = store.lockCurrentReceipt(attemptTwo.key()).orElseThrow();
         assertThat(receipt.outcome()).isEqualTo(PublicationPort.Outcome.VERIFIED);
         assertThat(receipt.verification().indexScope()).isEqualTo("scope-one");
         assertThat(receipt.verification().expectedDocumentCount()).isEqualTo(2);
-        assertThat(store.markVerified(attemptOne, verification, 2)).isFalse();
+        assertThat(store.markVerified(claimOne, verification, 2)).isFalse();
         assertThat(store.activeScopeDetails(PublicationPort.Kind.COURSE, List.of(courseId)))
                 .containsEntry(courseId, new IndexExecutionStore.ActiveScope(contentId, 1, 2, "gtest", 3,
                         "scope-one"));
@@ -111,16 +131,16 @@ class IndexExecutionStoreIT {
         assertThat(retried.attempt()).isEqualTo(2);
         assertThat(store.requestRetry(candidate, "retry-key")).isEqualTo(retried);
         var second = store.claimDue().orElseThrow();
-        assertThat(second.attempt()).isEqualTo(2);
+        assertThat(second.attempt().attempt()).isEqualTo(2);
         var verification = new PublicationPort.Verification("gtest", 3, "scope-retry", 1, 1, "sha256:retry");
         assertThat(store.markVerified(second, verification, 1)).isTrue();
 
-        store.enqueueCleanup(second, "scope-retry");
+        store.enqueueCleanup(second.attempt(), "scope-retry");
         var activeCleanup = store.claimCleanup().orElseThrow();
         assertThat(store.cleanupStillSafe(activeCleanup)).isFalse();
         store.finishCleanup(activeCleanup, false, "SCOPE_STILL_ACTIVE");
 
-        store.enqueueCleanup(first, "scope-old");
+        store.enqueueCleanup(first.attempt(), "scope-old");
         var oldCleanup = store.claimCleanup().orElseThrow();
         assertThat(store.cleanupStillSafe(oldCleanup)).isTrue();
         store.finishCleanup(oldCleanup, true, null);
@@ -137,13 +157,13 @@ class IndexExecutionStoreIT {
         var second = new PublicationPort.Candidate(PublicationPort.Kind.COURSE, courseId, secondContent, 2,
                 "sha256:second");
         store.register(new PublicationPort.Intent(first, null, null, null));
-        var firstAttempt = store.claimDue().orElseThrow();
-        assertThat(store.markVerified(firstAttempt,
+        var firstClaim = store.claimDue().orElseThrow();
+        assertThat(store.markVerified(firstClaim,
                 new PublicationPort.Verification("gtest", 3, "scope-first", 1, 1, "sha256:first"),
                 1)).isTrue();
         store.register(new PublicationPort.Intent(second, null, null, null));
-        var secondAttempt = store.claimDue().orElseThrow();
-        assertThat(store.markVerified(secondAttempt,
+        var secondClaim = store.claimDue().orElseThrow();
+        assertThat(store.markVerified(secondClaim,
                 new PublicationPort.Verification("gtest", 3, "scope-second", 1, 1, "sha256:second"),
                 1)).isTrue();
 
@@ -167,12 +187,15 @@ class IndexExecutionStoreIT {
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE, courseId, contentId, 1,
                 "sha256:retired");
         store.register(new PublicationPort.Intent(candidate, null, null, null));
-        var attempt = store.claimDue().orElseThrow();
-        assertThat(store.markVerified(attempt,
+        var claim = store.claimDue().orElseThrow();
+        assertThat(store.markVerified(claim,
                 new PublicationPort.Verification("gtest", 3, "scope-retired", 1, 1, "sha256:retired"),
                 1)).isTrue();
+        var key = claim.attempt().key();
+        assertThat(store.lockCurrentReceipt(key)).isPresent();
 
         store.retire(new PublicationPort.RetiredScope(candidate, "scope-retired"));
+        assertThat(store.lockCurrentReceipt(key)).isEmpty();
         var cleanup = store.claimCleanup().orElseThrow();
         assertThat(store.cleanupStillSafe(cleanup)).isTrue();
         store.finishCleanup(cleanup, true, null);
@@ -203,13 +226,13 @@ class IndexExecutionStoreIT {
                 1)).isTrue();
         var retry = store.requestRetry(candidate, "late-retry");
         assertThat(retry.attempt()).isEqualTo(2);
-        assertThat(store.lockCurrentReceipt(first.key())).isEmpty();
+        assertThat(store.lockCurrentReceipt(first.attempt().key())).isEmpty();
         assertThat(store.lockCurrentReceipt(retry)).isEmpty();
         var second = store.claimDue().orElseThrow();
         assertThat(store.markVerified(second,
                 new PublicationPort.Verification("gtest", 3, "scope-late-two", 1, 1, "sha256:late"),
                 1)).isTrue();
-        assertThat(store.lockCurrentReceipt(second.key())).get()
+        assertThat(store.lockCurrentReceipt(second.attempt().key())).get()
                 .extracting(receipt -> receipt.verification().indexScope()).isEqualTo("scope-late-two");
     }
 
@@ -224,8 +247,8 @@ class IndexExecutionStoreIT {
         var first = store.claimDue().orElseThrow();
         clock.advance(Duration.ofMinutes(16));
         var second = store.claimDue().orElseThrow();
-        assertThat(second.attempt()).isEqualTo(2);
-        assertThat(second.status()).isEqualTo("RUNNING");
+        assertThat(second.attempt().attempt()).isEqualTo(2);
+        assertThat(second.attempt().status()).isEqualTo("RUNNING");
         assertThat(store.markVerified(first,
                 new PublicationPort.Verification("gtest", 3, "scope-stale", 1, 1, "sha256:stale"),
                 1)).isFalse();
@@ -239,9 +262,9 @@ class IndexExecutionStoreIT {
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE, courseId, contentId, 1,
                 "sha256:cleanup");
         store.register(new PublicationPort.Intent(candidate, null, null, null));
-        var attempt = store.claimDue().orElseThrow();
-        store.markExhausted(attempt, "INDEX_DEPENDENCY_UNAVAILABLE");
-        store.enqueueCleanup(attempt, "scope-cleanup");
+        var claim = store.claimDue().orElseThrow();
+        store.markExhausted(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
+        store.enqueueCleanup(claim.attempt(), "scope-cleanup");
 
         var firstWorker = store.claimCleanup().orElseThrow();
         assertThat(firstWorker.cleanupAttempt()).isEqualTo(2);
@@ -299,7 +322,7 @@ class IndexExecutionStoreIT {
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, materialId, versionId, 1,
                 "sha256:snapshot");
         store.register(new PublicationPort.Intent(candidate, null, 1L, "sha256:file"));
-        var attempt = store.claimDue().orElseThrow();
+        var attempt = store.claimDue().orElseThrow().attempt();
         var input = new SnapshotStore.SnapshotInput("chunk-1", "正文", "标题", Map.of("source", "MATERIAL"));
         snapshots.save(attempt, "gtest", "model", 3, List.of(input), List.of(new float[] {1, 2, 3}));
         var found = snapshots.find(attempt, "gtest", "sha256:snapshot", List.of(input));
@@ -339,6 +362,234 @@ class IndexExecutionStoreIT {
         new GenerationScenario(context).modelChange();
     }
 
+    @Test
+    void aReceiptBindsTheWholeCandidateIdentityAndEndsAtRetirement() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = course("sha256:bound");
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        var claim = store.claimDue().orElseThrow();
+        assertThat(store.markVerified(claim, new Verification("gtest", 3, "scope-bound", 1, 1, "sha256:bound"), 1))
+                .isTrue();
+
+        assertThat(store.lockCurrentReceipt(new ExecutionKey(candidate, 1))).isPresent();
+        var driftedDigest = new Candidate(PublicationPort.Kind.COURSE, candidate.subjectId(),
+                candidate.candidateId(), 1, "sha256:drifted");
+        assertThat(store.lockCurrentReceipt(new ExecutionKey(driftedDigest, 1))).isEmpty();
+        var driftedCandidate = new Candidate(PublicationPort.Kind.COURSE, candidate.subjectId(), UUID.randomUUID(),
+                1, "sha256:bound");
+        assertThat(store.lockCurrentReceipt(new ExecutionKey(driftedCandidate, 1))).isEmpty();
+
+        store.retire(new PublicationPort.RetiredScope(candidate, "scope-bound"));
+        assertThat(store.lockCurrentReceipt(new ExecutionKey(candidate, 1))).isEmpty();
+    }
+
+    @Test
+    void aRetryKeySharedByTwoFailedCandidatesAcceptsOnlyTheFirstContender() throws Exception {
+        var store = context.getBean(IndexExecutionStore.class);
+        var winner = failed(store, "sha256:key-winner");
+        var loser = failed(store, "sha256:key-loser");
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var holder = openRetry(pool, store, winner, "shared-key", true);
+            assertThat(holder.inserted().await(10, TimeUnit.SECONDS)).isTrue();
+            var contender = openRetry(pool, store, loser, "shared-key", false);
+            awaitBlockedSession(contender.backend().get(10, TimeUnit.SECONDS));
+            holder.release().countDown();
+            assertThat(holder.result().get(10, TimeUnit.SECONDS)).isEqualTo("ACCEPTED");
+            assertThat(contender.result().get(10, TimeUnit.SECONDS))
+                    .isEqualTo("A retry key cannot be reused for another candidate");
+        }
+
+        assertThat(attempts(winner)).isEqualTo(2);
+        assertThat(attempts(loser)).isEqualTo(1);
+        assertThat(store.requestRetry(winner, "shared-key").attempt()).isEqualTo(2);
+        assertThatThrownBy(() -> store.requestRetry(loser, "shared-key"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("A retry key cannot be reused for another candidate");
+    }
+
+    @Test
+    void aRetryKeyReplayedForTheSameCandidateReturnsTheAcceptedExecution() throws Exception {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = failed(store, "sha256:key-replay");
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var holder = openRetry(pool, store, candidate, "replay-key", true);
+            assertThat(holder.inserted().await(10, TimeUnit.SECONDS)).isTrue();
+            var replay = openRetry(pool, store, candidate, "replay-key", false);
+            awaitBlockedSession(replay.backend().get(10, TimeUnit.SECONDS));
+            holder.release().countDown();
+            assertThat(holder.result().get(10, TimeUnit.SECONDS)).isEqualTo("ACCEPTED");
+            assertThat(replay.result().get(10, TimeUnit.SECONDS)).isEqualTo("ACCEPTED");
+        }
+
+        assertThat(attempts(candidate)).isEqualTo(2);
+        assertThat(store.requestRetry(candidate, "replay-key").attempt()).isEqualTo(2);
+    }
+
+    @Test
+    void aRetryIsNotAcceptedForAnotherInputOfTheSameCandidate() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = failed(store, "sha256:key-digest");
+        assertThat(store.requestRetry(candidate, "digest-key").attempt()).isEqualTo(2);
+        var rehashed = new Candidate(PublicationPort.Kind.COURSE, candidate.subjectId(), candidate.candidateId(), 1,
+                "sha256:rehashed");
+
+        assertThatThrownBy(() -> store.requestRetry(rehashed, "digest-key"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> store.requestRetry(rehashed, "another-key"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(attempts(candidate)).isEqualTo(2);
+    }
+
+    @Test
+    void aClosedRecoveryGateStopsNewClaimsAndCleanups() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = course("sha256:gated");
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        store.enqueueCleanup(pending(candidate), "scope-gated");
+
+        runtime.fence();
+
+        assertThat(store.claimDue()).isEmpty();
+        assertThat(store.claimCleanup()).isEmpty();
+        assertThat(attemptStatus(candidate)).isEqualTo("PENDING");
+        assertThat(cleanupStatus("scope-gated")).isEqualTo("PENDING");
+
+        runtime.rotate();
+
+        assertThat(store.claimDue()).isPresent();
+        assertThat(store.claimCleanup()).isPresent();
+    }
+
+    @Test
+    void aClaimedExecutionWritesNothingAfterItsRecoveryEpochIsGone() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = course("sha256:epoch");
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        var claim = store.claimDue().orElseThrow();
+        var verification = new Verification("gtest", 3, "scope-epoch", 1, 1, "sha256:epoch");
+
+        runtime.rotate();
+
+        assertThat(store.isCurrentRecovery(claim.recoveryEpoch())).isFalse();
+        assertThat(store.markVerified(claim, verification, 1)).isFalse();
+        store.markRetryable(claim, "INDEX_DEPENDENCY_UNAVAILABLE", Duration.ofSeconds(5));
+        store.markExhausted(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
+        store.markSuperseded(claim, "INDEX_INPUT_CHANGED");
+        assertThat(attemptStatus(candidate)).isEqualTo("RUNNING");
+        assertThat(context.getBean(JdbcTemplate.class).queryForObject(
+                "SELECT count(*) FROM search_active_scope", Integer.class)).isZero();
+
+        runtime.fence();
+
+        assertThat(store.markVerified(claim, verification, 1)).isFalse();
+    }
+
+    @Test
+    void aClaimedCleanupIsNotFinishedAfterTheRecoveryEpochChanges() {
+        var store = context.getBean(IndexExecutionStore.class);
+        store.enqueueCleanup(pending(course("sha256:cleanup-epoch")), "scope-cleanup-epoch");
+        var cleanup = store.claimCleanup().orElseThrow();
+        assertThat(cleanup.recoveryEpoch()).isEqualTo(runtime.epoch());
+
+        runtime.rotate();
+
+        assertThat(store.isCurrentRecovery(cleanup.recoveryEpoch())).isFalse();
+        store.finishCleanup(cleanup, true, null);
+        assertThat(cleanupStatus("scope-cleanup-epoch")).isEqualTo("RUNNING");
+    }
+
+    private static Candidate course(String digest) {
+        return new Candidate(PublicationPort.Kind.COURSE, UUID.randomUUID(), UUID.randomUUID(), 1, digest);
+    }
+
+    private static IndexAttempt pending(Candidate candidate) {
+        return new IndexAttempt(candidate.kind(), candidate.subjectId(), candidate.candidateId(), 1, 1,
+                candidate.inputDigest(), null, null, null, "PENDING", null, null, null, null, null, null, null, null);
+    }
+
+    /** Registers a candidate and ends its first attempt as exhausted, which is what an administrator retries. */
+    private static Candidate failed(IndexExecutionStore store, String digest) {
+        var candidate = course(digest);
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        store.markExhausted(store.claimDue().orElseThrow(), "INDEX_DEPENDENCY_UNAVAILABLE");
+        return candidate;
+    }
+
+    /**
+     * requestRetry inside a transaction that optionally stays open until released, so a later contender
+     * queues behind the key row or the candidate row this call has already locked.
+     */
+    private static OpenRetry openRetry(ExecutorService pool, IndexExecutionStore store, Candidate candidate,
+            String key, boolean hold) {
+        var inserted = new CountDownLatch(1);
+        var release = new CountDownLatch(hold ? 1 : 0);
+        var backend = new CompletableFuture<Integer>();
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        Future<String> result = pool.submit(() -> settled(() -> transactions.executeWithoutResult(status -> {
+            backend.complete(context.getBean(JdbcTemplate.class).queryForObject("SELECT pg_backend_pid()",
+                    Integer.class));
+            store.requestRetry(candidate, key);
+            inserted.countDown();
+            awaitRelease(release);
+        })));
+        return new OpenRetry(inserted, release, backend, result);
+    }
+
+    private static String settled(Runnable operation) {
+        try {
+            operation.run();
+            return "ACCEPTED";
+        } catch (IllegalStateException rejected) {
+            // The rejection rolled the transaction back before it surfaced here.
+            return rejected.getMessage();
+        }
+    }
+
+    private static void awaitRelease(CountDownLatch release) {
+        try {
+            if (!release.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("The retry holder was not released");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        }
+    }
+
+    private static void awaitBlockedSession(int pid) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            if (Boolean.TRUE.equals(context.getBean(JdbcTemplate.class).queryForObject(
+                    "SELECT cardinality(pg_blocking_pids(?)) > 0", Boolean.class, pid))) {
+                return;
+            }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+        }
+        throw new AssertionError("The contender did not queue behind the retry holder");
+    }
+
+    private static int attempts(Candidate candidate) {
+        return context.getBean(JdbcTemplate.class).queryForObject("""
+                SELECT count(*) FROM search_index_attempt WHERE subject_id = ? AND candidate_id = ?
+                """, Integer.class, candidate.subjectId(), candidate.candidateId());
+    }
+
+    private static String attemptStatus(Candidate candidate) {
+        return context.getBean(JdbcTemplate.class).queryForObject("""
+                SELECT status FROM search_index_attempt WHERE subject_id = ? AND candidate_id = ?
+                """, String.class, candidate.subjectId(), candidate.candidateId());
+    }
+
+    private static String cleanupStatus(String scope) {
+        return context.getBean(JdbcTemplate.class).queryForObject(
+                "SELECT status FROM search_index_cleanup WHERE index_scope = ?", String.class, scope);
+    }
+
+    private record OpenRetry(CountDownLatch inserted, CountDownLatch release, CompletableFuture<Integer> backend,
+            Future<String> result) { }
+
     private static String required(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
@@ -356,8 +607,13 @@ class IndexExecutionStoreIT {
         }
 
         @Bean
-        IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock) {
-            return new IndexExecutionStore(jdbc, clock);
+        MutableRuntime runtimeStateStore() {
+            return runtime;
+        }
+
+        @Bean
+        IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime) {
+            return new IndexExecutionStore(jdbc, clock, runtime);
         }
 
         @Bean
@@ -373,6 +629,36 @@ class IndexExecutionStoreIT {
         @Bean
         SnapshotStore snapshotStore(JdbcTemplate jdbc) {
             return new SnapshotStore(jdbc);
+        }
+    }
+
+    /** In-memory recovery gate and epoch; the application reads the same port from PostgreSQL. */
+    static final class MutableRuntime implements RuntimeStateStore {
+        private volatile AsyncRuntimeState state = open();
+
+        private static AsyncRuntimeState open() {
+            return new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, UUID.randomUUID(), "index-it");
+        }
+
+        void reset() {
+            state = open();
+        }
+
+        void fence() {
+            state = new AsyncRuntimeState(AsyncRuntimeState.GateState.FENCED, state.recoveryEpoch(), "index-it");
+        }
+
+        void rotate() {
+            state = open();
+        }
+
+        UUID epoch() {
+            return state.recoveryEpoch();
+        }
+
+        @Override
+        public Optional<AsyncRuntimeState> current() {
+            return Optional.of(state);
         }
     }
 

@@ -49,8 +49,24 @@ class IndexDocumentBuilderTest {
         assertThat(docs.getLast().title()).isEqualTo("讲义");
         for (var stale : List.of(new MaterialPorts.ActiveMaterial(UUID.randomUUID(), version, 1, 3, "set", "讲义"),
                 new MaterialPorts.ActiveMaterial(subject, UUID.randomUUID(), 1, 3, "set", "讲义"),
-                new MaterialPorts.ActiveMaterial(subject, version, 1, 4, "set", "讲义"))) {
+                new MaterialPorts.ActiveMaterial(subject, version, 1, 4, "set", "讲义"),
+                new MaterialPorts.ActiveMaterial(subject, version, 2, 3, "set", "讲义"),
+                new MaterialPorts.ActiveMaterial(subject, version, 1, 3, "other", "讲义"))) {
             assertThatThrownBy(() -> builder.material(attempt, new MaterialPorts.FrozenMaterial(stale, 1, "digest", blocks)))
+                    .isInstanceOf(IndexDocumentBuilder.InputChanged.class);
+        }
+    }
+
+    @Test
+    void materialRejectsAnIntentWithoutItsSourceIdentity() {
+        var source = new MaterialPorts.ActiveMaterial(subject, version, 1, 3, "set", "讲义");
+        var frozen = new MaterialPorts.FrozenMaterial(source, 1, "digest", List.of());
+        for (IndexAttempt incomplete : List.of(
+                new IndexAttempt(PublicationPort.Kind.MATERIAL, subject, version, 3, 1, "digest", null, null,
+                        "set", "RUNNING", null, null, null, null, null, null, null, null),
+                new IndexAttempt(PublicationPort.Kind.MATERIAL, subject, version, 3, 1, "digest", null, 1L, null,
+                        "RUNNING", null, null, null, null, null, null, null, null))) {
+            assertThatThrownBy(() -> builder.material(incomplete, frozen))
                     .isInstanceOf(IndexDocumentBuilder.InputChanged.class);
         }
     }

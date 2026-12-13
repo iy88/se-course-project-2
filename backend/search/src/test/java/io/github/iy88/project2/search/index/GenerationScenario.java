@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.search.ElasticsearchRest;
 import io.github.iy88.project2.search.SearchIndex;
@@ -45,6 +46,7 @@ final class GenerationScenario {
     private final JdbcTemplate jdbc;
     private final IndexGenerationStore generations;
     private final IndexExecutionStore attempts;
+    private final RuntimeStateStore runtime;
     private final GenerationRolloverStore store;
     private final IndexExecutor executor;
     private final EmbeddingSettings old;
@@ -67,6 +69,7 @@ final class GenerationScenario {
         jdbc = context.getBean(JdbcTemplate.class);
         generations = context.getBean(IndexGenerationStore.class);
         attempts = context.getBean(IndexExecutionStore.class);
+        runtime = context.getBean(RuntimeStateStore.class);
         store = context.getBean(GenerationRolloverStore.class);
         ObjectProvider<CoursePorts> source = mock(ObjectProvider.class);
         when(source.getIfAvailable()).thenReturn(courses);
@@ -137,11 +140,12 @@ final class GenerationScenario {
     private IndexAttempt emptyMaterial() {
         attempts.register(new PublicationPort.Intent(new PublicationPort.Candidate(
                 PublicationPort.Kind.MATERIAL, UUID.randomUUID(), UUID.randomUUID(), 1, "empty"), null, 1L, "files"));
-        var attempt = attempts.claimDue().orElseThrow();
+        var claim = attempts.claimDue().orElseThrow();
+        var attempt = claim.attempt();
         String scope = IndexDocumentBuilder.scope(attempt, old.generation());
         var manifest = new ProjectionWriter(projection).write(attempt, old.generation(), old.indexName(),
                 old.dimensions(), scope, List.of(), List.of());
-        assertThat(attempts.markVerified(attempt, new PublicationPort.Verification(old.generation(),
+        assertThat(attempts.markVerified(claim, new PublicationPort.Verification(old.generation(),
                 old.dimensions(), scope, 0, 0, manifest.chunkDigest()), 0)).isTrue();
         return attempt;
     }
@@ -240,7 +244,8 @@ final class GenerationScenario {
     }
 
     private GenerationRollover worker(EmbeddingSettings config) {
-        return new GenerationRollover(jdbc, store, generations, executor, projection, embedding(config));
+        return new GenerationRollover(jdbc, store, generations, executor, projection, embedding(config),
+                runtime);
     }
 
     private void search(EmbeddingSettings configured, EmbeddingSettings expected) {

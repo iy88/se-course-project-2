@@ -4,6 +4,7 @@ import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.llm.DashScopeTextEmbeddingModel;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.search.admission.EmbeddingAdmissionSettings;
@@ -54,8 +55,8 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
-    IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock) {
-        return new IndexExecutionStore(jdbc, clock);
+    IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime) {
+        return new IndexExecutionStore(jdbc, clock, runtime);
     }
 
     @Bean
@@ -95,8 +96,8 @@ public class SearchInfrastructureConfiguration {
     @Bean
     GenerationRollover generationRollover(JdbcTemplate jdbc, GenerationRolloverStore store,
             IndexGenerationStore generations, IndexExecutor executor, SearchProjection projection,
-            EmbeddingService embeddings) {
-        return new GenerationRollover(jdbc, store, generations, executor, projection, embeddings);
+            EmbeddingService embeddings, RuntimeStateStore runtime) {
+        return new GenerationRollover(jdbc, store, generations, executor, projection, embeddings, runtime);
     }
 
     @Bean

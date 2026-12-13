@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 public final class IndexDocumentBuilder {
@@ -54,10 +55,13 @@ public final class IndexDocumentBuilder {
 
     public List<IndexDocument> material(IndexAttempt attempt, MaterialPorts.FrozenMaterial frozen) {
         MaterialPorts.ActiveMaterial source = frozen.source();
+        // The intent names the exact source revision and file set it was accepted for.
         if (!source.materialId().equals(attempt.subjectId())
                 || !source.materialVersionId().equals(attempt.candidateId())
                 || source.publicationEpoch() != attempt.publicationEpoch()
-                || !frozen.contentHash().equals(attempt.inputDigest())) {
+                || !frozen.contentHash().equals(attempt.inputDigest())
+                || !Long.valueOf(source.sourceRevision()).equals(attempt.sourceRevision())
+                || !Objects.equals(source.fileSetFingerprint(), attempt.fileSetFingerprint())) {
             throw new InputChanged();
         }
         List<IndexDocument> documents = new ArrayList<>();

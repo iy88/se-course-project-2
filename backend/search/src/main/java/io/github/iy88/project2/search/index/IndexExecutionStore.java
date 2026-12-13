@@ -1,6 +1,8 @@
 package io.github.iy88.project2.search.index;
 
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -11,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,14 +21,17 @@ import org.springframework.transaction.annotation.Transactional;
 /** Conditional attempt writes and exact-scope state for the shared publication receipt port. */
 public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     private static final int MAX_ATTEMPTS = 4;
+    private static final Set<String> ACTIVE = Set.of("PENDING", "RUNNING", "RETRY_WAIT");
     private static final Duration STALE_RUNNING_AFTER = Duration.ofMinutes(15);
     private static final Duration STALE_CLEANUP_AFTER = Duration.ofMinutes(15);
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private final RuntimeStateStore runtime;
 
-    public IndexExecutionStore(JdbcTemplate jdbc, Clock clock) {
+    public IndexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.runtime = runtime;
     }
 
     @Override
@@ -56,52 +62,34 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new IllegalArgumentException("A retry idempotency key is required");
         }
-        List<ExecutionKey> existing = jdbc.query("""
-                SELECT kind, subject_id, candidate_id, publication_epoch, attempt
-                FROM search_index_retry WHERE idempotency_key = ?
-                """, (row, index) -> new ExecutionKey(new Candidate(PublicationPort.Kind.valueOf(row.getString("kind")),
-                row.getObject("subject_id", UUID.class), row.getObject("candidate_id", UUID.class),
-                row.getLong("publication_epoch"), candidate.inputDigest()), row.getLong("attempt")),
-                idempotencyKey);
-        if (!existing.isEmpty()) {
-            ExecutionKey accepted = existing.getFirst();
-            if (!sameIdentity(accepted.candidate(), candidate)) {
-                throw new IllegalStateException("A retry key cannot be reused for another candidate");
-            }
-            return accepted;
-        }
-        if (isRetired(candidate)) {
-            throw new IllegalStateException("A retired index candidate cannot be retried");
-        }
-        List<IndexAttempt> latest = jdbc.query("""
+        List<IndexAttempt> locked = jdbc.query("""
                 SELECT * FROM search_index_attempt
                 WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
                 ORDER BY attempt DESC LIMIT 1 FOR UPDATE
                 """, IndexExecutionStore::map, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
                 candidate.publicationEpoch());
-        if (latest.isEmpty()) {
+        if (locked.isEmpty()) {
             throw new IllegalStateException("No index intent exists for the retry");
         }
-        IndexAttempt current = latest.getFirst();
-        if (current.status().equals("PENDING") || current.status().equals("RUNNING")
-                || current.status().equals("RETRY_WAIT")) {
-            insertRetryKey(idempotencyKey, candidate, current.attempt());
-            return current.key();
+        if (isRetired(candidate)) {
+            throw new IllegalStateException("A retired index candidate cannot be retried");
         }
-        insertAttempt(current, current.attempt() + 1, "PENDING", clock.instant());
-        IndexAttempt accepted = latest(candidate).orElseThrow(
-                () -> new IllegalStateException("The retry attempt was not accepted"));
-        insertRetryKey(idempotencyKey, candidate, accepted.attempt());
-        return accepted.key();
-    }
-
-    private Optional<IndexAttempt> latest(Candidate candidate) {
-        return jdbc.query("""
-                SELECT * FROM search_index_attempt
-                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
-                ORDER BY attempt DESC LIMIT 1
-                """, IndexExecutionStore::map, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
-                candidate.publicationEpoch()).stream().findFirst();
+        IndexAttempt current = locked.getFirst();
+        if (!current.inputDigest().equals(candidate.inputDigest())) {
+            throw new IllegalStateException("A retry key cannot be reused for another candidate");
+        }
+        boolean active = ACTIVE.contains(current.status());
+        long accepted = active ? current.attempt() : current.attempt() + 1;
+        // Key ownership is settled before any attempt advances. The key is globally unique, so the
+        // contender that lost the insert re-reads it instead of opening a second active execution.
+        if (insertRetryKey(idempotencyKey, candidate, accepted) == 1) {
+            if (!active) {
+                insertAttempt(current, accepted, "PENDING", clock.instant());
+            }
+            return new ExecutionKey(current.candidate(), accepted);
+        }
+        return recordedRetry(idempotencyKey).filter(key -> sameIdentity(key.candidate(), candidate))
+                .orElseThrow(() -> new IllegalStateException("A retry key cannot be reused for another candidate"));
     }
 
     private boolean isRetired(Candidate candidate) {
@@ -119,13 +107,29 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 && left.publicationEpoch() == right.publicationEpoch();
     }
 
-    private void insertRetryKey(String idempotencyKey, Candidate candidate, long attempt) {
-        jdbc.update("""
+    private int insertRetryKey(String idempotencyKey, Candidate candidate, long attempt) {
+        return jdbc.update("""
                 INSERT INTO search_index_retry
                 (idempotency_key, kind, subject_id, candidate_id, publication_epoch, attempt)
                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING
                 """, idempotencyKey, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
                 candidate.publicationEpoch(), attempt);
+    }
+
+    /** Reads the execution a key was accepted for, with the input digest of its recorded attempt. */
+    private Optional<ExecutionKey> recordedRetry(String idempotencyKey) {
+        return jdbc.query("""
+                SELECT retry.kind, retry.subject_id, retry.candidate_id, retry.publication_epoch,
+                       retry.attempt, attempt.input_digest
+                FROM search_index_retry retry JOIN search_index_attempt attempt
+                  ON attempt.kind = retry.kind AND attempt.subject_id = retry.subject_id
+                 AND attempt.candidate_id = retry.candidate_id
+                 AND attempt.publication_epoch = retry.publication_epoch AND attempt.attempt = retry.attempt
+                WHERE retry.idempotency_key = ?
+                """, (row, index) -> new ExecutionKey(new Candidate(PublicationPort.Kind.valueOf(row.getString("kind")),
+                row.getObject("subject_id", UUID.class), row.getObject("candidate_id", UUID.class),
+                row.getLong("publication_epoch"), row.getString("input_digest")), row.getLong("attempt")),
+                idempotencyKey).stream().findFirst();
     }
 
     @Override
@@ -137,10 +141,17 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 ORDER BY attempt DESC FOR UPDATE
                 """, IndexExecutionStore::map, expected.candidate().kind().name(), expected.candidate().subjectId(),
                 expected.candidate().candidateId(), expected.candidate().publicationEpoch());
-        if (attempts.isEmpty() || attempts.getFirst().attempt() != expected.attempt()) {
+        // A retired candidate has no current receipt, and the receipt binds the whole candidate identity:
+        // an attempt or input digest that drifted belongs to another execution.
+        if (attempts.isEmpty() || isRetired(expected.candidate())) {
             return Optional.empty();
         }
-        return receipt(attempts.getFirst());
+        IndexAttempt latest = attempts.getFirst();
+        if (latest.attempt() != expected.attempt()
+                || !latest.inputDigest().equals(expected.candidate().inputDigest())) {
+            return Optional.empty();
+        }
+        return receipt(latest);
     }
 
     @Override
@@ -220,7 +231,13 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     }
 
     @Transactional
-    public Optional<IndexAttempt> claimDue() {
+    public Optional<Claim> claimDue() {
+        // A claim is taken only while the recovery gate is open and remembers the recovery epoch it was
+        // taken under. The gate is read in the same transaction as the claim.
+        Optional<AsyncRuntimeState> state = openState();
+        if (state.isEmpty()) {
+            return Optional.empty();
+        }
         Instant now = clock.instant();
         List<IndexAttempt> due = jdbc.query("""
                 SELECT * FROM search_index_attempt a
@@ -249,17 +266,9 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
             supersede(selected, "RUNNING", "INDEX_EXECUTION_INTERRUPTED");
             return Optional.empty();
         }
+        UUID recoveryEpoch = state.get().recoveryEpoch();
         if (interrupted || "RETRY_WAIT".equals(selected.status())) {
-            if (selected.attempt() >= MAX_ATTEMPTS) {
-                terminal(selected, selected.status(), "FAILED", "RETRIES_EXHAUSTED",
-                        "INDEX_EXECUTION_INTERRUPTED");
-                return Optional.empty();
-            }
-            long attempt = selected.attempt() + 1;
-            insertAttempt(selected, attempt, "RUNNING", now);
-            supersede(selected, selected.status(), "INDEX_EXECUTION_INTERRUPTED");
-            return find(selected.kind(), selected.subjectId(), selected.candidateId(),
-                    selected.publicationEpoch(), attempt);
+            return reclaimInterrupted(selected, now).map(attempt -> new Claim(attempt, recoveryEpoch));
         }
         jdbc.update("""
                 UPDATE search_index_attempt SET status = 'RUNNING', started_at = ?, updated_at = ?
@@ -267,7 +276,33 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 """, timestamp(now), timestamp(now), selected.kind().name(),
                 selected.subjectId(), selected.candidateId(), selected.publicationEpoch(), selected.attempt());
         return find(selected.kind(), selected.subjectId(), selected.candidateId(), selected.publicationEpoch(),
-                selected.attempt());
+                selected.attempt()).map(attempt -> new Claim(attempt, recoveryEpoch));
+    }
+
+    private Optional<IndexAttempt> reclaimInterrupted(IndexAttempt selected, Instant now) {
+        if (selected.attempt() >= MAX_ATTEMPTS) {
+            terminal(selected, selected.status(), "FAILED", "RETRIES_EXHAUSTED",
+                    "INDEX_EXECUTION_INTERRUPTED");
+            return Optional.empty();
+        }
+        long attempt = selected.attempt() + 1;
+        insertAttempt(selected, attempt, "RUNNING", now);
+        supersede(selected, selected.status(), "INDEX_EXECUTION_INTERRUPTED");
+        return find(selected.kind(), selected.subjectId(), selected.candidateId(),
+                selected.publicationEpoch(), attempt);
+    }
+
+    private Optional<AsyncRuntimeState> openState() {
+        return runtime.current().filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN);
+    }
+
+    /**
+     * True while the recovery gate is open and the recovery epoch is still the one the execution was
+     * claimed under. Ordinary write-backs compare the current recovery epoch this way.
+     */
+    @Transactional(readOnly = true)
+    public boolean isCurrentRecovery(UUID recoveryEpoch) {
+        return openState().map(state -> state.recoveryEpoch().equals(recoveryEpoch)).orElse(false);
     }
 
     private void supersede(IndexAttempt attempt, String expectedStatus, String failureCode) {
@@ -298,7 +333,11 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     }
 
     @Transactional
-    public boolean markVerified(IndexAttempt attempt, Verification verification, int actualCount) {
+    public boolean markVerified(Claim claim, Verification verification, int actualCount) {
+        IndexAttempt attempt = claim.attempt();
+        if (!isCurrentRecovery(claim.recoveryEpoch())) {
+            return false;
+        }
         int updated = jdbc.update("""
                 UPDATE search_index_attempt current
                 SET status = 'VERIFIED', outcome = 'VERIFIED', model_generation = ?, vector_dimensions = ?,
@@ -339,7 +378,11 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     }
 
     @Transactional
-    public void markRetryable(IndexAttempt attempt, String failureCode, Duration delay) {
+    public void markRetryable(Claim claim, String failureCode, Duration delay) {
+        IndexAttempt attempt = claim.attempt();
+        if (!isCurrentRecovery(claim.recoveryEpoch())) {
+            return;
+        }
         jdbc.update("""
                 UPDATE search_index_attempt
                 SET status = 'RETRY_WAIT', outcome = 'RETRYABLE_FAILURE', failure_code = ?,
@@ -352,13 +395,17 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     }
 
     @Transactional
-    public void markExhausted(IndexAttempt attempt, String failureCode) {
-        terminal(attempt, "RUNNING", "FAILED", "RETRIES_EXHAUSTED", failureCode);
+    public void markExhausted(Claim claim, String failureCode) {
+        if (isCurrentRecovery(claim.recoveryEpoch())) {
+            terminal(claim.attempt(), "RUNNING", "FAILED", "RETRIES_EXHAUSTED", failureCode);
+        }
     }
 
     @Transactional
-    public void markSuperseded(IndexAttempt attempt, String failureCode) {
-        terminal(attempt, "RUNNING", "SUPERSEDED", "SUPERSEDED", failureCode);
+    public void markSuperseded(Claim claim, String failureCode) {
+        if (isCurrentRecovery(claim.recoveryEpoch())) {
+            terminal(claim.attempt(), "RUNNING", "SUPERSEDED", "SUPERSEDED", failureCode);
+        }
     }
 
     private void terminal(IndexAttempt attempt, String expectedStatus, String status, String outcome,
@@ -463,6 +510,11 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
 
     @Transactional
     public Optional<Cleanup> claimCleanup() {
+        // A cleanup deletes projection documents, so it is claimed only under an open recovery gate.
+        Optional<AsyncRuntimeState> state = openState();
+        if (state.isEmpty()) {
+            return Optional.empty();
+        }
         Instant now = clock.instant();
         List<Cleanup> claimed = jdbc.query("""
                 WITH candidate AS (
@@ -483,7 +535,7 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 """, (row, index) -> new Cleanup(row.getString("index_scope"),
                 PublicationPort.Kind.valueOf(row.getString("kind")),
                 row.getObject("subject_id", UUID.class), row.getObject("candidate_id", UUID.class),
-                row.getLong("publication_epoch"), row.getLong("cleanup_attempt")),
+                row.getLong("publication_epoch"), row.getLong("cleanup_attempt"), state.get().recoveryEpoch()),
                 timestamp(now), timestamp(now.minus(STALE_CLEANUP_AFTER)), timestamp(now));
         return claimed.stream().findFirst();
     }
@@ -524,6 +576,9 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
 
     @Transactional
     public void finishCleanup(Cleanup cleanup, boolean success, String failureCode) {
+        if (!isCurrentRecovery(cleanup.recoveryEpoch())) {
+            return;
+        }
         jdbc.update("""
                 UPDATE search_index_cleanup
                 SET status = ?, failure_code = ?, next_attempt_at = ?, updated_at = ?
@@ -579,8 +634,11 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     public record ActiveScope(UUID candidateId, long publicationEpoch, long attempt, String modelGeneration,
             int vectorDimensions, String indexScope) { }
 
+    /** An attempt claimed under one recovery epoch; every write-back of that execution carries it. */
+    public record Claim(IndexAttempt attempt, UUID recoveryEpoch) { }
+
     public record Cleanup(String scope, PublicationPort.Kind kind, UUID subjectId, UUID candidateId,
-            long publicationEpoch, long cleanupAttempt) { }
+            long publicationEpoch, long cleanupAttempt, UUID recoveryEpoch) { }
 
     private record ScopeIdentity(PublicationPort.Kind kind, UUID subjectId, UUID candidateId,
             long publicationEpoch) {

@@ -1,6 +1,8 @@
 package io.github.iy88.project2.search.index;
 
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
@@ -21,20 +23,27 @@ public final class GenerationRollover {
     private final IndexExecutor executor;
     private final SearchProjection projection;
     private final EmbeddingService embedding;
+    private final RuntimeStateStore runtime;
     private EmbeddingSettings target;
 
     public GenerationRollover(JdbcTemplate jdbc, GenerationRolloverStore store, IndexGenerationStore generations,
-            IndexExecutor executor, SearchProjection projection, EmbeddingService embedding) {
+            IndexExecutor executor, SearchProjection projection, EmbeddingService embedding,
+            RuntimeStateStore runtime) {
         this.jdbc = jdbc;
         this.store = store;
         this.generations = generations;
         this.executor = executor;
         this.projection = projection;
         this.embedding = embedding;
+        this.runtime = runtime;
     }
 
     @Scheduled(fixedDelay = 60_000, scheduler = "generationScheduler")
     public void runDue() {
+        // Recovery owns the index while the gate is closed: no target is registered, repaired or built.
+        if (!gateOpen()) {
+            return;
+        }
         if (target == null) {
             target = store.register(embedding.settings());
         }
@@ -67,17 +76,22 @@ public final class GenerationRollover {
     }
 
     private void build() {
-        if (!store.pending(target.generation())) {
+        if (!store.pending(target.generation()) || !gateOpen()) {
             return;
         }
         var source = generations.active().orElseThrow();
         var candidate = embedding.forSettings(target);
         var inventory = store.inventory();
+        // The candidate index is an external write as well; it starts only while the gate is open.
+        if (!gateOpen()) {
+            return;
+        }
         projection.ensureIndex(target.indexName(), target.dimensions());
         boolean recovery = source.model().equals(target.model()) && source.dimensions() == target.dimensions();
         float[] vector = new float[0];
         for (var attempt : inventory) {
-            if (!store.pending(target.generation())) {
+            // Re-embedding and projection writes stop as soon as the recovery gate closes.
+            if (!store.pending(target.generation()) || !gateOpen()) {
                 return;
             }
             if (recovery) {
@@ -93,6 +107,9 @@ public final class GenerationRollover {
             vector = candidate.embed(UUID.randomUUID(), UUID.randomUUID(), null, ModelUsagePort.Purpose.SEARCH_QUERY,
                     TextEmbeddingModel.TextType.QUERY, List.of("search")).vectors().getFirst();
         }
+        if (!gateOpen()) {
+            return;
+        }
         for (var attempt : inventory) {
             verify(attempt, vector);
         }
@@ -105,6 +122,10 @@ public final class GenerationRollover {
                 throw failure;
             }
         }
+    }
+
+    private boolean gateOpen() {
+        return runtime.current().filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN).isPresent();
     }
 
     private void verify(IndexAttempt attempt, float[] vector) {

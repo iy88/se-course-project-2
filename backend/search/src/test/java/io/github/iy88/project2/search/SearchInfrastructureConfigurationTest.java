@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.ModelCallRepository;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,7 @@ class SearchInfrastructureConfigurationTest {
                 .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
                 .withBean(SearchProjection.class, () -> mock(SearchProjection.class))
                 .withBean(ModelCallRepository.class, () -> mock(ModelCallRepository.class))
+                .withBean(RuntimeStateStore.class, () -> mock(RuntimeStateStore.class))
                 .withBean(StatefulRedisConnection.class, () -> mock(StatefulRedisConnection.class, RETURNS_DEEP_STUBS))
                 .withPropertyValues(settings);
     }

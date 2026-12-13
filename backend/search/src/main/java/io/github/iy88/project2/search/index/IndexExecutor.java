@@ -40,12 +40,13 @@ public final class IndexExecutor {
         this.store = store;
     }
 
-    public void execute(IndexAttempt attempt) {
+    public void execute(IndexExecutionStore.Claim claim) {
+        IndexAttempt attempt = claim.attempt();
         String scope = null;
         try {
             EmbeddingService embedding = embeddings.getIfAvailable();
             if (embedding == null) {
-                fail(attempt, "INDEX_DEPENDENCY_UNAVAILABLE");
+                fail(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
                 return;
             }
             IndexGeneration generation = generations.ensure(embedding.settings());
@@ -56,25 +57,30 @@ public final class IndexExecutor {
             }
             List<IndexDocument> projectionDocuments = frozenDocuments(attempt);
             scope = IndexDocumentBuilder.scope(attempt, settings.generation());
+            // Model calls and projection writes start only while the claimed recovery epoch is current.
+            // An execution that outlived it leaves the attempt running for the stale-claim recovery.
+            if (!store.isCurrentRecovery(claim.recoveryEpoch())) {
+                return;
+            }
             var manifest = project(attempt, embedding, scope, projectionDocuments);
             PublicationPort.Verification verification = new PublicationPort.Verification(
                     settings.generation(), settings.dimensions(), scope, projectionDocuments.size(),
                     manifest.documentCount(), manifest.chunkDigest());
-            if (!store.markVerified(attempt, verification, manifest.documentCount())) {
+            if (!store.markVerified(claim, verification, manifest.documentCount())) {
                 store.enqueueCleanup(attempt, scope);
             }
         } catch (IndexDocumentBuilder.InputChanged changed) {
-            store.markSuperseded(attempt, "INDEX_INPUT_CHANGED");
+            store.markSuperseded(claim, "INDEX_INPUT_CHANGED");
         } catch (EmbeddingUnavailable unavailable) {
-            fail(attempt, unavailable.code());
+            fail(claim, unavailable.code());
             enqueueCleanup(attempt, scope);
         } catch (SearchFailure failure) {
-            fail(attempt, "INDEX_DEPENDENCY_UNAVAILABLE");
+            fail(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
             enqueueCleanup(attempt, scope);
         } catch (RuntimeException failure) {
             LoggerFactory.getLogger(IndexExecutor.class).warn("Index attempt failed ({})",
                     failure.getClass().getSimpleName());
-            fail(attempt, "INDEX_EXECUTION_FAILED");
+            fail(claim, "INDEX_EXECUTION_FAILED");
             enqueueCleanup(attempt, scope);
         }
     }
@@ -169,17 +175,17 @@ public final class IndexExecutor {
         return List.copyOf(inputs);
     }
 
-    private void fail(IndexAttempt attempt, String code) {
-        if (attempt.attempt() >= 4) {
-            store.markExhausted(attempt, code);
+    private void fail(IndexExecutionStore.Claim claim, String code) {
+        if (claim.attempt().attempt() >= 4) {
+            store.markExhausted(claim, code);
             return;
         }
-        Duration delay = switch ((int) attempt.attempt()) {
+        Duration delay = switch ((int) claim.attempt().attempt()) {
             case 1 -> Duration.ofSeconds(5);
             case 2 -> Duration.ofSeconds(30);
             default -> Duration.ofSeconds(120);
         };
-        store.markRetryable(attempt, code, delay);
+        store.markRetryable(claim, code, delay);
     }
 
     private void enqueueCleanup(IndexAttempt attempt, String scope) {

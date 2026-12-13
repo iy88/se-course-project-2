@@ -23,8 +23,9 @@ class IndexExecutorRetryTest {
         for (int attemptNumber = 1; attemptNumber <= 3; attemptNumber++) {
             var store = mock(IndexExecutionStore.class);
             var attempt = attempt(attemptNumber);
-            executor(store).execute(attempt);
-            verify(store).markRetryable(eq(attempt), eq("INDEX_DEPENDENCY_UNAVAILABLE"),
+            var claim = new IndexExecutionStore.Claim(attempt, UUID.randomUUID());
+            executor(store).execute(claim);
+            verify(store).markRetryable(eq(claim), eq("INDEX_DEPENDENCY_UNAVAILABLE"),
                     eq(switch (attemptNumber) {
                         case 1 -> Duration.ofSeconds(5);
                         case 2 -> Duration.ofSeconds(30);
@@ -33,8 +34,9 @@ class IndexExecutorRetryTest {
         }
         var store = mock(IndexExecutionStore.class);
         var attempt = attempt(4);
-        executor(store).execute(attempt);
-        verify(store).markExhausted(attempt, "INDEX_DEPENDENCY_UNAVAILABLE");
+        var claim = new IndexExecutionStore.Claim(attempt, UUID.randomUUID());
+        executor(store).execute(claim);
+        verify(store).markExhausted(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
     }
 
     @SuppressWarnings("unchecked")
