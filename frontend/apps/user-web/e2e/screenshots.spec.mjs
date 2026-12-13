@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import {
   createDiscoveryDouble,
+  cataloguePages,
   pagedCatalogue,
   pagedKeyword,
 } from "./support/fake-discovery-api.mjs";
@@ -210,6 +211,8 @@ test("captures discovery, explore results and failure states", async ({ page }) 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "发现课程" })).toBeVisible();
   await capture(page, "25-home-discovery");
+  await capture(page, "25-home-discovery-narrow", narrow);
+  await page.setViewportSize(desktop);
 
   await page.goto("/courses");
   await page.locator("#course-search-input").fill("图");
@@ -291,13 +294,25 @@ test("captures a signed-in search before and after paging and a filter change", 
   await expect(page.locator(".search-summary")).toContainText("共 14 门课程");
   await capture(page, "39-search-signed-in-page-1");
   await page.getByRole("button", { name: "下一页" }).click();
-  await expect(page.locator(".search-pagination")).toContainText("第 2 页");
+  await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("2");
   await capture(page, "40-search-signed-in-page-2");
 
   // A new filter starts at the first page.
   await page.locator(".filter-options").getByRole("button", { name: "数学基础" }).click();
   await expect(page.locator(".course-card")).toHaveCount(9);
-  await expect(page.locator(".search-pagination")).toContainText("第 1 页");
+  await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("1");
   await capture(page, "41-search-filter-changed");
   await capture(page, "42-search-filter-changed-narrow", narrow);
+});
+
+test("captures five course page shortcuts", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  await createDiscoveryDouble({ catalogue: cataloguePages(65) }).attach(page);
+  await page.goto(`/courses?keyword=${encodeURIComponent(pagedKeyword)}`);
+  await page.getByRole("button", { name: "第 3 页" }).click();
+  await expect(page.getByRole("button", { name: "第 5 页" })).toBeVisible();
+  await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("3");
+  await capture(page, "43-course-pages");
+  await capture(page, "44-course-pages-narrow", narrow);
 });

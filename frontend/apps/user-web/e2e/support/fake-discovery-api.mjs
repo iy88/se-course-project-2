@@ -84,17 +84,20 @@ const courses = [
 export const pagedKeyword = "应用统计";
 
 /** Fourteen courses share a keyword, one page more than the twelve results of a search page. */
-export const pagedCatalogue = Array.from({ length: 14 }, (_, index) =>
-  course(
-    `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
-    `${pagedKeyword}专题 ${index + 1}`,
-    "从数据出发理解统计推断。",
-    categories[1],
-    index < 9 ? ["00000000-0000-4000-8000-000000003004"] : [],
-    "2026-12-08T00:00:00Z",
-    index,
-  ),
-);
+export const pagedCatalogue = cataloguePages(14);
+export function cataloguePages(length) {
+  return Array.from({ length }, (_, index) =>
+    course(
+      `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+      `${pagedKeyword}专题 ${index + 1}`,
+      "从数据出发理解统计推断。",
+      categories[1],
+      index < 9 ? ["00000000-0000-4000-8000-000000003004"] : [],
+      "2026-12-08T00:00:00Z",
+      index,
+    ),
+  );
+}
 
 /** A catalogue entry; tests pass their own list when they need more courses than the default seven. */
 export function course(courseId, name, intro, category, tagIds, firstPublishedAt, studentCount) {

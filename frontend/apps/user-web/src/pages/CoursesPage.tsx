@@ -1,13 +1,6 @@
 import { useInfiniteQuery, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  useEffect,
-  useState,
-  type Dispatch,
-  type FormEvent,
-  type ReactNode,
-  type SetStateAction,
-} from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { CourseCard, type CourseCardModel } from "../components/CourseCard";
 import { protectedQueryKey } from "../identity";
@@ -48,29 +41,37 @@ export function CoursesPage({ category, keyword, tagIds }: Props) {
   const scope = sessionReady
     ? JSON.stringify([identity?.accountId, identity?.session.issuedAt, category, keyword, tagKey])
     : null;
-  const { page, setPage, cursorStack, setCursorStack } = usePaging(scope);
-  const cursor = cursorStack.at(-1);
+  const { page, cursor, goTo } = usePaging(scope);
 
   useEffect(() => {
     setTerm(keyword);
   }, [keyword]);
 
-  const results = useQuery<SearchResponse>({
-    queryKey: identity
-      ? protectedQueryKey(identity, "course-search", category, keyword, tagIds, page)
-      : ["public", "course-search", category, keyword, tagIds, cursor],
-    enabled: sessionReady,
-    queryFn: async () =>
-      authenticated
-        ? api.courses.search({ categoryId: category, tagIds, keyword, page, size: SEARCH_LIMIT })
-        : api.courses.searchPublic({
-            categoryId: category,
-            tagIds,
-            keyword,
-            cursor,
-            limit: SEARCH_LIMIT,
-          }),
+  const filters = { categoryId: category, tagIds, keyword };
+  const publicPage = (position?: string) => ({
+    queryKey: ["public", "course-search", category, keyword, tagIds, position],
+    queryFn: () => api.courses.searchPublic({ ...filters, cursor: position, limit: SEARCH_LIMIT }),
+    staleTime: 30_000,
   });
+  const results = useQuery<SearchResponse>({
+    ...(identity
+      ? {
+          queryKey: protectedQueryKey(identity, "course-search", category, keyword, tagIds, page),
+          queryFn: () => api.courses.search({ ...filters, page, size: SEARCH_LIMIT }),
+        }
+      : publicPage(cursor)),
+    enabled: sessionReady,
+  });
+  // Public results have no total. Read one page ahead to discover the second forward cursor.
+  const nextCursor = results.data?.nextCursor;
+  const ahead = useQuery({
+    ...publicPage(nextCursor),
+    enabled: sessionReady && !authenticated && Boolean(nextCursor),
+    retry: false,
+  });
+  const forward = nextCursor
+    ? [nextCursor, ...(ahead.data?.nextCursor ? [ahead.data.nextCursor] : [])]
+    : [];
 
   const selectedCategory = categories.data?.items.find((item) => item.categoryId === category);
   const items = sessionReady ? (results.data?.items ?? []) : [];
@@ -91,9 +92,9 @@ export function CoursesPage({ category, keyword, tagIds }: Props) {
     updateSearch({ keyword: term.trim() || undefined });
   }
 
-  const hasNext = authenticated
-    ? Boolean(results.data?.hasNext)
-    : Boolean(results.data?.nextCursor);
+  const lastPage = authenticated
+    ? Math.ceil((results.data?.total ?? 0) / SEARCH_LIMIT)
+    : page + forward.length;
 
   return (
     <section className="page course-search-page">
@@ -120,13 +121,9 @@ export function CoursesPage({ category, keyword, tagIds }: Props) {
         authenticated={authenticated}
         pagination={
           <SearchPagination
-            authenticated={authenticated}
             page={page}
-            cursorStack={cursorStack}
-            nextCursor={results.data?.nextCursor}
-            hasNext={hasNext}
-            setPage={setPage}
-            setCursorStack={setCursorStack}
+            lastPage={lastPage}
+            onSelect={(target) => goTo(target, forward)}
           />
         }
       />
@@ -148,18 +145,14 @@ function usePaging(scope: string | null) {
   const current = paging.scope === scope ? paging : first;
   return {
     page: current.page,
-    cursorStack: current.cursorStack,
-    setPage(update: SetStateAction<number>) {
-      setPaging((previous) => ({
-        ...previous,
-        page: typeof update === "function" ? update(previous.page) : update,
-      }));
-    },
-    setCursorStack(update: SetStateAction<string[]>) {
-      setPaging((previous) => ({
-        ...previous,
-        cursorStack: typeof update === "function" ? update(previous.cursorStack) : update,
-      }));
+    cursor: current.cursorStack.at(-1),
+    goTo(target: number, forward: string[]) {
+      const stack = current.cursorStack;
+      const cursorStack =
+        target < current.page
+          ? stack.slice(0, target - 1)
+          : stack.concat(forward.slice(0, target - current.page));
+      setPaging({ scope, page: target, cursorStack });
     },
   };
 }
@@ -492,68 +485,52 @@ function SearchResults({
 }
 
 function SearchPagination({
-  authenticated,
   page,
-  cursorStack,
-  nextCursor,
-  hasNext,
-  setPage,
-  setCursorStack,
+  lastPage,
+  onSelect,
 }: {
-  authenticated: boolean;
   page: number;
-  cursorStack: string[];
-  nextCursor?: string;
-  hasNext: boolean;
-  setPage: Dispatch<SetStateAction<number>>;
-  setCursorStack: Dispatch<SetStateAction<string[]>>;
+  lastPage: number;
+  onSelect: (page: number) => void;
 }) {
+  const start = Math.max(1, page - 2);
+  const end = Math.min(lastPage, page + 2);
   return (
-    <div className="search-pagination">
-      {authenticated ? (
-        <>
+    <nav className="search-pagination" aria-label="课程分页">
+      <button
+        type="button"
+        aria-label="上一页"
+        disabled={page <= 1}
+        onClick={() => onSelect(page - 1)}
+      >
+        <svg aria-hidden="true" viewBox="0 0 20 20">
+          <path d="m12.5 4.5-5.5 5.5 5.5 5.5" />
+        </svg>
+      </button>
+      {Array.from({ length: end - start + 1 }, (_, offset) => {
+        const target = start + offset;
+        return (
           <button
             type="button"
-            className="button button-secondary button-sm"
-            disabled={page <= 1}
-            onClick={() => setPage((value) => Math.max(1, value - 1))}
+            key={target}
+            aria-label={`第 ${target} 页`}
+            aria-current={target === page ? "page" : undefined}
+            onClick={() => onSelect(target)}
           >
-            上一页
+            {target}
           </button>
-          <span>第 {page} 页</span>
-          <button
-            type="button"
-            className="button button-secondary button-sm"
-            disabled={!hasNext}
-            onClick={() => setPage((value) => value + 1)}
-          >
-            下一页
-          </button>
-        </>
-      ) : (
-        <>
-          <button
-            type="button"
-            className="button button-secondary button-sm"
-            disabled={cursorStack.length === 0}
-            onClick={() => setCursorStack((stack) => stack.slice(0, -1))}
-          >
-            上一页
-          </button>
-          <button
-            type="button"
-            className="button button-secondary button-sm"
-            disabled={!hasNext}
-            onClick={() => {
-              if (nextCursor) {
-                setCursorStack((stack) => [...stack, nextCursor]);
-              }
-            }}
-          >
-            下一页
-          </button>
-        </>
-      )}
-    </div>
+        );
+      })}
+      <button
+        type="button"
+        aria-label="下一页"
+        disabled={page >= lastPage}
+        onClick={() => onSelect(page + 1)}
+      >
+        <svg aria-hidden="true" viewBox="0 0 20 20">
+          <path d="m7.5 4.5 5.5 5.5-5.5 5.5" />
+        </svg>
+      </button>
+    </nav>
   );
 }

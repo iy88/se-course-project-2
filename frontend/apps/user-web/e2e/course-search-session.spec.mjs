@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import {
   createDiscoveryDouble,
+  cataloguePages,
   pagedCatalogue,
   pagedKeyword,
 } from "./support/fake-discovery-api.mjs";
@@ -124,4 +125,58 @@ async function searchFromExplore(page, keyword) {
   await page.locator(".explore-panel").getByRole("link", { name: "浏览全部课程" }).click();
   await page.locator("#course-search-input").fill(keyword);
   await page.locator(".course-search-form").getByRole("button", { name: "搜索" }).click();
+}
+
+for (const signedIn of [true, false]) {
+  test(`course page shortcuts and arrows for ${signedIn ? "members" : "visitors"}`, async ({
+    page,
+  }) => {
+    const account = createAccountDouble();
+    if (signedIn) account.signInAs("student@example.test");
+    await account.attach(page);
+    const catalogue = cataloguePages(65);
+    catalogue[24].name += "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    await createDiscoveryDouble({ catalogue }).attach(page);
+    await page.goto(`/courses?keyword=${encodeURIComponent(pagedKeyword)}`);
+    const nav = page.getByRole("navigation", { name: "课程分页" });
+    const numbers = nav.locator("button:not(:has(svg))");
+    const current = nav.locator('[aria-current="page"]');
+    const previous = nav.getByRole("button", { name: "上一页" });
+    const next = nav.getByRole("button", { name: "下一页" });
+    await expect(previous).toBeDisabled();
+    await expect(nav.locator("svg")).toHaveCount(2);
+    await expect(numbers).toHaveText(["1", "2", "3"]);
+    await nav.getByRole("button", { name: "第 3 页" }).click();
+    await expect(current).toHaveText("3");
+    await expect(numbers).toHaveText(["1", "2", "3", "4", "5"]);
+    await expect(page.locator(".course-card-title").first()).toHaveText(catalogue[24].name);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const cards = page.locator(".course-card");
+      await expect
+        .poll(async () =>
+          cards.evaluateAll(
+            ([a, b, c]) =>
+              a.offsetTop === b.offsetTop &&
+              b.offsetLeft > a.offsetLeft &&
+              c.offsetTop > a.offsetTop,
+          ),
+        )
+        .toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      expect(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    await nav.getByRole("button", { name: "第 5 页" }).click();
+    await expect(numbers).toHaveText(["3", "4", "5", "6"]);
+    await next.click();
+    await expect(current).toHaveText("6");
+    await expect(page.locator(".course-card")).toHaveCount(5);
+    await expect(next).toBeDisabled();
+    await previous.click();
+    await expect(current).toHaveText("5");
+    await nav.getByRole("button", { name: "第 3 页" }).click();
+    await expect(page.locator(".course-card-title").first()).toHaveText(catalogue[24].name);
+  });
 }
