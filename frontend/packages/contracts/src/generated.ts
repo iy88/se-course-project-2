@@ -609,8 +609,42 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** ST-05 read aggregate statistics; I02 question count is zero */
+        /** Read platform learning totals and daily activity */
         get: operations["getAdminStatistics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/statistics/objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read cumulative reach and daily visits for one course, section or material */
+        get: operations["getAdminObjectStatistics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/statistics/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read correction metrics and daily submission and reply counts */
+        get: operations["getAdminFeedbackStatistics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2453,45 +2487,86 @@ export interface components {
             uncategorizedQuestions: unknown[];
         };
         AdminLearningStatistics: {
-            object: {
-                /** @enum {string} */
-                objectType: "course" | "section" | "material";
-                /** Format: uuid */
-                objectId: string;
-                studentsTotal: number;
-                visitsInPeriod: number;
-            } | null;
-            feedback: {
-                total: number;
-                pending: number;
-                inProgress: number;
-                replied: number;
-                avgReplySeconds: number | null;
-                disputeCount: number;
-                fallbackCount: number;
-            };
-            learning: {
+            activeStudents: number;
+            courseVisits: number;
+            sectionVisits: number;
+            materialVisits: number;
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            /** Format: date-time */
+            asOf: string;
+            daily: {
+                /** Format: date-time */
+                bucketFrom: string;
+                /** Format: date-time */
+                bucketTo: string;
                 activeStudents: number;
                 courseVisits: number;
                 sectionVisits: number;
                 materialVisits: number;
-                /** @constant */
-                questions: 0;
-            };
-            llm: {
-                prepared: number;
-                calls: number;
-                succeeded: number;
-                failed: number;
-                unknown: number;
-                retried: number;
-                unknownUsage: number;
-                tokensIn: number | null;
-                tokensOut: number | null;
-                totalTokens: number | null;
-            };
+            }[];
+        };
+        AdminObjectStatistics: {
+            /** @enum {string} */
+            objectType: "course" | "section" | "material";
+            /** Format: uuid */
+            objectId: string;
+            studentsTotal: number;
+            visitsInPeriod: number;
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
             /** Format: date-time */
             asOf: string;
+            daily: {
+                /** Format: date-time */
+                bucketFrom: string;
+                /** Format: date-time */
+                bucketTo: string;
+                visits: number;
+            }[];
+        };
+        AdminFeedbackStatistics: {
+            total: number;
+            pending: number;
+            inProgress: number;
+            replied: number;
+            avgReplySeconds: number | null;
+            disputeCount: number;
+            fallbackCount: number;
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            /** Format: date-time */
+            asOf: string;
+            daily: {
+                /** Format: date-time */
+                bucketFrom: string;
+                /** Format: date-time */
+                bucketTo: string;
+                submitted: number;
+                replied: number;
+            }[];
+        };
+        AdminModelDailyUsage: {
+            /** Format: date-time */
+            bucketFrom: string;
+            /** Format: date-time */
+            bucketTo: string;
+            prepared: number;
+            calls: number;
+            succeeded: number;
+            failed: number;
+            unknown: number;
+            retried: number;
+            tokensIn: number | null;
+            tokensOut: number | null;
+            totalTokens: number | null;
+            unknownUsage: number;
         };
         ContentAccountSummary: {
             /** Format: uuid */
@@ -4872,8 +4947,6 @@ export interface operations {
         parameters: {
             query?: {
                 period?: "7d" | "30d";
-                objectType?: "course" | "section" | "material";
-                objectId?: string;
             };
             header?: never;
             path?: never;
@@ -4889,6 +4962,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminLearningStatistics"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAdminObjectStatistics: {
+        parameters: {
+            query: {
+                period?: "7d" | "30d";
+                objectType: "course" | "section" | "material";
+                objectId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminObjectStatistics"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAdminFeedbackStatistics: {
+        parameters: {
+            query?: {
+                period?: "7d" | "30d";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFeedbackStatistics"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -7838,6 +7968,8 @@ export interface operations {
                 model?: string;
                 purpose?: components["schemas"]["ModelCallPurpose"];
                 outcome?: components["schemas"]["ModelCallOutcome"];
+                /** @description Include UTC daily buckets for the same filter. Maximum interval for this option is 31 days. */
+                includeDaily?: boolean;
             };
             header?: never;
             path?: never;
@@ -7879,6 +8011,7 @@ export interface operations {
                         }[];
                         /** Format: date-time */
                         asOf: string;
+                        daily?: components["schemas"]["AdminModelDailyUsage"][];
                     };
                 };
             };

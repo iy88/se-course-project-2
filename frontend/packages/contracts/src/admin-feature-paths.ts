@@ -2,6 +2,9 @@ export const adminFeaturePaths = [
   "/courses",
   "/materials",
   "/feedback",
-  "/model-usage",
   "/statistics",
+  "/statistics/learning",
+  "/statistics/objects",
+  "/statistics/feedback",
+  "/statistics/model-usage",
 ] as const;
