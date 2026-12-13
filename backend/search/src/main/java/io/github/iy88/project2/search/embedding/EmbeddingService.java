@@ -29,9 +29,16 @@ public final class EmbeddingService {
     private final ModelCallRepository calls;
     private final EmbeddingSettings settings;
     private final Clock clock;
+    private final ExecutorService transport;
 
     public EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
             ModelCallRepository calls, EmbeddingSettings settings, Clock clock) {
+        this(model, admission, calls, settings, clock, TRANSPORT);
+    }
+
+    EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
+            ModelCallRepository calls, EmbeddingSettings settings, Clock clock, ExecutorService transport) {
+        this.transport = Objects.requireNonNull(transport);
         this.model = Objects.requireNonNull(model);
         this.admission = Objects.requireNonNull(admission);
         this.calls = Objects.requireNonNull(calls);
@@ -55,7 +62,7 @@ public final class EmbeddingService {
         if (!settings.provider().equals(target.provider()) || !settings.indexPrefix().equals(target.indexPrefix())) {
             throw new IllegalArgumentException("Embedding provider or namespace mismatch");
         }
-        return new EmbeddingService(model, admission, calls, target, clock);
+        return new EmbeddingService(model, admission, calls, target, clock, transport);
     }
 
     /** Sends one provider request for the whole batch. A retry must use a new call ID. */
@@ -101,8 +108,16 @@ public final class EmbeddingService {
                 throw new EmbeddingUnavailable("EMBEDDING_SEND_WINDOW_EXPIRED", null);
             }
             var request = new TextEmbeddingModel.Request(texts, textType, settings.model(), settings.dimensions());
-            task = new ProviderTask(() -> model.embed(request), () -> admission.release(allocated.permitId()));
-            TextEmbeddingModel.Result result = await(TRANSPORT.submit(task), callId, startedAt);
+            var pending = new ProviderTask(() -> model.embed(request), () -> admission.release(allocated.permitId()));
+            Future<TextEmbeddingModel.Result> future;
+            try {
+                future = transport.submit(pending);
+            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                calls.notSent(callId, latency(startedAt), "EMBEDDING_TRANSPORT_REJECTED");
+                throw new EmbeddingUnavailable("EMBEDDING_TRANSPORT_REJECTED", rejected);
+            }
+            task = pending;
+            TextEmbeddingModel.Result result = await(future, callId, startedAt);
             List<float[]> vectors = validate(result, texts.size());
             calls.finish(callId, ModelUsagePort.Outcome.SUCCEEDED, clock.instant(), latency(startedAt),
                     settings.dimensions(), result.promptTokens(), null, result.totalTokens(), result.requestId(),

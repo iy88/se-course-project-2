@@ -29,6 +29,20 @@ class EmbeddingServiceTest {
     private final FakeModel model = new FakeModel();
 
     @Test
+    void releasesPermitIfTheTransportRejectsTheTask() {
+        try (var transport = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            transport.shutdown();
+            var service = new EmbeddingService(model, admission, repository, SETTINGS,
+                    Clock.fixed(NOW, ZoneOffset.UTC), transport);
+            assertThatThrownBy(() -> service.embed(attempt, call, null, ModelUsagePort.Purpose.SEARCH_QUERY,
+                    TextEmbeddingModel.TextType.QUERY, List.of("查询")))
+                    .isInstanceOf(EmbeddingUnavailable.class).hasMessageContaining("EMBEDDING_TRANSPORT_REJECTED");
+            assertThat(repository.notSent).isTrue();
+            assertThat(admission.released()).isTrue();
+        }
+    }
+
+    @Test
     void sendsOneBatchAndKeepsProviderUsage() {
         model.result = new TextEmbeddingModel.Result("provider-1", 27L, 27L,
                 List.of(new TextEmbeddingModel.Item(0, new float[] {1, 2, 3}),
