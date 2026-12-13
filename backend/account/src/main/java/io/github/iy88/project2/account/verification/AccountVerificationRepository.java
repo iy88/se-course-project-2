@@ -238,7 +238,8 @@ public class AccountVerificationRepository {
     /**
      * Settles the attempt that still owns the claim. The claim identifier, not the lease deadline,
      * decides the owner: a lease that expired without a takeover must still settle here, otherwise the
-     * retry of a failed send would never be registered.
+     * retry of a failed send would never be registered. An attempt that finishes after the credential
+     * expired is not settled, so the caller reports STALE and the row keeps its claimed state.
      */
     public boolean finishDelivery(UUID id, UUID attempt, boolean sent, Instant now) {
         return entities.createQuery("""
@@ -250,7 +251,8 @@ public class AccountVerificationRepository {
                     entity.nextDeliveryAt = :nextDeliveryAt
                 WHERE entity.id = :id AND entity.deliveryAttemptId = :attempt
                   AND entity.consumedAt IS NULL AND entity.revokedAt IS NULL
-                """).setParameter("deliveredAt", sent ? now : null)
+                  AND entity.expiresAt > :now
+                """).setParameter("now", now).setParameter("deliveredAt", sent ? now : null)
                 .setParameter("sent", sent)
                 .setParameter("nextDeliveryAt", now.plusSeconds(30))
                 .setParameter("id", id)

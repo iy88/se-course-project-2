@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -144,19 +145,43 @@ class AccountDeliveryLeaseIT {
     }
 
     @Test
-    void failedSendAfterTheCredentialExpiresEndsTheDelivery() throws Exception {
+    void failedSendAfterTheCredentialExpiresIsStaleAndLeavesTheClaim() throws Exception {
         try (var fixture = SessionTestFixture.accountLifecycle()) {
             UUID verification = issue(fixture);
+            var claimed = new AtomicReference<DeliveryRow>();
             var mailer = delivery(fixture, (recipient, subject, body) -> {
-                fixture.clock.tick(Duration.ofMinutes(11));
+                claimed.set(delivery(fixture, verification));
+                // Finish exactly at expiresAt to prove the settlement requires expiresAt > now.
+                fixture.clock.tick(Duration.ofMinutes(10));
                 throw new IllegalStateException("Synthetic stalled transport failure");
             });
 
-            assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.STALE);
 
+            assertThat(claimed.get().claim()).isNotNull();
+            assertThat(claimed.get().protectedCode()).isNotNull();
+            assertThat(delivery(fixture, verification)).isEqualTo(claimed.get());
+            assertThat(retries(fixture, verification)).isZero();
+        }
+    }
+
+    @Test
+    void acceptedSendAfterTheCredentialExpiresIsStaleAndNotDelivered() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID verification = issue(fixture);
+            var claimed = new AtomicReference<DeliveryRow>();
+            var mailer = delivery(fixture, (recipient, subject, body) -> {
+                claimed.set(delivery(fixture, verification));
+                fixture.clock.tick(Duration.ofMinutes(11));
+            });
+
+            assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.STALE);
+
+            assertThat(claimed.get().claim()).isNotNull();
             var row = delivery(fixture, verification);
-            assertThat(row.claim()).isNull();
+            assertThat(row).isEqualTo(claimed.get());
             assertThat(row.deliveredAt()).isNull();
+            assertThat(row.protectedCode()).isNotNull();
             assertThat(retries(fixture, verification)).isZero();
         }
     }
