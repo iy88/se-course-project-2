@@ -245,8 +245,20 @@ class AdminInvitationConcurrencyIT {
             var enrollment = fixture.bean(AccountEnrollment.class);
             String email = "reinvite-unexpired@example.test";
             var invitation = enrollment.inviteTeacher(admin, email);
+            var stored = fixture.jdbc().queryForMap("""
+                    SELECT created_at, expires_at FROM public.account_invitation WHERE id = ?
+                    """, invitation.invitationId());
+            var repeated = enrollment.inviteTeacher(admin, email);
 
-            assertThat(enrollment.inviteTeacher(admin, email)).isEqualTo(invitation);
+            assertThat(repeated.invitationId()).isEqualTo(invitation.invitationId());
+            assertThat(repeated.email()).isEqualTo(invitation.email());
+            assertThat(repeated.invitationStatus()).isEqualTo(invitation.invitationStatus());
+            assertThat(repeated.cancellable()).isEqualTo(invitation.cancellable());
+            assertThat(repeated.acceptedAt()).isEqualTo(invitation.acceptedAt());
+            assertThat(repeated.acceptedAccountId()).isEqualTo(invitation.acceptedAccountId());
+            // The first call can return nanoseconds; PostgreSQL stores microseconds.
+            assertThat(repeated.createdAt()).isEqualTo(((Timestamp) stored.get("created_at")).toInstant());
+            assertThat(repeated.expiresAt()).isEqualTo(((Timestamp) stored.get("expires_at")).toInstant());
             assertThat(queuedMail(fixture, invitation.invitationId())).isEqualTo(1);
         }
     }
