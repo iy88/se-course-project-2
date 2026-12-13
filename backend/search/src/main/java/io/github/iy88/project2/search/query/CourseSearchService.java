@@ -33,6 +33,9 @@ import java.util.function.LongSupplier;
  * for the whole search scope; later pages read that snapshot and only recheck the courses of the
  * requested page. The snapshot records the index generation and revision it was built from, so an
  * index update makes the scope a cache miss instead of serving a ranking over the previous index.
+ * A valid same-scope id whose snapshot expired or was evicted is also a normal cache miss: the
+ * service reuses the newest publication or rebuilds and publishes a fresh id, so callers never have
+ * to retry by hand. Only an id that is unsigned, forged or bound to another scope is expired.
  * The directory path for an empty keyword keeps its own pagination.
  */
 public final class CourseSearchService {
@@ -46,10 +49,11 @@ public final class CourseSearchService {
     private final GenerationReader generations;
     private final SearchSnapshotStore snapshots;
     private final LongSupplier indexRevisions;
+    private final SearchIdCodec searchIds;
 
     public CourseSearchService(CoursePorts courses, MaterialPorts materials, EmbeddingService embeddings,
             SearchProjection projection, ActiveScopeReader scopes, GenerationReader generations,
-            SearchSnapshotStore snapshots, LongSupplier indexRevisions) {
+            SearchSnapshotStore snapshots, LongSupplier indexRevisions, SearchIdCodec searchIds) {
         this.courses = courses;
         this.embeddings = embeddings;
         this.projection = projection;
@@ -58,6 +62,7 @@ public final class CourseSearchService {
         this.generations = generations;
         this.snapshots = snapshots;
         this.indexRevisions = Objects.requireNonNull(indexRevisions, "indexRevisions");
+        this.searchIds = Objects.requireNonNull(searchIds, "searchIds");
     }
 
     /** Empty-keyword public directory: cursor pagination, never a snapshot. */
@@ -81,8 +86,9 @@ public final class CourseSearchService {
 
     /**
      * Keyword search for anonymous callers. Without a search id the first page of the scope builds or
-     * reuses the snapshot; with an id the exact same-scope snapshot is read and the page rechecked,
-     * never recomputed, unless the index moved past the recorded revision.
+     * reuses the snapshot; with a valid same-scope id the exact snapshot is read and the page
+     * rechecked. An expired or evicted snapshot, or one from an older index version, transparently
+     * reuses the newest publication or rebuilds and returns the new id.
      */
     public PublicSearchPage publicSearch(UUID categoryId, List<UUID> tagIds, String keyword, int page, int size,
             UUID searchId) {
@@ -132,15 +138,13 @@ public final class CourseSearchService {
      * Resolves and checks one requested page. The index version is read before and after both a build
      * and a page recheck; one change is retried once with a fresh snapshot, while a scope that keeps
      * moving fails closed instead of returning a page from a different index version. A page that no
-     * longer matches at the same version invalidates exactly the snapshot it was read from, so the
-     * next search cannot reuse it.
+     * longer matches at the same version invalidates exactly the snapshot it was read from and is
+     * rebuilt once, for id-carrying and id-less requests alike.
      */
     private PageData page(SearchRequest query, UUID searchId, int page, int size) {
         Resolved resolved = resolve(query, searchId);
-        boolean rebuiltWithoutId = false;
         for (int attempt = 0; attempt < SEARCH_ATTEMPTS; attempt++) {
-            PageAttempt outcome = attemptPage(query, searchId, page, size, resolved, rebuiltWithoutId,
-                    attempt + 1 < SEARCH_ATTEMPTS);
+            PageAttempt outcome = attemptPage(query, resolved, page, size, attempt + 1 < SEARCH_ATTEMPTS);
             if (outcome.data() != null) {
                 return outcome.data();
             }
@@ -148,19 +152,18 @@ public final class CourseSearchService {
                 break;
             }
             resolved = outcome.resolved();
-            rebuiltWithoutId = outcome.rebuiltWithoutId();
         }
         throw new SearchExceptions.SearchUnavailable();
     }
 
     /** Runs one page attempt against the resolved scope. */
-    private PageAttempt attemptPage(SearchRequest query, UUID searchId, int page, int size, Resolved resolved,
-            boolean rebuiltWithoutId, boolean canRetry) {
+    private PageAttempt attemptPage(SearchRequest query, Resolved resolved, int page, int size,
+            boolean canRetry) {
         Version before = version();
         if (!resolved.matches(before)) {
-            // The version moved since resolve. The old id belongs to the previous version, so the
-            // retry resolves the scope from its current publication instead of requiring that id.
-            return retry(query, canRetry, rebuiltWithoutId);
+            // The version moved since resolve. The retry resolves the scope from its current
+            // publication instead of requiring the previously issued id.
+            return retry(query, canRetry);
         }
         SnapshotWindow window = SnapshotWindow.of(page, size, resolved.snapshot().items().size());
         try {
@@ -168,52 +171,56 @@ public final class CourseSearchService {
                 verifyPage(resolved.snapshot(), window, query);
             }
         } catch (SearchExceptions.SearchSnapshotExpired expired) {
-            return failedRecheck(query, resolved, before, searchId, rebuiltWithoutId, canRetry, expired);
+            return failedRecheck(query, resolved, before, canRetry);
         }
         Version after = version();
         if (sameVersion(before, after) && resolved.matches(after)) {
             return PageAttempt.success(new PageData(resolved, window));
         }
-        return retry(query, canRetry, rebuiltWithoutId);
+        return retry(query, canRetry);
     }
 
     /**
      * Handles a page recheck that dropped a course. A moved index version is retried against the
-     * current index and never turns the caller's old id into a 410; a same-version failure invalidates
-     * exactly the snapshot it was read from and rebuilds once for an id-less search.
+     * current index; a same-version source takedown or material change invalidates exactly the
+     * snapshot it was read from and rebuilds once.
      */
-    private PageAttempt failedRecheck(SearchRequest query, Resolved resolved, Version before, UUID searchId,
-            boolean rebuiltWithoutId, boolean canRetry, SearchExceptions.SearchSnapshotExpired expired) {
+    private PageAttempt failedRecheck(SearchRequest query, Resolved resolved, Version before,
+            boolean canRetry) {
         if (!sameVersion(before, version())) {
-            return retry(query, canRetry, rebuiltWithoutId);
+            return retry(query, canRetry);
         }
         snapshots.invalidate(resolved.fingerprint(), resolved.snapshot().searchId());
-        if (searchId != null || rebuiltWithoutId) {
-            throw expired;
-        }
-        return retry(query, canRetry, true);
+        return retry(query, canRetry);
     }
 
-    private PageAttempt retry(SearchRequest query, boolean canRetry, boolean rebuiltWithoutId) {
-        return canRetry ? PageAttempt.retry(resolve(query, null), rebuiltWithoutId) : PageAttempt.stop();
+    private PageAttempt retry(SearchRequest query, boolean canRetry) {
+        return canRetry ? PageAttempt.retry(resolve(query, null)) : PageAttempt.stop();
     }
 
-    /** Finds the current snapshot of a scope, using the exact id when it is still on the same index. */
+    /**
+     * Finds the current snapshot of a scope. A supplied id must first be signed for this exact scope;
+     * a valid id then reads its exact snapshot when that snapshot is still on the current index.
+     * Every other case is a normal cache miss that reuses the newest publication or rebuilds.
+     */
     private Resolved resolve(SearchRequest query, UUID searchId) {
-        String fingerprint = SearchFingerprint.of(query.categoryId(), query.tags(), query.keyword(),
-                query.authenticated());
+        String fingerprint = searchIds.storageScope(SearchFingerprint.of(
+                query.categoryId(), query.tags(), query.keyword(), query.authenticated()));
         if (searchId == null) {
             // firstSearch reads the version once; an extra read here would only be discarded.
             return firstSearch(query, fingerprint);
         }
-        Version version = version();
-        SearchSnapshotStore.Snapshot exact = snapshots.findById(fingerprint, searchId)
-                .orElseThrow(SearchExceptions.SearchSnapshotExpired::new);
-        if (matches(exact, version)) {
-            return new Resolved(exact, fingerprint, false);
+        if (!searchIds.accepts(fingerprint, searchId)) {
+            // Only a valid id for this scope may trigger a recall; forged or cross-scope ids fail 410.
+            throw new SearchExceptions.SearchSnapshotExpired();
         }
-        // The index moved since this id was published. Reuse a newer publication of the same scope or
-        // build one; the old record stays readable for callers that still hold its id only for reads.
+        Version version = version();
+        Optional<SearchSnapshotStore.Snapshot> exact = snapshots.findById(fingerprint, searchId);
+        if (exact.isPresent() && matches(exact.get(), version)) {
+            return new Resolved(exact.get(), fingerprint, false);
+        }
+        // An accepted id whose snapshot expired, was evicted or belongs to an older index version is
+        // a cache miss. Reuse the newest publication of the scope or build and publish a new id.
         return firstSearch(query, fingerprint);
     }
 
@@ -265,8 +272,8 @@ public final class CourseSearchService {
     private Built publish(String fingerprint, Version version, List<SearchCandidate> verified) {
         List<SearchCandidate> items = verified.stream().limit(SNAPSHOT_LIMIT).map(CourseSearchService::compact)
                 .toList();
-        SearchSnapshotStore.Snapshot candidate = new SearchSnapshotStore.Snapshot(UUID.randomUUID(), items,
-                version.revision(), version.generation().generation());
+        SearchSnapshotStore.Snapshot candidate = new SearchSnapshotStore.Snapshot(searchIds.issue(fingerprint),
+                items, version.revision(), version.generation().generation());
         SearchSnapshotStore.Snapshot published = snapshots.publish(fingerprint, candidate);
         return new Built(published, fingerprint, candidate.searchId().equals(published.searchId()));
     }
@@ -512,17 +519,17 @@ public final class CourseSearchService {
     }
 
     /** One page attempt's outcome: the checked page, the next resolved scope, or a terminal stop. */
-    private record PageAttempt(PageData data, Resolved resolved, boolean rebuiltWithoutId) {
+    private record PageAttempt(PageData data, Resolved resolved) {
         private static PageAttempt success(PageData data) {
-            return new PageAttempt(data, null, false);
+            return new PageAttempt(data, null);
         }
 
-        private static PageAttempt retry(Resolved resolved, boolean rebuiltWithoutId) {
-            return new PageAttempt(null, resolved, rebuiltWithoutId);
+        private static PageAttempt retry(Resolved resolved) {
+            return new PageAttempt(null, resolved);
         }
 
         private static PageAttempt stop() {
-            return new PageAttempt(null, null, false);
+            return new PageAttempt(null, null);
         }
 
         private boolean retryable() {

@@ -535,24 +535,66 @@ class CourseSearchServiceTest {
     }
 
     @Test
-    void expiredSnapshotRequiresANewSearchAndNeverRecomputes() {
+    void anExpiredSameScopeIdRebuildsPageTwoAndThenBothIdsReuseItWithoutRecall() {
         var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        ranked(fixture, courseA, contentA, "a", courseB, contentB, "b");
+        var first = fixture.service.publicSearch(null, null, "图", 1, 1, null);
+        assertThat(first.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
         fixture.snapshots.expireAll();
+        // The rebuild reads the current catalog, so the new page two differs from the expired one.
+        ranked(fixture, courseB, contentB, "b", courseA, contentA, "a");
 
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 2, 1, first.searchId()))
-                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
-        assertThat(fixture.model.calls).isEqualTo(1);
-        assertThat(fixture.courses.browseCalls).isEqualTo(1);
+        var second = fixture.service.publicSearch(null, null, "图", 2, 1, first.searchId());
+
+        assertThat(second.searchId()).isNotEqualTo(first.searchId());
+        assertThat(second.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
+        assertThat(fixture.model.calls).isEqualTo(2);
+        assertThat(fixture.projection.queries).hasSize(8);
+        var byOldId = fixture.service.publicSearch(null, null, "图", 2, 1, first.searchId());
+        var byNewId = fixture.service.publicSearch(null, null, "图", 2, 1, second.searchId());
+
+        assertThat(byOldId.searchId()).isEqualTo(second.searchId());
+        assertThat(byNewId.searchId()).isEqualTo(second.searchId());
+        assertThat(byOldId.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
+        assertThat(byNewId.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseA);
+        assertThat(fixture.model.calls).isEqualTo(2);
+        assertThat(fixture.projection.queries).hasSize(8);
     }
 
     @Test
-    void anotherFilterCannotReadASnapshotBuiltForTheOriginalFilter() {
+    void anIdCannotCrossItsScopeEvenWhenTheSnapshotExpired() {
         var fixture = fixture();
         var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.snapshots.expireAll();
+        int queries = fixture.projection.queries.size();
 
         assertThatThrownBy(() -> fixture.service.publicSearch(CATEGORY, null, "图", 1, 10, first.searchId()))
                 .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
+        assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "图", 1, 10, first.searchId()))
+                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
+        assertThat(fixture.model.calls).isEqualTo(1);
+        assertThat(fixture.projection.queries).hasSize(queries);
+    }
+
+    @Test
+    void redisFailureOnAValidIdIsUnavailable() {
+        var fixture = fixture();
+        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
+        fixture.snapshots.fail();
+
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, first.searchId()))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        assertThat(fixture.model.calls).isEqualTo(1);
+    }
+
+    @Test
+    void anUnsignedIdIsRejectedWithoutReuseOrRecall() {
+        var fixture = fixture();
+
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, new UUID(0L, 0L)))
+                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
+        assertThat(fixture.model.calls).isZero();
+        assertThat(fixture.projection.queries).isEmpty();
     }
 
     @Test
@@ -567,31 +609,18 @@ class CourseSearchServiceTest {
     }
 
     @Test
-    void anInvalidCourseOnThePageExpiresTheWholeSnapshot() {
+    void aSameVersionCourseTakedownInvalidatesTheExactSnapshotAndRebuildsOnce() {
         var fixture = fixture();
         var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
         fixture.courses.takeOffline(courseA);
 
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, first.searchId()))
-                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
-        assertThat(fixture.model.calls).isEqualTo(1);
-    }
+        var rebuilt = fixture.service.publicSearch(null, null, "图", 1, 10, first.searchId());
 
-    @Test
-    void aFailedPageWithAnIdInvalidatesTheExactSnapshotBeforeExpiring() {
-        var fixture = fixture();
-        var first = fixture.service.publicSearch(null, null, "图", 1, 10, null);
-        fixture.courses.takeOffline(courseA);
-
-        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10, first.searchId()))
-                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
-
-        assertThat(fixture.snapshots.invalidations()).isEqualTo(1);
-        assertThat(fixture.model.calls).isEqualTo(1);
-        var rebuilt = fixture.service.publicSearch(null, null, "图", 1, 10, null);
         assertThat(rebuilt.searchId()).isNotEqualTo(first.searchId());
         assertThat(rebuilt.items()).extracting(SearchDtos.PublicCourse::courseId).containsExactly(courseB);
+        assertThat(fixture.snapshots.invalidations()).isEqualTo(1);
         assertThat(fixture.model.calls).isEqualTo(2);
+        assertThat(fixture.projection.queries).hasSize(8);
     }
 
     @Test
@@ -809,16 +838,19 @@ class CourseSearchServiceTest {
     }
 
     @Test
-    void aReplacedMaterialVersionExpiresThePage() {
+    void aHiddenMaterialInvalidatesTheExactSnapshotAndRebuildsOnce() {
         var fixture = fixture();
         fixture.projection.materialOnly = true;
         var first = fixture.service.sessionSearch(null, null, "资料", 1, 10, null);
         assertThat(first.items()).isNotEmpty();
-        fixture.materials.afterRecall = List.of(new MaterialPorts.ActiveMaterial(material, UUID.randomUUID(), 1,
-                2, "sha256:other", "讲义"));
+        fixture.materials.afterRecall = List.of();
 
-        assertThatThrownBy(() -> fixture.service.sessionSearch(null, null, "资料", 1, 10, first.searchId()))
-                .isInstanceOf(SearchExceptions.SearchSnapshotExpired.class);
+        var rebuilt = fixture.service.sessionSearch(null, null, "资料", 1, 10, first.searchId());
+
+        assertThat(rebuilt.searchId()).isNotEqualTo(first.searchId());
+        assertThat(rebuilt.items()).isEmpty();
+        assertThat(fixture.snapshots.invalidations()).isEqualTo(1);
+        assertThat(fixture.model.calls).isEqualTo(2);
     }
 
     @Test
@@ -859,6 +891,16 @@ class CourseSearchServiceTest {
 
     private static final IndexGeneration GENERATION = new IndexGeneration("gtest", "model", 3,
             "rag-chunks-gtest-gtest", "ACTIVE");
+    private static final String SEARCH_ID_KEY = "course-search-test-signing-key-0123456789";
+
+    private static void ranked(Fixture fixture, UUID firstCourse, UUID firstContent, String firstId,
+            UUID secondCourse, UUID secondContent, String secondId) {
+        fixture.projection.legs.put("COURSE_METADATA bm25", limit -> List.of(
+                hit("COURSE_METADATA", firstCourse, firstContent, null, 0.9, firstId),
+                hit("COURSE_METADATA", secondCourse, secondContent, null, 0.8, secondId)));
+        fixture.projection.legs.put("COURSE_OUTLINE bm25", limit -> List.of());
+        fixture.projection.legs.put("COURSE_METADATA knn", limit -> List.of());
+    }
 
     private Fixture fixture() {
         return fixture(scopes -> { }, () -> GENERATION);
@@ -907,7 +949,8 @@ class CourseSearchServiceTest {
                 Clock.fixed(NOW, ZoneOffset.UTC));
         var snapshots = new FakeSnapshotStore();
         var service = new CourseSearchService(courses, materials, embedding, projection, scopes,
-                (GenerationReader) () -> java.util.Optional.of(generation.get()), snapshots, revision::get);
+                (GenerationReader) () -> java.util.Optional.of(generation.get()), snapshots, revision::get,
+                new SearchIdCodec(SEARCH_ID_KEY));
         return new Fixture(service, courses, materials, projection, model, snapshots, revision);
     }
 

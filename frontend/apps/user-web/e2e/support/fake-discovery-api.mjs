@@ -273,14 +273,24 @@ function buildSnapshot(context, keyword, query, authenticated) {
   };
 }
 
-function sameSnapshot(snapshot, keyword, query, authenticated) {
+function sameSnapshot(scope, keyword, query, authenticated) {
   return (
-    snapshot.authenticated === authenticated &&
-    snapshot.keyword === keyword &&
-    snapshot.categoryId === query.categoryId &&
-    snapshot.tagIds.length === query.tagIds.length &&
-    snapshot.tagIds.every((tagId, index) => tagId === query.tagIds[index])
+    scope.authenticated === authenticated &&
+    scope.keyword === keyword &&
+    scope.categoryId === query.categoryId &&
+    scope.tagIds.length === query.tagIds.length &&
+    scope.tagIds.every((tagId, index) => tagId === query.tagIds[index])
   );
+}
+
+/** Keeps only the scope of a ranking whose cache entry expired or was evicted. */
+function expiredScope(snapshot) {
+  return {
+    authenticated: snapshot.authenticated,
+    keyword: snapshot.keyword,
+    categoryId: snapshot.categoryId,
+    tagIds: snapshot.tagIds,
+  };
 }
 
 function activateSnapshot(context, keyword, query, authenticated) {
@@ -294,8 +304,19 @@ function resolveSnapshot(context, keyword, query, authenticated) {
     context.rotateOnNextSearch = false;
     return activateSnapshot(context, keyword, query, authenticated);
   }
-  let snapshot = context.snapshots.get(query.searchId);
-  if (!snapshot || !sameSnapshot(snapshot, keyword, query, authenticated)) {
+  const snapshot = context.snapshots.get(query.searchId);
+  if (!snapshot) {
+    const expiredEntry = context.expiredSnapshots.get(query.searchId);
+    if (!expiredEntry || !sameSnapshot(expiredEntry, keyword, query, authenticated)) {
+      return undefined;
+    }
+    // An expired or evicted ranking is a cache miss, not a client error: rebuild the ranking
+    // for the same identity and filters, then answer the requested page under a new id.
+    context.expiredSnapshots.delete(query.searchId);
+    context.rotateOnNextSearch = false;
+    return activateSnapshot(context, keyword, query, authenticated);
+  }
+  if (!sameSnapshot(snapshot, keyword, query, authenticated)) {
     return undefined;
   }
   if (context.rotateOnNextSearch) {
@@ -303,7 +324,7 @@ function resolveSnapshot(context, keyword, query, authenticated) {
     // holding it is still answered from the new ranking and learns the new id from the page.
     context.rotateOnNextSearch = false;
     context.snapshots.clear();
-    snapshot = activateSnapshot(context, keyword, query, authenticated);
+    return activateSnapshot(context, keyword, query, authenticated);
   }
   return snapshot;
 }
@@ -455,6 +476,7 @@ export function createDiscoveryDouble({ empty = false, catalogue = courses } = {
   const context = {
     availableCourses: empty ? [] : catalogue,
     snapshots: new Map(),
+    expiredSnapshots: new Map(),
     searchSequence: 0,
     nextDelayMs: 0,
     rotateOnNextSearch: false,
@@ -479,8 +501,19 @@ export function createDiscoveryDouble({ empty = false, catalogue = courses } = {
       context.nextDelayMs = milliseconds;
     },
     expireSearches() {
-      context.rotateOnNextSearch = false;
+      // Simulate the Redis TTL or an eviction: the scope stays verifiable, but the ranking must
+      // be rebuilt on the next request instead of rejecting the page with 410.
+      for (const snapshot of context.snapshots.values()) {
+        context.expiredSnapshots.set(snapshot.searchId, expiredScope(snapshot));
+      }
       context.snapshots.clear();
+      context.rotateOnNextSearch = false;
+    },
+    /** Simulates a forged or deleted id, which remains the only 410 path. */
+    invalidateSearches() {
+      context.snapshots.clear();
+      context.expiredSnapshots.clear();
+      context.rotateOnNextSearch = false;
     },
     reindex(nextCatalogue = context.availableCourses) {
       context.availableCourses = nextCatalogue;

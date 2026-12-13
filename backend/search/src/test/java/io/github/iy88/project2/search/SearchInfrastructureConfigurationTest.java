@@ -22,7 +22,8 @@ class SearchInfrastructureConfigurationTest {
         "DASHSCOPE_EMBEDDING_MODEL=synthetic", "ELASTICSEARCH_INDEX_PREFIX=rag-chunks-gtest-",
         "EMBEDDING_DIMENSIONS=3", "EMBEDDING_CALL_TIMEOUT_MS=500", "EMBEDDING_QUOTA_GROUP=test",
         "EMBEDDING_REQUESTS_PER_MINUTE=10", "EMBEDDING_INPUT_UNITS_PER_MINUTE=1000",
-        "EMBEDDING_MAX_IN_FLIGHT=1", "REDIS_NAMESPACE=project2:test"
+        "EMBEDDING_MAX_IN_FLIGHT=1", "REDIS_NAMESPACE=project2:test",
+        "SESSION_ENTRY_SIGNING_KEY=synthetic-search-id-signing-key-0123456789"
     };
 
     @Test
@@ -35,7 +36,8 @@ class SearchInfrastructureConfigurationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"DASHSCOPE_API_KEY", "EMBEDDING_QUOTA_GROUP", "EMBEDDING_REQUESTS_PER_MINUTE",
-        "EMBEDDING_INPUT_UNITS_PER_MINUTE", "EMBEDDING_MAX_IN_FLIGHT", "EMBEDDING_CALL_TIMEOUT_MS"})
+        "EMBEDDING_INPUT_UNITS_PER_MINUTE", "EMBEDDING_MAX_IN_FLIGHT", "EMBEDDING_CALL_TIMEOUT_MS",
+        "SESSION_ENTRY_SIGNING_KEY"})
     void refusesStartupWhenRequiredSettingsAreMissingOrBlank(String key) {
         var remaining = Arrays.stream(SETTINGS).filter(setting -> !setting.startsWith(key + "="))
                 .toArray(String[]::new);

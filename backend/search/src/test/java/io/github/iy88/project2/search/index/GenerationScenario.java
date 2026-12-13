@@ -22,6 +22,7 @@ import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import io.github.iy88.project2.search.embedding.EmbeddingUnavailable;
 import io.github.iy88.project2.search.embedding.ModelCallRepository;
 import io.github.iy88.project2.search.query.CourseSearchService;
+import io.github.iy88.project2.search.query.SearchIdCodec;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import java.time.Clock;
 import java.time.Instant;
@@ -38,6 +39,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 final class GenerationScenario {
+    private static final String SEARCH_ID_KEY = "generation-scenario-search-id-key-0123456789";
     private final String prefix = "rag-chunks-g" + UUID.randomUUID() + "-";
     private final UUID course = UUID.randomUUID();
     private final UUID content = UUID.randomUUID();
@@ -163,7 +165,7 @@ final class GenerationScenario {
             }
         };
         return new CourseSearchService(courses, null, embedding, projection, attempts, generations, snapshots,
-                attempts::indexRevision);
+                attempts::indexRevision, new SearchIdCodec(SEARCH_ID_KEY));
     }
 
     private IndexAttempt emptyMaterial() {

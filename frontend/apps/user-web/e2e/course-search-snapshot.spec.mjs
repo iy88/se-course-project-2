@@ -111,7 +111,57 @@ for (const signedIn of [true, false]) {
     expect(searches[2].searchParams.get("limit")).toBeNull();
   });
 
-  test(`${signedIn ? "signed-in" : "anonymous"} searches again after the snapshot expires`, async ({
+  test(`${signedIn ? "signed-in" : "anonymous"} rebuilds an expired snapshot on the requested page and keeps its new id`, async ({
+    page,
+  }) => {
+    const account = createAccountDouble();
+    if (signedIn) account.signInAs("student@example.test");
+    await account.attach(page);
+    const discovery = createDiscoveryDouble({ catalogue: cataloguePages(65) });
+    await discovery.attach(page);
+    const searches = collectCourseSearches(page);
+    const endpoint = signedIn ? "/api/v1/courses" : "/api/v1/public/courses";
+
+    await page.goto(keywordUrl);
+    const cards = page.locator(".course-card");
+    const currentPage = page.locator('.search-pagination [aria-current="page"]');
+    await expect(cards).toHaveCount(12);
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(currentPage).toHaveText("2");
+    await expect.poll(() => searches.length).toBe(2);
+    const expiredId = searches[1].searchParams.get("searchId");
+    expect(expiredId).toMatch(uuidPattern);
+
+    discovery.expireSearches();
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(currentPage).toHaveText("3");
+    await expect(cards).toHaveCount(12);
+    await expect(page.locator(".course-card-title").first()).toHaveText("应用统计专题 25");
+    await expect.poll(() => searches.length).toBe(3);
+    // The expired id is sent once. Its response rebuilds the ranking for the same scope and
+    // returns page three under a new id, which is adopted without another request.
+    expect(searches[2].pathname).toBe(endpoint);
+    expect(searches[2].searchParams.get("searchId")).toBe(expiredId);
+    expect(searches[2].searchParams.get("page")).toBe("3");
+    await page.waitForTimeout(250);
+    expect(searches).toHaveLength(3);
+    expect(page.getByRole("button", { name: "重新搜索" })).toHaveCount(0);
+    const rebuiltId = discovery.latestSearchId();
+    expect(rebuiltId).toMatch(uuidPattern);
+    expect(rebuiltId).not.toBe(expiredId);
+
+    // The next page continues with the rebuilt id instead of asking for page three again.
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(currentPage).toHaveText("4");
+    await expect.poll(() => searches.length).toBe(4);
+    await expect(page.locator(".course-card-title").first()).toHaveText("应用统计专题 37");
+    expect(searches[3].searchParams.get("page")).toBe("4");
+    expect(searches[3].searchParams.get("searchId")).toBe(rebuiltId);
+    await page.waitForTimeout(250);
+    expect(searches).toHaveLength(4);
+  });
+
+  test(`${signedIn ? "signed-in" : "anonymous"} rejects an invalid snapshot id with 410`, async ({
     page,
   }) => {
     const account = createAccountDouble();
@@ -127,34 +177,29 @@ for (const signedIn of [true, false]) {
     await page.getByRole("button", { name: "下一页" }).click();
     await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("2");
     await expect.poll(() => searches.length).toBe(2);
-    const expiredId = searches[1].searchParams.get("searchId");
-    expect(expiredId).toMatch(uuidPattern);
+    const invalidId = searches[1].searchParams.get("searchId");
+    expect(invalidId).toMatch(uuidPattern);
 
-    discovery.expireSearches();
+    // Forgetting the id, unlike expiring its ranking, leaves nothing to rebuild from.
+    discovery.invalidateSearches();
     await page.getByRole("button", { name: "下一页" }).click();
     await expect(page.getByText("搜索结果已失效，请重新搜索")).toBeVisible();
     await expect(page.getByRole("button", { name: "重新搜索" })).toBeVisible();
     await expect.poll(() => searches.length).toBe(3);
-    expect(searches[2].searchParams.get("searchId")).toBe(expiredId);
-    // A 410 is not retried silently with a new snapshot.
+    expect(searches[2].searchParams.get("searchId")).toBe(invalidId);
     await page.waitForTimeout(250);
+    // A 410 is not retried silently with a new snapshot.
     expect(searches).toHaveLength(3);
 
     await page.getByRole("button", { name: "重新搜索" }).click();
     await expect(cards).toHaveCount(12);
     await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("1");
     await expect.poll(() => searches.length).toBe(4);
-    const restarted = searches[3].searchParams;
-    expect(restarted.get("searchId")).toBeNull();
-    expect(restarted.get("page")).toBe("1");
-    expect(restarted.get("size")).toBe("12");
-    expect(restarted.get("cursor")).toBeNull();
-    expect(restarted.get("limit")).toBeNull();
-
-    await page.getByRole("button", { name: "下一页" }).click();
-    await expect.poll(() => searches.length).toBe(5);
-    expect(searches[4].searchParams.get("searchId")).not.toBe(expiredId);
-    expect(searches[4].searchParams.get("searchId")).toMatch(uuidPattern);
+    expect(searches[3].searchParams.get("searchId")).toBeNull();
+    expect(searches[3].searchParams.get("page")).toBe("1");
+    expect(searches[3].searchParams.get("size")).toBe("12");
+    expect(searches[3].searchParams.get("cursor")).toBeNull();
+    expect(searches[3].searchParams.get("limit")).toBeNull();
   });
 }
 

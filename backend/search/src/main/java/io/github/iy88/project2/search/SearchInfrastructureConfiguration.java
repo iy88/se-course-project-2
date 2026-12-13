@@ -25,6 +25,7 @@ import io.github.iy88.project2.search.index.SnapshotStore;
 import io.github.iy88.project2.search.query.CourseDiscoveryService;
 import io.github.iy88.project2.search.query.CourseSearchService;
 import io.github.iy88.project2.search.query.RedisSearchSnapshotStore;
+import io.github.iy88.project2.search.query.SearchIdCodec;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Clock;
@@ -113,9 +114,10 @@ public class SearchInfrastructureConfiguration {
     CourseSearchService courseSearchService(ObjectProvider<CoursePorts> courses,
             ObjectProvider<MaterialPorts> materials, EmbeddingService embeddings,
             SearchProjection projection, IndexExecutionStore scopes,
-            IndexGenerationStore generations, SearchSnapshotStore snapshots) {
+            IndexGenerationStore generations, SearchSnapshotStore snapshots, Environment environment) {
         return new CourseSearchService(courses.getIfAvailable(), materials.getIfAvailable(),
-                embeddings, projection, scopes, generations, snapshots, scopes::indexRevision);
+                embeddings, projection, scopes, generations, snapshots, scopes::indexRevision,
+                new SearchIdCodec(required(environment, "SESSION_ENTRY_SIGNING_KEY")));
     }
 
     @Bean

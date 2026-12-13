@@ -1627,7 +1627,7 @@ export interface paths {
         };
         /**
          * Public course search
-         * @description Blank keyword uses cursor/limit and returns items and optional nextCursor. For a nonblank keyword, send page/size and the same filters on every page. Omit searchId to build or reuse a shared ranking starting at rank 1, even for a first request to a later page. Send searchId to read that ranking while current. For a live ID in the same scope, a changed index revision or active generation is a cache miss. Build or reuse the current ranking, apply the requested page to it and use the returned new searchId for subsequent pages. No cursor or limit on keyword searches. Original global size limit applies. Rankings are isolated by visibility, normalized query, category, tags, active model generation and ranking rules. Each requested page is checked against current visibility and source versions before returning any items.
+         * @description Blank keyword uses cursor/limit and returns items and optional nextCursor. For a nonblank keyword, send page/size and the same filters on every page. Omit searchId to build or reuse a shared ranking starting at rank 1, even for a first request to a later page. Send searchId to read that ranking while current. For a valid ID in the same scope, expiration, eviction and changes to the index revision or active generation are cache misses. The server automatically reuses the current ranking or rebuilds and caches it in the same request. A failed visibility recheck invalidates the affected ranking and triggers one bounded refresh. The requested page applies to the new ranking. Use the returned searchId on subsequent pages. No cursor or limit on keyword searches. Original global size limit applies. Rankings are isolated by visibility, normalized query, category, tags, active model generation and ranking rules. Each requested page is checked against current visibility and source versions before returning any items.
          */
         get: operations["searchPublicCourses"];
         put?: never;
@@ -1647,7 +1647,7 @@ export interface paths {
         };
         /**
          * C-02 session course search
-         * @description Blank keyword keeps session page/size browsing. For a nonblank keyword, send page/size and the same filters on every page. Omit searchId to build or reuse a shared ranking starting at rank 1, even for a first request to a later page. Send searchId to read that ranking while current. For a live ID in the same scope, a changed index revision or active generation is a cache miss. Build or reuse the current ranking, apply the requested page to it and use the returned new searchId for subsequent pages. No cursor or limit on keyword searches. Original global size limit applies. Rankings are isolated by visibility, normalized query, category, tags, active model generation and ranking rules. Each requested page is checked against current visibility and source versions before returning any items.
+         * @description Blank keyword keeps session page/size browsing. For a nonblank keyword, send page/size and the same filters on every page. Omit searchId to build or reuse a shared ranking starting at rank 1, even for a first request to a later page. Send searchId to read that ranking while current. For a valid ID in the same scope, expiration, eviction and changes to the index revision or active generation are cache misses. The server automatically reuses the current ranking or rebuilds and caches it in the same request. A failed visibility recheck invalidates the affected ranking and triggers one bounded refresh. The requested page applies to the new ranking. Use the returned searchId on subsequent pages. No cursor or limit on keyword searches. Original global size limit applies. Rankings are isolated by visibility, normalized query, category, tags, active model generation and ranking rules. Each requested page is checked against current visibility and source versions before returning any items.
          */
         get: operations["searchCourses"];
         put?: never;
@@ -7135,7 +7135,7 @@ export interface operations {
                         hasNext: boolean;
                         /**
                          * Format: uuid
-                         * @description Opaque keyword ranking ID. Expires 300 seconds after publication. Reading does not extend its lifetime.
+                         * @description Signed, scope-bound ranking ID. Redis retains rankings for 300 seconds without renewal. A valid ID remains usable after eviction or expiry.
                          */
                         searchId: string;
                     };
@@ -7151,7 +7151,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description SEARCH_SNAPSHOT_EXPIRED when the ranking expired, was evicted, does not match the current scope or filters, or any item on the requested page became invalid. Discard the ID and explicitly start a new search. */
+            /** @description SEARCH_SNAPSHOT_EXPIRED when the ID signature is invalid for this scope, query or filters. Discard the rejected ID. */
             410: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7220,7 +7220,7 @@ export interface operations {
                         hasNext: boolean;
                         /**
                          * Format: uuid
-                         * @description Opaque keyword ranking ID. Expires 300 seconds after publication. Reading does not extend its lifetime.
+                         * @description Signed, scope-bound ranking ID. Redis retains rankings for 300 seconds without renewal. A valid ID remains usable after eviction or expiry.
                          */
                         searchId: string;
                     };
@@ -7237,7 +7237,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description SEARCH_SNAPSHOT_EXPIRED when the ranking expired, was evicted, does not match the current scope or filters, or any item on the requested page became invalid. Discard the ID and explicitly start a new search. */
+            /** @description SEARCH_SNAPSHOT_EXPIRED when the ID signature is invalid for this scope, query or filters. Discard the rejected ID. */
             410: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];

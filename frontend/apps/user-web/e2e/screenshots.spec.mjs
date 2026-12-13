@@ -317,23 +317,49 @@ test("captures five course page shortcuts", async ({ page }) => {
   await capture(page, "44-course-pages-narrow", narrow);
 });
 
-test("captures an expired search snapshot and its first-page recovery", async ({ page }) => {
+test("captures an expired search that still shows page three and continues to page four", async ({
+  page,
+}) => {
   const account = createAccountDouble();
   const discovery = createDiscoveryDouble({ catalogue: cataloguePages(65) });
   await account.attach(page);
   await discovery.attach(page);
 
   await page.goto(`/courses?keyword=${encodeURIComponent(pagedKeyword)}`);
-  await expect(page.locator(".course-card")).toHaveCount(12);
+  const cards = page.locator(".course-card");
+  const currentPage = page.locator('.search-pagination [aria-current="page"]');
+  await expect(cards).toHaveCount(12);
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(currentPage).toHaveText("2");
+
+  // The cache miss is resolved by the request itself: the requested third page renders with the
+  // rebuilt ranking and no expiry notice or manual re-search.
   discovery.expireSearches();
-  await page.getByRole("button", { name: "第 3 页" }).click();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(currentPage).toHaveText("3");
+  await expect(cards).toHaveCount(12);
+  await expect(page.locator(".course-card-title").first()).toHaveText("应用统计专题 25");
+  await expect(page.getByText("搜索结果已失效，请重新搜索")).toHaveCount(0);
+  await capture(page, "45-search-expired-page-3");
+  await capture(page, "45-search-expired-page-3-narrow", narrow);
+
+  // The rebuilt id is reused for the next page.
+  await page.setViewportSize(desktop);
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(currentPage).toHaveText("4");
+  await expect(page.locator(".course-card-title").first()).toHaveText("应用统计专题 37");
+  await capture(page, "46-search-expired-page-4");
+
+  // An unknown id still shows the 410 rejection surface.
+  discovery.invalidateSearches();
+  await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.getByText("搜索结果已失效，请重新搜索")).toBeVisible();
-  await capture(page, "45-search-expired");
-  await capture(page, "45-search-expired-narrow", narrow);
+  await capture(page, "47-search-invalid-id");
+  await capture(page, "47-search-invalid-id-narrow", narrow);
 
   await page.setViewportSize(desktop);
   await page.getByRole("button", { name: "重新搜索" }).click();
-  await expect(page.locator(".course-card")).toHaveCount(12);
-  await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("1");
-  await capture(page, "46-search-recovered");
+  await expect(currentPage).toHaveText("1");
+  await expect(cards).toHaveCount(12);
+  await capture(page, "48-search-invalid-id-recovery");
 });
