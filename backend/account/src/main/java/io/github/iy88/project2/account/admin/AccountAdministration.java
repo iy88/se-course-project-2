@@ -70,12 +70,14 @@ public class AccountAdministration {
     @Transactional
     public TeacherInvitation cancelTeacherInvitation(UUID actorId, UUID invitationId) {
         AccountLifecycleRules.requireAdmin(accounts.requireAccount(actorId, false));
-        var observed = accounts.invitation(invitationId, false)
-                .filter(invitation -> invitation.role() == Role.TEACHER)
+        var target = accounts.invitationTarget(invitationId)
+                .filter(invitation -> invitation.invitationRole() == Role.TEACHER)
                 .orElseThrow(() -> new AccountLifecycleFailure(404, "INVITATION_NOT_FOUND",
                         "Teacher invitation not found."));
-        accounts.lockEmail(observed.email());
+        accounts.lockEmail(target.email());
         AccountLifecycleRules.requireAdmin(accounts.requireAccount(actorId, true));
+        // The invitation is loaded once, under the email lock: an acceptance committed while this
+        // transaction waited for the lock is observed instead of being overwritten from a stale read.
         var invitation = accounts.invitation(invitationId, true)
                 .orElseThrow(() -> new AccountLifecycleFailure(404, "INVITATION_NOT_FOUND",
                         "Teacher invitation not found."));

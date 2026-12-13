@@ -46,16 +46,24 @@ public class SessionGuardStore {
     }
 
     public List<String> revokeAll(UUID accountId, Instant now) {
-        // All login and credential writes serialize on the owning account row.
-        List<String> digests = entities.createQuery("""
-                select g.tokenDigest from SessionGuardEntity g where g.accountId = :accountId
-                """, String.class).setParameter("accountId", accountId).getResultList();
-        // Bulk revocation uses the same atomic unique-key claim for every guarded session.
-        entities.createNativeQuery("""
-                INSERT INTO public.session_revocation (session_id,revoked_at)
-                SELECT session_id,:now FROM public.session_guard WHERE account_id=:accountId ORDER BY session_id
-                ON CONFLICT (session_id) DO NOTHING
-                """).setParameter("accountId", accountId).setParameter("now", Timestamp.from(now)).executeUpdate();
-        return digests;
+        // All login and credential writes serialize on the owning account row. One statement claims every
+        // guarded session and joins the returned ids back to the guard table, so the application never binds
+        // an unbounded IN list and long histories cannot exceed JDBC parameter limits.
+        // The write keeps its Timestamp binding and the expiry filter keeps its Instant binding.
+        // JPQL cannot express ON CONFLICT/RETURNING, so this atomic unique-key claim stays native SQL.
+        return entities.createNativeQuery("""
+                WITH revoked AS (
+                    INSERT INTO public.session_revocation (session_id,revoked_at)
+                    SELECT session_id,:now FROM public.session_guard WHERE account_id=:accountId ORDER BY session_id
+                    ON CONFLICT (session_id) DO NOTHING
+                    RETURNING session_id
+                )
+                SELECT g.token_digest FROM public.session_guard g
+                JOIN revoked r ON r.session_id=g.session_id
+                WHERE g.absolute_expires_at>:expiryNow
+                ORDER BY g.token_digest
+                """, String.class).setParameter("accountId", accountId)
+                .setParameter("now", Timestamp.from(now)).setParameter("expiryNow", now)
+                .getResultList();
     }
 }

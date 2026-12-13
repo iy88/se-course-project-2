@@ -43,8 +43,7 @@ public class AccountVerificationDelivery {
             return DeliveryDisposition.STALE;
         }
         boolean sent = send(item);
-        transactions.executeWithoutResult(tx -> complete(item, attempt, sent, clock.instant()));
-        return DeliveryDisposition.PROCESSED;
+        return transactions.execute(tx -> complete(item, attempt, sent, clock.instant()));
     }
 
     private boolean send(AccountVerificationStore.Delivery item) {
@@ -59,13 +58,25 @@ public class AccountVerificationDelivery {
         }
     }
 
-    private void complete(AccountVerificationStore.Delivery item, UUID attempt, boolean sent, Instant finishedAt) {
+    private DeliveryDisposition complete(AccountVerificationStore.Delivery item, UUID attempt, boolean sent,
+            Instant finishedAt) {
+        // False means the lease expired, the claim was taken over or the credential stopped being
+        // deliverable. A settle that still succeeds leaves only the first explanation.
+        boolean leaseLive = store.mayDeliver(item.id(), attempt, finishedAt);
         if (!store.finishDelivery(item.id(), attempt, sent, finishedAt)) {
-            return;
+            return store.deliveryInFlight(item.id(), finishedAt)
+                    ? DeliveryDisposition.DUPLICATE : DeliveryDisposition.STALE;
         }
         Instant next = finishedAt.plusSeconds(30);
         if (!sent && item.attempts() < 3 && next.isBefore(item.expiresAt())) {
             outbox.record(item.id(), item.attempts() + 1, next);
+            if (!leaseLive) {
+                // The retry reuses the same code; the address may already have received it.
+                LoggerFactory.getLogger(AccountVerificationDelivery.class).warn(
+                        "Account verification delivery {} outlived its lease with an unknown SMTP outcome; "
+                                + "delivery {} is scheduled", item.id(), item.attempts() + 1);
+            }
         }
+        return DeliveryDisposition.PROCESSED;
     }
 }
