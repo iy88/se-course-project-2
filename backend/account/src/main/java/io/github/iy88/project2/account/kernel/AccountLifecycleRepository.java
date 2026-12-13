@@ -57,6 +57,22 @@ public class AccountLifecycleRepository {
                 lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
     }
 
+    /**
+     * Projects the immutable address and role without loading the entity, so callers can take the
+     * email lock before the first entity read. A managed instance is not refreshed by a later
+     * locking find.
+     */
+    public Optional<InvitationTarget> invitationTarget(UUID id) {
+        return em.createQuery("""
+                SELECT i.email, i.role
+                FROM AccountInvitationEntity i
+                WHERE i.id = :id
+                """, Object[].class)
+                .setParameter("id", id)
+                .getResultList().stream().findFirst()
+                .map(row -> new InvitationTarget((String) row[0], (AccountSessionIdentity.Role) row[1]));
+    }
+
     public void create(Object entity) {
         em.persist(entity);
         em.flush();
@@ -99,4 +115,6 @@ public class AccountLifecycleRepository {
     }
 
     public record PendingAdminInvitation(UUID id, String email, Instant expiresAt) { }
+
+    public record InvitationTarget(String email, AccountSessionIdentity.Role invitationRole) { }
 }
