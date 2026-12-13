@@ -114,6 +114,31 @@ class LearningHttpTest {
                 .andExpect(jsonPath("$.byModel[0].model").value("qwen3.7-text-embedding-flash"));
     }
 
+    @Test
+    void modelUsageAttemptsArePagedForAdministrators() throws Exception {
+        ModelUsagePort port = mock(ModelUsagePort.class);
+        when(port.read(any(), any(), any(Integer.class))).thenReturn(new ModelUsagePort.AttemptPage(
+                java.util.List.of(), 0, null, java.time.Instant.now()));
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("sessions", sessions);
+        var custom = MockMvcBuilders
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider(port),
+                        new PaginationLimits(100))))
+                .setControllerAdvice(new ApiErrorAdvice())
+                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addFilters(new RequestCorrelation()).build();
+
+        custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z")
+                        .param("page", "1").param("size", "20"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0))
+                .andExpect(jsonPath("$.hasNext").value(false))
+                .andExpect(jsonPath("$.items").isArray());
+        custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
+                        .param("from", "2026-12-08T00:00:00Z").param("to", "2026-12-01T00:00:00Z"))
+                .andExpect(status().isBadRequest());
+    }
+
     private static String visitJson() {
         return "{\"visitId\":\"" + UUID.randomUUID() + "\",\"courseId\":\"" + UUID.randomUUID()
                 + "\",\"contentId\":\"" + UUID.randomUUID() + "\"}";

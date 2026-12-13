@@ -44,7 +44,7 @@ CREATE TABLE public.feedback (
         AND (initial_assignee_id IS NULL) = (initial_assignee_role IS NULL)
         AND (initial_assignee_id IS NULL) = (initial_transfer_reason IS NOT NULL)),
     CONSTRAINT feedback_conclusion_complete CHECK (
-        (feedback_stage = 'REPLIED') = (concluded_at IS NOT NULL)
+        (feedback_stage <> 'REPLIED' OR concluded_at IS NOT NULL)
         AND (concluded_at IS NULL OR (conclusion_result IS NOT NULL AND conclusion_basis IS NOT NULL
             AND conclusion_need_revision IS NOT NULL AND concluded_by_id IS NOT NULL
             AND concluded_by_name IS NOT NULL AND concluded_by_role IS NOT NULL))),
