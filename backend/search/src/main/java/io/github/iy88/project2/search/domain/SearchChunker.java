@@ -5,7 +5,8 @@ import java.util.List;
 
 /**
  * Splits one section or material text with structure-first boundaries. The limit counts Unicode
- * code points in the sent title prefix and body. Every source code point is retained exactly once.
+ * code points in the sent title prefix and body. Every source code point is retained exactly once
+ * at its own offset, so a chunk range also locates the hit in the source.
  */
 public final class SearchChunker {
     public static final int DEFAULT_MAX_CODE_POINTS = 1_200;
@@ -14,12 +15,13 @@ public final class SearchChunker {
     private static final String CLAUSE = "，,、：:";
     private static final String SPACE = " \t\r\n\u3000";
 
-    public List<SearchChunk> chunks(String stablePrefix, String title, String bodyMarkdown, int maxCodePoints) {
+    public List<SearchChunk> chunks(String stablePrefix, String title, SourceText source, String body,
+            int maxCodePoints) {
         if (maxCodePoints < 32) {
             throw new IllegalArgumentException("Chunk limit is too small");
         }
-        String body = MarkdownText.sanitize(bodyMarkdown);
-        int[] points = body.codePoints().toArray();
+        String readable = source == SourceText.MARKDOWN ? MarkdownText.sanitize(body) : body;
+        int[] points = readable.codePoints().toArray();
         String prefix = prefix(title, maxCodePoints);
         int prefixLength = prefix.codePointCount(0, prefix.length());
         int available = maxCodePoints - prefixLength - (prefix.isEmpty() ? 0 : 1);

@@ -363,6 +363,11 @@ class IndexExecutionStoreIT {
     }
 
     @Test
+    void changedProjectionRulesRebuildVerifiedScopesFromTheFrozenInput() {
+        new GenerationScenario(context).ruleChange();
+    }
+
+    @Test
     void aReceiptBindsTheWholeCandidateIdentityAndEndsAtRetirement() {
         var store = context.getBean(IndexExecutionStore.class);
         var candidate = course("sha256:bound");
@@ -506,7 +511,7 @@ class IndexExecutionStoreIT {
 
     private static IndexAttempt pending(Candidate candidate) {
         return new IndexAttempt(candidate.kind(), candidate.subjectId(), candidate.candidateId(), 1, 1,
-                candidate.inputDigest(), null, null, null, "PENDING", null, null, null, null, null, null, null, null);
+                candidate.inputDigest(), null, null, null, "PENDING", null, null, null, null, null, null, null, null, null);
     }
 
     /** Registers a candidate and ends its first attempt as exhausted, which is what an administrator retries. */

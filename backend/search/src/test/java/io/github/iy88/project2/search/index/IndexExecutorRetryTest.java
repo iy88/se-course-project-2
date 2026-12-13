@@ -62,6 +62,6 @@ class IndexExecutorRetryTest {
 
     private static IndexAttempt attempt(int attempt) {
         return new IndexAttempt(PublicationPort.Kind.COURSE, UUID.randomUUID(), UUID.randomUUID(), 1, attempt,
-                "sha256:input", null, null, null, "RUNNING", null, null, null, null, null, null, null, null);
+                "sha256:input", null, null, null, "RUNNING", null, null, null, null, null, null, null, null, null);
     }
 }

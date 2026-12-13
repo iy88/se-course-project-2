@@ -342,7 +342,7 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 UPDATE search_index_attempt current
                 SET status = 'VERIFIED', outcome = 'VERIFIED', model_generation = ?, vector_dimensions = ?,
                     index_scope = ?, expected_document_count = ?, actual_document_count = ?,
-                    verification_digest = ?, finished_at = ?, updated_at = ?
+                    verification_digest = ?, projection_rules = ?, finished_at = ?, updated_at = ?
                 WHERE current.kind = ? AND current.subject_id = ? AND current.candidate_id = ?
                   AND current.publication_epoch = ? AND current.attempt = ?
                   AND current.status = 'RUNNING'
@@ -353,6 +353,7 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                         AND retired.publication_epoch = current.publication_epoch)
                 """, verification.modelGeneration(), verification.vectorDimensions(), verification.indexScope(),
                 verification.expectedDocumentCount(), actualCount, verification.verificationDigest(),
+                IndexDocumentBuilder.RULES_VERSION,
                 timestamp(clock.instant()), timestamp(clock.instant()), attempt.kind().name(),
                 attempt.subjectId(), attempt.candidateId(), attempt.publicationEpoch(), attempt.attempt());
         if (updated == 0) {
@@ -604,7 +605,10 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     }
 
     static IndexAttempt map(ResultSet row, int index) throws SQLException {
+        // Generation, dimensions, document count and digest describe the current projection of the attempt.
         String projection = row.getString("projection_generation");
+        String projectionDigest = row.getString("projection_digest");
+        Integer projectionDocuments = nullableInteger(row, "projection_document_count");
         return new IndexAttempt(PublicationPort.Kind.valueOf(row.getString("kind")),
                 row.getObject("subject_id", UUID.class), row.getObject("candidate_id", UUID.class),
                 row.getLong("publication_epoch"), row.getLong("attempt"), row.getString("input_digest"),
@@ -613,8 +617,16 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 projection == null ? row.getString("model_generation") : projection,
                 row.getString("index_scope"),
                 nullableInteger(row, projection == null ? "vector_dimensions" : "projection_dimensions"),
-                nullableInteger(row, "expected_document_count"), nullableInteger(row, "actual_document_count"),
-                row.getString("verification_digest"), row.getString("outcome"), row.getString("failure_code"));
+                projected(row, projectionDocuments, "expected_document_count"),
+                projected(row, projectionDocuments, "actual_document_count"),
+                projectionDigest == null ? row.getString("verification_digest") : projectionDigest,
+                row.getString("projection_rules"), row.getString("outcome"), row.getString("failure_code"));
+    }
+
+    /** A re-projected scope keeps the documents of its current projection; others use the execution's. */
+    private static Integer projected(ResultSet row, Integer reprojected, String executionColumn)
+            throws SQLException {
+        return reprojected == null ? nullableInteger(row, executionColumn) : reprojected;
     }
 
     private static Long nullableLong(ResultSet row, String column) throws SQLException {

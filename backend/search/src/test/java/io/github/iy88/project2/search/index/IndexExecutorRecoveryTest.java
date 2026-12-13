@@ -25,7 +25,7 @@ class IndexExecutorRecoveryTest {
     void anExecutionThatOutlivedItsRecoveryEpochCallsNoModelAndWritesNothing() {
         IndexExecutionStore store = mock(IndexExecutionStore.class);
         var attempt = new IndexAttempt(PublicationPort.Kind.COURSE, UUID.randomUUID(), UUID.randomUUID(), 1, 1,
-                "sha256:recovery", null, null, null, "RUNNING", null, null, null, null, null, null, null, null);
+                "sha256:recovery", null, null, null, "RUNNING", null, null, null, null, null, null, null, null, null);
         EmbeddingService embedding = mock(EmbeddingService.class);
         ProjectionWriter writer = mock(ProjectionWriter.class);
         SnapshotStore snapshots = mock(SnapshotStore.class);

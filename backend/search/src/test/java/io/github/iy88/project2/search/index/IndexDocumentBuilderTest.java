@@ -63,16 +63,31 @@ class IndexDocumentBuilderTest {
         var frozen = new MaterialPorts.FrozenMaterial(source, 1, "digest", List.of());
         for (IndexAttempt incomplete : List.of(
                 new IndexAttempt(PublicationPort.Kind.MATERIAL, subject, version, 3, 1, "digest", null, null,
-                        "set", "RUNNING", null, null, null, null, null, null, null, null),
+                        "set", "RUNNING", null, null, null, null, null, null, null, null, null),
                 new IndexAttempt(PublicationPort.Kind.MATERIAL, subject, version, 3, 1, "digest", null, 1L, null,
-                        "RUNNING", null, null, null, null, null, null, null, null))) {
+                        "RUNNING", null, null, null, null, null, null, null, null, null))) {
             assertThatThrownBy(() -> builder.material(incomplete, frozen))
                     .isInstanceOf(IndexDocumentBuilder.InputChanged.class);
         }
     }
 
+    @Test
+    void parsesCourseMarkdownAndKeepsMaterialTextAsWritten() {
+        var section = new CoursePorts.IndexSection(UUID.randomUUID(), "梯度", UUID.randomUUID(), "Fourier",
+                "[笔记](https://example.com) f(x) = (x+1)");
+        var course = builder.course(attempt(PublicationPort.Kind.COURSE), new CoursePorts.FrozenCourse(
+                new CoursePorts.ActiveCourseIdentity(subject, version, 3), "课程", "简介", 1, "digest", null,
+                List.of(section)));
+        assertThat(course.getLast().embeddingText().replaceAll("\\s+", " ")).isEqualTo("Fourier 笔记 f(x) = (x+1)");
+        var source = new MaterialPorts.ActiveMaterial(subject, version, 1, 3, "set", "讲义");
+        var material = builder.material(attempt(PublicationPort.Kind.MATERIAL), new MaterialPorts.FrozenMaterial(
+                source, 1, "digest", List.of(new MaterialPorts.Block(UUID.randomUUID(), UUID.randomUUID(), 1, "第一章",
+                        "(x) <y> *z* #1"))));
+        assertThat(material.getFirst().body()).isEqualTo("第一章 讲义\n(x) <y> *z* #1");
+    }
+
     private IndexAttempt attempt(PublicationPort.Kind kind) {
         return new IndexAttempt(kind, subject, version, 3, 1, "digest", null, 1L, "set", "RUNNING",
-                null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null);
     }
 }

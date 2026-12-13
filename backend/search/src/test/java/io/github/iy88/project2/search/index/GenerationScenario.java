@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -243,6 +244,46 @@ final class GenerationScenario {
         assertThat(generations.active()).contains(restored);
     }
 
+    void ruleChange() {
+        // A previous release verified this scope with other text rules and one document fewer.
+        String executionDigest = store.inventory().getFirst().verificationDigest();
+        jdbc.update("UPDATE search_index_attempt SET projection_rules = 'text0' WHERE subject_id = ?", course);
+        var target = store.register(old);
+        assertThat(target.generation()).isNotEqualTo(generations.active().orElseThrow().generation());
+        var section = new CoursePorts.IndexSection(UUID.randomUUID(), "梯度", UUID.randomUUID(), "Fourier",
+                "f(x) = (x+1)");
+        // doReturn replaces a stub that throws; when(...) would call the throwing stub first.
+        doReturn(new CoursePorts.FrozenCourse(new CoursePorts.ActiveCourseIdentity(course, content, 1), "title",
+                "intro", 1, "hash", null, List.of(section))).when(courses).frozenForIndex(any());
+        worker(old).runDue();
+        var active = generations.active().orElseThrow();
+        assertThat(active.generation()).isEqualTo(target.generation());
+        var attempt = store.inventory().getFirst();
+        var receipt = attempts.lockCurrentReceipt(attempt.key()).orElseThrow().verification();
+        assertThat(receipt.modelGeneration()).isEqualTo(target.generation());
+        assertThat(receipt.expectedDocumentCount()).isEqualTo(3);
+        assertThat(receipt.verificationDigest()).isNotEqualTo(executionDigest);
+        assertThat(manifests.get(target.indexName() + receipt.indexScope()).chunkDigest())
+                .isEqualTo(receipt.verificationDigest());
+        // The execution keeps the facts it was verified with; receipts describe the current projection.
+        assertThat(jdbc.queryForObject("SELECT verification_digest FROM search_index_attempt WHERE subject_id = ?",
+                String.class, course)).isEqualTo(executionDigest);
+        assertThat(jdbc.queryForObject("SELECT projection_rules FROM search_index_attempt WHERE subject_id = ?",
+                String.class, course)).isEqualTo(IndexDocumentBuilder.RULES_VERSION);
+        assertThat(jdbc.queryForObject("SELECT projection_digest FROM search_index_attempt WHERE subject_id = ?",
+                String.class, course)).isEqualTo(receipt.verificationDigest());
+        // Unchanged rules do not roll again.
+        assertThat(store.register(old).generation()).isEqualTo(target.generation());
+        // Recovery of the rebuilt generation reads the immutable snapshot and needs no publication port.
+        widths.remove(target.indexName());
+        when(courses.frozenForIndex(any())).thenThrow(new AssertionError("Must use immutable PG snapshot"));
+        worker(old).runDue();
+        var restored = generations.active().orElseThrow();
+        assertThat(restored.generation()).isNotEqualTo(target.generation());
+        assertThat(attempts.lockCurrentReceipt(attempt.key()).orElseThrow().verification().verificationDigest())
+                .isEqualTo(receipt.verificationDigest());
+    }
+
     private GenerationRollover worker(EmbeddingSettings config) {
         return new GenerationRollover(jdbc, store, generations, executor, projection, embedding(config),
                 runtime);
@@ -285,7 +326,9 @@ final class GenerationScenario {
             }
             float[] vector = new float[badVector && request.dimensions() != old.dimensions() ? old.dimensions() : request.dimensions()];
             vector[0] = 1;
-            return new TextEmbeddingModel.Result("req", 1L, 1L, List.of(new TextEmbeddingModel.Item(0, vector)));
+            return new TextEmbeddingModel.Result("req", 1L, 1L, java.util.stream.IntStream
+                    .range(0, request.texts().size()).mapToObj(index -> new TextEmbeddingModel.Item(index, vector))
+                    .toList());
         }, admission, mock(ModelCallRepository.class), config, Clock.systemUTC());
     }
 
@@ -297,8 +340,9 @@ final class GenerationScenario {
             for (var doc : docs) {
                 var fields = doc.fields();
                 if ("manifest".equals(fields.get("document_kind"))) {
+                    int count = (Integer) fields.get("chunk_count");
                     manifests.put(index + fields.get("scope_key"), new SearchProjection.Manifest(
-                            1, fields.get("chunk_digest").toString(), 1));
+                            count, fields.get("chunk_digest").toString(), count));
                 } else {
                     widths.put(index, ((float[]) fields.get("embedding")).length);
                 }

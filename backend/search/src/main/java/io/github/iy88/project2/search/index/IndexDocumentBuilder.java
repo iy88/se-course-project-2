@@ -5,6 +5,7 @@ import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.search.domain.SearchChunk;
 import io.github.iy88.project2.search.domain.SearchChunker;
+import io.github.iy88.project2.search.domain.SourceText;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,6 +14,12 @@ import java.util.Objects;
 import java.util.UUID;
 
 public final class IndexDocumentBuilder {
+    /**
+     * Version of the text cleaning and chunking rules. Raise it when they change: scopes projected by other
+     * rules are then rebuilt from their frozen input instead of being served or copied into a new generation.
+     */
+    static final String RULES_VERSION = "text1";
+
     private final SearchChunker chunker = new SearchChunker();
 
     public List<IndexDocument> course(IndexAttempt attempt, CoursePorts.FrozenCourse frozen) {
@@ -39,7 +46,7 @@ public final class IndexDocumentBuilder {
                     Map.of("source", "OUTLINE", "chapterId", section.chapterId().toString(),
                             "sectionId", section.sectionId().toString())));
             List<SearchChunk> chunks = chunker.chunks("body:" + section.sectionId(), section.sectionTitle(),
-                    section.bodyMarkdown(), SearchChunker.DEFAULT_MAX_CODE_POINTS);
+                    SourceText.MARKDOWN, section.bodyMarkdown(), SearchChunker.DEFAULT_MAX_CODE_POINTS);
             for (SearchChunk chunk : chunks) {
                 documents.add(new IndexDocument(chunk.chunkKey(), "SECTION_BODY", frozen.identity().courseId(),
                         frozen.identity().contentId(), section.sectionId(), null, null, null,
@@ -69,7 +76,8 @@ public final class IndexDocumentBuilder {
             String stable = "material:" + source.materialId() + ":" + block.blockId();
             String title = block.unitRef() == null || block.unitRef().isBlank()
                     ? source.name() : block.unitRef() + " " + source.name();
-            List<SearchChunk> chunks = chunker.chunks(stable, title,
+            // Extracted material text is plain text; nothing in it is Markdown syntax.
+            List<SearchChunk> chunks = chunker.chunks(stable, title, SourceText.PLAIN_TEXT,
                     block.text() == null ? "" : block.text(), SearchChunker.DEFAULT_MAX_CODE_POINTS);
             for (SearchChunk chunk : chunks) {
                 documents.add(new IndexDocument(chunk.chunkKey(), "MATERIAL", null, null, null,

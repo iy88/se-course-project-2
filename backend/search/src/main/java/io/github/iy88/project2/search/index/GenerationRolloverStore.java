@@ -1,5 +1,6 @@
 package io.github.iy88.project2.search.index;
 
+import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import java.util.List;
 import java.util.UUID;
@@ -33,7 +34,9 @@ public class GenerationRolloverStore {
     }
 
     private EmbeddingSettings target(EmbeddingSettings config, IndexGeneration active) {
-        if (active.model().equals(config.model()) && active.dimensions() == config.dimensions()) {
+        // The active generation stays the target only while every verified scope follows the current rules.
+        if (active.model().equals(config.model()) && active.dimensions() == config.dimensions()
+                && !staleProjections()) {
             return settings(config, active.generation());
         }
         var prepared = jdbc.query("""
@@ -49,6 +52,15 @@ public class GenerationRolloverStore {
         var fresh = settings(config, config.generation() + "-" + UUID.randomUUID());
         generations.ensure(fresh);
         return fresh;
+    }
+
+    /** True while a verified scope still shows documents that other projection rules produced. */
+    private boolean staleProjections() {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM search_index_attempt a
+                    WHERE a.status = 'VERIFIED' AND a.projection_rules IS DISTINCT FROM ?
+                      AND NOT EXISTS (SELECT FROM search_scope_retirement r WHERE r.index_scope = a.index_scope))
+                """, Boolean.class, IndexDocumentBuilder.RULES_VERSION));
     }
 
     private static EmbeddingSettings settings(EmbeddingSettings config, String generation) {
@@ -108,14 +120,13 @@ public class GenerationRolloverStore {
     }
 
     @Transactional
-    public boolean activate(String source, EmbeddingSettings target, List<IndexAttempt> verified) {
+    public boolean activate(String source, EmbeddingSettings target, List<IndexExecutor.Projected> projections) {
         // Fence claims, receipts and retirements only during the final comparison, never across ES I/O.
         jdbc.execute("""
                 LOCK TABLE search_embedding_generation, search_index_attempt, search_scope_retirement,
                     search_active_scope IN EXCLUSIVE MODE NOWAIT
                 """);
-        if (!pending(target.generation()) || !inventory().equals(verified)
-                || !ready(source)) {
+        if (!pending(target.generation()) || !inventory().equals(attempts(projections)) || !ready(source)) {
             return false;
         }
         if (jdbc.update("""
@@ -130,8 +141,11 @@ public class GenerationRolloverStore {
                 WHERE a.status = 'VERIFIED' AND NOT EXISTS (
                     SELECT FROM search_scope_retirement r WHERE r.index_scope = a.index_scope)
                 """, target.generation(), target.dimensions());
-        if (moved != verified.size()) {
+        if (moved != projections.size()) {
             throw new IllegalStateException("Verified scope inventory changed");
+        }
+        for (var projection : projections) {
+            adoptDocuments(projection);
         }
         jdbc.update("""
                 UPDATE search_active_scope SET model_generation = ?, vector_dimensions = ?, updated_at = now()
@@ -144,5 +158,31 @@ public class GenerationRolloverStore {
             throw new IllegalStateException("Search generation changed during activation");
         }
         return true;
+    }
+
+    private static List<IndexAttempt> attempts(List<IndexExecutor.Projected> projections) {
+        return projections.stream().map(IndexExecutor.Projected::attempt).toList();
+    }
+
+    /**
+     * Receipts and recovery describe the documents of the current projection. A scope re-projected under
+     * other text rules therefore gets the digest and count that were written, while the execution keeps
+     * the ones it was verified with.
+     */
+    private void adoptDocuments(IndexExecutor.Projected projection) {
+        IndexAttempt attempt = projection.attempt();
+        SearchProjection.Manifest written = projection.manifest();
+        boolean changed = !written.chunkDigest().equals(attempt.verificationDigest())
+                || written.documentCount() != attempt.expectedDocumentCount();
+        jdbc.update("""
+                UPDATE search_index_attempt
+                SET projection_rules = ?,
+                    projection_digest = COALESCE(?, projection_digest),
+                    projection_document_count = COALESCE(?, projection_document_count)
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ? AND attempt = ?
+                  AND status = 'VERIFIED'
+                """, IndexDocumentBuilder.RULES_VERSION, changed ? written.chunkDigest() : null,
+                changed ? written.documentCount() : null, attempt.kind().name(), attempt.subjectId(),
+                attempt.candidateId(), attempt.publicationEpoch(), attempt.attempt());
     }
 }

@@ -85,34 +85,47 @@ public final class IndexExecutor {
         }
     }
 
-    private List<IndexDocument> verifiedDocuments(IndexAttempt attempt) {
-        List<IndexDocument> source = snapshots.documents(attempt);
-        if (source.size() != attempt.expectedDocumentCount()) {
-            source = frozenDocuments(attempt);
-        }
-        if (source.size() != attempt.expectedDocumentCount()
-                || !IndexDocumentBuilder.digest(source).equals(attempt.verificationDigest())) {
-            throw new IndexDocumentBuilder.InputChanged();
-        }
-        return source;
-    }
+    /** One verified attempt written into a target generation; the manifest belongs to the documents written. */
+    public record Projected(IndexAttempt attempt, SearchProjection.Manifest manifest, float[] vector) { }
 
-    float[] restore(IndexAttempt attempt, EmbeddingService target) {
-        var source = verifiedDocuments(attempt);
+    /** Copies the snapshot vectors into the target generation without calling the model. */
+    Projected restore(IndexAttempt attempt, EmbeddingService target) {
+        var source = projectionDocuments(attempt);
         var inputs = inputs(source);
         var settings = target.settings();
         var vectors = snapshots.find(attempt, attempt.modelGeneration(), attempt.inputDigest(), inputs)
                 .orElseThrow(() -> new IllegalStateException("Active vector snapshot is incomplete"));
         snapshots.save(attempt, settings.generation(), settings.model(), settings.dimensions(), inputs, vectors);
-        writer.write(attempt, settings.generation(), settings.indexName(), settings.dimensions(),
+        var manifest = writer.write(attempt, settings.generation(), settings.indexName(), settings.dimensions(),
                 attempt.indexScope(), source, vectors);
-        return vectors.isEmpty() ? new float[0] : vectors.getFirst();
+        return new Projected(attempt, manifest, vectors.isEmpty() ? new float[0] : vectors.getFirst());
     }
 
-    void rebuild(IndexAttempt attempt, EmbeddingService target) {
-        var source = verifiedDocuments(attempt);
+    Projected rebuild(IndexAttempt attempt, EmbeddingService target) {
         // The publication receipt remains stable across concrete indices.
-        project(attempt, target, attempt.indexScope(), source);
+        var manifest = project(attempt, target, attempt.indexScope(), projectionDocuments(attempt));
+        return new Projected(attempt, manifest, new float[0]);
+    }
+
+    /**
+     * Documents of the current projection while they follow the current text rules. A scope projected by
+     * other rules is rebuilt from its frozen input, which is checked against the accepted intent first:
+     * only the rules can then explain a different result, so the current rules must reproduce the rest.
+     */
+    private List<IndexDocument> projectionDocuments(IndexAttempt attempt) {
+        if (!attempt.currentRules()) {
+            return frozenDocuments(attempt);
+        }
+        List<IndexDocument> stored = snapshots.documents(attempt);
+        if (stored.size() == attempt.expectedDocumentCount()
+                && IndexDocumentBuilder.digest(stored).equals(attempt.verificationDigest())) {
+            return stored;
+        }
+        List<IndexDocument> rebuilt = frozenDocuments(attempt);
+        if (!IndexDocumentBuilder.digest(rebuilt).equals(attempt.verificationDigest())) {
+            throw new IndexDocumentBuilder.InputChanged();
+        }
+        return rebuilt;
     }
 
     private SearchProjection.Manifest project(IndexAttempt attempt,

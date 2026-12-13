@@ -8,6 +8,7 @@ import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -47,22 +48,27 @@ public final class GenerationRollover {
         if (target == null) {
             target = store.register(embedding.settings());
         }
-        if (!store.pending(target.generation())) {
-            var active = generations.active().orElseThrow();
-            if (!active.model().equals(target.model()) || active.dimensions() != target.dimensions()
-                    || !generations.hasVerifiedScopes() || projection.exists(active.indexName())) {
-                return;
-            }
-            target = store.repair(embedding.settings(), active);
+        if (store.pending(target.generation())) {
+            buildWhenLocked(false);
+            return;
         }
-        // A session lock serializes builders without enclosing model calls in a database transaction.
+        var active = generations.active().orElseThrow();
+        if (active.model().equals(target.model()) && active.dimensions() == target.dimensions()
+                && generations.hasVerifiedScopes() && !projection.exists(active.indexName())) {
+            target = store.repair(embedding.settings(), active);
+            buildWhenLocked(true);
+        }
+    }
+
+    // A session lock serializes builders without enclosing model calls in a database transaction.
+    private void buildWhenLocked(boolean repair) {
         jdbc.execute((ConnectionCallback<Void>) connection -> {
             try (var lock = connection.prepareStatement(
                     "SELECT pg_try_advisory_lock(hashtext('search_generation_build'))");
                     var row = lock.executeQuery()) {
                 if (row.next() && row.getBoolean(1)) {
                     try {
-                        build();
+                        build(repair);
                     } finally {
                         try (var unlock = connection.prepareStatement(
                                 "SELECT pg_advisory_unlock(hashtext('search_generation_build'))")) {
@@ -75,46 +81,53 @@ public final class GenerationRollover {
         });
     }
 
-    private void build() {
+    private void build(boolean repair) {
         if (!store.pending(target.generation()) || !gateOpen()) {
             return;
         }
         var source = generations.active().orElseThrow();
-        var candidate = embedding.forSettings(target);
         var inventory = store.inventory();
         // The candidate index is an external write as well; it starts only while the gate is open.
         if (!gateOpen()) {
             return;
         }
         projection.ensureIndex(target.indexName(), target.dimensions());
-        boolean recovery = source.model().equals(target.model()) && source.dimensions() == target.dimensions();
+        var written = write(inventory, repair);
+        if (written == null || !gateOpen()) {
+            return;
+        }
+        for (var projected : written.projections()) {
+            verify(projected, written.vector());
+        }
+        activate(source.generation(), written.projections());
+    }
+
+    /** Writes every scope into the target generation; null when the gate closed or the target was replaced. */
+    private Written write(List<IndexAttempt> inventory, boolean repair) {
+        var candidate = embedding.forSettings(target);
+        List<IndexExecutor.Projected> projections = new ArrayList<>(inventory.size());
         float[] vector = new float[0];
         for (var attempt : inventory) {
             // Re-embedding and projection writes stop as soon as the recovery gate closes.
             if (!store.pending(target.generation()) || !gateOpen()) {
-                return;
+                return null;
             }
-            if (recovery) {
-                var restored = executor.restore(attempt, candidate);
-                if (restored.length > 0) {
-                    vector = restored;
-                }
-            } else {
-                executor.rebuild(attempt, candidate);
-            }
+            // A repair copies snapshot vectors; any other target is embedded again under the current rules.
+            var projected = repair ? executor.restore(attempt, candidate) : executor.rebuild(attempt, candidate);
+            projections.add(projected);
+            vector = repair && vector.length == 0 ? projected.vector() : vector;
         }
-        if (!recovery) {
-            vector = candidate.embed(UUID.randomUUID(), UUID.randomUUID(), null, ModelUsagePort.Purpose.SEARCH_QUERY,
-                    TextEmbeddingModel.TextType.QUERY, List.of("search")).vectors().getFirst();
-        }
-        if (!gateOpen()) {
-            return;
-        }
-        for (var attempt : inventory) {
-            verify(attempt, vector);
-        }
+        return new Written(projections, repair ? vector : queryVector(candidate));
+    }
+
+    private float[] queryVector(EmbeddingService candidate) {
+        return candidate.embed(UUID.randomUUID(), UUID.randomUUID(), null, ModelUsagePort.Purpose.SEARCH_QUERY,
+                TextEmbeddingModel.TextType.QUERY, List.of("search")).vectors().getFirst();
+    }
+
+    private void activate(String source, List<IndexExecutor.Projected> projections) {
         try {
-            store.activate(source.generation(), target, inventory);
+            store.activate(source, target, projections);
         } catch (DataAccessException failure) {
             // A concurrent publication owns a receipt. Retry only after this transaction has rolled back.
             if (!(failure.getMostSpecificCause() instanceof SQLException sql)
@@ -124,15 +137,20 @@ public final class GenerationRollover {
         }
     }
 
+    private record Written(List<IndexExecutor.Projected> projections, float[] vector) { }
+
     private boolean gateOpen() {
         return runtime.current().filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN).isPresent();
     }
 
-    private void verify(IndexAttempt attempt, float[] vector) {
+    /** Re-reads each scope after all writes; the expected documents are the ones this build wrote. */
+    private void verify(IndexExecutor.Projected projected, float[] vector) {
+        IndexAttempt attempt = projected.attempt();
+        SearchProjection.Manifest expected = projected.manifest();
         var manifest = projection.verify(target.indexName(), attempt.indexScope());
-        if (manifest.documentCount() != attempt.expectedDocumentCount()
-                || manifest.chunkCount() != attempt.expectedDocumentCount()
-                || !attempt.verificationDigest().equals(manifest.chunkDigest())) {
+        if (manifest.documentCount() != expected.documentCount()
+                || manifest.chunkCount() != expected.documentCount()
+                || !expected.chunkDigest().equals(manifest.chunkDigest())) {
             throw new IllegalStateException("Candidate search manifest changed");
         }
         if (manifest.documentCount() > 0) {

@@ -58,7 +58,7 @@ class GenerationRolloverGateTest {
         when(generations.active()).thenReturn(Optional.of(new IndexGeneration("gold", "model", 3,
                 "rag-chunks-gtest-gold", "ACTIVE")));
         var attempt = new IndexAttempt(PublicationPort.Kind.COURSE, UUID.randomUUID(), UUID.randomUUID(), 1, 1,
-                "sha256:gate", null, null, null, "VERIFIED", "gold", "gold:scope", 3, 1, 1, "sha256:gate",
+                "sha256:gate", null, null, null, "VERIFIED", "gold", "gold:scope", 3, 1, 1, "sha256:gate", IndexDocumentBuilder.RULES_VERSION,
                 "VERIFIED", null);
         when(store.inventory()).thenReturn(List.of(attempt));
         when(jdbc.execute(any(ConnectionCallback.class))).thenAnswer(call -> {
@@ -86,7 +86,7 @@ class GenerationRolloverGateTest {
         when(generations.active()).thenReturn(Optional.of(new IndexGeneration("gold", "model", 3,
                 "rag-chunks-gtest-gold", "ACTIVE")));
         var attempt = new IndexAttempt(PublicationPort.Kind.COURSE, UUID.randomUUID(), UUID.randomUUID(), 1, 1,
-                "sha256:gate", null, null, null, "VERIFIED", "gold", "gold:scope", 3, 1, 1, "sha256:gate",
+                "sha256:gate", null, null, null, "VERIFIED", "gold", "gold:scope", 3, 1, 1, "sha256:gate", IndexDocumentBuilder.RULES_VERSION,
                 "VERIFIED", null);
         when(store.inventory()).thenReturn(List.of(attempt));
         when(jdbc.execute(any(ConnectionCallback.class))).thenAnswer(call -> {
