@@ -210,6 +210,68 @@ class AdminInvitationConcurrencyIT {
         }
     }
 
+    @Test
+    void expiredPendingInvitationIsReplacedWhenTheAdministratorInvitesAgain() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            var enrollment = fixture.bean(AccountEnrollment.class);
+            String email = "reinvite-expired@example.test";
+            UUID previous = enrollment.inviteTeacher(admin, email).invitationId();
+            String original = token(fixture, previous);
+            expire(fixture, previous, Instant.now().minusSeconds(1));
+
+            var replacement = enrollment.inviteTeacher(admin, email);
+
+            assertThat(replacement.invitationId()).isNotEqualTo(previous);
+            assertThat(replacement.invitationStatus().name()).isEqualTo("PENDING");
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                    """, String.class, previous)).isEqualTo("EXPIRED");
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT count(*) FROM public.account_invitation
+                    WHERE email_normalized = ? AND invitation_status = 'PENDING'
+                    """, Integer.class, email)).isEqualTo(1);
+            assertThat(activeVerificationCount(fixture, previous)).isZero();
+            assertThat(fixture.bean(AccountEmailCodes.class).invitationState(original)).isEmpty();
+            assertThat(queuedMail(fixture, replacement.invitationId())).isEqualTo(1);
+            assertThat(queuedMail(fixture, previous)).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void unexpiredPendingInvitationIsReturnedWithoutAnotherMail() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            var enrollment = fixture.bean(AccountEnrollment.class);
+            String email = "reinvite-unexpired@example.test";
+            var invitation = enrollment.inviteTeacher(admin, email);
+
+            assertThat(enrollment.inviteTeacher(admin, email)).isEqualTo(invitation);
+            assertThat(queuedMail(fixture, invitation.invitationId())).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void invitationExpiringWhileTheAdministratorWaitsForTheEmailLockIsReplaced() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            var enrollment = fixture.bean(AccountEnrollment.class);
+            String email = "reinvite-lock@example.test";
+            UUID previous = enrollment.inviteTeacher(admin, email).invitationId();
+            Instant expiresAt = Instant.now().plusSeconds(5);
+            expire(fixture, previous, expiresAt);
+
+            var replacement = withEmailLock(fixture, email,
+                    () -> enrollment.inviteTeacher(admin, email), () -> awaitInstant(expiresAt.plusMillis(500)));
+
+            assertThat(replacement.invitationId()).isNotEqualTo(previous);
+            assertThat(replacement.invitationStatus().name()).isEqualTo("PENDING");
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                    """, String.class, previous)).isEqualTo("EXPIRED");
+        }
+    }
+
     private static <T> T withEmailLock(SessionTestFixture fixture, String email, Supplier<T> waitingOperation,
             Runnable beforeUnlock) throws Exception {
         var transactions = new TransactionTemplate(fixture.transactions());
@@ -286,6 +348,13 @@ class AdminInvitationConcurrencyIT {
                 SELECT count(*) FROM public.account_email_verification
                 WHERE invitation_id = ? AND consumed_at IS NULL AND revoked_at IS NULL
                 """, Integer.class, invitationId);
+    }
+
+    private static void awaitInstant(Instant instant) {
+        long remaining;
+        while ((remaining = Duration.between(Instant.now(), instant).toNanos()) > 0) {
+            LockSupport.parkNanos(remaining);
+        }
     }
 
     private static void expire(SessionTestFixture fixture, UUID invitationId, Instant expiresAt) {
