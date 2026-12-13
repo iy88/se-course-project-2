@@ -89,8 +89,9 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
-    GenerationRolloverStore generationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations) {
-        return new GenerationRolloverStore(jdbc, generations);
+    GenerationRolloverStore generationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations,
+            RuntimeStateStore runtime) {
+        return new GenerationRolloverStore(jdbc, generations, runtime);
     }
 
     @Bean

@@ -627,8 +627,9 @@ class IndexExecutionStoreIT {
         }
 
         @Bean
-        GenerationRolloverStore generationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations) {
-            return new GenerationRolloverStore(jdbc, generations);
+        GenerationRolloverStore generationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations,
+                RuntimeStateStore runtime) {
+            return new GenerationRolloverStore(jdbc, generations, runtime);
         }
 
         @Bean
@@ -664,6 +665,12 @@ class IndexExecutionStoreIT {
         @Override
         public Optional<AsyncRuntimeState> current() {
             return Optional.of(state);
+        }
+
+        @Override
+        public Optional<AsyncRuntimeState> lockCurrent() {
+            // In-memory runtime has no row to lock; the IT drives the port directly.
+            return current();
         }
     }
 

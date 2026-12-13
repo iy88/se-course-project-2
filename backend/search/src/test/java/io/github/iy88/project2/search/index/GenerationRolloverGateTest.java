@@ -1,7 +1,9 @@
 package io.github.iy88.project2.search.index;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -71,7 +73,7 @@ class GenerationRolloverGateTest {
         verify(store).register(target);
         verify(projection, never()).ensureIndex(any(), anyInt());
         verify(executor, never()).rebuild(any(), any());
-        verify(store, never()).activate(any(), any(), any());
+        verify(store, never()).activate(any(), any(), any(), any());
     }
 
     @Test
@@ -100,7 +102,78 @@ class GenerationRolloverGateTest {
         verify(executor, never()).rebuild(any(), any());
         verify(executor, never()).restore(any(), any());
         verify(projection, never()).verify(any(), any());
-        verify(store, never()).activate(any(), any(), any());
+        verify(store, never()).activate(any(), any(), any(), any());
+    }
+
+    @Test
+    void aGateThatClosesDuringVerificationStopsBeforeActivation() throws Exception {
+        var open = state(AsyncRuntimeState.GateState.OPEN);
+        when(runtime.current()).thenReturn(Optional.of(open), Optional.of(open), Optional.of(open),
+                Optional.of(open), Optional.of(open), Optional.of(state(AsyncRuntimeState.GateState.FENCED)));
+        successfulBuild();
+
+        rollover().runDue();
+
+        verify(projection).verify(target.indexName(), "gold:scope");
+        verify(store, never()).activate(any(), any(), any(), any());
+    }
+
+    @Test
+    void aGateThatReopensUnderAnotherEpochStopsBeforeActivation() throws Exception {
+        var open = state(AsyncRuntimeState.GateState.OPEN);
+        var rotated = new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, UUID.randomUUID(), "rollover-it");
+        when(runtime.current()).thenReturn(Optional.of(open), Optional.of(open), Optional.of(open),
+                Optional.of(open), Optional.of(open), Optional.of(rotated));
+        successfulBuild();
+
+        rollover().runDue();
+
+        verify(projection).verify(target.indexName(), "gold:scope");
+        verify(store, never()).activate(any(), any(), any(), any());
+    }
+
+    @Test
+    void activationRejectsAClosedRecoveryGate() {
+        var activationStore = new GenerationRolloverStore(jdbc, generations, runtime);
+        when(runtime.lockCurrent()).thenReturn(Optional.of(state(AsyncRuntimeState.GateState.FENCED)));
+
+        assertThat(activationStore.activate("gold", target, List.of(), EPOCH)).isFalse();
+
+        verify(jdbc, never()).execute(anyString());
+    }
+
+    @Test
+    void activationRejectsAnotherOpenRecoveryEpoch() {
+        var activationStore = new GenerationRolloverStore(jdbc, generations, runtime);
+        when(runtime.lockCurrent()).thenReturn(Optional.of(state(AsyncRuntimeState.GateState.OPEN)));
+
+        assertThat(activationStore.activate("gold", target, List.of(), UUID.randomUUID())).isFalse();
+
+        verify(jdbc, never()).execute(anyString());
+    }
+
+    private void successfulBuild() throws Exception {
+        when(embedding.settings()).thenReturn(target);
+        when(store.register(target)).thenReturn(target);
+        when(store.pending("gnext")).thenReturn(true);
+        when(generations.active()).thenReturn(Optional.of(new IndexGeneration("gold", "model", 3,
+                "rag-chunks-gtest-gold", "ACTIVE")));
+        var attempt = new IndexAttempt(PublicationPort.Kind.COURSE, UUID.randomUUID(), UUID.randomUUID(), 1, 1,
+                "sha256:gate", null, null, null, "VERIFIED", "gold", "gold:scope", 3, 1, 1, "sha256:gate",
+                IndexDocumentBuilder.RULES_VERSION, "VERIFIED", null);
+        when(store.inventory()).thenReturn(List.of(attempt));
+        var candidate = mock(EmbeddingService.class);
+        when(embedding.forSettings(target)).thenReturn(candidate);
+        when(candidate.embed(any(), any(), any(), any(), any(), any())).thenReturn(
+                new EmbeddingService.Result("request", 1L, 1L, List.of(new float[] {1, 2, 3, 4})));
+        var manifest = new SearchProjection.Manifest(0, "sha256:gate", 0);
+        when(executor.rebuild(attempt, candidate)).thenReturn(
+                new IndexExecutor.Projected(attempt, manifest, new float[0]));
+        when(projection.verify(target.indexName(), attempt.indexScope())).thenReturn(manifest);
+        when(jdbc.execute(any(ConnectionCallback.class))).thenAnswer(call -> {
+            call.<ConnectionCallback<Void>>getArgument(0).doInConnection(lockedConnection());
+            return null;
+        });
     }
 
     private GenerationRollover rollover() {

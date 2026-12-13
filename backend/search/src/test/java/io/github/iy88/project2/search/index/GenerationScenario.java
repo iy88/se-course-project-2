@@ -231,7 +231,8 @@ final class GenerationScenario {
         var target = store.register(next);
         var inventory = store.inventory();
         assertThat(inventory).hasSize(1);
-        assertThat(store.activate(old.generation(), target, List.of())).isFalse();
+        assertThat(store.activate(old.generation(), target, List.of(),
+                runtime.current().orElseThrow().recoveryEpoch())).isFalse();
         search(next, old);
         var worker = worker(next);
         worker.runDue();

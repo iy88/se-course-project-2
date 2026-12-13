@@ -80,6 +80,16 @@ class PostgresqlPersistenceIT {
                     assertThat(state.topologyVersion()).isEqualTo("adapter-it");
                 });
 
+                var competing = new JdbcTemplate(admin.source(database, appRole, appPassword));
+                String lock = "SELECT singleton FROM public.async_runtime_state FOR UPDATE NOWAIT";
+                transactions.executeWithoutResult(status -> {
+                    assertThat(runtime.lockCurrent().orElseThrow().recoveryEpoch()).isEqualTo(epoch);
+                    assertThatThrownBy(() -> competing.queryForObject(lock, Boolean.class))
+                            .cause().isInstanceOfSatisfying(java.sql.SQLException.class,
+                                    failure -> assertThat(failure.getSQLState()).isEqualTo("55P03"));
+                });
+                assertThat(competing.queryForObject(lock, Boolean.class)).isTrue();
+
                 assertOutbox(outbox, transactions, app, admin.source(database, appRole, appPassword), epoch);
                 assertReceipts(receipts, transactions, app);
             }

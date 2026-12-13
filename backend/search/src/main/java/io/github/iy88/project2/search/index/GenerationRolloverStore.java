@@ -1,5 +1,7 @@
 package io.github.iy88.project2.search.index;
 
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import java.util.List;
@@ -10,10 +12,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class GenerationRolloverStore {
     private final JdbcTemplate jdbc;
     private final IndexGenerationStore generations;
+    private final RuntimeStateStore runtime;
 
-    public GenerationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations) {
+    public GenerationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations, RuntimeStateStore runtime) {
         this.jdbc = jdbc;
         this.generations = generations;
+        this.runtime = runtime;
     }
 
     // Register once per deployment process. Running instances must not reassert an older target.
@@ -120,7 +124,13 @@ public class GenerationRolloverStore {
     }
 
     @Transactional
-    public boolean activate(String source, EmbeddingSettings target, List<IndexExecutor.Projected> projections) {
+    public boolean activate(String source, EmbeddingSettings target, List<IndexExecutor.Projected> projections,
+            UUID recoveryEpoch) {
+        // The locked singleton row prevents a recovery gate change from committing before this switch.
+        if (runtime.lockCurrent().filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN
+                && state.recoveryEpoch().equals(recoveryEpoch)).isEmpty()) {
+            return false;
+        }
         // Fence claims, receipts and retirements only during the final comparison, never across ES I/O.
         jdbc.execute("""
                 LOCK TABLE search_embedding_generation, search_index_attempt, search_scope_retirement,

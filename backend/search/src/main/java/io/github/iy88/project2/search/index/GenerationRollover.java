@@ -42,33 +42,40 @@ public final class GenerationRollover {
     @Scheduled(fixedDelay = 60_000, scheduler = "generationScheduler")
     public void runDue() {
         // Recovery owns the index while the gate is closed: no target is registered, repaired or built.
-        if (!gateOpen()) {
+        var state = runtime.current()
+                .filter(current -> current.gateState() == AsyncRuntimeState.GateState.OPEN)
+                .orElse(null);
+        if (state == null) {
             return;
         }
+        UUID recoveryEpoch = state.recoveryEpoch();
         if (target == null) {
             target = store.register(embedding.settings());
         }
         if (store.pending(target.generation())) {
-            buildWhenLocked(false);
+            buildWhenLocked(false, recoveryEpoch);
             return;
         }
         var active = generations.active().orElseThrow();
         if (active.model().equals(target.model()) && active.dimensions() == target.dimensions()
                 && generations.hasVerifiedScopes() && !projection.exists(active.indexName())) {
+            if (!isCurrent(recoveryEpoch)) {
+                return;
+            }
             target = store.repair(embedding.settings(), active);
-            buildWhenLocked(true);
+            buildWhenLocked(true, recoveryEpoch);
         }
     }
 
     // A session lock serializes builders without enclosing model calls in a database transaction.
-    private void buildWhenLocked(boolean repair) {
+    private void buildWhenLocked(boolean repair, UUID recoveryEpoch) {
         jdbc.execute((ConnectionCallback<Void>) connection -> {
             try (var lock = connection.prepareStatement(
                     "SELECT pg_try_advisory_lock(hashtext('search_generation_build'))");
                     var row = lock.executeQuery()) {
                 if (row.next() && row.getBoolean(1)) {
                     try {
-                        build(repair);
+                        build(repair, recoveryEpoch);
                     } finally {
                         try (var unlock = connection.prepareStatement(
                                 "SELECT pg_advisory_unlock(hashtext('search_generation_build'))")) {
@@ -81,35 +88,39 @@ public final class GenerationRollover {
         });
     }
 
-    private void build(boolean repair) {
-        if (!store.pending(target.generation()) || !gateOpen()) {
+    private void build(boolean repair, UUID recoveryEpoch) {
+        if (!store.pending(target.generation()) || !isCurrent(recoveryEpoch)) {
             return;
         }
         var source = generations.active().orElseThrow();
         var inventory = store.inventory();
         // The candidate index is an external write as well; it starts only while the gate is open.
-        if (!gateOpen()) {
+        if (!isCurrent(recoveryEpoch)) {
             return;
         }
         projection.ensureIndex(target.indexName(), target.dimensions());
-        var written = write(inventory, repair);
-        if (written == null || !gateOpen()) {
+        var written = write(inventory, repair, recoveryEpoch);
+        if (written == null || !isCurrent(recoveryEpoch)) {
             return;
         }
         for (var projected : written.projections()) {
             verify(projected, written.vector());
         }
-        activate(source.generation(), written.projections());
+        // A recovery that started during verification must not adopt this build.
+        if (!isCurrent(recoveryEpoch)) {
+            return;
+        }
+        activate(source.generation(), written.projections(), recoveryEpoch);
     }
 
     /** Writes every scope into the target generation; null when the gate closed or the target was replaced. */
-    private Written write(List<IndexAttempt> inventory, boolean repair) {
+    private Written write(List<IndexAttempt> inventory, boolean repair, UUID recoveryEpoch) {
         var candidate = embedding.forSettings(target);
         List<IndexExecutor.Projected> projections = new ArrayList<>(inventory.size());
         float[] vector = new float[0];
         for (var attempt : inventory) {
-            // Re-embedding and projection writes stop as soon as the recovery gate closes.
-            if (!store.pending(target.generation()) || !gateOpen()) {
+            // Re-embedding and projection writes stop as soon as the recovery gate closes or rotates.
+            if (!store.pending(target.generation()) || !isCurrent(recoveryEpoch)) {
                 return null;
             }
             // A repair copies snapshot vectors; any other target is embedded again under the current rules.
@@ -125,9 +136,9 @@ public final class GenerationRollover {
                 TextEmbeddingModel.TextType.QUERY, List.of("search")).vectors().getFirst();
     }
 
-    private void activate(String source, List<IndexExecutor.Projected> projections) {
+    private void activate(String source, List<IndexExecutor.Projected> projections, UUID recoveryEpoch) {
         try {
-            store.activate(source, target, projections);
+            store.activate(source, target, projections, recoveryEpoch);
         } catch (DataAccessException failure) {
             // A concurrent publication owns a receipt. Retry only after this transaction has rolled back.
             if (!(failure.getMostSpecificCause() instanceof SQLException sql)
@@ -139,8 +150,11 @@ public final class GenerationRollover {
 
     private record Written(List<IndexExecutor.Projected> projections, float[] vector) { }
 
-    private boolean gateOpen() {
-        return runtime.current().filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN).isPresent();
+    private boolean isCurrent(UUID recoveryEpoch) {
+        return runtime.current()
+                .filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN)
+                .map(state -> state.recoveryEpoch().equals(recoveryEpoch))
+                .orElse(false);
     }
 
     /** Re-reads each scope after all writes; the expected documents are the ones this build wrote. */
