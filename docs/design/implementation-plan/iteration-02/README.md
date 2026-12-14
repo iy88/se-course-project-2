@@ -58,6 +58,8 @@
 
 ## 共享基线的接入
 
+- 个人学习记录标题批读、管理端统计子路由与按日聚合见 [学习记录标题与管理端统计决定](../../decisions/questions/Q-04-学习记录标题与管理端统计.md)。共享运输形状先合入，实际功能保持 planned 直至验收。
+
 全量核对见[契约封板清单](contract-closure-checklist.md)，其中链接 PostgreSQL 表与列、RabbitMQ 路由及 Redis 准入规格。各切片负责人在自己的实施任务细化独立验证；共享基线不代替其验收。
 
 - 后端在 `backend/course-contracts` 提供 Java 端口和事件负载；不向 `backend-core` 加课程业务类型，不注册虚假的生产实现。索引执行仍复用既有 `MessageEnvelope`，不另造信封。

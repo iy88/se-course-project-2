@@ -22,7 +22,7 @@
 
 ## 已核对的接口覆盖
 
-当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **79** 个操作均为 planned。以下是本轮登记路线：
+当前 [OpenAPI 源文件](../../../../backend/backend-app/src/main/resources/static/openapi.json) 中显式标记 I02 的 **82** 个操作均为 planned。以下是本轮登记路线：
 
 - `GET /public/course-categories`（`listPublicCourseCategories`）
 - `GET /public/course-discovery`（`discoverCourses`）

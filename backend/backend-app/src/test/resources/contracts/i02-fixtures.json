@@ -1,5 +1,207 @@
 {
   "named": {
+    "adminLearningStatistics": {
+      "activeStudents": 1,
+      "courseVisits": 1,
+      "sectionVisits": 1,
+      "materialVisits": 1,
+      "from": "2026-12-05T12:00:00Z",
+      "to": "2026-12-12T12:00:00Z",
+      "asOf": "2026-12-12T12:00:00Z",
+      "daily": [
+        {
+          "bucketFrom": "2026-12-05T12:00:00Z",
+          "bucketTo": "2026-12-06T00:00:00Z",
+          "activeStudents": 1,
+          "courseVisits": 1,
+          "sectionVisits": 1,
+          "materialVisits": 0
+        },
+        {
+          "bucketFrom": "2026-12-06T00:00:00.000Z",
+          "bucketTo": "2026-12-07T00:00:00.000Z",
+          "activeStudents": 1,
+          "courseVisits": 0,
+          "sectionVisits": 0,
+          "materialVisits": 1
+        },
+        {
+          "bucketFrom": "2026-12-07T00:00:00.000Z",
+          "bucketTo": "2026-12-08T00:00:00.000Z",
+          "activeStudents": 0,
+          "courseVisits": 0,
+          "sectionVisits": 0,
+          "materialVisits": 0
+        },
+        {
+          "bucketFrom": "2026-12-08T00:00:00.000Z",
+          "bucketTo": "2026-12-09T00:00:00.000Z",
+          "activeStudents": 0,
+          "courseVisits": 0,
+          "sectionVisits": 0,
+          "materialVisits": 0
+        },
+        {
+          "bucketFrom": "2026-12-09T00:00:00.000Z",
+          "bucketTo": "2026-12-10T00:00:00.000Z",
+          "activeStudents": 0,
+          "courseVisits": 0,
+          "sectionVisits": 0,
+          "materialVisits": 0
+        },
+        {
+          "bucketFrom": "2026-12-10T00:00:00.000Z",
+          "bucketTo": "2026-12-11T00:00:00.000Z",
+          "activeStudents": 0,
+          "courseVisits": 0,
+          "sectionVisits": 0,
+          "materialVisits": 0
+        },
+        {
+          "bucketFrom": "2026-12-11T00:00:00.000Z",
+          "bucketTo": "2026-12-12T00:00:00.000Z",
+          "activeStudents": 0,
+          "courseVisits": 0,
+          "sectionVisits": 0,
+          "materialVisits": 0
+        },
+        {
+          "bucketFrom": "2026-12-12T00:00:00.000Z",
+          "bucketTo": "2026-12-12T12:00:00Z",
+          "activeStudents": 0,
+          "courseVisits": 0,
+          "sectionVisits": 0,
+          "materialVisits": 0
+        }
+      ]
+    },
+    "adminObjectStatistics": {
+      "objectType": "section",
+      "objectId": "00000000-0000-4000-8000-000000000051",
+      "studentsTotal": 2,
+      "visitsInPeriod": 1,
+      "from": "2026-12-05T12:00:00Z",
+      "to": "2026-12-12T12:00:00Z",
+      "asOf": "2026-12-12T12:00:00Z",
+      "daily": [
+        {
+          "bucketFrom": "2026-12-05T12:00:00Z",
+          "bucketTo": "2026-12-06T00:00:00Z",
+          "visits": 1
+        },
+        {
+          "bucketFrom": "2026-12-06T00:00:00.000Z",
+          "bucketTo": "2026-12-07T00:00:00.000Z",
+          "visits": 0
+        },
+        {
+          "bucketFrom": "2026-12-07T00:00:00.000Z",
+          "bucketTo": "2026-12-08T00:00:00.000Z",
+          "visits": 0
+        },
+        {
+          "bucketFrom": "2026-12-08T00:00:00.000Z",
+          "bucketTo": "2026-12-09T00:00:00.000Z",
+          "visits": 0
+        },
+        {
+          "bucketFrom": "2026-12-09T00:00:00.000Z",
+          "bucketTo": "2026-12-10T00:00:00.000Z",
+          "visits": 0
+        },
+        {
+          "bucketFrom": "2026-12-10T00:00:00.000Z",
+          "bucketTo": "2026-12-11T00:00:00.000Z",
+          "visits": 0
+        },
+        {
+          "bucketFrom": "2026-12-11T00:00:00.000Z",
+          "bucketTo": "2026-12-12T00:00:00.000Z",
+          "visits": 0
+        },
+        {
+          "bucketFrom": "2026-12-12T00:00:00.000Z",
+          "bucketTo": "2026-12-12T12:00:00Z",
+          "visits": 0
+        }
+      ]
+    },
+    "adminFeedbackStatistics": {
+      "total": 1,
+      "pending": 0,
+      "inProgress": 0,
+      "replied": 1,
+      "avgReplySeconds": 43200,
+      "disputeCount": 0,
+      "fallbackCount": 0,
+      "from": "2026-12-05T12:00:00Z",
+      "to": "2026-12-12T12:00:00Z",
+      "asOf": "2026-12-12T12:00:00Z",
+      "daily": [
+        {
+          "bucketFrom": "2026-12-05T12:00:00Z",
+          "bucketTo": "2026-12-06T00:00:00Z",
+          "submitted": 1,
+          "replied": 0
+        },
+        {
+          "bucketFrom": "2026-12-06T00:00:00.000Z",
+          "bucketTo": "2026-12-07T00:00:00.000Z",
+          "submitted": 0,
+          "replied": 1
+        },
+        {
+          "bucketFrom": "2026-12-07T00:00:00.000Z",
+          "bucketTo": "2026-12-08T00:00:00.000Z",
+          "submitted": 0,
+          "replied": 0
+        },
+        {
+          "bucketFrom": "2026-12-08T00:00:00.000Z",
+          "bucketTo": "2026-12-09T00:00:00.000Z",
+          "submitted": 0,
+          "replied": 0
+        },
+        {
+          "bucketFrom": "2026-12-09T00:00:00.000Z",
+          "bucketTo": "2026-12-10T00:00:00.000Z",
+          "submitted": 0,
+          "replied": 0
+        },
+        {
+          "bucketFrom": "2026-12-10T00:00:00.000Z",
+          "bucketTo": "2026-12-11T00:00:00.000Z",
+          "submitted": 0,
+          "replied": 0
+        },
+        {
+          "bucketFrom": "2026-12-11T00:00:00.000Z",
+          "bucketTo": "2026-12-12T00:00:00.000Z",
+          "submitted": 0,
+          "replied": 0
+        },
+        {
+          "bucketFrom": "2026-12-12T00:00:00.000Z",
+          "bucketTo": "2026-12-12T12:00:00Z",
+          "submitted": 0,
+          "replied": 0
+        }
+      ]
+    },
+    "adminModelDailyUsage": {
+      "bucketFrom": "2026-12-05T12:00:00Z",
+      "bucketTo": "2026-12-06T00:00:00Z",
+      "prepared": 0,
+      "calls": 1,
+      "succeeded": 1,
+      "failed": 0,
+      "unknown": 0,
+      "retried": 0,
+      "unknownUsage": 1,
+      "tokensIn": null,
+      "tokensOut": null,
+      "totalTokens": null
+    },
     "publicTagRename": {
       "proposedName": "机器学习基础",
       "approvedPendingIndex": {
@@ -755,41 +957,202 @@
         "path": "/admin/statistics",
         "status": 200,
         "response": {
-          "object": {
-            "objectType": "course",
-            "objectId": "00000000-0000-4000-8000-000000000011",
-            "studentsTotal": 0,
-            "visitsInPeriod": 0
-          },
-          "feedback": {
-            "total": 0,
-            "pending": 0,
-            "inProgress": 0,
-            "replied": 0,
-            "avgReplySeconds": 0,
-            "disputeCount": 0,
-            "fallbackCount": 0
-          },
-          "learning": {
-            "activeStudents": 0,
-            "courseVisits": 0,
-            "sectionVisits": 0,
-            "materialVisits": 0,
-            "questions": 0
-          },
-          "llm": {
-            "prepared": 0,
-            "calls": 0,
-            "succeeded": 0,
-            "failed": 0,
-            "unknown": 0,
-            "retried": 0,
-            "unknownUsage": 0,
-            "tokensIn": 0,
-            "tokensOut": 0,
-            "totalTokens": 0
-          },
-          "asOf": "2026-12-11T04:00:00Z"
+          "activeStudents": 1,
+          "courseVisits": 1,
+          "sectionVisits": 1,
+          "materialVisits": 1,
+          "from": "2026-12-05T12:00:00Z",
+          "to": "2026-12-12T12:00:00Z",
+          "asOf": "2026-12-12T12:00:00Z",
+          "daily": [
+            {
+              "bucketFrom": "2026-12-05T12:00:00Z",
+              "bucketTo": "2026-12-06T00:00:00Z",
+              "activeStudents": 1,
+              "courseVisits": 1,
+              "sectionVisits": 1,
+              "materialVisits": 0
+            },
+            {
+              "bucketFrom": "2026-12-06T00:00:00.000Z",
+              "bucketTo": "2026-12-07T00:00:00.000Z",
+              "activeStudents": 1,
+              "courseVisits": 0,
+              "sectionVisits": 0,
+              "materialVisits": 1
+            },
+            {
+              "bucketFrom": "2026-12-07T00:00:00.000Z",
+              "bucketTo": "2026-12-08T00:00:00.000Z",
+              "activeStudents": 0,
+              "courseVisits": 0,
+              "sectionVisits": 0,
+              "materialVisits": 0
+            },
+            {
+              "bucketFrom": "2026-12-08T00:00:00.000Z",
+              "bucketTo": "2026-12-09T00:00:00.000Z",
+              "activeStudents": 0,
+              "courseVisits": 0,
+              "sectionVisits": 0,
+              "materialVisits": 0
+            },
+            {
+              "bucketFrom": "2026-12-09T00:00:00.000Z",
+              "bucketTo": "2026-12-10T00:00:00.000Z",
+              "activeStudents": 0,
+              "courseVisits": 0,
+              "sectionVisits": 0,
+              "materialVisits": 0
+            },
+            {
+              "bucketFrom": "2026-12-10T00:00:00.000Z",
+              "bucketTo": "2026-12-11T00:00:00.000Z",
+              "activeStudents": 0,
+              "courseVisits": 0,
+              "sectionVisits": 0,
+              "materialVisits": 0
+            },
+            {
+              "bucketFrom": "2026-12-11T00:00:00.000Z",
+              "bucketTo": "2026-12-12T00:00:00.000Z",
+              "activeStudents": 0,
+              "courseVisits": 0,
+              "sectionVisits": 0,
+              "materialVisits": 0
+            },
+            {
+              "bucketFrom": "2026-12-12T00:00:00.000Z",
+              "bucketTo": "2026-12-12T12:00:00Z",
+              "activeStudents": 0,
+              "courseVisits": 0,
+              "sectionVisits": 0,
+              "materialVisits": 0
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/admin/statistics/objects",
+        "status": 200,
+        "response": {
+          "objectType": "section",
+          "objectId": "00000000-0000-4000-8000-000000000051",
+          "studentsTotal": 2,
+          "visitsInPeriod": 1,
+          "from": "2026-12-05T12:00:00Z",
+          "to": "2026-12-12T12:00:00Z",
+          "asOf": "2026-12-12T12:00:00Z",
+          "daily": [
+            {
+              "bucketFrom": "2026-12-05T12:00:00Z",
+              "bucketTo": "2026-12-06T00:00:00Z",
+              "visits": 1
+            },
+            {
+              "bucketFrom": "2026-12-06T00:00:00.000Z",
+              "bucketTo": "2026-12-07T00:00:00.000Z",
+              "visits": 0
+            },
+            {
+              "bucketFrom": "2026-12-07T00:00:00.000Z",
+              "bucketTo": "2026-12-08T00:00:00.000Z",
+              "visits": 0
+            },
+            {
+              "bucketFrom": "2026-12-08T00:00:00.000Z",
+              "bucketTo": "2026-12-09T00:00:00.000Z",
+              "visits": 0
+            },
+            {
+              "bucketFrom": "2026-12-09T00:00:00.000Z",
+              "bucketTo": "2026-12-10T00:00:00.000Z",
+              "visits": 0
+            },
+            {
+              "bucketFrom": "2026-12-10T00:00:00.000Z",
+              "bucketTo": "2026-12-11T00:00:00.000Z",
+              "visits": 0
+            },
+            {
+              "bucketFrom": "2026-12-11T00:00:00.000Z",
+              "bucketTo": "2026-12-12T00:00:00.000Z",
+              "visits": 0
+            },
+            {
+              "bucketFrom": "2026-12-12T00:00:00.000Z",
+              "bucketTo": "2026-12-12T12:00:00Z",
+              "visits": 0
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/admin/statistics/feedback",
+        "status": 200,
+        "response": {
+          "total": 1,
+          "pending": 0,
+          "inProgress": 0,
+          "replied": 1,
+          "avgReplySeconds": 43200,
+          "disputeCount": 0,
+          "fallbackCount": 0,
+          "from": "2026-12-05T12:00:00Z",
+          "to": "2026-12-12T12:00:00Z",
+          "asOf": "2026-12-12T12:00:00Z",
+          "daily": [
+            {
+              "bucketFrom": "2026-12-05T12:00:00Z",
+              "bucketTo": "2026-12-06T00:00:00Z",
+              "submitted": 1,
+              "replied": 0
+            },
+            {
+              "bucketFrom": "2026-12-06T00:00:00.000Z",
+              "bucketTo": "2026-12-07T00:00:00.000Z",
+              "submitted": 0,
+              "replied": 1
+            },
+            {
+              "bucketFrom": "2026-12-07T00:00:00.000Z",
+              "bucketTo": "2026-12-08T00:00:00.000Z",
+              "submitted": 0,
+              "replied": 0
+            },
+            {
+              "bucketFrom": "2026-12-08T00:00:00.000Z",
+              "bucketTo": "2026-12-09T00:00:00.000Z",
+              "submitted": 0,
+              "replied": 0
+            },
+            {
+              "bucketFrom": "2026-12-09T00:00:00.000Z",
+              "bucketTo": "2026-12-10T00:00:00.000Z",
+              "submitted": 0,
+              "replied": 0
+            },
+            {
+              "bucketFrom": "2026-12-10T00:00:00.000Z",
+              "bucketTo": "2026-12-11T00:00:00.000Z",
+              "submitted": 0,
+              "replied": 0
+            },
+            {
+              "bucketFrom": "2026-12-11T00:00:00.000Z",
+              "bucketTo": "2026-12-12T00:00:00.000Z",
+              "submitted": 0,
+              "replied": 0
+            },
+            {
+              "bucketFrom": "2026-12-12T00:00:00.000Z",
+              "bucketTo": "2026-12-12T12:00:00Z",
+              "submitted": 0,
+              "replied": 0
+            }
+          ]
         }
       },
       {

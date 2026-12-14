@@ -2419,7 +2419,64 @@
     "/admin/statistics": {
       "get": {
         "operationId": "getAdminStatistics",
-        "summary": "ST-05 read aggregate statistics; I02 question count is zero",
+        "summary": "Read platform learning totals and daily activity",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d"
+              ],
+              "default": "7d"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminLearningStatistics"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/admin/statistics/objects": {
+      "get": {
+        "operationId": "getAdminObjectStatistics",
+        "summary": "Read cumulative reach and daily visits for one course, section or material",
         "security": [
           {
             "session": []
@@ -2451,7 +2508,7 @@
                 "material"
               ]
             },
-            "required": false
+            "required": true
           },
           {
             "in": "query",
@@ -2459,6 +2516,66 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminObjectStatistics"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/admin/statistics/feedback": {
+      "get": {
+        "operationId": "getAdminFeedbackStatistics",
+        "summary": "Read correction metrics and daily submission and reply counts",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d"
+              ],
+              "default": "7d"
             },
             "required": false
           }
@@ -2474,7 +2591,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AdminLearningStatistics"
+                  "$ref": "#/components/schemas/AdminFeedbackStatistics"
                 }
               }
             }
@@ -8354,6 +8471,15 @@
             "schema": {
               "$ref": "#/components/schemas/ModelCallOutcome"
             }
+          },
+          {
+            "in": "query",
+            "name": "includeDaily",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Include UTC daily buckets for the same filter. Maximum interval for this option is 31 days."
           }
         ],
         "responses": {
@@ -8537,6 +8663,12 @@
                     "asOf": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "daily": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminModelDailyUsage"
+                      }
                     }
                   },
                   "additionalProperties": false
@@ -11287,218 +11419,345 @@
       "AdminLearningStatistics": {
         "type": "object",
         "properties": {
-          "object": {
+          "activeStudents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "courseVisits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectionVisits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "materialVisits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bucketFrom": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "bucketTo": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "activeStudents": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "courseVisits": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sectionVisits": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "materialVisits": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "bucketFrom",
+                "bucketTo",
+                "activeStudents",
+                "courseVisits",
+                "sectionVisits",
+                "materialVisits"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "activeStudents",
+          "courseVisits",
+          "sectionVisits",
+          "materialVisits",
+          "from",
+          "to",
+          "asOf",
+          "daily"
+        ],
+        "additionalProperties": false
+      },
+      "AdminObjectStatistics": {
+        "type": "object",
+        "properties": {
+          "objectType": {
+            "type": "string",
+            "enum": [
+              "course",
+              "section",
+              "material"
+            ]
+          },
+          "objectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "studentsTotal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "visitsInPeriod": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bucketFrom": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "bucketTo": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "visits": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "bucketFrom",
+                "bucketTo",
+                "visits"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "objectType",
+          "objectId",
+          "studentsTotal",
+          "visitsInPeriod",
+          "from",
+          "to",
+          "asOf",
+          "daily"
+        ],
+        "additionalProperties": false
+      },
+      "AdminFeedbackStatistics": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inProgress": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "replied": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "avgReplySeconds": {
             "anyOf": [
               {
-                "type": "object",
-                "properties": {
-                  "objectType": {
-                    "type": "string",
-                    "enum": [
-                      "course",
-                      "section",
-                      "material"
-                    ]
-                  },
-                  "objectId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "studentsTotal": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "visitsInPeriod": {
-                    "type": "integer",
-                    "minimum": 0
-                  }
-                },
-                "required": [
-                  "objectType",
-                  "objectId",
-                  "studentsTotal",
-                  "visitsInPeriod"
-                ],
-                "additionalProperties": false
+                "type": "number",
+                "minimum": 0
               },
               {
                 "type": "null"
               }
             ]
           },
-          "feedback": {
-            "type": "object",
-            "properties": {
-              "total": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "pending": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "inProgress": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "replied": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "avgReplySeconds": {
-                "anyOf": [
-                  {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "disputeCount": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "fallbackCount": {
-                "type": "integer",
-                "minimum": 0
-              }
-            },
-            "required": [
-              "total",
-              "pending",
-              "inProgress",
-              "replied",
-              "avgReplySeconds",
-              "disputeCount",
-              "fallbackCount"
-            ],
-            "additionalProperties": false
+          "disputeCount": {
+            "type": "integer",
+            "minimum": 0
           },
-          "learning": {
-            "type": "object",
-            "properties": {
-              "activeStudents": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "courseVisits": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "sectionVisits": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "materialVisits": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "questions": {
-                "type": "integer",
-                "const": 0
-              }
-            },
-            "required": [
-              "activeStudents",
-              "courseVisits",
-              "sectionVisits",
-              "materialVisits",
-              "questions"
-            ],
-            "additionalProperties": false
+          "fallbackCount": {
+            "type": "integer",
+            "minimum": 0
           },
-          "llm": {
-            "type": "object",
-            "properties": {
-              "prepared": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "calls": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "succeeded": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "failed": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "unknown": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "retried": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "unknownUsage": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "tokensIn": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "tokensOut": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "totalTokens": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "prepared",
-              "calls",
-              "succeeded",
-              "failed",
-              "unknown",
-              "retried",
-              "unknownUsage",
-              "tokensIn",
-              "tokensOut",
-              "totalTokens"
-            ],
-            "additionalProperties": false
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
           },
           "asOf": {
             "type": "string",
             "format": "date-time"
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bucketFrom": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "bucketTo": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "submitted": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "replied": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "bucketFrom",
+                "bucketTo",
+                "submitted",
+                "replied"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
-          "object",
-          "feedback",
-          "learning",
-          "llm",
-          "asOf"
+          "total",
+          "pending",
+          "inProgress",
+          "replied",
+          "avgReplySeconds",
+          "disputeCount",
+          "fallbackCount",
+          "from",
+          "to",
+          "asOf",
+          "daily"
+        ],
+        "additionalProperties": false
+      },
+      "AdminModelDailyUsage": {
+        "type": "object",
+        "properties": {
+          "bucketFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bucketTo": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "prepared": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "succeeded": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "retried": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tokensIn": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tokensOut": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unknownUsage": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "bucketFrom",
+          "bucketTo",
+          "prepared",
+          "calls",
+          "succeeded",
+          "failed",
+          "unknown",
+          "retried",
+          "tokensIn",
+          "tokensOut",
+          "totalTokens",
+          "unknownUsage"
         ],
         "additionalProperties": false
       },

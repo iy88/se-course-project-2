@@ -59,3 +59,7 @@
 03 保有实际出站的权威事实，给 04 只读查询；过滤 `{from,to,model?,purpose?,outcome?}` 使用半开时间窗，明细按 `startedAt DESC,callId DESC`，同一 callId 一条。04 管管理员授权与 ST-06／ST-07 对外格式；03 的 `ModelUsagePort.summarize(Filter)` 在一次一致性读取中返回 `asOf`、全窗口合计和按 `(provider, model)` 分组，不以当前页代替汇总。调用者若要模型下拉选项，用同一时窗但不带模型筛选的汇总。ST-07 继续分页；两次 HTTP 查询各自报告读取时点，不承诺跨请求同一快照。PREPARED 仅计独立 `prepared`，不计入已发送或用量；重试是具有 `retryOfCallId` 的实际出站，结果不明与用量未知分别计数。没有已知值的 Token 合计为 null，空窗口的请求计数为 0、分组为空；依赖错误不返回空汇总。已出站但本地拒绝向量的请求仍保存供应商用量，重试另计；未发送的授权、MQ 重播或已有向量命中不新增调用。未知数值不补零，查询失败不伪装成空，端口不传原文、密钥、向量或原始错误。沿用 [共用 Token 字段](00-public-contract.md#9-模型调用用量契约)及 [04 的 ST-06／ST-07 接口约定](04-learning-and-feedback.md#管理端模型用量)。
 
 索引交接按[Q-03](../../decisions/questions/Q-03-索引消息负载格式与投递交接.md)核对三路公共编解码、自动投递归属、lockLatestReceipt 最新尝试及 visibilityChanged 同事务失效。
+
+## 学习记录标题与统计趋势
+
+课程和资料模块分别实现 `LearningPorts.CourseRecordTitles` 与 `LearningPorts.MaterialRecordTitles`；学习记录模块合并结果。检索与模型模块通过 `ModelUsagePort.DailyAnalytics` 提供与汇总同条件的时间桶，不扫描调用明细。见 [学习记录标题与管理端统计决定](../../decisions/questions/Q-04-学习记录标题与管理端统计.md)。

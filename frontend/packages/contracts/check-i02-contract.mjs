@@ -102,11 +102,45 @@ for (const [name, schema] of [
   ["courseUnknown", "CourseDiscoveryItem"],
   ["feedback", "SubmitFeedbackRequest"],
   ["embedding", "ModelCallAttempt"],
+  ["adminLearningStatistics", "AdminLearningStatistics"],
+  ["adminObjectStatistics", "AdminObjectStatistics"],
+  ["adminFeedbackStatistics", "AdminFeedbackStatistics"],
+  ["adminModelDailyUsage", "AdminModelDailyUsage"],
 ]) {
   assert.ok(
     matches(spec.components.schemas[schema], named[name]),
     `${name} does not match ${schema}`,
   );
+}
+
+for (const [name, fields] of [
+  ["adminLearningStatistics", ["courseVisits", "sectionVisits", "materialVisits"]],
+  ["adminObjectStatistics", ["visits"]],
+  ["adminFeedbackStatistics", ["submitted", "replied"]],
+]) {
+  const bucketed = named[name];
+  assert.equal(Date.parse(bucketed.daily[0].bucketFrom), Date.parse(bucketed.from));
+  assert.equal(Date.parse(bucketed.daily.at(-1).bucketTo), Date.parse(bucketed.to));
+  for (const [i, bucket] of bucketed.daily.entries()) {
+    assert.ok(Date.parse(bucket.bucketFrom) < Date.parse(bucket.bucketTo));
+    if (i > 0) {
+      assert.equal(Date.parse(bucket.bucketFrom), Date.parse(bucketed.daily[i - 1].bucketTo));
+    }
+    assert.ok(fields.every((key) => Number.isSafeInteger(bucket[key]) && bucket[key] >= 0));
+  }
+}
+assert.ok(
+  named.adminLearningStatistics.daily.reduce((sum, day) => sum + day.activeStudents, 0) >
+    named.adminLearningStatistics.activeStudents,
+);
+assert.equal(named.adminModelDailyUsage.tokensOut, null);
+for (const path of [
+  "/admin/statistics",
+  "/admin/statistics/objects",
+  "/admin/statistics/feedback",
+]) {
+  assert.deepEqual(spec.paths[path].get.security, [{ session: [] }]);
+  assert.equal(spec.paths[path].get["x-implementation-status"], "planned");
 }
 
 const publicCourseTags = spec.paths["/public/course-tags"].get;
