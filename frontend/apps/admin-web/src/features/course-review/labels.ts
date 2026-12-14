@@ -1,0 +1,21 @@
+import type { CourseReviewStatus, CourseReviewType, CourseTaxonomyEntry } from "./api";
+
+export const reviewTypeLabels: Record<CourseReviewType, string> = {
+  FIRST_PUBLISH: "首次上线",
+  UPDATE_PUBLISH: "更新上线",
+  REPUBLISH: "重新上线",
+  OFFLINE: "下线",
+};
+
+export const reviewStatusLabels: Record<CourseReviewStatus, string> = {
+  OPEN: "待审核",
+  APPROVED: "已通过",
+  REJECTED: "已驳回",
+  WITHDRAWN: "已撤回",
+};
+
+export const taxonomyStatusLabels: Record<CourseTaxonomyEntry["status"], string> = {
+  ACTIVE: "已启用",
+  PROPOSED: "待审核",
+  DISABLED: "已停用",
+};

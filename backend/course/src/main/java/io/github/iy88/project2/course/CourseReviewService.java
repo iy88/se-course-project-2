@@ -1,0 +1,608 @@
+package io.github.iy88.project2.course;
+
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.contracts.course.PublicationPort;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** C-09 to C-14 review decisions, frozen candidates, retry and snapshots. */
+@Service
+public class CourseReviewService extends CourseSupport {
+    private final ObjectProvider<PublicationPort> publications;
+
+    public CourseReviewService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
+            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications) {
+        super(repo, accountNames, materials);
+        this.publications = publications;
+    }
+
+    public record Submission(String type, long draftRevision, String note) { }
+
+    public record OfflineSubmission(String reason) { }
+
+    public record Decision(String decision, Long targetRevision, String reason, Boolean requireModification,
+            String modificationRequirement) { }
+
+    @Transactional
+    public CourseViews.ReviewRequestView submit(Actor actor, UUID courseId, Submission input) {
+        requireEditor(courseId, actor);
+        CourseEntity course = requireCourse(courseId);
+        if (input.draftRevision() != course.draftRevision) {
+            throw CourseFailure.conflict("DRAFT_REVISION_CONFLICT", "The draft changed; reload before submitting.",
+                    Map.of("draftRevision", course.draftRevision));
+        }
+        String type = input.type();
+        if (!"FIRST_PUBLISH".equals(type) && !"UPDATE_PUBLISH".equals(type) && !"REPUBLISH".equals(type)) {
+            throw CourseFailure.badRequest("INVALID_REVIEW_TYPE", "Unsupported review type.");
+        }
+        if ("FIRST_PUBLISH".equals(type)
+                && (course.currentPublishedContentId != null || course.firstPublishedAt != null)) {
+            throw CourseFailure.conflict("REVIEW_TYPE_INVALID", "The course was already published.");
+        }
+        if ("UPDATE_PUBLISH".equals(type) && course.currentPublishedContentId == null) {
+            throw CourseFailure.conflict("REVIEW_TYPE_INVALID", "The course is not currently published.");
+        }
+        if ("REPUBLISH".equals(type)
+                && (course.firstPublishedAt == null || course.currentPublishedContentId != null)) {
+            throw CourseFailure.conflict("REVIEW_TYPE_INVALID", "The course cannot be republished in this state.");
+        }
+        repo.openRequest(courseId).ifPresent(existing -> {
+            throw CourseFailure.conflict("REVIEW_REQUEST_EXISTS", "An open review request already exists.",
+                    Map.of("requestId", existing.id));
+        });
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = UUID.randomUUID();
+        request.courseId = courseId;
+        request.type = type;
+        request.status = OPEN;
+        request.targetRevision = course.draftRevision;
+        request.applicantId = actor.accountId();
+        request.applicantRole = actor.role();
+        request.reason = input.note();
+        request.submittedAt = Instant.now();
+        repo.persist(request);
+        try {
+            repo.flush();
+        } catch (jakarta.persistence.PersistenceException failure) {
+            throw CourseFailure.conflict("REVIEW_REQUEST_EXISTS", "An open review request already exists.");
+        }
+        return view(request, List.of());
+    }
+
+    @Transactional
+    public CourseViews.ReviewRequestView submitOffline(Actor actor, UUID courseId, OfflineSubmission input) {
+        requireEditor(courseId, actor);
+        CourseEntity course = requireCourse(courseId);
+        if (course.currentPublishedContentId == null) {
+            throw CourseFailure.conflict("COURSE_NOT_PUBLISHED", "The course is not published.");
+        }
+        if (input.reason() == null || input.reason().isBlank()) {
+            throw CourseFailure.badRequest("INVALID_REQUEST", "A reason is required.");
+        }
+        repo.openRequest(courseId).ifPresent(existing -> {
+            throw CourseFailure.conflict("REVIEW_REQUEST_EXISTS", "An open review request already exists.",
+                    Map.of("requestId", existing.id));
+        });
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = UUID.randomUUID();
+        request.courseId = courseId;
+        request.type = "OFFLINE";
+        request.status = OPEN;
+        request.targetRevision = course.draftRevision;
+        request.applicantId = actor.accountId();
+        request.applicantRole = actor.role();
+        request.reason = input.reason().trim();
+        request.submittedAt = Instant.now();
+        repo.persist(request);
+        repo.flush();
+        return view(request, List.of());
+    }
+
+    @Transactional
+    public CourseViews.ReviewRequestView decide(Actor actor, UUID requestId, Decision input) {
+        if (!actor.admin()) {
+            throw CourseFailure.forbidden();
+        }
+        CourseReviewRequestEntity request = repo.request(requestId, true).orElseThrow(() ->
+                CourseFailure.notFound("REVIEW_REQUEST_NOT_FOUND", "Review request not found."));
+        if ("REJECT".equals(input.decision())) {
+            return reject(actor, request, input);
+        }
+        if (!"APPROVE".equals(input.decision())) {
+            throw CourseFailure.badRequest("INVALID_DECISION", "Unsupported decision.");
+        }
+        if ("APPROVED".equals(request.status)) {
+            return view(request, List.of());
+        }
+        if (!OPEN.equals(request.status)) {
+            throw CourseFailure.conflict("REVIEW_REQUEST_CLOSED", "The review request is already closed.");
+        }
+        CourseEntity course = repo.course(request.courseId, true).orElseThrow(() ->
+                CourseFailure.notFound("COURSE_NOT_FOUND", "Course not found."));
+        if ("OFFLINE".equals(request.type)) {
+            approveOffline(actor, request, course);
+        } else {
+            approvePublish(actor, request, course);
+        }
+        repo.flush();
+        return view(request, List.of());
+    }
+
+    @Transactional
+    public CourseViews.ReviewRequestView withdraw(Actor actor, UUID requestId) {
+        CourseReviewRequestEntity request = repo.request(requestId, true).orElseThrow(() ->
+                CourseFailure.notFound("REVIEW_REQUEST_NOT_FOUND", "Review request not found."));
+        if (!request.applicantId.equals(actor.accountId())) {
+            throw CourseFailure.forbidden();
+        }
+        if (!OPEN.equals(request.status)) {
+            throw CourseFailure.conflict("REVIEW_REQUEST_CLOSED", "The review request is already closed.");
+        }
+        request.status = "WITHDRAWN";
+        request.decidedAt = Instant.now();
+        repo.flush();
+        return view(request, List.of());
+    }
+
+    @Transactional(readOnly = true)
+    public CourseViews.ReviewQueuePage queue(String type, String status, int page, int size) {
+        List<CourseReviewRequestEntity> rows = repo.reviewQueue(type, status, Math.toIntExact(pageOffset(page, size)),
+                size);
+        long total = repo.reviewQueueCount(type, status);
+        List<CourseViews.ReviewRequestView> items = new ArrayList<>();
+        for (CourseReviewRequestEntity row : rows) {
+            items.add(view(row, List.of()));
+        }
+        return new CourseViews.ReviewQueuePage(items, page, size, total);
+    }
+
+    @Transactional(readOnly = true)
+    public CourseViews.FrozenReviewDetails detail(UUID requestId) {
+        CourseReviewRequestEntity request = repo.request(requestId, false).orElseThrow(() ->
+                CourseFailure.notFound("REVIEW_REQUEST_NOT_FOUND", "Review request not found."));
+        CourseViews.FrozenCandidate candidate = null;
+        CourseViews.TaxonomyView taxonomy = null;
+        if (request.publicationContentId != null) {
+            CourseContentEntity content = repo.content(request.publicationContentId).orElse(null);
+            if (content != null) {
+                candidate = new CourseViews.FrozenCandidate(frozenContent(content), snapshotBindingViews(content.id, null));
+                taxonomy = taxonomy(content.id);
+            }
+        }
+        CourseViews.SnapshotDetails previous = repo.latestSnapshot(request.courseId)
+                .map(snapshot -> snapshotDetails(snapshot.id, snapshot.courseId)).orElse(null);
+        List<CourseViews.Precheck> prechecks = new ArrayList<>();
+        if (request.publicationContentId != null) {
+            prechecks.add(new CourseViews.Precheck("BINDING_MATERIAL_CHECK_DEFERRED",
+                    "Material eligibility is rechecked during publication."));
+        }
+        return new CourseViews.FrozenReviewDetails(view(request, prechecks), candidate, previous, taxonomy);
+    }
+
+    @Transactional(readOnly = true)
+    public CourseViews.SnapshotPage snapshots(Actor actor, UUID courseId, int page, int size) {
+        requireMaintainerOrAdmin(courseId, actor);
+        List<CourseViews.SnapshotSummary> items = repo.snapshots(courseId, Math.toIntExact(pageOffset(page, size)),
+                size).stream()
+                .map(value -> new CourseViews.SnapshotSummary(value.id, value.event, value.publishedFlag,
+                        value.takenAt))
+                .toList();
+        return new CourseViews.SnapshotPage(items, page, size, repo.snapshotCount(courseId));
+    }
+
+    @Transactional(readOnly = true)
+    public CourseViews.SnapshotDetails snapshotDetails(Actor actor, UUID courseId, UUID snapshotId) {
+        requireMaintainerOrAdmin(courseId, actor);
+        return snapshotDetails(snapshotId, courseId);
+    }
+
+    @Transactional
+    public CourseViews.PublicationRetryAccepted retry(Actor actor, UUID contentId, String idempotencyKey) {
+        if (!actor.admin()) {
+            throw CourseFailure.forbidden();
+        }
+        CoursePublicationEntity publication = repo.publication(contentId).orElseThrow(() ->
+                CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
+        if ("SUPERSEDED".equals(publication.status)) {
+            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The candidate is superseded.");
+        }
+        CourseEntity course = repo.course(publication.courseId, true).orElseThrow(() ->
+                CourseFailure.notFound("COURSE_NOT_FOUND", "Course not found."));
+        if (course.publicationEpoch != publication.publicationEpoch) {
+            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The candidate is no longer current.");
+        }
+        if (!"FAILED".equals(publication.status)) {
+            throw CourseFailure.conflict("CANDIDATE_NOT_RETRYABLE", "The candidate is not a failed publication.");
+        }
+        PublicationPort port = publications.getIfAvailable();
+        if (port == null) {
+            throw CourseFailure.unavailable();
+        }
+        CourseContentEntity content = repo.content(contentId).orElseThrow(() ->
+                CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
+        PublicationPort.Candidate candidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
+                publication.courseId, contentId, publication.publicationEpoch, digestOf(content));
+        PublicationPort.ExecutionKey execution = port.requestRetry(candidate,
+                idempotencyKey == null || idempotencyKey.isBlank() ? UUID.randomUUID().toString() : idempotencyKey);
+        publication.attempt = execution.attempt();
+        publication.status = "PENDING";
+        publication.failureCode = null;
+        publication.updatedAt = Instant.now();
+        repo.flush();
+        return new CourseViews.PublicationRetryAccepted(contentId, publication.publicationEpoch,
+                execution.attempt());
+    }
+
+    private void approveOffline(Actor actor, CourseReviewRequestEntity request, CourseEntity course) {
+        if (course.currentPublishedContentId == null) {
+            throw CourseFailure.conflict("COURSE_NOT_PUBLISHED", "The course is already offline.");
+        }
+        Instant now = Instant.now();
+        CourseSnapshotEntity snapshot = new CourseSnapshotEntity();
+        snapshot.id = UUID.randomUUID();
+        snapshot.courseId = course.id;
+        snapshot.event = "OFFLINE";
+        snapshot.contentId = course.currentPublishedContentId;
+        snapshot.publishedFlag = false;
+        snapshot.reviewRequestId = request.id;
+        snapshot.takenAt = now;
+        snapshot.takenBy = actor.accountId();
+        repo.persist(snapshot);
+        addSnapshotBindings(snapshot.id, course.currentPublishedContentId);
+        course.currentPublishedContentId = null;
+        course.publicationEpoch++;
+        course.publicationStatus = "OFFLINE";
+        course.updatedAt = now;
+        request.status = "APPROVED";
+        request.reviewerId = actor.accountId();
+        request.reviewerRole = actor.role();
+        request.decidedAt = now;
+        request.snapshotId = snapshot.id;
+    }
+
+    private void approvePublish(Actor actor, CourseReviewRequestEntity request, CourseEntity course) {
+        if (request.targetRevision != course.draftRevision) {
+            throw CourseFailure.conflict("DRAFT_REVISION_STALE", "The draft changed after submission.",
+                    Map.of("draftRevision", course.draftRevision));
+        }
+        CourseContentEntity draft = draft(course.id);
+        Instant now = Instant.now();
+        CourseContentEntity candidate = freezeCandidate(course.id, draft, request.targetRevision, now);
+        UUID candidateId = candidate.id;
+
+        request.status = "APPROVED";
+        request.reviewerId = actor.accountId();
+        request.reviewerRole = actor.role();
+        request.decidedAt = now;
+        request.publicationContentId = candidateId;
+
+        course.publicationStatus = "PENDING_PUBLICATION";
+        course.lastPublicationError = null;
+        course.updatedAt = now;
+
+        CoursePublicationEntity publication = new CoursePublicationEntity();
+        publication.contentId = candidateId;
+        publication.courseId = course.id;
+        publication.candidateRevision = request.targetRevision;
+        publication.expectedPublishedContentId = course.currentPublishedContentId;
+        publication.publicationEpoch = course.publicationEpoch;
+        publication.status = "PENDING";
+        publication.attempt = 1;
+        publication.createdAt = now;
+        publication.updatedAt = now;
+        repo.persist(publication);
+
+        PublicationPort port = publications.getIfAvailable();
+        if (port != null) {
+            port.register(new PublicationPort.Intent(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
+                    course.id, candidateId, course.publicationEpoch, digestOf(candidate)),
+                    course.currentPublishedContentId, null, null));
+        }
+    }
+
+    private CourseContentEntity freezeCandidate(UUID courseId, CourseContentEntity draft, long targetRevision,
+            Instant now) {
+        UUID candidateId = UUID.randomUUID();
+        CourseContentEntity candidate = new CourseContentEntity();
+        candidate.id = candidateId;
+        candidate.courseId = courseId;
+        candidate.kind = PUBLISHED;
+        candidate.revision = targetRevision;
+        candidate.name = draft.name;
+        candidate.intro = draft.intro;
+        candidate.categoryId = draft.categoryId;
+        candidate.createdAt = now;
+        repo.persist(candidate);
+        copyChapters(draft.id, candidateId);
+        repo.flush();
+        copySections(draft.id, candidateId);
+        repo.flush();
+        copyBindings(draft.id, candidateId);
+        copyReferences(draft.id, candidateId);
+        copyContentTags(draft.id, candidateId);
+        copyCategoryRenames(draft.id, candidateId);
+        copyTagRenames(draft.id, candidateId);
+        return candidate;
+    }
+
+    private void copyChapters(UUID sourceContentId, UUID targetContentId) {
+        for (CourseChapterEntity chapter : repo.chapters(sourceContentId)) {
+            CourseChapterEntity copy = new CourseChapterEntity();
+            copy.id = UUID.randomUUID();
+            copy.chapterId = chapter.chapterId;
+            copy.contentId = targetContentId;
+            copy.seq = chapter.seq;
+            copy.title = chapter.title;
+            repo.persist(copy);
+        }
+    }
+
+    private void copySections(UUID sourceContentId, UUID targetContentId) {
+        for (CourseSectionEntity section : repo.sections(sourceContentId)) {
+            CourseSectionEntity copy = new CourseSectionEntity();
+            copy.id = UUID.randomUUID();
+            copy.sectionId = section.sectionId;
+            copy.contentId = targetContentId;
+            copy.chapterId = section.chapterId;
+            copy.seq = section.seq;
+            copy.title = section.title;
+            copy.bodyMarkdown = section.bodyMarkdown;
+            repo.persist(copy);
+        }
+    }
+
+    private void copyBindings(UUID sourceContentId, UUID targetContentId) {
+        for (CourseBindingEntity binding : repo.bindings(sourceContentId)) {
+            CourseBindingEntity copy = new CourseBindingEntity();
+            copy.id = UUID.randomUUID();
+            copy.contentId = targetContentId;
+            copy.targetType = binding.targetType;
+            copy.targetId = binding.targetId;
+            copy.materialId = binding.materialId;
+            copy.createdBy = binding.createdBy;
+            copy.createdAt = binding.createdAt;
+            repo.persist(copy);
+        }
+    }
+
+    private void copyReferences(UUID sourceContentId, UUID targetContentId) {
+        for (CourseSectionReferenceEntity reference : repo.references(sourceContentId)) {
+            CourseSectionReferenceEntity copy = new CourseSectionReferenceEntity();
+            copy.id = UUID.randomUUID();
+            copy.contentId = targetContentId;
+            copy.sectionId = reference.sectionId;
+            copy.referenceId = reference.referenceId;
+            copy.logicalFileId = reference.logicalFileId;
+            copy.materialId = reference.materialId;
+            copy.displayMode = reference.displayMode;
+            copy.ordinal = reference.ordinal;
+            repo.persist(copy);
+        }
+    }
+
+    private void copyContentTags(UUID sourceContentId, UUID targetContentId) {
+        for (CourseContentTagEntity tag : repo.contentTags(sourceContentId)) {
+            CourseContentTagEntity copy = new CourseContentTagEntity();
+            copy.id = UUID.randomUUID();
+            copy.contentId = targetContentId;
+            copy.tagId = tag.tagId;
+            repo.persist(copy);
+        }
+    }
+
+    private void copyCategoryRenames(UUID sourceContentId, UUID targetContentId) {
+        for (CourseCategoryRenameProposalEntity rename : repo.categoryRenames(sourceContentId)) {
+            CourseCategoryRenameProposalEntity copy = new CourseCategoryRenameProposalEntity();
+            copy.id = UUID.randomUUID();
+            copy.contentId = targetContentId;
+            copy.directoryId = rename.directoryId;
+            copy.expectedDirectoryRevision = rename.expectedDirectoryRevision;
+            copy.originalName = rename.originalName;
+            copy.proposedName = rename.proposedName;
+            copy.proposedNormalizedName = rename.proposedNormalizedName;
+            repo.persist(copy);
+        }
+    }
+
+    private void copyTagRenames(UUID sourceContentId, UUID targetContentId) {
+        for (CourseTagRenameProposalEntity rename : repo.tagRenames(sourceContentId)) {
+            CourseTagRenameProposalEntity copy = new CourseTagRenameProposalEntity();
+            copy.id = UUID.randomUUID();
+            copy.contentId = targetContentId;
+            copy.directoryId = rename.directoryId;
+            copy.expectedDirectoryRevision = rename.expectedDirectoryRevision;
+            copy.originalName = rename.originalName;
+            copy.proposedName = rename.proposedName;
+            copy.proposedNormalizedName = rename.proposedNormalizedName;
+            repo.persist(copy);
+        }
+    }
+
+    private CourseViews.ReviewRequestView reject(Actor actor, CourseReviewRequestEntity request, Decision input) {
+        if ("REJECTED".equals(request.status)) {
+            return view(request, List.of());
+        }
+        if (!OPEN.equals(request.status)) {
+            throw CourseFailure.conflict("REVIEW_REQUEST_CLOSED", "The review request is already closed.");
+        }
+        if (input.reason() == null || input.reason().isBlank()) {
+            throw CourseFailure.badRequest("INVALID_REQUEST", "A rejection reason is required.");
+        }
+        boolean requireModification = Boolean.TRUE.equals(input.requireModification());
+        if (requireModification
+                && (input.modificationRequirement() == null || input.modificationRequirement().isBlank())) {
+            throw CourseFailure.badRequest("MODIFICATION_REQUIREMENT_REQUIRED",
+                    "The modification requirement is required.");
+        }
+        Instant now = Instant.now();
+        request.status = "REJECTED";
+        request.reason = input.reason().trim();
+        request.reviewerId = actor.accountId();
+        request.reviewerRole = actor.role();
+        request.decidedAt = now;
+        request.requireModification = requireModification;
+        request.modificationRequirement = requireModification ? input.modificationRequirement().trim() : null;
+        List<CourseViews.Precheck> prechecks = new ArrayList<>();
+        if (requireModification) {
+            String requirement = input.modificationRequirement().trim();
+            boolean hasMaintainers = !repo.maintainers(request.courseId).isEmpty();
+            CourseMaintenanceItemEntity item = new CourseMaintenanceItemEntity();
+            item.id = UUID.randomUUID();
+            item.courseId = request.courseId;
+            item.sourceReviewRequestId = request.id;
+            item.requirement = requirement;
+            item.disposition = hasMaintainers ? "SHARED_POOL" : "ADMIN_PENDING";
+            item.status = OPEN;
+            item.revision = 1;
+            item.updatedAt = now;
+            item.createdBy = actor.accountId();
+            item.createdAt = now;
+            repo.persist(item);
+            maintenanceEvent(item.id, 1, "CREATED", actor, null, null, null, null, requirement, null);
+            prechecks.add(new CourseViews.Precheck("MAINTENANCE_ITEM_CREATED",
+                    "A maintenance item was created for the requested changes."));
+        }
+        repo.flush();
+        return view(request, prechecks);
+    }
+
+    private void addSnapshotBindings(UUID snapshotId, UUID contentId) {
+        for (CourseBindingEntity binding : repo.bindings(contentId)) {
+            CourseSnapshotBindingEntity row = new CourseSnapshotBindingEntity();
+            row.id = UUID.randomUUID();
+            row.snapshotId = snapshotId;
+            row.targetType = binding.targetType;
+            row.targetId = binding.targetId;
+            row.materialId = binding.materialId;
+            row.materialNameSnapshot = materialNames(List.of(binding.materialId))
+                    .getOrDefault(binding.materialId, binding.materialId.toString());
+            row.materialVersionLabelSnapshot = null;
+            row.materialVersionIdSnapshot = null;
+            repo.persist(row);
+        }
+    }
+
+    private void maintenanceEvent(UUID itemId, int seq, String action, Actor actor, UUID fromAssignee,
+            UUID toAssignee, UUID transferId, UUID targetAccount, String reason, String progress) {
+        CourseMaintenanceEventEntity event = new CourseMaintenanceEventEntity();
+        event.id = UUID.randomUUID();
+        event.itemId = itemId;
+        event.seq = seq;
+        event.occurredAt = Instant.now();
+        event.actorType = "ACCOUNT";
+        event.actorId = actor.accountId();
+        event.action = action;
+        event.fromAssigneeId = fromAssignee;
+        event.toAssigneeId = toAssignee;
+        event.transferId = transferId;
+        event.targetAccountId = targetAccount;
+        event.reason = reason;
+        event.progress = progress;
+        repo.persist(event);
+    }
+
+    private CourseViews.ReviewRequestView view(CourseReviewRequestEntity request, List<CourseViews.Precheck> prechecks) {
+        CourseViews.ReviewHandoff handoff = null;
+        UUID maintenanceItemId = null;
+        CourseMaintenanceItemEntity item = repo.maintenanceItemByRequest(request.id).orElse(null);
+        if (item != null) {
+            maintenanceItemId = item.id;
+            handoff = new CourseViews.ReviewHandoff(item.id,
+                    item.assigneeId == null ? null : account(item.assigneeId), item.requirement);
+        }
+        return new CourseViews.ReviewRequestView(request.id, request.courseId, request.type, request.status,
+                request.targetRevision, account(request.applicantId), account(request.reviewerId), request.reason,
+                request.requireModification, request.modificationRequirement, maintenanceItemId, handoff,
+                request.submittedAt, request.decidedAt, request.publicationContentId, request.snapshotId, prechecks);
+    }
+
+    private CourseViews.SnapshotDetails snapshotDetails(UUID snapshotId, UUID courseId) {
+        CourseSnapshotEntity snapshot = repo.snapshot(snapshotId)
+                .filter(value -> value.courseId.equals(courseId))
+                .orElseThrow(() -> CourseFailure.notFound("SNAPSHOT_NOT_FOUND", "Snapshot not found."));
+        CourseContentEntity content = repo.content(snapshot.contentId).orElseThrow(() ->
+                CourseFailure.notFound("COURSE_CONTENT_NOT_FOUND", "Snapshot content not found."));
+        return new CourseViews.SnapshotDetails(snapshot.id, snapshot.event, snapshot.publishedFlag,
+                snapshot.takenAt, frozenContent(content), snapshotBindingViews(content.id, snapshot.id));
+    }
+
+    private CourseViews.FrozenContent frozenContent(CourseContentEntity content) {
+        List<CourseViews.SnapshotChapter> chapters = repo.chapters(content.id).stream()
+                .map(value -> new CourseViews.SnapshotChapter(value.chapterId, value.seq, value.title)).toList();
+        List<CourseViews.SnapshotSection> sections = new ArrayList<>();
+        for (CourseSectionEntity section : repo.sections(content.id)) {
+            sections.add(new CourseViews.SnapshotSection(section.sectionId, section.chapterId, section.title,
+                    section.seq, section.bodyMarkdown, repo.references(content.id, section.sectionId).stream()
+                            .map(value -> new CourseViews.SectionReferenceView(value.referenceId, value.logicalFileId,
+                                    value.displayMode))
+                            .toList()));
+        }
+        return new CourseViews.FrozenContent(content.name, content.intro, chapters, sections);
+    }
+
+    private List<CourseViews.SnapshotBinding> snapshotBindingViews(UUID contentId, UUID snapshotId) {
+        if (snapshotId == null) {
+            return repo.bindings(contentId).stream()
+                    .map(value -> new CourseViews.SnapshotBinding(value.targetType, value.targetId, value.materialId,
+                            materialNames(List.of(value.materialId)).getOrDefault(value.materialId,
+                                    value.materialId.toString()), null, false))
+                    .toList();
+        }
+        return repo.snapshotBindings(snapshotId).stream()
+                .map(value -> new CourseViews.SnapshotBinding(value.targetType, value.targetId, value.materialId,
+                        value.materialNameSnapshot, value.materialVersionLabelSnapshot, false))
+                .toList();
+    }
+
+    private CourseViews.TaxonomyView taxonomy(UUID contentId) {
+        CourseContentEntity content = repo.content(contentId).orElseThrow();
+        CourseViews.TaxonomyEntry category = content.categoryId == null ? null
+                : repo.category(content.categoryId, false)
+                        .map(value -> new CourseViews.TaxonomyEntry(value.id, value.name, value.status,
+                                value.directoryRevision)).orElse(null);
+        List<CourseViews.TaxonomyEntry> tags = new ArrayList<>();
+        for (CourseContentTagEntity tag : repo.contentTags(contentId)) {
+            repo.tag(tag.tagId, false).ifPresent(value -> tags.add(new CourseViews.TaxonomyEntry(value.id,
+                    value.name, value.status, value.directoryRevision)));
+        }
+        CourseViews.RenameInput renameCategory = repo.categoryRenames(contentId).stream()
+                .map(value -> new CourseViews.RenameInput(value.directoryId, value.expectedDirectoryRevision,
+                        value.proposedName))
+                .findFirst().orElse(null);
+        List<CourseViews.RenameInput> renameTags = repo.tagRenames(contentId).stream()
+                .map(value -> new CourseViews.RenameInput(value.directoryId, value.expectedDirectoryRevision,
+                        value.proposedName))
+                .toList();
+        return new CourseViews.TaxonomyView(content.revision, category, tags, renameCategory, renameTags);
+    }
+
+    private String digestOf(CourseContentEntity content) {
+        List<String> parts = new ArrayList<>();
+        parts.add(content.courseId.toString());
+        parts.add(content.name);
+        parts.add(content.intro == null ? "" : content.intro);
+        parts.add(content.categoryId == null ? "" : content.categoryId.toString());
+        for (CourseChapterEntity chapter : repo.chapters(content.id)) {
+            parts.add("c:" + chapter.chapterId + ":" + chapter.seq + ":" + chapter.title);
+        }
+        for (CourseSectionEntity section : repo.sections(content.id)) {
+            parts.add("s:" + section.sectionId + ":" + section.chapterId + ":" + section.seq + ":"
+                    + section.title + ":" + section.bodyMarkdown);
+        }
+        for (CourseBindingEntity binding : repo.bindings(content.id)) {
+            parts.add("b:" + binding.targetType + ":" + binding.targetId + ":" + binding.materialId);
+        }
+        for (CourseContentTagEntity tag : repo.contentTags(content.id)) {
+            parts.add("t:" + tag.tagId);
+        }
+        return digest(parts);
+    }
+}

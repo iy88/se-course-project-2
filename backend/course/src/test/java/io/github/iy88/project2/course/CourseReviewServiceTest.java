@@ -1,0 +1,177 @@
+package io.github.iy88.project2.course;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+
+class CourseReviewServiceTest {
+    private final CourseRepository repo = mock(CourseRepository.class);
+    private final CourseReviewService service = new CourseReviewService(repo, provider(null), provider(null),
+            provider(null));
+    private final CourseSupport.Actor teacher = new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false);
+    private final CourseSupport.Actor admin = new CourseSupport.Actor(UUID.randomUUID(), "ADMIN", true);
+
+    @SuppressWarnings("unchecked")
+    private static <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    @Test
+    void submitRejectsExistingOpenRequest() {
+        UUID courseId = UUID.randomUUID();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 2;
+        CourseReviewRequestEntity open = new CourseReviewRequestEntity();
+        open.id = UUID.randomUUID();
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
+        when(repo.openRequest(courseId)).thenReturn(Optional.of(open));
+        assertThatThrownBy(() -> service.submit(teacher, courseId,
+                new CourseReviewService.Submission("FIRST_PUBLISH", 2, null)))
+                .isInstanceOfSatisfying(CourseFailure.class, failure -> {
+                    assertThat(failure.code()).isEqualTo("REVIEW_REQUEST_EXISTS");
+                    assertThat(failure.details()).containsEntry("requestId", open.id);
+                });
+    }
+
+    @Test
+    void approvePublishWithStaleRevisionKeepsRequestOpen() {
+        UUID requestId = UUID.randomUUID();
+        UUID courseId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = courseId;
+        request.type = "UPDATE_PUBLISH";
+        request.status = "OPEN";
+        request.targetRevision = 1;
+        request.applicantId = teacher.accountId();
+        request.submittedAt = java.time.Instant.now();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 2;
+        course.currentPublishedContentId = UUID.randomUUID();
+        when(repo.request(requestId, true)).thenReturn(Optional.of(request));
+        when(repo.course(courseId, true)).thenReturn(Optional.of(course));
+        assertThatThrownBy(() -> service.decide(admin, requestId,
+                new CourseReviewService.Decision("APPROVE", null, null, false, null)))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("DRAFT_REVISION_STALE"));
+        assertThat(request.status).isEqualTo("OPEN");
+    }
+
+    @Test
+    void approveOfflineClearsPointerAndWritesSnapshot() {
+        UUID requestId = UUID.randomUUID();
+        UUID courseId = UUID.randomUUID();
+        UUID publishedContentId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = courseId;
+        request.type = "OFFLINE";
+        request.status = "OPEN";
+        request.targetRevision = 4;
+        request.applicantId = teacher.accountId();
+        request.submittedAt = java.time.Instant.now();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 4;
+        course.currentPublishedContentId = publishedContentId;
+        course.publicationEpoch = 3;
+        when(repo.request(requestId, true)).thenReturn(Optional.of(request));
+        when(repo.course(courseId, true)).thenReturn(Optional.of(course));
+        when(repo.bindings(publishedContentId)).thenReturn(List.of());
+        when(repo.maintenanceItemByRequest(requestId)).thenReturn(Optional.empty());
+        CourseViews.ReviewRequestView view = service.decide(admin, requestId,
+                new CourseReviewService.Decision("APPROVE", null, null, false, null));
+        assertThat(view.status()).isEqualTo("APPROVED");
+        assertThat(view.snapshotId()).isNotNull();
+        assertThat(course.currentPublishedContentId).isNull();
+        assertThat(course.publicationEpoch).isEqualTo(4);
+        assertThat(course.publicationStatus).isEqualTo("OFFLINE");
+    }
+
+    @Test
+    void rejectRequiringModificationNeedsRequirement() {
+        UUID requestId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = UUID.randomUUID();
+        request.type = "FIRST_PUBLISH";
+        request.status = "OPEN";
+        request.targetRevision = 1;
+        request.applicantId = teacher.accountId();
+        when(repo.request(requestId, true)).thenReturn(Optional.of(request));
+        assertThatThrownBy(() -> service.decide(admin, requestId,
+                new CourseReviewService.Decision("REJECT", null, "理由", true, " ")))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("MODIFICATION_REQUIREMENT_REQUIRED"));
+        assertThat(request.status).isEqualTo("OPEN");
+    }
+
+    @Test
+    void rejectWithModificationCreatesMaintenanceItem() {
+        UUID requestId = UUID.randomUUID();
+        UUID courseId = UUID.randomUUID();
+        UUID adminId = admin.accountId();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = courseId;
+        request.type = "FIRST_PUBLISH";
+        request.status = "OPEN";
+        request.targetRevision = 1;
+        request.applicantId = teacher.accountId();
+        CourseMaintainerEntity maintainer = new CourseMaintainerEntity();
+        maintainer.id = UUID.randomUUID();
+        maintainer.accountId = teacher.accountId();
+        maintainer.courseId = courseId;
+        when(repo.request(requestId, true)).thenReturn(Optional.of(request));
+        when(repo.maintainers(courseId)).thenReturn(List.of(maintainer));
+        java.util.concurrent.atomic.AtomicReference<CourseMaintenanceItemEntity> saved =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        org.mockito.Mockito.doAnswer(call -> {
+            if (call.getArgument(0) instanceof CourseMaintenanceItemEntity item) {
+                saved.set(item);
+            }
+            return null;
+        }).when(repo).persist(org.mockito.ArgumentMatchers.any());
+        when(repo.maintenanceItemByRequest(requestId)).thenAnswer(call -> Optional.ofNullable(saved.get()));
+        CourseViews.ReviewRequestView view = service.decide(admin, requestId,
+                new CourseReviewService.Decision("REJECT", null, "需要修改", true, "请补充资料"));
+        assertThat(view.status()).isEqualTo("REJECTED");
+        assertThat(view.requireModification()).isTrue();
+        assertThat(view.maintenanceItemId()).isNotNull();
+        assertThat(view.handoff().requirement()).isEqualTo("请补充资料");
+        assertThat(adminId).isNotNull();
+    }
+
+    @Test
+    void withdrawOnlyApplicantAndOnlyOpen() {
+        UUID requestId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = UUID.randomUUID();
+        request.type = "FIRST_PUBLISH";
+        request.status = "OPEN";
+        request.targetRevision = 1;
+        request.applicantId = teacher.accountId();
+        when(repo.request(requestId, true)).thenReturn(Optional.of(request));
+        CourseSupport.Actor other = new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false);
+        assertThatThrownBy(() -> service.withdraw(other, requestId))
+                .isInstanceOfSatisfying(CourseFailure.class, failure -> assertThat(failure.status()).isEqualTo(403));
+        CourseViews.ReviewRequestView view = service.withdraw(teacher, requestId);
+        assertThat(view.status()).isEqualTo("WITHDRAWN");
+        assertThatThrownBy(() -> service.withdraw(teacher, requestId))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("REVIEW_REQUEST_CLOSED"));
+    }
+}

@@ -1,0 +1,137 @@
+import { useState } from "react";
+import { courseAuthoringApi, type CourseDraftView } from "./api";
+import { courseErrorMessage, isDraftConflict } from "./messages";
+
+function MetadataFields({
+  name,
+  intro,
+  busy,
+  onNameChange,
+  onIntroChange,
+}: {
+  name: string;
+  intro: string;
+  busy: boolean;
+  onNameChange: (value: string) => void;
+  onIntroChange: (value: string) => void;
+}) {
+  return (
+    <div className="form">
+      <label className="field">
+        <span>课程名称</span>
+        <input
+          value={name}
+          onChange={(event) => onNameChange(event.target.value)}
+          disabled={busy}
+          maxLength={200}
+        />
+      </label>
+      <label className="field">
+        <span>课程简介</span>
+        <textarea
+          rows={4}
+          value={intro}
+          onChange={(event) => onIntroChange(event.target.value)}
+          disabled={busy}
+        />
+      </label>
+    </div>
+  );
+}
+
+export function MetadataEditor({
+  courseId,
+  draft,
+  revision,
+  onSaved,
+  onRefresh,
+}: {
+  courseId: string;
+  draft: CourseDraftView;
+  revision: number;
+  onSaved: (revision: number) => void;
+  onRefresh: () => Promise<unknown>;
+}) {
+  const [name, setName] = useState(draft.name);
+  const [intro, setIntro] = useState(draft.intro);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [status, setStatus] = useState("");
+
+  async function save() {
+    if (busy) return;
+    const trimmedName = name.trim();
+    if (trimmedName === "") {
+      setError("请填写课程名称。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setStatus("");
+    setConflict(false);
+    try {
+      const result = await courseAuthoringApi.saveDraftMetadata(courseId, {
+        name: trimmedName,
+        intro,
+        draftRevision: revision,
+      });
+      onSaved(result.draftRevision);
+      setStatus("课程信息已保存。");
+    } catch (failure) {
+      if (isDraftConflict(failure)) {
+        setConflict(true);
+        await onRefresh();
+      } else {
+        setError(courseErrorMessage(failure));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function reloadLatest() {
+    const latest = draft;
+    setName(latest.name);
+    setIntro(latest.intro);
+    setConflict(false);
+    setError("");
+  }
+
+  return (
+    <section className="panel" aria-labelledby="draft-metadata-heading">
+      <h2 id="draft-metadata-heading">课程信息</h2>
+      <MetadataFields
+        name={name}
+        intro={intro}
+        busy={busy}
+        onNameChange={setName}
+        onIntroChange={setIntro}
+      />
+      {error ? (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {conflict ? (
+        <div className="notice notice-error" role="alert">
+          <span>草稿已被其他编辑更新，你的未保存内容仍保留，请核对后再次保存。</span>
+          <button type="button" className="link-button" onClick={reloadLatest}>
+            加载最新内容
+          </button>
+        </div>
+      ) : null}
+      {status ? (
+        <p className="notice" role="status">
+          {status}
+        </p>
+      ) : null}
+      <div className="actions">
+        <button type="button" className="button" disabled={busy} onClick={() => void save()}>
+          {busy ? "正在保存…" : "保存课程信息"}
+        </button>
+      </div>
+      <p className="muted">当前草稿版本：{revision}</p>
+    </section>
+  );
+}

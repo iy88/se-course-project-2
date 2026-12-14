@@ -99,6 +99,12 @@ async function attachProfileRoutes(page, state) {
   await page.route("**/api/v1/account/teacher-applications?**", (route) =>
     route.fulfill({ json: { items: [], page: 1, size: 10, total: 0 } }),
   );
+  await page.route(/\/api\/v1\/me\/courses(?:\?.*)?$/u, (route) => {
+    if (!state.signedInEmail) {
+      return fail(route, { status: 401, code: "AUTHENTICATION_REQUIRED", message: "需要登录。" });
+    }
+    return route.fulfill({ json: { items: [], page: 1, size: 20, total: 0 } });
+  });
 }
 
 export function createAccountDouble() {

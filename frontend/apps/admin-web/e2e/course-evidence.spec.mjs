@@ -1,0 +1,47 @@
+import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { expect, test } from "@playwright/test";
+import { mockAdminApi } from "./support/admin-api.mjs";
+import { createCourseReviewDouble } from "./support/course-review-api.mjs";
+
+const outputDirectory = resolve("test-results", "course-screens");
+const desktop = { width: 1280, height: 800 };
+const narrow = { width: 390, height: 844 };
+
+async function capture(page, name, viewport = desktop) {
+  mkdirSync(outputDirectory, { recursive: true });
+  await page.setViewportSize(viewport);
+  await page.screenshot({
+    path: resolve(outputDirectory, `${name}.png`),
+    fullPage: true,
+    animations: "disabled",
+  });
+}
+
+test("captures admin course review evidence", async ({ page }) => {
+  const reviews = createCourseReviewDouble();
+  const server = await mockAdminApi(page, { invitations: reviews });
+  server.signInAs("ADMIN");
+  await page.goto("/courses");
+  await expect(page.getByRole("heading", { name: "课程审核" })).toBeVisible();
+  await capture(page, "08-admin-course-review-queue");
+
+  await page.getByRole("button", { name: "详情" }).click();
+  await expect(page.getByRole("heading", { name: "课程审核详情" })).toBeVisible();
+  await capture(page, "09-admin-course-review-detail");
+
+  await page.locator('section[aria-label="审核决定"] select').first().selectOption("REJECT");
+  await page.getByLabel(/驳回理由/).fill("请补充课程简介");
+  await page.getByLabel("要求修改并创建维护待办").check();
+  await page.getByLabel(/修改要求/).fill("补充课程简介后再提交");
+  await capture(page, "10-admin-course-review-reject");
+
+  await page.getByRole("button", { name: "返回" }).click();
+  await page.getByRole("tab", { name: "分类与标签" }).click();
+  await expect(page.getByText("计算机基础")).toBeVisible();
+  await capture(page, "11-admin-course-taxonomy");
+
+  await page.getByRole("tab", { name: "课程审核" }).click();
+  await page.getByRole("button", { name: "详情" }).click();
+  await capture(page, "12-admin-course-review-detail-narrow", narrow);
+});

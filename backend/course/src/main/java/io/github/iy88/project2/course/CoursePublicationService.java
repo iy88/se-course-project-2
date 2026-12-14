@@ -1,0 +1,395 @@
+package io.github.iy88.project2.course;
+
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.contracts.course.PublicationPort;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Applies a verified course publication: directory locks, material lock recheck, course lock,
+ * pointer switch, snapshot and directory activation. The workflow owns verification and calls this port.
+ */
+@Service
+public class CoursePublicationService extends CourseSupport {
+    private final ObjectProvider<PublicationPort> publications;
+    private final ObjectProvider<MaterialPorts.CourseActivation> activations;
+
+    public CoursePublicationService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
+            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications,
+            ObjectProvider<MaterialPorts.CourseActivation> activations) {
+        super(repo, accountNames, materials);
+        this.publications = publications;
+        this.activations = activations;
+    }
+
+    @Transactional
+    public void applyReceipt(PublicationPort.ExecutionKey execution) {
+        PublicationPort.Candidate candidate = execution.candidate();
+        if (candidate.kind() != PublicationPort.Kind.COURSE) {
+            return;
+        }
+        PublicationPort port = requirePublicationPort();
+        PublicationPort.Receipt receipt = port.lockCurrentReceipt(execution).orElseThrow(() ->
+                CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication attempt is not current."));
+        if (receipt.outcome() == PublicationPort.Outcome.VERIFIED) {
+            activateVerified(execution);
+            return;
+        }
+        if (receipt.outcome() == PublicationPort.Outcome.RETRYABLE_FAILURE) {
+            return;
+        }
+        CoursePublicationEntity publication = repo.publication(candidate.candidateId()).orElse(null);
+        if (publication == null || !"PENDING".equals(publication.status)
+                || publication.attempt != execution.attempt()
+                || publication.publicationEpoch != candidate.publicationEpoch()) {
+            return;
+        }
+        if (receipt.outcome() == PublicationPort.Outcome.SUPERSEDED) {
+            markSuperseded(publication);
+            return;
+        }
+        Instant now = Instant.now();
+        publication.status = "FAILED";
+        publication.failureCode = receipt.failureCode();
+        publication.updatedAt = now;
+        repo.course(publication.courseId, true).ifPresent(course -> {
+            if (course.publicationEpoch == candidate.publicationEpoch()
+                    && Objects.equals(course.currentPublishedContentId, publication.expectedPublishedContentId)) {
+                course.publicationStatus = "FAILED";
+                course.lastPublicationError = receipt.failureCode();
+                course.updatedAt = now;
+            }
+        });
+        repo.flush();
+    }
+
+    @Transactional
+    public Activation activateVerified(PublicationPort.ExecutionKey execution) {
+        PublicationPort.Candidate candidate = execution.candidate();
+        CourseContentEntity content = requireCandidateContent(execution);
+        PublicationPort port = requirePublicationPort();
+        requireVerifiedReceipt(port, execution);
+        prepareDirectory(content);
+        requireActivationEvidence(content);
+        CourseEntity course = requireLockedCourse(content.courseId);
+        CoursePublicationEntity publication = requireLockedPublication(content, course, candidate, execution);
+        return completeActivation(course, content, publication);
+    }
+
+    private CourseContentEntity requireCandidateContent(PublicationPort.ExecutionKey execution) {
+        PublicationPort.Candidate candidate = execution.candidate();
+        if (candidate.kind() != PublicationPort.Kind.COURSE) {
+            throw CourseFailure.badRequest("INVALID_PUBLICATION", "Only course candidates can be activated.");
+        }
+        CourseContentEntity content = repo.content(candidate.candidateId()).orElseThrow(() ->
+                CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
+        if (!PUBLISHED.equals(content.kind)) {
+            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The candidate is not a frozen course content.");
+        }
+        CoursePublicationEntity publication = repo.publication(candidate.candidateId()).orElseThrow(() ->
+                CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
+        if ("SUPERSEDED".equals(publication.status)
+                || publication.publicationEpoch != candidate.publicationEpoch()) {
+            markSuperseded(publication);
+            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The candidate is no longer current.");
+        }
+        if (publication.attempt != execution.attempt()) {
+            markSuperseded(publication);
+            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication attempt is not current.");
+        }
+        if (!"PENDING".equals(publication.status)) {
+            throw CourseFailure.conflict("PUBLICATION_NOT_PENDING", "The candidate is not pending publication.");
+        }
+        return content;
+    }
+
+    private PublicationPort requirePublicationPort() {
+        PublicationPort port = publications.getIfAvailable();
+        if (port == null) {
+            throw CourseFailure.unavailable();
+        }
+        return port;
+    }
+
+    private static void requireVerifiedReceipt(PublicationPort port,
+            PublicationPort.ExecutionKey execution) {
+        PublicationPort.Receipt receipt = port.lockCurrentReceipt(execution).orElseThrow(() ->
+                CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication attempt is not current."));
+        if (receipt.outcome() != PublicationPort.Outcome.VERIFIED) {
+            throw CourseFailure.conflict("PUBLICATION_NOT_VERIFIED", "The publication is not verified.");
+        }
+    }
+
+    private void requireActivationEvidence(CourseContentEntity content) {
+        MaterialPorts.CourseActivation activation = activations.getIfAvailable();
+        if (activation == null) {
+            throw CourseFailure.unavailable();
+        }
+        Optional<List<MaterialPorts.ActivationEvidence>> evidence =
+                activation.lockAndValidate(activationTargets(content.id));
+        if (evidence.isEmpty()) {
+            throw CourseFailure.conflict("BINDING_MATERIAL_NOT_AVAILABLE",
+                    "A bound material is not eligible for publication.");
+        }
+    }
+
+    private CourseEntity requireLockedCourse(UUID courseId) {
+        return repo.course(courseId, true).orElseThrow(() ->
+                CourseFailure.notFound("COURSE_NOT_FOUND", "Course not found."));
+    }
+
+    private CoursePublicationEntity requireLockedPublication(CourseContentEntity content, CourseEntity course,
+            PublicationPort.Candidate candidate, PublicationPort.ExecutionKey execution) {
+        CoursePublicationEntity publication = repo.publication(content.id).orElseThrow(() ->
+                CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
+        if (course.publicationEpoch != candidate.publicationEpoch()
+                || !Objects.equals(course.currentPublishedContentId, publication.expectedPublishedContentId)
+                || !"PENDING".equals(publication.status) || publication.attempt != execution.attempt()) {
+            markSuperseded(publication);
+            throw CourseFailure.conflict("PUBLICATION_STALE", "The course changed after this candidate.");
+        }
+        return publication;
+    }
+
+    private Activation completeActivation(CourseEntity course, CourseContentEntity content,
+            CoursePublicationEntity publication) {
+        Instant now = Instant.now();
+        boolean first = course.firstPublishedAt == null;
+        String event = first ? "FIRST_PUBLISH"
+                : course.currentPublishedContentId == null ? "REPUBLISH" : "UPDATE_PUBLISH";
+        CourseReviewRequestEntity request = repo.requestByPublicationContent(content.id).orElse(null);
+        CourseSnapshotEntity snapshot = new CourseSnapshotEntity();
+        snapshot.id = UUID.randomUUID();
+        snapshot.courseId = course.id;
+        snapshot.event = event;
+        snapshot.contentId = content.id;
+        snapshot.publishedFlag = true;
+        snapshot.reviewRequestId = request == null ? null : request.id;
+        snapshot.takenAt = now;
+        snapshot.takenBy = request == null || request.reviewerId == null ? course.createdBy : request.reviewerId;
+        repo.persist(snapshot);
+        addSnapshotBindings(snapshot.id, content.id);
+        course.currentPublishedContentId = content.id;
+        course.publicationEpoch++;
+        if (first) {
+            course.firstPublishedAt = now;
+        }
+        course.publicationStatus = "PUBLISHED";
+        course.lastPublicationError = null;
+        course.updatedAt = now;
+        publication.status = "VERIFIED";
+        publication.updatedAt = now;
+        if (request != null) {
+            request.snapshotId = snapshot.id;
+        }
+        repo.flush();
+        return new Activation(course.id, content.id, snapshot.id, event, course.publicationEpoch);
+    }
+
+    public record Activation(UUID courseId, UUID contentId, UUID snapshotId, String event, long publicationEpoch) { }
+
+    private void markSuperseded(CoursePublicationEntity publication) {
+        if (!"SUPERSEDED".equals(publication.status)) {
+            publication.status = "SUPERSEDED";
+            publication.updatedAt = Instant.now();
+            repo.flush();
+        }
+    }
+
+    private List<MaterialPorts.ActivationTarget> activationTargets(UUID contentId) {
+        List<MaterialPorts.ActivationTarget> targets = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Map<UUID, Set<UUID>> referencedMaterials = new HashMap<>();
+        for (CourseSectionReferenceEntity reference : repo.references(contentId)) {
+            MaterialPorts.ActivationTarget target = new MaterialPorts.ActivationTarget(reference.materialId,
+                    reference.logicalFileId, CoursePorts.DisplayMode.valueOf(reference.displayMode));
+            if (seen.add(target.toString())) {
+                targets.add(target);
+            }
+            referencedMaterials.computeIfAbsent(reference.sectionId, key -> new HashSet<>())
+                    .add(reference.materialId);
+        }
+        for (CourseBindingEntity binding : repo.bindings(contentId)) {
+            boolean covered = "SECTION".equals(binding.targetType)
+                    && referencedMaterials.getOrDefault(binding.targetId, Set.of()).contains(binding.materialId);
+            if (!covered) {
+                MaterialPorts.ActivationTarget target = new MaterialPorts.ActivationTarget(binding.materialId,
+                        null, null);
+                if (seen.add(target.toString())) {
+                    targets.add(target);
+                }
+            }
+        }
+        return targets;
+    }
+
+    private void addSnapshotBindings(UUID snapshotId, UUID contentId) {
+        for (CourseBindingEntity binding : repo.bindings(contentId)) {
+            CourseSnapshotBindingEntity row = new CourseSnapshotBindingEntity();
+            row.id = UUID.randomUUID();
+            row.snapshotId = snapshotId;
+            row.targetType = binding.targetType;
+            row.targetId = binding.targetId;
+            row.materialId = binding.materialId;
+            row.materialNameSnapshot = materialNames(List.of(binding.materialId))
+                    .getOrDefault(binding.materialId, binding.materialId.toString());
+            row.materialVersionLabelSnapshot = null;
+            row.materialVersionIdSnapshot = null;
+            repo.persist(row);
+        }
+    }
+
+    /** Locks directory rows by ID before any material, version or course lock is taken. */
+    private void prepareDirectory(CourseContentEntity content) {
+        List<CourseCategoryRenameProposalEntity> categoryRenames = repo.categoryRenames(content.id);
+        List<CourseTagRenameProposalEntity> tagRenames = repo.tagRenames(content.id);
+        Set<UUID> categoryIds = categoryIds(content, categoryRenames);
+        Set<UUID> tagIds = tagIds(content, tagRenames);
+        List<CourseCategoryEntity> categories = lockCategories(categoryIds);
+        List<CourseTagEntity> tags = lockTags(tagIds);
+        activateCategories(content.courseId, categories, categoryIds);
+        activateTags(content.courseId, tags);
+        applyCategoryRenames(categoryRenames, categories);
+        applyTagRenames(tagRenames, tags);
+    }
+
+    private static Set<UUID> categoryIds(CourseContentEntity content,
+            List<CourseCategoryRenameProposalEntity> renames) {
+        Set<UUID> ids = new TreeSet<>();
+        if (content.categoryId != null) {
+            ids.add(content.categoryId);
+        }
+        for (CourseCategoryRenameProposalEntity rename : renames) {
+            ids.add(rename.directoryId);
+        }
+        return ids;
+    }
+
+    private Set<UUID> tagIds(CourseContentEntity content, List<CourseTagRenameProposalEntity> renames) {
+        Set<UUID> ids = new TreeSet<>();
+        for (CourseContentTagEntity tag : repo.contentTags(content.id)) {
+            ids.add(tag.tagId);
+        }
+        for (CourseTagRenameProposalEntity rename : renames) {
+            ids.add(rename.directoryId);
+        }
+        return ids;
+    }
+
+    private List<CourseCategoryEntity> lockCategories(Set<UUID> categoryIds) {
+        List<CourseCategoryEntity> categories = new ArrayList<>();
+        for (UUID categoryId : categoryIds) {
+            categories.add(repo.category(categoryId, true).orElseThrow(() ->
+                    CourseFailure.conflict("DIRECTORY_NOT_FOUND", "Category not found.")));
+        }
+        return categories;
+    }
+
+    private List<CourseTagEntity> lockTags(Set<UUID> tagIds) {
+        List<CourseTagEntity> tags = new ArrayList<>();
+        for (UUID tagId : tagIds) {
+            tags.add(repo.tag(tagId, true).orElseThrow(() ->
+                    CourseFailure.conflict("DIRECTORY_NOT_FOUND", "Tag not found.")));
+        }
+        return tags;
+    }
+
+    private void activateCategories(UUID courseId, List<CourseCategoryEntity> categories,
+            Set<UUID> categoryIds) {
+        for (CourseCategoryEntity category : categories) {
+            if (categoryIds.contains(category.id) && category.status != null) {
+                activateCategory(courseId, category);
+            }
+        }
+    }
+
+    private void activateTags(UUID courseId, List<CourseTagEntity> tags) {
+        for (CourseTagEntity tag : tags) {
+            activateTag(courseId, tag);
+        }
+    }
+
+    private void applyCategoryRenames(List<CourseCategoryRenameProposalEntity> renames,
+            List<CourseCategoryEntity> categories) {
+        for (CourseCategoryRenameProposalEntity rename : renames) {
+            CourseCategoryEntity category = categories.stream()
+                    .filter(value -> value.id.equals(rename.directoryId)).findFirst().orElseThrow();
+            if (category.directoryRevision != rename.expectedDirectoryRevision) {
+                throw CourseFailure.conflict("DIRECTORY_REVISION_CONFLICT", "The category changed.");
+            }
+            if (repo.directoryNameExists("category", rename.proposedNormalizedName, category.id)) {
+                throw CourseFailure.conflict("DIRECTORY_NAME_EXISTS", "The category name already exists.");
+            }
+            category.name = rename.proposedName;
+            category.normalizedName = rename.proposedNormalizedName;
+            category.status = "ACTIVE";
+            category.directoryRevision++;
+            category.updatedAt = Instant.now();
+        }
+    }
+
+    private void applyTagRenames(List<CourseTagRenameProposalEntity> renames, List<CourseTagEntity> tags) {
+        for (CourseTagRenameProposalEntity rename : renames) {
+            CourseTagEntity tag = tags.stream().filter(value -> value.id.equals(rename.directoryId))
+                    .findFirst().orElseThrow();
+            if (tag.directoryRevision != rename.expectedDirectoryRevision) {
+                throw CourseFailure.conflict("DIRECTORY_REVISION_CONFLICT", "The tag changed.");
+            }
+            if (repo.directoryNameExists("tag", rename.proposedNormalizedName, tag.id)) {
+                throw CourseFailure.conflict("DIRECTORY_NAME_EXISTS", "The tag name already exists.");
+            }
+            tag.name = rename.proposedName;
+            tag.normalizedName = rename.proposedNormalizedName;
+            tag.status = "ACTIVE";
+            tag.directoryRevision++;
+            tag.updatedAt = Instant.now();
+        }
+    }
+
+    private void activateCategory(UUID courseId, CourseCategoryEntity category) {
+        if ("DISABLED".equals(category.status)) {
+            throw CourseFailure.conflict("DIRECTORY_UNAVAILABLE", "The category is disabled.");
+        }
+        if ("PROPOSED".equals(category.status)) {
+            if (!courseId.equals(category.proposedForCourseId)) {
+                throw CourseFailure.conflict("DIRECTORY_NOT_FOUND", "The category proposal belongs elsewhere.");
+            }
+            if (repo.directoryNameExists("category", category.normalizedName, category.id)) {
+                throw CourseFailure.conflict("DIRECTORY_NAME_EXISTS", "The category name already exists.");
+            }
+            category.status = "ACTIVE";
+            category.directoryRevision++;
+            category.updatedAt = Instant.now();
+        }
+    }
+
+    private void activateTag(UUID courseId, CourseTagEntity tag) {
+        if ("DISABLED".equals(tag.status)) {
+            throw CourseFailure.conflict("DIRECTORY_UNAVAILABLE", "The tag is disabled.");
+        }
+        if ("PROPOSED".equals(tag.status)) {
+            if (!courseId.equals(tag.proposedForCourseId)) {
+                throw CourseFailure.conflict("DIRECTORY_NOT_FOUND", "The tag proposal belongs elsewhere.");
+            }
+            if (repo.directoryNameExists("tag", tag.normalizedName, tag.id)) {
+                throw CourseFailure.conflict("DIRECTORY_NAME_EXISTS", "The tag name already exists.");
+            }
+            tag.status = "ACTIVE";
+            tag.directoryRevision++;
+            tag.updatedAt = Instant.now();
+        }
+    }
+}
