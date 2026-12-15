@@ -172,6 +172,7 @@ class MaterialUploadsTest {
         assertEquals("notes-v2.pdf", issued.ticket().fileName());
         assertEquals(MaterialUploadState.REPLACED, old.uploadState());
         assertEquals("CLEANUP_PENDING", object.objectStatus());
+        verify(files).flush();
         verify(tasks).cleanup(OBJECT, "project2/dev/material/original/old", NOW);
         verify(extractions).discardForReplacement(VERSION);
     }

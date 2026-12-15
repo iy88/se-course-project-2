@@ -105,6 +105,7 @@ public class MaterialUploads {
             });
         }
         active.replace();
+        files.flush();
         extractions.discardForReplacement(version.id());
         return issue(version, request, UUID.randomUUID(), actorId, now);
     }

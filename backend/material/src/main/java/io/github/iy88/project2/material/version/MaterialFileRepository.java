@@ -34,6 +34,11 @@ public class MaterialFileRepository {
         em.persist(entity);
     }
 
+    /** Flushes a replacement marker before inserting the next active file for the same version. */
+    public void flush() {
+        em.flush();
+    }
+
     public Optional<MaterialFileEntity> active(UUID versionId, boolean lock) {
         return em.createQuery("""
                 FROM MaterialFileEntity f
