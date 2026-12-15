@@ -1,12 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { createAccountDouble } from "./support/fake-account-api.mjs";
 
 const LOGICAL_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const LOGICAL_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 async function openPicker(page) {
-  const account = createAccountDouble();
-  await account.attach(page);
   await page.route(/\/api\/v1\/courses\/[^/]+\/draft\/material-options\?/u, (route) => {
     const url = new URL(route.request().url());
     const keyword = url.searchParams.get("keyword") ?? "";
@@ -34,7 +31,7 @@ async function openPicker(page) {
       },
     });
   });
-  await page.goto("/dev/material-picker");
+  await page.goto("/");
   await expect(page.getByRole("dialog", { name: "插入资料" })).toBeVisible();
 }
 

@@ -21,7 +21,6 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { CoursesPage } from "./pages/CoursesPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { HomePage, QuestionsPage } from "./pages/HomePage";
-import { MaterialPickerPreviewPage } from "./pages/MaterialPickerPreviewPage";
 import { LoginPage, loginNoticeOf } from "./pages/LoginPage";
 import { TeacherPage } from "./pages/TeacherPage";
 import { TeacherActivationPage } from "./pages/TeacherActivationPage";
@@ -234,12 +233,6 @@ const fallbackRoute = createRoute({
   ),
 });
 
-const materialPickerPreviewRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/dev/material-picker",
-  component: MaterialPickerPreviewPage,
-});
-
 type CourseReading = {
   CoursePage: ComponentType<{ courseId: string }>;
   SectionPage: ComponentType<{ courseId: string; sectionId: string }>;
@@ -280,7 +273,6 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     accountRoute,
     teacherRoute,
     forbiddenRoute,
-    ...(import.meta.env.DEV ? [materialPickerPreviewRoute] : []),
     fallbackRoute,
   ]);
   return createRouter({

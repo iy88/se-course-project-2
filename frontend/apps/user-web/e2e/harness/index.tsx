@@ -1,18 +1,20 @@
-import { useState } from "react";
+import { StrictMode, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createRoot } from "react-dom/client";
 import type { ConfirmedDraftMaterial } from "@project2/api-client";
-import { MaterialPicker } from "../features/materials";
+import "@project2/account-ui/account-settings.css";
+import "@project2/ui/shell.css";
+import "../../src/styles.css";
+import "../../src/site.css";
+import { MaterialPicker } from "../../src/features/materials";
 
 const COURSE_ID = "11111111-1111-4111-8111-111111111111";
 const CONTENT_ID = "22222222-2222-4222-8222-222222222222";
 
-/**
- * Development-only host for the standalone picker. The course editor owns the real host; this
- * page keeps the component independently verifiable before that slice is wired in.
- */
-export function MaterialPickerPreviewPage() {
+/** Test-only host for the standalone picker; the course editor owns the real host. */
+function PickerHarness() {
   const [open, setOpen] = useState(true);
   const [inserted, setInserted] = useState<ConfirmedDraftMaterial[]>([]);
-
   return (
     <main className="app-main">
       <section className="panel">
@@ -52,3 +54,22 @@ export function MaterialPickerPreviewPage() {
     </main>
   );
 }
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: false, staleTime: 30_000, refetchOnWindowFocus: false },
+  },
+});
+
+const container = document.getElementById("root");
+if (!container) {
+  throw new Error("Missing harness root");
+}
+
+createRoot(container).render(
+  <StrictMode>
+    <QueryClientProvider client={queryClient}>
+      <PickerHarness />
+    </QueryClientProvider>
+  </StrictMode>,
+);
