@@ -41,6 +41,9 @@ test("chooses an existing confirmed material and returns its stable logical file
   await openPicker(page);
   await expect(page.getByText("操作系统讲义.pdf")).toBeVisible();
   await expect(page.getByText("数据结构示例.docx")).toBeVisible();
+  await expect(page.getByText("PDF", { exact: true })).toBeVisible();
+  await expect(page.getByText("Word 文档", { exact: true })).toBeVisible();
+  await expect(page.getByText("application/pdf", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "插入", exact: true }).first().click();
   const inserted = page.getByRole("list", { name: "已插入资料" });
   await expect(inserted).toContainText("操作系统讲义.pdf");

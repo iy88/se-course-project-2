@@ -23,6 +23,25 @@ function describeError(error: unknown): string {
   return "操作未完成，请重试。";
 }
 
+function mediaTypeLabel(mediaType: string): string {
+  switch (mediaType) {
+    case "application/pdf":
+      return "PDF";
+    case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+      return "Word 文档";
+    case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+      return "Excel 表格";
+    case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+      return "PPT 演示文稿";
+    case "image/png":
+      return "PNG 图片";
+    case "image/jpeg":
+      return "JPEG 图片";
+    default:
+      return "文件";
+  }
+}
+
 function ExistingMaterialList({
   page,
   onInsert,
@@ -38,7 +57,7 @@ function ExistingMaterialList({
         {page.items.map((row) => (
           <li key={row.logicalFileId} className="material-picker-row">
             <span className="material-picker-name">{row.fileName}</span>
-            <span className="material-picker-meta">{row.mediaType}</span>
+            <span className="material-picker-meta">{mediaTypeLabel(row.mediaType)}</span>
             <button
               type="button"
               className="button button-primary"
