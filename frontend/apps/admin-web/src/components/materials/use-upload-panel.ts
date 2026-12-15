@@ -38,12 +38,16 @@ export function useUploadPanel() {
     }
   }
 
-  async function start(files: File[], context: UploadContext, baseName: string) {
-    const next = files.map((file) => newUploadItem(file, context.mode === "new" ? baseName : ""));
-    put(next);
+  function select(files: File[], context: UploadContext, baseName: string) {
+    put(files.map((file) => newUploadItem(file, context.mode === "new" ? baseName : "")));
+  }
+
+  async function start(context: UploadContext) {
+    const queued = itemsRef.current.filter((item) => item.stage === "queued");
+    if (queued.length === 0) return;
     setRunning(true);
     // Every item owns its own request, so one failure never cancels the remaining files.
-    await Promise.all(next.map((item) => upload(item.id, context)));
+    await Promise.all(queued.map((item) => upload(item.id, context)));
     setRunning(false);
     const failed = itemsRef.current.filter((item) => item.stage === "failed").length;
     toast.info(
@@ -64,5 +68,5 @@ export function useUploadPanel() {
     }
   }
 
-  return { items, running, start, retry: upload, submit };
+  return { items, running, select, start, retry: upload, submit };
 }

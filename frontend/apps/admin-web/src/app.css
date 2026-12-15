@@ -574,35 +574,81 @@ p {
   color: var(--ink-soft);
 }
 
+.file-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.file-picker-hint {
+  font-size: 0.85rem;
+}
+
 .material-upload-list {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  margin: 0;
+  margin: 1rem 0 0;
   padding: 0;
-  list-style: none;
-}
-
-.material-upload-item {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.9rem 1rem;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 10px;
+  list-style: none;
   background: #fbfcfd;
 }
 
-.material-upload-head {
+.material-upload-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.7rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.material-upload-item:last-child {
+  border-bottom: 0;
+}
+
+.material-upload-main {
   display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  font-size: 0.9rem;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
 }
 
 .material-upload-name {
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.material-upload-size {
+  font-size: 0.8rem;
+}
+
+.material-upload-state {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  font-size: 0.85rem;
+}
+
+.material-upload-error {
+  color: var(--danger);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.material-upload-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.material-upload-actions .button {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.8rem;
 }
 
 .material-review-detail {
@@ -663,5 +709,14 @@ p {
   .detail-row {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+
+  .material-upload-item {
+    grid-template-columns: 1fr;
+    gap: 0.35rem;
+  }
+
+  .material-upload-actions {
+    justify-content: flex-start;
   }
 }

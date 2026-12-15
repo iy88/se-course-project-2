@@ -27,24 +27,28 @@ function ItemRow({
   onSubmit: () => void;
 }) {
   const busy = ["hashing", "issuing", "uploading", "confirming", "submitting"].includes(item.stage);
+  const progress =
+    (item.stage === "hashing" || item.stage === "uploading") && item.progress > 0
+      ? `（${item.progress}%）`
+      : "";
   return (
-    <li className="material-upload-item">
-      <div className="material-upload-head">
+    <li className="material-upload-item" data-stage={item.stage}>
+      <div className="material-upload-main">
         <span className="material-upload-name">{item.file.name}</span>
-        <span className="muted">{formatFileSize(item.file.size)}</span>
+        <span className="muted material-upload-size">{formatFileSize(item.file.size)}</span>
       </div>
-      <p role="status">
-        {stageLabels[item.stage]}
-        {(item.stage === "hashing" || item.stage === "uploading") && item.progress > 0
-          ? `（${item.progress}%）`
-          : ""}
-      </p>
-      {item.stage === "failed" && item.error ? (
-        <p className="notice notice-error" role="alert">
-          {item.error}
-        </p>
-      ) : null}
-      <div className="actions">
+      <div className="material-upload-state">
+        <span role="status">
+          {stageLabels[item.stage]}
+          {progress}
+        </span>
+        {item.stage === "failed" && item.error ? (
+          <span className="material-upload-error" role="alert">
+            {item.error}
+          </span>
+        ) : null}
+      </div>
+      <div className="material-upload-actions">
         {item.stage === "failed" ? (
           <button type="button" className="button" disabled={busy} onClick={onRetry}>
             重试此项
@@ -77,7 +81,8 @@ function UploadFields({
   onNavigate,
   fileInput,
   running,
-  onChoose,
+  selectedCount,
+  onFiles,
 }: {
   mode: UploadMode;
   onMode: (mode: UploadMode) => void;
@@ -90,7 +95,8 @@ function UploadFields({
   onNavigate: (next: Partial<MaterialSearch>) => void;
   fileInput: RefObject<HTMLInputElement | null>;
   running: boolean;
-  onChoose: () => void;
+  selectedCount: number;
+  onFiles: (files: File[]) => void;
 }) {
   return (
     <>
@@ -139,16 +145,38 @@ function UploadFields({
         <span>版本说明</span>
         <input value={versionNote} onChange={(event) => onVersionNote(event.target.value)} />
       </label>
-      <label className="field">
-        <span>{mode === "new" ? "选择文件（可多选）" : "选择文件（一次一个）"}</span>
-        <input
-          ref={fileInput}
-          type="file"
-          multiple={mode === "new"}
-          disabled={running}
-          onChange={onChoose}
-        />
-      </label>
+      <div className="field">
+        <span>{mode === "new" ? "文件（可多选）" : "文件（一次一个）"}</span>
+        <div className="file-picker">
+          <button
+            type="button"
+            className="button"
+            disabled={running}
+            onClick={() => fileInput.current?.click()}
+          >
+            选择文件
+          </button>
+          <span className="muted file-picker-hint">
+            {selectedCount > 0
+              ? `已选择 ${selectedCount} 个文件`
+              : mode === "new"
+                ? "可一次选择多个文件，上传成功后可分别送审"
+                : "一次选择一个文件"}
+          </span>
+          <input
+            ref={fileInput}
+            type="file"
+            className="visually-hidden"
+            multiple={mode === "new"}
+            disabled={running}
+            onChange={(event) => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = "";
+              onFiles(files);
+            }}
+          />
+        </div>
+      </div>
     </>
   );
 }
@@ -192,13 +220,9 @@ export function UploadPanel({
   const [versionNote, setVersionNote] = useState("");
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const fileInput = useRef<HTMLInputElement>(null);
+  const hasQueued = queue.items.some((item) => item.stage === "queued");
 
-  function start() {
-    if (versionNote.trim() === "") {
-      setProblem("请填写版本说明。");
-      return;
-    }
-    const files = fileInput.current?.files ? Array.from(fileInput.current.files) : [];
+  function chooseFiles(files: File[]) {
     if (files.length === 0) {
       setProblem("请选择要上传的文件。");
       return;
@@ -208,8 +232,20 @@ export function UploadPanel({
       return;
     }
     setProblem(undefined);
-    if (fileInput.current) fileInput.current.value = "";
-    void queue.start(files, { mode, materialId, versionNote }, baseName);
+    queue.select(files, { mode, materialId, versionNote }, baseName);
+  }
+
+  function start() {
+    if (versionNote.trim() === "") {
+      setProblem("请填写版本说明。");
+      return;
+    }
+    if (!hasQueued) {
+      setProblem("请选择要上传的文件。");
+      return;
+    }
+    setProblem(undefined);
+    void queue.start({ mode, materialId, versionNote });
   }
 
   return (
@@ -230,7 +266,8 @@ export function UploadPanel({
         onNavigate={onNavigate}
         fileInput={fileInput}
         running={queue.running}
-        onChoose={() => setProblem(undefined)}
+        selectedCount={queue.items.length}
+        onFiles={chooseFiles}
       />
       {problem ? (
         <p className="notice notice-error" role="alert">
@@ -241,7 +278,7 @@ export function UploadPanel({
         <button
           type="button"
           className="button button-primary"
-          disabled={queue.running}
+          disabled={queue.running || (queue.items.length > 0 && !hasQueued)}
           onClick={start}
         >
           {queue.running ? "正在处理…" : "开始上传"}
