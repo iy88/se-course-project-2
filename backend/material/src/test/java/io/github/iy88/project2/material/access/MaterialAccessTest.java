@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 import io.github.iy88.project2.material.upload.MaterialUploads;
 import io.github.iy88.project2.material.version.MaterialEntity;
 import io.github.iy88.project2.material.version.MaterialFileEntity;
@@ -190,6 +191,145 @@ class MaterialAccessTest {
                 () -> access.previewDraftReference(ACTOR, false, COURSE, CONTENT, 3, SECTION, REFERENCE, NOW));
         assertEquals("FILE_NOT_CONFIRMED", failure.code());
         verify(uploads, never()).signConfirmed(any(), any());
+    }
+
+    @Test
+    void openRejectsMissingAndIneligibleVersionsAndFiles() {
+        when(materials.find(MATERIAL, false)).thenReturn(Optional.empty());
+        assertEquals("MATERIAL_NOT_FOUND", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                null, null, "DIRECT_LINK", null, null, null, NOW)));
+
+        when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material()));
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.empty());
+        assertEquals("MATERIAL_NOT_PUBLIC", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                null, null, "DIRECT_LINK", null, null, null, NOW)));
+        when(versions.find(VERSION, false)).thenReturn(Optional.empty());
+        assertEquals("MATERIAL_NOT_PUBLIC", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                VERSION, null, "DIRECT_LINK", null, null, null, NOW)));
+
+        MaterialVersionEntity other = new MaterialVersionEntity(VERSION, UUID.randomUUID(), 1, "v1", ACTOR, NOW);
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(other));
+        assertEquals("MATERIAL_NOT_FOUND", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                VERSION, null, "DIRECT_LINK", null, null, null, NOW)));
+
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.SUPERSEDED)));
+        assertEquals("MATERIAL_VERSION_SUPERSEDED", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT,
+                MATERIAL, VERSION, null, "DIRECT_LINK", null, null, null, NOW)));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.OFF_SHELF)));
+        assertEquals("MATERIAL_OFF_SHELF", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                VERSION, null, "DIRECT_LINK", null, null, null, NOW)));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.EDITING)));
+        assertEquals("MATERIAL_NOT_PUBLIC", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                VERSION, null, "DIRECT_LINK", null, null, null, NOW)));
+
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.AVAILABLE)));
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.of(version(MaterialVersionStatus.AVAILABLE)));
+        when(files.active(VERSION, false)).thenReturn(Optional.empty());
+        assertEquals("MATERIAL_NOT_PUBLIC", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                null, null, "DIRECT_LINK", null, null, null, NOW)));
+        MaterialFileEntity issued = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "a.pdf",
+                "application/pdf", 12, NOW);
+        when(files.active(VERSION, false)).thenReturn(Optional.of(issued));
+        assertEquals("MATERIAL_NOT_PUBLIC", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                null, null, "DIRECT_LINK", null, null, null, NOW)));
+        when(files.active(VERSION, false)).thenReturn(Optional.of(file()));
+        assertEquals("MATERIAL_NOT_FOUND", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                null, UUID.randomUUID(), "DIRECT_LINK", null, null, null, NOW)));
+
+        when(courses.getIfAvailable()).thenReturn(null);
+        assertEquals("DEPENDENCY_UNAVAILABLE", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                null, null, "DIRECT_LINK", null, null, null, NOW)));
+        when(courses.getIfAvailable()).thenReturn(ports);
+        when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(), List.of(),
+                List.of(), List.of()));
+        assertEquals("MATERIAL_NOT_PUBLIC", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                null, null, "DIRECT_LINK", null, null, null, NOW)));
+    }
+
+    @Test
+    void referenceOpenRejectsUnavailableIncompatibleAndReplacedFiles() {
+        when(courses.getIfAvailable()).thenReturn(null);
+        assertEquals("DEPENDENCY_UNAVAILABLE", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT,
+                COURSE, CONTENT, SECTION, REFERENCE, null, NOW)));
+        when(courses.getIfAvailable()).thenReturn(ports);
+
+        CoursePorts.SectionReference pdf = new CoursePorts.SectionReference(new CoursePorts.Binding(UUID.randomUUID(),
+                new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL), FILE, CoursePorts.DisplayMode.PDF);
+        when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(pdf);
+        when(materials.find(MATERIAL, false)).thenReturn(Optional.empty());
+        assertEquals("MATERIAL_NOT_FOUND", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT, COURSE,
+                CONTENT, SECTION, REFERENCE, null, NOW)));
+        when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material()));
+
+        MaterialFileEntity otherVersion = new MaterialFileEntity(FILE, UUID.randomUUID(), UUID.randomUUID(), "a.pdf",
+                "application/pdf", 12, NOW);
+        otherVersion.confirm(OBJECT, 12, "checksum");
+        when(files.require(FILE, false)).thenReturn(otherVersion);
+        assertEquals("MATERIAL_VERSION_SUPERSEDED", failureCode(() -> access.openReference(ACTOR,
+                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW)));
+
+        MaterialFileEntity issued = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "a.pdf",
+                "application/pdf", 12, NOW);
+        when(files.require(FILE, false)).thenReturn(issued);
+        assertEquals("MATERIAL_NOT_PUBLIC", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT,
+                COURSE, CONTENT, SECTION, REFERENCE, null, NOW)));
+        when(files.require(FILE, false)).thenReturn(file());
+        CoursePorts.SectionReference image = new CoursePorts.SectionReference(pdf.binding(), FILE,
+                CoursePorts.DisplayMode.IMAGE);
+        when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(image);
+        assertEquals("MATERIAL_NOT_OPENABLE", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT,
+                COURSE, CONTENT, SECTION, REFERENCE, null, NOW)));
+        CoursePorts.SectionReference download = new CoursePorts.SectionReference(pdf.binding(), FILE,
+                CoursePorts.DisplayMode.DOWNLOAD);
+        when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(download);
+        assertEquals("https://bucket.example/signed", access.openReference(ACTOR, AccessLevel.STUDENT, COURSE,
+                CONTENT, SECTION, REFERENCE, null, NOW));
+    }
+
+    @Test
+    void draftPreviewChecksTheMaintainerAndTheOwningVersion() {
+        CoursePorts.SectionReference reference = new CoursePorts.SectionReference(
+                new CoursePorts.Binding(UUID.randomUUID(),
+                        new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL),
+                FILE, CoursePorts.DisplayMode.PDF);
+        when(ports.resolveDraftReference(any(), any(), eq(SECTION), eq(REFERENCE))).thenReturn(reference);
+        when(files.require(FILE, false)).thenReturn(file());
+        when(versions.find(VERSION, false)).thenReturn(Optional.empty());
+        assertEquals("MATERIAL_FILE_NOT_FOUND", failureCode(() -> access.previewDraftReference(ACTOR, false, COURSE,
+                CONTENT, 3, SECTION, REFERENCE, NOW)));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.EDITING)));
+        assertEquals("https://bucket.example/signed", access.previewDraftReference(ACTOR, false, COURSE, CONTENT,
+                3, SECTION, REFERENCE, NOW));
+        assertEquals("https://bucket.example/signed", access.previewDraftReference(ACTOR, true, COURSE, CONTENT,
+                3, SECTION, REFERENCE, NOW));
+        UUID other = UUID.randomUUID();
+        assertEquals("MATERIAL_NOT_MAINTAINED", failureCode(() -> access.previewDraftReference(other, false, COURSE,
+                CONTENT, 3, SECTION, REFERENCE, NOW)));
+    }
+
+    private static String failureCode(org.junit.jupiter.api.function.Executable executable) {
+        return assertThrows(io.github.iy88.project2.material.kernel.MaterialFailure.class, executable).code();
+    }
+
+    private static MaterialVersionEntity version(io.github.iy88.project2.material.kernel.MaterialVersionStatus status) {
+        MaterialVersionEntity version = new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", ACTOR, NOW);
+        version.submit("fp", NOW);
+        if (status == io.github.iy88.project2.material.kernel.MaterialVersionStatus.AVAILABLE
+                || status == io.github.iy88.project2.material.kernel.MaterialVersionStatus.SUPERSEDED
+                || status == io.github.iy88.project2.material.kernel.MaterialVersionStatus.OFF_SHELF) {
+            version.approve();
+            version.activate(NOW);
+        }
+        if (status == io.github.iy88.project2.material.kernel.MaterialVersionStatus.SUPERSEDED) {
+            version.supersede();
+        }
+        if (status == io.github.iy88.project2.material.kernel.MaterialVersionStatus.OFF_SHELF) {
+            version.offShelf(NOW);
+        }
+        if (status == io.github.iy88.project2.material.kernel.MaterialVersionStatus.EDITING) {
+            return new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", ACTOR, NOW);
+        }
+        return version;
     }
 
     private static CoursePorts.ActiveProjection projection() {
