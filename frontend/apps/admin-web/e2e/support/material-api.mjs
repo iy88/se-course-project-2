@@ -94,8 +94,23 @@ function managementView(state, materialId) {
   };
 }
 
-function workbenchRow(materialId, name, versionId, versionStatus, activeVersionId) {
-  return { materialId, name, versionId, versionStatus, activeVersionId, updatedAt: now };
+function workbenchRow(
+  materialId,
+  name,
+  versionId,
+  versionStatus,
+  activeVersionId,
+  activeVersionNo,
+) {
+  return {
+    materialId,
+    name,
+    versionId,
+    versionStatus,
+    activeVersionId,
+    activeVersionNo,
+    updatedAt: now,
+  };
 }
 
 function impactBody(state) {
@@ -135,12 +150,14 @@ async function listRoutes(route, context) {
             MATERIAL_IDS.versionAvailable,
             "AVAILABLE",
             MATERIAL_IDS.versionAvailable,
+            1,
           ),
           workbenchRow(
             MATERIAL_IDS.pending,
             "待审讲义",
             MATERIAL_IDS.versionPending,
             "PENDING_REVIEW",
+            null,
             null,
           ),
         ],
@@ -161,12 +178,14 @@ async function listRoutes(route, context) {
             MATERIAL_IDS.versionPending,
             "PENDING_REVIEW",
             null,
+            null,
           ),
           workbenchRow(
             MATERIAL_IDS.failed,
             "提取失败讲义",
             MATERIAL_IDS.versionFailed,
             "PENDING_REVIEW",
+            null,
             null,
           ),
         ],

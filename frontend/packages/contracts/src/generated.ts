@@ -1916,6 +1916,7 @@ export interface components {
             versionId: string;
             versionStatus: components["schemas"]["MaterialVersionStatus"];
             activeVersionId: string | null;
+            activeVersionNo: number | null;
             /** Format: date-time */
             updatedAt: string;
         };

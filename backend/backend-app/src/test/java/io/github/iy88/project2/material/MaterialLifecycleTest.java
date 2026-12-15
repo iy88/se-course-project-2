@@ -47,6 +47,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
 
 /** Domain rules for material authoring, review decisions and public opening. */
 class MaterialLifecycleTest {
@@ -203,9 +206,25 @@ class MaterialLifecycleTest {
         assertEquals("MATERIAL_NOT_AVAILABLE", failure.code());
     }
 
+    private MaterialAccess access() {
+        PlatformTransactionManager manager = new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return mock(TransactionStatus.class);
+            }
+
+            @Override
+            public void commit(TransactionStatus status) { }
+
+            @Override
+            public void rollback(TransactionStatus status) { }
+        };
+        return new MaterialAccess(materials, versions, files, facts, feedHead, uploads, courses, manager);
+    }
+
     @Test
     void openingAPublicMaterialSignsTheConfirmedOriginal() {
-        MaterialAccess access = new MaterialAccess(materials, versions, files, facts, feedHead, uploads, courses);
+        MaterialAccess access = access();
         MaterialEntity material = material(MaterialVersionStatus.AVAILABLE);
         MaterialVersionEntity version = version(MaterialVersionStatus.AVAILABLE);
         MaterialFileEntity file = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "notes.pdf",
@@ -222,9 +241,13 @@ class MaterialLifecycleTest {
                                         UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()), MATERIAL)),
                         java.util.List.of(), java.util.List.of()));
         when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material));
+        when(materials.find(MATERIAL, true)).thenReturn(Optional.of(material));
         when(versions.available(MATERIAL, false)).thenReturn(Optional.of(version));
+        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(version));
         when(files.active(VERSION, false)).thenReturn(Optional.of(file));
-        when(uploads.signConfirmed(eq(OBJECT), eq(NOW))).thenReturn("https://bucket.example/signed");
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(uploads.objectKey(eq(OBJECT))).thenReturn("object-key");
+        when(uploads.signObject(eq("object-key"), eq(NOW))).thenReturn("https://bucket.example/signed");
         when(facts.byActorAndVisit(eq(ACTOR), any(), eq(true))).thenReturn(Optional.empty());
         MaterialOpenFeedHeadEntity head = mock(MaterialOpenFeedHeadEntity.class);
         when(head.nextSeq()).thenReturn(1L);
@@ -239,7 +262,7 @@ class MaterialLifecycleTest {
 
     @Test
     void supersededVersionsAreNotOpenable() {
-        MaterialAccess access = new MaterialAccess(materials, versions, files, facts, feedHead, uploads, courses);
+        MaterialAccess access = access();
         MaterialEntity material = material(MaterialVersionStatus.AVAILABLE);
         MaterialVersionEntity version = version(MaterialVersionStatus.SUPERSEDED);
         when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material));
@@ -289,7 +312,7 @@ class MaterialLifecycleTest {
 
     @Test
     void replayingTheSameVisitTargetDoesNotRecordASecondFact() {
-        MaterialAccess access = new MaterialAccess(materials, versions, files, facts, feedHead, uploads, courses);
+        MaterialAccess access = access();
         MaterialEntity material = material(MaterialVersionStatus.AVAILABLE);
         MaterialVersionEntity version = version(MaterialVersionStatus.AVAILABLE);
         MaterialFileEntity file = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "notes.pdf",
@@ -306,9 +329,13 @@ class MaterialLifecycleTest {
                                         UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()), MATERIAL)),
                         java.util.List.of(), java.util.List.of()));
         when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material));
+        when(materials.find(MATERIAL, true)).thenReturn(Optional.of(material));
         when(versions.available(MATERIAL, false)).thenReturn(Optional.of(version));
+        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(version));
         when(files.active(VERSION, false)).thenReturn(Optional.of(file));
-        when(uploads.signConfirmed(eq(OBJECT), eq(NOW))).thenReturn("https://bucket.example/signed");
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(uploads.objectKey(eq(OBJECT))).thenReturn("object-key");
+        when(uploads.signObject(eq("object-key"), eq(NOW))).thenReturn("https://bucket.example/signed");
         UUID visitId = UUID.randomUUID();
         String digest = MaterialExtractions.sha256(
                 MATERIAL + ":" + VERSION + ":" + FILE + ":DIRECT_LINK:null:null:null");
@@ -325,7 +352,7 @@ class MaterialLifecycleTest {
 
     @Test
     void aVisitThatAlreadyOpenedAnotherTargetIsRejected() {
-        MaterialAccess access = new MaterialAccess(materials, versions, files, facts, feedHead, uploads, courses);
+        MaterialAccess access = access();
         MaterialEntity material = material(MaterialVersionStatus.AVAILABLE);
         MaterialVersionEntity version = version(MaterialVersionStatus.AVAILABLE);
         MaterialFileEntity file = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "notes.pdf",
@@ -342,9 +369,13 @@ class MaterialLifecycleTest {
                                         UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()), MATERIAL)),
                         java.util.List.of(), java.util.List.of()));
         when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material));
+        when(materials.find(MATERIAL, true)).thenReturn(Optional.of(material));
         when(versions.available(MATERIAL, false)).thenReturn(Optional.of(version));
+        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(version));
         when(files.active(VERSION, false)).thenReturn(Optional.of(file));
-        when(uploads.signConfirmed(eq(OBJECT), eq(NOW))).thenReturn("https://bucket.example/signed");
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(uploads.objectKey(eq(OBJECT))).thenReturn("object-key");
+        when(uploads.signObject(eq("object-key"), eq(NOW))).thenReturn("https://bucket.example/signed");
         UUID visitId = UUID.randomUUID();
         when(facts.byActorAndVisit(ACTOR, visitId, true)).thenReturn(Optional.of(new MaterialOpenFactEntity(
                 UUID.randomUUID(), visitId, ACTOR, "STUDENT", true, NOW, MATERIAL, VERSION, FILE, "DIRECT_LINK",

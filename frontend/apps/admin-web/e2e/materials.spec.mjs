@@ -18,6 +18,7 @@ test.describe("资料工作台", () => {
     await expect(page.getByRole("heading", { name: "资料", level: 2 })).toBeVisible();
     await expect(page.locator("tbody tr")).toHaveCount(2);
     await expect(page.locator("tbody tr").first()).toContainText("示例讲义");
+    await expect(page.locator("tbody tr").first()).toContainText("第 1 版");
     await expect(page.getByRole("columnheader", { name: "当前可用版本" })).toBeVisible();
 
     const requests = [];
@@ -82,9 +83,11 @@ test.describe("撤下", () => {
     await page.getByLabel("撤下原因").fill("内容过时");
     await page.getByRole("button", { name: "发起撤下申请" }).click();
     await expect(page.getByText("已提交撤下申请，请确认影响范围。")).toBeVisible();
-    await expect(page.getByText("示例课程")).toBeVisible();
-    await expect(page.locator(".detail .detail-row").filter({ hasText: "影响指纹" })).toContainText(
-      "fp-1",
+    await expect(
+      page.locator(".detail .detail-row").filter({ hasText: "已上线课程" }),
+    ).toContainText("示例课程");
+    await expect(page.locator(".detail .detail-row").filter({ hasText: "影响指纹" })).toHaveCount(
+      0,
     );
 
     await page.getByRole("button", { name: "确认影响" }).click();
@@ -117,5 +120,30 @@ test.describe("上传与版本", () => {
 
     await page.getByRole("button", { name: "送审" }).first().click();
     await expect(page.getByText("已送审")).toHaveCount(1);
+  });
+
+  test("混合上传失败后只重试失败项", async ({ page }) => {
+    await openMaterials(page, "?section=upload");
+    let putFailures = 0;
+    await page.route("https://storage.example.test/put/**", (route) => {
+      if (putFailures === 0) {
+        putFailures += 1;
+        return route.fulfill({ status: 403, body: "upload failed" });
+      }
+      return route.fulfill({ status: 200, body: "" });
+    });
+    await page.getByLabel("资料名称（多文件时附加文件名）").fill("示例讲义");
+    await page.getByLabel("版本说明").fill("初版");
+    await page.locator('input[type="file"]').setInputFiles([
+      { name: "alpha.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 alpha") },
+      { name: "beta.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 beta") },
+    ]);
+    await page.getByRole("button", { name: "开始上传" }).click();
+    await expect(page.getByText("上传未完成")).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.getByText("已确认，可送审")).toHaveCount(1);
+
+    await page.getByRole("button", { name: "重试此项" }).click();
+    await expect(page.getByText("已确认，可送审")).toHaveCount(2, { timeout: 20_000 });
+    await expect(page.getByText("上传未完成")).toHaveCount(0);
   });
 });

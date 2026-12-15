@@ -34,7 +34,7 @@ export function TakedownSelection({
         <h3 id="material-takedown-title">撤下</h3>
       </div>
       <p className="panel-hint">
-        撤下会影响已上线课程和草稿绑定。先读取并确认影响指纹，再由管理员批准或驳回。
+        撤下会影响已上线课程和草稿绑定。先读取并确认影响范围，再由管理员批准或驳回。
       </p>
       <label className="field">
         <span>资料（仅当前有可用版本）</span>
@@ -93,12 +93,6 @@ export function ImpactFacts({ impact }: { impact: MaterialTakedownImpact }) {
       <div className="detail-row">
         <dt>计算时间</dt>
         <dd>{formatDateTime(impact.computedAt)}</dd>
-      </div>
-      <div className="detail-row">
-        <dt>影响指纹</dt>
-        <dd>
-          <code>{impact.fingerprint}</code>
-        </dd>
       </div>
     </dl>
   );

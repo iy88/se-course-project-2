@@ -51,35 +51,52 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
 
     @Override
     public LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId) {
-        MaterialFileEntity file = files.require(logicalFileId, false);
-        MaterialVersionEntity version = versions.require(file.versionId(), false);
-        MaterialEntity material = materials.require(version.materialId(), false);
-        if (file.uploadState() != MaterialUploadState.CONFIRMED) {
-            throw MaterialFailure.conflict("FILE_NOT_CONFIRMED", "The material file is not confirmed.");
-        }
+        MaterialEntity material = materials.require(logicalFileId, false);
         if (material.restrictNewBinding()) {
             throw MaterialFailure.conflict("BINDING_RESTRICTED",
                     "New bindings are restricted for this material.");
         }
-        if (version.status() != MaterialVersionStatus.EDITING
-                && version.status() != MaterialVersionStatus.PENDING_REVIEW
-                && version.status() != MaterialVersionStatus.AVAILABLE) {
-            throw MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found.");
-        }
-        return new LogicalFile(material.id(), file.id(), file.fileName(), file.mediaType());
+        MaterialFileEntity file = bindableFile(material.id());
+        return new LogicalFile(material.id(), material.id(), file.fileName(), file.mediaType());
     }
 
     @Override
     public ConfirmedOriginal resolvePublished(CoursePorts.Subject viewer, CoursePorts.SectionReference reference) {
         MaterialEntity material = materials.find(reference.binding().materialId(), false)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
+        if (!reference.logicalFileId().equals(material.id())) {
+            throw MaterialFailure.notFound("MATERIAL_FILE_NOT_FOUND", "Material file not found.");
+        }
         MaterialVersionEntity version = versions.available(material.id(), false)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "The material is not public."));
-        MaterialFileEntity file = files.require(reference.logicalFileId(), false);
-        if (!file.versionId().equals(version.id()) || file.uploadState() != MaterialUploadState.CONFIRMED) {
-            throw MaterialFailure.forbidden("MATERIAL_VERSION_SUPERSEDED", "The material version was superseded.");
+        MaterialFileEntity file = files.active(version.id(), false)
+                .filter(active -> active.uploadState() == MaterialUploadState.CONFIRMED)
+                .orElseThrow(() -> MaterialFailure.forbidden("MATERIAL_VERSION_SUPERSEDED",
+                        "The material version was superseded."));
+        return new ConfirmedOriginal(active(material, version, file), file.id(), material.id(), file.mediaType());
+    }
+
+    private MaterialFileEntity bindableFile(UUID materialId) {
+        boolean unconfirmed = false;
+        for (MaterialVersionEntity version : versions.byMaterial(materialId)) {
+            if (version.status() != MaterialVersionStatus.EDITING
+                    && version.status() != MaterialVersionStatus.PENDING_REVIEW
+                    && version.status() != MaterialVersionStatus.AVAILABLE) {
+                continue;
+            }
+            MaterialFileEntity file = files.active(version.id(), false).orElse(null);
+            if (file == null) {
+                continue;
+            }
+            if (file.uploadState() == MaterialUploadState.CONFIRMED) {
+                return file;
+            }
+            unconfirmed = true;
         }
-        return new ConfirmedOriginal(active(material, version, file), file.id(), file.id(), file.mediaType());
+        if (unconfirmed) {
+            throw MaterialFailure.conflict("FILE_NOT_CONFIRMED", "The material file is not confirmed.");
+        }
+        throw MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found.");
     }
 
     @Override
@@ -190,7 +207,7 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
         if (!version.fileSetFingerprint().equals(MaterialExtractions.fingerprint(file))) {
             return null;
         }
-        if (target.logicalFileId() != null && !target.logicalFileId().equals(file.id())) {
+        if (target.logicalFileId() != null && !target.logicalFileId().equals(material.id())) {
             return null;
         }
         if (target.displayMode() != null && !compatible(target.displayMode(), file.mediaType())) {

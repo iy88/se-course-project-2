@@ -8878,6 +8878,16 @@
               }
             ]
           },
+          "activeVersionNo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updatedAt": {
             "type": "string",
             "format": "date-time"
@@ -8889,6 +8899,7 @@
           "versionId",
           "versionStatus",
           "activeVersionId",
+          "activeVersionNo",
           "updatedAt"
         ],
         "additionalProperties": false

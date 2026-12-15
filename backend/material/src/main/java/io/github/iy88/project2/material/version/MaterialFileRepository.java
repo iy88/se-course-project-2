@@ -68,7 +68,14 @@ public class MaterialFileRepository {
                   AND v.versionStatus IN :statuses
                   AND m.restrictNewBinding = false
                   AND (:admin = true OR m.currentMaintainerId = :accountId OR v.versionStatus = :available)
-                """ + filter + " ORDER BY m.name, f.id", Object[].class)
+                  AND v.versionNo = (SELECT MAX(other.versionNo) FROM MaterialVersionEntity other
+                      WHERE other.materialId = m.id
+                        AND other.versionStatus IN :statuses
+                        AND (:admin = true OR m.currentMaintainerId = :accountId
+                             OR other.versionStatus = :available)
+                        AND EXISTS (SELECT f2.id FROM MaterialFileEntity f2
+                                    WHERE f2.versionId = other.id AND f2.uploadState = :confirmed))
+                """ + filter + " ORDER BY m.name, m.id", Object[].class)
                 .setParameter("confirmed", MaterialUploadState.CONFIRMED)
                 .setParameter("statuses", List.of(MaterialVersionStatus.EDITING,
                         MaterialVersionStatus.PENDING_REVIEW, MaterialVersionStatus.AVAILABLE))
@@ -90,6 +97,13 @@ public class MaterialFileRepository {
                   AND v.versionStatus IN :statuses
                   AND m.restrictNewBinding = false
                   AND (:admin = true OR m.currentMaintainerId = :accountId OR v.versionStatus = :available)
+                  AND v.versionNo = (SELECT MAX(other.versionNo) FROM MaterialVersionEntity other
+                      WHERE other.materialId = m.id
+                        AND other.versionStatus IN :statuses
+                        AND (:admin = true OR m.currentMaintainerId = :accountId
+                             OR other.versionStatus = :available)
+                        AND EXISTS (SELECT f2.id FROM MaterialFileEntity f2
+                                    WHERE f2.versionId = other.id AND f2.uploadState = :confirmed))
                 """ + filter, Long.class)
                 .setParameter("confirmed", MaterialUploadState.CONFIRMED)
                 .setParameter("statuses", List.of(MaterialVersionStatus.EDITING,

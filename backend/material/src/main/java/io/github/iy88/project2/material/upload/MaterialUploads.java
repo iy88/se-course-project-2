@@ -286,6 +286,19 @@ public class MaterialUploads {
         return storage.signGet(object.objectKey(), now.plusSeconds(readTtlSeconds));
     }
 
+    /** Reads the private object key inside the caller's read transaction. */
+    @Transactional(readOnly = true)
+    public String objectKey(UUID objectId) {
+        MaterialObjectEntity object = objects.find(objectId, false)
+                .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_FILE_NOT_FOUND", "Material file not found."));
+        return object.objectKey();
+    }
+
+    /** Signs locally outside any database transaction; callers revalidate before committing access. */
+    public String signObject(String objectKey, Instant now) {
+        return storage.signGet(objectKey, now.plusSeconds(readTtlSeconds));
+    }
+
     /** Signs the confirmed original of an already authorized read; never records an access fact. */
     @Transactional(readOnly = true)
     public String signConfirmed(UUID objectId, Instant now) {

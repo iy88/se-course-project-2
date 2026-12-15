@@ -64,6 +64,7 @@ class MaterialWorkbenchTest {
         MaterialViews.WorkbenchPage page = workbench.listManaged(ACTOR, false, null, null, new PageQuery(1, 20));
         assertEquals(1, page.items().size());
         assertEquals(available.id(), page.items().getFirst().activeVersionId());
+        assertEquals(2, page.items().getFirst().activeVersionNo());
         assertEquals(NOW, page.items().getFirst().updatedAt());
         MaterialViews.WorkbenchPage admin = workbench.listManaged(ACTOR, true, "name",
                 MaterialVersionStatus.AVAILABLE, new PageQuery(1, 20));
@@ -106,7 +107,7 @@ class MaterialWorkbenchTest {
                 new PageQuery(1, 20));
 
         assertEquals(1, page.items().size());
-        assertEquals(file.id(), page.items().getFirst().logicalFileId());
+        assertEquals(material.id(), page.items().getFirst().logicalFileId());
         verify(ports).requireDraftAccess(new CoursePorts.Subject(ACTOR),
                 new CoursePorts.DraftAccessContext(courseId, contentId, 3));
     }

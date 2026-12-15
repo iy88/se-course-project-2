@@ -62,38 +62,39 @@ class MaterialPortsImplTest {
         when(files.require(FILE, false)).thenReturn(file());
         when(versions.require(VERSION, false)).thenReturn(version(MaterialVersionStatus.EDITING));
         when(versions.available(MATERIAL, false)).thenReturn(Optional.of(version(MaterialVersionStatus.AVAILABLE)));
+        when(versions.byMaterial(MATERIAL)).thenReturn(List.of(version(MaterialVersionStatus.AVAILABLE)));
         when(files.active(VERSION, false)).thenReturn(Optional.of(file()));
     }
 
     @Test
     void draftResolutionValidatesConfirmationRestrictionAndEditableStatus() {
         MaterialPorts.LogicalFile logical = ports.resolveForDraft(new CoursePorts.Subject(ACTOR),
-                new MaterialPorts.DraftContext(COURSE, CONTENT, 2), FILE);
-        assertEquals(FILE, logical.logicalFileId());
+                new MaterialPorts.DraftContext(COURSE, CONTENT, 2), MATERIAL);
+        assertEquals(MATERIAL, logical.logicalFileId());
         assertEquals(MATERIAL, logical.materialId());
 
         MaterialFileEntity issued = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "a.pdf",
                 "application/pdf", 10, NOW);
-        when(files.require(FILE, false)).thenReturn(issued);
+        when(files.active(VERSION, false)).thenReturn(Optional.of(issued));
         assertEquals("FILE_NOT_CONFIRMED", failure(() -> ports.resolveForDraft(new CoursePorts.Subject(ACTOR),
-                new MaterialPorts.DraftContext(COURSE, CONTENT, 2), FILE)).code());
+                new MaterialPorts.DraftContext(COURSE, CONTENT, 2), MATERIAL)).code());
 
-        when(files.require(FILE, false)).thenReturn(file());
+        when(files.active(VERSION, false)).thenReturn(Optional.of(file()));
         when(materials.require(MATERIAL, false)).thenReturn(material(true));
         assertEquals("BINDING_RESTRICTED", failure(() -> ports.resolveForDraft(new CoursePorts.Subject(ACTOR),
-                new MaterialPorts.DraftContext(COURSE, CONTENT, 2), FILE)).code());
+                new MaterialPorts.DraftContext(COURSE, CONTENT, 2), MATERIAL)).code());
         when(materials.require(MATERIAL, false)).thenReturn(material(false));
         for (MaterialVersionStatus status : List.of(MaterialVersionStatus.SUPERSEDED, MaterialVersionStatus.OFF_SHELF,
                 MaterialVersionStatus.REJECTED, MaterialVersionStatus.WITHDRAWN)) {
-            when(versions.require(VERSION, false)).thenReturn(version(status));
+            when(versions.byMaterial(MATERIAL)).thenReturn(List.of(version(status)));
             assertEquals("MATERIAL_NOT_FOUND", failure(() -> ports.resolveForDraft(new CoursePorts.Subject(ACTOR),
-                    new MaterialPorts.DraftContext(COURSE, CONTENT, 2), FILE)).code());
+                    new MaterialPorts.DraftContext(COURSE, CONTENT, 2), MATERIAL)).code());
         }
         for (MaterialVersionStatus status : List.of(MaterialVersionStatus.EDITING,
                 MaterialVersionStatus.PENDING_REVIEW, MaterialVersionStatus.AVAILABLE)) {
-            when(versions.require(VERSION, false)).thenReturn(version(status));
-            assertEquals(FILE, ports.resolveForDraft(new CoursePorts.Subject(ACTOR),
-                    new MaterialPorts.DraftContext(COURSE, CONTENT, 2), FILE).logicalFileId());
+            when(versions.byMaterial(MATERIAL)).thenReturn(List.of(version(status)));
+            assertEquals(MATERIAL, ports.resolveForDraft(new CoursePorts.Subject(ACTOR),
+                    new MaterialPorts.DraftContext(COURSE, CONTENT, 2), MATERIAL).logicalFileId());
         }
     }
 
@@ -103,26 +104,28 @@ class MaterialPortsImplTest {
         assertEquals("MATERIAL_NOT_FOUND", failure(() -> ports.resolvePublished(new CoursePorts.Subject(ACTOR),
                 reference(CoursePorts.DisplayMode.PDF))).code());
         when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material(false)));
+        assertEquals("MATERIAL_FILE_NOT_FOUND", failure(() -> ports.resolvePublished(new CoursePorts.Subject(ACTOR),
+                new CoursePorts.SectionReference(reference(CoursePorts.DisplayMode.PDF).binding(), FILE,
+                        CoursePorts.DisplayMode.PDF))).code());
         when(versions.available(MATERIAL, false)).thenReturn(Optional.empty());
         assertEquals("MATERIAL_NOT_PUBLIC", failure(() -> ports.resolvePublished(new CoursePorts.Subject(ACTOR),
                 reference(CoursePorts.DisplayMode.PDF))).code());
         MaterialVersionEntity available = version(MaterialVersionStatus.AVAILABLE);
         available.refreeze(null);
         when(versions.available(MATERIAL, false)).thenReturn(Optional.of(available));
+        when(files.active(VERSION, false)).thenReturn(Optional.of(file()));
         MaterialPorts.ConfirmedOriginal original = ports.resolvePublished(new CoursePorts.Subject(ACTOR),
                 reference(CoursePorts.DisplayMode.PDF));
-        assertEquals(FILE, original.logicalFileId());
+        assertEquals(MATERIAL, original.logicalFileId());
+        assertEquals(FILE, original.fileId());
         assertEquals(MaterialExtractions.fingerprint(file()), original.source().fileSetFingerprint());
 
-        MaterialFileEntity issued = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "a.pdf",
-                "application/pdf", 10, NOW);
-        when(files.require(FILE, false)).thenReturn(issued);
+        when(files.active(VERSION, false)).thenReturn(Optional.empty());
         assertEquals("MATERIAL_VERSION_SUPERSEDED", failure(() -> ports.resolvePublished(new CoursePorts.Subject(ACTOR),
                 reference(CoursePorts.DisplayMode.PDF))).code());
-        MaterialFileEntity otherVersion = new MaterialFileEntity(FILE, UUID.randomUUID(), UUID.randomUUID(), "a.pdf",
+        MaterialFileEntity issued = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "a.pdf",
                 "application/pdf", 10, NOW);
-        otherVersion.confirm(OBJECT, 10, "checksum");
-        when(files.require(FILE, false)).thenReturn(otherVersion);
+        when(files.active(VERSION, false)).thenReturn(Optional.of(issued));
         assertEquals("MATERIAL_VERSION_SUPERSEDED", failure(() -> ports.resolvePublished(new CoursePorts.Subject(ACTOR),
                 reference(CoursePorts.DisplayMode.PDF))).code());
     }
@@ -224,7 +227,7 @@ class MaterialPortsImplTest {
         assertTrue(ports.lockAndValidate(List.of()).orElseThrow().isEmpty());
         verify(materials, never()).require(any(), anyBoolean());
 
-        MaterialPorts.ActivationTarget target = new MaterialPorts.ActivationTarget(MATERIAL, FILE,
+        MaterialPorts.ActivationTarget target = new MaterialPorts.ActivationTarget(MATERIAL, MATERIAL,
                 CoursePorts.DisplayMode.PDF);
         MaterialPorts.ActivationTarget other = new MaterialPorts.ActivationTarget(MATERIAL, null, null);
         when(versions.available(MATERIAL, true)).thenReturn(Optional.of(version(MaterialVersionStatus.AVAILABLE)));
@@ -263,7 +266,9 @@ class MaterialPortsImplTest {
         assertEquals(FILE, evidence1.material().materialId().equals(MATERIAL) ? evidence1.fileId() : null);
         assertFalse(ports.lockAndValidate(List.of(new MaterialPorts.ActivationTarget(MATERIAL, null,
                 CoursePorts.DisplayMode.PDF))).isEmpty());
-        assertFalse(ports.lockAndValidate(List.of(new MaterialPorts.ActivationTarget(MATERIAL, FILE,
+        assertFalse(ports.lockAndValidate(List.of(new MaterialPorts.ActivationTarget(MATERIAL, MATERIAL,
+                CoursePorts.DisplayMode.PDF))).isEmpty());
+        assertTrue(ports.lockAndValidate(List.of(new MaterialPorts.ActivationTarget(MATERIAL, FILE,
                 CoursePorts.DisplayMode.PDF))).isEmpty());
     }
 
@@ -277,7 +282,7 @@ class MaterialPortsImplTest {
 
     private static CoursePorts.SectionReference reference(CoursePorts.DisplayMode mode) {
         return new CoursePorts.SectionReference(new CoursePorts.Binding(UUID.randomUUID(),
-                new CoursePorts.SectionContext(COURSE, CONTENT, UUID.randomUUID()), MATERIAL), FILE, mode);
+                new CoursePorts.SectionContext(COURSE, CONTENT, UUID.randomUUID()), MATERIAL), MATERIAL, mode);
     }
 
     private static MaterialEntity material(boolean restrict) {

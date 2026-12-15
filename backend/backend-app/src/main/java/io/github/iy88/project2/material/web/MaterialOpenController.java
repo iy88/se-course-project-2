@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Authorized material opening (302 plus committed access fact) and read-only visit count. */
+/** Authorized material opening, draft preview and their committed access facts. */
 @RestController
 @RequestMapping("/api/v1")
 @ApiAccess(minimum = AccessLevel.STUDENT)

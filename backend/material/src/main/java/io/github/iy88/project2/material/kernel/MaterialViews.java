@@ -71,7 +71,7 @@ public final class MaterialViews {
     public record Restriction(UUID materialId, boolean restrictNewBinding) { }
 
     public record WorkbenchRow(UUID materialId, String name, UUID versionId, MaterialVersionStatus versionStatus,
-            UUID activeVersionId, Instant updatedAt) { }
+            UUID activeVersionId, Integer activeVersionNo, Instant updatedAt) { }
 
     public record WorkbenchPage(List<WorkbenchRow> items, long total, int page, int size) { }
 

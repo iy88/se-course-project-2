@@ -287,12 +287,12 @@ class MaterialPublishingTest {
         when(files.active(VERSION, false)).thenReturn(Optional.of(file));
 
         Optional<List<MaterialPorts.ActivationEvidence>> result = ports.lockAndValidate(List.of(
-                new MaterialPorts.ActivationTarget(MATERIAL, FILE, CoursePorts.DisplayMode.PDF)));
+                new MaterialPorts.ActivationTarget(MATERIAL, MATERIAL, CoursePorts.DisplayMode.PDF)));
 
         assertTrue(result.isPresent());
         assertEquals(1, result.get().size());
         assertEquals(FILE, result.get().getFirst().fileId());
-        assertEquals(FILE, result.get().getFirst().target().logicalFileId());
+        assertEquals(MATERIAL, result.get().getFirst().target().logicalFileId());
     }
 
     private MaterialPortsImpl ports() {

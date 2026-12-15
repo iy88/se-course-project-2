@@ -18,14 +18,18 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Authorized opening of a material. A successful open signs the current confirmed original, commits
- * exactly one material open fact and only then returns the redirect target.
+ * Authorized opening of a material. A formal open reads the current context, signs outside any
+ * transaction, then locks and revalidates the binding and original before committing one material
+ * open fact. Any change during signing rejects the old request instead of returning a stale link.
  */
 @Service
 public class MaterialAccess {
@@ -36,11 +40,12 @@ public class MaterialAccess {
     private final MaterialOpenFeedHeadRepository feedHead;
     private final MaterialUploads uploads;
     private final ObjectProvider<CoursePorts> courses;
+    private final TransactionTemplate transactions;
 
     public MaterialAccess(MaterialRepository materials, MaterialVersionRepository versions,
             MaterialFileRepository files, MaterialOpenFactRepository facts,
             MaterialOpenFeedHeadRepository feedHead, MaterialUploads uploads,
-            ObjectProvider<CoursePorts> courses) {
+            ObjectProvider<CoursePorts> courses, PlatformTransactionManager transactionManager) {
         this.materials = materials;
         this.versions = versions;
         this.files = files;
@@ -48,56 +53,41 @@ public class MaterialAccess {
         this.feedHead = feedHead;
         this.uploads = uploads;
         this.courses = courses;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     /**
      * Direct material link. The optional source context is kept only when the course slice confirms
      * a current published binding; otherwise the fact records a direct link with no course context.
      */
-    @Transactional
     public String open(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
             UUID materialId, UUID versionId, UUID fileId, String source, UUID courseId, UUID sectionId,
             UUID visitId, Instant now) {
-        MaterialEntity material = materials.find(materialId, false)
-                .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
-        MaterialVersionEntity version = resolveVersion(material, versionId);
-        CoursePorts.ActiveProjection projection = requirePubliclyBound(materialId);
-        MaterialFileEntity file = requireOpenableFile(version, fileId);
-        OpenContext context = resolveContext(projection, materialId, source, courseId, sectionId);
-        String digest = digest(materialId, version.id(), file.id(), context.source(), context.courseId(),
-                context.contentId(), context.sectionId());
-        return signAndRecord(actorId, level, materialId, version.id(), file, context.source(),
-                context.courseId(), context.contentId(), context.sectionId(), visitId, digest, now);
+        Selection first = transactions.execute(status ->
+                readDirect(materialId, versionId, fileId, source, courseId, sectionId, false));
+        String signed = uploads.signObject(first.objectKey(), now);
+        UUID resolvedVisit = visitId == null ? UUID.randomUUID() : visitId;
+        transactions.executeWithoutResult(status -> {
+            Selection current = readDirect(materialId, versionId, fileId, source, courseId, sectionId, true);
+            requireUnchanged(first, current);
+            recordFact(actorId, level, current, resolvedVisit, now);
+        });
+        return signed;
     }
 
     /** Verified published section reference; the course context comes from the course slice. */
-    @Transactional
     public String openReference(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
             UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, UUID visitId, Instant now) {
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw MaterialFailure.unavailable("Course references are temporarily unavailable.");
-        }
-        CoursePorts.SectionReference reference = ports.resolveReference(new CoursePorts.Subject(actorId),
-                new CoursePorts.SectionContext(courseId, contentId, sectionId), referenceId);
-        MaterialEntity material = materials.find(reference.binding().materialId(), false)
-                .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
-        MaterialVersionEntity version = resolveVersion(material, null);
-        requirePubliclyBound(material.id());
-        MaterialFileEntity file = files.require(reference.logicalFileId(), false);
-        if (!file.versionId().equals(version.id())) {
-            throw MaterialFailure.conflict("MATERIAL_VERSION_SUPERSEDED", "The referenced material changed.");
-        }
-        if (file.uploadState() != MaterialUploadState.CONFIRMED) {
-            throw MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "The material is not public.");
-        }
-        if (!displayCompatible(reference.displayMode(), file.mediaType())) {
-            throw MaterialFailure.conflict("MATERIAL_NOT_OPENABLE", "The material cannot be displayed here.");
-        }
-        UUID content = reference.binding().section().contentId();
-        String digest = digest(material.id(), version.id(), file.id(), "REFERENCE", courseId, content, sectionId);
-        return signAndRecord(actorId, level, material.id(), version.id(), file, "REFERENCE", courseId,
-                content, sectionId, visitId, digest, now);
+        Selection first = transactions.execute(status ->
+                readReference(actorId, courseId, contentId, sectionId, referenceId, false));
+        String signed = uploads.signObject(first.objectKey(), now);
+        UUID resolvedVisit = visitId == null ? UUID.randomUUID() : visitId;
+        transactions.executeWithoutResult(status -> {
+            Selection current = readReference(actorId, courseId, contentId, sectionId, referenceId, true);
+            requireUnchanged(first, current);
+            recordFact(actorId, level, current, resolvedVisit, now);
+        });
+        return signed;
     }
 
     /** Draft preview never records a visit fact and never falls back to the published version. */
@@ -112,24 +102,101 @@ public class MaterialAccess {
                 new CoursePorts.DraftAccessContext(courseId, contentId, draftRevision), sectionId, referenceId);
         MaterialEntity material = materials.find(reference.binding().materialId(), false)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
+        requireLogicalFile(material, reference.logicalFileId());
         if (!admin && !material.currentMaintainerId().equals(actorId)) {
             throw MaterialFailure.forbidden("MATERIAL_NOT_MAINTAINED", "You do not maintain this material.");
         }
-        MaterialFileEntity file = files.require(reference.logicalFileId(), false);
-        MaterialVersionEntity owner = versions.find(file.versionId(), false).orElse(null);
-        if (owner == null || !owner.materialId().equals(material.id())) {
-            throw MaterialFailure.notFound("MATERIAL_FILE_NOT_FOUND", "Material file not found.");
-        }
-        if (file.uploadState() != MaterialUploadState.CONFIRMED || file.objectId() == null) {
+        MaterialFileEntity file = bindableFile(material);
+        if (file.objectId() == null || file.uploadState() != MaterialUploadState.CONFIRMED) {
             throw MaterialFailure.conflict("FILE_NOT_CONFIRMED", "The file is not confirmed.");
+        }
+        if (!displayCompatible(reference.displayMode(), file.mediaType())) {
+            throw MaterialFailure.conflict("MATERIAL_NOT_OPENABLE", "The material cannot be displayed here.");
         }
         return uploads.signConfirmed(file.objectId(), now);
     }
 
-    private MaterialVersionEntity resolveVersion(MaterialEntity material, UUID versionId) {
+    private Selection readDirect(UUID materialId, UUID versionId, UUID fileId, String source, UUID courseId,
+            UUID sectionId, boolean lock) {
+        MaterialEntity material = materials.find(materialId, lock)
+                .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
+        MaterialVersionEntity version = resolveVersion(material, versionId, lock);
+        CoursePorts.ActiveProjection projection = requirePubliclyBound(materialId);
+        MaterialFileEntity file = requireOpenableFile(version, fileId, lock);
+        OpenContext context = resolveContext(projection, materialId, source, courseId, sectionId);
+        String digest = digest(materialId, version.id(), file.id(), context.source(), context.courseId(),
+                context.contentId(), context.sectionId());
+        return new Selection(materialId, version.id(), file, context.source(), context.courseId(),
+                context.contentId(), context.sectionId(), digest, uploads.objectKey(file.objectId()));
+    }
+
+    private Selection readReference(UUID actorId, UUID courseId, UUID contentId, UUID sectionId, UUID referenceId,
+            boolean lock) {
+        CoursePorts ports = courses.getIfAvailable();
+        if (ports == null) {
+            throw MaterialFailure.unavailable("Course references are temporarily unavailable.");
+        }
+        CoursePorts.SectionReference reference = ports.resolveReference(new CoursePorts.Subject(actorId),
+                new CoursePorts.SectionContext(courseId, contentId, sectionId), referenceId);
+        MaterialEntity material = materials.find(reference.binding().materialId(), lock)
+                .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
+        requireLogicalFile(material, reference.logicalFileId());
+        MaterialVersionEntity version = resolveVersion(material, null, lock);
+        requirePubliclyBound(material.id());
+        MaterialFileEntity file = requireOpenableFile(version, null, lock);
+        if (!displayCompatible(reference.displayMode(), file.mediaType())) {
+            throw MaterialFailure.conflict("MATERIAL_NOT_OPENABLE", "The material cannot be displayed here.");
+        }
+        UUID content = reference.binding().section().contentId();
+        String digest = digest(material.id(), version.id(), file.id(), "REFERENCE", courseId, content, sectionId);
+        return new Selection(material.id(), version.id(), file, "REFERENCE", courseId, content, sectionId, digest,
+                uploads.objectKey(file.objectId()));
+    }
+
+    private static void requireUnchanged(Selection first, Selection current) {
+        if (!first.materialId().equals(current.materialId())
+                || !first.versionId().equals(current.versionId())
+                || !first.file().id().equals(current.file().id())
+                || !Objects.equals(first.file().objectId(), current.file().objectId())
+                || !first.digest().equals(current.digest())) {
+            throw MaterialFailure.conflict("MATERIAL_VERSION_SUPERSEDED",
+                    "The material changed while the open request was being prepared.");
+        }
+    }
+
+    private MaterialFileEntity bindableFile(MaterialEntity material) {
+        boolean unconfirmed = false;
+        for (MaterialVersionEntity version : versions.byMaterial(material.id())) {
+            if (version.status() != MaterialVersionStatus.EDITING
+                    && version.status() != MaterialVersionStatus.PENDING_REVIEW
+                    && version.status() != MaterialVersionStatus.AVAILABLE) {
+                continue;
+            }
+            MaterialFileEntity file = files.active(version.id(), false).orElse(null);
+            if (file == null) {
+                continue;
+            }
+            if (file.uploadState() == MaterialUploadState.CONFIRMED) {
+                return file;
+            }
+            unconfirmed = true;
+        }
+        if (unconfirmed) {
+            throw MaterialFailure.conflict("FILE_NOT_CONFIRMED", "The file is not confirmed.");
+        }
+        throw MaterialFailure.notFound("MATERIAL_FILE_NOT_FOUND", "Material file not found.");
+    }
+
+    private static void requireLogicalFile(MaterialEntity material, UUID logicalFileId) {
+        if (!material.id().equals(logicalFileId)) {
+            throw MaterialFailure.notFound("MATERIAL_FILE_NOT_FOUND", "Material file not found.");
+        }
+    }
+
+    private MaterialVersionEntity resolveVersion(MaterialEntity material, UUID versionId, boolean lock) {
         MaterialVersionEntity version = versionId == null
-                ? versions.available(material.id(), false).orElse(null)
-                : versions.find(versionId, false).orElse(null);
+                ? versions.available(material.id(), lock).orElse(null)
+                : versions.find(versionId, lock).orElse(null);
         if (version == null) {
             throw MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "The material is not public.");
         }
@@ -188,9 +255,12 @@ public class MaterialAccess {
         }
     }
 
-    private MaterialFileEntity requireOpenableFile(MaterialVersionEntity version, UUID fileId) {
-        MaterialFileEntity file = files.active(version.id(), false).orElse(null);
-        if (file == null || file.uploadState() != MaterialUploadState.CONFIRMED) {
+    private record Selection(UUID materialId, UUID versionId, MaterialFileEntity file, String source,
+            UUID courseId, UUID contentId, UUID sectionId, String digest, String objectKey) { }
+
+    private MaterialFileEntity requireOpenableFile(MaterialVersionEntity version, UUID fileId, boolean lock) {
+        MaterialFileEntity file = files.active(version.id(), lock).orElse(null);
+        if (file == null || file.objectId() == null || file.uploadState() != MaterialUploadState.CONFIRMED) {
             throw MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "The material is not public.");
         }
         if (fileId != null && !file.id().equals(fileId)) {
@@ -199,11 +269,8 @@ public class MaterialAccess {
         return file;
     }
 
-    private String signAndRecord(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
-            UUID materialId, UUID versionId, MaterialFileEntity file,
-            String source, UUID courseId, UUID contentId, UUID sectionId, UUID requestedVisit, String digest,
-            Instant now) {
-        UUID visitId = requestedVisit == null ? UUID.randomUUID() : requestedVisit;
+    private void recordFact(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
+            Selection selection, UUID visitId, Instant now) {
         var existing = facts.byActorAndVisit(actorId, visitId, true).orElse(null);
         if (existing == null) {
             // Serialize first opens on the feed head so the sequence matches commit order, then
@@ -214,16 +281,16 @@ public class MaterialAccess {
                 long seq = head.nextSeq();
                 boolean countsAsStudent = level == io.github.iy88.project2.core.security.access.AccessLevel.STUDENT;
                 facts.persist(new MaterialOpenFactEntity(UUID.randomUUID(), visitId, actorId, level.name(),
-                        countsAsStudent, now, materialId, versionId, file.id(), source, courseId, contentId,
-                        sectionId, seq, digest));
-                return uploads.signConfirmed(file.objectId(), now);
+                        countsAsStudent, now, selection.materialId(), selection.versionId(), selection.file().id(),
+                        selection.source(), selection.courseId(), selection.contentId(), selection.sectionId(), seq,
+                        selection.digest()));
+                return;
             }
         }
-        if (!existing.targetDigest().equals(digest)) {
+        if (!existing.targetDigest().equals(selection.digest())) {
             throw MaterialFailure.conflict("VISIT_TARGET_CONFLICT",
                     "This visit already opened a different material.");
         }
-        return uploads.signConfirmed(file.objectId(), now);
     }
 
     private static boolean displayCompatible(CoursePorts.DisplayMode mode, String mediaType) {
@@ -239,8 +306,8 @@ public class MaterialAccess {
 
     private static String digest(UUID materialId, UUID versionId, UUID fileId, String source, UUID courseId,
             UUID contentId, UUID sectionId) {
-        String value = materialId + ":" + versionId + ":" + fileId + ":" + source + ":" + courseId + ":"
-                + contentId + ":" + sectionId;
+        String value = materialId + ":" + versionId + ":" + fileId + ":" + source + ":" + courseId + ":" + contentId
+                + ":" + sectionId;
         try {
             return HexFormat.of().formatHex(
                     MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));

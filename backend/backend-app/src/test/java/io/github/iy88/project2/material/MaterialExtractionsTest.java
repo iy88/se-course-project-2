@@ -224,6 +224,59 @@ class MaterialExtractionsTest {
         assertEquals("EXTRACTION_NOT_RETRYABLE", failure.code());
     }
 
+    @Test
+    void aReplacementOriginalStartsItsOwnFiveThirtyOneTwentyRetryBudget() throws Exception {
+        MaterialFileEntity replacement = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "notes-v2.pdf",
+                "application/pdf", 12, NOW);
+        UUID replacementObject = UUID.randomUUID();
+        replacement.confirm(replacementObject, 12, "checksum-v2");
+        String replacementFingerprint = MaterialExtractions.fingerprint(replacement);
+        List<MaterialExtractionEntity> history = new java.util.ArrayList<>();
+        for (int oldAttempt = 0; oldAttempt < 4; oldAttempt++) {
+            history.add(new MaterialExtractionEntity(UUID.randomUUID(), VERSION, MATERIAL, "old-original", oldAttempt,
+                    NOW));
+        }
+        when(extractions.byVersion(VERSION)).thenAnswer(invocation -> List.copyOf(history));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            history.add(invocation.getArgument(0));
+            return null;
+        }).when(extractions).persist(any(MaterialExtractionEntity.class));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(replacement));
+        when(objects.find(replacementObject, false)).thenReturn(Optional.of(
+                new MaterialObjectEntity(replacementObject, "project2/dev/material/original/replacement",
+                        "application/pdf", NOW)));
+        readContent();
+        when(extractor.extract(any(), any(), any())).thenThrow(new IllegalStateException("transient disk"));
+
+        long[] delays = {5, 30, 120};
+        for (int index = 0; index < 4; index++) {
+            int attemptNo = 4 + index;
+            MaterialExtractionEntity attempt;
+            if (index == 0) {
+                attempt = new MaterialExtractionEntity(UUID.randomUUID(), VERSION, MATERIAL, replacementFingerprint,
+                        attemptNo, NOW);
+                history.add(attempt);
+            } else {
+                attempt = history.getLast();
+                assertEquals(attemptNo, attempt.attempt());
+            }
+            when(extractions.attempt(VERSION, attemptNo)).thenReturn(Optional.of(attempt));
+
+            service.run(VERSION, attemptNo, NOW);
+
+            if (index < 3) {
+                assertEquals(MaterialExtractionState.WAITING, replacement.extractionState());
+                verify(tasks).extraction(eq(VERSION), eq(attemptNo + 1), eq(attemptNo + 2),
+                        eq(NOW.plusSeconds(delays[index])));
+            } else {
+                assertEquals(MaterialExtractionState.FAILED, replacement.extractionState());
+                assertEquals(MaterialExtractionState.FAILED, attempt.status());
+            }
+        }
+        verify(tasks, org.mockito.Mockito.times(3)).extraction(any(), anyInt(), anyInt(), any());
+    }
+
     private void readContent() throws Exception {
         doAnswer(invocation -> {
             Consumer<byte[]> consumer = invocation.getArgument(2);

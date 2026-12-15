@@ -217,9 +217,7 @@ export function UploadPanel({
       <div className="panel-heading">
         <h3 id="material-upload-title">上传与版本</h3>
       </div>
-      <p className="panel-hint">
-        计算 SHA-256 后申请上传票据，直接上传到存储并确认；只有确认成功的文件才能送审。
-      </p>
+      <p className="panel-hint">上传成功的文件可单独送审；失败项可单独重试，成功项不会重复上传。</p>
       <UploadFields
         mode={mode}
         onMode={setMode}

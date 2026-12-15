@@ -6,7 +6,7 @@ import { Pagination } from "../Pagination";
 import { RefreshButton } from "../RefreshButton";
 import { EmptyState, LoadingScreen } from "../StatusPanel";
 import { materialVersionStatuses, type MaterialSearch } from "../../material-search";
-import { shortId, versionStatusLabels } from "../../material-labels";
+import { versionStatusLabels } from "../../material-labels";
 import { apiErrorMessage } from "../../messages";
 import { formatDateTime } from "../../labels";
 import { pageSizes } from "../../search";
@@ -108,7 +108,7 @@ function WorkbenchRows({
             <span className="material-name">{row.name}</span>
           </td>
           <td>{versionStatusLabels[row.versionStatus]}</td>
-          <td title={row.activeVersionId ?? undefined}>{shortId(row.activeVersionId)}</td>
+          <td>{row.activeVersionNo === null ? "暂无" : `第 ${row.activeVersionNo} 版`}</td>
           <td>{formatDateTime(row.updatedAt)}</td>
           <td>
             <span className="material-row-actions">

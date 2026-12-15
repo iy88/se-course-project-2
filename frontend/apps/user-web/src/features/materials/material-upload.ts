@@ -151,7 +151,7 @@ export async function uploadMaterialItem(
   });
   return {
     materialId: created.materialId,
-    logicalFileId: created.upload.fileId,
+    logicalFileId: created.materialId,
     fileName: created.upload.fileName,
     mediaType,
   };

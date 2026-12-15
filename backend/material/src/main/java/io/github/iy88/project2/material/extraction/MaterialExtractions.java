@@ -196,18 +196,21 @@ public class MaterialExtractions {
 
     private void failOrRetry(MaterialExtractionEntity extraction, MaterialVersionEntity version,
             MaterialFileEntity file, String reason, Instant now) {
-        long completedAttempts = extractions.byVersion(version.id()).size();
+        List<MaterialExtractionEntity> sourceAttempts = extractions.byVersion(version.id()).stream()
+                .filter(attempt -> extraction.sourceFileSetFingerprint().equals(attempt.sourceFileSetFingerprint()))
+                .toList();
+        int completedAttempts = sourceAttempts.size();
         extraction.failed(reason, now);
         if (completedAttempts > MAX_AUTOMATIC_RETRIES) {
             file.extraction(MaterialExtractionState.FAILED);
             return;
         }
-        int nextAttempt = (int) completedAttempts;
+        int nextAttempt = sourceAttempts.stream().mapToInt(MaterialExtractionEntity::attempt).max().orElse(-1) + 1;
         var next = new MaterialExtractionEntity(UUID.randomUUID(), version.id(), version.materialId(),
                 extraction.sourceFileSetFingerprint(), nextAttempt, now);
         extractions.persist(next);
         file.extraction(MaterialExtractionState.WAITING);
-        tasks.extraction(version.id(), nextAttempt, nextAttempt + 1, now.plus(backoff(nextAttempt - 1)));
+        tasks.extraction(version.id(), nextAttempt, nextAttempt + 1, now.plus(backoff(completedAttempts - 1)));
     }
 
     private static Duration backoff(int attempt) {

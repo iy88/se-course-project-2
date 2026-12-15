@@ -44,16 +44,18 @@ public class MaterialWorkbench {
         for (Object[] row : rows) {
             materialIds.add(((MaterialEntity) row[1]).id());
         }
-        Map<UUID, UUID> active = new HashMap<>();
+        Map<UUID, MaterialVersionEntity> active = new HashMap<>();
         for (MaterialVersionEntity available : versions.availableByMaterialIds(materialIds)) {
-            active.put(available.materialId(), available.id());
+            active.put(available.materialId(), available);
         }
         List<MaterialViews.WorkbenchRow> items = new ArrayList<>();
         for (Object[] row : rows) {
             MaterialVersionEntity version = (MaterialVersionEntity) row[0];
             MaterialEntity material = (MaterialEntity) row[1];
+            MaterialVersionEntity activeVersion = active.get(material.id());
             items.add(new MaterialViews.WorkbenchRow(material.id(), material.name(), version.id(), version.status(),
-                    active.get(material.id()), updatedAt(version)));
+                    activeVersion == null ? null : activeVersion.id(),
+                    activeVersion == null ? null : activeVersion.versionNo(), updatedAt(version)));
         }
         return new MaterialViews.WorkbenchPage(items, total, page.page(), page.size());
     }
@@ -66,16 +68,18 @@ public class MaterialWorkbench {
         for (Object[] row : rows) {
             materialIds.add(((MaterialEntity) row[1]).id());
         }
-        Map<UUID, UUID> active = new HashMap<>();
+        Map<UUID, MaterialVersionEntity> active = new HashMap<>();
         for (MaterialVersionEntity available : versions.availableByMaterialIds(materialIds)) {
-            active.put(available.materialId(), available.id());
+            active.put(available.materialId(), available);
         }
         List<MaterialViews.WorkbenchRow> items = new ArrayList<>();
         for (Object[] row : rows) {
             MaterialVersionEntity version = (MaterialVersionEntity) row[0];
             MaterialEntity material = (MaterialEntity) row[1];
+            MaterialVersionEntity activeVersion = active.get(material.id());
             items.add(new MaterialViews.WorkbenchRow(material.id(), material.name(), version.id(), version.status(),
-                    active.get(material.id()), updatedAt(version)));
+                    activeVersion == null ? null : activeVersion.id(),
+                    activeVersion == null ? null : activeVersion.versionNo(), updatedAt(version)));
         }
         return new MaterialViews.WorkbenchPage(items, total, page.page(), page.size());
     }
@@ -99,7 +103,7 @@ public class MaterialWorkbench {
         for (Object[] row : rows) {
             MaterialFileEntity file = (MaterialFileEntity) row[0];
             MaterialEntity material = (MaterialEntity) row[1];
-            items.add(new MaterialViews.PickerRow(material.id(), file.id(), file.fileName(), file.mediaType()));
+            items.add(new MaterialViews.PickerRow(material.id(), material.id(), file.fileName(), file.mediaType()));
         }
         return new MaterialViews.PickerPage(items, total, page.page(), page.size());
     }
