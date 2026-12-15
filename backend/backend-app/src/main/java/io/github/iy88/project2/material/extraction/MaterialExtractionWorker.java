@@ -32,7 +32,7 @@ public class MaterialExtractionWorker {
     @Scheduled(fixedDelayString = "${MATERIAL_EXTRACTION_SCAN_INTERVAL_MS:5000}")
     public void scan() {
         Instant now = clock.instant();
-        List<MaterialExtractionEntity> waiting = repository.waiting(BATCH);
+        List<MaterialExtractionEntity> waiting = repository.waiting(now, BATCH);
         for (MaterialExtractionEntity extraction : waiting) {
             try {
                 extractions.run(extraction.materialVersionId(), extraction.attempt(), now);

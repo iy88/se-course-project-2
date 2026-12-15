@@ -206,11 +206,13 @@ public class MaterialExtractions {
             return;
         }
         int nextAttempt = sourceAttempts.stream().mapToInt(MaterialExtractionEntity::attempt).max().orElse(-1) + 1;
+        Instant due = now.plus(backoff(completedAttempts - 1));
         var next = new MaterialExtractionEntity(UUID.randomUUID(), version.id(), version.materialId(),
                 extraction.sourceFileSetFingerprint(), nextAttempt, now);
+        next.nextAttemptAt(due);
         extractions.persist(next);
         file.extraction(MaterialExtractionState.WAITING);
-        tasks.extraction(version.id(), nextAttempt, nextAttempt + 1, now.plus(backoff(completedAttempts - 1)));
+        tasks.extraction(version.id(), nextAttempt, nextAttempt + 1, due);
     }
 
     private static Duration backoff(int attempt) {

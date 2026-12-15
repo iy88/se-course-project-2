@@ -1,5 +1,6 @@
 package io.github.iy88.project2.material.extraction;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -55,13 +56,14 @@ public class MaterialExtractionRepository {
         em.persist(entity);
     }
 
-    public List<MaterialExtractionEntity> waiting(int limit) {
+    public List<MaterialExtractionEntity> waiting(Instant now, int limit) {
         return em.createQuery("""
                 FROM MaterialExtractionEntity e
-                WHERE e.extractionStatus = :status
-                ORDER BY e.createdAt
+                WHERE e.extractionStatus = :status AND e.nextAttemptAt <= :now
+                ORDER BY e.nextAttemptAt, e.createdAt
                 """, MaterialExtractionEntity.class)
                 .setParameter("status", io.github.iy88.project2.material.kernel.MaterialExtractionState.WAITING)
+                .setParameter("now", now)
                 .setMaxResults(limit)
                 .getResultList();
     }

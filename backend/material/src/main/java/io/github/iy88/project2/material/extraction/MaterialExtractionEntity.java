@@ -68,6 +68,9 @@ public class MaterialExtractionEntity {
     @Column(name = "created_at")
     private Instant createdAt;
 
+    @Column(name = "next_attempt_at")
+    private Instant nextAttemptAt;
+
     protected MaterialExtractionEntity() { }
 
     public MaterialExtractionEntity(UUID id, UUID materialVersionId, UUID materialId, String fingerprint,
@@ -79,6 +82,7 @@ public class MaterialExtractionEntity {
         this.attempt = attempt;
         this.extractionStatus = MaterialExtractionState.WAITING;
         this.createdAt = now;
+        this.nextAttemptAt = now;
     }
 
     public UUID id() {
@@ -147,6 +151,14 @@ public class MaterialExtractionEntity {
 
     public Instant deadlineAt() {
         return deadlineAt;
+    }
+
+    public Instant nextAttemptAt() {
+        return nextAttemptAt;
+    }
+
+    public void nextAttemptAt(Instant at) {
+        this.nextAttemptAt = at;
     }
 
     public void start(Instant now, Instant deadline, String name, String version) {

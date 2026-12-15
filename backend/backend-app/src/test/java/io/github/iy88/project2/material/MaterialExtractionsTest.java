@@ -122,7 +122,10 @@ class MaterialExtractionsTest {
         service.run(VERSION, 0, NOW);
 
         assertEquals(MaterialExtractionState.WAITING, file.extractionState());
-        verify(extractions).persist(any(MaterialExtractionEntity.class));
+        org.mockito.ArgumentCaptor<MaterialExtractionEntity> next =
+                org.mockito.ArgumentCaptor.forClass(MaterialExtractionEntity.class);
+        verify(extractions).persist(next.capture());
+        assertEquals(NOW.plusSeconds(5), next.getValue().nextAttemptAt());
         verify(tasks).extraction(eq(VERSION), eq(1), eq(2), eq(NOW.plusSeconds(5)));
     }
 
@@ -204,6 +207,7 @@ class MaterialExtractionsTest {
         var created = service.schedule(version, file, "fp", NOW);
 
         assertEquals(0, created.attempt());
+        assertEquals(NOW, created.nextAttemptAt());
         verify(extractions).persist(any(MaterialExtractionEntity.class));
         verify(tasks).extraction(VERSION, 0, 1, NOW);
     }

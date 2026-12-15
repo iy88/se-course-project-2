@@ -176,7 +176,7 @@ class MaterialRepositoryTest {
         assertEquals(extraction, extractions.latest(id).orElseThrow());
         assertEquals(extraction, extractions.attempt(id, 0).orElseThrow());
         assertEquals(List.of(extraction), extractions.byVersion(id));
-        assertEquals(List.of(extraction), extractions.waiting(4));
+        assertEquals(List.of(extraction), extractions.waiting(NOW, 4));
         stubQuery(List.of(block), null);
         assertEquals(List.of(block), blocks.byExtraction(id));
         blocks.persist(block);
