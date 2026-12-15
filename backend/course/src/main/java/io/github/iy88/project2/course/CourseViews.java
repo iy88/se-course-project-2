@@ -19,11 +19,14 @@ public final class CourseViews {
 
     public record AccountSummary(UUID accountId, String displayName) { }
 
-    public record CourseDraftView(UUID courseId, String name, String intro, long draftRevision,
+    public record CourseDraftView(UUID courseId, UUID contentId, String name, String intro, long draftRevision,
             List<AccountSummary> maintainers, List<DraftChapterView> chapters, List<DraftBindingView> bindings,
-            PublishedInfo published, OpenReviewInfo openReviewRequest, PendingOfflineInfo pendingOfflineRequest) { }
+            PublishedInfo published, OpenReviewInfo openReviewRequest, PendingOfflineInfo pendingOfflineRequest,
+            PublicationInfo publication) { }
 
     public record PublishedInfo(UUID publishedContentId, Instant publishedAt) { }
+
+    public record PublicationInfo(UUID candidateContentId, String status, String failureCode, long attempt) { }
 
     public record OpenReviewInfo(UUID requestId, String type, long targetRevision, Instant submittedAt) { }
 
@@ -90,7 +93,7 @@ public final class CourseViews {
     public record SnapshotPage(List<SnapshotSummary> items, int page, int size, long total) { }
 
     public record SnapshotDetails(UUID snapshotId, String event, boolean publishedFlag, Instant takenAt,
-            FrozenContent content, List<SnapshotBinding> bindings) { }
+            FrozenContent content, List<SnapshotBinding> bindings, TaxonomyView taxonomy) { }
 
     public record SnapshotBinding(String targetType, UUID targetId, UUID materialId, String materialName,
             String versionLabel, boolean openable) { }

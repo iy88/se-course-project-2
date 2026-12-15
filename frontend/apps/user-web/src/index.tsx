@@ -6,6 +6,7 @@ import { NotificationHost } from "@project2/ui/notifications";
 import "@project2/account-ui/account-settings.css";
 import { createAppRouter } from "./router";
 import "@project2/ui/shell.css";
+import "@project2/ui/course-markdown.css";
 import "./styles.css";
 import "./site.css";
 

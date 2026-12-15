@@ -155,6 +155,31 @@ class CourseAuthoringServiceTest {
     }
 
     @Test
+    void draftViewExposesContentIdAndOnlyUnsettledPublication() {
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 2);
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = UUID.randomUUID();
+        draft.courseId = courseId;
+        draft.name = "课程";
+        draft.intro = "介绍";
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        CoursePublicationEntity failed = new CoursePublicationEntity();
+        failed.contentId = UUID.randomUUID();
+        failed.status = "FAILED";
+        failed.failureCode = "INDEX_FAILED";
+        failed.attempt = 2;
+        when(repo.latestPublication(courseId)).thenReturn(Optional.of(failed));
+        var view = service.getDraft(teacher, courseId);
+        assertThat(view.contentId()).isEqualTo(draft.id);
+        assertThat(view.publication()).isNotNull();
+        assertThat(view.publication().status()).isEqualTo("FAILED");
+        assertThat(view.publication().failureCode()).isEqualTo("INDEX_FAILED");
+        failed.status = "VERIFIED";
+        assertThat(service.getDraft(teacher, courseId).publication()).isNull();
+    }
+
+    @Test
     void referencesFailClosedWithoutMaterialPort() {
         CourseAuthoringService withoutMaterials = new CourseAuthoringService(repo, provider(null), provider(null));
         UUID courseId = UUID.randomUUID();

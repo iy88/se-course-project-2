@@ -25,6 +25,8 @@ export type CourseOfflineSubmission = components["schemas"]["CourseOfflineSubmis
 export type SectionMaterialReference = components["schemas"]["SectionMaterialReference"];
 export type CreateCourseRequest = components["schemas"]["CreateCourseRequest"];
 export type CreatedCourseDraft = components["schemas"]["CreatedCourseDraft"];
+export type PickerMaterialRow = components["schemas"]["PickerMaterialRow"];
+export type PickerMaterialPage = components["schemas"]["PickerMaterialPage"];
 export type CourseTaxonomyKind = "category" | "tag";
 
 function segment(value: string): string {
@@ -57,6 +59,20 @@ export const courseAuthoringApi = {
     return api.request<CourseDraftBindingsUpdate>(`/courses/${segment(courseId)}/draft/bindings`, {
       method: "PUT",
       body,
+    });
+  },
+  listDraftMaterialOptions(
+    courseId: string,
+    query: {
+      contentId: string;
+      draftRevision: number;
+      page?: number;
+      size?: number;
+      keyword?: string;
+    },
+  ) {
+    return api.request<PickerMaterialPage>(`/courses/${segment(courseId)}/draft/material-options`, {
+      query,
     });
   },
   getDraftSectionBody(courseId: string, sectionId: string) {

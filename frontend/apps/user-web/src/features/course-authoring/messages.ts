@@ -9,6 +9,8 @@ const messagesByCode: Record<string, string> = {
   COURSE_ALREADY_PUBLISHED: "课程已有上线内容。",
   BINDING_RESTRICTED: "资料已限制关联，不能新增绑定。",
   BINDING_STILL_REFERENCED: "该绑定仍被正文引用，不能移除。",
+  REFERENCE_BINDING_MISMATCH: "引用的逻辑文件不属于当前小节绑定。",
+  REFERENCE_WITHOUT_BINDING: "正文引用标记缺少对应的资料绑定。",
   BINDING_MATERIAL_NOT_AVAILABLE: "绑定资料当前不可用。",
   MATERIAL_NOT_FOUND: "所选资料不存在或已不可用。",
   SECTION_NOT_FOUND: "所选章节不存在或已不属于本课程。",

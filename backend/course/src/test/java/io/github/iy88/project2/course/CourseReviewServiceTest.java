@@ -155,6 +155,38 @@ class CourseReviewServiceTest {
     }
 
     @Test
+    void detailReportsCurrentPublicationPrecheckState() {
+        UUID requestId = UUID.randomUUID();
+        UUID candidateId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = UUID.randomUUID();
+        request.type = "UPDATE_PUBLISH";
+        request.status = "APPROVED";
+        request.targetRevision = 2;
+        request.applicantId = teacher.accountId();
+        request.publicationContentId = candidateId;
+        CoursePublicationEntity publication = new CoursePublicationEntity();
+        publication.contentId = candidateId;
+        publication.status = "FAILED";
+        publication.failureCode = "INDEX_FAILED";
+        when(repo.request(requestId, false)).thenReturn(Optional.of(request));
+        when(repo.publication(candidateId)).thenReturn(Optional.of(publication));
+        when(repo.latestSnapshot(request.courseId)).thenReturn(Optional.empty());
+        assertThat(service.detail(requestId).request().precheck())
+                .extracting(CourseViews.Precheck::code)
+                .contains("PUBLICATION_FAILED", "BINDING_MATERIAL_CHECK_DEFERRED");
+        publication.status = "PENDING";
+        assertThat(service.detail(requestId).request().precheck())
+                .extracting(CourseViews.Precheck::code)
+                .contains("PUBLICATION_PENDING");
+        publication.status = "SUPERSEDED";
+        assertThat(service.detail(requestId).request().precheck())
+                .extracting(CourseViews.Precheck::code)
+                .contains("PUBLICATION_SUPERSEDED");
+    }
+
+    @Test
     void withdrawOnlyApplicantAndOnlyOpen() {
         UUID requestId = UUID.randomUUID();
         CourseReviewRequestEntity request = new CourseReviewRequestEntity();

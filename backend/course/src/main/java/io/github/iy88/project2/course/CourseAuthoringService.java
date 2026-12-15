@@ -469,8 +469,13 @@ public class CourseAuthoringService extends CourseSupport {
                 : new CourseViews.OpenReviewInfo(open.id, open.type, open.targetRevision, open.submittedAt);
         CourseViews.PendingOfflineInfo offline = open != null && "OFFLINE".equals(open.type)
                 ? new CourseViews.PendingOfflineInfo(open.id, open.submittedAt) : null;
-        return new CourseViews.CourseDraftView(course.id, draft.name, draft.intro, course.draftRevision,
-                accounts(repo.maintainers(course.id)), chapters, bindings, published, openInfo, offline);
+        CourseViews.PublicationInfo publication = repo.latestPublication(course.id)
+                .filter(value -> !"VERIFIED".equals(value.status))
+                .map(value -> new CourseViews.PublicationInfo(value.contentId, value.status, value.failureCode,
+                        value.attempt))
+                .orElse(null);
+        return new CourseViews.CourseDraftView(course.id, draft.id, draft.name, draft.intro, course.draftRevision,
+                accounts(repo.maintainers(course.id)), chapters, bindings, published, openInfo, offline, publication);
     }
 
     private List<CourseViews.DraftChapterNode> structureView(UUID contentId) {

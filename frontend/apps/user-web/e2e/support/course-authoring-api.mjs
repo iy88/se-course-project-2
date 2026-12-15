@@ -19,6 +19,47 @@ const TAG_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1";
 
 const NOW = "2026-12-10T02:00:00Z";
 
+const MATERIALS = [
+  {
+    materialId: "22222222-2222-4222-8222-222222222221",
+    logicalFileId: "11111111-1111-4111-8111-111111111111",
+    fileName: "示意图.png",
+    mediaType: "image/png",
+  },
+  {
+    materialId: "22222222-2222-4222-8222-222222222222",
+    logicalFileId: "11111111-1111-4111-8111-111111111112",
+    fileName: "课程讲义.pdf",
+    mediaType: "application/pdf",
+  },
+  {
+    materialId: "22222222-2222-4222-8222-222222222223",
+    logicalFileId: "11111111-1111-4111-8111-111111111113",
+    fileName: "练习数据.zip",
+    mediaType: "application/zip",
+  },
+  {
+    materialId: "22222222-2222-4222-8222-222222222224",
+    logicalFileId: "11111111-1111-4111-8111-111111111114",
+    fileName: "不可用图片.png",
+    mediaType: "image/png",
+    failPreview: true,
+  },
+  {
+    materialId: "22222222-2222-4222-8222-222222222225",
+    logicalFileId: "11111111-1111-4111-8111-111111111115",
+    fileName: "受限资料.pdf",
+    mediaType: "application/pdf",
+    restricted: true,
+  },
+];
+
+const PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+const PDF_BYTES = Buffer.from("%PDF-1.4\n%%EOF\n");
+
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -54,6 +95,7 @@ function createDraft(
     : [];
   state.drafts.set(courseId, {
     courseId,
+    contentId: `00000000-0000-4000-8000-${courseId.slice(-12)}`,
     name,
     intro,
     draftRevision: revision,
@@ -63,6 +105,7 @@ function createDraft(
     published,
     openReviewRequest: null,
     pendingOfflineRequest: null,
+    publication: null,
     taxonomy: {
       categoryId: null,
       tagIds: [],
@@ -115,6 +158,16 @@ function createState() {
     revision: 3,
     withSection: true,
   });
+  state.drafts.get(COURSE_ID).bindings = [
+    {
+      bindingId: "33333333-3333-4333-8333-333333333331",
+      targetType: "SECTION",
+      targetId: SECTION_ID,
+      materialId: MATERIALS[0].materialId,
+      materialName: MATERIALS[0].fileName,
+      materialOpenable: true,
+    },
+  ];
   state.bodies.set(SECTION_ID, {
     bodyMarkdown: '## 欢迎\n\n这是第一节正文。\n\n::material{ref="r1"}\n',
     references: [
@@ -150,6 +203,7 @@ function draftView(state, courseId) {
     .filter(Boolean);
   return {
     courseId: draft.courseId,
+    contentId: draft.contentId,
     name: draft.name,
     intro: draft.intro,
     draftRevision: draft.draftRevision,
@@ -160,13 +214,16 @@ function draftView(state, courseId) {
       title: chapter.title,
       sections: chapter.sections.map((section) => ({
         ...section,
-        bindingCount: 0,
+        bindingCount: draft.bindings.filter(
+          (binding) => binding.targetType === "SECTION" && binding.targetId === section.sectionId,
+        ).length,
       })),
     })),
     bindings: draft.bindings,
     published: draft.published,
     openReviewRequest: draft.openReviewRequest,
     pendingOfflineRequest: draft.pendingOfflineRequest,
+    publication: draft.publication,
     taxCategory: category,
     taxTags: tags,
   };
@@ -292,6 +349,42 @@ function handleStructureUpdate(state, request) {
   return { status: 200, json: view };
 }
 
+function bindingKey(targetType, targetId, materialId) {
+  return `${targetType}|${targetId ?? ""}|${materialId}`;
+}
+
+function resolveBindings(draft, inputs) {
+  const existing = new Map(
+    draft.bindings.map((binding) => [
+      bindingKey(binding.targetType, binding.targetId, binding.materialId),
+      binding,
+    ]),
+  );
+  const seen = new Set();
+  const bindings = [];
+  for (const input of inputs ?? []) {
+    const material = MATERIALS.find((item) => item.materialId === input.materialId);
+    if (!material) return { error: failure(404, "MATERIAL_NOT_FOUND", "所选资料不存在。") };
+    const targetId = input.targetType === "COURSE" ? null : input.targetId;
+    const key = bindingKey(input.targetType, targetId, input.materialId);
+    if (seen.has(key)) return { error: failure(400, "INVALID_BINDING", "资料绑定重复。") };
+    seen.add(key);
+    const previous = existing.get(key);
+    if (!previous && material.restricted) {
+      return { error: failure(409, "BINDING_RESTRICTED", "资料已限制关联。") };
+    }
+    bindings.push({
+      bindingId: previous?.bindingId ?? randomUUID(),
+      targetType: input.targetType,
+      targetId,
+      materialId: input.materialId,
+      materialName: material.fileName,
+      materialOpenable: true,
+    });
+  }
+  return { bindings };
+}
+
 function handleBindingsUpdate(state, request) {
   const match = /^\/courses\/([^/]+)\/draft\/bindings$/.exec(request.path);
   if (!match || request.method !== "PUT") return undefined;
@@ -300,10 +393,70 @@ function handleBindingsUpdate(state, request) {
   if (request.body?.draftRevision !== draft.draftRevision) {
     return revisionConflict();
   }
+  const resolved = resolveBindings(draft, request.body.bindings);
+  if (resolved.error) return resolved.error;
+  draft.bindings = resolved.bindings;
   draft.draftRevision += 1;
   return {
     status: 200,
-    json: { draftRevision: draft.draftRevision, bindings: request.body.bindings ?? [] },
+    json: { draftRevision: draft.draftRevision, bindings: draft.bindings },
+  };
+}
+
+function handleMaterialOptions(state, request) {
+  const match = /^\/courses\/([^/]+)\/draft\/material-options$/.exec(request.path);
+  if (!match || request.method !== "GET") return undefined;
+  const draft = state.drafts.get(decodeURIComponent(match[1]));
+  if (!draft) return courseNotFound();
+  const query = request.query ?? {};
+  if (query.contentId !== draft.contentId || Number(query.draftRevision) !== draft.draftRevision) {
+    return revisionConflict();
+  }
+  const keyword = String(query.keyword ?? "").trim();
+  const items = MATERIALS.filter(
+    (material) => keyword === "" || material.fileName.includes(keyword),
+  ).map(({ materialId, logicalFileId, fileName, mediaType }) => ({
+    materialId,
+    logicalFileId,
+    fileName,
+    mediaType,
+  }));
+  return {
+    status: 200,
+    json: { items, total: items.length, page: 1, size: 20 },
+  };
+}
+
+function handleDraftReferencePreview(state, request) {
+  const match = /^\/courses\/([^/]+)\/draft\/sections\/([^/]+)\/references\/([^/]+)\/preview$/.exec(
+    request.path,
+  );
+  if (!match || request.method !== "GET") return undefined;
+  const draft = state.drafts.get(decodeURIComponent(match[1]));
+  if (!draft) return courseNotFound();
+  const query = request.query ?? {};
+  if (query.contentId !== draft.contentId || Number(query.draftRevision) !== draft.draftRevision) {
+    return revisionConflict();
+  }
+  const sectionId = decodeURIComponent(match[2]);
+  const referenceId = decodeURIComponent(match[3]);
+  const body = state.bodies.get(sectionId);
+  const reference = body?.references.find((item) => item.referenceId === referenceId);
+  if (!reference) return failure(404, "REFERENCE_NOT_FOUND", "引用不存在。");
+  const material = MATERIALS.find((item) => item.logicalFileId === reference.logicalFileId);
+  if (!material || material.failPreview) {
+    return failure(404, "MATERIAL_NOT_FOUND", "资料不可用。");
+  }
+  if (material.mediaType.startsWith("image/")) {
+    return { status: 200, headers: { "content-type": "image/png" }, body: PNG_BYTES };
+  }
+  if (material.mediaType === "application/pdf") {
+    return { status: 200, headers: { "content-type": "application/pdf" }, body: PDF_BYTES };
+  }
+  return {
+    status: 200,
+    headers: { "content-type": "application/octet-stream" },
+    body: Buffer.from("download fixture"),
   };
 }
 
@@ -523,6 +676,8 @@ const routeHandlers = [
   handleDraftRoot,
   handleStructureUpdate,
   handleBindingsUpdate,
+  handleMaterialOptions,
+  handleDraftReferencePreview,
   handleSectionBody,
   handleDraftTaxonomy,
   handleReviewSubmission,
@@ -577,6 +732,18 @@ export function createCourseAuthoringDouble() {
     state,
     attach: (page) => attachDouble(page, state, handle),
     courseIds: { draft: COURSE_ID, published: PUBLISHED_COURSE_ID },
+    sectionId: SECTION_ID,
+    materials: clone(MATERIALS),
+    /** Marks the published course's latest candidate publication as failed. */
+    setPublicationFailed() {
+      const draft = state.drafts.get(PUBLISHED_COURSE_ID);
+      draft.publication = {
+        candidateContentId: "99999999-9999-4999-8999-999999999992",
+        status: "FAILED",
+        failureCode: "INDEX_VERIFICATION_FAILED",
+        attempt: 1,
+      };
+    },
     /** Makes the next draft save fail once with DRAFT_REVISION_CONFLICT. */
     conflictNextSave() {
       state.conflictNextSave = true;

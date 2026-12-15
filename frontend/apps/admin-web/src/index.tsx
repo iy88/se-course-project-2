@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { createAppRouter } from "./router";
 import { CourseAdminPage } from "./pages/CourseAdminPage";
 import "@project2/ui/shell.css";
+import "@project2/ui/course-markdown.css";
 import "./app.css";
 
 const queryClient = new QueryClient({

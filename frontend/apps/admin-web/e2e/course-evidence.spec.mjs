@@ -41,7 +41,25 @@ test("captures admin course review evidence", async ({ page }) => {
   await expect(page.getByText("计算机基础")).toBeVisible();
   await capture(page, "11-admin-course-taxonomy");
 
-  await page.getByRole("tab", { name: "课程审核" }).click();
+  reviews.setUpdateScenario();
+  await page.reload();
+  await expect(page.locator("tbody tr").first()).toContainText("示例课程");
+  await expect(page.locator("tbody tr").first()).toContainText("更新上线");
+  await capture(page, "12-admin-review-update-queue");
+
   await page.getByRole("button", { name: "详情" }).click();
-  await capture(page, "12-admin-course-review-detail-narrow", narrow);
+  await expect(page.getByRole("heading", { name: "课程审核详情" })).toBeVisible();
+  await expect(page.locator('section[aria-label="送审差异"]')).toContainText("新增标签：新标签");
+  await capture(page, "13-admin-review-update-detail");
+  await capture(page, "14-admin-review-update-detail-narrow", narrow);
+
+  reviews.setPublicationFailed();
+  await page.setViewportSize(desktop);
+  await page.reload();
+  await page.getByRole("button", { name: "详情" }).click();
+  await expect(page.locator('section[aria-label="发布状态"]')).toContainText("发布失败");
+  await capture(page, "15-admin-publication-failed-retry");
+  await page.getByRole("button", { name: "重试发布" }).click();
+  await expect(page.getByText(/已受理发布重试/)).toBeVisible();
+  await capture(page, "16-admin-publication-retry-accepted");
 });

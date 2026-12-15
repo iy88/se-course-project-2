@@ -417,6 +417,14 @@ class CourseRepository {
                 """, CoursePublicationEntity.class).setParameter("courseId", courseId).getResultList();
     }
 
+    Optional<CoursePublicationEntity> latestPublication(UUID courseId) {
+        return em.createQuery("""
+                FROM CoursePublicationEntity p WHERE p.courseId = :courseId
+                ORDER BY p.createdAt DESC, p.contentId DESC
+                """, CoursePublicationEntity.class).setParameter("courseId", courseId)
+                .setMaxResults(1).getResultList().stream().findFirst();
+    }
+
     Optional<CourseReviewRequestEntity> requestByPublicationContent(UUID contentId) {
         return em.createQuery("""
                 FROM CourseReviewRequestEntity r WHERE r.publicationContentId = :contentId

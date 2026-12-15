@@ -179,7 +179,7 @@ public class CourseReviewService extends CourseSupport {
         }
         CourseViews.SnapshotDetails previous = repo.latestSnapshot(request.courseId)
                 .map(snapshot -> snapshotDetails(snapshot.id, snapshot.courseId)).orElse(null);
-        List<CourseViews.Precheck> prechecks = new ArrayList<>();
+        List<CourseViews.Precheck> prechecks = publicationPrechecks(request);
         if (request.publicationContentId != null) {
             prechecks.add(new CourseViews.Precheck("BINDING_MATERIAL_CHECK_DEFERRED",
                     "Material eligibility is rechecked during publication."));
@@ -531,7 +531,27 @@ public class CourseReviewService extends CourseSupport {
         CourseContentEntity content = repo.content(snapshot.contentId).orElseThrow(() ->
                 CourseFailure.notFound("COURSE_CONTENT_NOT_FOUND", "Snapshot content not found."));
         return new CourseViews.SnapshotDetails(snapshot.id, snapshot.event, snapshot.publishedFlag,
-                snapshot.takenAt, frozenContent(content), snapshotBindingViews(content.id, snapshot.id));
+                snapshot.takenAt, frozenContent(content), snapshotBindingViews(content.id, snapshot.id),
+                taxonomy(content.id));
+    }
+
+    private List<CourseViews.Precheck> publicationPrechecks(CourseReviewRequestEntity request) {
+        List<CourseViews.Precheck> prechecks = new ArrayList<>();
+        if (request.publicationContentId == null) {
+            return prechecks;
+        }
+        repo.publication(request.publicationContentId).ifPresent(publication -> {
+            if ("FAILED".equals(publication.status)) {
+                prechecks.add(new CourseViews.Precheck("PUBLICATION_FAILED",
+                        "发布失败（" + (publication.failureCode == null ? "未知原因" : publication.failureCode)
+                                + "），管理员可重试同一候选。"));
+            } else if ("PENDING".equals(publication.status)) {
+                prechecks.add(new CourseViews.Precheck("PUBLICATION_PENDING", "候选已批准，正在等待发布核验。"));
+            } else if ("SUPERSEDED".equals(publication.status)) {
+                prechecks.add(new CourseViews.Precheck("PUBLICATION_SUPERSEDED", "候选已作废，需要重新送审。"));
+            }
+        });
+        return prechecks;
     }
 
     private CourseViews.FrozenContent frozenContent(CourseContentEntity content) {

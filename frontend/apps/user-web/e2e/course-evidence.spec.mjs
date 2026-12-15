@@ -54,6 +54,39 @@ test("captures teacher course authoring evidence", async ({ page }) => {
   await expect(page.locator(".markdown-preview")).toBeVisible();
   await capture(page, "04-section-markdown-preview");
 
+  await page.getByRole("button", { name: "插入资料" }).click();
+  await expect(page.getByRole("dialog")).toContainText("课程讲义.pdf");
+  await capture(page, "13-user-material-picker");
+  for (const fileName of ["课程讲义.pdf", "练习数据.zip"]) {
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .locator(".picker-row", { hasText: fileName })
+      .getByRole("button", { name: "选择" })
+      .click();
+    if (fileName !== "练习数据.zip") {
+      await page.getByRole("button", { name: "插入资料" }).click();
+    }
+  }
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText("小节正文已保存。")).toBeVisible();
+  await page.getByRole("button", { name: "预览" }).click();
+  await expect(page.locator(".markdown-material-image")).toBeVisible();
+  await expect(page.locator("iframe.markdown-material-pdf")).toBeVisible();
+  await expect(page.getByRole("link", { name: "下载资料" })).toBeVisible();
+  await capture(page, "14-user-material-preview-mixed");
+  await capture(page, "17-user-material-preview-narrow", narrow);
+
+  await page.getByRole("button", { name: "插入资料" }).click();
+  await page
+    .getByRole("dialog")
+    .locator(".picker-row", { hasText: "不可用图片.png" })
+    .getByRole("button", { name: "选择" })
+    .click();
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText("小节正文已保存。")).toBeVisible();
+  await expect(page.locator(".markdown-material-error")).toContainText("资料嵌入失败");
+  await capture(page, "15-user-material-embed-failure");
+
   await page.getByRole("tab", { name: "分类与标签" }).click();
   await expect(page.getByLabel("课程分类")).toBeVisible();
   await capture(page, "05-course-taxonomy");
@@ -64,4 +97,23 @@ test("captures teacher course authoring evidence", async ({ page }) => {
 
   await page.getByRole("tab", { name: "课程信息" }).click();
   await capture(page, "07-course-draft-narrow", narrow);
+});
+
+test("captures teacher publication failure without retry permission", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  courses.setPublicationFailed();
+  await courses.attach(page);
+  await signIn(page);
+  await page.goto("/teacher");
+  await page
+    .locator(".course-row", { hasText: "已上线课程" })
+    .getByRole("button", { name: "编辑课程" })
+    .click();
+  await expect(page.getByRole("heading", { name: "已上线课程", level: 2 })).toBeVisible();
+  await page.getByRole("tab", { name: "审核与发布" }).click();
+  await expect(page.getByText(/发布失败（INDEX_VERIFICATION_FAILED）/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+  await capture(page, "16-user-publication-failed-no-retry");
 });

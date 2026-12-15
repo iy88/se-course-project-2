@@ -1,8 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { courseAuthoringApi, type SectionMaterialReference } from "./api";
+import type { ReactNode } from "react";
+import type { CourseDraftView, SectionMaterialReference } from "./api";
 import { MarkdownPreview } from "./MarkdownPreview";
-import { courseErrorMessage, isDraftConflict } from "./messages";
+import { MaterialPicker } from "./MaterialPicker";
+import { MaterialReferencePreview } from "./MaterialReferencePreview";
+import { courseErrorMessage } from "./messages";
+import {
+  useSectionBodyEditor,
+  type BodyConflict,
+  type BodyEditorMode,
+  type SectionBodyEditorModel,
+} from "./sectionBodyEditorState";
 
 const displayModeLabels: Record<SectionMaterialReference["displayMode"], string> = {
   IMAGE: "图片",
@@ -11,21 +18,6 @@ const displayModeLabels: Record<SectionMaterialReference["displayMode"], string>
 };
 
 const displayModes: SectionMaterialReference["displayMode"][] = ["IMAGE", "PDF", "DOWNLOAD"];
-
-function appendMarker(current: string, referenceId: string): string {
-  const prefix = current === "" || current.endsWith("\n") ? current : `${current}\n`;
-  return `${prefix}::material{ref="${referenceId}"}\n`;
-}
-
-function updateReferenceMode(
-  current: SectionMaterialReference[],
-  referenceId: string,
-  displayMode: SectionMaterialReference["displayMode"],
-): SectionMaterialReference[] {
-  return current.map((reference) =>
-    reference.referenceId === referenceId ? { ...reference, displayMode } : reference,
-  );
-}
 
 function SectionBodyLoading() {
   return (
@@ -50,16 +42,30 @@ function SectionBodyLoadError({ error, onRetry }: { error: unknown; onRetry: () 
 function SectionBodyHeader({
   sectionTitle,
   mode,
+  busy,
+  locked,
   onModeChange,
+  onOpenPicker,
 }: {
   sectionTitle: string;
-  mode: "source" | "preview";
-  onModeChange: (mode: "source" | "preview") => void;
+  mode: BodyEditorMode;
+  busy: boolean;
+  locked: boolean;
+  onModeChange: (mode: BodyEditorMode) => void;
+  onOpenPicker: () => void;
 }) {
   return (
     <div className="panel-heading">
       <h3>{sectionTitle}</h3>
       <div className="actions">
+        <button
+          type="button"
+          className="button button-secondary button-sm"
+          onClick={onOpenPicker}
+          disabled={busy || locked}
+        >
+          插入资料
+        </button>
         <button
           type="button"
           className={mode === "source" ? "button button-sm" : "button button-secondary button-sm"}
@@ -84,12 +90,16 @@ function SectionBodyContent({
   bodyMarkdown,
   references,
   busy,
+  locked,
+  renderedReferences,
   onBodyMarkdownChange,
 }: {
-  mode: "source" | "preview";
+  mode: BodyEditorMode;
   bodyMarkdown: string;
   references: SectionMaterialReference[];
   busy: boolean;
+  locked: boolean;
+  renderedReferences: (reference: SectionMaterialReference) => ReactNode;
   onBodyMarkdownChange: (value: string) => void;
 }) {
   if (mode === "source") {
@@ -101,7 +111,7 @@ function SectionBodyContent({
             rows={12}
             value={bodyMarkdown}
             onChange={(event) => onBodyMarkdownChange(event.target.value)}
-            disabled={busy}
+            disabled={busy || locked}
             placeholder={'支持标题、列表、链接、代码块和 ::material{ref="..."} 资料标记。'}
           />
         </label>
@@ -110,18 +120,26 @@ function SectionBodyContent({
   }
   return (
     <div className="markdown-frame" aria-label="正文预览">
-      <MarkdownPreview markdown={bodyMarkdown} references={references} />
+      <MarkdownPreview
+        markdown={bodyMarkdown}
+        references={references}
+        renderReference={renderedReferences}
+      />
     </div>
   );
 }
 
 function SectionReferencePanel({
   references,
+  mediaByRef,
+  locked,
   busy,
   onChangeDisplayMode,
   onInsertMarker,
 }: {
   references: SectionMaterialReference[];
+  mediaByRef: Record<string, { fileName: string }>;
+  locked: boolean;
   busy: boolean;
   onChangeDisplayMode: (
     referenceId: string,
@@ -133,13 +151,15 @@ function SectionReferencePanel({
     <section className="reference-panel" aria-labelledby="section-references-heading">
       <h4 id="section-references-heading">资料引用</h4>
       {references.length === 0 ? (
-        <p className="muted">本节还没有资料引用。</p>
+        <p className="muted">本节还没有资料引用，可通过「插入资料」选择并绑定资料。</p>
       ) : (
         <ul className="reference-list">
           {references.map((reference) => (
             <li key={reference.referenceId} className="reference-row">
-              <code>{reference.referenceId}</code>
-              <span className="muted">文件 {reference.logicalFileId}</span>
+              <strong>
+                {mediaByRef[reference.referenceId]?.fileName ?? reference.referenceId}
+              </strong>
+              <span className="muted">文件 {reference.logicalFileId.slice(0, 8)}</span>
               <label className="field field-inline">
                 <span>展示方式</span>
                 <select
@@ -151,7 +171,7 @@ function SectionReferencePanel({
                       event.target.value as SectionMaterialReference["displayMode"],
                     )
                   }
-                  disabled={busy}
+                  disabled={busy || locked}
                 >
                   {displayModes.map((value) => (
                     <option key={value} value={value}>
@@ -164,7 +184,7 @@ function SectionReferencePanel({
                 type="button"
                 className="button button-secondary button-sm"
                 onClick={() => onInsertMarker(reference.referenceId)}
-                disabled={busy}
+                disabled={busy || locked}
               >
                 插入标记
               </button>
@@ -176,31 +196,49 @@ function SectionReferencePanel({
   );
 }
 
-function SectionBodyAlerts({
-  error,
+function ConflictPanel({
   conflict,
-  status,
-  onReloadLatest,
+  busy,
+  onDiscard,
+  onMerge,
 }: {
-  error: string;
-  conflict: boolean;
-  status: string;
-  onReloadLatest: () => void;
+  conflict: BodyConflict;
+  busy: boolean;
+  onDiscard: () => void;
+  onMerge: () => void;
 }) {
+  return (
+    <section className="notice notice-error conflict-panel" role="alert">
+      <strong>草稿已被其他编辑更新，保存已暂停。</strong>
+      <p>
+        以下是服务器最新正文（草稿版本 {conflict.latestRevision}
+        ）。请先核对，再选择放弃本地内容或明确合并。
+      </p>
+      <div className="markdown-frame" aria-label="服务器最新正文">
+        <MarkdownPreview
+          markdown={conflict.latestBodyMarkdown}
+          references={conflict.latestReferences}
+        />
+      </div>
+      <div className="actions">
+        <button type="button" className="button button-secondary" disabled={busy} onClick={onMerge}>
+          保留我的内容并基于最新版本合并
+        </button>
+        <button type="button" className="button" disabled={busy} onClick={onDiscard}>
+          放弃本地修改并加载最新正文
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function SectionBodyAlerts({ error, status }: { error: string; status: string }) {
   return (
     <>
       {error ? (
         <p className="notice notice-error" role="alert">
           {error}
         </p>
-      ) : null}
-      {conflict ? (
-        <div className="notice notice-error" role="alert">
-          <span>草稿已被其他编辑更新，你的未保存正文仍保留，请核对后再次保存。</span>
-          <button type="button" className="link-button" onClick={onReloadLatest}>
-            放弃本地修改并加载最新正文
-          </button>
-        </div>
       ) : null}
       {status ? (
         <p className="notice" role="status">
@@ -211,174 +249,111 @@ function SectionBodyAlerts({
   );
 }
 
-function useSectionBodyEditor({
-  courseId,
-  sectionId,
-  revision,
-  onSaved,
-  onRefresh,
-}: {
-  courseId: string;
-  sectionId: string;
-  revision: number;
-  onSaved: (revision: number) => void;
-  onRefresh: () => Promise<unknown>;
-}) {
-  const bodyQuery = useQuery({
-    queryKey: ["protected", "course-authoring", "section-body", courseId, sectionId],
-    queryFn: () => courseAuthoringApi.getDraftSectionBody(courseId, sectionId),
-    retry: false,
-    staleTime: 0,
-  });
-  const [bodyMarkdown, setBodyMarkdown] = useState("");
-  const [references, setReferences] = useState<SectionMaterialReference[]>([]);
-  const [initialized, setInitialized] = useState(false);
-  const [mode, setMode] = useState<"source" | "preview">("source");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [conflict, setConflict] = useState(false);
-  const [status, setStatus] = useState("");
-
-  useEffect(() => {
-    const data = bodyQuery.data;
-    if (data && !initialized) {
-      setBodyMarkdown(data.bodyMarkdown);
-      setReferences(data.references);
-      setInitialized(true);
-    }
-  }, [bodyQuery.data, initialized]);
-
-  function insertMarker(referenceId: string) {
-    setBodyMarkdown((current) => appendMarker(current, referenceId));
-  }
-
-  function changeDisplayMode(
-    referenceId: string,
-    displayMode: SectionMaterialReference["displayMode"],
-  ) {
-    setReferences((current) => updateReferenceMode(current, referenceId, displayMode));
-  }
-
-  async function save() {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    setConflict(false);
-    try {
-      const result = await courseAuthoringApi.saveDraftSectionBody(courseId, sectionId, {
-        draftRevision: revision,
-        bodyMarkdown,
-        references,
-      });
-      setBodyMarkdown(result.bodyMarkdown);
-      setReferences(result.references);
-      setInitialized(true);
-      onSaved(result.draftRevision);
-      setStatus("小节正文已保存。");
-    } catch (failure) {
-      if (isDraftConflict(failure)) {
-        setConflict(true);
-        await Promise.all([onRefresh(), bodyQuery.refetch()]);
-      } else {
-        setError(courseErrorMessage(failure));
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function reloadLatest() {
-    const latest = bodyQuery.data;
-    if (latest) {
-      setBodyMarkdown(latest.bodyMarkdown);
-      setReferences(latest.references);
-    }
-    setConflict(false);
-    setError("");
-  }
-
-  return {
-    bodyQuery,
-    bodyMarkdown,
-    setBodyMarkdown,
-    references,
-    mode,
-    setMode,
-    busy,
-    error,
-    conflict,
-    status,
-    insertMarker,
-    changeDisplayMode,
-    save,
-    reloadLatest,
-  };
+function renderReferenceFor(
+  editor: SectionBodyEditorModel,
+  draft: CourseDraftView,
+  sectionId: string,
+) {
+  const revision = editor.state.loadedRevision ?? draft.draftRevision;
+  return (reference: SectionMaterialReference) => (
+    <MaterialReferencePreview
+      key={reference.referenceId}
+      courseId={draft.courseId}
+      sectionId={sectionId}
+      contentId={draft.contentId}
+      draftRevision={revision}
+      reference={reference}
+      persisted={editor.state.persistedIds.has(reference.referenceId)}
+      fileName={editor.state.mediaByRef[reference.referenceId]?.fileName}
+    />
+  );
 }
 
 export function SectionBodyEditor({
   courseId,
   sectionId,
   sectionTitle,
-  revision,
+  draft,
   onSaved,
   onRefresh,
 }: {
   courseId: string;
   sectionId: string;
   sectionTitle: string;
-  revision: number;
+  draft: CourseDraftView;
   onSaved: (revision: number) => void;
   onRefresh: () => Promise<unknown>;
 }) {
-  const editor = useSectionBodyEditor({ courseId, sectionId, revision, onSaved, onRefresh });
+  const editor = useSectionBodyEditor({ courseId, sectionId, draft, onSaved, onRefresh });
 
-  if (editor.bodyQuery.isPending) return <SectionBodyLoading />;
-  if (editor.bodyQuery.isError) {
+  if (editor.state.bodyQuery.isPending) return <SectionBodyLoading />;
+  if (editor.state.bodyQuery.isError) {
     return (
       <SectionBodyLoadError
-        error={editor.bodyQuery.error}
-        onRetry={() => void editor.bodyQuery.refetch()}
+        error={editor.state.bodyQuery.error}
+        onRetry={() => void editor.state.bodyQuery.refetch()}
       />
     );
   }
 
+  const locked = editor.conflict !== null;
+  const revision = editor.state.loadedRevision ?? draft.draftRevision;
   return (
     <div className="section-editor">
       <SectionBodyHeader
         sectionTitle={sectionTitle}
         mode={editor.mode}
+        busy={editor.busy}
+        locked={locked}
         onModeChange={editor.setMode}
+        onOpenPicker={() => editor.setPickerOpen(true)}
       />
       <SectionBodyContent
         mode={editor.mode}
-        bodyMarkdown={editor.bodyMarkdown}
-        references={editor.references}
+        bodyMarkdown={editor.state.bodyMarkdown}
+        references={editor.state.references}
         busy={editor.busy}
-        onBodyMarkdownChange={editor.setBodyMarkdown}
+        locked={locked}
+        renderedReferences={renderReferenceFor(editor, draft, sectionId)}
+        onBodyMarkdownChange={editor.state.setBodyMarkdown}
       />
       <SectionReferencePanel
-        references={editor.references}
+        references={editor.state.references}
+        mediaByRef={editor.state.mediaByRef}
+        locked={locked}
         busy={editor.busy}
         onChangeDisplayMode={editor.changeDisplayMode}
         onInsertMarker={editor.insertMarker}
       />
-      <SectionBodyAlerts
-        error={editor.error}
-        conflict={editor.conflict}
-        status={editor.status}
-        onReloadLatest={editor.reloadLatest}
-      />
+      {editor.conflict ? (
+        <ConflictPanel
+          conflict={editor.conflict}
+          busy={editor.busy}
+          onDiscard={editor.resolveDiscard}
+          onMerge={editor.resolveMerge}
+        />
+      ) : null}
+      <SectionBodyAlerts error={editor.error} status={editor.status} />
       <div className="actions">
         <button
           type="button"
           className="button"
-          disabled={editor.busy}
+          disabled={editor.busy || locked || editor.state.loadedRevision === null}
           onClick={() => void editor.save()}
         >
           {editor.busy ? "正在保存…" : "保存小节正文"}
         </button>
       </div>
+      {editor.pickerOpen ? (
+        <MaterialPicker
+          courseId={courseId}
+          contentId={draft.contentId}
+          draftRevision={revision}
+          busy={editor.busy}
+          onSelect={(material) => void editor.addMaterial(material)}
+          onClose={() => editor.setPickerOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

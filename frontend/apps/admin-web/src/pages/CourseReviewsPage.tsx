@@ -74,6 +74,18 @@ function ReviewFilters({
   );
 }
 
+function CourseNameCell({ request }: { request: CourseReviewRequestView }) {
+  const detail = useQuery({
+    queryKey: protectedQueryKey("course-review-requests", "detail", request.requestId),
+    queryFn: () => courseReviewApi.detail(request.requestId),
+    retry: false,
+  });
+  if (detail.isPending) return <span className="muted">正在加载课程名称…</span>;
+  if (detail.isError) return <span title={request.courseId}>课程信息不可用</span>;
+  const name = detail.data.candidate?.content.name ?? detail.data.previous?.content.name;
+  return <span>{name ?? "课程名称不可用"}</span>;
+}
+
 function ReviewTable({
   items,
   onOpenRequest,
@@ -98,7 +110,9 @@ function ReviewTable({
         <tbody>
           {items.map((request) => (
             <tr key={request.requestId}>
-              <td>{request.courseId}</td>
+              <td>
+                <CourseNameCell request={request} />
+              </td>
               <td>{reviewTypeLabels[request.type]}</td>
               <td>{reviewStatusLabels[request.status]}</td>
               <td>{request.applicant.displayName}</td>

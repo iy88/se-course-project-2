@@ -40,6 +40,30 @@ function ReviewStatusSummary({ draft, revision }: { draft: CourseDraftView; revi
   );
 }
 
+function PublicationNotice({ publication }: { publication: CourseDraftView["publication"] }) {
+  if (!publication) return null;
+  if (publication.status === "FAILED") {
+    return (
+      <p className="notice notice-error" role="alert">
+        发布失败（{publication.failureCode ?? "未知原因"}
+        ）。仅管理员可重试同一候选，当前账号无重试权限。
+      </p>
+    );
+  }
+  if (publication.status === "PENDING") {
+    return (
+      <p className="notice" role="status">
+        候选已批准，正在等待发布核验（第 {publication.attempt} 次尝试）。
+      </p>
+    );
+  }
+  return (
+    <p className="notice notice-error" role="status">
+      发布候选已作废，请调整草稿后重新送审。
+    </p>
+  );
+}
+
 function OpenReviewNotice({
   request,
   busy,
@@ -296,6 +320,7 @@ export function ReviewPanel({
     <section className="panel" aria-labelledby="draft-review-heading">
       <h2 id="draft-review-heading">审核与发布</h2>
       <ReviewStatusSummary draft={draft} revision={revision} />
+      <PublicationNotice publication={draft.publication} />
 
       {draft.openReviewRequest ? (
         <OpenReviewNotice

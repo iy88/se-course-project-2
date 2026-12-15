@@ -110,13 +110,7 @@ function DraftPanels({
         />
       </div>
       <div role="tabpanel" hidden={tab !== "content"}>
-        <SectionEditor
-          courseId={courseId}
-          draft={draft}
-          revision={currentRevision}
-          onSaved={onSaved}
-          onRefresh={onRefresh}
-        />
+        <SectionEditor courseId={courseId} draft={draft} onSaved={onSaved} onRefresh={onRefresh} />
       </div>
       <div role="tabpanel" hidden={tab !== "taxonomy"}>
         <TaxonomyEditor

@@ -9,6 +9,7 @@ export type FrozenCourseReviewDetails = components["schemas"]["FrozenCourseRevie
 export type CourseTaxonomyEntry = components["schemas"]["CourseTaxonomyEntry"];
 export type CourseTaxonomyEntryPage = components["schemas"]["CourseTaxonomyEntryPage"];
 export type CourseTaxonomyAdminUpdate = components["schemas"]["CourseTaxonomyAdminUpdate"];
+export type PublicationRetryAccepted = components["schemas"]["PublicationRetryAccepted"];
 export type CourseTaxonomyKind = "category" | "tag";
 
 const reviewStatuses = ["OPEN", "APPROVED", "REJECTED", "WITHDRAWN"] as const;
@@ -43,6 +44,12 @@ export const courseReviewApi = {
     return api.request<CourseReviewRequestView>(
       `/review-requests/${segment(requestId)}/decisions`,
       { method: "POST", body },
+    );
+  },
+  retryPublication(contentId: string, idempotencyKey: string) {
+    return api.request<PublicationRetryAccepted>(
+      `/admin/course-publications/${segment(contentId)}/retry`,
+      { method: "POST", headers: { "Idempotency-Key": idempotencyKey } },
     );
   },
   listTaxonomy(

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { courseAuthoringApi, type CourseDraftView, type CourseDraftBindingsUpdate } from "./api";
-import { courseErrorMessage, isDraftConflict } from "./messages";
+import type { CourseDraftView } from "./api";
+import { useBindingsPanelActions } from "./bindingsPanelState";
+import { MaterialPicker } from "./MaterialPicker";
 
 type Binding = CourseDraftView["bindings"][number];
 
@@ -39,6 +40,45 @@ function BindingRow({
   );
 }
 
+function BindingTargetSelect({
+  draft,
+  target,
+  busy,
+  onTargetChange,
+  onOpenPicker,
+}: {
+  draft: CourseDraftView;
+  target: string;
+  busy: boolean;
+  onTargetChange: (target: string) => void;
+  onOpenPicker: () => void;
+}) {
+  return (
+    <div className="inline-form binding-add-row">
+      <label className="field field-grow">
+        <span>绑定范围</span>
+        <select
+          value={target}
+          onChange={(event) => onTargetChange(event.target.value)}
+          disabled={busy}
+        >
+          <option value="COURSE">课程级绑定</option>
+          {draft.chapters.flatMap((chapter) =>
+            chapter.sections.map((section) => (
+              <option key={section.sectionId} value={`SECTION:${section.sectionId}`}>
+                小节：{chapter.title} / {section.title}
+              </option>
+            )),
+          )}
+        </select>
+      </label>
+      <button type="button" className="button" disabled={busy} onClick={onOpenPicker}>
+        {busy ? "正在添加…" : "添加资料"}
+      </button>
+    </div>
+  );
+}
+
 export function BindingsPanel({
   courseId,
   draft,
@@ -52,58 +92,29 @@ export function BindingsPanel({
   onSaved: (revision: number) => void;
   onRefresh: () => Promise<unknown>;
 }) {
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [conflict, setConflict] = useState(false);
-  const [status, setStatus] = useState("");
-
+  const [target, setTarget] = useState("COURSE");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const actions = useBindingsPanelActions(
+    { courseId, draft, revision, onSaved, onRefresh },
+    target,
+  );
   const sectionTitles = new Map<string, string>();
   for (const chapter of draft.chapters) {
     for (const section of chapter.sections) {
       sectionTitles.set(section.sectionId, `${chapter.title} / ${section.title}`);
     }
   }
-
-  async function removeBinding(bindingId: string) {
-    if (busyId) return;
-    const remaining = draft.bindings.filter((binding) => binding.bindingId !== bindingId);
-    const bindings: CourseDraftBindingsUpdate["bindings"] = remaining.map((binding) =>
-      binding.targetType === "COURSE"
-        ? { targetType: "COURSE", materialId: binding.materialId }
-        : {
-            targetType: "SECTION",
-            targetId: binding.targetId ?? "",
-            materialId: binding.materialId,
-          },
-    );
-    setBusyId(bindingId);
-    setError("");
-    setStatus("");
-    setConflict(false);
-    try {
-      const result = await courseAuthoringApi.saveDraftBindings(courseId, {
-        draftRevision: revision,
-        bindings,
-      });
-      onSaved(result.draftRevision);
-      setStatus("绑定已更新。");
-      await onRefresh();
-    } catch (failure) {
-      if (isDraftConflict(failure)) {
-        setConflict(true);
-        await onRefresh();
-      } else {
-        setError(courseErrorMessage(failure));
-      }
-    } finally {
-      setBusyId(null);
-    }
-  }
-
   return (
     <section className="panel" aria-labelledby="draft-bindings-heading">
       <h2 id="draft-bindings-heading">资料绑定</h2>
       <p className="muted">资料绑定整体替换；仍被小节正文引用的绑定不能移除。</p>
+      <BindingTargetSelect
+        draft={draft}
+        target={target}
+        busy={actions.busyId !== null}
+        onTargetChange={setTarget}
+        onOpenPicker={() => setPickerOpen(true)}
+      />
       {draft.bindings.length === 0 ? (
         <p className="muted">暂无资料绑定。</p>
       ) : (
@@ -113,26 +124,39 @@ export function BindingsPanel({
               key={binding.bindingId}
               binding={binding}
               sectionTitles={sectionTitles}
-              busyId={busyId}
-              onRemove={(bindingId) => void removeBinding(bindingId)}
+              busyId={actions.busyId}
+              onRemove={(bindingId) => void actions.removeBinding(bindingId)}
             />
           ))}
         </ul>
       )}
-      {error ? (
+      {actions.error ? (
         <p className="notice notice-error" role="alert">
-          {error}
+          {actions.error}
         </p>
       ) : null}
-      {conflict ? (
+      {actions.conflict ? (
         <p className="notice notice-error" role="alert">
           草稿已被其他编辑更新，已刷新最新版本，请核对后重试。
         </p>
       ) : null}
-      {status ? (
+      {actions.status ? (
         <p className="notice" role="status">
-          {status}
+          {actions.status}
         </p>
+      ) : null}
+      {pickerOpen ? (
+        <MaterialPicker
+          courseId={courseId}
+          contentId={draft.contentId}
+          draftRevision={revision}
+          busy={actions.busyId !== null}
+          onSelect={(material) => {
+            setPickerOpen(false);
+            void actions.addBinding(material);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
       ) : null}
     </section>
   );

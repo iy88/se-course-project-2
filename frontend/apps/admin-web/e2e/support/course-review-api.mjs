@@ -10,6 +10,10 @@ const REQUEST_ID = "abababab-abab-4bab-8bab-abababababab";
 const COURSE_ID = "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd";
 const CATEGORY_ID = "efefefef-efef-4fef-8fef-efefefefefef";
 const TAG_ID = "12121212-1212-4212-8212-121212121212";
+const NEW_TAG_ID = "12121212-1212-4212-8212-121212121213";
+const CANDIDATE_ID = "45454545-4545-4545-8545-454545454545";
+const CHAPTER_TWO_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
+const SECTION_TWO_ID = "cccccccc-cccc-4ccc-8ccc-ccccccccccc2";
 const ADMIN = { accountId: "11111111-1111-4111-8111-111111111111", displayName: "示例管理员" };
 const APPLICANT = { accountId: "33333333-3333-4333-8333-333333333333", displayName: "示例教师" };
 const NOW = "2026-12-10T02:00:00Z";
@@ -26,9 +30,131 @@ function failure(status, code, message) {
   return { status, json: { code, message } };
 }
 
+function updateCandidate() {
+  return {
+    content: {
+      name: "示例课程",
+      intro: "送审冻结的课程简介。",
+      chapters: [
+        { chapterId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", seq: 1, title: "第一章" },
+        { chapterId: CHAPTER_TWO_ID, seq: 2, title: "第二章（新增）" },
+      ],
+      sections: [
+        {
+          sectionId: "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          chapterId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+          title: "第一节",
+          seq: 1,
+          bodyMarkdown:
+            '## 正文\n\n更新后的正文。\n\n::material{ref="r1"}\n\n::material{ref="r2"}\n',
+          references: [
+            {
+              referenceId: "r1",
+              logicalFileId: "11111111-1111-4111-8111-111111111111",
+              displayMode: "IMAGE",
+            },
+            {
+              referenceId: "r2",
+              logicalFileId: "11111111-1111-4111-8111-111111111112",
+              displayMode: "PDF",
+            },
+          ],
+        },
+        {
+          sectionId: SECTION_TWO_ID,
+          chapterId: CHAPTER_TWO_ID,
+          title: "新增小节",
+          seq: 1,
+          bodyMarkdown: "## 新节\n\n新增小节正文。\n",
+          references: [],
+        },
+      ],
+    },
+    bindings: [
+      {
+        targetType: "SECTION",
+        targetId: "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        materialId: "22222222-2222-4222-8222-222222222221",
+        materialName: "示例图片",
+        versionLabel: "v1",
+        openable: true,
+      },
+      {
+        targetType: "SECTION",
+        targetId: SECTION_TWO_ID,
+        materialId: "22222222-2222-4222-8222-222222222222",
+        materialName: "示例讲义",
+        versionLabel: "v2",
+        openable: true,
+      },
+    ],
+  };
+}
+
+function updatePrevious() {
+  return {
+    snapshotId: "98989898-9898-4989-8989-989898989898",
+    event: "FIRST_PUBLISH",
+    publishedFlag: true,
+    takenAt: NOW,
+    content: {
+      name: "示例课程",
+      intro: "上一版课程简介。",
+      chapters: [{ chapterId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", seq: 1, title: "第一章" }],
+      sections: [
+        {
+          sectionId: "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+          chapterId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+          title: "第一节",
+          seq: 1,
+          bodyMarkdown: '## 正文\n\n旧正文。\n\n::material{ref="r1"}\n',
+          references: [
+            {
+              referenceId: "r1",
+              logicalFileId: "11111111-1111-4111-8111-111111111111",
+              displayMode: "IMAGE",
+            },
+          ],
+        },
+      ],
+    },
+    bindings: [
+      {
+        targetType: "SECTION",
+        targetId: "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        materialId: "22222222-2222-4222-8222-222222222221",
+        materialName: "示例图片",
+        versionLabel: "v1",
+        openable: true,
+      },
+    ],
+    taxonomy: {
+      draftRevision: 4,
+      category: { id: CATEGORY_ID, name: "计算机基础", status: "ACTIVE", directoryRevision: 1 },
+      tags: [{ id: TAG_ID, name: "算法", status: "ACTIVE", directoryRevision: 1 }],
+      renameCategory: null,
+      renameTags: [],
+    },
+  };
+}
+
+function updateTaxonomy() {
+  return {
+    draftRevision: 5,
+    category: { id: CATEGORY_ID, name: "计算机基础", status: "ACTIVE", directoryRevision: 1 },
+    tags: [
+      { id: TAG_ID, name: "算法", status: "ACTIVE", directoryRevision: 1 },
+      { id: NEW_TAG_ID, name: "新标签", status: "PROPOSED", directoryRevision: 1 },
+    ],
+    renameCategory: null,
+    renameTags: [{ directoryId: TAG_ID, expectedDirectoryRevision: 1, name: "算法基础" }],
+  };
+}
+
 function createState() {
   return {
     reviewStatus: "OPEN",
+    publication: { attempt: 1, failed: false },
     request: {
       requestId: REQUEST_ID,
       courseId: COURSE_ID,
@@ -155,7 +281,28 @@ function handleDecision(state, method, match, body) {
   return ok(200, clone(state.request));
 }
 
-function handleReviewRoute(state, request) {
+function handlePublicationRetry(state, method, match, serverState) {
+  if (!match || method !== "POST") return undefined;
+  if (serverState.session.accountId !== ADMIN.accountId) {
+    return failure(403, "FORBIDDEN", "当前账号没有此操作权限。");
+  }
+  const contentId = decodeURIComponent(match[1]);
+  if (state.request.publishedContentId !== contentId) {
+    return failure(409, "CANDIDATE_SUPERSEDED", "该发布候选已作废或不再属于当前课程版本。");
+  }
+  if (!state.publication.failed) {
+    return failure(409, "CANDIDATE_NOT_RETRYABLE", "该候选当前不在可重试的发布失败状态。");
+  }
+  state.publication.failed = false;
+  state.publication.attempt += 1;
+  return ok(202, {
+    candidateId: contentId,
+    publicationEpoch: 0,
+    attempt: state.publication.attempt,
+  });
+}
+
+function handleReviewRoute(state, request, serverState) {
   const { method, path, query, body } = request;
   const list = handleReviewList(state, method, path, query);
   if (list) return list;
@@ -163,7 +310,9 @@ function handleReviewRoute(state, request) {
   const detail = handleReviewDetail(state, method, detailMatch);
   if (detail) return detail;
   const decisionMatch = /^\/review-requests\/([^/]+)\/decisions$/.exec(path);
-  return handleDecision(state, method, decisionMatch, body);
+  if (decisionMatch) return handleDecision(state, method, decisionMatch, body);
+  const retryMatch = /^\/admin\/course-publications\/([^/]+)\/retry$/.exec(path);
+  return handlePublicationRetry(state, method, retryMatch, serverState);
 }
 
 function taxonomySource(state, query) {
@@ -210,10 +359,46 @@ export function createCourseReviewDouble() {
     if (!serverState?.session) {
       return failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
     }
-    const review = handleReviewRoute(state, request);
+    const review = handleReviewRoute(state, request, serverState);
     if (review) return review;
     return handleTaxonomyRoute(state, request);
   }
 
-  return { state, handle, requestId: REQUEST_ID, courseId: COURSE_ID };
+  return {
+    state,
+    handle,
+    requestId: REQUEST_ID,
+    courseId: COURSE_ID,
+    candidateId: CANDIDATE_ID,
+    /** Switches the queue to an update-publish request with previous snapshot and taxonomy. */
+    setUpdateScenario() {
+      state.request = {
+        ...state.request,
+        type: "UPDATE_PUBLISH",
+        status: "OPEN",
+        targetRevision: 5,
+      };
+      state.candidate = updateCandidate();
+      state.previous = updatePrevious();
+      state.taxonomy = updateTaxonomy();
+    },
+    /** Marks the approved update candidate as a failed publication with retry available. */
+    setPublicationFailed() {
+      this.setUpdateScenario();
+      state.request = {
+        ...state.request,
+        status: "APPROVED",
+        reviewer: ADMIN,
+        decidedAt: NOW,
+        publishedContentId: CANDIDATE_ID,
+        precheck: [
+          {
+            code: "PUBLICATION_FAILED",
+            message: "发布失败（INDEX_VERIFICATION_FAILED），管理员可重试同一候选。",
+          },
+        ],
+      };
+      state.publication = { attempt: 1, failed: true };
+    },
+  };
 }

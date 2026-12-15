@@ -5,13 +5,11 @@ import { SectionBodyEditor } from "./SectionBodyEditor";
 export function SectionEditor({
   courseId,
   draft,
-  revision,
   onSaved,
   onRefresh,
 }: {
   courseId: string;
   draft: CourseDraftView;
-  revision: number;
   onSaved: (revision: number) => void;
   onRefresh: () => Promise<unknown>;
 }) {
@@ -62,7 +60,7 @@ export function SectionEditor({
           courseId={courseId}
           sectionId={selected.sectionId}
           sectionTitle={selected.title}
-          revision={revision}
+          draft={draft}
           onSaved={onSaved}
           onRefresh={onRefresh}
         />
