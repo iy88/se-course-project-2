@@ -69,6 +69,55 @@ function ItemRow({
   );
 }
 
+function FilePicker({
+  mode,
+  fileInput,
+  running,
+  selectedCount,
+  onFiles,
+}: {
+  mode: UploadMode;
+  fileInput: RefObject<HTMLInputElement | null>;
+  running: boolean;
+  selectedCount: number;
+  onFiles: (files: File[]) => void;
+}) {
+  return (
+    <div className="field">
+      <span>{mode === "new" ? "文件（可多选）" : "文件（一次一个）"}</span>
+      <div className="file-picker">
+        <button
+          type="button"
+          className="button"
+          disabled={running}
+          onClick={() => fileInput.current?.click()}
+        >
+          选择文件
+        </button>
+        <span className="muted file-picker-hint">
+          {selectedCount > 0
+            ? `已选择 ${selectedCount} 个文件`
+            : mode === "new"
+              ? "可一次选择多个文件，上传成功后可分别送审"
+              : "一次选择一个文件"}
+        </span>
+        <input
+          ref={fileInput}
+          type="file"
+          className="visually-hidden"
+          multiple={mode === "new"}
+          disabled={running}
+          onChange={(event) => {
+            const files = Array.from(event.currentTarget.files ?? []);
+            event.currentTarget.value = "";
+            onFiles(files);
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
 function UploadFields({
   mode,
   onMode,
@@ -145,38 +194,13 @@ function UploadFields({
         <span>版本说明</span>
         <input value={versionNote} onChange={(event) => onVersionNote(event.target.value)} />
       </label>
-      <div className="field">
-        <span>{mode === "new" ? "文件（可多选）" : "文件（一次一个）"}</span>
-        <div className="file-picker">
-          <button
-            type="button"
-            className="button"
-            disabled={running}
-            onClick={() => fileInput.current?.click()}
-          >
-            选择文件
-          </button>
-          <span className="muted file-picker-hint">
-            {selectedCount > 0
-              ? `已选择 ${selectedCount} 个文件`
-              : mode === "new"
-                ? "可一次选择多个文件，上传成功后可分别送审"
-                : "一次选择一个文件"}
-          </span>
-          <input
-            ref={fileInput}
-            type="file"
-            className="visually-hidden"
-            multiple={mode === "new"}
-            disabled={running}
-            onChange={(event) => {
-              const files = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              onFiles(files);
-            }}
-          />
-        </div>
-      </div>
+      <FilePicker
+        mode={mode}
+        fileInput={fileInput}
+        running={running}
+        selectedCount={selectedCount}
+        onFiles={onFiles}
+      />
     </>
   );
 }
