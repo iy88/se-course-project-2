@@ -166,10 +166,22 @@ function UploadMaterials({
       <p className="material-picker-hint">
         每个文件单独创建资料并直接上传到存储；确认成功的文件会立即插入当前编辑位置，失败项可单独重试。
       </p>
-      <label className="field">
-        <span>选择文件（可多选）</span>
-        <input ref={inputRef} type="file" multiple onChange={() => setProblem(undefined)} />
-      </label>
+      <div className="field">
+        <span>文件（可多选）</span>
+        <div className="material-picker-file">
+          <button type="button" className="button" onClick={() => inputRef.current?.click()}>
+            选择文件
+          </button>
+          <span className="material-picker-hint">可一次选择多个文件，上传成功后会插入当前位置</span>
+          <input
+            ref={inputRef}
+            type="file"
+            className="visually-hidden"
+            multiple
+            onChange={() => setProblem(undefined)}
+          />
+        </div>
+      </div>
       {problem ? (
         <p className="material-picker-error" role="alert">
           {problem}

@@ -47,6 +47,13 @@
   gap: 0.75rem;
 }
 
+.material-picker-file {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
 .material-picker-search {
   align-items: flex-end;
   flex-wrap: wrap;
