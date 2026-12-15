@@ -1,0 +1,253 @@
+package io.github.iy88.project2.material;
+
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockEntity;
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractionEntity;
+import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractions;
+import io.github.iy88.project2.material.extraction.MaterialTextExtractor;
+import io.github.iy88.project2.material.extraction.PermanentExtractionException;
+import io.github.iy88.project2.material.kernel.MaterialExtractionState;
+import io.github.iy88.project2.material.kernel.MaterialFailure;
+import io.github.iy88.project2.material.kernel.MaterialViews;
+import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
+import io.github.iy88.project2.material.tasks.MaterialTasks;
+import io.github.iy88.project2.material.upload.MaterialObjectEntity;
+import io.github.iy88.project2.material.upload.MaterialObjectRepository;
+import io.github.iy88.project2.material.upload.MaterialObjectStorage;
+import io.github.iy88.project2.material.version.MaterialFileEntity;
+import io.github.iy88.project2.material.version.MaterialFileRepository;
+import io.github.iy88.project2.material.version.MaterialVersionEntity;
+import io.github.iy88.project2.material.version.MaterialVersionRepository;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/** Extraction attempt state machine: success, permanent failure, transient retry and stale tasks. */
+class MaterialExtractionsTest {
+    private static final UUID MATERIAL = UUID.fromString("00000000-0000-4000-8000-000000000001");
+    private static final UUID VERSION = UUID.fromString("00000000-0000-4000-8000-000000000002");
+    private static final UUID FILE = UUID.fromString("00000000-0000-4000-8000-000000000003");
+    private static final UUID OBJECT = UUID.fromString("00000000-0000-4000-8000-000000000004");
+    private static final Instant NOW = Instant.parse("2026-12-11T04:25:00Z");
+
+    private final MaterialExtractionRepository extractions = mock(MaterialExtractionRepository.class);
+    private final MaterialExtractionBlockRepository blocks = mock(MaterialExtractionBlockRepository.class);
+    private final MaterialFileRepository files = mock(MaterialFileRepository.class);
+    private final MaterialVersionRepository versions = mock(MaterialVersionRepository.class);
+    private final MaterialObjectRepository objects = mock(MaterialObjectRepository.class);
+    private final MaterialObjectStorage storage = mock(MaterialObjectStorage.class);
+    private final MaterialTextExtractor extractor = mock(MaterialTextExtractor.class);
+    private final MaterialTasks tasks = mock(MaterialTasks.class);
+    private MaterialExtractions service;
+
+    @BeforeEach
+    void setup() {
+        service = new MaterialExtractions(extractions, blocks, files, versions, objects, storage, extractor, tasks,
+                1024);
+    }
+
+    @Test
+    void aReadyAttemptFreezesBlocksAndMarksTheFileReady() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
+        readContent();
+        when(extractor.extract(eq("notes.pdf"), eq("application/pdf"), any())).thenReturn(
+                new MaterialTextExtractor.Result("project2-material-text", "1",
+                        List.of(new MaterialTextExtractor.Unit("PAGE", "p=1", "hello"))));
+
+        service.run(VERSION, 0, NOW);
+
+        assertEquals(MaterialExtractionState.READY, attempt.status());
+        assertEquals(1, attempt.blockCount());
+        assertEquals(MaterialExtractionState.READY, file.extractionState());
+        verify(blocks).persist(any(MaterialExtractionBlockEntity.class));
+    }
+
+    @Test
+    void aPermanentFailureMarksTheAttemptAndFileFailedWithoutRetry() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
+        readContent();
+        when(extractor.extract(any(), any(), any())).thenThrow(
+                new PermanentExtractionException("Unsupported material format."));
+
+        service.run(VERSION, 0, NOW);
+
+        assertEquals(MaterialExtractionState.FAILED, attempt.status());
+        assertEquals(MaterialExtractionState.FAILED, file.extractionState());
+        verify(tasks, never()).extraction(any(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void aTransientFailureSchedulesOneDelayedRetry() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
+        readContent();
+        when(extractor.extract(any(), any(), any())).thenThrow(new IllegalStateException("disk hiccup"));
+        when(extractions.byVersion(VERSION)).thenReturn(List.of(attempt));
+
+        service.run(VERSION, 0, NOW);
+
+        assertEquals(MaterialExtractionState.WAITING, file.extractionState());
+        verify(extractions).persist(any(MaterialExtractionEntity.class));
+        verify(tasks).extraction(eq(VERSION), eq(1), eq(2), eq(NOW.plusSeconds(5)));
+    }
+
+    @Test
+    void aStaleTaskDoesNotTouchTheCurrentBinding() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = new MaterialExtractionEntity(UUID.randomUUID(), VERSION, MATERIAL,
+                "another-fingerprint", 0, NOW);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+
+        service.run(VERSION, 0, NOW);
+
+        assertEquals(MaterialExtractionState.WAITING, attempt.status());
+        verify(blocks, never()).persist(any());
+        verify(storage, never()).read(any(), anyLong(), any());
+    }
+
+    @Test
+    void aReadyAttemptForAReplacedFileIsNotProjectedAsCurrent() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        attempt.ready(1, 5, "hash", NOW);
+        MaterialFileEntity replacement = new MaterialFileEntity(UUID.randomUUID(), VERSION, UUID.randomUUID(),
+                "notes-v2.pdf", "application/pdf", 12, NOW);
+        when(extractions.latest(VERSION)).thenReturn(Optional.of(attempt));
+        when(files.active(VERSION, false)).thenReturn(Optional.of(replacement));
+
+        MaterialViews.Extraction view = service.view(VERSION);
+
+        assertEquals(MaterialExtractionState.WAITING, view.status());
+        assertTrue(view.blocks().isEmpty());
+        verify(blocks, never()).byExtraction(any());
+    }
+
+    @Test
+    void replacementDeletesBlocksOfEveryEarlierAttempt() {
+        MaterialExtractionEntity first = new MaterialExtractionEntity(UUID.randomUUID(), VERSION, MATERIAL, "f1", 0,
+                NOW);
+        MaterialExtractionEntity second = new MaterialExtractionEntity(UUID.randomUUID(), VERSION, MATERIAL, "f2", 1,
+                NOW);
+        when(extractions.byVersion(VERSION)).thenReturn(List.of(first, second));
+
+        service.discardForReplacement(VERSION);
+
+        verify(blocks).deleteByExtraction(first.id());
+        verify(blocks).deleteByExtraction(second.id());
+    }
+
+    @Test
+    void extractionKeepsTheCompleteSourceBlockText() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        String longText = "x".repeat(10_000);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
+        readContent();
+        when(extractor.extract(any(), any(), any())).thenReturn(new MaterialTextExtractor.Result(
+                "project2-material-text", "1", List.of(new MaterialTextExtractor.Unit("PAGE", "p=1", longText))));
+
+        service.run(VERSION, 0, NOW);
+
+        org.mockito.ArgumentCaptor<MaterialExtractionBlockEntity> block =
+                org.mockito.ArgumentCaptor.forClass(MaterialExtractionBlockEntity.class);
+        verify(blocks).persist(block.capture());
+        assertEquals(longText, block.getValue().text());
+        assertEquals(10_000, attempt.charCount());
+    }
+
+    @Test
+    void schedulingCreatesTheNextAttemptAndItsTask() {
+        MaterialVersionEntity version = version();
+        MaterialFileEntity file = confirmedFile();
+        when(extractions.latest(VERSION)).thenReturn(Optional.empty());
+
+        var created = service.schedule(version, file, "fp", NOW);
+
+        assertEquals(0, created.attempt());
+        verify(extractions).persist(any(MaterialExtractionEntity.class));
+        verify(tasks).extraction(VERSION, 0, 1, NOW);
+    }
+
+    @Test
+    void retryingARunningAttemptIsRejected() {
+        MaterialVersionEntity version = version();
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity running = new MaterialExtractionEntity(UUID.randomUUID(), VERSION, MATERIAL, "fp", 0,
+                NOW);
+        running.start(NOW, NOW.plusSeconds(120), "project2-material-text", "1");
+        when(versions.require(VERSION, true)).thenReturn(version);
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(extractions.latest(VERSION)).thenReturn(Optional.of(running));
+
+        MaterialFailure failure = assertThrows(MaterialFailure.class,
+                () -> service.retry(VERSION, null, NOW));
+        assertEquals("EXTRACTION_NOT_RETRYABLE", failure.code());
+    }
+
+    private void readContent() throws Exception {
+        doAnswer(invocation -> {
+            Consumer<byte[]> consumer = invocation.getArgument(2);
+            consumer.accept("%PDF-1.4".getBytes());
+            return null;
+        }).when(storage).read(any(), anyLong(), any());
+    }
+
+    private static MaterialExtractionEntity waitingAttempt(MaterialFileEntity file) {
+        return new MaterialExtractionEntity(UUID.randomUUID(), VERSION, MATERIAL,
+                MaterialExtractions.fingerprint(file), 0, NOW);
+    }
+
+    private static MaterialFileEntity confirmedFile() {
+        var file = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "notes.pdf", "application/pdf", 12, NOW);
+        file.confirm(OBJECT, 12, "checksum");
+        return file;
+    }
+
+    private static MaterialObjectEntity object() {
+        return new MaterialObjectEntity(OBJECT, "project2/dev/material/original/object", "application/pdf", NOW);
+    }
+
+    private static MaterialVersionEntity version() {
+        return new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", UUID.randomUUID(), NOW);
+    }
+}

@@ -1,0 +1,10 @@
+package io.github.iy88.project2.material.audit;
+
+public enum MaterialChangeType {
+    MAINTAINER_CHANGED,
+    RESTRICTION_ENABLED,
+    RESTRICTION_DISABLED,
+    RESTRICTION_AUTO_RELEASED,
+    TAKEDOWN_TARGET_CHANGED,
+    CANDIDATE_AUTO_WITHDRAWN
+}

@@ -27,6 +27,14 @@ function AdminNavigation({ pathname }: { pathname: string }) {
       >
         教师资格
       </Link>
+      <Link
+        to="/materials"
+        search={{ page: 1, size: 20 }}
+        className="site-navigation-link"
+        aria-current={currentPage(pathname, "/materials")}
+      >
+        资料
+      </Link>
     </SiteNavigation>
   );
 }
@@ -58,6 +66,14 @@ function AdminMobileNavigation({
               onClick={close}
             >
               教师资格
+            </Link>
+            <Link
+              to="/materials"
+              search={{ page: 1, size: 20 }}
+              aria-current={currentPage(pathname, "/materials")}
+              onClick={close}
+            >
+              资料
             </Link>
           </>
         ) : (

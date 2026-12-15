@@ -10,6 +10,10 @@ export {
   sectionReferenceHref,
 } from "@project2/contracts/course-navigation";
 export { adminFeaturePaths } from "@project2/contracts/admin-feature-paths";
+export type {
+  ConfirmedDraftMaterial,
+  CourseMaterialPickerProps,
+} from "@project2/contracts/course-composition";
 type ErrorBody = components["schemas"]["ApiError"];
 
 export class ApiError extends Error {
@@ -37,7 +41,7 @@ export class ApiError extends Error {
   }
 }
 
-type Options = {
+export type Options = {
   method?: "GET" | "HEAD" | "OPTIONS" | "POST" | "PUT" | "PATCH" | "DELETE";
   query?: object;
   body?: unknown;

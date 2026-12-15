@@ -1,0 +1,157 @@
+-- Material lifecycle owned by the material slice (I02-02).
+-- Status columns carry the object name: this slice never uses a bare status column.
+
+CREATE TABLE public.material (
+    id uuid PRIMARY KEY,
+    name varchar(200) NOT NULL,
+    current_maintainer_id uuid NOT NULL,
+    restrict_new_binding boolean NOT NULL DEFAULT false,
+    created_by uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    row_version bigint NOT NULL DEFAULT 0,
+    source_revision bigint NOT NULL DEFAULT 0,
+    CONSTRAINT material_row_version_non_negative CHECK (row_version >= 0),
+    CONSTRAINT material_source_revision_non_negative CHECK (source_revision >= 0)
+);
+
+CREATE TABLE public.material_version (
+    id uuid PRIMARY KEY,
+    material_id uuid NOT NULL REFERENCES public.material (id),
+    version_no integer NOT NULL,
+    version_status varchar(32) NOT NULL,
+    version_note varchar(500) NOT NULL DEFAULT '',
+    submitted_at timestamptz,
+    effective_at timestamptz,
+    file_set_fingerprint varchar(64),
+    withdrawn_at timestamptz,
+    withdraw_reason text,
+    created_by uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    row_version bigint NOT NULL DEFAULT 0,
+    CONSTRAINT material_version_no_positive CHECK (version_no > 0),
+    CONSTRAINT material_version_status_known CHECK (version_status IN (
+        'EDITING', 'PENDING_REVIEW', 'APPROVED_PENDING_PUBLICATION', 'AVAILABLE',
+        'SUPERSEDED', 'REJECTED', 'WITHDRAWN', 'OFF_SHELF')),
+    CONSTRAINT material_version_identity UNIQUE (material_id, version_no),
+    CONSTRAINT material_version_material_identity UNIQUE (id, material_id)
+);
+
+CREATE UNIQUE INDEX material_version_single_candidate ON public.material_version (material_id)
+    WHERE version_status IN ('PENDING_REVIEW', 'APPROVED_PENDING_PUBLICATION');
+
+CREATE UNIQUE INDEX material_version_single_available ON public.material_version (material_id)
+    WHERE version_status = 'AVAILABLE';
+
+CREATE INDEX material_version_material ON public.material_version (material_id, version_no DESC);
+
+CREATE TABLE public.material_object (
+    id uuid PRIMARY KEY,
+    object_key text NOT NULL,
+    object_status varchar(20) NOT NULL,
+    media_type varchar(100),
+    size_bytes bigint,
+    checksum varchar(128),
+    checksum_algorithm varchar(20),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT material_object_key_unique UNIQUE (object_key),
+    CONSTRAINT material_object_status_known CHECK (object_status IN (
+        'ISSUED', 'CONFIRMED', 'CLEANUP_PENDING', 'DELETED')),
+    CONSTRAINT material_object_size_non_negative CHECK (size_bytes IS NULL OR size_bytes >= 0)
+);
+
+CREATE TABLE public.material_upload_ticket (
+    id uuid PRIMARY KEY,
+    object_id uuid NOT NULL REFERENCES public.material_object (id),
+    issuer_id uuid NOT NULL,
+    scope_kind varchar(20) NOT NULL,
+    scope_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    file_name varchar(255) NOT NULL,
+    declared_size bigint NOT NULL,
+    media_type varchar(100) NOT NULL,
+    declared_checksum varchar(128),
+    checksum_algorithm varchar(20),
+    expires_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT material_upload_ticket_scope_known CHECK (scope_kind IN ('MATERIAL_VERSION')),
+    CONSTRAINT material_upload_ticket_size_positive CHECK (declared_size > 0),
+    CONSTRAINT material_upload_ticket_request_unique UNIQUE (issuer_id, scope_kind, scope_id, request_id)
+);
+
+CREATE TABLE public.material_file (
+    id uuid PRIMARY KEY,
+    version_id uuid NOT NULL REFERENCES public.material_version (id),
+    upload_id uuid NOT NULL,
+    object_id uuid,
+    file_name varchar(255) NOT NULL,
+    media_type varchar(100) NOT NULL,
+    size_bytes bigint NOT NULL,
+    checksum varchar(128),
+    upload_status varchar(12) NOT NULL,
+    extraction_status varchar(16) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT material_file_upload_unique UNIQUE (upload_id),
+    CONSTRAINT material_file_object_unique UNIQUE (object_id),
+    CONSTRAINT material_file_upload_status_known CHECK (upload_status IN (
+        'ISSUED', 'CONFIRMED', 'REPLACED', 'REMOVED', 'FAILED')),
+    CONSTRAINT material_file_extraction_status_known CHECK (extraction_status IN (
+        'WAITING', 'RUNNING', 'READY', 'FAILED')),
+    CONSTRAINT material_file_size_non_negative CHECK (size_bytes >= 0)
+);
+
+CREATE UNIQUE INDEX material_file_single_active ON public.material_file (version_id)
+    WHERE upload_status IN ('ISSUED', 'CONFIRMED', 'FAILED');
+
+CREATE INDEX material_file_version ON public.material_file (version_id);
+
+CREATE TABLE public.material_review (
+    id uuid PRIMARY KEY,
+    version_id uuid NOT NULL REFERENCES public.material_version (id),
+    review_decision varchar(12) NOT NULL,
+    reason text,
+    visible_reason_summary text,
+    reviewer_id uuid NOT NULL,
+    reviewer_role varchar(16) NOT NULL,
+    decided_at timestamptz NOT NULL,
+    CONSTRAINT material_review_version_unique UNIQUE (version_id),
+    CONSTRAINT material_review_decision_known CHECK (review_decision IN ('APPROVED', 'REJECTED'))
+);
+
+CREATE TABLE public.material_feedback_revision (
+    candidate_version_id uuid PRIMARY KEY,
+    feedback_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    submission_order integer NOT NULL,
+    CONSTRAINT material_feedback_revision_order_positive CHECK (submission_order > 0),
+    CONSTRAINT material_feedback_revision_version_owner FOREIGN KEY (candidate_version_id, material_id)
+        REFERENCES public.material_version (id, material_id),
+    CONSTRAINT material_feedback_revision_submission_unique
+        UNIQUE (feedback_id, material_id, submission_order)
+);
+
+CREATE TABLE public.material_create_request (
+    issuer_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    request_digest varchar(64) NOT NULL,
+    material_id uuid NOT NULL REFERENCES public.material (id),
+    version_id uuid NOT NULL REFERENCES public.material_version (id),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT material_create_request_identity PRIMARY KEY (issuer_id, request_id)
+);
+
+CREATE TABLE public.material_change_log (
+    id uuid PRIMARY KEY,
+    material_id uuid NOT NULL REFERENCES public.material (id),
+    change_type varchar(32) NOT NULL,
+    actor_id uuid NOT NULL,
+    actor_role varchar(16) NOT NULL,
+    before_value varchar(200),
+    after_value varchar(200),
+    reason text,
+    occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT material_change_log_type_known CHECK (change_type IN (
+        'MAINTAINER_CHANGED', 'RESTRICTION_ENABLED', 'RESTRICTION_DISABLED',
+        'RESTRICTION_AUTO_RELEASED', 'TAKEDOWN_TARGET_CHANGED', 'CANDIDATE_AUTO_WITHDRAWN'))
+);
+
+CREATE INDEX material_change_log_material ON public.material_change_log (material_id, occurred_at DESC);

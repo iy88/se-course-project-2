@@ -1,0 +1,222 @@
+package io.github.iy88.project2.material.access;
+
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockEntity;
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractionEntity;
+import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractions;
+import io.github.iy88.project2.material.kernel.MaterialExtractionState;
+import io.github.iy88.project2.material.kernel.MaterialFailure;
+import io.github.iy88.project2.material.kernel.MaterialUploadState;
+import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
+import io.github.iy88.project2.material.version.MaterialEntity;
+import io.github.iy88.project2.material.version.MaterialFileEntity;
+import io.github.iy88.project2.material.version.MaterialFileRepository;
+import io.github.iy88.project2.material.version.MaterialRepository;
+import io.github.iy88.project2.material.version.MaterialVersionEntity;
+import io.github.iy88.project2.material.version.MaterialVersionRepository;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.stereotype.Component;
+
+/**
+ * Implements the material ports consumed by the course and search slices. Lock ordering is
+ * material (by id) then version; no provider call is made while those locks are held.
+ */
+@Component
+public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseActivation {
+    private final MaterialRepository materials;
+    private final MaterialVersionRepository versions;
+    private final MaterialFileRepository files;
+    private final MaterialExtractionRepository extractions;
+    private final MaterialExtractionBlockRepository blocks;
+
+    public MaterialPortsImpl(MaterialRepository materials, MaterialVersionRepository versions,
+            MaterialFileRepository files, MaterialExtractionRepository extractions,
+            MaterialExtractionBlockRepository blocks) {
+        this.materials = materials;
+        this.versions = versions;
+        this.files = files;
+        this.extractions = extractions;
+        this.blocks = blocks;
+    }
+
+    @Override
+    public LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId) {
+        MaterialFileEntity file = files.require(logicalFileId, false);
+        MaterialVersionEntity version = versions.require(file.versionId(), false);
+        MaterialEntity material = materials.require(version.materialId(), false);
+        if (file.uploadState() != MaterialUploadState.CONFIRMED) {
+            throw MaterialFailure.conflict("FILE_NOT_CONFIRMED", "The material file is not confirmed.");
+        }
+        if (material.restrictNewBinding()) {
+            throw MaterialFailure.conflict("BINDING_RESTRICTED",
+                    "New bindings are restricted for this material.");
+        }
+        if (version.status() != MaterialVersionStatus.EDITING
+                && version.status() != MaterialVersionStatus.PENDING_REVIEW
+                && version.status() != MaterialVersionStatus.AVAILABLE) {
+            throw MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found.");
+        }
+        return new LogicalFile(material.id(), file.id(), file.fileName(), file.mediaType());
+    }
+
+    @Override
+    public ConfirmedOriginal resolvePublished(CoursePorts.Subject viewer, CoursePorts.SectionReference reference) {
+        MaterialEntity material = materials.find(reference.binding().materialId(), false)
+                .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
+        MaterialVersionEntity version = versions.available(material.id(), false)
+                .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "The material is not public."));
+        MaterialFileEntity file = files.require(reference.logicalFileId(), false);
+        if (!file.versionId().equals(version.id()) || file.uploadState() != MaterialUploadState.CONFIRMED) {
+            throw MaterialFailure.forbidden("MATERIAL_VERSION_SUPERSEDED", "The material version was superseded.");
+        }
+        return new ConfirmedOriginal(active(material, version, file), file.id(), file.id(), file.mediaType());
+    }
+
+    @Override
+    public FrozenMaterial frozenForIndex(PublicationPort.ExecutionKey execution) {
+        UUID versionId = execution.candidate().candidateId();
+        MaterialVersionEntity version = versions.require(versionId, false);
+        MaterialEntity material = materials.require(version.materialId(), false);
+        if (version.status() != MaterialVersionStatus.APPROVED_PENDING_PUBLICATION) {
+            throw MaterialFailure.conflict("MATERIAL_VERSION_INELIGIBLE",
+                    "Only an approved pending candidate can be indexed.");
+        }
+        if (!execution.candidate().subjectId().equals(material.id())
+                || execution.candidate().publicationEpoch() != material.sourceRevision() + 1) {
+            throw MaterialFailure.conflict("MATERIAL_VERSION_INELIGIBLE", "The publication candidate is stale.");
+        }
+        String frozenFingerprint = version.fileSetFingerprint();
+        MaterialFileEntity file = files.active(versionId, false)
+                .orElseThrow(() -> MaterialFailure.conflict("FILE_NOT_CONFIRMED", "The material file is missing."));
+        if (file.uploadState() != MaterialUploadState.CONFIRMED || frozenFingerprint == null
+                || !frozenFingerprint.equals(MaterialExtractions.fingerprint(file))) {
+            throw MaterialFailure.conflict("EXTRACTION_SOURCE_MISMATCH",
+                    "The confirmed file no longer matches the frozen source.");
+        }
+        MaterialExtractionEntity extraction = extractions.latest(versionId).orElseThrow(() ->
+                MaterialFailure.conflict("EXTRACTION_NOT_READY", "Extraction has not finished."));
+        if (extraction.status() == MaterialExtractionState.FAILED) {
+            throw MaterialFailure.conflict("EXTRACTION_FAILED", "Extraction failed.");
+        }
+        if (extraction.status() != MaterialExtractionState.READY) {
+            throw MaterialFailure.conflict("EXTRACTION_NOT_READY", "Extraction has not finished.");
+        }
+        if (!frozenFingerprint.equals(extraction.sourceFileSetFingerprint())) {
+            throw MaterialFailure.conflict("EXTRACTION_SOURCE_MISMATCH",
+                    "The extraction result belongs to a different source.");
+        }
+        List<Block> result = new ArrayList<>();
+        for (MaterialExtractionBlockEntity block : blocks.byExtraction(extraction.id())) {
+            result.add(new Block(UUID.nameUUIDFromBytes((extraction.id() + ":" + block.ordinal()).getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8)), block.fileId(), block.ordinal(), block.unitRef(),
+                    block.text()));
+        }
+        return new FrozenMaterial(active(material, version, file), extraction.attempt(), extraction.contentHash(),
+                result);
+    }
+
+    @Override
+    public List<ActiveMaterial> activeProjection(List<UUID> materialIds) {
+        List<ActiveMaterial> result = new ArrayList<>();
+        for (UUID materialId : materialIds) {
+            MaterialEntity material = materials.find(materialId, false).orElse(null);
+            if (material == null) {
+                continue;
+            }
+            MaterialVersionEntity version = versions.available(materialId, false).orElse(null);
+            if (version == null) {
+                continue;
+            }
+            MaterialFileEntity file = files.active(version.id(), false).orElse(null);
+            if (file == null || file.uploadState() != MaterialUploadState.CONFIRMED) {
+                continue;
+            }
+            result.add(active(material, version, file));
+        }
+        return result;
+    }
+
+    @Override
+    public Optional<List<ActivationEvidence>> lockAndValidate(List<ActivationTarget> targets) {
+        if (targets.isEmpty()) {
+            return Optional.of(List.of());
+        }
+        List<ActivationTarget> ordered = new ArrayList<>(targets);
+        ordered.sort((left, right) -> left.materialId().compareTo(right.materialId()));
+        lockMaterials(ordered);
+        List<ActivationEvidence> evidence = new ArrayList<>();
+        for (ActivationTarget target : ordered) {
+            ActivationEvidence item = activation(target);
+            if (item == null) {
+                return Optional.empty();
+            }
+            evidence.add(item);
+        }
+        return Optional.of(List.copyOf(evidence));
+    }
+
+    private void lockMaterials(List<ActivationTarget> targets) {
+        Set<UUID> materialIds = new HashSet<>();
+        for (ActivationTarget target : targets) {
+            if (materialIds.add(target.materialId())) {
+                materials.require(target.materialId(), true);
+            }
+        }
+    }
+
+    private ActivationEvidence activation(ActivationTarget target) {
+        MaterialEntity material = materials.require(target.materialId(), false);
+        if (material.restrictNewBinding() || material.currentMaintainerId() == null) {
+            return null;
+        }
+        MaterialVersionEntity version = versions.available(target.materialId(), true).orElse(null);
+        if (version == null || version.fileSetFingerprint() == null) {
+            return null;
+        }
+        MaterialFileEntity file = files.active(version.id(), false).orElse(null);
+        if (file == null || file.uploadState() != MaterialUploadState.CONFIRMED) {
+            return null;
+        }
+        if (!version.fileSetFingerprint().equals(MaterialExtractions.fingerprint(file))) {
+            return null;
+        }
+        if (target.logicalFileId() != null && !target.logicalFileId().equals(file.id())) {
+            return null;
+        }
+        if (target.displayMode() != null && !compatible(target.displayMode(), file.mediaType())) {
+            return null;
+        }
+        return new ActivationEvidence(target, active(material, version, file), file.id());
+    }
+
+    private static ActiveMaterial active(MaterialEntity material, MaterialVersionEntity version,
+            MaterialFileEntity file) {
+        return new ActiveMaterial(material.id(), version.id(), material.sourceRevision(),
+                material.sourceRevision(), fingerprint(version, file), material.name());
+    }
+
+    private static String fingerprint(MaterialVersionEntity version, MaterialFileEntity file) {
+        if (version.fileSetFingerprint() != null) {
+            return version.fileSetFingerprint();
+        }
+        return io.github.iy88.project2.material.extraction.MaterialExtractions.fingerprint(file);
+    }
+
+    private static boolean compatible(CoursePorts.DisplayMode mode, String mediaType) {
+        return switch (mode) {
+            case IMAGE -> mediaType != null && mediaType.startsWith("image/");
+            case PDF -> "application/pdf".equalsIgnoreCase(mediaType);
+            case DOWNLOAD -> true;
+        };
+    }
+}

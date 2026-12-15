@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
 import { createAppRouter } from "./router";
+import { MaterialsPage } from "./pages/MaterialsPage";
 import "@project2/ui/shell.css";
 import "./app.css";
 
@@ -18,7 +19,7 @@ const queryClient = new QueryClient({
   },
 });
 
-const router = createAppRouter(queryClient);
+const router = createAppRouter(queryClient, { "/materials": MaterialsPage });
 
 const container = document.getElementById("root");
 if (!container) {
