@@ -374,6 +374,15 @@ class CourseActivationTakedownIT {
             }
 
             @Override
+            public Optional<Receipt> lockLatestReceipt(Candidate candidate) {
+                return lockCurrentReceipt(new ExecutionKey(candidate, 1L));
+            }
+
+            @Override
+            public void visibilityChanged() {
+            }
+
+            @Override
             public void retire(RetiredScope retiredScope) {
             }
         });

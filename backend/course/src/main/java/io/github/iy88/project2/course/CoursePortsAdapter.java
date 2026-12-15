@@ -36,10 +36,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class CoursePortsAdapter extends CourseSupport
         implements CoursePorts, PublicCourseTagPort, LearningPorts.CourseRecordTitles, FeedbackPorts.TargetEvidence {
+    private final ObjectProvider<PublicationPort> publications;
 
     public CoursePortsAdapter(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials) {
+            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications) {
         super(repo, accountNames, materials);
+        this.publications = publications;
     }
 
     @Override
@@ -61,7 +63,7 @@ public class CoursePortsAdapter extends CourseSupport
                 }
             }
         }
-        String digest = contentDigest(content);
+        String digest = freezeDigest(content);
         ActiveCourseIdentity identity = new ActiveCourseIdentity(course.id, content.id,
                 candidate.publicationEpoch());
         return new FrozenCourse(identity, content.name, content.intro, content.revision, digest, expected, sections);
@@ -207,11 +209,13 @@ public class CoursePortsAdapter extends CourseSupport
         }
         List<ActiveCourseIdentity> ordered = current.courses().stream()
                 .sorted(java.util.Comparator.comparing(ActiveCourseIdentity::courseId)).toList();
+        boolean changed = false;
         for (ActiveCourseIdentity affected : ordered) {
             CourseEntity course = repo.course(affected.courseId(), true).orElse(null);
             if (course == null || !affected.contentId().equals(course.currentPublishedContentId)) {
                 continue;
             }
+            changed = true;
             Instant now = Instant.now();
             CourseSnapshotEntity snapshot = new CourseSnapshotEntity();
             snapshot.id = UUID.randomUUID();
@@ -247,6 +251,12 @@ public class CoursePortsAdapter extends CourseSupport
             }
         }
         repo.flush();
+        if (changed && publications != null) {
+            PublicationPort port = publications.getIfAvailable();
+            if (port != null) {
+                port.visibilityChanged();
+            }
+        }
         return current;
     }
 
@@ -448,24 +458,6 @@ public class CoursePortsAdapter extends CourseSupport
             parts.add(identity.courseId() + ":" + identity.contentId());
         }
         return new TakedownImpact(List.copyOf(courses.values()), digest(parts));
-    }
-
-    private String contentDigest(CourseContentEntity content) {
-        List<String> parts = new ArrayList<>();
-        parts.add(content.courseId.toString());
-        parts.add(content.name);
-        parts.add(content.intro == null ? "" : content.intro);
-        for (CourseChapterEntity chapter : repo.chapters(content.id)) {
-            parts.add("c:" + chapter.chapterId + ":" + chapter.seq + ":" + chapter.title);
-        }
-        for (CourseSectionEntity section : repo.sections(content.id)) {
-            parts.add("s:" + section.sectionId + ":" + section.chapterId + ":" + section.seq + ":"
-                    + section.title + ":" + section.bodyMarkdown);
-        }
-        for (CourseBindingEntity binding : repo.bindings(content.id)) {
-            parts.add("b:" + binding.targetType + ":" + binding.targetId + ":" + binding.materialId);
-        }
-        return digest(parts);
     }
 
     private static CoursePorts.Binding binding(CourseBindingEntity binding, SectionContext section) {

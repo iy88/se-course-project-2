@@ -42,34 +42,134 @@ public class CoursePublicationService extends CourseSupport {
             return;
         }
         PublicationPort port = requirePublicationPort();
-        PublicationPort.Receipt receipt = port.lockCurrentReceipt(execution).orElseThrow(() ->
-                CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication attempt is not current."));
-        if (receipt.outcome() == PublicationPort.Outcome.VERIFIED) {
-            activateVerified(execution);
+        Optional<PublicationPort.Receipt> receipt = port.lockCurrentReceipt(execution);
+        if (receipt.isEmpty()) {
+            receipt = port.lockLatestReceipt(candidate);
+        }
+        if (receipt.isEmpty()) {
             return;
         }
-        if (receipt.outcome() == PublicationPort.Outcome.RETRYABLE_FAILURE) {
+        applyLockedReceipt(candidate, receipt.get());
+    }
+
+    @Transactional
+    public boolean applyLatestReceipt(PublicationPort.Candidate candidate) {
+        if (candidate == null || candidate.kind() != PublicationPort.Kind.COURSE) {
+            return false;
+        }
+        return applyLatestLocked(candidate);
+    }
+
+    @Transactional
+    public boolean applyLatestReceipt(UUID contentId) {
+        CoursePublicationEntity publication = repo.publication(contentId).orElse(null);
+        if (publication == null || !"PENDING".equals(publication.status)) {
+            return false;
+        }
+        CourseContentEntity content = repo.content(contentId).orElse(null);
+        if (content == null) {
+            return false;
+        }
+        var candidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE, publication.courseId, contentId,
+                publication.publicationEpoch, freezeDigest(content));
+        return applyLatestLocked(candidate);
+    }
+
+    private boolean applyLatestLocked(PublicationPort.Candidate candidate) {
+        PublicationPort port = requirePublicationPort();
+        Optional<PublicationPort.Receipt> receipt = port.lockLatestReceipt(candidate);
+        if (receipt.isEmpty()) {
+            return false;
+        }
+        applyLockedReceipt(candidate, receipt.get());
+        return true;
+    }
+
+    private void applyLockedReceipt(PublicationPort.Candidate candidate, PublicationPort.Receipt receipt) {
+        PublicationPort.ExecutionKey execution = validatedExecution(candidate, receipt.execution());
+        switch (receipt.outcome()) {
+            case VERIFIED -> applyVerifiedReceipt(execution);
+            case RETRYABLE_FAILURE -> recordRetryableAttempt(execution);
+            case SUPERSEDED -> applySupersededReceipt(execution);
+            case RETRIES_EXHAUSTED -> applyExhaustedReceipt(execution, receipt.failureCode());
+        }
+    }
+
+    private static PublicationPort.ExecutionKey validatedExecution(PublicationPort.Candidate candidate,
+            PublicationPort.ExecutionKey execution) {
+        if (execution == null || !sameCandidate(candidate, execution.candidate())) {
+            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication receipt candidate does not match.");
+        }
+        return execution;
+    }
+
+    private static boolean sameCandidate(PublicationPort.Candidate left, PublicationPort.Candidate right) {
+        return right != null && left.kind() == right.kind() && left.subjectId().equals(right.subjectId())
+                && left.candidateId().equals(right.candidateId())
+                && left.publicationEpoch() == right.publicationEpoch()
+                && Objects.equals(left.inputDigest(), right.inputDigest());
+    }
+
+    private void applyVerifiedReceipt(PublicationPort.ExecutionKey execution) {
+        CoursePublicationEntity publication = repo.publication(execution.candidate().candidateId()).orElse(null);
+        if (publication != null) {
+            if ("VERIFIED".equals(publication.status)) {
+                return;
+            }
+            if (execution.attempt() < publication.attempt) {
+                return;
+            }
+        }
+        CourseContentEntity content = requireCandidateContent(execution);
+        activateLocked(content, execution);
+    }
+
+    private void recordRetryableAttempt(PublicationPort.ExecutionKey execution) {
+        CoursePublicationEntity publication = repo.publication(execution.candidate().candidateId()).orElse(null);
+        if (publication == null || !"PENDING".equals(publication.status)
+                || publication.publicationEpoch != execution.candidate().publicationEpoch()
+                || execution.attempt() < publication.attempt) {
             return;
         }
+        if (execution.attempt() > publication.attempt) {
+            publication.attempt = execution.attempt();
+            publication.updatedAt = Instant.now();
+            repo.flush();
+        }
+    }
+
+    private void applySupersededReceipt(PublicationPort.ExecutionKey execution) {
+        CoursePublicationEntity publication = repo.publication(execution.candidate().candidateId()).orElse(null);
+        if (publication == null || !"PENDING".equals(publication.status)
+                || publication.publicationEpoch != execution.candidate().publicationEpoch()
+                || execution.attempt() < publication.attempt) {
+            return;
+        }
+        if (execution.attempt() > publication.attempt) {
+            publication.attempt = execution.attempt();
+            publication.updatedAt = Instant.now();
+        }
+        markSuperseded(publication);
+    }
+
+    private void applyExhaustedReceipt(PublicationPort.ExecutionKey execution, String failureCode) {
+        PublicationPort.Candidate candidate = execution.candidate();
         CoursePublicationEntity publication = repo.publication(candidate.candidateId()).orElse(null);
         if (publication == null || !"PENDING".equals(publication.status)
-                || publication.attempt != execution.attempt()
-                || publication.publicationEpoch != candidate.publicationEpoch()) {
-            return;
-        }
-        if (receipt.outcome() == PublicationPort.Outcome.SUPERSEDED) {
-            markSuperseded(publication);
+                || publication.publicationEpoch != candidate.publicationEpoch()
+                || execution.attempt() < publication.attempt) {
             return;
         }
         Instant now = Instant.now();
+        publication.attempt = Math.max(publication.attempt, execution.attempt());
         publication.status = "FAILED";
-        publication.failureCode = receipt.failureCode();
+        publication.failureCode = failureCode;
         publication.updatedAt = now;
         repo.course(publication.courseId, true).ifPresent(course -> {
             if (course.publicationEpoch == candidate.publicationEpoch()
                     && Objects.equals(course.currentPublishedContentId, publication.expectedPublishedContentId)) {
                 course.publicationStatus = "FAILED";
-                course.lastPublicationError = receipt.failureCode();
+                course.lastPublicationError = failureCode;
                 course.updatedAt = now;
             }
         });
@@ -78,15 +178,21 @@ public class CoursePublicationService extends CourseSupport {
 
     @Transactional
     public Activation activateVerified(PublicationPort.ExecutionKey execution) {
-        PublicationPort.Candidate candidate = execution.candidate();
         CourseContentEntity content = requireCandidateContent(execution);
         PublicationPort port = requirePublicationPort();
         requireVerifiedReceipt(port, execution);
+        return activateLocked(content, execution);
+    }
+
+    private Activation activateLocked(CourseContentEntity content, PublicationPort.ExecutionKey execution) {
+        PublicationPort.Candidate candidate = execution.candidate();
         prepareDirectory(content);
         requireActivationEvidence(content);
         CourseEntity course = requireLockedCourse(content.courseId);
         CoursePublicationEntity publication = requireLockedPublication(content, course, candidate, execution);
-        return completeActivation(course, content, publication);
+        Activation activation = completeActivation(course, content, publication);
+        requirePublicationPort().visibilityChanged();
+        return activation;
     }
 
     private CourseContentEntity requireCandidateContent(PublicationPort.ExecutionKey execution) {
@@ -103,12 +209,14 @@ public class CoursePublicationService extends CourseSupport {
                 CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
         if ("SUPERSEDED".equals(publication.status)
                 || publication.publicationEpoch != candidate.publicationEpoch()) {
-            markSuperseded(publication);
             throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The candidate is no longer current.");
         }
-        if (publication.attempt != execution.attempt()) {
-            markSuperseded(publication);
-            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication attempt is not current.");
+        if (execution.attempt() < publication.attempt) {
+            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication attempt is stale.");
+        }
+        if (execution.attempt() > publication.attempt) {
+            publication.attempt = execution.attempt();
+            publication.updatedAt = Instant.now();
         }
         if (!"PENDING".equals(publication.status)) {
             throw CourseFailure.conflict("PUBLICATION_NOT_PENDING", "The candidate is not pending publication.");
@@ -131,6 +239,7 @@ public class CoursePublicationService extends CourseSupport {
         if (receipt.outcome() != PublicationPort.Outcome.VERIFIED) {
             throw CourseFailure.conflict("PUBLICATION_NOT_VERIFIED", "The publication is not verified.");
         }
+        validatedExecution(execution.candidate(), receipt.execution());
     }
 
     private void requireActivationEvidence(CourseContentEntity content) {

@@ -158,6 +158,29 @@ public abstract class CourseSupport {
         }
     }
 
+    /** Single deterministic digest for the frozen course input shared by approval and index reads. */
+    String freezeDigest(CourseContentEntity content) {
+        List<String> parts = new ArrayList<>();
+        parts.add(content.courseId.toString());
+        parts.add(content.name);
+        parts.add(content.intro == null ? "" : content.intro);
+        parts.add(content.categoryId == null ? "" : content.categoryId.toString());
+        for (CourseChapterEntity chapter : repo.chapters(content.id)) {
+            parts.add("c:" + chapter.chapterId + ":" + chapter.seq + ":" + chapter.title);
+        }
+        for (CourseSectionEntity section : repo.sections(content.id)) {
+            parts.add("s:" + section.sectionId + ":" + section.chapterId + ":" + section.seq + ":"
+                    + section.title + ":" + section.bodyMarkdown);
+        }
+        for (CourseBindingEntity binding : repo.bindings(content.id)) {
+            parts.add("b:" + binding.targetType + ":" + binding.targetId + ":" + binding.materialId);
+        }
+        for (CourseContentTagEntity tag : repo.contentTags(content.id)) {
+            parts.add("t:" + tag.tagId);
+        }
+        return digest(parts);
+    }
+
     static long pageOffset(int page, int size) {
         return (long) (page - 1) * size;
     }

@@ -86,6 +86,7 @@ test("captures teacher course authoring evidence", async ({ page }) => {
   await expect(page.getByText("小节正文已保存。")).toBeVisible();
   await expect(page.locator(".markdown-material-error")).toContainText("资料嵌入失败");
   await capture(page, "15-user-material-embed-failure");
+  await capture(page, "20-user-material-embed-failure-narrow", narrow);
 
   await page.getByRole("tab", { name: "分类与标签" }).click();
   await expect(page.getByLabel("课程分类")).toBeVisible();
@@ -116,4 +117,31 @@ test("captures teacher publication failure without retry permission", async ({ p
   await expect(page.getByText(/发布失败（INDEX_VERIFICATION_FAILED）/)).toBeVisible();
   await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
   await capture(page, "16-user-publication-failed-no-retry");
+});
+
+test("captures section body conflict evidence", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  await signIn(page);
+  await page.goto("/teacher");
+  await page
+    .locator(".course-row", { hasText: "示例课程" })
+    .getByRole("button", { name: "编辑课程" })
+    .click();
+  await expect(page.getByRole("heading", { name: "示例课程", level: 2 })).toBeVisible();
+  await page.getByRole("tab", { name: "小节正文" }).click();
+  await expect(page.getByLabel("Markdown 源码")).toHaveValue(/欢迎/);
+
+  courses.state.bodies.get(courses.sectionId).bodyMarkdown =
+    '## 同事最新正文\n\n来自另一个编辑会话的内容。\n\n::material{ref="r1"}\n';
+  courses.bumpRevision();
+  await page.getByLabel("Markdown 源码").fill("## 我的本地未保存内容\n\n等待明确合并。");
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText(/草稿已被其他编辑更新，保存已暂停/)).toBeVisible();
+  await expect(page.locator('[aria-label="服务器最新正文"]')).toContainText("同事最新正文");
+  await expect(page.getByRole("button", { name: "保存小节正文" })).toBeDisabled();
+  await capture(page, "18-user-section-conflict");
+  await capture(page, "19-user-section-conflict-narrow", narrow);
 });

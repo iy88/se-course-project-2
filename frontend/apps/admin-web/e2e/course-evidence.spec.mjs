@@ -59,6 +59,8 @@ test("captures admin course review evidence", async ({ page }) => {
   await page.getByRole("button", { name: "详情" }).click();
   await expect(page.locator('section[aria-label="发布状态"]')).toContainText("发布失败");
   await capture(page, "15-admin-publication-failed-retry");
+  await capture(page, "17-admin-publication-failed-narrow", narrow);
+  await page.setViewportSize(desktop);
   await page.getByRole("button", { name: "重试发布" }).click();
   await expect(page.getByText(/已受理发布重试/)).toBeVisible();
   await capture(page, "16-admin-publication-retry-accepted");

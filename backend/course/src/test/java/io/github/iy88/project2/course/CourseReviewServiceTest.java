@@ -187,6 +187,27 @@ class CourseReviewServiceTest {
     }
 
     @Test
+    void retryRejectsNonAdminAndRequiresFailedCandidate() {
+        UUID contentId = UUID.randomUUID();
+        CoursePublicationEntity publication = new CoursePublicationEntity();
+        publication.contentId = contentId;
+        publication.courseId = UUID.randomUUID();
+        publication.status = "FAILED";
+        publication.publicationEpoch = 0;
+        CourseEntity course = new CourseEntity();
+        course.id = publication.courseId;
+        course.publicationEpoch = 0;
+        when(repo.publication(contentId)).thenReturn(Optional.of(publication));
+        when(repo.course(publication.courseId, true)).thenReturn(Optional.of(course));
+        assertThatThrownBy(() -> service.retry(teacher, contentId, "key"))
+                .isInstanceOfSatisfying(CourseFailure.class, failure -> assertThat(failure.status()).isEqualTo(403));
+        publication.status = "PENDING";
+        assertThatThrownBy(() -> service.retry(admin, contentId, "key"))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("CANDIDATE_NOT_RETRYABLE"));
+    }
+
+    @Test
     void withdrawOnlyApplicantAndOnlyOpen() {
         UUID requestId = UUID.randomUUID();
         CourseReviewRequestEntity request = new CourseReviewRequestEntity();

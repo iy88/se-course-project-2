@@ -59,11 +59,11 @@ class CoursePortsAdapterTest {
     }
 
     private CoursePortsAdapter adapter() {
-        return new CoursePortsAdapter(repo, provider(names), provider(materials));
+        return new CoursePortsAdapter(repo, provider(names), provider(materials), provider(null));
     }
 
     private CoursePortsAdapter adapterWithoutAccounts() {
-        return new CoursePortsAdapter(repo, provider(null), provider(materials));
+        return new CoursePortsAdapter(repo, provider(null), provider(materials), provider(null));
     }
 
     private static UUID id(int suffix) {

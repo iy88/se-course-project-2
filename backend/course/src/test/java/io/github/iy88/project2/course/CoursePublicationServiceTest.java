@@ -331,6 +331,130 @@ class CoursePublicationServiceTest {
         assertFailure(() -> service.activateVerified(execution), "BINDING_MATERIAL_NOT_AVAILABLE");
     }
 
+    @Test
+    void activateVerifiedAcceptsNewerLockedAttemptReceipt() {
+        PublicationPort.ExecutionKey second = new PublicationPort.ExecutionKey(candidate, 2L);
+        when(publications.lockCurrentReceipt(second))
+                .thenReturn(Optional.of(receipt(second, PublicationPort.Outcome.VERIFIED, null)));
+        var activation = service.activateVerified(second);
+        assertThat(activation.contentId()).isEqualTo(contentId);
+        assertThat(publication.attempt).isEqualTo(2L);
+        assertThat(publication.status).isEqualTo("VERIFIED");
+        assertThat(course.currentPublishedContentId).isEqualTo(contentId);
+        verify(publications).visibilityChanged();
+    }
+
+    @Test
+    void applyLatestReceiptActivatesAfterAutomaticRetryAdvancesAttempt() {
+        when(publications.lockLatestReceipt(candidate)).thenReturn(
+                Optional.of(receipt(execution, PublicationPort.Outcome.RETRYABLE_FAILURE, "INDEX_RETRY")));
+        assertThat(service.applyLatestReceipt(candidate)).isTrue();
+        assertThat(publication.status).isEqualTo("PENDING");
+        assertThat(course.currentPublishedContentId).isNull();
+
+        PublicationPort.ExecutionKey second = new PublicationPort.ExecutionKey(candidate, 2L);
+        when(publications.lockLatestReceipt(candidate))
+                .thenReturn(Optional.of(receipt(second, PublicationPort.Outcome.VERIFIED, null)));
+        assertThat(service.applyLatestReceipt(candidate)).isTrue();
+        assertThat(publication.attempt).isEqualTo(2L);
+        assertThat(publication.status).isEqualTo("VERIFIED");
+        assertThat(course.currentPublishedContentId).isEqualTo(contentId);
+        assertThat(course.publicationEpoch).isEqualTo(1L);
+        verify(publications).visibilityChanged();
+    }
+
+    @Test
+    void applyReceiptWithOldKeyAppliesLatestVerifiedAttemptAfterAutomaticRetry() {
+        when(publications.lockCurrentReceipt(execution)).thenReturn(Optional.empty());
+        PublicationPort.ExecutionKey second = new PublicationPort.ExecutionKey(candidate, 2L);
+        when(publications.lockLatestReceipt(candidate))
+                .thenReturn(Optional.of(receipt(second, PublicationPort.Outcome.VERIFIED, null)));
+        service.applyReceipt(execution);
+        assertThat(publication.attempt).isEqualTo(2L);
+        assertThat(publication.status).isEqualTo("VERIFIED");
+        assertThat(course.currentPublishedContentId).isEqualTo(contentId);
+    }
+
+    @Test
+    void applyReceiptWithStaleKeyAndNoLatestReceiptLeavesStateUnchanged() {
+        when(publications.lockCurrentReceipt(execution)).thenReturn(Optional.empty());
+        when(publications.lockLatestReceipt(candidate)).thenReturn(Optional.empty());
+        service.applyReceipt(execution);
+        assertThat(publication.status).isEqualTo("PENDING");
+        assertThat(publication.attempt).isEqualTo(1L);
+        assertThat(course.currentPublishedContentId).isNull();
+    }
+
+    @Test
+    void applyLatestReceiptByContentIdBuildsFrozenCandidateAndActivates() {
+        when(publications.lockLatestReceipt(any())).thenAnswer(call -> {
+            PublicationPort.Candidate locked = call.getArgument(0);
+            return Optional.of(receipt(new PublicationPort.ExecutionKey(locked, 2L),
+                    PublicationPort.Outcome.VERIFIED, null));
+        });
+        assertThat(service.applyLatestReceipt(contentId)).isTrue();
+        assertThat(publication.status).isEqualTo("VERIFIED");
+        assertThat(course.currentPublishedContentId).isEqualTo(contentId);
+    }
+
+    @Test
+    void applyLatestReceiptMarksExhaustedAndAllowsManualRetry() {
+        publication.attempt = 3;
+        PublicationPort.ExecutionKey exhaustedKey = new PublicationPort.ExecutionKey(candidate, 4L);
+        when(publications.lockLatestReceipt(candidate)).thenReturn(
+                Optional.of(receipt(exhaustedKey, PublicationPort.Outcome.RETRIES_EXHAUSTED, "INDEX_DOWN")));
+        assertThat(service.applyLatestReceipt(candidate)).isTrue();
+        assertThat(publication.attempt).isEqualTo(4L);
+        assertThat(publication.status).isEqualTo("FAILED");
+        assertThat(publication.failureCode).isEqualTo("INDEX_DOWN");
+        assertThat(course.publicationStatus).isEqualTo("FAILED");
+        assertThat(course.lastPublicationError).isEqualTo("INDEX_DOWN");
+
+        PublicationPort.ExecutionKey manualKey = new PublicationPort.ExecutionKey(candidate, 5L);
+        when(publications.requestRetry(any(), eq("manual-retry"))).thenReturn(manualKey);
+        var reviews = new CourseReviewService(repo, provider(null), provider(null), provider(publications));
+        var admin = new CourseSupport.Actor(UUID.randomUUID(), "ADMIN", true);
+        var accepted = reviews.retry(admin, contentId, "manual-retry");
+        assertThat(accepted.attempt()).isEqualTo(5L);
+        assertThat(publication.status).isEqualTo("PENDING");
+        assertThat(publication.attempt).isEqualTo(5L);
+        assertThat(publication.failureCode).isNull();
+    }
+
+    @Test
+    void staleOldReceiptDoesNotChangePendingOrVerifiedState() {
+        PublicationPort.ExecutionKey late = execution;
+        publication.attempt = 2;
+        publication.status = "VERIFIED";
+        course.currentPublishedContentId = contentId;
+        course.publicationEpoch = 1;
+        when(publications.lockCurrentReceipt(late))
+                .thenReturn(Optional.of(receipt(late, PublicationPort.Outcome.VERIFIED, null)));
+        service.applyReceipt(late);
+        assertThat(publication.status).isEqualTo("VERIFIED");
+        assertThat(publication.attempt).isEqualTo(2L);
+        assertThat(course.currentPublishedContentId).isEqualTo(contentId);
+        verify(publications, org.mockito.Mockito.never()).visibilityChanged();
+
+        publication.status = "PENDING";
+        course.currentPublishedContentId = null;
+        course.publicationEpoch = 0;
+        when(publications.lockCurrentReceipt(late))
+                .thenReturn(Optional.of(receipt(late, PublicationPort.Outcome.RETRIES_EXHAUSTED, "OLD")));
+        service.applyReceipt(late);
+        assertThat(publication.status).isEqualTo("PENDING");
+        assertThat(publication.attempt).isEqualTo(2L);
+        assertThat(course.publicationStatus).isEqualTo("PENDING_PUBLICATION");
+    }
+
+    @Test
+    void applyLatestReceiptReturnsFalseWhenNoCurrentReceiptExists() {
+        publication.status = "PENDING";
+        when(publications.lockLatestReceipt(candidate)).thenReturn(Optional.empty());
+        assertThat(service.applyLatestReceipt(candidate)).isFalse();
+        assertThat(publication.status).isEqualTo("PENDING");
+    }
+
     private static void assertFailure(org.assertj.core.api.ThrowableAssert.ThrowingCallable action, String code) {
         assertThatThrownBy(action).isInstanceOfSatisfying(CourseFailure.class,
                 failure -> assertThat(failure.code()).isEqualTo(code));

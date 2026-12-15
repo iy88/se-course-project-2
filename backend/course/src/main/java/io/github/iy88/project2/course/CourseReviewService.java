@@ -229,7 +229,7 @@ public class CourseReviewService extends CourseSupport {
         CourseContentEntity content = repo.content(contentId).orElseThrow(() ->
                 CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
         PublicationPort.Candidate candidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
-                publication.courseId, contentId, publication.publicationEpoch, digestOf(content));
+                publication.courseId, contentId, publication.publicationEpoch, freezeDigest(content));
         PublicationPort.ExecutionKey execution = port.requestRetry(candidate,
                 idempotencyKey == null || idempotencyKey.isBlank() ? UUID.randomUUID().toString() : idempotencyKey);
         publication.attempt = execution.attempt();
@@ -266,6 +266,10 @@ public class CourseReviewService extends CourseSupport {
         request.reviewerRole = actor.role();
         request.decidedAt = now;
         request.snapshotId = snapshot.id;
+        PublicationPort port = publications.getIfAvailable();
+        if (port != null) {
+            port.visibilityChanged();
+        }
     }
 
     private void approvePublish(Actor actor, CourseReviewRequestEntity request, CourseEntity course) {
@@ -303,7 +307,7 @@ public class CourseReviewService extends CourseSupport {
         PublicationPort port = publications.getIfAvailable();
         if (port != null) {
             port.register(new PublicationPort.Intent(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
-                    course.id, candidateId, course.publicationEpoch, digestOf(candidate)),
+                    course.id, candidateId, course.publicationEpoch, freezeDigest(candidate)),
                     course.currentPublishedContentId, null, null));
         }
     }
@@ -604,25 +608,4 @@ public class CourseReviewService extends CourseSupport {
         return new CourseViews.TaxonomyView(content.revision, category, tags, renameCategory, renameTags);
     }
 
-    private String digestOf(CourseContentEntity content) {
-        List<String> parts = new ArrayList<>();
-        parts.add(content.courseId.toString());
-        parts.add(content.name);
-        parts.add(content.intro == null ? "" : content.intro);
-        parts.add(content.categoryId == null ? "" : content.categoryId.toString());
-        for (CourseChapterEntity chapter : repo.chapters(content.id)) {
-            parts.add("c:" + chapter.chapterId + ":" + chapter.seq + ":" + chapter.title);
-        }
-        for (CourseSectionEntity section : repo.sections(content.id)) {
-            parts.add("s:" + section.sectionId + ":" + section.chapterId + ":" + section.seq + ":"
-                    + section.title + ":" + section.bodyMarkdown);
-        }
-        for (CourseBindingEntity binding : repo.bindings(content.id)) {
-            parts.add("b:" + binding.targetType + ":" + binding.targetId + ":" + binding.materialId);
-        }
-        for (CourseContentTagEntity tag : repo.contentTags(content.id)) {
-            parts.add("t:" + tag.tagId);
-        }
-        return digest(parts);
-    }
 }

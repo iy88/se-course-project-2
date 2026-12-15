@@ -135,6 +135,7 @@ class CoursePersistenceIT {
         assertThat(rejected.maintenanceItemId()).isNotNull();
         verifyMaintenanceFlow(maintenance, teacher, teacher2, admin, rejected.maintenanceItemId());
         UUID candidateOne = publishFirst(reviews, publication, jdbc, admin, teacher, draft);
+        verifyFrozenDigest(ports, context.getBean(PublicationRecorder.class));
         UUID candidateTwo = publishUpdateWithRenames(authoring, reviews, publication, jdbc, admin, teacher, draft,
                 candidateOne);
         verifyTaxonomyAndDirectories(context, authoring, repo, jdbc, teacher, admin, draft);
@@ -311,6 +312,24 @@ class CoursePersistenceIT {
         assertThat(maintenance.history(teacher, itemId, 2, 2).items()).hasSize(2);
         var closed = maintenance.list(admin, "CLOSED", null, 1, 20);
         assertThat(closed.items()).anySatisfy(item -> assertThat(item.itemId()).isEqualTo(itemId));
+    }
+
+    private static void verifyFrozenDigest(CoursePortsAdapter ports, PublicationRecorder recorder) {
+        var intent = recorder.last();
+        assertThat(intent).isNotNull();
+        var execution = new PublicationPort.ExecutionKey(intent.candidate(), 1L);
+        var first = ports.frozenForIndex(execution);
+        var second = ports.frozenForIndex(execution);
+        assertThat(first.identity().courseId()).isEqualTo(intent.candidate().subjectId());
+        assertThat(first.identity().contentId()).isEqualTo(intent.candidate().candidateId());
+        assertThat(first.identity().publicationEpoch()).isEqualTo(intent.candidate().publicationEpoch());
+        assertThat(first.inputDigest()).isEqualTo(intent.candidate().inputDigest());
+        assertThat(second.inputDigest()).isEqualTo(first.inputDigest());
+        assertThat(ports.activeProjection(List.of(intent.candidate().subjectId()), null).courses())
+                .singleElement().satisfies(active -> {
+                    assertThat(active.categoryId()).isNotNull();
+                    assertThat(active.tagIds()).hasSize(2);
+                });
     }
 
     private static UUID publishFirst(CourseReviewService reviews, CoursePublicationService publication,
@@ -653,9 +672,12 @@ class CoursePersistenceIT {
             }
         });
         context.registerBean(MaterialPorts.CourseActivation.class, () -> targets -> Optional.of(List.of()));
+        var recorder = new PublicationRecorder();
+        context.registerBean(PublicationRecorder.class, () -> recorder);
         context.registerBean(PublicationPort.class, () -> new PublicationPort() {
             @Override
             public void register(Intent intent) {
+                recorder.record(intent);
             }
 
             @Override
@@ -670,11 +692,32 @@ class CoursePersistenceIT {
             }
 
             @Override
+            public Optional<Receipt> lockLatestReceipt(Candidate candidate) {
+                return lockCurrentReceipt(new ExecutionKey(candidate, 1L));
+            }
+
+            @Override
+            public void visibilityChanged() {
+            }
+
+            @Override
             public void retire(RetiredScope retiredScope) {
             }
         });
         context.refresh();
         return context;
+    }
+
+    static class PublicationRecorder {
+        private final List<PublicationPort.Intent> intents = new ArrayList<>();
+
+        void record(PublicationPort.Intent intent) {
+            intents.add(intent);
+        }
+
+        PublicationPort.Intent last() {
+            return intents.isEmpty() ? null : intents.getLast();
+        }
     }
 
     private record FlowUsers(UUID teacherId, UUID adminId, CourseSupport.Actor teacher,
