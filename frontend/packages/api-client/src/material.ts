@@ -67,14 +67,8 @@ function idempotencyHeader(key: string | undefined) {
   return key === undefined ? {} : { headers: { "Idempotency-Key": key } };
 }
 
-/**
- * Material lifecycle requests. Every call reuses the shared wrapper so Origin, CSRF and the error
- * shape stay identical to the account screens; the caller supplies an idempotency key where the
- * contract allows one so a repeated click maps to the same material or version.
- */
-export function materialMethods(request: MaterialRequest) {
+function materialQueryMethods(request: MaterialRequest) {
   const materials = "/materials";
-  const versions = "/material-versions";
   return {
     listMyManagedMaterials: (
       page: number,
@@ -126,6 +120,13 @@ export function materialMethods(request: MaterialRequest) {
         },
       );
     },
+  };
+}
+
+function materialAuthoringMethods(request: MaterialRequest) {
+  const materials = "/materials";
+  const versions = "/material-versions";
+  return {
     createMaterial: (body: MaterialCreateBody, idempotencyKey?: string) =>
       request<MaterialCreated>(materials, {
         method: "POST",
@@ -162,6 +163,13 @@ export function materialMethods(request: MaterialRequest) {
         method: "POST",
         ...(body === undefined ? {} : { body }),
       }),
+  };
+}
+
+function materialReviewMethods(request: MaterialRequest) {
+  const materials = "/materials";
+  const versions = "/material-versions";
+  return {
     decideMaterialReview: (versionId: string, body: MaterialReviewDecisionBody) =>
       request<MaterialManagementView>(`/material-reviews/${resourceId(versionId)}/decision`, {
         method: "POST",
@@ -176,32 +184,6 @@ export function materialMethods(request: MaterialRequest) {
       request<MaterialRestrictionView>(`${materials}/${resourceId(materialId)}/restriction`, {
         method: "PUT",
         body,
-      }),
-    requestMaterialTakedown: (materialId: string, body: MaterialTakedownSubmissionBody) =>
-      request<MaterialTakedownAccepted>(
-        `${materials}/${resourceId(materialId)}/takedown-requests`,
-        {
-          method: "POST",
-          body,
-        },
-      ),
-    getMaterialTakedownImpact: (materialId: string, requestId: string) =>
-      request<MaterialTakedownImpact>(
-        `${materials}/${resourceId(materialId)}/takedown-requests/${resourceId(requestId)}/impact`,
-      ),
-    confirmMaterialTakedown: (requestId: string, body: MaterialTakedownConfirmationBody) =>
-      request<MaterialTakedownView>(`/takedown-requests/${resourceId(requestId)}/confirmation`, {
-        method: "POST",
-        body,
-      }),
-    decideMaterialTakedown: (requestId: string, body: MaterialTakedownDecisionBody) =>
-      request<MaterialTakedownDecided>(`/takedown-requests/${resourceId(requestId)}/decisions`, {
-        method: "POST",
-        body,
-      }),
-    withdrawMaterialTakedown: (requestId: string) =>
-      request<MaterialTakedownView>(`/takedown-requests/${resourceId(requestId)}/withdraw`, {
-        method: "POST",
       }),
     getMaterialExtraction: (materialId: string, versionId: string) =>
       request<MaterialExtractionView>(`${materials}/${resourceId(materialId)}/extraction`, {
@@ -229,6 +211,52 @@ export function materialMethods(request: MaterialRequest) {
      */
     previewManagedMaterial: (versionId: string, fileId: string) =>
       `${apiPrefix}${versions}/${resourceId(versionId)}/preview?fileId=${resourceId(fileId)}`,
+  };
+}
+
+function materialTakedownMethods(request: MaterialRequest) {
+  const materials = "/materials";
+  return {
+    requestMaterialTakedown: (materialId: string, body: MaterialTakedownSubmissionBody) =>
+      request<MaterialTakedownAccepted>(
+        `${materials}/${resourceId(materialId)}/takedown-requests`,
+        {
+          method: "POST",
+          body,
+        },
+      ),
+    getMaterialTakedownImpact: (materialId: string, requestId: string) =>
+      request<MaterialTakedownImpact>(
+        `${materials}/${resourceId(materialId)}/takedown-requests/${resourceId(requestId)}/impact`,
+      ),
+    confirmMaterialTakedown: (requestId: string, body: MaterialTakedownConfirmationBody) =>
+      request<MaterialTakedownView>(`/takedown-requests/${resourceId(requestId)}/confirmation`, {
+        method: "POST",
+        body,
+      }),
+    decideMaterialTakedown: (requestId: string, body: MaterialTakedownDecisionBody) =>
+      request<MaterialTakedownDecided>(`/takedown-requests/${resourceId(requestId)}/decisions`, {
+        method: "POST",
+        body,
+      }),
+    withdrawMaterialTakedown: (requestId: string) =>
+      request<MaterialTakedownView>(`/takedown-requests/${resourceId(requestId)}/withdraw`, {
+        method: "POST",
+      }),
+  };
+}
+
+/**
+ * Material lifecycle requests. Every call reuses the shared wrapper so Origin, CSRF and the error
+ * shape stay identical to the account screens; the caller supplies an idempotency key where the
+ * contract allows one so a repeated click maps to the same material or version.
+ */
+export function materialMethods(request: MaterialRequest) {
+  return {
+    ...materialQueryMethods(request),
+    ...materialAuthoringMethods(request),
+    ...materialReviewMethods(request),
+    ...materialTakedownMethods(request),
   };
 }
 
