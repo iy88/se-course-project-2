@@ -4,10 +4,10 @@ import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.search.embedding.ModelCallRepository.Position;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -16,7 +16,7 @@ import java.util.UUID;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-public class ModelUsageService implements ModelUsagePort {
+public class ModelUsageService implements ModelUsagePort, ModelUsagePort.DailyAnalytics {
     private final ModelCallRepository repository;
 
     public ModelUsageService(ModelCallRepository repository) {
@@ -43,7 +43,37 @@ public class ModelUsageService implements ModelUsagePort {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Summary summarize(Filter filter) {
         Instant asOf = repository.asOf();
+        return summarize(asOf, repository.all(filter));
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public SummaryWithDaily summarizeWithDaily(Filter filter) {
+        Instant asOf = repository.asOf();
         List<ModelCall> rows = repository.all(filter);
+        return new SummaryWithDaily(summarize(asOf, rows), dailyBuckets(filter, rows));
+    }
+
+    private static List<DailyBucket> dailyBuckets(Filter filter, List<ModelCall> rows) {
+        Map<Instant, List<ModelCall>> byDay = new HashMap<>();
+        for (ModelCall row : rows) {
+            Instant day = row.startedAt().truncatedTo(ChronoUnit.DAYS);
+            byDay.computeIfAbsent(day, ignored -> new ArrayList<>()).add(row);
+        }
+
+        List<DailyBucket> buckets = new ArrayList<>();
+        Instant from = filter.from();
+        while (from.isBefore(filter.to())) {
+            Instant day = from.truncatedTo(ChronoUnit.DAYS);
+            Instant nextDay = day.plus(1, ChronoUnit.DAYS);
+            Instant to = nextDay.isBefore(filter.to()) ? nextDay : filter.to();
+            buckets.add(new DailyBucket(from, to, totals(byDay.getOrDefault(day, List.of()))));
+            from = to;
+        }
+        return List.copyOf(buckets);
+    }
+
+    private static Summary summarize(Instant asOf, List<ModelCall> rows) {
         Map<String, List<ModelCall>> groups = new TreeMap<>();
         for (ModelCall row : rows) {
             groups.computeIfAbsent(row.provider() + "\u0000" + row.model(), ignored -> new ArrayList<>()).add(row);

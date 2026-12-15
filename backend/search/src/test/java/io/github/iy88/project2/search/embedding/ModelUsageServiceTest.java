@@ -69,6 +69,39 @@ class ModelUsageServiceTest {
     }
 
     @Test
+    void summarizesTheSameFilteredCallsInClippedUtcDailyBuckets() {
+        Instant from = TO.minusSeconds(60);
+        Instant emptyDay = TO.plusSeconds(86_400);
+        Instant lastDay = emptyDay.plusSeconds(86_400);
+        Instant to = lastDay.plusSeconds(60);
+        List<ModelCall> calls = List.of(
+                call("other", ModelUsagePort.Outcome.SUCCEEDED, from, null, 1L, null, 1L),
+                call("model", ModelUsagePort.Outcome.SUCCEEDED, from.minusNanos(1), null, 1L, null, 1L),
+                call("model", ModelUsagePort.Outcome.SUCCEEDED, from, null, 0L, null, 0L),
+                call("model", ModelUsagePort.Outcome.UNKNOWN, TO, null, null, null, null),
+                call("model", ModelUsagePort.Outcome.PREPARED, lastDay, null, null, null, null),
+                call("model", ModelUsagePort.Outcome.SUCCEEDED, to, null, 1L, null, 1L));
+        ModelUsagePort.DailyAnalytics analytics = new ModelUsageService(new MemoryRepository(calls));
+        var result = analytics.summarizeWithDaily(new ModelUsagePort.Filter(from, to, "model", null, null));
+
+        assertThat(result.summary().asOf()).isEqualTo(TO);
+        assertThat(result.summary().byModel()).extracting(ModelUsagePort.ModelTotals::model).containsExactly("model");
+        assertThat(result.summary().totals().sentCount()).isEqualTo(2);
+        assertThat(result.summary().totals().preparedCount()).isEqualTo(1);
+        assertThat(result.daily()).extracting(ModelUsagePort.DailyBucket::bucketFrom)
+                .containsExactly(from, TO, emptyDay, lastDay);
+        assertThat(result.daily()).extracting(ModelUsagePort.DailyBucket::bucketTo)
+                .containsExactly(TO, emptyDay, lastDay, to);
+        assertThat(result.daily()).extracting(bucket -> bucket.totals().sentCount())
+                .containsExactly(1L, 1L, 0L, 0L);
+        assertThat(result.daily()).extracting(bucket -> bucket.totals().knownTotalTokens())
+                .containsExactly(0L, null, null, null);
+        assertThat(result.daily().get(1).totals().unknownUsageCount()).isEqualTo(1);
+        assertThat(result.daily().getLast().totals().preparedCount()).isEqualTo(1);
+        assertThat(result.daily().getLast().totals().unknownUsageCount()).isZero();
+    }
+
+    @Test
     void countsRetriesOnlyOnTheRealRetryCall() {
         UUID first = UUID.randomUUID();
         var retry = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.EMBEDDING,

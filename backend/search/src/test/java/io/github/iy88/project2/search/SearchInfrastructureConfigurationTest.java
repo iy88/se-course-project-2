@@ -4,10 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 
-import io.github.iy88.project2.search.embedding.EmbeddingService;
-import io.github.iy88.project2.search.query.SearchSnapshotStore;
-import io.github.iy88.project2.search.embedding.ModelCallRepository;
+import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.search.embedding.EmbeddingService;
+import io.github.iy88.project2.search.embedding.ModelCallRepository;
+import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,8 @@ class SearchInfrastructureConfigurationTest {
         context(SETTINGS).run(application -> {
             assertThat(application).hasSingleBean(EmbeddingService.class);
             assertThat(application).hasSingleBean(SearchSnapshotStore.class);
+            assertThat(application.getBean(ModelUsagePort.DailyAnalytics.class))
+                    .isSameAs(application.getBean(ModelUsagePort.class));
         });
     }
 
