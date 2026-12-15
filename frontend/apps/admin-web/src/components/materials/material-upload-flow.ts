@@ -28,6 +28,7 @@ export type PanelUploadItem = {
   materialId?: string;
   versionId?: string;
   fileId?: string;
+  uploadContext?: UploadContext;
 };
 
 export type UploadContext = {

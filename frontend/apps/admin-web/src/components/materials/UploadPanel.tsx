@@ -155,6 +155,7 @@ function UploadFields({
             type="radio"
             name="materialMode"
             checked={mode === "new"}
+            disabled={running}
             onChange={() => onMode("new")}
           />
           <span>新建资料</span>
@@ -164,6 +165,7 @@ function UploadFields({
             type="radio"
             name="materialMode"
             checked={mode === "version"}
+            disabled={running}
             onChange={() => onMode("version")}
           />
           <span>为已有资料上传新版本</span>
@@ -172,13 +174,18 @@ function UploadFields({
       {mode === "new" ? (
         <label className="field">
           <span>资料名称（多文件时附加文件名）</span>
-          <input value={baseName} onChange={(event) => onBaseName(event.target.value)} />
+          <input
+            value={baseName}
+            disabled={running}
+            onChange={(event) => onBaseName(event.target.value)}
+          />
         </label>
       ) : (
         <label className="field">
           <span>资料</span>
           <select
             value={materialId ?? ""}
+            disabled={running}
             onChange={(event) => onNavigate({ material: event.target.value || undefined })}
           >
             <option value="">请选择资料</option>
@@ -192,7 +199,11 @@ function UploadFields({
       )}
       <label className="field">
         <span>版本说明</span>
-        <input value={versionNote} onChange={(event) => onVersionNote(event.target.value)} />
+        <input
+          value={versionNote}
+          disabled={running}
+          onChange={(event) => onVersionNote(event.target.value)}
+        />
       </label>
       <FilePicker
         mode={mode}
@@ -246,6 +257,14 @@ export function UploadPanel({
   const fileInput = useRef<HTMLInputElement>(null);
   const hasQueued = queue.items.some((item) => item.stage === "queued");
 
+  function changeMode(next: UploadMode) {
+    if (next === mode || queue.running) return;
+    setMode(next);
+    const hadSelection = queue.items.length > 0;
+    queue.clear();
+    setProblem(hadSelection ? "已切换上传模式，请重新选择文件。" : undefined);
+  }
+
   function chooseFiles(files: File[]) {
     if (files.length === 0) {
       setProblem("请选择要上传的文件。");
@@ -256,7 +275,7 @@ export function UploadPanel({
       return;
     }
     setProblem(undefined);
-    queue.select(files, { mode, materialId, versionNote }, baseName);
+    queue.select(files);
   }
 
   function start() {
@@ -264,12 +283,16 @@ export function UploadPanel({
       setProblem("请填写版本说明。");
       return;
     }
+    if (mode === "version" && queue.items.length > 1) {
+      setProblem("为已有资料上传新版本时一次只能选择一个文件，请重新选择。");
+      return;
+    }
     if (!hasQueued) {
       setProblem("请选择要上传的文件。");
       return;
     }
     setProblem(undefined);
-    void queue.start({ mode, materialId, versionNote });
+    void queue.start({ mode, materialId, versionNote }, baseName);
   }
 
   return (
@@ -280,7 +303,7 @@ export function UploadPanel({
       <p className="panel-hint">上传成功的文件可单独送审；失败项可单独重试，成功项不会重复上传。</p>
       <UploadFields
         mode={mode}
-        onMode={setMode}
+        onMode={changeMode}
         baseName={baseName}
         onBaseName={setBaseName}
         versionNote={versionNote}
@@ -310,7 +333,7 @@ export function UploadPanel({
       </div>
       <UploadQueue
         items={queue.items}
-        onRetry={(item) => void queue.retry(item.id, { mode, materialId, versionNote })}
+        onRetry={(item) => void queue.retry(item.id)}
         onSubmit={(item) => void queue.submit(item.id)}
       />
     </section>
