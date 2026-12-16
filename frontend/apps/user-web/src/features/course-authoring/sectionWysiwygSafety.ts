@@ -6,7 +6,12 @@ import { courseEditorExtensions } from "./courseEditorExtensions";
 import { isAllowedLinkTarget } from "./linkTarget";
 import { parseMaterialLine } from "./materialMarkdown";
 
-export type WysiwygSafety = { safe: true } | { safe: false; reason: string };
+export type WysiwygSafety =
+  | { safe: true }
+  | { safe: false; reason: string; rejectsRawHtml: boolean };
+
+const rawHtmlReason =
+  "正文含有原始 HTML，无法保存。已保留原文，请改用 Markdown，图片、PDF 或附件请用‘插入资料’。";
 
 const markdownManager = new MarkdownManager({
   extensions: resolveExtensions(courseEditorExtensions),
@@ -42,8 +47,8 @@ const unsupportedLabels: Record<string, string> = {
   checkbox: "任务列表",
 };
 
-function fail(reason: string): WysiwygSafety {
-  return { safe: false, reason };
+function fail(reason: string, rejectsRawHtml = false): WysiwygSafety {
+  return { safe: false, reason, rejectsRawHtml };
 }
 
 function tokenProblem(token: MarkdownToken): string | undefined {
@@ -176,19 +181,24 @@ export function checkWysiwygMarkdown(
   markdown: string,
   references: readonly SectionMaterialReference[],
 ): WysiwygSafety {
-  const structure = scanSourceStructure(markdown);
-  if ("reason" in structure) return fail(structure.reason);
-  const referenceIds = references.map((reference) => reference.referenceId);
-  if (!hasOnlyUniqueIds(referenceIds)) {
-    return fail("资料引用列表中存在重复引用标识，已保留原文并使用源码编辑。");
-  }
-  if (markdown.trim() === "") {
-    if (structure.markerIds.length === 0 && referenceIds.length === 0) return { safe: true };
-    return fail("当前正文的资料标记与资料引用列表不一致，已保留原文并使用源码编辑。");
-  }
   try {
-    const tokens = markdownManager.instance.lexer(markdown) as MarkdownToken[];
-    for (const token of tokens) {
+    const tokens = markdownManager.instance.lexer(markdown);
+    let rawHtml = false;
+    markdownManager.instance.walkTokens(tokens, (token) => {
+      if (token.type === "html") rawHtml = true;
+    });
+    if (rawHtml) return fail(rawHtmlReason, true);
+    const structure = scanSourceStructure(markdown);
+    if ("reason" in structure) return fail(structure.reason);
+    const referenceIds = references.map((reference) => reference.referenceId);
+    if (!hasOnlyUniqueIds(referenceIds)) {
+      return fail("资料引用列表中存在重复引用标识，已保留原文并使用源码编辑。");
+    }
+    if (markdown.trim() === "") {
+      if (structure.markerIds.length === 0 && referenceIds.length === 0) return { safe: true };
+      return fail("当前正文的资料标记与资料引用列表不一致，已保留原文并使用源码编辑。");
+    }
+    for (const token of tokens as MarkdownToken[]) {
       const problem = tokenProblem(token);
       if (problem) {
         return fail(

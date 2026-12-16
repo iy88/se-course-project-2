@@ -84,6 +84,10 @@ type EditorInput = {
   onRefresh: () => Promise<unknown>;
 };
 
+type EditingInput = Pick<EditorInput, "courseId" | "sectionId" | "onSaved"> & {
+  wysiwygSafety: WysiwygSafety;
+};
+
 function sameReferences(
   left: SectionMaterialReference[],
   right: SectionMaterialReference[],
@@ -426,7 +430,7 @@ function insertNewReference(
 }
 
 function useBodyEditing(
-  { courseId, sectionId, onSaved }: EditorInput,
+  { courseId, sectionId, onSaved, wysiwygSafety }: EditingInput,
   state: BodyState,
   conflictApi: ConflictApi,
   notices: BodyNotices,
@@ -437,6 +441,11 @@ function useBodyEditing(
   async function save() {
     const revision = state.loadedRevision;
     if (busy || conflictApi.conflict || revision === null) return;
+    if (!wysiwygSafety.safe && wysiwygSafety.rejectsRawHtml) {
+      notices.setError("保存已取消：请先按提示修正源码中的原始 HTML，未保存内容已保留。");
+      notices.setStatus("");
+      return;
+    }
     setBusy(true);
     notices.setError("");
     notices.setStatus("");
@@ -505,6 +514,10 @@ export type SectionBodyEditorModel = EditorActions;
 export function useSectionBodyEditor(input: EditorInput): SectionBodyEditorModel {
   const state = useBodyState(input.courseId, input.sectionId, input.draft);
   const notices = useBodyNotices();
+  const wysiwygSafety = useMemo(
+    () => checkWysiwygMarkdown(state.bodyMarkdown, state.references),
+    [state.bodyMarkdown, state.references],
+  );
   const conflictApi = useBodyConflictState(
     input.courseId,
     input.sectionId,
@@ -512,12 +525,8 @@ export function useSectionBodyEditor(input: EditorInput): SectionBodyEditorModel
     input.onRefresh,
     notices,
   );
-  const editing = useBodyEditing(input, state, conflictApi, notices);
+  const editing = useBodyEditing({ ...input, wysiwygSafety }, state, conflictApi, notices);
   const [requestedMode, setRequestedMode] = useState<BodyEditorMode>("wysiwyg");
-  const wysiwygSafety = useMemo(
-    () => checkWysiwygMarkdown(state.bodyMarkdown, state.references),
-    [state.bodyMarkdown, state.references],
-  );
   const mode: BodyEditorMode =
     requestedMode === "wysiwyg" && !wysiwygSafety.safe ? "source" : requestedMode;
   const setMode = useCallback(

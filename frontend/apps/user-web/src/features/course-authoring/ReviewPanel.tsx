@@ -22,17 +22,40 @@ const reviewStatusLabels: Record<CourseReviewRequestView["status"], string> = {
   WITHDRAWN: "已撤回",
 };
 
+const dateTimeFormat = new Intl.DateTimeFormat("zh-CN", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function formatDateTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : dateTimeFormat.format(date);
+}
+
 function ReviewStatusSummary({ draft, revision }: { draft: CourseDraftView; revision: number }) {
   return (
     <dl className="detail">
-      <div className="detail-row">
-        <dt>上线状态</dt>
-        <dd>
-          {draft.published
-            ? `已上线（内容版本 ${draft.published.publishedContentId}，${draft.published.publishedAt}）`
-            : "尚未上线"}
-        </dd>
-      </div>
+      {draft.published ? (
+        <>
+          <div className="detail-row">
+            <dt>上线状态</dt>
+            <dd>已上线</dd>
+          </div>
+          <div className="detail-row">
+            <dt>上线时间</dt>
+            <dd>
+              <time dateTime={draft.published.publishedAt}>
+                {formatDateTime(draft.published.publishedAt)}
+              </time>
+            </dd>
+          </div>
+        </>
+      ) : (
+        <div className="detail-row">
+          <dt>上线状态</dt>
+          <dd>尚未上线</dd>
+        </div>
+      )}
       <div className="detail-row">
         <dt>当前草稿版本</dt>
         <dd>{revision}</dd>

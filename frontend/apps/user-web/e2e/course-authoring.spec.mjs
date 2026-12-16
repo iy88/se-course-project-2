@@ -1,14 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createCourseAuthoringDouble } from "./support/course-authoring-api.mjs";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
-
-async function signIn(page, email = "teacher@example.test") {
-  await page.goto("/login");
-  await page.getByLabel("邮箱").fill(email);
-  await page.getByLabel("密码").fill("mock-pass-1234");
-  await page.getByRole("button", { name: "登录", exact: true }).click();
-  await page.waitForURL(/\/dashboard$/);
-}
+import { chooseMaterial, showSource, signIn } from "./support/course-editor.mjs";
 
 async function openCourse(page, name) {
   await page.goto("/teacher");
@@ -27,25 +20,8 @@ async function openSectionWorkspace(page) {
   await showSource(page);
 }
 
-async function showSource(page) {
-  const sourceButton = page.getByRole("button", { name: "源码", exact: true });
-  await expect(sourceButton).toBeVisible();
-  await sourceButton.click();
-  await expect(page.getByLabel("Markdown 源码")).toBeVisible();
-}
-
 function courseTree(page) {
   return page.getByRole("navigation", { name: "章节目录" });
-}
-
-async function chooseMaterial(page, fileName) {
-  await page.getByRole("button", { name: "插入资料" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
-  await dialog
-    .locator(".picker-row", { hasText: fileName })
-    .getByRole("button", { name: "选择" })
-    .click();
 }
 
 test("列表、创建课程与草稿各编辑区可用", async ({ page }) => {
@@ -88,10 +64,9 @@ test("列表、创建课程与草稿各编辑区可用", async ({ page }) => {
   await openSectionWorkspace(page);
   const markdown = page.getByLabel("Markdown 源码");
   await expect(markdown).toHaveValue(/欢迎/);
-  await markdown.fill('## 欢迎\n\n<script>alert(1)</script>\n\n- 条目一\n\n::material{ref="r1"}\n');
+  await markdown.fill('## 欢迎\n\n- 条目一\n\n::material{ref="r1"}\n');
   await page.getByRole("button", { name: "预览" }).click();
-  await expect(page.locator(".markdown-preview")).toContainText("<script>alert(1)</script>");
-  await expect(page.locator(".markdown-preview script")).toHaveCount(0);
+  await expect(page.locator(".markdown-preview")).toContainText("条目一");
   await expect(page.locator(".markdown-material-card")).toContainText("图片");
   await page.getByRole("button", { name: "保存小节正文" }).click();
   await expect(page.getByText("小节正文已保存。")).toBeVisible();
@@ -808,6 +783,16 @@ test("已上线课程可提交并撤回下线申请", async ({ page }) => {
   await openCourse(page, "已上线课程");
 
   await page.getByRole("tab", { name: "审核与发布" }).click();
+  await expect(page.locator(".detail-row", { hasText: "上线状态" })).toContainText("已上线");
+  const publishedTime = page.locator(".detail-row", { hasText: "上线时间" });
+  await expect(publishedTime.locator("time")).toHaveAttribute("datetime", "2026-12-10T02:00:00Z");
+  const localizedTime = await publishedTime.locator("time").innerText();
+  expect(localizedTime).not.toBe("2026-12-10T02:00:00Z");
+  expect(localizedTime).not.toMatch(/T\d{2}:\d{2}/u);
+  expect(localizedTime).toMatch(/2026/u);
+  const reviewBodyText = await page.locator("body").innerText();
+  expect(reviewBodyText).not.toContain("99999999-9999-4999-8999-999999999991");
+  expect(reviewBodyText).not.toContain("内容版本");
   await page.getByLabel("下线原因").fill("内容过时");
   await page.getByRole("button", { name: "提交下线申请" }).click();
   await expect(page.getByText("下线申请已提交。")).toBeVisible();

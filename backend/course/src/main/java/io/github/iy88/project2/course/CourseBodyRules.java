@@ -6,21 +6,24 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.commonmark.node.HtmlBlock;
+import org.commonmark.node.HtmlInline;
+import org.commonmark.node.Node;
+import org.commonmark.parser.Parser;
 
 /** Markdown safety and material reference marker validation for course section bodies. */
 final class CourseBodyRules {
     private static final Pattern BASE64 = Pattern.compile("[A-Za-z0-9+/]{200,}={0,2}");
     private static final Pattern SIGNED_URL = Pattern.compile("(?i)X-Amz-Signature|(?i)signature=.{20,}");
-    private static final Pattern HTML_TAG = Pattern.compile("<[A-Za-z!/]");
     private static final Pattern REFERENCE_MARKER = Pattern.compile("::material\\{ref=\"([^\"]*)\"\\}");
+    private static final Parser MARKDOWN_PARSER = Parser.builder().build();
 
     private CourseBodyRules() {
     }
 
     static void validateMarkdown(String body) {
         String lower = body.toLowerCase(Locale.ROOT);
-        if (lower.contains("<iframe") || lower.contains("<script") || lower.contains("javascript:")
-                || lower.contains("vbscript:") || lower.contains("data:")) {
+        if (lower.contains("javascript:") || lower.contains("vbscript:") || lower.contains("data:")) {
             throw CourseFailure.invalidInput("INVALID_MARKDOWN", "Unsupported markup in section body.");
         }
         if (BASE64.matcher(body).find()) {
@@ -29,9 +32,18 @@ final class CourseBodyRules {
         if (SIGNED_URL.matcher(body).find()) {
             throw CourseFailure.invalidInput("INVALID_MARKDOWN", "Signed URLs are not allowed.");
         }
-        if (HTML_TAG.matcher(body).find()) {
+        if (containsRawHtml(MARKDOWN_PARSER.parse(body))) {
             throw CourseFailure.invalidInput("INVALID_MARKDOWN", "Raw HTML is not allowed.");
         }
+    }
+
+    private static boolean containsRawHtml(Node node) {
+        for (Node child = node.getFirstChild(); child != null; child = child.getNext()) {
+            if (child instanceof HtmlInline || child instanceof HtmlBlock || containsRawHtml(child)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static void validateReferenceMarkers(String body, Set<UUID> referenceIds) {
