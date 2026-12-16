@@ -11797,6 +11797,17 @@
           },
           "message": {
             "type": "string"
+          },
+          "failureCode": {
+            "description": "Optional diagnostic code for PUBLICATION_FAILED. Clients display a localized reason or a generic fallback.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false

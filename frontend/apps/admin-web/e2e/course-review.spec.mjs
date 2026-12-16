@@ -25,14 +25,14 @@ function expectNonAdminRetryDenied(reviews) {
   expect(denied.json.code).toBe("FORBIDDEN");
 }
 
-async function expectPublicationFailure(page, reviews, failureCode) {
+async function expectPublicationFailure(page, reviews, failureCode, reason) {
   const server = await mockAdminApi(page, { invitations: reviews });
   server.signInAs("ADMIN");
   await page.goto("/courses");
   await page.getByRole("button", { name: "详情" }).click();
   const status = page.locator('section[aria-label="发布状态"]');
   await expect(status).toHaveCount(1);
-  await expect(status).toContainText("课程发布失败，请重试发布");
+  await expect(status).toContainText(`课程发布失败。${reason}请检查相关服务后重试发布。`);
   const bodyText = await page.locator("body").innerText();
   expect(bodyText).not.toContain(failureCode);
   expect(bodyText).not.toContain("发布失败（");
@@ -122,13 +122,34 @@ test.describe("管理端课程发布", () => {
   test("已知发布失败码仅管理员可重试且整页不泄露原始码", async ({ page }) => {
     const reviews = createCourseReviewDouble();
     reviews.setPublicationFailed("INDEX_VERIFICATION_FAILED");
-    await expectPublicationFailure(page, reviews, "INDEX_VERIFICATION_FAILED");
+    await expectPublicationFailure(
+      page,
+      reviews,
+      "INDEX_VERIFICATION_FAILED",
+      "课程搜索索引未通过核验。",
+    );
   });
 
   test("未知发布失败码仅管理员可重试且整页不泄露原始码", async ({ page }) => {
     const reviews = createCourseReviewDouble();
     reviews.setPublicationFailed("UNKNOWN_INDEX_FAILURE");
-    await expectPublicationFailure(page, reviews, "UNKNOWN_INDEX_FAILURE");
+    await expectPublicationFailure(
+      page,
+      reviews,
+      "UNKNOWN_INDEX_FAILURE",
+      "暂时无法确定具体原因。",
+    );
+  });
+
+  test("搜索依赖不可用时按结构化字段显示原因", async ({ page }) => {
+    const reviews = createCourseReviewDouble();
+    reviews.setPublicationFailed("INDEX_DEPENDENCY_UNAVAILABLE");
+    await expectPublicationFailure(
+      page,
+      reviews,
+      "INDEX_DEPENDENCY_UNAVAILABLE",
+      "生成课程搜索索引所需的服务暂时不可用。",
+    );
   });
 
   test("发布等待核验与候选作废只显示固定中文状态且不提供重试", async ({ page }) => {
@@ -171,7 +192,9 @@ test.describe("管理端课程发布", () => {
     await page.getByRole("button", { name: "详情" }).click();
     const status = page.locator('section[aria-label="发布状态"]');
     await expect(status).toHaveCount(1);
-    await expect(status).toContainText("课程发布失败，请重试发布");
+    await expect(status).toContainText(
+      "课程发布失败。暂时无法确定具体原因。请检查相关服务后重试发布。",
+    );
     const decision = page.locator('section[aria-label="审核决定"]');
     await expect(decision).toContainText("资料绑定检查通过。");
     await expect(decision).not.toContainText("PUBLICATION_FAILED");

@@ -1,3 +1,4 @@
+import { publicationFailureReason } from "@project2/ui/publication-failure";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { protectedQueryKey } from "../../identity";
@@ -5,22 +6,19 @@ import type { CourseReviewRequestView, PublicationRetryAccepted } from "./api";
 import { courseReviewApi } from "./api";
 import { courseReviewErrorMessage } from "./messages";
 
-type PublicationPrecheck = "PUBLICATION_FAILED" | "PUBLICATION_PENDING" | "PUBLICATION_SUPERSEDED";
+type Precheck = NonNullable<CourseReviewRequestView["precheck"]>[number];
 
-const publicationMessages: Record<PublicationPrecheck, string> = {
-  PUBLICATION_FAILED: "课程发布失败，请重试发布",
-  PUBLICATION_PENDING: "课程发布正在等待核验，请稍后查看发布状态。",
-  PUBLICATION_SUPERSEDED: "发布候选已作废，请调整草稿后重新送审。",
-};
-
-function findPublicationPrecheck(
-  request: CourseReviewRequestView,
-): PublicationPrecheck | undefined {
-  const item = request.precheck?.find((entry) =>
-    ["PUBLICATION_FAILED", "PUBLICATION_PENDING", "PUBLICATION_SUPERSEDED"].includes(entry.code),
-  );
-  if (!item) return undefined;
-  return item.code as PublicationPrecheck;
+function publicationMessage(precheck: Precheck, canRetry: boolean) {
+  switch (precheck.code) {
+    case "PUBLICATION_FAILED":
+      return `课程发布失败。${publicationFailureReason(precheck.failureCode)}${canRetry ? "请检查相关服务后重试发布。" : "请刷新页面查看最新状态。"}`;
+    case "PUBLICATION_PENDING":
+      return "课程发布正在等待核验，请稍后查看发布状态。";
+    case "PUBLICATION_SUPERSEDED":
+      return "发布候选已作废，请调整草稿后重新送审。";
+    default:
+      return null;
+  }
 }
 
 function RetryResult({ accepted }: { accepted: PublicationRetryAccepted }) {
@@ -37,7 +35,7 @@ function RetryControls({
   precheck,
 }: {
   request: CourseReviewRequestView;
-  precheck: PublicationPrecheck;
+  precheck: Precheck;
 }) {
   const queryClient = useQueryClient();
   const [idempotencyKey] = useState(() => crypto.randomUUID());
@@ -52,29 +50,24 @@ function RetryControls({
       });
     },
   });
-  const canRetry = precheck === "PUBLICATION_FAILED" && Boolean(request.publishedContentId);
+  const canRetry = precheck.code === "PUBLICATION_FAILED" && Boolean(request.publishedContentId);
   return (
     <section className="review-section" aria-label="发布状态">
       <h3>发布状态</h3>
-      <p className={precheck === "PUBLICATION_PENDING" ? "notice" : "notice notice-error"}>
-        {publicationMessages[precheck]}
+      <p className={precheck.code === "PUBLICATION_PENDING" ? "notice" : "notice notice-error"}>
+        {publicationMessage(precheck, canRetry)}
       </p>
       {canRetry ? (
-        <>
-          <p className="muted">
-            仅管理员可重试同一有效失败候选；教师端只显示失败状态，不提供重试操作。
-          </p>
-          <div className="actions">
-            <button
-              type="button"
-              className="button button-primary"
-              disabled={mutation.isPending}
-              onClick={() => mutation.mutate()}
-            >
-              {mutation.isPending ? "正在提交重试…" : "重试发布"}
-            </button>
-          </div>
-        </>
+        <div className="actions">
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={mutation.isPending}
+            onClick={() => mutation.mutate()}
+          >
+            {mutation.isPending ? "正在提交重试…" : "重试发布"}
+          </button>
+        </div>
       ) : null}
       {mutation.isError ? (
         <p className="notice notice-error" role="alert">
@@ -87,7 +80,9 @@ function RetryControls({
 }
 
 export function PublicationStatusSection({ request }: { request: CourseReviewRequestView }) {
-  const precheck = findPublicationPrecheck(request);
+  const precheck = request.precheck?.find((entry) =>
+    ["PUBLICATION_FAILED", "PUBLICATION_PENDING", "PUBLICATION_SUPERSEDED"].includes(entry.code),
+  );
   if (!precheck) return null;
   return <RetryControls request={request} precheck={precheck} />;
 }

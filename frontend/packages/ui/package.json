@@ -9,6 +9,7 @@
     "./shell": "./src/shell.tsx",
     "./shell.css": "./src/shell.css",
     "./site-footer": "./src/site-footer.tsx",
+    "./publication-failure": "./src/publication-failure.ts",
     "./course-markdown": "./src/course-markdown.tsx",
     "./course-markdown.css": "./src/course-markdown.css"
   },

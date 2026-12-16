@@ -173,17 +173,30 @@ class CourseReviewServiceTest {
         when(repo.request(requestId, false)).thenReturn(Optional.of(request));
         when(repo.publication(candidateId)).thenReturn(Optional.of(publication));
         when(repo.latestSnapshot(request.courseId)).thenReturn(Optional.empty());
-        assertThat(service.detail(requestId).request().precheck())
+        List<CourseViews.Precheck> failedPrechecks = service.detail(requestId).request().precheck();
+        assertThat(failedPrechecks)
                 .extracting(CourseViews.Precheck::code)
                 .contains("PUBLICATION_FAILED", "BINDING_MATERIAL_CHECK_DEFERRED");
-        publication.status = "PENDING";
-        assertThat(service.detail(requestId).request().precheck())
-                .extracting(CourseViews.Precheck::code)
-                .contains("PUBLICATION_PENDING");
-        publication.status = "SUPERSEDED";
-        assertThat(service.detail(requestId).request().precheck())
-                .extracting(CourseViews.Precheck::code)
-                .contains("PUBLICATION_SUPERSEDED");
+        assertThat(failedPrechecks).allSatisfy(precheck -> {
+            assertThat(precheck.message()).isNotBlank().doesNotContain("INDEX_FAILED");
+            if ("PUBLICATION_FAILED".equals(precheck.code())) {
+                assertThat(precheck.failureCode()).isEqualTo("INDEX_FAILED");
+            } else {
+                assertThat(precheck.failureCode()).isNull();
+            }
+        });
+        for (String status : List.of("PENDING", "SUPERSEDED", "FAILED")) {
+            publication.status = status;
+            if ("FAILED".equals(status)) {
+                publication.failureCode = null;
+            }
+            List<CourseViews.Precheck> checks = service.detail(requestId).request().precheck();
+            assertThat(checks).extracting(CourseViews.Precheck::code).contains("PUBLICATION_" + status);
+            assertThat(checks).allSatisfy(precheck -> {
+                assertThat(precheck.failureCode()).isNull();
+                assertThat(precheck.message()).isNotBlank().doesNotContain("INDEX_FAILED", "null");
+            });
+        }
     }
 
     @Test

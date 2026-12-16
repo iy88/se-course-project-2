@@ -2595,6 +2595,8 @@ export interface components {
         CourseReviewPrecheck: {
             code: string;
             message: string;
+            /** @description Optional diagnostic code for PUBLICATION_FAILED. Clients display a localized reason or a generic fallback. */
+            failureCode?: string | null;
         };
         CourseReviewRequestView: {
             /** Format: uuid */

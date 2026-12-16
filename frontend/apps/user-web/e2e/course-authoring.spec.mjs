@@ -545,37 +545,28 @@ test("资料嵌入失败与受限资料提示", async ({ page }) => {
   await expect(page.getByText("资料已限制关联，不能新增绑定。")).toBeVisible();
 });
 
-test("教师端已知发布失败码只显示中文提示且没有重试入口", async ({ page }) => {
-  const account = createAccountDouble();
-  await account.attach(page);
-  const courses = createCourseAuthoringDouble();
-  courses.setPublicationFailed("INDEX_VERIFICATION_FAILED");
-  await courses.attach(page);
-  await signIn(page);
-  await openCourse(page, "已上线课程");
-  await page.getByRole("tab", { name: "审核与发布" }).click();
-  await expect(page.getByText("课程发布失败，请联系管理员处理")).toBeVisible();
-  const bodyText = await page.locator("body").innerText();
-  expect(bodyText).not.toContain("INDEX_VERIFICATION_FAILED");
-  expect(bodyText).not.toContain("发布失败（");
-  await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
-});
-
-test("教师端未知发布失败码只显示中文提示且没有重试入口", async ({ page }) => {
-  const account = createAccountDouble();
-  await account.attach(page);
-  const courses = createCourseAuthoringDouble();
-  courses.setPublicationFailed("UNKNOWN_INDEX_FAILURE");
-  await courses.attach(page);
-  await signIn(page);
-  await openCourse(page, "已上线课程");
-  await page.getByRole("tab", { name: "审核与发布" }).click();
-  await expect(page.getByText("课程发布失败，请联系管理员处理")).toBeVisible();
-  const bodyText = await page.locator("body").innerText();
-  expect(bodyText).not.toContain("UNKNOWN_INDEX_FAILURE");
-  expect(bodyText).not.toContain("INDEX_");
-  await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
-});
+for (const [code, reason] of [
+  ["INDEX_VERIFICATION_FAILED", "课程搜索索引未通过核验。"],
+  ["INDEX_EXECUTION_FAILED", "课程搜索索引构建失败。"],
+  ["INDEX_NOT_VERIFIED", "暂时无法确认课程搜索索引的核验结果。"],
+  ["EMBEDDING_TIMEOUT", "处理课程内容时，语义分析服务响应超时。"],
+  ["UNKNOWN_INDEX_FAILURE", "暂时无法确定具体原因。"],
+  [null, "暂时无法确定具体原因。"],
+]) {
+  test(`教师端发布失败显示中文原因且没有重试入口：${code ?? "无失败码"}`, async ({ page }) => {
+    const account = createAccountDouble();
+    await account.attach(page);
+    const courses = createCourseAuthoringDouble();
+    courses.setPublicationFailed(code);
+    await courses.attach(page);
+    await signIn(page);
+    await openCourse(page, "已上线课程");
+    await page.getByRole("tab", { name: "审核与发布" }).click();
+    await expect(page.getByRole("alert")).toHaveText(`课程发布失败。${reason}请联系管理员处理。`);
+    await expect(page.locator("body")).not.toContainText(code ?? "null");
+    await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+  });
+}
 
 test("教师预检查列表不重复展示发布状态项", async ({ page }) => {
   const account = createAccountDouble();

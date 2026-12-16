@@ -71,7 +71,11 @@ public final class CourseViews {
 
     public record ReviewHandoff(UUID itemId, AccountSummary assignee, String requirement) { }
 
-    public record Precheck(String code, String message) { }
+    public record Precheck(String code, String message, String failureCode) {
+        public Precheck(String code, String message) {
+            this(code, message, null);
+        }
+    }
 
     public record ReviewQueuePage(List<ReviewRequestView> items, int page, int size, long total) { }
 

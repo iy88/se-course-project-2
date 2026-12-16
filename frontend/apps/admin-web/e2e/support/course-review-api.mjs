@@ -413,7 +413,8 @@ export function createCourseReviewDouble() {
         precheck: [
           {
             code: "PUBLICATION_FAILED",
-            message: `发布失败（${failureCode}），管理员可重试同一候选。`,
+            message: "课程发布失败。",
+            failureCode,
           },
         ],
       };

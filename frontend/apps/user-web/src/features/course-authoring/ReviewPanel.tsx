@@ -1,3 +1,4 @@
+import { publicationFailureReason } from "@project2/ui/publication-failure";
 import { useState } from "react";
 import {
   courseAuthoringApi,
@@ -45,7 +46,7 @@ function PublicationNotice({ publication }: { publication: CourseDraftView["publ
   if (publication.status === "FAILED") {
     return (
       <p className="notice notice-error" role="alert">
-        课程发布失败，请联系管理员处理
+        课程发布失败。{publicationFailureReason(publication.failureCode)}请联系管理员处理。
       </p>
     );
   }

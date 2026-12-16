@@ -547,8 +547,7 @@ public class CourseReviewService extends CourseSupport {
         repo.publication(request.publicationContentId).ifPresent(publication -> {
             if ("FAILED".equals(publication.status)) {
                 prechecks.add(new CourseViews.Precheck("PUBLICATION_FAILED",
-                        "发布失败（" + (publication.failureCode == null ? "未知原因" : publication.failureCode)
-                                + "），管理员可重试同一候选。"));
+                        "发布失败，管理员可重试同一候选。", publication.failureCode));
             } else if ("PENDING".equals(publication.status)) {
                 prechecks.add(new CourseViews.Precheck("PUBLICATION_PENDING", "候选已批准，正在等待发布核验。"));
             } else if ("SUPERSEDED".equals(publication.status)) {

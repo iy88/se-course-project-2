@@ -141,11 +141,16 @@ test("captures teacher publication failure without retry permission", async ({ p
   await page.goto("/teacher");
   await openCourse(page, "已上线课程");
   await page.getByRole("tab", { name: "审核与发布" }).click();
-  await expect(page.getByText("课程发布失败，请联系管理员处理")).toBeVisible();
+  await expect(
+    page.getByText("课程发布失败。课程搜索索引未通过核验。请联系管理员处理。"),
+  ).toBeVisible();
   const bodyText = await page.locator("body").innerText();
   expect(bodyText).not.toContain("INDEX_VERIFICATION_FAILED");
   await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
   await capture(page, "16-user-publication-failed-no-retry");
+  await page
+    .getByRole("alert")
+    .screenshot({ path: resolve(outputDirectory, "user-failure-reason.png") });
 });
 
 test("captures teacher unknown publication failure without code leakage", async ({ page }) => {
@@ -158,7 +163,9 @@ test("captures teacher unknown publication failure without code leakage", async 
   await page.goto("/teacher");
   await openCourse(page, "已上线课程");
   await page.getByRole("tab", { name: "审核与发布" }).click();
-  await expect(page.getByText("课程发布失败，请联系管理员处理")).toBeVisible();
+  await expect(
+    page.getByText("课程发布失败。暂时无法确定具体原因。请联系管理员处理。"),
+  ).toBeVisible();
   const bodyText = await page.locator("body").innerText();
   expect(bodyText).not.toContain("UNKNOWN_INDEX_FAILURE");
   await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
