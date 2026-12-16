@@ -1,6 +1,7 @@
 package io.github.iy88.project2.account.maintenance;
 
 import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
+import io.github.iy88.project2.account.profile.AccountAvatarMessaging;
 import io.github.iy88.project2.account.verification.AccountVerificationMessaging;
 import io.github.iy88.project2.course.publication.CoursePublicationMessaging;
 import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
@@ -21,13 +22,16 @@ final class AccountNotificationBridge implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(AccountNotificationBridge.class);
 
     private final AccountVerificationMessaging verification;
+    private final AccountAvatarMessaging avatarCleanup;
     private final PendingAdminInvitations adminInvitations;
     private final CoursePublicationMessaging coursePublication;
     private final PostgresNotificationListener listener;
 
     AccountNotificationBridge(DataSource dataSource, AccountVerificationMessaging verification,
-            PendingAdminInvitations adminInvitations, CoursePublicationMessaging coursePublication) {
+            AccountAvatarMessaging avatarCleanup, PendingAdminInvitations adminInvitations,
+            CoursePublicationMessaging coursePublication) {
         this.verification = verification;
+        this.avatarCleanup = avatarCleanup;
         this.adminInvitations = adminInvitations;
         this.coursePublication = coursePublication;
         listener = new PostgresNotificationListener(dataSource, Map.of(
@@ -38,6 +42,7 @@ final class AccountNotificationBridge implements AutoCloseable {
     @EventListener(ApplicationReadyEvent.class)
     void start() {
         verification.startConsumer();
+        avatarCleanup.startConsumer();
         listener.start();
         // Catch up work committed before the listener connected or while the process was down.
         catchUp();
@@ -45,11 +50,13 @@ final class AccountNotificationBridge implements AutoCloseable {
 
     void outboxChanged() {
         runIsolated("account outbox publish", verification::publishImmediately);
+        runIsolated("avatar cleanup", avatarCleanup::publishImmediately);
         runIsolated("course outbox publish", coursePublication::publishImmediately);
     }
 
     void catchUp() {
         runIsolated("account verification catch-up", verification::publishImmediately);
+        runIsolated("avatar cleanup", avatarCleanup::publishImmediately);
         runIsolated("admin invitation catch-up", adminInvitations::enqueueOne);
         runIsolated("course publication catch-up", coursePublication::publishImmediately);
     }

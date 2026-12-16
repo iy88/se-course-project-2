@@ -28,13 +28,15 @@ public class AvatarUploads {
     private final OwnAccountProfile profiles;
     private final EntityManager em;
     private final AccountAvatarCleanupRepository cleanupRows;
+    private final AccountAvatarCleanupTasks cleanupTasks;
     private final ObjectProvider<AccountAvatarStorage> storage;
 
     AvatarUploads(OwnAccountProfile profiles, EntityManager em, AccountAvatarCleanupRepository cleanupRows,
-            ObjectProvider<AccountAvatarStorage> storage) {
+            AccountAvatarCleanupTasks cleanupTasks, ObjectProvider<AccountAvatarStorage> storage) {
         this.profiles = profiles;
         this.em = em;
         this.cleanupRows = cleanupRows;
+        this.cleanupTasks = cleanupTasks;
         this.storage = storage;
     }
 
@@ -53,14 +55,15 @@ public class AvatarUploads {
         if (!upload.expiresAt().isAfter(now) || upload.receiptId() != null) {
             throw AccountLifecycleRules.conflict("AVATAR_UPLOAD_EXPIRED", "Start a new upload.");
         }
-        var signed = storage().signUpload(raw(upload.id()), upload.mediaType(), upload.size(), upload.expiresAt());
+        var signed = storage().signUpload(AvatarObjectKeys.staging(upload.id()), upload.mediaType(),
+                upload.size(), upload.expiresAt());
         return new Ticket(upload.id(), signed.url(), signed.headers(), upload.expiresAt());
     }
 
     private AvatarUploadEntity create(UUID actor, UploadRequest request, String checksum, Instant now) {
         var created = new AvatarUploadEntity(actor, request, checksum, now.plus(TICKET_LIFE));
         em.persist(created);
-        cleanup(raw(created.id()), created.expiresAt().plusSeconds(30));
+        cleanupRows.enqueue(AvatarObjectKeys.staging(created.id()), created.expiresAt().plusSeconds(30));
         return created;
     }
 
@@ -81,8 +84,9 @@ public class AvatarUploads {
         AccountAvatarStorage avatarStorage = storage();
         byte[] bytes = read(avatarStorage, upload);
         byte[] clean = AvatarContent.normalize(bytes, upload.mediaType(), upload.size(), upload.sha256());
-        cleanupRows.enqueueIndependently(derived(upload.id()), upload.expiresAt().plusSeconds(30));
-        avatarStorage.putPng(derived(upload.id()), clean);
+        cleanupRows.enqueueIndependently(AvatarObjectKeys.processed(upload.id()),
+                upload.expiresAt().plusSeconds(30));
+        avatarStorage.putPng(AvatarObjectKeys.processed(upload.id()), clean);
         upload.confirm(now);
         return new Receipt(upload.id());
     }
@@ -103,9 +107,9 @@ public class AvatarUploads {
             throw AccountLifecycleRules.conflict("AVATAR_UPLOAD_EXPIRED", "Start a new upload.");
         }
         if (account.avatarObjectId() != null) {
-            cleanup(derived(account.avatarObjectId()), now);
+            scheduleRemovedAvatar(account.avatarObjectId(), now);
         }
-        cleanupRows.deleteByObjectKey(derived(upload.id()));
+        cleanupRows.deleteByObjectKey(AvatarObjectKeys.processed(upload.id()));
         account.changeAvatar(upload.id(), now);
         upload.bind(now);
         return account.profile();
@@ -116,7 +120,7 @@ public class AvatarUploads {
         var account = profiles.lockCurrent(actor, revision);
         if (account.avatarObjectId() != null) {
             Instant now = Instant.now();
-            cleanup(derived(account.avatarObjectId()), now);
+            scheduleRemovedAvatar(account.avatarObjectId(), now);
             account.changeAvatar(null, now);
         }
     }
@@ -141,7 +145,8 @@ public class AvatarUploads {
             throw notFound();
         }
         Instant expiresAt = Instant.now().plus(READ_LIFE);
-        return new ReadUrl(storage().signRead(derived(account.avatarObjectId()), expiresAt), expiresAt);
+        return new ReadUrl(storage().signRead(AvatarObjectKeys.processed(account.avatarObjectId()), expiresAt),
+                expiresAt);
     }
 
     private AccountEntity currentAccount(UUID actor, LockModeType lock) {
@@ -155,7 +160,7 @@ public class AvatarUploads {
 
     private static byte[] read(AccountAvatarStorage storage, AvatarUploadEntity upload) {
         try {
-            return storage.readBounded(raw(upload.id()), MAX_BYTES + 1);
+            return storage.readBounded(AvatarObjectKeys.staging(upload.id()), MAX_BYTES + 1);
         } catch (java.io.FileNotFoundException missing) {
             throw new AccountLifecycleFailure(422, "INPUT_INVALID", "Upload the image before confirming.");
         } catch (IOException unavailable) {
@@ -163,8 +168,10 @@ public class AvatarUploads {
         }
     }
 
-    private void cleanup(String key, Instant after) {
-        cleanupRows.enqueue(key, after);
+    private void scheduleRemovedAvatar(UUID avatarObjectId, Instant now) {
+        String objectKey = AvatarObjectKeys.processed(avatarObjectId);
+        var cleanup = cleanupRows.enqueue(objectKey, now);
+        cleanupTasks.schedule(cleanup.id(), objectKey, cleanup.attempts() + 1, cleanup.availableAt());
     }
 
     private AccountAvatarStorage storage() {
@@ -194,14 +201,6 @@ public class AvatarUploads {
 
     private static AccountLifecycleFailure notFound() {
         return new AccountLifecycleFailure(404, "AVATAR_NOT_FOUND", "Avatar not found.");
-    }
-
-    private static String raw(UUID id) {
-        return "account/avatar/staging/" + id;
-    }
-
-    private static String derived(UUID id) {
-        return "account/avatar/processed/" + id + ".png";
     }
 
     public record UploadRequest(UUID requestId, int sizeBytes, String mediaType, String checksumAlgorithm,
