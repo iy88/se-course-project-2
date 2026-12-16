@@ -26,6 +26,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.mock.env.MockEnvironment;
 
 class AccountAvatarMessagingTest {
     private static final Instant NOW = Instant.parse("2026-12-16T08:00:00Z");
@@ -110,9 +111,54 @@ class AccountAvatarMessagingTest {
         }
     }
 
+    @Test
+    void readsAvatarMessagingLimitsFromTheEnvironment() {
+        assertThat(AccountAvatarMessaging.Limits.from(limitsEnvironment("10", "1", "1", "3000", "1000")))
+                .isEqualTo(AccountAvatarMessaging.Limits.defaults());
+        assertThat(AccountAvatarMessaging.Limits.from(limitsEnvironment("25", "3", "5", "4500", "250")))
+                .isEqualTo(new AccountAvatarMessaging.Limits(25, 3, 5, 4_500, 250));
+    }
+
+    @Test
+    void rejectsMissingBlankAndInvalidAvatarMessagingLimits() {
+        assertThatThrownBy(() -> AccountAvatarMessaging.Limits.from(new MockEnvironment()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ACCOUNT_AVATAR_MQ_PUBLISH_BATCH");
+        assertThatThrownBy(() -> AccountAvatarMessaging.Limits.from(
+                limitsEnvironment("10", "1", "", "3000", "1000")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ACCOUNT_AVATAR_MQ_CONSUMER_PREFETCH");
+        assertThatThrownBy(() -> AccountAvatarMessaging.Limits.from(
+                limitsEnvironment("10", "1", "1", "not-a-number", "1000")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ACCOUNT_AVATAR_MQ_PUBLISH_CONFIRM_TIMEOUT_MS");
+        assertThatThrownBy(() -> AccountAvatarMessaging.Limits.from(
+                limitsEnvironment("101", "1", "1", "3000", "1000")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ACCOUNT_AVATAR_MQ_PUBLISH_BATCH");
+        assertThatThrownBy(() -> AccountAvatarMessaging.Limits.from(
+                limitsEnvironment("10", "65", "1", "3000", "1000")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ACCOUNT_AVATAR_MQ_CONSUMER_CONCURRENCY");
+        assertThatThrownBy(() -> AccountAvatarMessaging.Limits.from(
+                limitsEnvironment("10", "1", "1", "3000", "3600001")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ACCOUNT_AVATAR_MQ_PUBLISH_SCAN_INTERVAL_MS");
+    }
+
     private static AccountAvatarMessaging messaging(AccountAvatarCleanupTasks tasks, AccountAvatarCleanup cleanup,
             Clock clock, AccountAvatarMessaging.Limits limits) {
         return new AccountAvatarMessaging(tasks, cleanup, mock(CachingConnectionFactory.class),
                 mock(CachingConnectionFactory.class), clock, limits);
+    }
+
+    private static MockEnvironment limitsEnvironment(String publishBatch, String consumerConcurrency,
+            String consumerPrefetch, String publishConfirmTimeoutMs, String publishScanIntervalMs) {
+        return new MockEnvironment()
+                .withProperty("ACCOUNT_AVATAR_MQ_PUBLISH_BATCH", publishBatch)
+                .withProperty("ACCOUNT_AVATAR_MQ_CONSUMER_CONCURRENCY", consumerConcurrency)
+                .withProperty("ACCOUNT_AVATAR_MQ_CONSUMER_PREFETCH", consumerPrefetch)
+                .withProperty("ACCOUNT_AVATAR_MQ_PUBLISH_CONFIRM_TIMEOUT_MS", publishConfirmTimeoutMs)
+                .withProperty("ACCOUNT_AVATAR_MQ_PUBLISH_SCAN_INTERVAL_MS", publishScanIntervalMs);
     }
 }

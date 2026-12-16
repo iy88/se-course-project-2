@@ -15,6 +15,7 @@ import java.time.Duration;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
+import org.springframework.core.env.PropertyResolver;
 import org.springframework.scheduling.annotation.Scheduled;
 
 /**
@@ -25,12 +26,20 @@ public class AccountAvatarMessaging implements AutoCloseable {
     record Limits(int publishBatch, int consumerConcurrency, int consumerPrefetch, int publishConfirmTimeoutMs,
             int publishScanIntervalMs) {
         Limits {
-            if (publishBatch < 1 || publishBatch > 1000 || consumerConcurrency < 1 || consumerConcurrency > 64
-                    || consumerPrefetch < 1 || consumerPrefetch > 64
-                    || publishConfirmTimeoutMs < 1 || publishConfirmTimeoutMs > 60_000
-                    || publishScanIntervalMs < 1 || publishScanIntervalMs > 3_600_000) {
-                throw new IllegalArgumentException("Account avatar cleanup messaging limits are invalid");
-            }
+            requireRange("ACCOUNT_AVATAR_MQ_PUBLISH_BATCH", publishBatch, 100);
+            requireRange("ACCOUNT_AVATAR_MQ_CONSUMER_CONCURRENCY", consumerConcurrency, 64);
+            requireRange("ACCOUNT_AVATAR_MQ_CONSUMER_PREFETCH", consumerPrefetch, 64);
+            requireRange("ACCOUNT_AVATAR_MQ_PUBLISH_CONFIRM_TIMEOUT_MS", publishConfirmTimeoutMs, 60_000);
+            requireRange("ACCOUNT_AVATAR_MQ_PUBLISH_SCAN_INTERVAL_MS", publishScanIntervalMs, 3_600_000);
+        }
+
+        static Limits from(PropertyResolver environment) {
+            return new Limits(
+                    integer(environment, "ACCOUNT_AVATAR_MQ_PUBLISH_BATCH"),
+                    integer(environment, "ACCOUNT_AVATAR_MQ_CONSUMER_CONCURRENCY"),
+                    integer(environment, "ACCOUNT_AVATAR_MQ_CONSUMER_PREFETCH"),
+                    integer(environment, "ACCOUNT_AVATAR_MQ_PUBLISH_CONFIRM_TIMEOUT_MS"),
+                    integer(environment, "ACCOUNT_AVATAR_MQ_PUBLISH_SCAN_INTERVAL_MS"));
         }
 
         static Limits defaults() {
@@ -39,6 +48,24 @@ public class AccountAvatarMessaging implements AutoCloseable {
 
         Duration publishConfirmTimeout() {
             return Duration.ofMillis(publishConfirmTimeoutMs);
+        }
+
+        private static int integer(PropertyResolver environment, String key) {
+            String value = environment.getProperty(key);
+            if (value == null || value.isBlank()) {
+                throw new IllegalArgumentException(key + " must be configured");
+            }
+            try {
+                return Integer.parseInt(value);
+            } catch (NumberFormatException invalid) {
+                throw new IllegalArgumentException(key + " must be an integer", invalid);
+            }
+        }
+
+        private static void requireRange(String key, int value, int maximum) {
+            if (value < 1 || value > maximum) {
+                throw new IllegalArgumentException(key + " must be from 1 to " + maximum);
+            }
         }
     }
 
