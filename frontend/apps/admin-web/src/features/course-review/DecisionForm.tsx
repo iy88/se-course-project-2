@@ -99,9 +99,11 @@ function DecisionClosed({ status }: { status: CourseReviewRequestView["status"] 
 }
 
 function PrecheckList({ items }: { items: NonNullable<CourseReviewRequestView["precheck"]> }) {
+  const visible = items.filter((item) => !item.code.startsWith("PUBLICATION_"));
+  if (visible.length === 0) return null;
   return (
     <ul className="review-precheck">
-      {items.map((item, index) => (
+      {visible.map((item, index) => (
         <li key={`${item.code}-${index}`}>
           <strong>{item.code}</strong>：{item.message}
         </li>

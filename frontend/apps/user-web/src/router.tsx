@@ -8,6 +8,7 @@ import {
   createRouter,
   Link,
   redirect,
+  useNavigate,
   useRouter,
 } from "@tanstack/react-router";
 import { AppShell } from "./AppShell";
@@ -24,6 +25,16 @@ import { HomePage, QuestionsPage } from "./pages/HomePage";
 import { LoginPage, loginNoticeOf } from "./pages/LoginPage";
 import { TeacherPage } from "./pages/TeacherPage";
 import { TeacherActivationPage } from "./pages/TeacherActivationPage";
+import {
+  CourseDraftEditor,
+  isDraftTab,
+  type DraftTab,
+} from "./features/course-authoring/CourseDraftEditor";
+import {
+  SectionWorkspaceIndex,
+  SectionWorkspaceLayout,
+  SectionWorkspaceSection,
+} from "./features/course-authoring/SectionWorkspace";
 
 type RouterContext = { queryClient: QueryClient };
 
@@ -208,6 +219,89 @@ const teacherRoute = createRoute({
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
+function draftTabSearch(search: Record<string, unknown>): { tab?: DraftTab } {
+  return isDraftTab(search.tab) ? { tab: search.tab } : {};
+}
+
+function TeacherCourseRouteComponent() {
+  const { courseId } = teacherCourseRoute.useParams();
+  const search = teacherCourseRoute.useSearch();
+  const navigate = useNavigate();
+  return (
+    <section className="page">
+      <header className="page-head">
+        <h1>教师工作区</h1>
+        <p className="lead">维护课程设置、目录结构与审核发布。</p>
+      </header>
+      <CourseDraftEditor
+        courseId={courseId}
+        tab={search.tab ?? "metadata"}
+        onTabChange={(tab) =>
+          void navigate({
+            to: "/teacher/courses/$courseId",
+            params: { courseId },
+            search: { tab },
+            replace: true,
+          })
+        }
+        onBack={() => void navigate({ to: "/teacher" })}
+      />
+    </section>
+  );
+}
+
+const teacherCourseRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/teacher/courses/$courseId",
+  validateSearch: draftTabSearch,
+  beforeLoad: async ({ context, location }) => ({
+    identity: await requireEntry(context.queryClient, location.pathname, location.pathname),
+  }),
+  component: TeacherCourseRouteComponent,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+function TeacherSectionsLayoutRoute() {
+  const { courseId } = teacherSectionsRoute.useParams();
+  return <SectionWorkspaceLayout courseId={courseId} />;
+}
+
+const teacherSectionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/teacher/courses/$courseId/sections",
+  beforeLoad: async ({ context, location }) => ({
+    identity: await requireEntry(context.queryClient, location.pathname, location.pathname),
+  }),
+  component: TeacherSectionsLayoutRoute,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const teacherSectionsIndexRoute = createRoute({
+  getParentRoute: () => teacherSectionsRoute,
+  path: "/",
+  component: SectionWorkspaceIndex,
+});
+
+function TeacherSectionRouteComponent() {
+  const { sectionId } = teacherSectionRoute.useParams();
+  return <SectionWorkspaceSection sectionId={sectionId} />;
+}
+
+const teacherSectionRoute = createRoute({
+  getParentRoute: () => teacherSectionsRoute,
+  path: "$sectionId",
+  beforeLoad: async ({ context, location }) => ({
+    identity: await requireEntry(context.queryClient, location.pathname, location.pathname),
+  }),
+  component: TeacherSectionRouteComponent,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const teacherSectionsWithChildren = teacherSectionsRoute.addChildren([
+  teacherSectionsIndexRoute,
+  teacherSectionRoute,
+]);
+
 const forbiddenRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/forbidden",
@@ -272,6 +366,8 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     dashboardRoute,
     accountRoute,
     teacherRoute,
+    teacherCourseRoute,
+    teacherSectionsWithChildren,
     forbiddenRoute,
     fallbackRoute,
   ]);

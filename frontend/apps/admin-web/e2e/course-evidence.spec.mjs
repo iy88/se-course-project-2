@@ -57,11 +57,21 @@ test("captures admin course review evidence", async ({ page }) => {
   await page.setViewportSize(desktop);
   await page.reload();
   await page.getByRole("button", { name: "详情" }).click();
-  await expect(page.locator('section[aria-label="发布状态"]')).toContainText("发布失败");
+  const failedStatus = page.locator('section[aria-label="发布状态"]');
+  await expect(failedStatus).toContainText("课程发布失败，请重试发布");
+  expect(await page.locator("body").innerText()).not.toContain("INDEX_VERIFICATION_FAILED");
   await capture(page, "15-admin-publication-failed-retry");
   await capture(page, "17-admin-publication-failed-narrow", narrow);
   await page.setViewportSize(desktop);
   await page.getByRole("button", { name: "重试发布" }).click();
   await expect(page.getByText(/已受理发布重试/)).toBeVisible();
   await capture(page, "16-admin-publication-retry-accepted");
+
+  reviews.setPublicationFailed("UNKNOWN_INDEX_FAILURE");
+  await page.reload();
+  await page.getByRole("button", { name: "详情" }).click();
+  const unknownStatus = page.locator('section[aria-label="发布状态"]');
+  await expect(unknownStatus).toContainText("课程发布失败，请重试发布");
+  expect(await page.locator("body").innerText()).not.toContain("UNKNOWN_INDEX_FAILURE");
+  await capture(page, "18-admin-publication-failed-unknown");
 });

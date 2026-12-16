@@ -99,6 +99,20 @@ function sameReferences(
   });
 }
 
+export function isSectionDirty(state: {
+  loadedRevision: number | null;
+  bodyMarkdown: string;
+  baseBodyMarkdown: string;
+  references: SectionMaterialReference[];
+  baseReferences: SectionMaterialReference[];
+}): boolean {
+  if (state.loadedRevision === null) return false;
+  return (
+    state.bodyMarkdown !== state.baseBodyMarkdown ||
+    !sameReferences(state.references, state.baseReferences)
+  );
+}
+
 function useBodyState(courseId: string, sectionId: string, draft: CourseDraftView) {
   const bodyQuery = useSectionBodyQuery(courseId, sectionId);
   const [bodyMarkdown, setBodyMarkdown] = useState("");

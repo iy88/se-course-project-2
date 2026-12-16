@@ -155,6 +155,8 @@ function createState() {
   return {
     reviewStatus: "OPEN",
     publication: { attempt: 1, failed: false },
+    retryResponses: new Map(),
+    retryRequestKeys: [],
     request: {
       requestId: REQUEST_ID,
       courseId: COURSE_ID,
@@ -281,11 +283,23 @@ function handleDecision(state, method, match, body) {
   return ok(200, clone(state.request));
 }
 
-function handlePublicationRetry(state, method, match, serverState) {
+function headerValue(headers, name) {
+  const entry = Object.entries(headers ?? {}).find(
+    ([key]) => key.toLowerCase() === name.toLowerCase(),
+  );
+  return typeof entry?.[1] === "string" ? entry[1] : undefined;
+}
+
+function handlePublicationRetry(state, method, match, serverState, headers) {
   if (!match || method !== "POST") return undefined;
   if (serverState.session.accountId !== ADMIN.accountId) {
     return failure(403, "FORBIDDEN", "当前账号没有此操作权限。");
   }
+  const idempotencyKey = headerValue(headers, "Idempotency-Key");
+  if (!idempotencyKey) return failure(400, "INPUT_INVALID", "缺少幂等键。");
+  state.retryRequestKeys.push(idempotencyKey);
+  const cached = state.retryResponses.get(idempotencyKey);
+  if (cached) return ok(202, clone(cached));
   const contentId = decodeURIComponent(match[1]);
   if (state.request.publishedContentId !== contentId) {
     return failure(409, "CANDIDATE_SUPERSEDED", "该发布候选已作废或不再属于当前课程版本。");
@@ -295,11 +309,13 @@ function handlePublicationRetry(state, method, match, serverState) {
   }
   state.publication.failed = false;
   state.publication.attempt += 1;
-  return ok(202, {
+  const accepted = {
     candidateId: contentId,
     publicationEpoch: 0,
     attempt: state.publication.attempt,
-  });
+  };
+  state.retryResponses.set(idempotencyKey, accepted);
+  return ok(202, clone(accepted));
 }
 
 function handleReviewRoute(state, request, serverState) {
@@ -312,7 +328,7 @@ function handleReviewRoute(state, request, serverState) {
   const decisionMatch = /^\/review-requests\/([^/]+)\/decisions$/.exec(path);
   if (decisionMatch) return handleDecision(state, method, decisionMatch, body);
   const retryMatch = /^\/admin\/course-publications\/([^/]+)\/retry$/.exec(path);
-  return handlePublicationRetry(state, method, retryMatch, serverState);
+  return handlePublicationRetry(state, method, retryMatch, serverState, request.headers);
 }
 
 function taxonomySource(state, query) {
@@ -377,14 +393,17 @@ export function createCourseReviewDouble() {
         type: "UPDATE_PUBLISH",
         status: "OPEN",
         targetRevision: 5,
+        precheck: [],
       };
       state.candidate = updateCandidate();
       state.previous = updatePrevious();
       state.taxonomy = updateTaxonomy();
     },
     /** Marks the approved update candidate as a failed publication with retry available. */
-    setPublicationFailed() {
+    setPublicationFailed(failureCode = "INDEX_VERIFICATION_FAILED") {
       this.setUpdateScenario();
+      state.retryResponses.clear();
+      state.retryRequestKeys.length = 0;
       state.request = {
         ...state.request,
         status: "APPROVED",
@@ -394,11 +413,48 @@ export function createCourseReviewDouble() {
         precheck: [
           {
             code: "PUBLICATION_FAILED",
-            message: "发布失败（INDEX_VERIFICATION_FAILED），管理员可重试同一候选。",
+            message: `发布失败（${failureCode}），管理员可重试同一候选。`,
           },
         ],
       };
       state.publication = { attempt: 1, failed: true };
+    },
+    setPublicationPending() {
+      this.setUpdateScenario();
+      state.request = {
+        ...state.request,
+        status: "APPROVED",
+        reviewer: ADMIN,
+        decidedAt: NOW,
+        publishedContentId: CANDIDATE_ID,
+        precheck: [
+          {
+            code: "PUBLICATION_PENDING",
+            message: "发布核验排队中（INDEX_PENDING），管理员可稍后查看。",
+          },
+        ],
+      };
+      state.publication = { attempt: 2, failed: false };
+    },
+    setPublicationSuperseded() {
+      this.setUpdateScenario();
+      state.request = {
+        ...state.request,
+        status: "APPROVED",
+        reviewer: ADMIN,
+        decidedAt: NOW,
+        publishedContentId: CANDIDATE_ID,
+        precheck: [
+          {
+            code: "PUBLICATION_SUPERSEDED",
+            message: "该发布候选已被新版本替代（SUPERSEDED_INTERNAL），请重新送审。",
+          },
+        ],
+      };
+      state.publication = { attempt: 1, failed: false };
+    },
+    setPrecheck(items) {
+      state.request = { ...state.request, precheck: clone(items) };
     },
   };
 }

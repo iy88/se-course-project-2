@@ -1,33 +1,40 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
-import { courseAuthoringApi, type CourseDraftView } from "./api";
+import type { CourseDraftView } from "./api";
 import { BindingsPanel } from "./BindingsPanel";
 import { courseErrorMessage } from "./messages";
 import { MetadataEditor } from "./MetadataEditor";
 import { ReviewPanel } from "./ReviewPanel";
-import { SectionEditor } from "./SectionEditor";
 import { StructureEditor } from "./StructureEditor";
 import { TaxonomyEditor } from "./TaxonomyEditor";
+import { useCourseDraft } from "./useCourseDraft";
 
-type DraftTab = "metadata" | "structure" | "content" | "taxonomy" | "bindings" | "review";
+export const draftTabIds = ["metadata", "structure", "taxonomy", "bindings", "review"] as const;
+export type DraftTab = (typeof draftTabIds)[number];
+
+export function isDraftTab(value: unknown): value is DraftTab {
+  return typeof value === "string" && (draftTabIds as readonly string[]).includes(value);
+}
 
 const tabs: { id: DraftTab; label: string }[] = [
   { id: "metadata", label: "课程信息" },
   { id: "structure", label: "目录结构" },
-  { id: "content", label: "小节正文" },
   { id: "taxonomy", label: "分类与标签" },
   { id: "bindings", label: "资料绑定" },
   { id: "review", label: "审核与发布" },
 ];
 
 function DraftHeader({
+  courseId,
   draft,
   currentRevision,
+  firstSectionId,
   onBack,
 }: {
+  courseId: string;
   draft: CourseDraftView;
   currentRevision: number;
+  firstSectionId: string | undefined;
   onBack?: () => void;
 }) {
   return (
@@ -42,11 +49,30 @@ function DraftHeader({
           {currentRevision}
         </p>
       </div>
-      {onBack ? (
-        <button type="button" className="button button-secondary button-sm" onClick={onBack}>
-          返回课程列表
-        </button>
-      ) : null}
+      <div className="actions">
+        {firstSectionId ? (
+          <Link
+            to="/teacher/courses/$courseId/sections/$sectionId"
+            params={{ courseId, sectionId: firstSectionId }}
+            className="button button-sm"
+          >
+            小节正文
+          </Link>
+        ) : (
+          <Link
+            to="/teacher/courses/$courseId/sections"
+            params={{ courseId }}
+            className="button button-sm"
+          >
+            小节正文
+          </Link>
+        )}
+        {onBack ? (
+          <button type="button" className="button button-secondary button-sm" onClick={onBack}>
+            返回课程列表
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -109,9 +135,6 @@ function DraftPanels({
           onRefresh={onRefresh}
         />
       </div>
-      <div role="tabpanel" hidden={tab !== "content"}>
-        <SectionEditor courseId={courseId} draft={draft} onSaved={onSaved} onRefresh={onRefresh} />
-      </div>
       <div role="tabpanel" hidden={tab !== "taxonomy"}>
         <TaxonomyEditor
           courseId={courseId}
@@ -141,33 +164,21 @@ function DraftPanels({
   );
 }
 
-export function CourseDraftEditor({ courseId, onBack }: { courseId: string; onBack?: () => void }) {
-  const queryClient = useQueryClient();
-  const draftQuery = useQuery({
-    queryKey: ["protected", "course-authoring", "draft", courseId],
-    queryFn: () => courseAuthoringApi.getDraft(courseId),
-    retry: false,
-  });
-  const [tab, setTab] = useState<DraftTab>("metadata");
-  const [revision, setRevision] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (draftQuery.data) {
-      setRevision(draftQuery.data.draftRevision);
-    }
-  }, [draftQuery.data]);
-
-  async function refreshDraft() {
-    const result = await draftQuery.refetch();
-    if (result.data) {
-      setRevision(result.data.draftRevision);
-    }
-  }
-
-  function saved(nextRevision: number) {
-    setRevision(nextRevision);
-    void queryClient.invalidateQueries({ queryKey: ["protected", "course-authoring"] });
-  }
+export function CourseDraftEditor({
+  courseId,
+  tab,
+  onTabChange,
+  onBack,
+}: {
+  courseId: string;
+  tab: DraftTab;
+  onTabChange: (tab: DraftTab) => void;
+  onBack?: () => void;
+}) {
+  const { draftQuery, revision, refreshDraft, saved } = useCourseDraft(courseId);
+  const firstSectionId = draftQuery.data?.chapters
+    .flatMap((chapter) => chapter.sections)
+    .map((section) => section.sectionId)[0];
 
   if (draftQuery.isPending) {
     return <LoadingScreen label="正在加载课程草稿…" />;
@@ -188,8 +199,14 @@ export function CourseDraftEditor({ courseId, onBack }: { courseId: string; onBa
 
   return (
     <div className="draft-editor">
-      <DraftHeader draft={draft} currentRevision={currentRevision} onBack={onBack} />
-      <DraftTabs tab={tab} onTabChange={setTab} />
+      <DraftHeader
+        courseId={courseId}
+        draft={draft}
+        currentRevision={currentRevision}
+        firstSectionId={firstSectionId}
+        onBack={onBack}
+      />
+      <DraftTabs tab={tab} onTabChange={onTabChange} />
       <DraftPanels
         courseId={courseId}
         draft={draft}

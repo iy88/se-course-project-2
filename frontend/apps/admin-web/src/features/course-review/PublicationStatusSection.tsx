@@ -7,14 +7,20 @@ import { courseReviewErrorMessage } from "./messages";
 
 type PublicationPrecheck = "PUBLICATION_FAILED" | "PUBLICATION_PENDING" | "PUBLICATION_SUPERSEDED";
 
+const publicationMessages: Record<PublicationPrecheck, string> = {
+  PUBLICATION_FAILED: "课程发布失败，请重试发布",
+  PUBLICATION_PENDING: "课程发布正在等待核验，请稍后查看发布状态。",
+  PUBLICATION_SUPERSEDED: "发布候选已作废，请调整草稿后重新送审。",
+};
+
 function findPublicationPrecheck(
   request: CourseReviewRequestView,
-): { code: PublicationPrecheck; message: string } | undefined {
+): PublicationPrecheck | undefined {
   const item = request.precheck?.find((entry) =>
     ["PUBLICATION_FAILED", "PUBLICATION_PENDING", "PUBLICATION_SUPERSEDED"].includes(entry.code),
   );
   if (!item) return undefined;
-  return { code: item.code as PublicationPrecheck, message: item.message };
+  return item.code as PublicationPrecheck;
 }
 
 function RetryResult({ accepted }: { accepted: PublicationRetryAccepted }) {
@@ -31,7 +37,7 @@ function RetryControls({
   precheck,
 }: {
   request: CourseReviewRequestView;
-  precheck: { code: PublicationPrecheck; message: string };
+  precheck: PublicationPrecheck;
 }) {
   const queryClient = useQueryClient();
   const [idempotencyKey] = useState(() => crypto.randomUUID());
@@ -46,12 +52,12 @@ function RetryControls({
       });
     },
   });
-  const canRetry = precheck.code === "PUBLICATION_FAILED" && Boolean(request.publishedContentId);
+  const canRetry = precheck === "PUBLICATION_FAILED" && Boolean(request.publishedContentId);
   return (
     <section className="review-section" aria-label="发布状态">
       <h3>发布状态</h3>
-      <p className={precheck.code === "PUBLICATION_PENDING" ? "notice" : "notice notice-error"}>
-        {precheck.message}
+      <p className={precheck === "PUBLICATION_PENDING" ? "notice" : "notice notice-error"}>
+        {publicationMessages[precheck]}
       </p>
       {canRetry ? (
         <>

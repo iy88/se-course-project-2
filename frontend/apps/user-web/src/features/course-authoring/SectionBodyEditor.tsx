@@ -3,8 +3,10 @@ import type { CourseDraftView, SectionMaterialReference } from "./api";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { MaterialPicker } from "./MaterialPicker";
 import { MaterialReferencePreview } from "./MaterialReferencePreview";
-import { courseErrorMessage } from "./messages";
+import { courseErrorMessage, isSectionNotFound } from "./messages";
+import { UnsavedChangesDialog, useUnsavedSectionGuard } from "./sectionNavigationGuard";
 import {
+  isSectionDirty,
   useSectionBodyEditor,
   type BodyConflict,
   type BodyEditorMode,
@@ -28,13 +30,26 @@ function SectionBodyLoading() {
   );
 }
 
-function SectionBodyLoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+function SectionBodyLoadError({
+  error,
+  onRetry,
+  onReloadDirectory,
+}: {
+  error: unknown;
+  onRetry: () => void;
+  onReloadDirectory: () => void;
+}) {
   return (
     <div className="notice notice-error" role="alert">
       {courseErrorMessage(error, "小节正文加载失败，请重试。")}
       <button type="button" className="link-button" onClick={onRetry}>
         重试
       </button>
+      {isSectionNotFound(error) ? (
+        <button type="button" className="link-button" onClick={onReloadDirectory}>
+          刷新课程目录
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -70,6 +85,7 @@ function SectionBodyHeader({
           type="button"
           className={mode === "source" ? "button button-sm" : "button button-secondary button-sm"}
           onClick={() => onModeChange("source")}
+          aria-pressed={mode === "source"}
         >
           源码
         </button>
@@ -77,6 +93,7 @@ function SectionBodyHeader({
           type="button"
           className={mode === "preview" ? "button button-sm" : "button button-secondary button-sm"}
           onClick={() => onModeChange("preview")}
+          aria-pressed={mode === "preview"}
         >
           预览
         </button>
@@ -285,6 +302,8 @@ export function SectionBodyEditor({
   onRefresh: () => Promise<unknown>;
 }) {
   const editor = useSectionBodyEditor({ courseId, sectionId, draft, onSaved, onRefresh });
+  const dirty = isSectionDirty(editor.state);
+  const blocker = useUnsavedSectionGuard(dirty);
 
   if (editor.state.bodyQuery.isPending) return <SectionBodyLoading />;
   if (editor.state.bodyQuery.isError) {
@@ -292,6 +311,11 @@ export function SectionBodyEditor({
       <SectionBodyLoadError
         error={editor.state.bodyQuery.error}
         onRetry={() => void editor.state.bodyQuery.refetch()}
+        onReloadDirectory={() => {
+          void onRefresh()
+            .then(() => editor.state.bodyQuery.refetch())
+            .catch(() => undefined);
+        }}
       />
     );
   }
@@ -353,6 +377,9 @@ export function SectionBodyEditor({
           onSelect={(material) => void editor.addMaterial(material)}
           onClose={() => editor.setPickerOpen(false)}
         />
+      ) : null}
+      {blocker.status === "blocked" ? (
+        <UnsavedChangesDialog onCancel={blocker.reset} onConfirm={blocker.proceed} />
       ) : null}
     </div>
   );

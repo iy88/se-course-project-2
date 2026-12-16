@@ -778,3 +778,148 @@ a {
   overflow: auto;
   min-height: 0;
 }
+
+/* ---------- section workspace ---------- */
+
+.page {
+  min-width: 0;
+}
+
+.section-workspace-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.section-workspace {
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+  min-width: 0;
+}
+
+.section-tree-panel {
+  min-width: 0;
+  padding: 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.section-tree-chapter + .section-tree-chapter {
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--line);
+}
+
+.section-tree-chapter-title {
+  margin: 0 0 0.45rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.section-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.section-tree-link {
+  display: block;
+  padding: 0.45rem 0.55rem;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.section-tree-link:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.section-tree-link.is-active {
+  background: var(--brand-50);
+  color: var(--brand-strong);
+  font-weight: 600;
+}
+
+.section-tree-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.section-editor-pane {
+  min-width: 0;
+}
+
+.section-editor-panel {
+  min-width: 0;
+}
+
+.section-drawer-toggle {
+  display: none;
+}
+
+@media (min-width: 901px) {
+  .section-tree-sidebar {
+    position: sticky;
+    top: 5rem;
+    max-height: calc(100dvh - 6rem);
+    overflow-y: auto;
+  }
+
+  .section-drawer-backdrop,
+  .section-drawer {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .section-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .section-tree-sidebar {
+    display: none;
+  }
+
+  .section-drawer-toggle {
+    display: inline-flex;
+  }
+
+  .section-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(18, 22, 30, 0.42);
+  }
+
+  .section-drawer .panel-heading {
+    margin-bottom: 1rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .section-drawer {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 50;
+    width: min(20rem, calc(100vw - 2.5rem));
+    max-width: 100%;
+    overflow-y: auto;
+    border-radius: 0 10px 10px 0;
+    box-shadow: 0 18px 50px rgba(18, 22, 30, 0.22);
+  }
+}

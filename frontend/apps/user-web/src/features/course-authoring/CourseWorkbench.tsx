@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
 import { courseAuthoringApi, type CourseAuthoringPage } from "./api";
-import { CourseDraftEditor } from "./CourseDraftEditor";
 import { courseErrorMessage } from "./messages";
 
 const pageSize = 20;
@@ -191,11 +191,11 @@ function CourseList({
 }
 
 export function CourseWorkbench() {
+  const navigate = useNavigate();
   const [page, setPage] = useState(1);
   const [keywordInput, setKeywordInput] = useState("");
   const [keyword, setKeyword] = useState("");
   const [creating, setCreating] = useState(false);
-  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
 
   const coursesQuery = useQuery({
     queryKey: ["protected", "course-authoring", "courses", page, keyword],
@@ -215,16 +215,8 @@ export function CourseWorkbench() {
     setKeyword(keywordInput.trim());
   }
 
-  if (selectedCourseId) {
-    return (
-      <section className="page">
-        <header className="page-head">
-          <h1>教师工作区</h1>
-          <p className="lead">管理你负责的课程。</p>
-        </header>
-        <CourseDraftEditor courseId={selectedCourseId} onBack={() => setSelectedCourseId(null)} />
-      </section>
-    );
+  function openCourse(courseId: string) {
+    void navigate({ to: "/teacher/courses/$courseId", params: { courseId } });
   }
 
   const pageCount = coursesQuery.data
@@ -257,7 +249,7 @@ export function CourseWorkbench() {
           <CreateCourseForm
             onCreated={(courseId) => {
               setCreating(false);
-              setSelectedCourseId(courseId);
+              openCourse(courseId);
             }}
             onCancel={() => setCreating(false)}
           />
@@ -279,7 +271,7 @@ export function CourseWorkbench() {
             data={coursesQuery.data}
             page={page}
             pageCount={pageCount}
-            onOpenCourse={setSelectedCourseId}
+            onOpenCourse={openCourse}
             onPageChange={setPage}
           />
         ) : null}

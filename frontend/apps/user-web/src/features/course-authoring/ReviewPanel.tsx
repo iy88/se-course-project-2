@@ -45,8 +45,7 @@ function PublicationNotice({ publication }: { publication: CourseDraftView["publ
   if (publication.status === "FAILED") {
     return (
       <p className="notice notice-error" role="alert">
-        发布失败（{publication.failureCode ?? "未知原因"}
-        ）。仅管理员可重试同一候选，当前账号无重试权限。
+        课程发布失败，请联系管理员处理
       </p>
     );
   }
@@ -160,9 +159,11 @@ function ReviewSubmitSection({
 }
 
 function PrecheckList({ items }: { items: NonNullable<CourseReviewRequestView["precheck"]> }) {
+  const visible = items.filter((item) => !item.code.startsWith("PUBLICATION_"));
+  if (visible.length === 0) return null;
   return (
     <ul className="precheck-list">
-      {items.map((item, index) => (
+      {visible.map((item, index) => (
         <li key={`${item.code}-${index}`}>
           <strong>{item.code}</strong>：{item.message}
         </li>

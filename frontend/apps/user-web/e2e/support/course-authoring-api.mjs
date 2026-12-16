@@ -122,6 +122,7 @@ function sectionBody(sectionId, draftRevision, bodyMarkdown = "", references = [
 function createState() {
   const state = {
     conflictNextSave: false,
+    sectionSaveFailure: null,
     categories: [
       {
         id: CATEGORY_ID,
@@ -149,6 +150,7 @@ function createState() {
     drafts: new Map(),
     bodies: new Map(),
     reviews: new Map(),
+    submissionPrecheck: [{ code: "BINDING_CHECK", message: "资料绑定检查通过。" }],
   };
 
   createDraft(state, {
@@ -474,6 +476,11 @@ function getSectionBody(state, courseId, sectionId) {
 function saveSectionBody(state, courseId, sectionId, body) {
   const draft = state.drafts.get(courseId);
   if (!draft) return courseNotFound();
+  if (state.sectionSaveFailure) {
+    const result = state.sectionSaveFailure;
+    state.sectionSaveFailure = null;
+    return result;
+  }
   if (body?.draftRevision !== draft.draftRevision) {
     return revisionConflict();
   }
@@ -572,7 +579,7 @@ function handleReviewSubmission(state, request) {
     targetRevision: request.body.draftRevision,
     applicant: TEACHER,
     submittedAt: NOW,
-    precheck: [{ code: "BINDING_CHECK", message: "资料绑定检查通过。" }],
+    precheck: clone(state.submissionPrecheck),
   };
   draft.openReviewRequest = {
     requestId,
@@ -733,16 +740,23 @@ export function createCourseAuthoringDouble() {
     attach: (page) => attachDouble(page, state, handle),
     courseIds: { draft: COURSE_ID, published: PUBLISHED_COURSE_ID },
     sectionId: SECTION_ID,
+    sectionTwoId: SECTION_TWO_ID,
     materials: clone(MATERIALS),
     /** Marks the published course's latest candidate publication as failed. */
-    setPublicationFailed() {
+    setPublicationFailed(failureCode = "INDEX_VERIFICATION_FAILED") {
       const draft = state.drafts.get(PUBLISHED_COURSE_ID);
       draft.publication = {
         candidateContentId: "99999999-9999-4999-8999-999999999992",
         status: "FAILED",
-        failureCode: "INDEX_VERIFICATION_FAILED",
+        failureCode,
         attempt: 1,
       };
+    },
+    setSubmissionPrecheck(items) {
+      state.submissionPrecheck = clone(items);
+    },
+    failNextSectionSave() {
+      state.sectionSaveFailure = failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
     },
     /** Makes the next draft save fail once with DRAFT_REVISION_CONFLICT. */
     conflictNextSave() {

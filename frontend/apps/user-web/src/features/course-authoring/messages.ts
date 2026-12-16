@@ -35,6 +35,10 @@ export function isDraftConflict(error: unknown): boolean {
   return error instanceof ApiError && error.code === "DRAFT_REVISION_CONFLICT";
 }
 
+export function isSectionNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "SECTION_NOT_FOUND";
+}
+
 export function isConflict(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409;
 }

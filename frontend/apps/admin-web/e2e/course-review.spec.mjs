@@ -11,6 +11,46 @@ async function openCourseAdmin(page) {
   return { server, reviews };
 }
 
+function expectNonAdminRetryDenied(reviews) {
+  const denied = reviews.handle(
+    {
+      method: "POST",
+      path: `/admin/course-publications/${reviews.candidateId}/retry`,
+      query: {},
+      headers: { "Idempotency-Key": "non-admin-key" },
+    },
+    { session: { accountId: "33333333-3333-4333-8333-333333333333" } },
+  );
+  expect(denied.status).toBe(403);
+  expect(denied.json.code).toBe("FORBIDDEN");
+}
+
+async function expectPublicationFailure(page, reviews, failureCode) {
+  const server = await mockAdminApi(page, { invitations: reviews });
+  server.signInAs("ADMIN");
+  await page.goto("/courses");
+  await page.getByRole("button", { name: "详情" }).click();
+  const status = page.locator('section[aria-label="发布状态"]');
+  await expect(status).toHaveCount(1);
+  await expect(status).toContainText("课程发布失败，请重试发布");
+  const bodyText = await page.locator("body").innerText();
+  expect(bodyText).not.toContain(failureCode);
+  expect(bodyText).not.toContain("发布失败（");
+  expect(bodyText).not.toContain("管理员可重试同一候选");
+  const retry = status.getByRole("button", { name: "重试发布" });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(page.getByText(/已受理发布重试/)).toBeVisible();
+  await expect(page.getByText(/第 2 次尝试/)).toBeVisible();
+  expect(reviews.state.retryRequestKeys).toHaveLength(1);
+  expect(reviews.state.retryRequestKeys[0]).toMatch(/^[0-9a-f-]{36}$/i);
+  await retry.click();
+  await expect(page.getByText(/第 2 次尝试/)).toBeVisible();
+  await expect.poll(() => reviews.state.retryRequestKeys.length).toBe(2);
+  expect(reviews.state.retryRequestKeys[1]).toBe(reviews.state.retryRequestKeys[0]);
+  expectNonAdminRetryDenied(reviews);
+}
+
 test.describe("管理端课程审核与目录", () => {
   test("审核列表、冻结详情与通过", async ({ page }) => {
     await openCourseAdmin(page);
@@ -76,30 +116,68 @@ test.describe("管理端课程审核与目录", () => {
     );
     await expect(candidate.locator(".body-diff-row.is-removed").first()).toContainText("旧正文。");
   });
+});
 
-  test("发布失败仅管理员可重试", async ({ page }) => {
+test.describe("管理端课程发布", () => {
+  test("已知发布失败码仅管理员可重试且整页不泄露原始码", async ({ page }) => {
     const reviews = createCourseReviewDouble();
-    reviews.setPublicationFailed();
+    reviews.setPublicationFailed("INDEX_VERIFICATION_FAILED");
+    await expectPublicationFailure(page, reviews, "INDEX_VERIFICATION_FAILED");
+  });
+
+  test("未知发布失败码仅管理员可重试且整页不泄露原始码", async ({ page }) => {
+    const reviews = createCourseReviewDouble();
+    reviews.setPublicationFailed("UNKNOWN_INDEX_FAILURE");
+    await expectPublicationFailure(page, reviews, "UNKNOWN_INDEX_FAILURE");
+  });
+
+  test("发布等待核验与候选作废只显示固定中文状态且不提供重试", async ({ page }) => {
+    const reviews = createCourseReviewDouble();
+    reviews.setPublicationPending();
     const server = await mockAdminApi(page, { invitations: reviews });
     server.signInAs("ADMIN");
     await page.goto("/courses");
     await page.getByRole("button", { name: "详情" }).click();
     const status = page.locator('section[aria-label="发布状态"]');
-    await expect(status).toContainText("发布失败（INDEX_VERIFICATION_FAILED）");
-    await status.getByRole("button", { name: "重试发布" }).click();
-    await expect(page.getByText(/已受理发布重试/)).toBeVisible();
-    await expect(page.getByText(/第 2 次尝试/)).toBeVisible();
+    await expect(status).toHaveCount(1);
+    await expect(status).toContainText("课程发布正在等待核验");
+    expect(await page.locator("body").innerText()).not.toContain("INDEX_PENDING");
+    await expect(status.getByRole("button", { name: "重试发布" })).toHaveCount(0);
 
-    const denied = reviews.handle(
-      {
-        method: "POST",
-        path: `/admin/course-publications/${reviews.candidateId}/retry`,
-        query: {},
-        headers: {},
-      },
-      { session: { accountId: "33333333-3333-4333-8333-333333333333" } },
-    );
-    expect(denied.status).toBe(403);
-    expect(denied.json.code).toBe("FORBIDDEN");
+    reviews.setPublicationSuperseded();
+    await page.reload();
+    await page.getByRole("button", { name: "详情" }).click();
+    const superseded = page.locator('section[aria-label="发布状态"]');
+    await expect(superseded).toHaveCount(1);
+    await expect(superseded).toContainText("发布候选已作废");
+    expect(await page.locator("body").innerText()).not.toContain("SUPERSEDED_INTERNAL");
+    await expect(superseded.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+  });
+
+  test("发布预检查不在审核决定中重复展示且不泄露原始信息", async ({ page }) => {
+    const reviews = createCourseReviewDouble();
+    reviews.setPrecheck([
+      { code: "PUBLICATION_FAILED", message: "发布失败（INDEX_LEAK_CODE），管理员可重试。" },
+      { code: "BINDING_CHECK", message: "资料绑定检查通过。" },
+    ]);
+    reviews.state.request = {
+      ...reviews.state.request,
+      publishedContentId: reviews.candidateId,
+    };
+    reviews.state.publication = { attempt: 1, failed: true };
+    const server = await mockAdminApi(page, { invitations: reviews });
+    server.signInAs("ADMIN");
+    await page.goto("/courses");
+    await page.getByRole("button", { name: "详情" }).click();
+    const status = page.locator('section[aria-label="发布状态"]');
+    await expect(status).toHaveCount(1);
+    await expect(status).toContainText("课程发布失败，请重试发布");
+    const decision = page.locator('section[aria-label="审核决定"]');
+    await expect(decision).toContainText("资料绑定检查通过。");
+    await expect(decision).not.toContainText("PUBLICATION_FAILED");
+    const bodyText = await page.locator("body").innerText();
+    expect(bodyText).not.toContain("PUBLICATION_FAILED");
+    expect(bodyText).not.toContain("INDEX_LEAK_CODE");
+    expect(bodyText).not.toContain("管理员可重试同一候选");
   });
 });

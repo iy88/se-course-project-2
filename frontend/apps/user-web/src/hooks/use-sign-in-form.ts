@@ -54,7 +54,7 @@ export function useSignInForm(redirectTo: string | undefined) {
           void router.navigate({ to: "/forbidden" });
         }
       } else {
-        void router.navigate({ to: resolvePostLoginPath(identity, redirectTo) });
+        void router.navigate({ href: resolvePostLoginPath(identity, redirectTo) });
       }
     },
     // Only an expired entry token has a useful next step; credential, disabled and rate-limit

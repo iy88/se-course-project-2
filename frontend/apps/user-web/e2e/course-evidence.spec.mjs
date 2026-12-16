@@ -8,12 +8,12 @@ const outputDirectory = resolve("test-results", "course-screens");
 const desktop = { width: 1280, height: 800 };
 const narrow = { width: 390, height: 844 };
 
-async function capture(page, name, viewport = desktop) {
+async function capture(page, name, viewport = desktop, fullPage = true) {
   mkdirSync(outputDirectory, { recursive: true });
   await page.setViewportSize(viewport);
   await page.screenshot({
     path: resolve(outputDirectory, `${name}.png`),
-    fullPage: true,
+    fullPage,
     animations: "disabled",
   });
 }
@@ -24,6 +24,20 @@ async function signIn(page) {
   await page.getByLabel("密码").fill("mock-pass-1234");
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await page.waitForURL(/\/dashboard$/);
+}
+
+async function openCourse(page, name) {
+  await page
+    .locator(".course-row", { hasText: name })
+    .getByRole("button", { name: "编辑课程" })
+    .click();
+  await expect(page.getByRole("heading", { name, level: 2 })).toBeVisible();
+}
+
+async function openFirstSection(page) {
+  await page.getByRole("link", { name: "小节正文" }).click();
+  await expect(page).toHaveURL(/\/sections\/[0-9a-f-]+$/);
+  await expect(page.getByLabel("Markdown 源码")).toBeVisible();
 }
 
 test("captures teacher course authoring evidence", async ({ page }) => {
@@ -37,19 +51,27 @@ test("captures teacher course authoring evidence", async ({ page }) => {
   await expect(page.getByText("已上线课程", { exact: true })).toBeVisible();
   await capture(page, "01-teacher-workbench");
 
-  await page
-    .locator(".course-row", { hasText: "示例课程" })
-    .getByRole("button", { name: "编辑课程" })
-    .click();
-  await expect(page.getByRole("heading", { name: "示例课程", level: 2 })).toBeVisible();
+  await openCourse(page, "示例课程");
   await capture(page, "02-course-draft-metadata");
 
   await page.getByRole("tab", { name: "目录结构" }).click();
   await expect(page.getByRole("button", { name: "保存目录结构" })).toBeVisible();
   await capture(page, "03-course-toc-structure");
 
-  await page.getByRole("tab", { name: "小节正文" }).click();
-  await expect(page.getByLabel("Markdown 源码")).toBeVisible();
+  await openFirstSection(page);
+  await expect(page.getByRole("navigation", { name: "章节目录" })).toBeVisible();
+  await capture(page, "21-user-section-workspace");
+  await capture(page, "24-user-section-narrow", narrow);
+  await page.setViewportSize(desktop);
+  const source = page.getByLabel("Markdown 源码");
+  const original = await source.inputValue();
+  await source.fill(original + "补充课堂练习");
+  await page.getByRole("link", { name: "第二节" }).click();
+  const guard = page.getByRole("dialog", { name: "存在未保存的修改" });
+  await expect(guard).toBeVisible();
+  await capture(page, "25-user-section-unsaved", desktop, false);
+  await guard.getByRole("button", { name: "取消" }).click();
+  await source.fill(original);
   await page.getByRole("button", { name: "预览" }).click();
   await expect(page.locator(".markdown-preview")).toBeVisible();
   await capture(page, "04-section-markdown-preview");
@@ -76,6 +98,13 @@ test("captures teacher course authoring evidence", async ({ page }) => {
   await capture(page, "14-user-material-preview-mixed");
   await capture(page, "17-user-material-preview-narrow", narrow);
 
+  await page.getByRole("button", { name: "打开章节目录" }).click();
+  const drawer = page.getByRole("dialog", { name: "章节目录" });
+  await expect(drawer).toBeVisible();
+  await capture(page, "22-user-section-drawer-narrow", narrow, false);
+  await drawer.getByRole("button", { name: "关闭章节目录" }).click();
+  await page.setViewportSize(desktop);
+
   await page.getByRole("button", { name: "插入资料" }).click();
   await page
     .getByRole("dialog")
@@ -88,6 +117,8 @@ test("captures teacher course authoring evidence", async ({ page }) => {
   await capture(page, "15-user-material-embed-failure");
   await capture(page, "20-user-material-embed-failure-narrow", narrow);
 
+  await page.setViewportSize(desktop);
+  await page.getByRole("link", { name: "课程设置" }).click();
   await page.getByRole("tab", { name: "分类与标签" }).click();
   await expect(page.getByLabel("课程分类")).toBeVisible();
   await capture(page, "05-course-taxonomy");
@@ -108,15 +139,30 @@ test("captures teacher publication failure without retry permission", async ({ p
   await courses.attach(page);
   await signIn(page);
   await page.goto("/teacher");
-  await page
-    .locator(".course-row", { hasText: "已上线课程" })
-    .getByRole("button", { name: "编辑课程" })
-    .click();
-  await expect(page.getByRole("heading", { name: "已上线课程", level: 2 })).toBeVisible();
+  await openCourse(page, "已上线课程");
   await page.getByRole("tab", { name: "审核与发布" }).click();
-  await expect(page.getByText(/发布失败（INDEX_VERIFICATION_FAILED）/)).toBeVisible();
+  await expect(page.getByText("课程发布失败，请联系管理员处理")).toBeVisible();
+  const bodyText = await page.locator("body").innerText();
+  expect(bodyText).not.toContain("INDEX_VERIFICATION_FAILED");
   await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
   await capture(page, "16-user-publication-failed-no-retry");
+});
+
+test("captures teacher unknown publication failure without code leakage", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  courses.setPublicationFailed("UNKNOWN_INDEX_FAILURE");
+  await courses.attach(page);
+  await signIn(page);
+  await page.goto("/teacher");
+  await openCourse(page, "已上线课程");
+  await page.getByRole("tab", { name: "审核与发布" }).click();
+  await expect(page.getByText("课程发布失败，请联系管理员处理")).toBeVisible();
+  const bodyText = await page.locator("body").innerText();
+  expect(bodyText).not.toContain("UNKNOWN_INDEX_FAILURE");
+  await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+  await capture(page, "23-user-publication-failed-unknown");
 });
 
 test("captures section body conflict evidence", async ({ page }) => {
@@ -126,12 +172,8 @@ test("captures section body conflict evidence", async ({ page }) => {
   await courses.attach(page);
   await signIn(page);
   await page.goto("/teacher");
-  await page
-    .locator(".course-row", { hasText: "示例课程" })
-    .getByRole("button", { name: "编辑课程" })
-    .click();
-  await expect(page.getByRole("heading", { name: "示例课程", level: 2 })).toBeVisible();
-  await page.getByRole("tab", { name: "小节正文" }).click();
+  await openCourse(page, "示例课程");
+  await openFirstSection(page);
   await expect(page.getByLabel("Markdown 源码")).toHaveValue(/欢迎/);
 
   courses.state.bodies.get(courses.sectionId).bodyMarkdown =
