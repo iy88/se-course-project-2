@@ -3,16 +3,22 @@ package io.github.iy88.project2.material;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.material.access.MaterialAccess;
 import io.github.iy88.project2.material.access.MaterialOpenFactRepository;
 import io.github.iy88.project2.material.access.MaterialOpenFeedHeadRepository;
+import io.github.iy88.project2.material.access.MaterialPortsImpl;
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.upload.MaterialUploads;
 import io.github.iy88.project2.material.version.MaterialFileRepository;
@@ -22,6 +28,7 @@ import io.github.iy88.project2.material.version.MaterialVersionRepository;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -42,6 +49,7 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -54,7 +62,6 @@ class MaterialOpenPersistenceIT {
     private static final UUID MATERIAL = UUID.fromString("00000000-0000-4000-8000-000000000002");
     private static final UUID VERSION = UUID.fromString("00000000-0000-4000-8000-000000000003");
     private static final UUID FILE = UUID.fromString("00000000-0000-4000-8000-000000000004");
-    private static final UUID OBJECT = UUID.fromString("00000000-0000-4000-8000-000000000005");
     private static final UUID COURSE = UUID.fromString("00000000-0000-4000-8000-000000000006");
     private static final UUID CONTENT = UUID.fromString("00000000-0000-4000-8000-000000000007");
     private static final UUID SECTION = UUID.fromString("00000000-0000-4000-8000-000000000008");
@@ -156,6 +163,81 @@ class MaterialOpenPersistenceIT {
         assertEquals(0, count("SELECT count(*) FROM public.material_open_fact"));
     }
 
+    @Test
+    void activationRechecksBindingRestrictionEvenWhenMaterialWasAlreadyLoaded() {
+        transactions.executeWithoutResult(status -> {
+            MaterialRepository repository = context.getBean(MaterialRepository.class);
+            assertFalse(repository.require(MATERIAL, false).restrictNewBinding());
+            independentTransaction().executeWithoutResult(other -> jdbc.update(
+                    "UPDATE public.material SET restrict_new_binding = true WHERE id = ?", MATERIAL));
+            assertTrue(activation().lockAndValidate(targets()).isEmpty());
+        });
+    }
+
+    @Test
+    void activationRechecksTheOriginalEvenWhenTheFileWasAlreadyLoaded() {
+        transactions.executeWithoutResult(status -> {
+            MaterialFileRepository repository = context.getBean(MaterialFileRepository.class);
+            assertEquals("application/pdf", repository.require(FILE, false).mediaType());
+            independentTransaction().executeWithoutResult(other -> jdbc.update(
+                    "UPDATE public.material_file SET media_type = 'image/png' WHERE id = ?", FILE));
+            assertTrue(activation().lockAndValidate(targets()).isEmpty());
+        });
+    }
+
+    @Test
+    void withdrawalBeforeActivationInvalidatesTheCachedVersion() {
+        transactions.executeWithoutResult(status -> {
+            assertTrue(context.getBean(MaterialVersionRepository.class).available(MATERIAL, false).isPresent());
+            independentTransaction().executeWithoutResult(other -> withdraw());
+            assertTrue(activation().lockAndValidate(targets()).isEmpty());
+        });
+    }
+
+    @Test
+    void activationHoldsBothLocksUntilTheCallerCommits() {
+        transactions.executeWithoutResult(status -> {
+            var evidence = activation().lockAndValidate(targets()).orElseThrow();
+            assertEquals(FILE, evidence.getFirst().fileId());
+            assertEquals(VERSION, evidence.getFirst().material().materialVersionId());
+            assertLocked("SELECT id FROM public.material WHERE id = ? FOR UPDATE NOWAIT", MATERIAL);
+            assertLocked("SELECT id FROM public.material_version WHERE id = ? FOR UPDATE NOWAIT", VERSION);
+        });
+        independentTransaction().executeWithoutResult(other -> withdraw());
+        transactions.executeWithoutResult(status -> assertTrue(activation().lockAndValidate(targets()).isEmpty()));
+    }
+
+    private void assertLocked(String sql, UUID id) {
+        try (var connection = appSource.getConnection();
+                var statement = connection.prepareStatement(sql)) {
+            statement.setObject(1, id);
+            SQLException conflict = assertThrows(SQLException.class, statement::execute);
+            assertEquals("55P03", conflict.getSQLState());
+        } catch (SQLException failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
+    private void withdraw() {
+        jdbc.queryForObject("SELECT id FROM public.material WHERE id = ? FOR UPDATE NOWAIT", UUID.class, MATERIAL);
+        assertEquals(1, jdbc.update("UPDATE public.material_version SET version_status = 'OFF_SHELF' WHERE id = ?",
+                VERSION));
+    }
+
+    private TransactionTemplate independentTransaction() {
+        var transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return transaction;
+    }
+
+    private MaterialPorts.CourseActivation activation() {
+        return context.getBean(MaterialPorts.CourseActivation.class);
+    }
+
+    private static List<MaterialPorts.ActivationTarget> targets() {
+        return List.of(new MaterialPorts.ActivationTarget(MATERIAL, MATERIAL, CoursePorts.DisplayMode.PDF));
+    }
+
     private MaterialUploads uploads() {
         return context.getBean(MaterialUploads.class);
     }
@@ -167,7 +249,8 @@ class MaterialOpenPersistenceIT {
                 "spring.flyway.enabled", "false", "spring.jpa.hibernate.ddl-auto", "none")));
         application.registerBean(PGSimpleDataSource.class, () -> source);
         application.register(JpaConfiguration.class, MaterialRepository.class, MaterialVersionRepository.class,
-                MaterialFileRepository.class, MaterialOpenFactRepository.class, MaterialOpenFeedHeadRepository.class);
+                MaterialFileRepository.class, MaterialOpenFactRepository.class, MaterialOpenFeedHeadRepository.class,
+                MaterialExtractionRepository.class, MaterialExtractionBlockRepository.class, MaterialPortsImpl.class);
         MaterialUploads uploads = mock(MaterialUploads.class);
         when(uploads.objectKey(any())).thenReturn("object-key");
         when(uploads.signObject(anyString(), any())).thenReturn("https://signed.example/object");
@@ -214,12 +297,15 @@ class MaterialOpenPersistenceIT {
         if (fileId == null || fileName == null) {
             return;
         }
+        UUID objectId = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO public.material_file
                 (id, version_id, upload_id, object_id, file_name, media_type, size_bytes, checksum,
                  upload_status, extraction_status, created_at)
                 VALUES (?, ?, ?, ?, ?, 'application/pdf', 12, 'checksum', 'CONFIRMED', 'READY', ?)
-                """, fileId, versionId, UUID.randomUUID(), UUID.randomUUID(), fileName, timestamp);
+                """, fileId, versionId, UUID.randomUUID(), objectId, fileName, timestamp);
+        jdbc.update("UPDATE public.material_version SET file_set_fingerprint = ? WHERE id = ?",
+                MaterialExtractions.sha256(fileId + ":" + objectId), versionId);
     }
 
     private void replaceAvailableWith(UUID versionId, UUID fileId, String fileName) {

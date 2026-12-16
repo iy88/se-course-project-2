@@ -112,6 +112,9 @@ class MaterialRepositoryTest {
         assertEquals(1, repository.nextVersionNo(id));
         assertEquals(List.of(), repository.availableByMaterialIds(List.of()));
         assertEquals(List.of(version), repository.availableByMaterialIds(List.of(id)));
+        assertEquals(List.of(version), repository.lockAvailableByMaterialIds(List.of(id)));
+        verify(em).refresh(version, LockModeType.PESSIMISTIC_WRITE);
+        assertEquals(List.of(), repository.lockAvailableByMaterialIds(List.of()));
     }
 
     @Test
@@ -151,12 +154,18 @@ class MaterialRepositoryTest {
         stubQuery(List.of(file), 0L);
         assertEquals(List.of(file), files.byVersion(id));
         assertEquals(file, files.active(id, true).orElseThrow());
+        assertEquals(List.of(), files.confirmedByVersionIds(List.of()));
+        assertEquals(List.of(file), files.confirmedByVersionIds(List.of(id)));
         assertEquals(1, files.picker(id, false, null, 0, 10).size());
         assertEquals(1, files.picker(id, true, "name", 0, 10).size());
         assertEquals(0L, files.countPicker(id, false, null));
         assertEquals(0L, files.countPicker(id, true, "name"));
         stubQuery(List.of(), null);
         assertEquals(List.of(), materials.byIds(List.of(id)));
+        assertEquals(List.of(), materials.lockByIds(List.of()));
+        stubQuery(List.of(material), null);
+        assertEquals(List.of(material), materials.lockByIds(List.of(id)));
+        verify(em).refresh(material, LockModeType.PESSIMISTIC_WRITE);
     }
 
     @Test

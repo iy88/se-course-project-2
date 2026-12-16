@@ -102,6 +102,26 @@ public class MaterialVersionRepository {
                 .getResultList();
     }
 
+    /** Locks current available versions in version id order and refreshes any cached state. */
+    public List<MaterialVersionEntity> lockAvailableByMaterialIds(List<UUID> materialIds) {
+        if (materialIds.isEmpty()) {
+            return List.of();
+        }
+        List<MaterialVersionEntity> locked = em.createQuery("""
+                FROM MaterialVersionEntity v
+                WHERE v.materialId IN :materialIds AND v.versionStatus = :status
+                ORDER BY v.id
+                """, MaterialVersionEntity.class)
+                .setParameter("materialIds", materialIds)
+                .setParameter("status", MaterialVersionStatus.AVAILABLE)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList();
+        for (MaterialVersionEntity version : locked) {
+            em.refresh(version, LockModeType.PESSIMISTIC_WRITE);
+        }
+        return locked;
+    }
+
     /** Latest version of each material visible to the caller, optionally filtered by its status. */
     public List<Object[]> latestManaged(UUID accountId, boolean admin, String keyword, MaterialVersionStatus status,
             PageQuery page) {

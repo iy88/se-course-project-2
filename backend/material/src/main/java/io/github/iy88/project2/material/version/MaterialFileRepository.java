@@ -51,6 +51,22 @@ public class MaterialFileRepository {
                 .getResultList().stream().findFirst();
     }
 
+    public List<MaterialFileEntity> confirmedByVersionIds(List<UUID> versionIds) {
+        if (versionIds.isEmpty()) {
+            return List.of();
+        }
+        List<MaterialFileEntity> originals = em.createQuery("""
+                FROM MaterialFileEntity f
+                WHERE f.versionId IN :versionIds AND f.uploadState = :state
+                ORDER BY f.id
+                """, MaterialFileEntity.class)
+                .setParameter("versionIds", versionIds)
+                .setParameter("state", MaterialUploadState.CONFIRMED)
+                .getResultList();
+        originals.forEach(em::refresh);
+        return originals;
+    }
+
     public List<MaterialFileEntity> byVersion(UUID versionId) {
         return em.createQuery("""
                 FROM MaterialFileEntity f WHERE f.versionId = :versionId ORDER BY f.createdAt

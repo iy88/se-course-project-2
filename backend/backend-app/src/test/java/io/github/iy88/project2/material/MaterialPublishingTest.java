@@ -242,9 +242,8 @@ class MaterialPublishingTest {
     void courseActivationRejectsATargetWithoutAnAvailableVersion() {
         MaterialPortsImpl ports = ports();
         MaterialEntity material = material();
-        when(materials.require(MATERIAL, true)).thenReturn(material);
-        when(materials.require(MATERIAL, false)).thenReturn(material);
-        when(versions.available(MATERIAL, true)).thenReturn(Optional.empty());
+        when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(material));
+        when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of());
 
         Optional<List<MaterialPorts.ActivationEvidence>> result = ports.lockAndValidate(List.of(
                 new MaterialPorts.ActivationTarget(MATERIAL, null, null)));
@@ -257,19 +256,21 @@ class MaterialPublishingTest {
         MaterialPortsImpl ports = ports();
         MaterialEntity restricted = material();
         restricted.restrict(true);
-        when(materials.require(MATERIAL, true)).thenReturn(restricted);
-        when(materials.require(MATERIAL, false)).thenReturn(restricted);
-        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(availableVersion(VERSION, 1)));
+        when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(restricted));
+        MaterialFileEntity original = confirmedFile();
+        MaterialVersionEntity eligible = availableVersion(VERSION, 1);
+        eligible.refreeze(MaterialExtractions.fingerprint(original));
+        when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(eligible));
+        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(original));
 
         assertTrue(ports.lockAndValidate(List.of(new MaterialPorts.ActivationTarget(MATERIAL, null, null)))
                 .isEmpty());
 
         MaterialEntity normal = material();
         MaterialVersionEntity version = availableVersion(VERSION, 1);
-        when(materials.require(MATERIAL, true)).thenReturn(normal);
-        when(materials.require(MATERIAL, false)).thenReturn(normal);
-        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(version));
-        when(files.active(VERSION, false)).thenReturn(Optional.of(confirmedFile()));
+        when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(normal));
+        when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(version));
+        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(confirmedFile()));
 
         assertTrue(ports.lockAndValidate(List.of(new MaterialPorts.ActivationTarget(MATERIAL, null, null)))
                 .isEmpty());
@@ -281,10 +282,9 @@ class MaterialPublishingTest {
         MaterialVersionEntity version = availableVersion(VERSION, 1);
         MaterialFileEntity file = confirmedFile();
         version.refreeze(MaterialExtractions.fingerprint(file));
-        when(materials.require(MATERIAL, true)).thenReturn(material());
-        when(materials.require(MATERIAL, false)).thenReturn(material());
-        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(version));
-        when(files.active(VERSION, false)).thenReturn(Optional.of(file));
+        when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(material()));
+        when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(version));
+        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(file));
 
         Optional<List<MaterialPorts.ActivationEvidence>> result = ports.lockAndValidate(List.of(
                 new MaterialPorts.ActivationTarget(MATERIAL, MATERIAL, CoursePorts.DisplayMode.PDF)));
