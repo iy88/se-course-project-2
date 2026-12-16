@@ -7,6 +7,12 @@ const reasons = new Map([
   ["EMBEDDING_VECTOR_INVALID", "语义分析服务返回的结果无法用于课程搜索。"],
   ["EMBEDDING_INTERRUPTED", "课程内容的语义分析被中断。"],
   ["EMBEDDING_RESULT_UNKNOWN", "无法确认课程内容的语义分析结果。"],
+  ["BINDING_MATERIAL_NOT_AVAILABLE", "绑定的资料当前不可用。"],
+  ["DIRECTORY_NOT_FOUND", "课程分类或标签已不存在。"],
+  ["DIRECTORY_UNAVAILABLE", "课程分类或标签当前不可用。"],
+  ["DIRECTORY_NAME_EXISTS", "课程分类或标签名称已存在。"],
+  ["DIRECTORY_REVISION_CONFLICT", "课程分类或标签已被修改。"],
+  ["PUBLICATION_NOT_VERIFIED", "发布核验结果不完整。"],
 ]);
 
 export function publicationFailureReason(code?: string | null): string {

@@ -12,6 +12,8 @@ function publicationMessage(precheck: Precheck, canRetry: boolean) {
   switch (precheck.code) {
     case "PUBLICATION_FAILED":
       return `课程发布失败。${publicationFailureReason(precheck.failureCode)}${canRetry ? "请检查相关服务后重试发布。" : "请刷新页面查看最新状态。"}`;
+    case "PUBLICATION_INVALIDATED":
+      return `发布候选已失效，需要修改草稿后重新送审。${publicationFailureReason(precheck.failureCode)}`;
     case "PUBLICATION_PENDING":
       return "课程发布正在等待核验，请稍后查看发布状态。";
     case "PUBLICATION_SUPERSEDED":
@@ -81,7 +83,12 @@ function RetryControls({
 
 export function PublicationStatusSection({ request }: { request: CourseReviewRequestView }) {
   const precheck = request.precheck?.find((entry) =>
-    ["PUBLICATION_FAILED", "PUBLICATION_PENDING", "PUBLICATION_SUPERSEDED"].includes(entry.code),
+    [
+      "PUBLICATION_FAILED",
+      "PUBLICATION_INVALIDATED",
+      "PUBLICATION_PENDING",
+      "PUBLICATION_SUPERSEDED",
+    ].includes(entry.code),
   );
   if (!precheck) return null;
   return <RetryControls request={request} precheck={precheck} />;

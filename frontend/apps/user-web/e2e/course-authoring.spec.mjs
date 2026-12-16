@@ -966,6 +966,27 @@ for (const [code, reason] of [
   });
 }
 
+for (const [code, reason] of [
+  ["BINDING_MATERIAL_NOT_AVAILABLE", "绑定的资料当前不可用。"],
+  ["UNKNOWN_BUSINESS_FAILURE", "暂时无法确定具体原因。"],
+]) {
+  test(`教师端发布候选失效显示原因且不能重试：${code}`, async ({ page }) => {
+    const account = createAccountDouble();
+    await account.attach(page);
+    const courses = createCourseAuthoringDouble();
+    courses.setPublicationInvalidated(code);
+    await courses.attach(page);
+    await signIn(page);
+    await openCourse(page, "已上线课程");
+    await page.getByRole("tab", { name: "审核与发布" }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      `发布候选已失效，请修改草稿后重新送审。${reason}`,
+    );
+    await expect(page.locator("body")).not.toContainText(code);
+    await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+  });
+}
+
 test("教师预检查列表不重复展示发布状态项", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);

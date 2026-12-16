@@ -219,6 +219,24 @@ test("captures teacher unknown publication failure without code leakage", async 
   await capture(page, "23-user-publication-failed-unknown");
 });
 
+test("captures teacher invalidated publication candidate without retry", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  courses.setPublicationInvalidated("BINDING_MATERIAL_NOT_AVAILABLE");
+  await courses.attach(page);
+  await signIn(page);
+  await page.goto("/teacher");
+  await openCourse(page, "已上线课程");
+  await page.getByRole("tab", { name: "审核与发布" }).click();
+  await expect(
+    page.getByText("发布候选已失效，请修改草稿后重新送审。绑定的资料当前不可用。"),
+  ).toBeVisible();
+  expect(await page.locator("body").innerText()).not.toContain("BINDING_MATERIAL_NOT_AVAILABLE");
+  await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+  await capture(page, "32-user-publication-invalidated");
+});
+
 test("captures section body conflict evidence", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);

@@ -2292,7 +2292,7 @@ export interface components {
                 /** Format: uuid */
                 candidateContentId: string;
                 /** @enum {string} */
-                status: "PENDING" | "FAILED" | "SUPERSEDED";
+                status: "PENDING" | "FAILED" | "SUPERSEDED" | "INVALIDATED";
                 failureCode: string | null;
                 attempt: number;
             } | null;
@@ -2595,7 +2595,7 @@ export interface components {
         CourseReviewPrecheck: {
             code: string;
             message: string;
-            /** @description Optional diagnostic code for PUBLICATION_FAILED. Clients display a localized reason or a generic fallback. */
+            /** @description Optional diagnostic code for PUBLICATION_FAILED or PUBLICATION_INVALIDATED. Clients display a localized reason or a generic fallback. */
             failureCode?: string | null;
         };
         CourseReviewRequestView: {

@@ -50,6 +50,13 @@ function PublicationNotice({ publication }: { publication: CourseDraftView["publ
       </p>
     );
   }
+  if (publication.status === "INVALIDATED") {
+    return (
+      <p className="notice notice-error" role="alert">
+        发布候选已失效，请修改草稿后重新送审。{publicationFailureReason(publication.failureCode)}
+      </p>
+    );
+  }
   if (publication.status === "PENDING") {
     return (
       <p className="notice" role="status">

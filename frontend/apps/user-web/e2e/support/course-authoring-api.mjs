@@ -752,6 +752,15 @@ export function createCourseAuthoringDouble() {
         attempt: 1,
       };
     },
+    setPublicationInvalidated(failureCode = "BINDING_MATERIAL_NOT_AVAILABLE") {
+      const draft = state.drafts.get(PUBLISHED_COURSE_ID);
+      draft.publication = {
+        candidateContentId: "99999999-9999-4999-8999-999999999993",
+        status: "INVALIDATED",
+        failureCode,
+        attempt: 1,
+      };
+    },
     setSubmissionPrecheck(items) {
       state.submissionPrecheck = clone(items);
     },

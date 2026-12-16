@@ -368,6 +368,27 @@ function handleTaxonomyRoute(state, request) {
   return handleTaxonomyManage(state, method, manageMatch, query, body);
 }
 
+function markPublicationInvalidated(scenario, state, failureCode) {
+  scenario.setUpdateScenario();
+  state.retryResponses.clear();
+  state.retryRequestKeys.length = 0;
+  state.request = {
+    ...state.request,
+    status: "APPROVED",
+    reviewer: ADMIN,
+    decidedAt: NOW,
+    publishedContentId: CANDIDATE_ID,
+    precheck: [
+      {
+        code: "PUBLICATION_INVALIDATED",
+        message: "发布候选已失效，需要修改草稿后重新送审。",
+        failureCode,
+      },
+    ],
+  };
+  state.publication = { attempt: 1, failed: false };
+}
+
 export function createCourseReviewDouble() {
   const state = createState();
 
@@ -419,6 +440,10 @@ export function createCourseReviewDouble() {
         ],
       };
       state.publication = { attempt: 1, failed: true };
+    },
+    /** Marks the approved update candidate as invalidated by a business conflict (not retryable). */
+    setPublicationInvalidated(failureCode = "BINDING_MATERIAL_NOT_AVAILABLE") {
+      markPublicationInvalidated(this, state, failureCode);
     },
     setPublicationPending() {
       this.setUpdateScenario();

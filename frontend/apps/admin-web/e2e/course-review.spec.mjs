@@ -204,3 +204,26 @@ test.describe("管理端课程发布", () => {
     expect(bodyText).not.toContain("管理员可重试同一候选");
   });
 });
+
+test("业务冲突失效只显示说明与下一步且不提供重试", async ({ page }) => {
+  const reviews = createCourseReviewDouble();
+  reviews.setPublicationInvalidated("BINDING_MATERIAL_NOT_AVAILABLE");
+  const server = await mockAdminApi(page, { invitations: reviews });
+  server.signInAs("ADMIN");
+  await page.goto("/courses");
+  await page.getByRole("button", { name: "详情" }).click();
+  const status = page.locator('section[aria-label="发布状态"]');
+  await expect(status).toHaveCount(1);
+  await expect(status).toContainText("发布候选已失效，需要修改草稿后重新送审。");
+  await expect(status).toContainText("绑定的资料当前不可用。");
+  expect(await page.locator("body").innerText()).not.toContain("BINDING_MATERIAL_NOT_AVAILABLE");
+  await expect(status.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+
+  reviews.setPublicationInvalidated("UNKNOWN_BUSINESS_FAILURE");
+  await page.reload();
+  await page.getByRole("button", { name: "详情" }).click();
+  const unknown = page.locator('section[aria-label="发布状态"]');
+  await expect(unknown).toContainText("暂时无法确定具体原因。");
+  expect(await page.locator("body").innerText()).not.toContain("UNKNOWN_BUSINESS_FAILURE");
+  await expect(unknown.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+});

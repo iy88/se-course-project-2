@@ -11,6 +11,7 @@ const messagesByCode: Record<string, string> = {
   SNAPSHOT_CONFLICT: "课程快照已变化，请刷新后重试。",
   CANDIDATE_NOT_RETRYABLE: "该候选当前不在可重试的发布失败状态。",
   CANDIDATE_SUPERSEDED: "该发布候选已作废或不再属于当前课程版本。",
+  CANDIDATE_INVALIDATED: "该发布候选因业务冲突已失效，不能重试；请通知教师修改后重新送审。",
   PUBLICATION_NOT_FOUND: "发布候选不存在或已不可查看。",
   PUBLICATION_NOT_PENDING: "发布候选当前状态不允许重试。",
   PUBLICATION_UNAVAILABLE: "发布重试服务暂不可用，请稍后重试。",

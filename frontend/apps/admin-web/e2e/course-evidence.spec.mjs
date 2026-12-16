@@ -79,4 +79,15 @@ test("captures admin course review evidence", async ({ page }) => {
   );
   expect(await page.locator("body").innerText()).not.toContain("UNKNOWN_INDEX_FAILURE");
   await capture(page, "18-admin-publication-failed-unknown");
+
+  reviews.setPublicationInvalidated("BINDING_MATERIAL_NOT_AVAILABLE");
+  await page.reload();
+  await page.getByRole("button", { name: "详情" }).click();
+  const invalidatedStatus = page.locator('section[aria-label="发布状态"]');
+  await expect(invalidatedStatus).toContainText(
+    "发布候选已失效，需要修改草稿后重新送审。绑定的资料当前不可用。",
+  );
+  expect(await page.locator("body").innerText()).not.toContain("BINDING_MATERIAL_NOT_AVAILABLE");
+  await expect(invalidatedStatus.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+  await capture(page, "19-admin-publication-invalidated");
 });
