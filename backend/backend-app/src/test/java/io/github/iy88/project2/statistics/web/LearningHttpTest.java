@@ -119,8 +119,8 @@ class LearningHttpTest {
     @Test
     void modelUsageAttemptsArePagedForAdministrators() throws Exception {
         ModelUsagePort port = mock(ModelUsagePort.class);
-        when(port.read(any(), any(), any(Integer.class))).thenReturn(new ModelUsagePort.AttemptPage(
-                java.util.List.of(), 0, null, java.time.Instant.now()));
+        when(port.read(any(), any(Integer.class), any(Integer.class))).thenReturn(new ModelUsagePort.AttemptPage(
+                java.util.List.of(), 0, false, java.time.Instant.now()));
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         var custom = MockMvcBuilders
@@ -138,6 +138,10 @@ class LearningHttpTest {
                 .andExpect(jsonPath("$.items").isArray());
         custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
                         .param("from", "2026-12-08T00:00:00Z").param("to", "2026-12-01T00:00:00Z"))
+                .andExpect(status().isBadRequest());
+        custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z")
+                        .param("page", "502").param("size", "20"))
                 .andExpect(status().isBadRequest());
     }
 

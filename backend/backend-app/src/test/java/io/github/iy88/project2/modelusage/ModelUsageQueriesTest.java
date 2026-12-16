@@ -4,9 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -101,14 +98,14 @@ class ModelUsageQueriesTest {
         var filter = window.filter();
         var totals = new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, null, null, null, 0);
         when(port.summarize(filter)).thenReturn(new ModelUsagePort.Summary(Instant.now(), totals, List.of()));
-        when(port.read(filter, null, 20)).thenReturn(new ModelUsagePort.AttemptPage(List.of(), 0, null,
+        when(port.read(filter, 1, 20)).thenReturn(new ModelUsagePort.AttemptPage(List.of(), 0, false,
                 Instant.now()));
 
         assertThat(queries.summary(window).totals().sentCount()).isZero();
         assertThat(queries.attempts(window, 1, 20).total()).isZero();
 
         verify(port).summarize(filter);
-        verify(port).read(filter, null, 20);
+        verify(port).read(filter, 1, 20);
     }
 
     @Test
@@ -121,90 +118,76 @@ class ModelUsageQueriesTest {
     }
 
     @Test
-    void pageWalksCursorAndSlices() {
+    void attemptsDelegateRequestedPageToBoundedProvider() {
         var first = attempt();
         var second = attempt();
-        var third = attempt();
-        when(port.read(filter, null, 2)).thenReturn(new ModelUsagePort.AttemptPage(List.of(first, second), 3,
-                "next", Instant.now()));
-        when(port.read(filter, "next", 2)).thenReturn(new ModelUsagePort.AttemptPage(List.of(third), 3, null,
-                Instant.now()));
+        var asOf = Instant.parse("2026-12-08T00:05:00Z");
+        when(port.read(filter, 2, 2)).thenReturn(new ModelUsagePort.AttemptPage(
+                List.of(first, second), 7, true, asOf));
 
         ModelUsageQueries.Attempts page = queries.attempts(window(), 2, 2);
 
-        assertThat(page.items()).containsExactly(third);
-        assertThat(page.total()).isEqualTo(3);
-        assertThat(page.hasNext()).isFalse();
+        assertThat(page.items()).containsExactly(first, second);
         assertThat(page.page()).isEqualTo(2);
-    }
-
-    @Test
-    void pageFallbackDiscardsPrecedingPagesAndSlicesTheRequestedWindow() {
-        var first = attempt();
-        var second = attempt();
-        var third = attempt();
-        var fourth = attempt();
-        var fifth = attempt();
-        var sixth = attempt();
-        var asOf = Instant.parse("2026-12-08T00:05:00Z");
-        when(port.read(filter, null, 2)).thenReturn(new ModelUsagePort.AttemptPage(
-                List.of(first, second), 7, "c1", asOf));
-        when(port.read(filter, "c1", 4)).thenReturn(new ModelUsagePort.AttemptPage(
-                List.of(third, fourth, fifth, sixth), 7, "c2", asOf));
-
-        ModelUsageQueries.Attempts page = queries.attempts(window(), 3, 2);
-
-        assertThat(page.items()).containsExactly(fifth, sixth);
+        assertThat(page.size()).isEqualTo(2);
         assertThat(page.total()).isEqualTo(7);
         assertThat(page.hasNext()).isTrue();
         assertThat(page.asOf()).isEqualTo(asOf);
+        verify(port).read(filter, 2, 2);
     }
 
     @Test
     void pageBeyondTotalReturnsEmptyAfterOneRead() {
-        when(port.read(filter, null, 20)).thenReturn(new ModelUsagePort.AttemptPage(List.of(attempt()), 1,
-                null, Instant.now()));
+        var asOf = Instant.parse("2026-12-08T00:05:00Z");
+        when(port.read(filter, 5, 20)).thenReturn(new ModelUsagePort.AttemptPage(
+                List.of(), 1, false, asOf));
 
         ModelUsageQueries.Attempts page = queries.attempts(window(), 5, 20);
 
         assertThat(page.items()).isEmpty();
+        assertThat(page.total()).isOne();
         assertThat(page.hasNext()).isFalse();
-        verify(port).read(filter, null, 20);
+        assertThat(page.asOf()).isEqualTo(asOf);
+        verify(port).read(filter, 5, 20);
     }
 
     @Test
-    void deepPageIsRejectedWithoutWalking() {
-        assertThatThrownBy(() -> queries.attempts(window(), 1_000_000, 20))
+    void lastAllowedOffsetIsReadAndProviderHasNextIsPreserved() {
+        var asOf = Instant.parse("2026-12-08T00:05:00Z");
+        when(port.read(filter, 501, 20)).thenReturn(new ModelUsagePort.AttemptPage(
+                attempts(20), 10_040, false, asOf));
+
+        ModelUsageQueries.Attempts page = queries.attempts(window(), 501, 20);
+
+        assertThat(page.items()).hasSize(20);
+        assertThat(page.hasNext()).isFalse();
+        verify(port).read(filter, 501, 20);
+    }
+
+    @Test
+    void pageOffsetBeyondTheSharedBoundIsRejectedWithoutReadingProvider() {
+        assertThatThrownBy(() -> queries.attempts(window(), 502, 20))
+                .isInstanceOfSatisfying(ApiFailure.class, failure -> {
+                    assertThat(failure.status().value()).isEqualTo(400);
+                    assertThat(failure.code()).isEqualTo("INVALID_REQUEST");
+                });
+        assertThatThrownBy(() -> queries.attempts(window(), Integer.MAX_VALUE, 100))
+                .isInstanceOfSatisfying(ApiFailure.class, failure -> {
+                    assertThat(failure.status().value()).isEqualTo(400);
+                    assertThat(failure.code()).isEqualTo("INVALID_REQUEST");
+                });
+        verify(port, never()).read(any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void invalidPageOrSizeIsRejectedWithoutReadingProvider() {
+        assertThatThrownBy(() -> queries.attempts(window(), 0, 20))
                 .isInstanceOfSatisfying(ApiFailure.class, failure ->
                         assertThat(failure.status().value()).isEqualTo(400));
-        verify(port, never()).read(any(), any(), any(Integer.class));
-    }
-
-    @Test
-    void hasNextDoesNotPointAtAPageRejectedByTheCursorOffsetLimit() {
-        long total = 10_040;
-        var asOf = Instant.parse("2026-12-08T00:05:00Z");
-        when(port.read(eq(filter), isNull(), anyInt())).thenAnswer(invocation -> {
-            int batch = invocation.getArgument(2);
-            return new ModelUsagePort.AttemptPage(attempts(Math.min(batch, (int) total)), total,
-                    String.valueOf(batch), asOf);
-        });
-        when(port.read(eq(filter), anyString(), anyInt())).thenAnswer(invocation -> {
-            int start = Integer.parseInt(invocation.getArgument(1));
-            int batch = invocation.getArgument(2);
-            int count = Math.min(batch, (int) total - start);
-            int next = start + count;
-            return new ModelUsagePort.AttemptPage(attempts(count), total,
-                    next < total ? String.valueOf(next) : null, asOf);
-        });
-
-        ModelUsageQueries.Attempts lastAllowed = queries.attempts(window(), 500, 20);
-        ModelUsageQueries.Attempts capped = queries.attempts(window(), 501, 20);
-
-        assertThat(lastAllowed.items()).hasSize(20);
-        assertThat(lastAllowed.hasNext()).isTrue();
-        assertThat(capped.items()).hasSize(20);
-        assertThat(capped.hasNext()).isFalse();
+        assertThatThrownBy(() -> queries.attempts(window(), 1, 101))
+                .isInstanceOfSatisfying(ApiFailure.class, failure ->
+                        assertThat(failure.status().value()).isEqualTo(400));
+        verify(port, never()).read(any(), anyInt(), anyInt());
     }
 
     @Test

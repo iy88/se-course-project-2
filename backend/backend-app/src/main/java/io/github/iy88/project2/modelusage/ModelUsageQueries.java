@@ -6,7 +6,6 @@ import io.github.iy88.project2.http.PaginationLimits;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -17,10 +16,7 @@ import org.springframework.stereotype.Service;
 /** ST-06 and ST-07 read the authoritative model attempt facts owned by the search slice. */
 @Service
 public class ModelUsageQueries {
-    private static final int MAX_PAGE = 100;
     private static final Duration MAX_DAILY_WINDOW = Duration.ofDays(31);
-    // The port exposes a cursor, not an offset; refuse deep pages instead of walking the whole history.
-    private static final int MAX_OFFSET = 10_000;
 
     private final ObjectProvider<ModelUsagePort> usage;
     private final ObjectProvider<ModelUsagePort.DailyAnalytics> daily;
@@ -51,7 +47,7 @@ public class ModelUsageQueries {
         return analytics.summarizeWithDaily(filter);
     }
 
-    /** The port pages by cursor; the published API pages by number, so a bounded window is walked. */
+    /** The HTTP page and size delegate to one bounded provider read. */
     public Attempts attempts(Window window, Integer page, Integer size) {
         int number = page == null ? 1 : page;
         int limit = limits.resolve(size);
@@ -59,42 +55,11 @@ public class ModelUsageQueries {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Invalid page or size.");
         }
         long offset = ((long) number - 1) * limit;
-        if (offset > MAX_OFFSET) {
+        if (offset > ModelUsagePort.MAX_PAGE_OFFSET) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Page is too deep.");
         }
-        ModelUsagePort.AttemptPage first = port().read(window.filter(), null, limit);
-        long total = first.total();
-        Instant asOf = first.asOf();
-        if (offset >= total) {
-            return new Attempts(List.of(), number, limit, total, false, asOf);
-        }
-        long targetEnd = offset + limit;
-        List<ModelUsagePort.Attempt> collected = new ArrayList<>(Math.min(limit, first.items().size()));
-        ModelUsagePort.AttemptPage chunk = first;
-        long position = 0;
-        while (true) {
-            List<ModelUsagePort.Attempt> items = chunk.items();
-            long chunkEnd = position + items.size();
-            long sliceFrom = Math.max(offset, position);
-            long sliceTo = Math.min(targetEnd, chunkEnd);
-            if (sliceFrom < sliceTo) {
-                collected.addAll(items.subList((int) (sliceFrom - position), (int) (sliceTo - position)));
-            }
-            position = chunkEnd;
-            String nextCursor = chunk.nextCursor();
-            if (collected.size() >= limit || nextCursor == null) {
-                break;
-            }
-            long remaining = targetEnd - position;
-            int batch = (int) Math.min(MAX_PAGE, Math.max(1, remaining));
-            chunk = port().read(window.filter(), nextCursor, batch);
-            if (chunk.items().isEmpty()) {
-                break;
-            }
-        }
-        long nextOffset = offset + limit;
-        boolean hasNext = nextOffset < total && nextOffset <= MAX_OFFSET;
-        return new Attempts(List.copyOf(collected), number, limit, total, hasNext, asOf);
+        ModelUsagePort.AttemptPage result = port().read(window.filter(), number, limit);
+        return new Attempts(result.items(), number, limit, result.total(), result.hasNext(), result.asOf());
     }
 
     private ModelUsagePort port() {
