@@ -30,7 +30,7 @@ public class FeedbackSubmissionWriter {
             List<FeedbackViews.FeedbackRelatedMaterial> materials) {
         var duplicate = feedbacks.findByBusinessKey(actorId, fingerprint, draft.type());
         if (duplicate.isPresent()) {
-            throw FeedbackFailure.alreadySubmitted(duplicate.get().id(), duplicate.get().stage().wireValue());
+            return FeedbackSubmissionResolution.resolve(duplicate.get(), idempotencyKey, payloadHash);
         }
         FeedbackViews.FeedbackAssignee assignee = targets.maintainer(evidence);
         String transferReason = assignee == null ? FeedbackSubmissions.NO_MAINTAINER : null;

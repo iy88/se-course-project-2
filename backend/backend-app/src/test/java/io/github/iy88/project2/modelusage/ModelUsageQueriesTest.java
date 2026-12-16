@@ -10,12 +10,14 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.http.ApiFailure;
 import io.github.iy88.project2.http.PaginationLimits;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -54,6 +56,59 @@ class ModelUsageQueriesTest {
 
         assertThat(result.daily()).containsExactly(bucket);
         verify(port, never()).summarize(any());
+    }
+
+    @Test
+    void dailyAnalyticsAcceptsExactlyThirtyOneDays() {
+        var start = Instant.parse("2026-11-01T00:00:00Z");
+        var end = start.plus(Duration.ofDays(31));
+        var window = ModelUsageQueries.Window.of(start, end, null, null, null);
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, null, 27L, 0);
+        var summary = new ModelUsagePort.Summary(Instant.now(), totals, List.of());
+        var bucket = new ModelUsagePort.DailyBucket(start, end, totals);
+        when(analytics.summarizeWithDaily(window.filter()))
+                .thenReturn(new ModelUsagePort.SummaryWithDaily(summary, List.of(bucket)));
+
+        var result = queries.summaryWithDaily(window);
+
+        assertThat(result.daily()).containsExactly(bucket);
+        verify(analytics).summarizeWithDaily(window.filter());
+    }
+
+    @Test
+    void dailyAnalyticsRejectsWindowsLongerThanThirtyOneDaysBeforeQueryingProvider() {
+        var start = Instant.parse("2026-11-01T00:00:00Z");
+        var end = start.plus(Duration.ofDays(31)).plusNanos(1);
+        var oversized = ModelUsageQueries.Window.of(start, end, null, null, null);
+
+        assertThatThrownBy(() -> queries.summaryWithDaily(oversized))
+                .isInstanceOfSatisfying(ApiFailure.class, failure -> {
+                    assertThat(failure.status().value()).isEqualTo(400);
+                    assertThat(failure.code()).isEqualTo("INVALID_REQUEST");
+                });
+        verifyNoInteractions(analytics);
+        var withoutDaily = new ModelUsageQueries(provider(port), provider(null), new PaginationLimits(100));
+        assertThatThrownBy(() -> withoutDaily.summaryWithDaily(oversized))
+                .isInstanceOfSatisfying(ApiFailure.class, failure ->
+                        assertThat(failure.status().value()).isEqualTo(400));
+    }
+
+    @Test
+    void summaryAndAttemptsKeepLongWindowsWithoutChartRestriction() {
+        var start = Instant.parse("2026-01-01T00:00:00Z");
+        var end = start.plus(Duration.ofDays(45));
+        var window = ModelUsageQueries.Window.of(start, end, null, null, null);
+        var filter = window.filter();
+        var totals = new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, null, null, null, 0);
+        when(port.summarize(filter)).thenReturn(new ModelUsagePort.Summary(Instant.now(), totals, List.of()));
+        when(port.read(filter, null, 20)).thenReturn(new ModelUsagePort.AttemptPage(List.of(), 0, null,
+                Instant.now()));
+
+        assertThat(queries.summary(window).totals().sentCount()).isZero();
+        assertThat(queries.attempts(window, 1, 20).total()).isZero();
+
+        verify(port).summarize(filter);
+        verify(port).read(filter, null, 20);
     }
 
     @Test

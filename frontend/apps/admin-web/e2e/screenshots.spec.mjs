@@ -47,20 +47,50 @@ async function expectStatisticsLayout(page, { mobile }) {
   }
 }
 
-async function waitForStatisticsChart(page, expectedBuckets = "7") {
+function learningDailySeries(period) {
+  const days = period === "30d" ? 30 : 7;
+  return {
+    courseVisits: Array.from({ length: days }, (_, index) => 60 + index * 3),
+    sectionVisits: Array.from({ length: days }, (_, index) => 120 + index * 5),
+    materialVisits: Array.from({ length: days }, (_, index) => 40 + index * 2),
+  };
+}
+
+function objectDailySeries(period) {
+  const days = period === "30d" ? 30 : 7;
+  return { visits: Array.from({ length: days }, (_, index) => 10 + index * 2) };
+}
+
+async function expectChartSeries(page, expectedSeries) {
+  for (const [series, expected] of Object.entries(expectedSeries)) {
+    const bars = page.locator(`figure.daily-chart [data-series="${series}"]`);
+    await expect
+      .poll(() => bars.evaluateAll((elements) => elements.map((bar) => Number(bar.dataset.value))))
+      .toEqual(expected);
+    const heights = await bars.evaluateAll((elements) =>
+      elements.map((bar) => bar.getBoundingClientRect().height),
+    );
+    expect(heights.every((height) => height > 2)).toBe(true);
+  }
+}
+
+async function waitForStatisticsChart(page, { period = "7d", series } = {}) {
+  const buckets = period === "30d" ? "30" : "7";
   const chart = page.locator("figure.daily-chart").first();
   await expect(chart).toBeVisible();
-  await expect(chart).toHaveAttribute("data-bucket-count", expectedBuckets);
-  await expect(chart.locator(".daily-chart-bucket")).toHaveCount(Number(expectedBuckets));
+  await expect(chart).toHaveAttribute("data-bucket-count", buckets);
+  await expect(chart.locator(".daily-chart-bucket")).toHaveCount(Number(buckets));
   await expect(chart.locator(".daily-chart-bar").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "近 7 天" }).first()).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect(page.getByRole("button", { name: "近 30 天" }).first()).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
+  const selected = period === "30d" ? "近 30 天" : "近 7 天";
+  const other = period === "30d" ? "近 7 天" : "近 30 天";
+  const selectedButton = page.getByRole("button", { name: selected }).first();
+  const otherButton = page.getByRole("button", { name: other }).first();
+  await expect(selectedButton).toHaveAttribute("aria-pressed", "true");
+  await expect(selectedButton).toHaveClass(/is-selected/u);
+  await expect(otherButton).toHaveAttribute("aria-pressed", "false");
+  if (series) {
+    await expectChartSeries(page, series);
+  }
 }
 
 test("登录与错误状态", async ({ page }) => {
@@ -274,8 +304,12 @@ test("管理端统计", async ({ page }) => {
   server.signInAs("ADMIN");
   await page.goto("/statistics");
   await page.getByRole("heading", { name: "统计概览" }).waitFor();
-  await page.locator('.statistics-card[data-state="ready"]').first().waitFor();
-  await waitForStatisticsChart(page);
+  await expect(page.locator('.statistics-card[data-state="ready"]')).toHaveCount(4);
+  await waitForStatisticsChart(page, { period: "7d", series: learningDailySeries("7d") });
+  await expect(page.getByRole("article", { name: "活跃学生" })).toContainText("213");
+  await expect
+    .poll(() => server.state.statisticsRequests.some((row) => row.period === "7d"))
+    .toBe(true);
   await expectStatisticsLayout(page, { mobile: false });
   await shot(page, "38-statistics-desktop");
 
@@ -291,12 +325,28 @@ test("管理端统计", async ({ page }) => {
   await waitForStatisticsChart(page);
   await shot(page, "41-statistics-feedback");
 
-  await page.goto(
-    `/statistics/objects?objectType=course&objectId=${server.statisticsObjectIds.course}`,
-  );
+  await page
+    .getByRole("navigation", { name: "统计子页" })
+    .getByRole("link", { name: /对象/ })
+    .click();
+  await expect(page).toHaveURL(/\/statistics\/objects$/u);
   await page.getByRole("heading", { name: "对象统计" }).waitFor();
-  await page.getByText("128").waitFor();
-  await waitForStatisticsChart(page);
+  const courseSelect = page.getByLabel("课程", { exact: true });
+  await expect(courseSelect).toBeEnabled();
+  await courseSelect.selectOption({ label: "数据结构示例课" });
+  const selectedCourseId = await courseSelect.inputValue();
+  expect(selectedCourseId).toMatch(/^[0-9a-f-]{36}$/u);
+  await expect(page.getByRole("heading", { name: "课程：数据结构示例课" })).toBeVisible();
+  await expect(page.getByText("128", { exact: true })).toBeVisible();
+  await expect(page.getByText("640", { exact: true })).toBeVisible();
+  await waitForStatisticsChart(page, { period: "7d", series: objectDailySeries("7d") });
+  await expect
+    .poll(() => server.state.statisticsRequests.at(-1))
+    .toEqual({
+      period: "7d",
+      objectType: "course",
+      objectId: selectedCourseId,
+    });
   await shot(page, "42-statistics-objects");
 });
 
@@ -356,8 +406,15 @@ test.describe("移动端管理界面", () => {
     server.signInAs("ADMIN");
     await page.goto("/statistics");
     await page.getByRole("heading", { name: "统计概览" }).waitFor();
-    await page.locator('.statistics-card[data-state="ready"]').first().waitFor();
-    await waitForStatisticsChart(page);
+    await expect(page.locator('.statistics-card[data-state="ready"]')).toHaveCount(4);
+    await waitForStatisticsChart(page, { period: "7d", series: learningDailySeries("7d") });
+    await page.getByRole("button", { name: "近 30 天" }).click();
+    await waitForStatisticsChart(page, { period: "30d", series: learningDailySeries("30d") });
+    await expect(page.getByRole("article", { name: "活跃学生" })).toContainText("512");
+    await expect(page.locator('.statistics-card[data-state="ready"]')).toHaveCount(4);
+    await expect
+      .poll(() => server.state.statisticsRequests.some((row) => row.period === "30d"))
+      .toBe(true);
     await expectStatisticsLayout(page, { mobile: true });
     await expect(page.getByRole("combobox", { name: "统计子页" })).toHaveValue("/statistics");
     await shot(page, "39-statistics-mobile");

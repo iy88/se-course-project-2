@@ -1,6 +1,7 @@
 package io.github.iy88.project2.statistics;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.LearningPorts;
 
@@ -28,6 +29,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Verifies the durable material-open projection against a disposable PostgreSQL database. The
@@ -114,6 +117,65 @@ class MaterialOpenProjectionIT {
                 assertThat(feed.readCursors().getFirst()).isNull();
                 assertThat(eventCount(jdbc, afterReset.eventId())).isEqualTo(1);
                 assertThat(materialVisits(afterResetContext.getBean(LearningStatistics.class))).isEqualTo(1);
+            }
+        } finally {
+            adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
+        }
+    }
+
+    @Test
+    void committedWriteEventProjectsAsynchronouslyAndRollbackDoesNotWake() throws Exception {
+        var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        String database = "sk_p98_material_event_" + suffix;
+        var adminJdbc = new JdbcTemplate(admin.source(admin.database()));
+        try {
+            adminJdbc.execute("CREATE DATABASE " + database);
+            var source = admin.source(database);
+            assertThat(migrate(source)).isPositive();
+            var jdbc = new JdbcTemplate(source);
+            var feed = new CommittedFeedFixture();
+            UUID student = UUID.randomUUID();
+
+            try (var context = eventContext(source, feed)) {
+                var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+
+                assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
+                    context.publishEvent(new LearningPorts.MaterialOpenWritten());
+                    throw new IllegalStateException("rollback event");
+                })).isInstanceOf(IllegalStateException.class);
+                Thread.sleep(250);
+                assertThat(feed.readInvocationCount())
+                        .as("rolled-back transaction must not invoke projection reads").isZero();
+                assertThat(feed.readThreads()).isEmpty();
+                assertThat(materialOpenCount(jdbc)).isZero();
+                assertThat(cursor(jdbc)).isNull();
+
+                var first = materialOpen(student);
+                transactions.executeWithoutResult(status -> {
+                    feed.commit(first);
+                    context.publishEvent(new LearningPorts.MaterialOpenWritten());
+                    assertThat(feed.readInvocationCount())
+                            .as("listener must wait for the committing transaction").isZero();
+                });
+                await("committed write event projects asynchronously", () ->
+                        materialOpenCount(jdbc) == 1 && "seq-1".equals(cursor(jdbc))
+                                && feed.readInvocationCount() >= 2);
+                assertThat(feed.readThreads()).isNotEmpty()
+                        .allMatch(thread -> thread.startsWith("material-open-projection-"));
+                assertThat(feed.readThreads()).doesNotContain(Thread.currentThread().getName());
+                assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
+
+                int readsAfterFirst = feed.readInvocationCount();
+                transactions.executeWithoutResult(status -> {
+                    feed.commit(first);
+                    context.publishEvent(new LearningPorts.MaterialOpenWritten());
+                });
+                await("replayed committed event adds no duplicate", () ->
+                        materialOpenCount(jdbc) == 1 && "seq-2".equals(cursor(jdbc))
+                                && feed.readInvocationCount() > readsAfterFirst);
+                assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
+                assertThat(materialVisits(context.getBean(LearningStatistics.class))).isEqualTo(1);
             }
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
@@ -217,11 +279,33 @@ class MaterialOpenProjectionIT {
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("material-projection-it", Map.of(
                 "spring.flyway.enabled", "false",
                 "spring.jpa.hibernate.ddl-auto", "none",
-                "spring.jpa.open-in-view", "false")));
+                "spring.jpa.open-in-view", "false",
+                "MATERIAL_OPEN_PROJECTION_RECOVERY_INTERVAL_MS", "100")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(LearningPorts.MaterialOpenFacts.class, () -> facts);
-        context.register(ScheduledJpaIntegrationConfiguration.class, LearningRepository.class,
-                LearningStatistics.class, MaterialOpenProjector.class, MaterialOpenProjectionScheduler.class);
+        context.register(ScheduledJpaIntegrationConfiguration.class, MaterialOpenProjectionConfiguration.class,
+                LearningRepository.class, LearningStatistics.class, MaterialOpenProjector.class,
+                MaterialOpenProjectionWorker.class, MaterialOpenProjectionListener.class,
+                MaterialOpenProjectionScheduler.class);
+        context.refresh();
+        return context;
+    }
+
+    private static AnnotationConfigApplicationContext eventContext(PGSimpleDataSource source,
+            LearningPorts.MaterialOpenFacts facts) {
+        var context = new AnnotationConfigApplicationContext();
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("material-projection-event-it",
+                Map.of(
+                        "spring.flyway.enabled", "false",
+                        "spring.jpa.hibernate.ddl-auto", "none",
+                        "spring.jpa.open-in-view", "false",
+                        // Recovery is disabled for the event test; only committed write hints project facts.
+                        "MATERIAL_OPEN_PROJECTION_RECOVERY_INTERVAL_MS", "3600000")));
+        context.registerBean(PGSimpleDataSource.class, () -> source);
+        context.registerBean(LearningPorts.MaterialOpenFacts.class, () -> facts);
+        context.register(EventJpaIntegrationConfiguration.class, MaterialOpenProjectionConfiguration.class,
+                LearningRepository.class, LearningStatistics.class, MaterialOpenProjector.class,
+                MaterialOpenProjectionWorker.class, MaterialOpenProjectionListener.class);
         context.refresh();
         return context;
     }
@@ -231,6 +315,12 @@ class MaterialOpenProjectionIT {
     @EnableScheduling
     @EntityScan(basePackages = "io.github.iy88.project2.statistics")
     static class ScheduledJpaIntegrationConfiguration {
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @EntityScan(basePackages = "io.github.iy88.project2.statistics")
+    static class EventJpaIntegrationConfiguration {
     }
 
     private static int migrate(PGSimpleDataSource source) {
@@ -246,6 +336,8 @@ class MaterialOpenProjectionIT {
     private static final class CommittedFeedFixture implements LearningPorts.MaterialOpenFacts {
         private final List<Committed> committed = new ArrayList<>();
         private final List<String> readCursors = new ArrayList<>();
+        private final List<String> readThreads = new ArrayList<>();
+        private int readInvocations;
         private long nextSequence = 1;
 
         synchronized long commit(LearningPorts.MaterialOpen fact) {
@@ -257,6 +349,8 @@ class MaterialOpenProjectionIT {
         synchronized void reset() {
             committed.clear();
             readCursors.clear();
+            readThreads.clear();
+            readInvocations = 0;
             nextSequence = 1;
         }
 
@@ -268,9 +362,19 @@ class MaterialOpenProjectionIT {
             return new ArrayList<>(readCursors);
         }
 
+        synchronized int readInvocationCount() {
+            return readInvocations;
+        }
+
+        synchronized List<String> readThreads() {
+            return new ArrayList<>(readThreads);
+        }
+
         @Override
         public synchronized LearningPorts.MaterialOpenPage readCommitted(String cursor, int limit) {
+            readInvocations++;
             readCursors.add(cursor);
+            readThreads.add(Thread.currentThread().getName());
             long after = decode(cursor);
             List<Committed> page = committed.stream().filter(item -> item.sequence() > after)
                     .sorted(java.util.Comparator.comparingLong(Committed::sequence)).limit(limit).toList();

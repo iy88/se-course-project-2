@@ -5,7 +5,6 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.dao.DataIntegrityViolationException;
@@ -42,7 +41,7 @@ public class FeedbackSubmissions {
 
         var earlier = store.findSubmission(actorId, key);
         if (earlier.isPresent()) {
-            return replay(earlier.get(), payloadHash);
+            return FeedbackSubmissionResolution.resolve(earlier.get(), key, payloadHash);
         }
 
         FeedbackPorts.Evidence evidence = targets.resolve(actorId, draft.type(), draft.targetId(), draft.courseId(),
@@ -62,11 +61,7 @@ public class FeedbackSubmissions {
         if (stored.isEmpty()) {
             throw new FeedbackFailure(409, "FEEDBACK_ALREADY_SUBMITTED", "你已提交过同一反馈，可查看原反馈记录。");
         }
-        FeedbackEntity feedback = stored.get();
-        if (key.equals(feedback.submissionIdempotencyKey())) {
-            return replay(feedback, payloadHash);
-        }
-        throw FeedbackFailure.alreadySubmitted(feedback.id(), feedback.stage().wireValue());
+        return FeedbackSubmissionResolution.resolve(stored.get(), key, payloadHash);
     }
 
     private static String requireIdempotencyKey(String idempotencyKey) {
@@ -76,14 +71,6 @@ public class FeedbackSubmissions {
                     Map.of("fields", List.of("Idempotency-Key")));
         }
         return idempotencyKey;
-    }
-
-    private static FeedbackViews.FeedbackSubmitResult replay(FeedbackEntity feedback, String payloadHash) {
-        if (!Objects.equals(feedback.submissionPayloadHash(), payloadHash)) {
-            throw new FeedbackFailure(409, "IDEMPOTENCY_KEY_REUSED", "该幂等键已用于其他反馈内容。",
-                    Map.of("existingFeedbackId", feedback.id()));
-        }
-        return feedback.submissionReceipt();
     }
 
     private static FeedbackDraft parse(FeedbackCommands.SubmitFeedback input) {

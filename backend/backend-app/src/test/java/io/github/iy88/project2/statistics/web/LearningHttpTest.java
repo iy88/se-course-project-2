@@ -3,6 +3,7 @@ package io.github.iy88.project2.statistics.web;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -161,6 +162,26 @@ class LearningHttpTest {
                         .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z")
                         .param("includeDaily", "true"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.daily[0].calls").value(1));
+    }
+
+    @Test
+    void modelUsageDailySummaryRejectsWindowLongerThan31DaysBeforeQueryingProvider() throws Exception {
+        var analytics = mock(ModelUsagePort.DailyAnalytics.class);
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("sessions", sessions);
+        var custom = MockMvcBuilders
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider((ModelUsagePort) null),
+                        provider(analytics), new PaginationLimits(100))))
+                .setControllerAdvice(new ApiErrorAdvice())
+                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addFilters(new RequestCorrelation()).build();
+
+        custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
+                        .param("from", "2026-11-01T00:00:00Z").param("to", "2026-12-02T00:00:00.001Z")
+                        .param("includeDaily", "true"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        verifyNoInteractions(analytics);
     }
 
     private static String visitJson() {

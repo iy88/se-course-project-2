@@ -4,6 +4,7 @@ import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.http.ApiFailure;
 import io.github.iy88.project2.http.PaginationLimits;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class ModelUsageQueries {
     private static final int MAX_PAGE = 100;
+    private static final Duration MAX_DAILY_WINDOW = Duration.ofDays(31);
     // The port exposes a cursor, not an offset; refuse deep pages instead of walking the whole history.
     private static final int MAX_OFFSET = 10_000;
 
@@ -36,12 +38,17 @@ public class ModelUsageQueries {
     }
 
     public ModelUsagePort.SummaryWithDaily summaryWithDaily(Window window) {
+        ModelUsagePort.Filter filter = window.filter();
+        if (Duration.between(filter.from(), filter.to()).compareTo(MAX_DAILY_WINDOW) > 0) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+                    "Daily usage supports at most 31 days.");
+        }
         ModelUsagePort.DailyAnalytics analytics = daily.getIfAvailable();
         if (analytics == null) {
             throw new ApiFailure(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_USAGE_UNAVAILABLE",
                     "Model usage is temporarily unavailable.");
         }
-        return analytics.summarizeWithDaily(window.filter());
+        return analytics.summarizeWithDaily(filter);
     }
 
     /** The port pages by cursor; the published API pages by number, so a bounded window is walked. */
