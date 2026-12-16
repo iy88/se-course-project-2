@@ -24,6 +24,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 
 class OutboxPublishLauncherTest {
@@ -49,6 +50,7 @@ class OutboxPublishLauncherTest {
             launcher.signalChanged();
             assertThat(latch.await(3, TimeUnit.SECONDS)).isTrue();
             assertThat(delivered).containsExactly(messageId);
+            awaitState(store, () -> store.confirmed().contains(messageId));
             assertThat(store.confirmed()).containsExactly(messageId);
         }
     }
@@ -74,6 +76,7 @@ class OutboxPublishLauncherTest {
             launcher.start();
             assertThat(retried.await(3, TimeUnit.SECONDS)).isTrue();
             assertThat(attempts).hasValue(2);
+            awaitState(store, () -> store.confirmed().contains(messageId));
             assertThat(store.confirmed()).containsExactly(messageId);
         }
     }
@@ -115,6 +118,7 @@ class OutboxPublishLauncherTest {
             launcher.signalChanged();
             assertThat(latch.await(3, TimeUnit.SECONDS)).isTrue();
             assertThat(delivered).containsExactly(owned);
+            awaitState(store, () -> store.pending().equals(List.of(foreign)));
             assertThat(store.pending()).containsExactly(foreign);
         }
     }
@@ -153,9 +157,20 @@ class OutboxPublishLauncherTest {
                 launcher.signalChanged();
             }
             assertThat(latch.await(3, TimeUnit.SECONDS)).isTrue();
+            awaitState(store, () -> store.pending().isEmpty());
             Thread.sleep(80);
             assertThat(delivered).containsExactly(messageId);
             assertThat(store.pending()).isEmpty();
+        }
+    }
+
+    private static void awaitState(MemoryOutboxStore store, BooleanSupplier reached) throws InterruptedException {
+        Instant deadline = Instant.now().plusSeconds(3);
+        while (!reached.getAsBoolean()) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("The outbox store did not reach the expected state in time");
+            }
+            Thread.sleep(5);
         }
     }
 
