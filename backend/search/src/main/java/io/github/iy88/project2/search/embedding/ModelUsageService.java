@@ -1,18 +1,14 @@
 package io.github.iy88.project2.search.embedding;
 
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
-import io.github.iy88.project2.search.embedding.ModelCallRepository.Position;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.UUID;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,17 +21,19 @@ public class ModelUsageService implements ModelUsagePort, ModelUsagePort.DailyAn
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public AttemptPage read(Filter filter, String cursor, int limit) {
-        if (limit < 1) {
-            throw new IllegalArgumentException("Usage page limit must be positive");
+    public AttemptPage read(Filter filter, int page, int size) {
+        if (page < 1 || size < 1) {
+            throw new IllegalArgumentException("Usage page and size must be positive");
         }
-        Position position = decode(cursor);
-        List<ModelCall> rows = repository.find(filter, position, limit + 1);
-        boolean hasMore = rows.size() > limit;
-        List<ModelCall> page = hasMore ? rows.subList(0, limit) : rows;
+        long offset = (page - 1L) * size;
+        if (offset > ModelUsagePort.MAX_PAGE_OFFSET) {
+            throw new IllegalArgumentException("Usage page offset exceeds the bound");
+        }
+        List<ModelCall> rows = repository.find(filter, Math.toIntExact(offset), size);
         long total = repository.count(filter);
-        String next = hasMore && !page.isEmpty() ? encode(page.getLast()) : null;
-        return new AttemptPage(page.stream().map(ModelUsageService::attempt).toList(), total, next,
+        long nextOffset = offset + size;
+        boolean hasNext = nextOffset < total && nextOffset <= ModelUsagePort.MAX_PAGE_OFFSET;
+        return new AttemptPage(rows.stream().map(ModelUsageService::attempt).toList(), total, hasNext,
                 repository.asOf());
     }
 
@@ -140,26 +138,5 @@ public class ModelUsageService implements ModelUsagePort, ModelUsagePort.DailyAn
                 call.startedAt(), call.outcome(), call.latencyMs(), call.inputCount(), call.dimensions(),
                 call.tokensIn(), call.tokensOut(), call.totalTokens(), call.providerRequestId(), call.errorCode(),
                 call.retryOfCallId());
-    }
-
-    private static String encode(ModelCall call) {
-        String value = call.startedAt() + "|" + call.callId();
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(value.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static Position decode(String cursor) {
-        if (cursor == null || cursor.isBlank()) {
-            return null;
-        }
-        try {
-            String value = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
-            String[] parts = value.split("\\|", -1);
-            if (parts.length != 2) {
-                throw new IllegalArgumentException("Invalid usage cursor");
-            }
-            return new Position(Instant.parse(parts[0]), UUID.fromString(parts[1]));
-        } catch (RuntimeException failure) {
-            throw new IllegalArgumentException("Invalid usage cursor", failure);
-        }
     }
 }

@@ -17,7 +17,7 @@ class ModelUsageServiceTest {
     private static final Instant TO = Instant.parse("2026-12-12T00:00:00Z");
 
     @Test
-    void readsIndependentPagesInStableOrderWithoutChangingTheSummary() {
+    void readsRequestedPagesDirectlyWithoutWalkingEarlierPages() {
         List<ModelCall> calls = new ArrayList<>();
         for (int index = 0; index < 5; index++) {
             calls.add(call("model-a", ModelUsagePort.Outcome.SUCCEEDED, FROM.plusSeconds(index), null,
@@ -26,17 +26,66 @@ class ModelUsageServiceTest {
         var repository = new MemoryRepository(calls);
         var service = new ModelUsageService(repository);
         var filter = filter(null);
-        var first = service.read(filter, null, 2);
-        assertThat(first.items()).hasSize(2);
-        assertThat(first.items().getFirst().startedAt()).isAfter(first.items().getLast().startedAt());
-        assertThat(first.total()).isEqualTo(5);
-        assertThat(first.nextCursor()).isNotNull();
-        var second = service.read(filter, first.nextCursor(), 2);
+
+        var second = service.read(filter, 2, 2);
         assertThat(second.items()).hasSize(2);
-        var third = service.read(filter, second.nextCursor(), 2);
+        assertThat(second.items().getFirst().startedAt()).isEqualTo(FROM.plusSeconds(2));
+        assertThat(second.items().getLast().startedAt()).isEqualTo(FROM.plusSeconds(1));
+        assertThat(second.total()).isEqualTo(5);
+        assertThat(second.hasNext()).isTrue();
+        assertThat(repository.reads).containsExactly(new Read(2, 2));
+
+        var third = service.read(filter, 3, 2);
         assertThat(third.items()).hasSize(1);
-        assertThat(third.nextCursor()).isNull();
+        assertThat(third.hasNext()).isFalse();
+        assertThat(repository.reads).containsExactly(new Read(2, 2), new Read(4, 2));
         assertThat(service.summarize(filter).totals().sentCount()).isEqualTo(5);
+    }
+
+    @Test
+    void boundedPagesRejectDeepOffsetsBeforeReading() {
+        var repository = new MemoryRepository(List.of());
+        var service = new ModelUsageService(repository);
+
+        assertThat(service.read(filter(null), 501, 20).items()).isEmpty();
+        assertThat(repository.reads).containsExactly(new Read(10_000, 20));
+
+        repository.reads.clear();
+        assertThatThrownBy(() -> service.read(filter(null), 502, 20))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.read(filter(null), Integer.MAX_VALUE, 100))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.read(filter(null), 0, 20))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.read(filter(null), 1, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(repository.reads).isEmpty();
+    }
+
+    @Test
+    void hasNextStopsBeforeAPageBeyondTheOffsetBound() {
+        var repository = new MemoryRepository(List.of());
+        repository.totalOverride = 10_040;
+        var service = new ModelUsageService(repository);
+
+        var penultimate = service.read(filter(null), 500, 20);
+        var lastAllowed = service.read(filter(null), 501, 20);
+
+        assertThat(penultimate.hasNext()).isTrue();
+        assertThat(lastAllowed.hasNext()).isFalse();
+    }
+
+    @Test
+    void readsPastTheLastPageAsAnEmptyPageWithTheSameTotal() {
+        var repository = new MemoryRepository(List.of(
+                call("model-a", ModelUsagePort.Outcome.SUCCEEDED, FROM, null, 10L, 0L, 10L)));
+        var service = new ModelUsageService(repository);
+
+        var empty = service.read(filter(null), 4, 20);
+
+        assertThat(empty.items()).isEmpty();
+        assertThat(empty.total()).isOne();
+        assertThat(empty.hasNext()).isFalse();
     }
 
     @Test
@@ -159,7 +208,9 @@ class ModelUsageServiceTest {
 
     private static final class MemoryRepository implements ModelCallRepository {
         private final List<ModelCall> calls;
+        private final List<Read> reads = new ArrayList<>();
         private boolean fail;
+        private long totalOverride = -1;
 
         private MemoryRepository(List<ModelCall> calls) {
             this.calls = calls;
@@ -183,14 +234,12 @@ class ModelUsageServiceTest {
         }
 
         @Override
-        public List<ModelCall> find(ModelUsagePort.Filter filter, Position cursor, int limit) {
+        public List<ModelCall> find(ModelUsagePort.Filter filter, int offset, int limit) {
+            reads.add(new Read(offset, limit));
             return filtered(filter).stream()
-                    .filter(call -> cursor == null || call.startedAt().isBefore(cursor.startedAt())
-                            || call.startedAt().equals(cursor.startedAt())
-                            && call.callId().toString().compareTo(cursor.callId().toString()) < 0)
                     .sorted(Comparator.comparing(ModelCall::startedAt).reversed()
                             .thenComparing(call -> call.callId().toString(), Comparator.reverseOrder()))
-                    .limit(limit).toList();
+                    .skip(offset).limit(limit).toList();
         }
 
         @Override
@@ -203,7 +252,10 @@ class ModelUsageServiceTest {
 
         @Override
         public long count(ModelUsagePort.Filter filter) {
-            return filtered(filter).size();
+            if (fail) {
+                throw new IllegalStateException("read failed");
+            }
+            return totalOverride >= 0 ? totalOverride : filtered(filter).size();
         }
 
         @Override
@@ -230,4 +282,6 @@ class ModelUsageServiceTest {
                     .filter(call -> filter.outcome() == null || filter.outcome() == call.outcome()).toList();
         }
     }
+
+    private record Read(int offset, int limit) { }
 }

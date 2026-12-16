@@ -114,7 +114,7 @@
 
 ## 9. 模型调用用量契约
 
-03 是 `model_attempt` 的唯一写入方，04 通过只读 `ModelUsagePort` 实现管理员 ST-06／ST-07；03 提供 `summarize(Filter)` 全窗口与按模型聚合，以及独立的分页明细 `read`，04 负责授权和 HTTP 投影。每条已确认出站的事实以稳定的 `callId` 标识；实际重试另计，未出站和重放不计。用量来自原始供应商响应，不能用本地字符数或请求结果估算。查询窗口和分页见[调用契约](cross-slice-contracts.md#模型用量事实)。
+03 是 `model_attempt` 的唯一写入方，04 通过只读 `ModelUsagePort` 实现管理员 ST-06／ST-07；03 提供 `summarize(Filter)` 全窗口与按模型聚合，以及独立的有界页码明细 `read(Filter, page, size)`，04 负责授权和 HTTP 投影。每条已确认出站的事实以稳定的 `callId` 标识；实际重试另计，未出站和重放不计。用量来自原始供应商响应，不能用本地字符数或请求结果估算。查询窗口和分页见[调用契约](cross-slice-contracts.md#模型用量事实)。
 
 | 模型类型与配置 | 输入 `tokensIn` | 输出 `tokensOut` | 总量 `totalTokens` |
 | --- | --- | --- | --- |

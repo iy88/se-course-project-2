@@ -443,7 +443,7 @@ final class SearchTestDoubles {
         }
 
         @Override
-        public List<ModelCall> find(ModelUsagePort.Filter filter, Position cursor, int limit) {
+        public List<ModelCall> find(ModelUsagePort.Filter filter, int offset, int limit) {
             return List.of();
         }
 

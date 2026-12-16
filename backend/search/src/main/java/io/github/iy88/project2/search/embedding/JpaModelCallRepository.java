@@ -11,6 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** JPA owns normal model-call persistence; only ordering and the one-time insert are explicit. */
 public class JpaModelCallRepository implements ModelCallRepository {
+    private static final String ORDER = " ORDER BY call.startedAt DESC, call.callId DESC";
+
     private final EntityManager entities;
 
     public JpaModelCallRepository(EntityManager entities) {
@@ -58,17 +60,18 @@ public class JpaModelCallRepository implements ModelCallRepository {
 
     @Override
     @Transactional(readOnly = true)
-    public List<ModelCall> find(ModelUsagePort.Filter filter, Position cursor, int limit) {
-        var query = entities.createQuery(select(filter) + order(cursor), ModelCallEntity.class);
-        bind(query, filter, cursor);
-        return query.setMaxResults(limit).getResultList().stream().map(ModelCallEntity::toCall).toList();
+    public List<ModelCall> find(ModelUsagePort.Filter filter, int offset, int limit) {
+        var query = entities.createQuery(select(filter) + ORDER, ModelCallEntity.class);
+        bind(query, filter);
+        return query.setFirstResult(offset).setMaxResults(limit).getResultList().stream()
+                .map(ModelCallEntity::toCall).toList();
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<ModelCall> all(ModelUsagePort.Filter filter) {
-        var query = entities.createQuery(select(filter) + order(null), ModelCallEntity.class);
-        bind(query, filter, null);
+        var query = entities.createQuery(select(filter) + ORDER, ModelCallEntity.class);
+        bind(query, filter);
         return query.getResultList().stream().map(ModelCallEntity::toCall).toList();
     }
 
@@ -79,7 +82,7 @@ public class JpaModelCallRepository implements ModelCallRepository {
                 + "call.startedAt >= :from AND call.startedAt < :to");
         appendFilters(jpql, filter);
         var query = entities.createQuery(jpql.toString(), Long.class);
-        bind(query, filter, null);
+        bind(query, filter);
         return query.getSingleResult();
     }
 
@@ -122,15 +125,7 @@ public class JpaModelCallRepository implements ModelCallRepository {
         }
     }
 
-    private static String order(Position cursor) {
-        return cursor == null
-                ? " ORDER BY call.startedAt DESC, call.callId DESC"
-                : " AND (call.startedAt < :cursorTime OR (call.startedAt = :cursorTime AND call.callId < :cursorId))"
-                        + " ORDER BY call.startedAt DESC, call.callId DESC";
-    }
-
-    private static void bind(jakarta.persistence.TypedQuery<?> query, ModelUsagePort.Filter filter,
-            Position cursor) {
+    private static void bind(jakarta.persistence.TypedQuery<?> query, ModelUsagePort.Filter filter) {
         query.setParameter("from", filter.from()).setParameter("to", filter.to());
         if (filter.model() != null && !filter.model().isBlank()) {
             query.setParameter("model", filter.model());
@@ -140,9 +135,6 @@ public class JpaModelCallRepository implements ModelCallRepository {
         }
         if (filter.outcome() != null) {
             query.setParameter("outcome", filter.outcome());
-        }
-        if (cursor != null) {
-            query.setParameter("cursorTime", cursor.startedAt()).setParameter("cursorId", cursor.callId());
         }
     }
 }

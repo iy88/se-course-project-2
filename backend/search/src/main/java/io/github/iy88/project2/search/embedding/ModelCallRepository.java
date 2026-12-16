@@ -15,7 +15,7 @@ public interface ModelCallRepository {
 
     void notSent(UUID callId, Long latencyMs, String errorCode);
 
-    List<ModelCall> find(ModelUsagePort.Filter filter, Position cursor, int limit);
+    List<ModelCall> find(ModelUsagePort.Filter filter, int offset, int limit);
 
     List<ModelCall> all(ModelUsagePort.Filter filter);
 
@@ -25,6 +25,4 @@ public interface ModelCallRepository {
 
     /** The latest call of an identified request that was sent; an unsent or unconfirmed one is not sent. */
     Optional<ModelCall> lastSentCall(String requestKey);
-
-    record Position(Instant startedAt, UUID callId) { }
 }

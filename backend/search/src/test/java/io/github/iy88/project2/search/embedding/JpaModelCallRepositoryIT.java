@@ -44,11 +44,14 @@ class JpaModelCallRepositoryIT {
                 assertThat(summary.totals().sentCount()).isOne();
                 assertThat(summary.totals().preparedCount()).isOne();
                 assertThat(summary.totals().knownTotalTokens()).isEqualTo(7L);
-                var page = usage.read(filter, null, 1);
-                assertThat(page.total()).isEqualTo(2);
-                assertThat(page.asOf()).isNotNull();
-                var next = usage.read(filter, page.nextCursor(), 1);
-                assertThat(next.items().getFirst().callId()).isNotEqualTo(page.items().getFirst().callId());
+                var firstPage = usage.read(filter, 1, 1);
+                assertThat(firstPage.total()).isEqualTo(2);
+                assertThat(firstPage.hasNext()).isTrue();
+                assertThat(firstPage.asOf()).isNotNull();
+                var secondPage = usage.read(filter, 2, 1);
+                assertThat(secondPage.items().getFirst().callId())
+                        .isNotEqualTo(firstPage.items().getFirst().callId());
+                assertThat(secondPage.hasNext()).isFalse();
                 var failed = new ModelUsagePort.Filter(time, time.plusSeconds(1), "model",
                         Purpose.MATERIAL_INDEX, Outcome.FAILED);
                 assertThat(repository.count(failed)).isOne();
