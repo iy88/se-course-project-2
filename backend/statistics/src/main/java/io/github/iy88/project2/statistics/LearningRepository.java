@@ -159,10 +159,10 @@ class LearningRepository {
         return result;
     }
 
-    // UTC calendar days need date_trunc AT TIME ZONE, which JPQL cannot express.
+    // Asia/Shanghai calendar days need date_trunc AT TIME ZONE, which JPQL cannot express.
     List<Object[]> dailyLearning(Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day,
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day,
                        COUNT(DISTINCT account_id) AS students,
                        COUNT(*) AS course_visits,
                        COUNT(*) FILTER (WHERE section_id IS NOT NULL) AS section_visits
@@ -174,7 +174,7 @@ class LearningRepository {
 
     List<Object[]> dailyMaterialVisits(Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day, COUNT(*) AS visits
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day, COUNT(*) AS visits
                 FROM public.material_open_projection
                 WHERE counts_as_student AND occurred_at >= :from AND occurred_at < :to
                 GROUP BY 1 ORDER BY 1
@@ -183,7 +183,7 @@ class LearningRepository {
 
     List<Object[]> dailyCourseVisits(UUID courseId, Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day, COUNT(*) AS visits
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day, COUNT(*) AS visits
                 FROM public.learning_visit
                 WHERE counts_as_student AND course_id = :courseId AND occurred_at >= :from AND occurred_at < :to
                 GROUP BY 1 ORDER BY 1
@@ -193,7 +193,7 @@ class LearningRepository {
 
     List<Object[]> dailySectionVisits(UUID sectionId, Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day, COUNT(*) AS visits
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day, COUNT(*) AS visits
                 FROM public.learning_visit
                 WHERE counts_as_student AND section_id = :sectionId AND occurred_at >= :from AND occurred_at < :to
                 GROUP BY 1 ORDER BY 1
@@ -203,7 +203,7 @@ class LearningRepository {
 
     List<Object[]> dailyMaterialVisitsOf(UUID materialId, Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'UTC'))::date AS day, COUNT(*) AS visits
+                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day, COUNT(*) AS visits
                 FROM public.material_open_projection
                 WHERE counts_as_student AND material_id = :materialId AND occurred_at >= :from AND occurred_at < :to
                 GROUP BY 1 ORDER BY 1

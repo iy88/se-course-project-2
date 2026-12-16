@@ -10,8 +10,7 @@ import { useModelUsageDaily } from "../hooks/use-model-usage-daily";
 import { useModelUsageFilters } from "../hooks/use-model-usage";
 import type { FilterInput } from "../model-usage-window";
 import { statisticsFailure } from "../statistics-failure";
-
-const DAILY_WINDOW_LIMIT_DAYS = 31;
+import { chartWindowDays, completeDailyBuckets } from "../statistics-time";
 
 /** Daily calls and token outcomes: the chart reads its own buckets and never spreads the totals. */
 function ModelUsageDailySection({
@@ -23,7 +22,7 @@ function ModelUsageDailySection({
 }) {
   const daily = useModelUsageDaily(filters, requestRevision);
   const widthDays = (Date.parse(filters.to) - Date.parse(filters.from)) / 86_400_000;
-  if (widthDays > DAILY_WINDOW_LIMIT_DAYS) {
+  if (widthDays > chartWindowDays) {
     return (
       <section className="panel">
         <div className="panel-heading">
@@ -33,7 +32,22 @@ function ModelUsageDailySection({
       </section>
     );
   }
-  const buckets = daily.data?.daily ?? [];
+  const buckets =
+    daily.data === undefined
+      ? []
+      : completeDailyBuckets(daily.data.daily ?? [], filters.from, filters.to, (window) => ({
+          ...window,
+          prepared: 0,
+          calls: 0,
+          succeeded: 0,
+          failed: 0,
+          unknown: 0,
+          retried: 0,
+          tokensIn: 0,
+          tokensOut: 0,
+          totalTokens: 0,
+          unknownUsage: 0,
+        }));
   const series: TrendSeries[] = [
     {
       key: "calls",
@@ -53,6 +67,12 @@ function ModelUsageDailySection({
       tone: "material",
       values: buckets.map((bucket) => bucket.failed),
     },
+    {
+      key: "unknown",
+      label: "结果不明",
+      tone: "pending",
+      values: buckets.map((bucket) => bucket.unknown),
+    },
   ];
   return (
     <section className="panel">
@@ -66,9 +86,10 @@ function ModelUsageDailySection({
           onRetry={() => void daily.refetch()}
         />
       ) : null}
-      {daily.data === undefined ? null : (
+      {daily.data === undefined || daily.isError ? null : (
         <DailyTrendChart
-          caption="按模型调用起点归入 UTC 自然日；未出站请求不计入已发送。"
+          caption="按模型调用起点归入北京时间（Asia/Shanghai）自然日；未出站请求不计入已发送。"
+          description="接口只返回有调用事实的日段；成功响应中的缺日按 0 补齐，结果不明单列。"
           buckets={buckets}
           series={series}
           emptyMessage="该时间窗没有调用记录。"

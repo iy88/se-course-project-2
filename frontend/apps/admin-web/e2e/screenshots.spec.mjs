@@ -269,6 +269,8 @@ test("模型用量与反馈处理", async ({ page }) => {
   const calls = page.getByRole("table", { name: "模型调用明细" });
   await page.goto("/statistics/model-usage");
   await calls.waitFor();
+  await expect(page.locator("figure.daily-chart")).toBeVisible();
+  await expect(page.locator('figure.daily-chart [data-series="unknown"]').first()).toBeVisible();
   await shot(page, "34-model-usage-summary");
 
   await calls
@@ -399,6 +401,17 @@ test.describe("移动端管理界面", () => {
       .getByRole("region", { name: "教师邀请记录" })
       .evaluate((region) => region.scrollTo({ left: 0 }));
     await shot(page, "33-invitation-cancel-result-mobile");
+  });
+
+  test("管理端模型用量（移动）", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.goto("/statistics/model-usage");
+    await expect(page.getByRole("heading", { name: "模型用量", level: 2 })).toBeVisible();
+    await expect(page.locator("figure.daily-chart")).toBeVisible();
+    await expect(page.locator('figure.daily-chart [data-series="unknown"]').first()).toBeVisible();
+    await expectStatisticsLayout(page, { mobile: true });
+    await shot(page, "44-model-usage-mobile");
   });
 
   test("管理端统计（移动）", async ({ page }) => {

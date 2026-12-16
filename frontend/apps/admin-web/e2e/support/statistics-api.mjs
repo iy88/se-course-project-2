@@ -1,5 +1,5 @@
 // Statistics doubles for the admin-web preview: one overview read, one correction read, and one
-// single-object read. Every response carries UTC daily buckets so the pages can draw real history.
+// single-object read. Every response carries Asia/Shanghai fact-day buckets clipped to its window.
 
 import { failure, isFailure, now, ok, requireAdmin } from "./http.mjs";
 
@@ -94,10 +94,10 @@ const MATERIAL_CATALOG = [
 ];
 
 function dayStart(offset) {
-  const date = new Date(Date.now() - offset * 86_400_000);
-  return new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
-  ).toISOString();
+  const dayMs = 86_400_000;
+  const offsetMs = 8 * 60 * 60 * 1000;
+  const todayStart = Math.floor((Date.now() + offsetMs) / dayMs) * dayMs - offsetMs;
+  return new Date(todayStart - offset * dayMs).toISOString().replace(".000Z", "Z");
 }
 
 function bucket(offset, values) {
@@ -123,7 +123,7 @@ function periodOf(query) {
   return periodValues.includes(period) ? period : undefined;
 }
 
-/** Platform learning totals plus UTC daily activity. */
+/** Platform learning totals plus Asia/Shanghai fact-day activity. */
 export function learning(state, request) {
   const admin = requireAdmin(state);
   if (isFailure(admin)) return admin;
@@ -145,7 +145,7 @@ export function learning(state, request) {
   });
 }
 
-/** Correction metrics plus UTC daily submissions and replies. */
+/** Correction metrics plus Asia/Shanghai fact-day submissions and replies. */
 export function feedback(state, request) {
   const admin = requireAdmin(state);
   if (isFailure(admin)) return admin;
@@ -165,7 +165,7 @@ export function feedback(state, request) {
   });
 }
 
-/** One object's cumulative reach and UTC daily visits. */
+/** One object's cumulative reach and Asia/Shanghai fact-day visits. */
 export function objects(state, request) {
   const admin = requireAdmin(state);
   if (isFailure(admin)) return admin;

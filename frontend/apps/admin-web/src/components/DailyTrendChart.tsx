@@ -1,4 +1,4 @@
-import { isPartialDayBucket, utcDayText, utcTimestampText } from "../statistics-time";
+import { beijingDayText, beijingTimestampText, isPartialDayBucket } from "../statistics-time";
 
 /** One plotted measure. `null` is an unknown value and is never drawn as a measured zero. */
 export type TrendSeries = {
@@ -33,7 +33,7 @@ function valueText(value: number | null): string {
 }
 
 function bucketTitle(bucket: TrendBucket, index: number): string {
-  return `第 ${index + 1} 桶：${utcTimestampText(bucket.bucketFrom)} 至 ${utcTimestampText(bucket.bucketTo)}`;
+  return `第 ${index + 1} 桶（北京时间）：${beijingTimestampText(bucket.bucketFrom)} 至 ${beijingTimestampText(bucket.bucketTo)}`;
 }
 
 function DailyChartLegend({ series }: { series: readonly TrendSeries[] }) {
@@ -91,7 +91,7 @@ function DailyChartBucket({
         })}
       </div>
       <span className={partial ? "daily-chart-tick is-partial" : "daily-chart-tick"}>
-        {utcDayText(bucket.bucketFrom)}
+        {beijingDayText(bucket.bucketFrom)}
         {partial ? "*" : ""}
       </span>
     </div>
@@ -112,7 +112,7 @@ function DailyChartTable({
       <caption>{caption}（逐日数值）</caption>
       <thead>
         <tr>
-          <th scope="col">UTC 日期</th>
+          <th scope="col">北京时间日期</th>
           {series.map((entry) => (
             <th key={entry.key} scope="col">
               {entry.label}
@@ -124,7 +124,8 @@ function DailyChartTable({
         {buckets.map((bucket, index) => (
           <tr key={bucket.bucketFrom}>
             <th scope="row">
-              {utcTimestampText(bucket.bucketFrom)} 至 {utcTimestampText(bucket.bucketTo)}
+              {beijingTimestampText(bucket.bucketFrom)} 至 {beijingTimestampText(bucket.bucketTo)}
+              （北京时间）
             </th>
             {series.map((entry) => (
               <td key={entry.key}>{valueText(entry.values[index] ?? null)}</td>
@@ -137,8 +138,9 @@ function DailyChartTable({
 }
 
 /**
- * Daily buckets drawn as grouped bars with plain CSS: the window the API returned is the window
- * drawn, so a partial first or last day stays partial and an empty day keeps its zero slot.
+ * Daily buckets drawn as grouped bars with plain CSS. Callers complete successful responses to
+ * Asia/Shanghai calendar days first, so a partial first or last day stays partial and missing days
+ * show zero slots.
  *
  * Nothing here adds rows up or spreads a total over the buckets; the aggregate totals are printed by
  * the panels that read them. The same values are repeated in a screen-reader table.
@@ -185,8 +187,9 @@ export function DailyTrendChart({
         ))}
       </div>
       <p className="panel-hint daily-chart-note">
-        按 UTC 自然日分桶，标 * 的桶与查询窗口相交，只含部分时间；没有事件的桶为 0。
-        {hasUnknown ? "斜纹表示未知，不按 0 处理。" : ""}
+        按北京时间（Asia/Shanghai）自然日分桶，标 * 的桶与查询窗口相交，只含部分时间；
+        成功响应中缺失的日期在前端补为 0。
+        {hasUnknown ? "斜纹表示逐条未知，汇总数字不保留空值。" : ""}
       </p>
       <div className="visually-hidden">
         <DailyChartTable caption={caption} buckets={buckets} series={series} />

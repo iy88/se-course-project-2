@@ -14,6 +14,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -138,11 +140,47 @@ class FeedbackPersistenceIT {
                 assertThat(statisticsView.daily()).isNotEmpty();
 
                 var jdbc = new JdbcTemplate(source);
+                var boundaryFrom = Instant.parse("2026-12-01T00:00:00Z");
+                var boundaryTo = Instant.parse("2026-12-04T00:00:00Z");
+                UUID firstFeedback = UUID.randomUUID();
+                insertFeedback(jdbc, firstFeedback, Instant.parse("2026-12-01T15:59:59Z"), "b");
+                insertFeedback(jdbc, UUID.randomUUID(), Instant.parse("2026-12-03T16:00:00Z"), "c");
+                jdbc.update("""
+                        INSERT INTO public.feedback_event
+                            (event_id, feedback_id, event_type, actor_id, actor_name, actor_role,
+                             from_stage, to_stage, event_note, event_revision, occurred_at)
+                        VALUES (?, ?, 'CONCLUDED', ?, '管理员', 'ADMIN', 'IN_PROGRESS', 'REPLIED', NULL, 1, ?)
+                        """, UUID.randomUUID(), firstFeedback, administrator,
+                        OffsetDateTime.ofInstant(Instant.parse("2026-12-03T16:00:00Z"), ZoneOffset.UTC));
+                var boundary = statistics.read(boundaryFrom, boundaryTo);
+                assertThat(boundary.daily()).hasSize(2);
+                assertThat(boundary.daily().getFirst().bucketFrom()).isEqualTo(boundaryFrom);
+                assertThat(boundary.daily().getFirst().bucketTo())
+                        .isEqualTo(Instant.parse("2026-12-01T16:00:00Z"));
+                assertThat(boundary.daily().getFirst().submitted()).isOne();
+                assertThat(boundary.daily().getFirst().replied()).isZero();
+                assertThat(boundary.daily().getLast().bucketFrom())
+                        .isEqualTo(Instant.parse("2026-12-03T16:00:00Z"));
+                assertThat(boundary.daily().getLast().bucketTo()).isEqualTo(boundaryTo);
+                assertThat(boundary.daily().getLast().submitted()).isOne();
+                assertThat(boundary.daily().getLast().replied()).isOne();
                 assertConcurrentSubmissionIsIdempotent(submissions, jdbc, student, course, content);
             }
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    private static void insertFeedback(JdbcTemplate jdbc, UUID feedbackId, Instant submittedAt, String fingerprint) {
+        jdbc.update("""
+                INSERT INTO public.feedback
+                    (feedback_id, submitter_id, target_type, target_id, target_label, feedback_type,
+                     feedback_description, feedback_stage, feedback_revision, evidence_fingerprint,
+                     initial_transfer_reason, submitted_at, updated_at)
+                VALUES (?, ?, 'COURSE', ?, '边界课程', 'COURSE_METADATA', '边界验收', 'PENDING', 1, ?, '测试兜底', ?, ?)
+                """, feedbackId, UUID.randomUUID(), UUID.randomUUID(), fingerprint.repeat(64),
+                OffsetDateTime.ofInstant(submittedAt, ZoneOffset.UTC),
+                OffsetDateTime.ofInstant(submittedAt, ZoneOffset.UTC));
     }
 
     /** Two transactions submit the same idempotency key at once; one row and one receipt remain. */

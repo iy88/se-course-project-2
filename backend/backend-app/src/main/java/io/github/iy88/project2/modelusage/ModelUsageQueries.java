@@ -16,8 +16,6 @@ import org.springframework.stereotype.Service;
 /** ST-06 and ST-07 read the authoritative model attempt facts owned by the search slice. */
 @Service
 public class ModelUsageQueries {
-    private static final Duration MAX_DAILY_WINDOW = Duration.ofDays(31);
-
     private final ObjectProvider<ModelUsagePort> usage;
     private final ObjectProvider<ModelUsagePort.DailyAnalytics> daily;
     private final PaginationLimits limits;
@@ -35,7 +33,7 @@ public class ModelUsageQueries {
 
     public ModelUsagePort.SummaryWithDaily summaryWithDaily(Window window) {
         ModelUsagePort.Filter filter = window.filter();
-        if (Duration.between(filter.from(), filter.to()).compareTo(MAX_DAILY_WINDOW) > 0) {
+        if (Duration.between(filter.from(), filter.to()).compareTo(ModelUsagePort.MAX_DAILY_WINDOW) > 0) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
                     "Daily usage supports at most 31 days.");
         }

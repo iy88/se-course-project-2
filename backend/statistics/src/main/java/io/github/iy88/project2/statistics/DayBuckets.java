@@ -2,32 +2,34 @@ package io.github.iy88.project2.statistics;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.List;
+import java.time.ZoneId;
 
-/** UTC day buckets that intersect a half-open window; the first and last may be partial. */
+/** Asia/Shanghai natural-day windows clipped to a half-open query window. */
 final class DayBuckets {
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
+
     private DayBuckets() {
     }
 
     record Window(Instant from, Instant to) {
     }
 
-    static List<Window> between(Instant from, Instant to) {
-        List<Window> windows = new ArrayList<>();
-        LocalDate day = from.atZone(ZoneOffset.UTC).toLocalDate();
-        LocalDate last = to.minusNanos(1).atZone(ZoneOffset.UTC).toLocalDate();
-        while (!day.isAfter(last)) {
-            Instant start = day.atStartOfDay(ZoneOffset.UTC).toInstant();
-            Instant end = day.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
-            windows.add(new Window(start.isBefore(from) ? from : start, end.isAfter(to) ? to : end));
-            day = day.plusDays(1);
-        }
-        return windows;
+    static Window clip(LocalDate day, Instant from, Instant to) {
+        Instant start = day.atStartOfDay(BUSINESS_ZONE).toInstant();
+        Instant end = day.plusDays(1).atStartOfDay(BUSINESS_ZONE).toInstant();
+        return new Window(start.isBefore(from) ? from : start, end.isAfter(to) ? to : end);
     }
 
-    static Instant startOfDay(Instant timestamp) {
-        return timestamp.atZone(ZoneOffset.UTC).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
+    static LocalDate dateOf(Object value) {
+        if (value instanceof LocalDate date) {
+            return date;
+        }
+        if (value instanceof Instant instant) {
+            return instant.atZone(BUSINESS_ZONE).toLocalDate();
+        }
+        if (value instanceof java.sql.Date date) {
+            return date.toLocalDate();
+        }
+        return ((java.sql.Timestamp) value).toInstant().atZone(BUSINESS_ZONE).toLocalDate();
     }
 }

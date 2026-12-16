@@ -3,6 +3,7 @@ import { useObjectStatistics } from "../hooks/use-admin-statistics";
 import { groupedCountText, statisticsObjectTypeLabels } from "../labels";
 import type { Selection } from "../statistics-object-selection";
 import { statisticsFailure } from "../statistics-failure";
+import { completeDailyBuckets } from "../statistics-time";
 import { DailyTrendChart, type TrendSeries } from "./DailyTrendChart";
 import { StatisticsFailureState } from "./StatisticsFailureState";
 import { StatisticsMetric } from "./StatisticsMetric";
@@ -23,6 +24,10 @@ function visitSeries(daily: readonly ObjectDailyBucket[]): TrendSeries[] {
 function ObjectMetrics({ data, objectName }: { data: ObjectStatistics; objectName?: string }) {
   const typeLabel = statisticsObjectTypeLabels[data.objectType];
   const heading = objectName === undefined ? typeLabel : typeLabel + "：" + objectName;
+  const daily = completeDailyBuckets(data.daily, data.from, data.to, (window) => ({
+    ...window,
+    visits: 0,
+  }));
   return (
     <>
       <section className="panel statistics-panel">
@@ -36,9 +41,9 @@ function ObjectMetrics({ data, objectName }: { data: ObjectStatistics; objectNam
       <section className="panel statistics-panel">
         <h3>按日访问次数</h3>
         <DailyTrendChart
-          caption="按访问发生时间归入 UTC 自然日。"
-          buckets={data.daily}
-          series={visitSeries(data.daily)}
+          caption="按访问发生时间归入北京时间（Asia/Shanghai）自然日。"
+          buckets={daily}
+          series={visitSeries(daily)}
           emptyMessage="该周期没有访问记录。"
         />
       </section>

@@ -84,8 +84,8 @@ const dateTimeFormat = new Intl.DateTimeFormat("en-CA", {
 });
 
 /**
- * Renders an API timestamp with the offset it is rendered in, so an operator never has to guess
- * whether a raw UTC value is local time. The request and response values stay unchanged.
+ * Renders an API timestamp in Beijing time, so an operator never has to guess which local clock
+ * the value uses. The request and response values stay unchanged.
  */
 export function formatDateTime(value: string): string {
   const date = new Date(value);
@@ -234,7 +234,7 @@ export function replyDurationText(seconds: number | null): string {
   return `${trimmedDecimal(seconds / 86_400)} 天`;
 }
 
-/** Token totals are aggregates: a missing value is unknown, a reported zero stays zero. */
+/** Aggregate Token sums count missing usage as 0; the unknown count stays a separate field. */
 export function statisticsTokenText(value: number | null): string {
-  return value === null ? "未知" : groupedCountText(value);
+  return groupedCountText(value ?? 0);
 }

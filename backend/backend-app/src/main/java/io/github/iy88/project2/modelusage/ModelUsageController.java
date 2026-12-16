@@ -45,8 +45,7 @@ public class ModelUsageController {
         List<ModelUsageView> byModel = summary.byModel().stream().map(ModelUsageView::of).toList();
         List<DailyUsageView> buckets = daily == null ? List.of() : daily.stream().map(DailyUsageView::of).toList();
         return new SummaryView(totals.preparedCount(), totals.sentCount(), totals.succeededCount(),
-                totals.failedCount(), totals.unknownOutcomeCount(), totals.retryCount(), totals.knownTokensIn(),
-                totals.knownTokensOut(), totals.knownTotalTokens(), totals.unknownUsageCount(), byModel,
+                totals.failedCount(), totals.unknownOutcomeCount(), totals.retryCount(), totals.tokensIn(), totals.tokensOut(), totals.totalTokens(), totals.unknownUsageCount(), byModel,
                 summary.asOf(), buckets);
     }
 
@@ -63,29 +62,29 @@ public class ModelUsageController {
     }
 
     record SummaryView(long prepared, long calls, long succeeded, long failed, long unknown, long retried,
-            Long tokensIn, Long tokensOut, Long totalTokens, long unknownUsage, List<ModelUsageView> byModel,
+            long tokensIn, long tokensOut, long totalTokens, long unknownUsage, List<ModelUsageView> byModel,
             Instant asOf, @JsonInclude(JsonInclude.Include.NON_EMPTY) List<DailyUsageView> daily) {
     }
 
     record DailyUsageView(Instant bucketFrom, Instant bucketTo, long prepared, long calls, long succeeded,
-            long failed, long unknown, long retried, Long tokensIn, Long tokensOut, Long totalTokens,
+            long failed, long unknown, long retried, long tokensIn, long tokensOut, long totalTokens,
             long unknownUsage) {
         static DailyUsageView of(ModelUsagePort.DailyBucket bucket) {
             ModelUsagePort.UsageTotals usage = bucket.totals();
             return new DailyUsageView(bucket.bucketFrom(), bucket.bucketTo(), usage.preparedCount(),
                     usage.sentCount(), usage.succeededCount(), usage.failedCount(), usage.unknownOutcomeCount(),
-                    usage.retryCount(), usage.knownTokensIn(), usage.knownTokensOut(), usage.knownTotalTokens(),
+                    usage.retryCount(), usage.tokensIn(), usage.tokensOut(), usage.totalTokens(),
                     usage.unknownUsageCount());
         }
     }
 
     record ModelUsageView(String provider, String model, long prepared, long calls, long succeeded, long failed,
-            long unknown, long retried, Long tokensIn, Long tokensOut, Long totalTokens, long unknownUsage) {
+            long unknown, long retried, long tokensIn, long tokensOut, long totalTokens, long unknownUsage) {
         static ModelUsageView of(ModelUsagePort.ModelTotals totals) {
             ModelUsagePort.UsageTotals usage = totals.totals();
             return new ModelUsageView(totals.provider(), totals.model(), usage.preparedCount(), usage.sentCount(),
                     usage.succeededCount(), usage.failedCount(), usage.unknownOutcomeCount(), usage.retryCount(),
-                    usage.knownTokensIn(), usage.knownTokensOut(), usage.knownTotalTokens(), usage.unknownUsageCount());
+                    usage.tokensIn(), usage.tokensOut(), usage.totalTokens(), usage.unknownUsageCount());
         }
     }
 

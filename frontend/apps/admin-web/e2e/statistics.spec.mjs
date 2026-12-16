@@ -26,7 +26,7 @@ test.describe("统计概览", () => {
     await expect(page.getByRole("article", { name: "活跃学生" })).toContainText("213");
     await expect(page.getByRole("article", { name: "待处理纠错" })).toContainText("5");
     await expect(page.getByRole("article", { name: "模型调用 / 失败" })).toContainText("失败");
-    await expect(page.getByText(/分桶按 UTC 自然日切分/)).toBeVisible();
+    await expect(page.getByText(/分桶按北京时间（Asia\/Shanghai）自然日切分/)).toBeVisible();
     await expect(page.getByRole("heading", { name: "学习趋势" })).toBeVisible();
     await expect(page.locator("figure.daily-chart")).toHaveCount(1);
     await expect(page.locator("figure.daily-chart")).toHaveAttribute("data-bucket-count", "7");
@@ -56,29 +56,21 @@ test.describe("统计概览", () => {
 });
 
 test.describe("统计概览趋势", () => {
-  test("学习趋势只绘制实际 UTC 日桶，不补造缺失天数", async ({ page }) => {
+  test("按北京时间补齐缺失日并保留首尾部分日", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
     const daily = [
       {
-        bucketFrom: "2026-12-05T12:00:00Z",
-        bucketTo: "2026-12-06T00:00:00Z",
+        bucketFrom: "2026-12-01T00:00:00Z",
+        bucketTo: "2026-12-01T16:00:00Z",
         activeStudents: 1,
         courseVisits: 2,
         sectionVisits: 3,
         materialVisits: 4,
       },
       {
-        bucketFrom: "2026-12-06T00:00:00.000Z",
-        bucketTo: "2026-12-07T00:00:00.000Z",
-        activeStudents: 0,
-        courseVisits: 0,
-        sectionVisits: 0,
-        materialVisits: 0,
-      },
-      {
-        bucketFrom: "2026-12-07T00:00:00.000Z",
-        bucketTo: "2026-12-07T12:00:00Z",
+        bucketFrom: "2026-12-02T16:00:00Z",
+        bucketTo: "2026-12-03T16:00:00Z",
         activeStudents: 1,
         courseVisits: 5,
         sectionVisits: 6,
@@ -94,9 +86,9 @@ test.describe("统计概览趋势", () => {
           courseVisits: 1000,
           sectionVisits: 2000,
           materialVisits: 3000,
-          from: daily[0].bucketFrom,
-          to: daily.at(-1).bucketTo,
-          asOf: daily.at(-1).bucketTo,
+          from: "2026-12-01T00:00:00Z",
+          to: "2026-12-04T00:00:00Z",
+          asOf: "2026-12-04T00:00:00Z",
           daily,
         }),
       }),
@@ -104,11 +96,77 @@ test.describe("统计概览趋势", () => {
     await page.goto(OVERVIEW);
 
     const chart = page.locator("figure.daily-chart");
-    await expect(chart).toHaveAttribute("data-bucket-count", "3");
-    expect(await chartSeriesValues(page, "courseVisits")).toEqual(["2", "0", "5"]);
-    expect(await chartSeriesValues(page, "sectionVisits")).toEqual(["3", "0", "6"]);
-    expect(await chartSeriesValues(page, "materialVisits")).toEqual(["4", "0", "7"]);
-    await expect(chart.locator(".daily-chart-tick.is-partial")).toHaveCount(2);
+    await expect(chart).toHaveAttribute("data-bucket-count", "4");
+    expect(await chartSeriesValues(page, "courseVisits")).toEqual(["2", "0", "5", "0"]);
+    expect(await chartSeriesValues(page, "sectionVisits")).toEqual(["3", "0", "6", "0"]);
+    expect(await chartSeriesValues(page, "materialVisits")).toEqual(["4", "0", "7", "0"]);
+    await expect(chart.locator(".daily-chart-tick")).toHaveText([
+      "12-01*",
+      "12-02",
+      "12-03",
+      "12-04*",
+    ]);
+    const starts = await chart
+      .locator(".daily-chart-bucket")
+      .evaluateAll((buckets) => buckets.map((bucket) => bucket.dataset.bucketFrom));
+    expect(starts).toEqual([
+      "2026-12-01T00:00:00Z",
+      "2026-12-01T16:00:00Z",
+      "2026-12-02T16:00:00Z",
+      "2026-12-03T16:00:00Z",
+    ]);
+  });
+
+  test("成功空响应补为全零，图表失败不补为全零", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.route(/\/api\/v1\/admin\/statistics\?/u, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          activeStudents: 0,
+          courseVisits: 0,
+          sectionVisits: 0,
+          materialVisits: 0,
+          from: "2026-11-30T16:00:00Z",
+          to: "2026-12-07T16:00:00Z",
+          asOf: "2026-12-07T16:00:00Z",
+          daily: [],
+        }),
+      }),
+    );
+    await page.goto(OVERVIEW);
+    const chart = page.locator("figure.daily-chart");
+    await expect(chart).toHaveAttribute("data-bucket-count", "7");
+    expect(await chartSeriesValues(page, "courseVisits")).toEqual([
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+      "0",
+    ]);
+    await expect(chart.locator(".daily-chart-tick.is-partial")).toHaveCount(0);
+
+    await page.unroute(/\/api\/v1\/admin\/statistics\?/u);
+    await page.route(/\/api\/v1\/admin\/statistics\?/u, (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "STATISTICS_UNAVAILABLE",
+          message: "统计暂不可用，请稍后重试。",
+        }),
+      }),
+    );
+    await page.reload();
+    const trend = page
+      .locator(".statistics-panel")
+      .filter({ has: page.getByRole("heading", { name: "学习趋势" }) });
+    await expect(trend).toContainText("暂不可用");
+    await expect(trend.locator("figure.daily-chart")).toHaveCount(0);
   });
 });
 
@@ -216,6 +274,43 @@ test.describe("纠错统计", () => {
       page.locator(".statistics-content").getByRole("link", { name: "反馈处理" }),
     ).toBeVisible();
     await expect(page.locator("figure.daily-chart")).toHaveCount(1);
+    await expect(page.locator("figure.daily-chart figcaption")).toContainText("北京时间");
+  });
+
+  test("纠错趋势缺失日在前端补 0", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.route(/\/api\/v1\/admin\/statistics\/feedback\?/u, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          total: 2,
+          pending: 0,
+          inProgress: 0,
+          replied: 2,
+          avgReplySeconds: 60,
+          disputeCount: 0,
+          fallbackCount: 0,
+          from: "2026-12-01T00:00:00Z",
+          to: "2026-12-03T00:00:00Z",
+          asOf: "2026-12-03T00:00:00Z",
+          daily: [
+            {
+              bucketFrom: "2026-12-01T16:00:00Z",
+              bucketTo: "2026-12-02T16:00:00Z",
+              submitted: 2,
+              replied: 1,
+            },
+          ],
+        }),
+      }),
+    );
+    await page.goto(`${OVERVIEW}/feedback`);
+    const chart = page.locator("figure.daily-chart");
+    await expect(chart).toHaveAttribute("data-bucket-count", "3");
+    expect(await chartSeriesValues(page, "submitted")).toEqual(["0", "2", "0"]);
+    expect(await chartSeriesValues(page, "replied")).toEqual(["0", "1", "0"]);
   });
 });
 
@@ -285,6 +380,38 @@ test.describe("对象统计", () => {
         (row) => row.objectType === "section" && row.objectId === sectionId,
       ),
     ).toBe(true);
+  });
+
+  test("对象趋势缺失日在前端补 0", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    const { course: courseId } = server.statisticsObjectIds;
+    await page.route(/\/api\/v1\/admin\/statistics\/objects\?/u, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          objectType: "course",
+          objectId: courseId,
+          studentsTotal: 4,
+          visitsInPeriod: 7,
+          from: "2026-12-01T00:00:00Z",
+          to: "2026-12-03T00:00:00Z",
+          asOf: "2026-12-03T00:00:00Z",
+          daily: [
+            {
+              bucketFrom: "2026-12-01T16:00:00Z",
+              bucketTo: "2026-12-02T16:00:00Z",
+              visits: 7,
+            },
+          ],
+        }),
+      }),
+    );
+    await page.goto(`${OVERVIEW}/objects?objectType=course&objectId=${courseId}`);
+    const chart = page.locator("figure.daily-chart");
+    await expect(chart).toHaveAttribute("data-bucket-count", "3");
+    expect(await chartSeriesValues(page, "visits")).toEqual(["0", "7", "0"]);
   });
 
   test("非法对象链接不会发起统计查询", async ({ page }) => {

@@ -33,7 +33,7 @@ public final class LearningViews {
     public record DailyObjectVisits(Instant bucketFrom, Instant bucketTo, long visits) {
     }
 
-    /** Overview totals with UTC daily buckets; each bucket intersects the requested window. */
+    /** Overview totals with Asia/Shanghai daily buckets for fact days; each bucket intersects the requested window. */
     public record LearningOverview(long activeStudents, long courseVisits, long sectionVisits, long materialVisits,
             Instant from, Instant to, Instant asOf, List<DailyLearning> daily) {
     }

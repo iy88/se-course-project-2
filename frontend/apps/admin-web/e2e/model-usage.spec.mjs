@@ -25,6 +25,12 @@ function detailValue(calls, label) {
   return calls.locator(".detail-row").filter({ hasText: label }).locator("dd");
 }
 
+async function chartSeriesValues(page, series) {
+  return page
+    .locator(`figure.daily-chart [data-series="${series}"]`)
+    .evaluateAll((bars) => bars.map((bar) => bar.dataset.value));
+}
+
 test.describe("模型用量汇总与明细", () => {
   test("同一筛选下分开显示汇总、按模型汇总与分页明细", async ({ page }) => {
     const { calls } = await openModelUsage(page);
@@ -46,9 +52,9 @@ test.describe("模型用量汇总与明细", () => {
     await expect(metric(page, "结果不明")).toHaveText("1");
     await expect(metric(page, "重试")).toHaveText("1");
     await expect(metric(page, "未出站")).toHaveText("1");
-    await expect(metric(page, "已知输入 Token")).toHaveText("616");
-    await expect(metric(page, "已知输出 Token")).toHaveText("17");
-    await expect(metric(page, "已知总 Token")).toHaveText("633");
+    await expect(metric(page, "输入 Token")).toHaveText("616");
+    await expect(metric(page, "输出 Token")).toHaveText("17");
+    await expect(metric(page, "总 Token")).toHaveText("633");
     await expect(metric(page, "用量未知条数")).toHaveText("2");
 
     const byModel = page.getByRole("table", { name: "按模型汇总" });
@@ -138,7 +144,7 @@ test.describe("模型用量明细与筛选", () => {
     await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
   });
 
-  test("空时间窗显示空态与未知合计", async ({ page }) => {
+  test("空响应把缺失日补为 0 并保留汇总空态", async ({ page }) => {
     await openModelUsage(page);
     await page.getByLabel("开始时间").fill("2020-01-01T00:00");
     await page.getByLabel("结束时间").fill("2020-01-02T00:00");
@@ -146,7 +152,94 @@ test.describe("模型用量明细与筛选", () => {
     await expect(page.getByText("没有符合条件的调用明细。")).toBeVisible();
     await expect(page.getByText("该时间窗没有模型调用。")).toBeVisible();
     await expect(metric(page, "已发送")).toHaveText("0");
-    await expect(metric(page, "已知总 Token")).toHaveText("未知");
+    await expect(metric(page, "输入 Token")).toHaveText("0");
+    await expect(metric(page, "输出 Token")).toHaveText("0");
+    await expect(metric(page, "总 Token")).toHaveText("0");
+    const chart = page.locator("figure.daily-chart");
+    await expect(chart).toHaveAttribute("data-bucket-count", "1");
+    expect(await chartSeriesValues(page, "calls")).toEqual(["0"]);
+    expect(await chartSeriesValues(page, "unknown")).toEqual(["0"]);
+  });
+
+  test("按北京时间补齐缺失日并保留结果不明图例", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.route(/\/api\/v1\/admin\/llm-calls\/summary(?:\?|$)/u, async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("includeDaily") !== "true") {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          prepared: 0,
+          calls: 3,
+          succeeded: 1,
+          failed: 1,
+          unknown: 1,
+          retried: 0,
+          tokensIn: 10,
+          tokensOut: 0,
+          totalTokens: 10,
+          unknownUsage: 1,
+          byModel: [],
+          asOf: "2026-12-03T16:00:00Z",
+          daily: [
+            {
+              bucketFrom: "2026-11-30T16:00:00Z",
+              bucketTo: "2026-12-01T16:00:00Z",
+              prepared: 0,
+              calls: 1,
+              succeeded: 1,
+              failed: 0,
+              unknown: 0,
+              retried: 0,
+              tokensIn: 10,
+              tokensOut: 0,
+              totalTokens: 10,
+              unknownUsage: 0,
+            },
+            {
+              bucketFrom: "2026-12-02T16:00:00Z",
+              bucketTo: "2026-12-03T16:00:00Z",
+              prepared: 0,
+              calls: 2,
+              succeeded: 0,
+              failed: 1,
+              unknown: 1,
+              retried: 0,
+              tokensIn: 0,
+              tokensOut: 0,
+              totalTokens: 0,
+              unknownUsage: 1,
+            },
+          ],
+        }),
+      });
+    });
+    await page.goto(USAGE_BASE);
+    await page.getByLabel("开始时间").fill("2026-12-01T00:00");
+    await page.getByLabel("结束时间").fill("2026-12-04T00:00");
+    await page.getByRole("button", { name: "查询" }).click();
+
+    const chart = page.locator("figure.daily-chart");
+    await expect(chart).toHaveAttribute("data-bucket-count", "3");
+    expect(await chartSeriesValues(page, "calls")).toEqual(["1", "0", "2"]);
+    expect(await chartSeriesValues(page, "unknown")).toEqual(["0", "0", "1"]);
+    await expect(chart.locator(".daily-chart-tick")).toHaveText(["12-01", "12-02", "12-03"]);
+    await expect(chart.locator(".daily-chart-legend")).toContainText("结果不明");
+    await expect(chart).toContainText("成功响应中的缺日按 0 补齐");
+  });
+
+  test("日趋势窗口超过 31 天时提示缩短且不画图", async ({ page }) => {
+    await openModelUsage(page);
+    await page.getByLabel("开始时间").fill("2026-12-01T00:00");
+    await page.getByLabel("结束时间").fill("2027-01-02T00:00");
+    await page.getByRole("button", { name: "查询" }).click();
+    await expect(page.getByText("日趋势最多查看 31 天，请缩短时间窗后再查看。")).toBeVisible();
+    await expect(page.locator("figure.daily-chart")).toHaveCount(0);
   });
 
   test("结束时间不晚于开始时间时拒绝查询", async ({ page }) => {
@@ -169,6 +262,30 @@ test.describe("模型用量错误与权限", () => {
     });
     await page.goto(USAGE_BASE);
     await expect(page.getByText("服务暂不可用，请稍后重试。")).toBeVisible();
+  });
+
+  test("按日趋势失败不画成全零", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.route(/\/api\/v1\/admin\/llm-calls\/summary(?:\?|$)/u, async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("includeDaily") === "true") {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            code: "DEPENDENCY_UNAVAILABLE",
+            message: "按日趋势暂不可用。",
+          }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+    await page.goto(USAGE_BASE);
+    const section = page.locator(".panel").filter({ hasText: "按日趋势" });
+    await expect(section).toContainText("统计暂不可用");
+    await expect(section.locator("figure.daily-chart")).toHaveCount(0);
   });
 
   test("无权限时提示权限不足", async ({ page }) => {

@@ -11,6 +11,7 @@ import { useLearningStatistics } from "../hooks/use-admin-statistics";
 import { groupedCountText } from "../labels";
 import { learningStudentSeries, learningVisitSeries } from "../statistics-series";
 import { statisticsFailure } from "../statistics-failure";
+import { completeDailyBuckets } from "../statistics-time";
 
 /**
  * Learning statistics. Visits and people are two different measures, so they never share an axis:
@@ -22,6 +23,16 @@ export function StatisticsLearningPage() {
   const [requestRevision, setRequestRevision] = useState(0);
   const learning = useLearningStatistics(period, requestRevision);
   const data = learning.data;
+  const daily =
+    data === undefined
+      ? []
+      : completeDailyBuckets(data.daily, data.from, data.to, (window) => ({
+          ...window,
+          activeStudents: 0,
+          courseVisits: 0,
+          sectionVisits: 0,
+          materialVisits: 0,
+        }));
 
   return (
     <StatisticsLayout
@@ -41,7 +52,7 @@ export function StatisticsLearningPage() {
           onRetry={() => void learning.refetch()}
         />
       ) : null}
-      {data === undefined ? null : (
+      {data === undefined || learning.isError ? null : (
         <>
           <section className="panel statistics-panel" aria-labelledby="learning-students-heading">
             <h3 id="learning-students-heading">活跃学生</h3>
@@ -64,9 +75,9 @@ export function StatisticsLearningPage() {
           <section className="panel statistics-panel" aria-labelledby="learning-trend-heading">
             <h3 id="learning-trend-heading">按日访问趋势</h3>
             <DailyTrendChart
-              caption="课程、节、资料每日访问次数（UTC）"
-              buckets={data.daily}
-              series={learningVisitSeries(data.daily)}
+              caption="课程、节、资料每日访问次数（北京时间）"
+              buckets={daily}
+              series={learningVisitSeries(daily)}
               emptyMessage="该周期没有每日访问数据。"
             />
           </section>
@@ -76,10 +87,10 @@ export function StatisticsLearningPage() {
           >
             <h3 id="learning-daily-students-heading">每日活跃学生</h3>
             <DailyTrendChart
-              caption="每日活跃学生人数（UTC）"
+              caption="每日活跃学生人数（北京时间）"
               description="单独成图：人数与访问次数不是同一刻度，也不相加。"
-              buckets={data.daily}
-              series={learningStudentSeries(data.daily)}
+              buckets={daily}
+              series={learningStudentSeries(daily)}
               emptyMessage="该周期没有每日活跃学生数据。"
             />
           </section>

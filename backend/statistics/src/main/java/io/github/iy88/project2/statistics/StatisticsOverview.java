@@ -5,7 +5,7 @@ import java.time.Instant;
 
 import org.springframework.stereotype.Service;
 
-/** Platform learning totals with UTC daily activity for the statistics overview and learning page. */
+/** Platform learning totals with Asia/Shanghai daily activity for the statistics overview and learning page. */
 @Service
 public class StatisticsOverview {
     private final LearningStatistics learning;

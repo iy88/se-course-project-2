@@ -182,10 +182,10 @@ function filterModelCalls(rows, query) {
 function usageTotals(rows) {
   const sent = rows.filter((row) => row.outcome !== "PREPARED");
   const sumOf = (key) => {
-    let total = null;
+    let total = 0;
     for (const row of sent) {
       if (row[key] === null) continue;
-      total = (total ?? 0) + row[key];
+      total += row[key];
     }
     return total;
   };
@@ -235,15 +235,33 @@ export function summary(state, request) {
     byModel: byModelRows(rows),
     // Seeded calls are placed relative to the real clock, so the read time must be real too.
     asOf: new Date().toISOString(),
-    ...(includeDaily ? { daily: dailyUsage(rows) } : {}),
+    ...(includeDaily ? { daily: dailyUsage(rows, request.query ?? {}) } : {}),
   });
 }
 
-/** One bucket per UTC day that has a call; the chart never spreads the window total. */
-function dailyUsage(rows) {
+const dayMs = 86_400_000;
+const businessDayFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function businessDayKey(value) {
+  const parts = {};
+  for (const part of businessDayFormat.formatToParts(new Date(value))) {
+    parts[part.type] = part.value;
+  }
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+/** One bucket per Asia/Shanghai day that has a call, clipped to the requested half-open window. */
+function dailyUsage(rows, query) {
+  const window = windowOf(query);
+  if (!window) return [];
   const byDay = new Map();
   for (const row of rows) {
-    const day = row.startedAt.slice(0, 10);
+    const day = businessDayKey(row.startedAt);
     const list = byDay.get(day) ?? [];
     list.push(row);
     byDay.set(day, list);
@@ -251,11 +269,11 @@ function dailyUsage(rows) {
   return [...byDay.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([day, list]) => {
-      const next = new Date(`${day}T00:00:00.000Z`);
-      next.setUTCDate(next.getUTCDate() + 1);
+      const start = Date.parse(`${day}T00:00:00+08:00`);
+      const end = start + dayMs;
       return {
-        bucketFrom: `${day}T00:00:00.000Z`,
-        bucketTo: next.toISOString(),
+        bucketFrom: new Date(Math.max(window.from, start)).toISOString(),
+        bucketTo: new Date(Math.min(window.to, end)).toISOString(),
         ...usageTotals(list),
       };
     });

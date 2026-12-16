@@ -2,16 +2,16 @@ package io.github.iy88.project2.statistics;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Aggregates the learning side of the administrator statistics pages. */
+/** Aggregates the learning side of the administrator statistics pages by Asia/Shanghai day. */
 @Service
 public class LearningStatistics {
     private final LearningRepository repository;
@@ -22,21 +22,25 @@ public class LearningStatistics {
 
     @Transactional(readOnly = true)
     public LearningViews.LearningOverview overview(Instant from, Instant to) {
-        Map<LocalDate, long[]> days = new HashMap<>();
+        Map<LocalDate, long[]> learningDays = new HashMap<>();
         for (Object[] row : repository.dailyLearning(from, to)) {
-            days.computeIfAbsent(dateOf(row[0]), key -> new long[3]);
-            long[] counts = days.get(dateOf(row[0]));
+            LocalDate day = DayBuckets.dateOf(row[0]);
+            long[] counts = learningDays.computeIfAbsent(day, ignored -> new long[3]);
             counts[0] = ((Number) row[1]).longValue();
             counts[1] = ((Number) row[2]).longValue();
             counts[2] = ((Number) row[3]).longValue();
         }
-        Map<LocalDate, Long> materials = materialDays(repository.dailyMaterialVisits(from, to));
-        List<LearningViews.DailyLearning> daily = DayBuckets.between(from, to).stream()
-                .map(window -> {
-                    long[] counts = days.getOrDefault(dateOf(window.from()), new long[3]);
-                    return new LearningViews.DailyLearning(window.from(), window.to(), counts[0], counts[1], counts[2],
-                            materials.getOrDefault(dateOf(window.from()), 0L));
-                }).toList();
+        Map<LocalDate, Long> materialDays = dailyVisits(repository.dailyMaterialVisits(from, to));
+        var factDays = new TreeSet<LocalDate>();
+        factDays.addAll(learningDays.keySet());
+        factDays.addAll(materialDays.keySet());
+        List<LearningViews.DailyLearning> daily = factDays.stream().map(day -> {
+            DayBuckets.Window window = DayBuckets.clip(day, from, to);
+            long[] counts = learningDays.get(day);
+            return new LearningViews.DailyLearning(window.from(), window.to(),
+                    counts == null ? 0L : counts[0], counts == null ? 0L : counts[1],
+                    counts == null ? 0L : counts[2], materialDays.getOrDefault(day, 0L));
+        }).toList();
         return new LearningViews.LearningOverview(repository.activeStudents(from, to),
                 repository.courseVisitsInPeriod(from, to), repository.sectionVisitsInPeriod(from, to),
                 repository.materialVisitsInPeriod(from, to), from, to, Instant.now(), daily);
@@ -50,10 +54,13 @@ public class LearningStatistics {
             case "material" -> repository.dailyMaterialVisitsOf(objectId, from, to);
             default -> throw new LearningFailure(400, "INVALID_REQUEST", "Unknown statistics object type.");
         };
-        Map<LocalDate, Long> visits = materialDays(rows);
-        List<LearningViews.DailyObjectVisits> daily = DayBuckets.between(from, to).stream()
-                .map(window -> new LearningViews.DailyObjectVisits(window.from(), window.to(),
-                        visits.getOrDefault(dateOf(window.from()), 0L)))
+        Map<LocalDate, Long> visits = dailyVisits(rows);
+        List<LearningViews.DailyObjectVisits> daily = visits.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .map(entry -> {
+                    DayBuckets.Window window = DayBuckets.clip(entry.getKey(), from, to);
+                    return new LearningViews.DailyObjectVisits(window.from(), window.to(), entry.getValue());
+                })
                 .toList();
         long students = switch (objectType) {
             case "course" -> repository.courseStudentCount(objectId);
@@ -68,24 +75,11 @@ public class LearningStatistics {
         return new LearningViews.ObjectStatistics(objectType, objectId, students, total, from, to, Instant.now(), daily);
     }
 
-    private static Map<LocalDate, Long> materialDays(List<Object[]> rows) {
+    private static Map<LocalDate, Long> dailyVisits(List<Object[]> rows) {
         Map<LocalDate, Long> days = new HashMap<>();
         for (Object[] row : rows) {
-            days.put(dateOf(row[0]), ((Number) row[1]).longValue());
+            days.put(DayBuckets.dateOf(row[0]), ((Number) row[1]).longValue());
         }
         return days;
-    }
-
-    private static LocalDate dateOf(Object value) {
-        if (value instanceof LocalDate date) {
-            return date;
-        }
-        if (value instanceof Instant instant) {
-            return instant.atZone(ZoneOffset.UTC).toLocalDate();
-        }
-        if (value instanceof java.sql.Date date) {
-            return date.toLocalDate();
-        }
-        return ((java.sql.Timestamp) value).toInstant().atZone(ZoneOffset.UTC).toLocalDate();
     }
 }

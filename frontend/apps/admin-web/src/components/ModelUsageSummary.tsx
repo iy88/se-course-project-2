@@ -1,5 +1,5 @@
 import type { ModelUsageSummary } from "../api";
-import { formatDateTime, tokenValueText } from "../labels";
+import { formatDateTime, statisticsTokenText } from "../labels";
 
 function metric(label: string, value: string) {
   return (
@@ -12,7 +12,7 @@ function metric(label: string, value: string) {
 
 /**
  * The summary covers the whole filtered window and is read from its own request, so it never
- * changes with the details page. Token totals are null when no call reported a value.
+ * changes with the details page. Token totals count missing usage as 0 and keep unknownUsage separate.
  */
 export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary }) {
   return (
@@ -25,9 +25,9 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
         {metric("结果不明", String(summary.unknown))}
         {metric("重试", String(summary.retried))}
         {metric("未出站", String(summary.prepared))}
-        {metric("已知输入 Token", tokenValueText(summary.tokensIn))}
-        {metric("已知输出 Token", tokenValueText(summary.tokensOut))}
-        {metric("已知总 Token", tokenValueText(summary.totalTokens))}
+        {metric("输入 Token", statisticsTokenText(summary.tokensIn))}
+        {metric("输出 Token", statisticsTokenText(summary.tokensOut))}
+        {metric("总 Token", statisticsTokenText(summary.totalTokens))}
         {metric("用量未知条数", String(summary.unknownUsage))}
       </dl>
       <h3>按模型汇总</h3>
@@ -69,9 +69,9 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
                   <td>{row.failed}</td>
                   <td>{row.unknown}</td>
                   <td>{row.retried}</td>
-                  <td>{tokenValueText(row.tokensIn)}</td>
-                  <td>{tokenValueText(row.tokensOut)}</td>
-                  <td>{tokenValueText(row.totalTokens)}</td>
+                  <td>{statisticsTokenText(row.tokensIn)}</td>
+                  <td>{statisticsTokenText(row.tokensOut)}</td>
+                  <td>{statisticsTokenText(row.totalTokens)}</td>
                   <td>{row.unknownUsage}</td>
                 </tr>
               ))}
@@ -79,7 +79,10 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
           </table>
         </div>
       )}
-      <p className="panel-hint">汇总读取时间 {formatDateTime(summary.asOf)}</p>
+      <p className="panel-hint">
+        Token 合计按供应商实报值累加，缺失用量按 0 计；用量未知条数单列。汇总读取时间{" "}
+        {formatDateTime(summary.asOf)}
+      </p>
     </>
   );
 }

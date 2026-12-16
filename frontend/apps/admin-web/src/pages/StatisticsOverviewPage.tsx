@@ -17,7 +17,7 @@ import { useModelUsageSummary } from "../hooks/use-model-usage";
 import { groupedCountText, statisticsPeriodLabels } from "../labels";
 import { learningVisitSeries } from "../statistics-series";
 import { statisticsFailure } from "../statistics-failure";
-import { periodWindow } from "../statistics-time";
+import { completeDailyBuckets, periodWindow } from "../statistics-time";
 
 type CardProps = { period: StatisticsPeriod; requestRevision: number };
 
@@ -133,9 +133,24 @@ function ModelCallsCard({ period, requestRevision }: CardProps) {
   );
 }
 
-/** The overview trend uses the same UTC learning buckets as the learning page; nothing is invented. */
+/** The overview trend uses the same Asia/Shanghai fact-day buckets as the learning page. */
 function LearningTrendPanel({ period, requestRevision }: CardProps) {
   const learning = useLearningStatistics(period, requestRevision);
+  const daily =
+    learning.data === undefined
+      ? []
+      : completeDailyBuckets(
+          learning.data.daily,
+          learning.data.from,
+          learning.data.to,
+          (window) => ({
+            ...window,
+            activeStudents: 0,
+            courseVisits: 0,
+            sectionVisits: 0,
+            materialVisits: 0,
+          }),
+        );
   return (
     <section className="panel statistics-panel" aria-labelledby="overview-learning-trend-heading">
       <h3 id="overview-learning-trend-heading">学习趋势</h3>
@@ -146,12 +161,12 @@ function LearningTrendPanel({ period, requestRevision }: CardProps) {
           onRetry={() => void learning.refetch()}
         />
       ) : null}
-      {learning.data === undefined ? null : (
+      {learning.data === undefined || learning.isError ? null : (
         <DailyTrendChart
-          caption="课程、节、资料每日访问次数（UTC）"
-          description="直接绘制接口返回的 UTC 日桶；部分日按实际边界展示，不补造缺失天数。"
-          buckets={learning.data.daily}
-          series={learningVisitSeries(learning.data.daily)}
+          caption="课程、节、资料每日访问次数（北京时间）"
+          description="接口只返回有访问事实的日段；成功响应中的缺日在前端补为 0，部分日按实际边界展示。"
+          buckets={daily}
+          series={learningVisitSeries(daily)}
           emptyMessage="该周期没有每日访问数据。"
         />
       )}
@@ -183,8 +198,8 @@ export function StatisticsOverviewPage() {
       </div>
       <LearningTrendPanel period={period} requestRevision={requestRevision} />
       <p className="panel-hint">
-        当前周期：{statisticsPeriodLabels[period]}。分桶按 UTC
-        自然日切分，首尾桶只含与窗口相交的部分。
+        当前周期：{statisticsPeriodLabels[period]}。分桶按北京时间（Asia/Shanghai）自然日切分，
+        成功响应中的缺日在前端补为 0，首尾桶只含与窗口相交的部分。
       </p>
     </StatisticsLayout>
   );

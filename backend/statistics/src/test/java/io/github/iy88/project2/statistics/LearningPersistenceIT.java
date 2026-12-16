@@ -15,6 +15,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -127,6 +129,36 @@ class LearningPersistenceIT {
                 assertThat(object.studentsTotal()).isEqualTo(1);
                 assertThat(object.visitsInPeriod()).isEqualTo(1);
                 assertThat(object.daily()).isNotEmpty();
+
+                var boundaryFrom = Instant.parse("2026-12-01T00:00:00Z");
+                var boundaryTo = Instant.parse("2026-12-03T00:00:00Z");
+                jdbc.update("""
+                        INSERT INTO public.learning_visit
+                            (event_id, account_id, course_id, content_id, section_id, visit_id,
+                             actor_role, counts_as_student, occurred_at)
+                        VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', true, ?)
+                        """, UUID.randomUUID(), UUID.randomUUID(), course, content, section, UUID.randomUUID(),
+                        OffsetDateTime.ofInstant(Instant.parse("2026-12-01T15:59:59Z"), ZoneOffset.UTC));
+                jdbc.update("""
+                        INSERT INTO public.learning_visit
+                            (event_id, account_id, course_id, content_id, section_id, visit_id,
+                             actor_role, counts_as_student, occurred_at)
+                        VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', true, ?)
+                        """, UUID.randomUUID(), UUID.randomUUID(), course, content, null, UUID.randomUUID(),
+                        OffsetDateTime.ofInstant(Instant.parse("2026-12-02T16:00:00Z"), ZoneOffset.UTC));
+                var boundary = statistics.overview(boundaryFrom, boundaryTo);
+                assertThat(boundary.daily()).hasSize(2);
+                assertThat(boundary.daily().getFirst().bucketFrom()).isEqualTo(boundaryFrom);
+                assertThat(boundary.daily().getFirst().bucketTo())
+                        .isEqualTo(Instant.parse("2026-12-01T16:00:00Z"));
+                assertThat(boundary.daily().getFirst().activeStudents()).isOne();
+                assertThat(boundary.daily().getLast().bucketFrom())
+                        .isEqualTo(Instant.parse("2026-12-02T16:00:00Z"));
+                assertThat(boundary.daily().getLast().bucketTo()).isEqualTo(boundaryTo);
+                assertThat(boundary.daily().getLast().activeStudents()).isOne();
+                var boundaryObject = statistics.object("course", course, boundaryFrom, boundaryTo);
+                assertThat(boundaryObject.daily()).hasSize(2);
+                assertThat(boundaryObject.visitsInPeriod()).isEqualTo(2);
 
                 var personal = records.read(student, null, null);
                 assertThat(personal.courses()).hasSize(1);

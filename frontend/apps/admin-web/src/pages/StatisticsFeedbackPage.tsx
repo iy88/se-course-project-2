@@ -11,6 +11,7 @@ import { LoadingScreen } from "../components/StatusPanel";
 import { useFeedbackStatistics } from "../hooks/use-admin-statistics";
 import { groupedCountText, replyDurationText } from "../labels";
 import { statisticsFailure } from "../statistics-failure";
+import { completeDailyBuckets } from "../statistics-time";
 
 function feedbackSeries(daily: readonly FeedbackDailyBucket[]): TrendSeries[] {
   return [
@@ -35,6 +36,14 @@ export function StatisticsFeedbackPage() {
   const [requestRevision, setRequestRevision] = useState(0);
   const feedback = useFeedbackStatistics(period, requestRevision);
   const data = feedback.data;
+  const daily =
+    data === undefined
+      ? []
+      : completeDailyBuckets(data.daily, data.from, data.to, (window) => ({
+          ...window,
+          submitted: 0,
+          replied: 0,
+        }));
 
   return (
     <StatisticsLayout
@@ -54,7 +63,7 @@ export function StatisticsFeedbackPage() {
           onRetry={() => void feedback.refetch()}
         />
       ) : null}
-      {data === undefined ? null : (
+      {data === undefined || feedback.isError ? null : (
         <>
           <section className="panel statistics-panel">
             <h3>阶段分布</h3>
@@ -79,9 +88,9 @@ export function StatisticsFeedbackPage() {
           <section className="panel statistics-panel">
             <h3>按日提交与回复</h3>
             <DailyTrendChart
-              caption="分别按提交时间和回复动作时间归入 UTC 自然日。"
-              buckets={data.daily}
-              series={feedbackSeries(data.daily)}
+              caption="分别按提交时间和回复动作时间归入北京时间（Asia/Shanghai）自然日。"
+              buckets={daily}
+              series={feedbackSeries(daily)}
               emptyMessage="该周期没有纠错提交或回复记录。"
             />
           </section>
