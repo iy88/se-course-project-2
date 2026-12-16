@@ -133,7 +133,13 @@ assert.ok(
   named.adminLearningStatistics.daily.reduce((sum, day) => sum + day.activeStudents, 0) >
     named.adminLearningStatistics.activeStudents,
 );
-assert.equal(named.adminModelDailyUsage.tokensOut, null);
+assert.equal(named.adminModelDailyUsage.unknownUsage, 1);
+assert.equal(named.adminModelDailyUsage.tokensIn, 0);
+assert.equal(named.adminModelDailyUsage.tokensOut, 0);
+assert.equal(named.adminModelDailyUsage.totalTokens, 0);
+for (const field of ["tokensIn", "tokensOut", "totalTokens"]) {
+  assert.equal(spec.components.schemas.AdminModelDailyUsage.properties[field].type, "integer");
+}
 for (const path of [
   "/admin/statistics",
   "/admin/statistics/objects",

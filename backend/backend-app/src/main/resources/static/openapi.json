@@ -8479,7 +8479,7 @@
               "type": "boolean",
               "default": false
             },
-            "description": "Include UTC daily buckets for the same filter. Maximum interval for this option is 31 days."
+            "description": "Include Asia/Shanghai daily buckets for the same filter. Only days with matching facts are returned and bucket bounds are clipped to the filter. Maximum interval for this option is 31 days."
           }
         ],
         "responses": {
@@ -8534,37 +8534,16 @@
                       "minimum": 0
                     },
                     "tokensIn": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
+                      "type": "integer",
+                      "minimum": 0
                     },
                     "tokensOut": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
+                      "type": "integer",
+                      "minimum": 0
                     },
                     "totalTokens": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
+                      "type": "integer",
+                      "minimum": 0
                     },
                     "unknownUsage": {
                       "type": "integer",
@@ -8620,37 +8599,16 @@
                             "minimum": 0
                           },
                           "tokensIn": {
-                            "anyOf": [
-                              {
-                                "type": "integer",
-                                "minimum": 0
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
+                            "type": "integer",
+                            "minimum": 0
                           },
                           "tokensOut": {
-                            "anyOf": [
-                              {
-                                "type": "integer",
-                                "minimum": 0
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
+                            "type": "integer",
+                            "minimum": 0
                           },
                           "totalTokens": {
-                            "anyOf": [
-                              {
-                                "type": "integer",
-                                "minimum": 0
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
+                            "type": "integer",
+                            "minimum": 0
                           },
                           "unknownUsage": {
                             "type": "integer",
@@ -8666,6 +8624,7 @@
                     },
                     "daily": {
                       "type": "array",
+                      "description": "Only days with matching facts; bucket bounds are clipped to the filter.",
                       "items": {
                         "$ref": "#/components/schemas/AdminModelDailyUsage"
                       }
@@ -11708,37 +11667,16 @@
             "minimum": 0
           },
           "tokensIn": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "integer",
+            "minimum": 0
           },
           "tokensOut": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "integer",
+            "minimum": 0
           },
           "totalTokens": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "integer",
+            "minimum": 0
           },
           "unknownUsage": {
             "type": "integer",

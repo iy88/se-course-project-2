@@ -2569,9 +2569,9 @@ export interface components {
             failed: number;
             unknown: number;
             retried: number;
-            tokensIn: number | null;
-            tokensOut: number | null;
-            totalTokens: number | null;
+            tokensIn: number;
+            tokensOut: number;
+            totalTokens: number;
             unknownUsage: number;
         };
         ContentAccountSummary: {
@@ -8002,7 +8002,7 @@ export interface operations {
                 model?: string;
                 purpose?: components["schemas"]["ModelCallPurpose"];
                 outcome?: components["schemas"]["ModelCallOutcome"];
-                /** @description Include UTC daily buckets for the same filter. Maximum interval for this option is 31 days. */
+                /** @description Include Asia/Shanghai daily buckets for the same filter. Only days with matching facts are returned and bucket bounds are clipped to the filter. Maximum interval for this option is 31 days. */
                 includeDaily?: boolean;
             };
             header?: never;
@@ -8025,9 +8025,9 @@ export interface operations {
                         failed: number;
                         unknown: number;
                         retried: number;
-                        tokensIn: number | null;
-                        tokensOut: number | null;
-                        totalTokens: number | null;
+                        tokensIn: number;
+                        tokensOut: number;
+                        totalTokens: number;
                         unknownUsage: number;
                         byModel: {
                             provider: string;
@@ -8038,13 +8038,14 @@ export interface operations {
                             failed: number;
                             unknown: number;
                             retried: number;
-                            tokensIn: number | null;
-                            tokensOut: number | null;
-                            totalTokens: number | null;
+                            tokensIn: number;
+                            tokensOut: number;
+                            totalTokens: number;
                             unknownUsage: number;
                         }[];
                         /** Format: date-time */
                         asOf: string;
+                        /** @description Only days with matching facts; bucket bounds are clipped to the filter. */
                         daily?: components["schemas"]["AdminModelDailyUsage"][];
                     };
                 };

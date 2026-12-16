@@ -1,5 +1,6 @@
 package io.github.iy88.project2.contracts.course;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -14,6 +15,9 @@ public interface ModelUsagePort {
     /** Deep pages are rejected instead of scanning earlier records. */
     long MAX_PAGE_OFFSET = 10_000;
 
+    /** Maximum filter span accepted for daily buckets; summary and detail reads are not bounded by it. */
+    Duration MAX_DAILY_WINDOW = Duration.ofDays(31);
+
     record Filter(Instant from, Instant to, String model, Purpose purpose, Outcome outcome) { }
 
     record Attempt(UUID callId, String provider, String model, Operation operation, Purpose purpose,
@@ -23,20 +27,22 @@ public interface ModelUsagePort {
 
     record AttemptPage(List<Attempt> items, long total, boolean hasNext, Instant asOf) { }
 
+    // Token sums are always numeric: missing usage contributes 0, while unknownUsageCount separately
+    // counts sent attempts without a reported total. PREPARED attempts never contribute usage.
     record UsageTotals(long preparedCount, long sentCount, long succeededCount, long failedCount, long unknownOutcomeCount,
-            long retryCount, Long knownTokensIn, Long knownTokensOut, Long knownTotalTokens,
-            long unknownUsageCount) { }
+            long retryCount, long tokensIn, long tokensOut, long totalTokens, long unknownUsageCount) { }
 
     record ModelTotals(String provider, String model, UsageTotals totals) { }
 
     record Summary(Instant asOf, UsageTotals totals, List<ModelTotals> byModel) { }
 
+    // Daily buckets cover only Asia/Shanghai calendar days with matching facts; bounds are clipped to the filter.
     record DailyBucket(Instant bucketFrom, Instant bucketTo, UsageTotals totals) { }
 
     record SummaryWithDaily(Summary summary, List<DailyBucket> daily) { }
 
     interface DailyAnalytics {
-        // Returns summary and UTC daily buckets from the same filtered fact population.
+        // Returns summary and Asia/Shanghai daily buckets from the same filtered fact population.
         SummaryWithDaily summarizeWithDaily(Filter filter);
     }
 

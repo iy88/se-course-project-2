@@ -24,7 +24,6 @@ import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import io.github.iy88.project2.search.embedding.ModelCall;
 import io.github.iy88.project2.search.embedding.ModelCallRepository;
-import io.github.iy88.project2.search.embedding.ModelUsageService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -80,12 +79,9 @@ class IndexExecutorBatchRetryTest {
         assertThat(calls.sent()).filteredOn(call -> call.outcome() == ModelUsagePort.Outcome.FAILED)
                 .singleElement().satisfies(failed -> assertThat(linked.getFirst().retryOfCallId())
                         .isEqualTo(failed.callId()));
-        var totals = new ModelUsageService(calls).summarize(new ModelUsagePort.Filter(NOW.minusSeconds(60),
-                NOW.plusSeconds(60), null, null, null)).totals();
-        assertThat(totals.sentCount()).isEqualTo(4);
-        assertThat(totals.succeededCount()).isEqualTo(3);
-        assertThat(totals.failedCount()).isEqualTo(1);
-        assertThat(totals.retryCount()).isEqualTo(1);
+        assertThat(calls.sent()).hasSize(4);
+        assertThat(calls.sent()).filteredOn(call -> call.outcome() == ModelUsagePort.Outcome.SUCCEEDED).hasSize(3);
+        assertThat(calls.sent()).filteredOn(call -> call.outcome() == ModelUsagePort.Outcome.FAILED).hasSize(1);
     }
 
     @SuppressWarnings("unchecked")
@@ -192,14 +188,24 @@ class IndexExecutorBatchRetryTest {
         }
 
         @Override
-        public List<ModelCall> all(ModelUsagePort.Filter filter) {
-            return calls.values().stream().filter(call -> !call.startedAt().isBefore(filter.from())
-                    && call.startedAt().isBefore(filter.to())).toList();
+        public ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter) {
+            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public List<ModelUsagePort.ModelTotals> byModel(ModelUsagePort.Filter filter) {
+            return List.of();
+        }
+
+        @Override
+        public List<ModelUsagePort.DailyBucket> daily(ModelUsagePort.Filter filter) {
+            return List.of();
         }
 
         @Override
         public long count(ModelUsagePort.Filter filter) {
-            return all(filter).size();
+            return calls.values().stream().filter(call -> !call.startedAt().isBefore(filter.from())
+                    && call.startedAt().isBefore(filter.to())).count();
         }
 
         @Override

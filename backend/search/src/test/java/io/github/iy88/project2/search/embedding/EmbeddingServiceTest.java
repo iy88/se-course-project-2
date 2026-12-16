@@ -362,8 +362,18 @@ class EmbeddingServiceTest {
         }
 
         @Override
-        public List<ModelCall> all(ModelUsagePort.Filter filter) {
-            return prepared;
+        public ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter) {
+            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public List<ModelUsagePort.ModelTotals> byModel(ModelUsagePort.Filter filter) {
+            return List.of();
+        }
+
+        @Override
+        public List<ModelUsagePort.DailyBucket> daily(ModelUsagePort.Filter filter) {
+            return List.of();
         }
 
         @Override

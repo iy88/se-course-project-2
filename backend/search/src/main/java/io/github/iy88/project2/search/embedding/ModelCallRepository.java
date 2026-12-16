@@ -17,9 +17,13 @@ public interface ModelCallRepository {
 
     List<ModelCall> find(ModelUsagePort.Filter filter, int offset, int limit);
 
-    List<ModelCall> all(ModelUsagePort.Filter filter);
-
     long count(ModelUsagePort.Filter filter);
+
+    ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter);
+
+    List<ModelUsagePort.ModelTotals> byModel(ModelUsagePort.Filter filter);
+
+    List<ModelUsagePort.DailyBucket> daily(ModelUsagePort.Filter filter);
 
     Instant asOf();
 

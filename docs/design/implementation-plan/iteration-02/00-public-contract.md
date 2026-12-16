@@ -114,7 +114,7 @@
 
 ## 9. 模型调用用量契约
 
-03 是 `model_attempt` 的唯一写入方，04 通过只读 `ModelUsagePort` 实现管理员 ST-06／ST-07；03 提供 `summarize(Filter)` 全窗口与按模型聚合，以及独立的有界页码明细 `read(Filter, page, size)`，04 负责授权和 HTTP 投影。每条已确认出站的事实以稳定的 `callId` 标识；实际重试另计，未出站和重放不计。用量来自原始供应商响应，不能用本地字符数或请求结果估算。查询窗口和分页见[调用契约](cross-slice-contracts.md#模型用量事实)。
+03 是 `model_attempt` 的唯一写入方，04 通过只读 `ModelUsagePort` 实现管理员 ST-06／ST-07；03 提供 `summarize(Filter)` 全窗口与按模型聚合，以及独立的有界页码明细 `read(Filter, page, size)`，04 负责授权和 HTTP 投影。全窗口总计、供应商＋模型和日趋势由 PostgreSQL 在一致快照内按同一筛选聚合，不加载整窗明细；日趋势按 `Asia/Shanghai` 自然日分组且 `includeDaily=true` 最多 31 天，普通汇总和明细不设该跨度上限。每条已确认出站的事实以稳定的 `callId` 标识；实际重试另计，未出站和重放不计。用量来自原始供应商响应，不能用本地字符数或请求结果估算。查询窗口和分页见[调用契约](cross-slice-contracts.md#模型用量事实)。
 
 | 模型类型与配置 | 输入 `tokensIn` | 输出 `tokensOut` | 总量 `totalTokens` |
 | --- | --- | --- | --- |
@@ -122,7 +122,7 @@
 | 向量 `EMBEDDING`：`qwen3.7-text-embedding-flash` | `usage.prompt_tokens` | 不适用，null | `usage.total_tokens` |
 | 重排 `RERANK`：`qwen3.7-text-rerank` | `usage.prompt_tokens` | 不适用，null | `usage.total_tokens` |
 
-字段按提供方原样映射，不用字符数、向量长度、返回文档数或 `totalTokens - tokensIn` 反推。多模态输入按供应商提供的输入总量展示，图像等细分字段不重复相加。供应商未给总量时不把输入输出的加和冒充原报总量。每条保留 `operation`，前端将生成请求的缺失数值显示为「未知」，将向量／重排的输出显示为「不适用」；只有供应商实报 0 才显示 0。汇总对三列分别求已知值，无已知值保留 null；`unknownUsage` 按缺原报总量统计，不因输出不适用而加一。
+字段按提供方原样映射，不用字符数、向量长度、返回文档数或 `totalTokens - tokensIn` 反推。多模态输入按供应商提供的输入总量展示，图像等细分字段不重复相加。供应商未给总量时不把输入输出的加和冒充原报总量。每条事实保留 nullable 原值，明细中生成请求的缺失数值显示为「未知」、向量／重排的输出显示为「不适用」，只有供应商实报 0 才逐条显示 0。汇总由 PostgreSQL 对发送记录按实报值累加，缺失值按 0 计（含全未知与空窗，不返回 null）；向量／重排不适用输出按 0，不计未知；`unknownUsage` 按缺原报总量单独计数，不能由 0 推断未知。
 
 [百炼多模态生成](https://help.aliyun.com/zh/model-studio/qwen-api-via-dashscope) · [文本向量 API](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) · [重排序 API](https://help.aliyun.com/zh/model-studio/text-rerank-api)。
 
