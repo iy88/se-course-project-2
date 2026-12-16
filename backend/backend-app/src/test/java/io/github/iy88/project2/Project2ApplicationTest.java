@@ -20,6 +20,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @MockAccountDelivery
+@MockCoursePublication
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ELASTICSEARCH_URL=http://127.0.0.1:1",
         "ELASTICSEARCH_USERNAME=synthetic",

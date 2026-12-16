@@ -2171,6 +2171,7 @@ export interface components {
                 sections: components["schemas"]["CourseSnapshotSection"][];
             };
             bindings: components["schemas"]["CourseSnapshotBinding"][];
+            taxonomy?: components["schemas"]["CourseDraftTaxonomyView"] | null;
         };
         CourseSnapshotPage: {
             items: components["schemas"]["CourseSnapshotSummary"][];
@@ -2259,6 +2260,8 @@ export interface components {
         CourseDraftView: {
             /** Format: uuid */
             courseId: string;
+            /** Format: uuid */
+            contentId: string;
             name: string;
             intro: string;
             draftRevision: number;
@@ -2284,6 +2287,14 @@ export interface components {
                 requestId: string;
                 /** Format: date-time */
                 submittedAt: string;
+            } | null;
+            publication?: {
+                /** Format: uuid */
+                candidateContentId: string;
+                /** @enum {string} */
+                status: "PENDING" | "FAILED" | "SUPERSEDED" | "INVALIDATED";
+                failureCode: string | null;
+                attempt: number;
             } | null;
         };
         CourseMaintainerChanges: {
@@ -2584,6 +2595,8 @@ export interface components {
         CourseReviewPrecheck: {
             code: string;
             message: string;
+            /** @description Optional diagnostic code for PUBLICATION_FAILED or PUBLICATION_INVALIDATED. Clients display a localized reason or a generic fallback. */
+            failureCode?: string | null;
         };
         CourseReviewRequestView: {
             /** Format: uuid */

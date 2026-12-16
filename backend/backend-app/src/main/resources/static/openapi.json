@@ -9926,6 +9926,16 @@
             "items": {
               "$ref": "#/components/schemas/CourseSnapshotBinding"
             }
+          },
+          "taxonomy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CourseDraftTaxonomyView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -10335,6 +10345,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "contentId": {
+            "type": "string",
+            "format": "uuid"
+          },
           "name": {
             "type": "string"
           },
@@ -10446,10 +10460,57 @@
                 "type": "null"
               }
             ]
+          },
+          "publication": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "candidateContentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "PENDING",
+                      "FAILED",
+                      "SUPERSEDED",
+                      "INVALIDATED"
+                    ]
+                  },
+                  "failureCode": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "attempt": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "candidateContentId",
+                  "status",
+                  "failureCode",
+                  "attempt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "courseId",
+          "contentId",
           "name",
           "intro",
           "draftRevision",
@@ -11737,6 +11798,17 @@
           },
           "message": {
             "type": "string"
+          },
+          "failureCode": {
+            "description": "Optional diagnostic code for PUBLICATION_FAILED or PUBLICATION_INVALIDATED. Clients display a localized reason or a generic fallback.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false

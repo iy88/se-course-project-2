@@ -551,3 +551,239 @@ p {
     gap: 2px;
   }
 }
+
+/* ---------- course review ---------- */
+
+.review-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.review-section h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.review-section h4 {
+  margin: 0.3rem 0 0;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+.review-section-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.review-section-card h5 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.review-markdown {
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  white-space: pre-wrap;
+  overflow-x: auto;
+  font: inherit;
+  font-size: 0.86rem;
+}
+
+.review-reference-list,
+.review-precheck {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+
+.review-section-card h6 {
+  margin: 0.2rem 0 0;
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+}
+
+.candidate-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.diff-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.diff-group h4 {
+  margin: 0;
+}
+
+.diff-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.diff-impact {
+  margin: 0.25rem 0 0;
+  color: var(--danger);
+  font-size: 0.84rem;
+}
+
+.diff-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.diff-badge.is-added {
+  border-color: #b7dfc2;
+  background: #eefaf1;
+  color: #1f6b3a;
+}
+
+.diff-badge.is-removed {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.diff-badge.is-modified {
+  border-color: #f0d9a8;
+  background: #fff8e8;
+  color: #7a4b00;
+}
+
+.body-diff {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-x: auto;
+  font-size: 0.84rem;
+}
+
+.body-diff-row {
+  display: grid;
+  grid-template-columns: 1.4rem 1fr;
+  gap: 0.3rem;
+  padding: 0.15rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  white-space: pre-wrap;
+}
+
+.body-diff-row:last-child {
+  border-bottom: none;
+}
+
+.body-diff-row span {
+  color: var(--muted);
+  text-align: center;
+}
+
+.body-diff-row code {
+  font-family: inherit;
+  overflow-wrap: anywhere;
+}
+
+.body-diff-row.is-added {
+  background: #eefaf1;
+  color: #15572d;
+}
+
+.body-diff-row.is-removed {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.review-previous summary {
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  margin-bottom: 0.6rem;
+}
+
+.review-previous .markdown-frame {
+  min-height: 0;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.inline-form {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sort-input {
+  width: 5rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.field select {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.tab-bar {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 1rem;
+}
+
+.tab-button {
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  padding: 0.6rem 0.75rem;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab-button.is-active {
+  color: var(--brand-strong);
+  border-bottom-color: var(--brand);
+}

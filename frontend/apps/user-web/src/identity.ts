@@ -13,7 +13,15 @@ export type AppPath =
   | "/dashboard"
   | "/account"
   | "/teacher"
-  | "/teacher-qualification-applications";
+  | "/teacher-qualification-applications"
+  | `/teacher/courses/${string}`
+  | `/teacher/courses/${string}/sections`
+  | `/teacher/courses/${string}/sections/${string}`;
+
+export type TeacherCoursePath =
+  | { kind: "settings"; courseId: string }
+  | { kind: "sections"; courseId: string }
+  | { kind: "section"; courseId: string; sectionId: string };
 
 export type Capability = "student" | "teacher";
 
@@ -31,7 +39,7 @@ export function canUse(identity: Identity, capability: Capability): boolean {
 }
 
 /** The first in-app destination the identity may open; used when a requested target is refused. */
-export function entryPathOf(identity: Identity): AppPath {
+export function entryPathOf(identity: Identity): "/dashboard" | "/account" {
   return canEnter(identity, "/dashboard") ? "/dashboard" : "/account";
 }
 
@@ -40,6 +48,29 @@ const publicPaths: readonly string[] = ["/", "/courses", "/questions", "/activat
 
 export function normalizeEntryPath(pathname: string): string {
   return pathname.replace(/\/+$/, "") || "/";
+}
+
+const resourceId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
+const sectionParam = /^[A-Za-z0-9._~-]+$/u;
+
+function validSectionParam(value: string | undefined): value is string {
+  return value !== undefined && value !== "." && value !== ".." && sectionParam.test(value);
+}
+
+/** Parses only the exact teacher course/section routes so dynamic deep links stay allowlisted. */
+export function parseTeacherCoursePath(pathname: string): TeacherCoursePath | undefined {
+  const normalized = normalizeEntryPath(pathname.split(/[?#]/u)[0] ?? "");
+  const parts = normalized.split("/");
+  if (parts[0] !== "" || parts[1] !== "teacher" || parts[2] !== "courses") return undefined;
+  const courseId = parts[3];
+  if (!courseId || !resourceId.test(courseId)) return undefined;
+  if (parts.length === 4) return { kind: "settings", courseId };
+  if (parts.length === 5 && parts[4] === "sections") return { kind: "sections", courseId };
+  const sectionId = parts[5];
+  if (parts.length === 6 && parts[4] === "sections" && validSectionParam(sectionId)) {
+    return { kind: "section", courseId, sectionId };
+  }
+  return undefined;
 }
 
 /** Paths that require a restored identity; the shell uses this to leave guarded content. */
@@ -51,15 +82,12 @@ export const protectedPaths: readonly AppPath[] = [
   "/teacher-qualification-applications",
 ];
 
-export function isProtectedPath(
-  pathname: string,
-): pathname is
-  | "/forbidden"
-  | "/dashboard"
-  | "/account"
-  | "/teacher"
-  | "/teacher-qualification-applications" {
-  return (protectedPaths as readonly string[]).includes(pathname);
+export function isProtectedPath(pathname: string): boolean {
+  const normalized = normalizeEntryPath(pathname.split(/[?#]/u)[0] ?? "");
+  return (
+    (protectedPaths as readonly string[]).includes(normalized) ||
+    parseTeacherCoursePath(normalized) !== undefined
+  );
 }
 
 export function isGuestOnlyPath(pathname: string): boolean {
@@ -74,8 +102,12 @@ export function hasFullAccess(identity: Identity): boolean {
   return canUse(identity, "student") && canUse(identity, "teacher");
 }
 
-export function canEnter(identity: Identity, path: AppPath): boolean {
-  switch (path) {
+export function canEnter(identity: Identity, path: string): boolean {
+  const normalized = normalizeEntryPath(path.split(/[?#]/u)[0] ?? "");
+  if (parseTeacherCoursePath(normalized)) {
+    return canUse(identity, "teacher");
+  }
+  switch (normalized) {
     case "/dashboard":
       return canUse(identity, "student");
     case "/teacher-qualification-applications":
@@ -86,7 +118,7 @@ export function canEnter(identity: Identity, path: AppPath): boolean {
     case "/forbidden":
       return true;
     default:
-      return publicPaths.includes(path);
+      return publicPaths.includes(normalized);
   }
 }
 
@@ -95,9 +127,9 @@ export function canEnter(identity: Identity, path: AppPath): boolean {
  * unknown route, refused capability) falls back to the identity's own entry path.
  */
 export function resolvePostLoginPath(identity: Identity, requested: string | undefined): AppPath {
-  const target = requested ? normalizeEntryPath(requested.split("?")[0]) : undefined;
+  const target = requested ? normalizeEntryPath(requested.split(/[?#]/u)[0] ?? "") : undefined;
   if (target && isProtectedPath(target)) {
-    return canEnter(identity, target) ? target : "/forbidden";
+    return canEnter(identity, target) ? (target as AppPath) : "/forbidden";
   }
   return entryPathOf(identity);
 }

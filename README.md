@@ -96,6 +96,8 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | `ACCOUNT_INVITATION_TTL`、`ACCOUNT_EMAIL_VERIFICATION_TTL` | ISO-8601 时长。前者同时决定邀请记录和邀请链接，默认 `P1D`；后者统一决定注册、找回密码和换邮箱验证码，默认 `PT10M`。维护入口只需 `ACCOUNT_INVITATION_TTL`。 |
 | `ACCOUNT_VERIFICATION_RETENTION` | 过期验证记录保留和邀请补发窗口，默认 `P1D`。 |
 | `ACCOUNT_MQ_PUBLISH_CONFIRM_TIMEOUT_MS`、`ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS`、`ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS` | 邮件发布确认超时、待发扫描间隔和过期凭证清理间隔，单位均为毫秒；默认 `3000`、`1000`、`60000`。 |
+| `COURSE_MQ_PUBLISH_BATCH`、`COURSE_MQ_PUBLISH_CONFIRM_TIMEOUT_MS`、`COURSE_MQ_PUBLISH_SCAN_INTERVAL_MS` | 课程索引发布器每批条数、发布确认超时和待发扫描间隔，单位均为毫秒；默认 `10`、`3000`、`1000`。 |
+| `COURSE_RECEIPT_BATCH`、`COURSE_RECEIPT_SCAN_INTERVAL_MS` | 课程索引回执恢复每批候选数和扫描间隔（毫秒）；默认 `20`、`1000`。 |
 | `APP_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
 
 后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `APP_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。

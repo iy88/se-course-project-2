@@ -1,0 +1,217 @@
+package io.github.iy88.project2.course;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
+
+class CourseAuthoringServiceTest {
+    private final CourseRepository repo = mock(CourseRepository.class);
+    private final MaterialPorts materials = mock(MaterialPorts.class);
+    private final CourseAuthoringService service = new CourseAuthoringService(repo, provider(null), provider(materials));
+    private final CourseSupport.Actor teacher = new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false);
+
+    @SuppressWarnings("unchecked")
+    private static <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    private CourseEntity editableCourse(UUID courseId, long revision) {
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = revision;
+        course.createdBy = teacher.accountId();
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
+        return course;
+    }
+
+    @Test
+    void staleDraftRevisionReturnsCurrentRevisionWithoutWriting() {
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 5);
+        when(repo.bumpDraftRevision(eq(courseId), eq(3L), any())).thenReturn(0);
+        assertThatThrownBy(() -> service.saveMetadata(teacher, courseId,
+                new CourseAuthoringService.MetadataRequest("新名称", "介绍", 3)))
+                .isInstanceOfSatisfying(CourseFailure.class, failure -> {
+                    assertThat(failure.code()).isEqualTo("DRAFT_REVISION_CONFLICT");
+                    assertThat(failure.details()).containsEntry("draftRevision", 5L);
+                });
+    }
+
+    @Test
+    void saveMetadataAdvancesRevisionAndUpdatesDraftContent() {
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 1);
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = UUID.randomUUID();
+        draft.courseId = courseId;
+        draft.name = "旧名称";
+        when(repo.bumpDraftRevision(eq(courseId), eq(1L), any())).thenReturn(1);
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        CourseViews.DraftRevision result = service.saveMetadata(teacher, courseId,
+                new CourseAuthoringService.MetadataRequest("新名称", "新介绍", 1));
+        assertThat(result.draftRevision()).isEqualTo(2);
+        assertThat(draft.name).isEqualTo("新名称");
+        assertThat(draft.intro).isEqualTo("新介绍");
+        verify(repo).updateCourseName(eq(courseId), eq("新名称"), any());
+    }
+
+    @Test
+    void removingBindingStillUsedBySectionReferenceIsRejected() {
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 1);
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = UUID.randomUUID();
+        draft.courseId = courseId;
+        UUID sectionId = UUID.randomUUID();
+        CourseSectionEntity section = new CourseSectionEntity();
+        section.id = UUID.randomUUID();
+        section.sectionId = sectionId;
+        section.contentId = draft.id;
+        CourseBindingEntity binding = new CourseBindingEntity();
+        binding.id = UUID.randomUUID();
+        binding.contentId = draft.id;
+        binding.targetType = "SECTION";
+        binding.targetId = sectionId;
+        binding.materialId = UUID.randomUUID();
+        when(repo.bumpDraftRevision(eq(courseId), eq(1L), any())).thenReturn(1);
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.sections(draft.id)).thenReturn(List.of(section));
+        when(repo.bindings(draft.id)).thenReturn(List.of(binding));
+        when(repo.hasSectionReferences(draft.id, sectionId)).thenReturn(true);
+        assertThatThrownBy(() -> service.saveBindings(teacher, courseId,
+                new CourseAuthoringService.BindingsRequest(1, List.of())))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("BINDING_STILL_REFERENCED"));
+    }
+
+    @Test
+    void sectionBodyValidatesMarkersAndPassesIncrementedDraftRevision() {
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 4);
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = UUID.randomUUID();
+        draft.courseId = courseId;
+        UUID sectionId = UUID.randomUUID();
+        CourseSectionEntity section = new CourseSectionEntity();
+        section.id = UUID.randomUUID();
+        section.sectionId = sectionId;
+        section.contentId = draft.id;
+        CourseBindingEntity binding = new CourseBindingEntity();
+        binding.id = UUID.randomUUID();
+        binding.contentId = draft.id;
+        binding.targetType = "SECTION";
+        binding.targetId = sectionId;
+        binding.materialId = UUID.randomUUID();
+        when(repo.bumpDraftRevision(eq(courseId), eq(4L), any())).thenReturn(1);
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.section(draft.id, sectionId)).thenReturn(Optional.of(section));
+        when(repo.bindings(draft.id, "SECTION", sectionId)).thenReturn(List.of(binding));
+        UUID referenceId = UUID.randomUUID();
+        UUID logicalFileId = UUID.randomUUID();
+        when(materials.resolveForDraft(any(CoursePorts.Subject.class), any(MaterialPorts.DraftContext.class),
+                eq(logicalFileId)))
+                .thenReturn(new MaterialPorts.LogicalFile(binding.materialId, logicalFileId, "a.pdf", "application/pdf"));
+
+        assertThatThrownBy(() -> service.saveSectionBody(teacher, courseId, sectionId,
+                new CourseAuthoringService.BodyRequest(4, "<script>alert(1)</script>", List.of())))
+                .isInstanceOfSatisfying(CourseFailure.class, failure -> {
+                    assertThat(failure.status()).isEqualTo(422);
+                    assertThat(failure.code()).isEqualTo("INVALID_MARKDOWN");
+                });
+        assertThatThrownBy(() -> service.saveSectionBody(teacher, courseId, sectionId,
+                new CourseAuthoringService.BodyRequest(4, "正文 ::material{ref=\"" + referenceId + "\"}",
+                        List.of())))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("INVALID_REFERENCE"));
+        assertThatThrownBy(() -> service.saveSectionBody(teacher, courseId, sectionId,
+                new CourseAuthoringService.BodyRequest(4, "无标记",
+                        List.of(new CourseAuthoringService.ReferenceInput(referenceId, logicalFileId, "PDF")))))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("INVALID_REFERENCE"));
+
+        String example = "<img src=\"data:image/png;base64,…\">";
+        String markdown = "`" + example + "`\n\n```html\n" + example + "\n```\n\n::material{ref=\"" + referenceId + "\"}";
+        CourseViews.DraftSectionBody saved = service.saveSectionBody(teacher, courseId, sectionId,
+                new CourseAuthoringService.BodyRequest(4, markdown,
+                        List.of(new CourseAuthoringService.ReferenceInput(referenceId, logicalFileId, "PDF"))));
+        assertThat(saved.bodyMarkdown()).isEqualTo(markdown);
+        assertThat(saved.draftRevision()).isEqualTo(5);
+        ArgumentCaptor<MaterialPorts.DraftContext> context = ArgumentCaptor.forClass(MaterialPorts.DraftContext.class);
+        verify(materials).resolveForDraft(any(), context.capture(), eq(logicalFileId));
+        assertThat(context.getValue().draftRevision()).isEqualTo(5);
+    }
+
+    @Test
+    void draftViewExposesContentIdAndOnlyUnsettledPublication() {
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 2);
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = UUID.randomUUID();
+        draft.courseId = courseId;
+        draft.name = "课程";
+        draft.intro = "介绍";
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        CoursePublicationEntity failed = new CoursePublicationEntity();
+        failed.contentId = UUID.randomUUID();
+        failed.status = "FAILED";
+        failed.failureCode = "INDEX_FAILED";
+        failed.attempt = 2;
+        when(repo.latestPublication(courseId)).thenReturn(Optional.of(failed));
+        var view = service.getDraft(teacher, courseId);
+        assertThat(view.contentId()).isEqualTo(draft.id);
+        assertThat(view.publication()).isNotNull();
+        assertThat(view.publication().status()).isEqualTo("FAILED");
+        assertThat(view.publication().failureCode()).isEqualTo("INDEX_FAILED");
+        failed.status = "VERIFIED";
+        assertThat(service.getDraft(teacher, courseId).publication()).isNull();
+    }
+
+    @Test
+    void referencesFailClosedWithoutMaterialPort() {
+        CourseAuthoringService withoutMaterials = new CourseAuthoringService(repo, provider(null), provider(null));
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 1);
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = UUID.randomUUID();
+        draft.courseId = courseId;
+        UUID sectionId = UUID.randomUUID();
+        CourseSectionEntity section = new CourseSectionEntity();
+        section.id = UUID.randomUUID();
+        section.sectionId = sectionId;
+        section.contentId = draft.id;
+        CourseBindingEntity binding = new CourseBindingEntity();
+        binding.id = UUID.randomUUID();
+        binding.contentId = draft.id;
+        binding.targetType = "SECTION";
+        binding.targetId = sectionId;
+        binding.materialId = UUID.randomUUID();
+        when(repo.bumpDraftRevision(eq(courseId), eq(1L), any())).thenReturn(1);
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.section(draft.id, sectionId)).thenReturn(Optional.of(section));
+        when(repo.bindings(draft.id, "SECTION", sectionId)).thenReturn(List.of(binding));
+        UUID referenceId = UUID.randomUUID();
+        UUID logicalFileId = UUID.randomUUID();
+        assertThatThrownBy(() -> withoutMaterials.saveSectionBody(teacher, courseId, sectionId,
+                new CourseAuthoringService.BodyRequest(1, "::material{ref=\"" + referenceId + "\"}",
+                        List.of(new CourseAuthoringService.ReferenceInput(referenceId, logicalFileId, "PDF")))))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.status()).isEqualTo(503));
+    }
+
+}
