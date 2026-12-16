@@ -74,18 +74,19 @@ test("empty, loading, and unavailable histories stay distinct and can be retried
   const { learning } = await start(page, emptyRecords());
   const release = learning.holdNext();
   await page.goto("/dashboard");
-  await expect(page.getByRole("status")).toHaveText("正在读取学习记录…");
-  await expect(page.getByText("暂无学习记录。")).toHaveCount(0);
+  const panel = page.getByRole("region", { name: "我的学习" });
+  await expect(panel.getByRole("status")).toHaveText("正在读取学习记录…");
+  await expect(panel.getByText("暂无学习记录。")).toHaveCount(0);
   release();
-  await expect(page.getByText("暂无学习记录。")).toBeVisible();
+  await expect(panel.getByText("暂无学习记录。")).toBeVisible();
   learning.state.failure = 503;
-  await page.getByRole("button", { name: "刷新记录" }).click();
-  await expect(page.getByRole("alert")).toContainText("学习记录暂不可用");
-  await expect(page.getByText("暂无学习记录。")).toHaveCount(0);
+  await panel.getByRole("button", { name: "刷新记录" }).click();
+  await expect(panel.getByRole("alert")).toContainText("学习记录暂不可用");
+  await expect(panel.getByText("暂无学习记录。")).toHaveCount(0);
   learning.state.failure = null;
   learning.state.records = learningRecordsFixture();
-  await page.getByRole("button", { name: "重试学习记录" }).click();
-  await expect(page.getByRole("region", { name: "最近浏览" })).toBeVisible();
+  await panel.getByRole("button", { name: "重试学习记录" }).click();
+  await expect(panel.getByRole("region", { name: "最近浏览" })).toBeVisible();
 });
 
 test("late history from the previous account never appears after an account switch", async ({
@@ -117,11 +118,12 @@ test("denied records show an authorization error and an expired session returns 
   const { account, learning } = await start(page);
   learning.state.failure = 403;
   await page.goto("/dashboard");
-  await expect(page.getByRole("alert")).toContainText("当前账号无权查看学习记录");
-  await expect(page.getByText("暂无学习记录。")).toHaveCount(0);
+  const panel = page.getByRole("region", { name: "我的学习" });
+  await expect(panel.getByRole("alert")).toContainText("当前账号无权查看学习记录");
+  await expect(panel.getByText("暂无学习记录。")).toHaveCount(0);
   learning.state.failure = 401;
   account.state.signedInEmail = null;
-  await page.getByRole("button", { name: "刷新记录" }).click();
+  await panel.getByRole("button", { name: "刷新记录" }).click();
   await expect(page).toHaveURL(new RegExp("/login", "u"));
   await expect(page.getByRole("region", { name: "最近浏览" })).toHaveCount(0);
 });
