@@ -23,6 +23,7 @@ import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
+import io.github.iy88.project2.material.version.MaterialActivationFact;
 import io.github.iy88.project2.material.version.MaterialEntity;
 import io.github.iy88.project2.material.version.MaterialFileEntity;
 import io.github.iy88.project2.material.version.MaterialFileRepository;
@@ -231,20 +232,29 @@ class MaterialPortsImplTest {
         assertTrue(ports.lockAndValidate(List.of()).orElseThrow().isEmpty());
         verify(materials, never()).lockByIds(anyList());
         verify(versions, never()).lockAvailableByMaterialIds(anyList());
-        verify(files, never()).confirmedByVersionIds(anyList());
+        verify(files, never()).activationFacts(anyList());
 
         MaterialPorts.ActivationTarget pure = new MaterialPorts.ActivationTarget(MATERIAL, null, null);
-        MaterialVersionEntity version = version(MaterialVersionStatus.AVAILABLE);
+        MaterialEntity cached = material(MATERIAL, "Cached", null, true);
+        MaterialVersionEntity cachedVersion = version(MaterialVersionStatus.EDITING);
         MaterialFileEntity file = confirmed(VERSION);
-        when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(material(false)));
-        when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(version));
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(file));
+        MaterialActivationFact fact = new MaterialActivationFact(MATERIAL, "Latest", 4, false, ACTOR,
+                VERSION, MaterialExtractions.fingerprint(file), FILE, OBJECT, "application/pdf");
+        when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(cached));
+        when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(cachedVersion));
+        when(files.activationFacts(List.of(VERSION))).thenReturn(List.of(fact));
 
         List<MaterialPorts.ActivationEvidence> evidence = ports.lockAndValidate(List.of(pure)).orElseThrow();
         assertEquals(1, evidence.size());
         assertEquals(pure, evidence.getFirst().target());
         assertEquals(VERSION, evidence.getFirst().material().materialVersionId());
+        assertEquals("Latest", evidence.getFirst().material().name());
+        assertEquals(4, evidence.getFirst().material().sourceRevision());
+        assertEquals(fact.fileSetFingerprint(), evidence.getFirst().material().fileSetFingerprint());
         assertEquals(FILE, evidence.getFirst().fileId());
+        verify(materials).lockByIds(List.of(MATERIAL));
+        verify(versions).lockAvailableByMaterialIds(List.of(MATERIAL));
+        verify(files).activationFacts(List.of(VERSION));
     }
 
     @Test
@@ -263,6 +273,8 @@ class MaterialPortsImplTest {
                 MaterialExtractions.fingerprint(highFile));
         MaterialVersionEntity lowVersion = availableVersion(versionForLow, materialLow,
                 MaterialExtractions.fingerprint(lowFile));
+        MaterialActivationFact highFact = fact(high, highVersion, highFile);
+        MaterialActivationFact lowFact = fact(low, lowVersion, lowFile);
         MaterialPorts.ActivationTarget highReference = new MaterialPorts.ActivationTarget(materialHigh,
                 materialHigh, CoursePorts.DisplayMode.PDF);
         MaterialPorts.ActivationTarget lowPure = new MaterialPorts.ActivationTarget(materialLow, null, null);
@@ -270,8 +282,8 @@ class MaterialPortsImplTest {
         when(materials.lockByIds(List.of(materialLow, materialHigh))).thenReturn(List.of(low, high));
         when(versions.lockAvailableByMaterialIds(List.of(materialLow, materialHigh)))
                 .thenReturn(List.of(highVersion, lowVersion));
-        when(files.confirmedByVersionIds(List.of(versionForHigh, versionForLow)))
-                .thenReturn(List.of(highFile, lowFile));
+        when(files.activationFacts(List.of(versionForHigh, versionForLow)))
+                .thenReturn(List.of(highFact, lowFact));
 
         List<MaterialPorts.ActivationEvidence> evidence = ports.lockAndValidate(List.of(highReference, lowPure,
                 highPure)).orElseThrow();
@@ -287,7 +299,7 @@ class MaterialPortsImplTest {
         InOrder order = inOrder(materials, versions, files);
         order.verify(materials).lockByIds(List.of(materialLow, materialHigh));
         order.verify(versions).lockAvailableByMaterialIds(List.of(materialLow, materialHigh));
-        order.verify(files).confirmedByVersionIds(List.of(versionForHigh, versionForLow));
+        order.verify(files).activationFacts(List.of(versionForHigh, versionForLow));
     }
 
     @Test
@@ -308,7 +320,7 @@ class MaterialPortsImplTest {
         when(materials.lockByIds(List.of(MATERIAL, second))).thenReturn(List.of(material, secondMaterial));
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL, second))).thenReturn(List.of());
         assertTrue(ports.lockAndValidate(List.of(target, secondTarget)).isEmpty());
-        verify(files, never()).confirmedByVersionIds(anyList());
+        verify(files, never()).activationFacts(anyList());
     }
 
     @Test
@@ -316,8 +328,8 @@ class MaterialPortsImplTest {
         MixedBatch batch = stubValidMixedBatch();
         assertEquals(2, ports.lockAndValidate(batch.targets()).orElseThrow().size());
 
-        when(files.confirmedByVersionIds(List.of(VERSION, SECOND_VERSION)))
-                .thenReturn(List.of(batch.firstFile()));
+        when(files.activationFacts(List.of(VERSION, SECOND_VERSION)))
+                .thenReturn(List.of(batch.firstFact()));
 
         assertTrue(ports.lockAndValidate(batch.targets()).isEmpty());
     }
@@ -327,8 +339,8 @@ class MaterialPortsImplTest {
         MixedBatch batch = stubValidMixedBatch();
         assertEquals(2, ports.lockAndValidate(batch.targets()).orElseThrow().size());
 
-        when(materials.lockByIds(List.of(MATERIAL, SECOND_MATERIAL)))
-                .thenReturn(List.of(batch.firstMaterial(), material(SECOND_MATERIAL, "Second", ACTOR, true)));
+        when(files.activationFacts(List.of(VERSION, SECOND_VERSION)))
+                .thenReturn(List.of(batch.firstFact(), restricted(batch.secondFact())));
 
         assertTrue(ports.lockAndValidate(batch.targets()).isEmpty());
     }
@@ -338,44 +350,56 @@ class MaterialPortsImplTest {
         MaterialPorts.ActivationTarget target = new MaterialPorts.ActivationTarget(MATERIAL, null, null);
         MaterialVersionEntity available = version(MaterialVersionStatus.AVAILABLE);
         MaterialFileEntity file = confirmed(VERSION);
+        String fingerprint = MaterialExtractions.fingerprint(file);
         when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(material(true)));
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(available));
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(file));
-        assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
-
-        when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(material(MATERIAL, "Notes", null, false)));
+        when(files.activationFacts(List.of(VERSION)))
+                .thenReturn(List.of(fact(material(true), available, file)));
         assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
 
         when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(material(false)));
+        when(files.activationFacts(List.of(VERSION)))
+                .thenReturn(List.of(fact(material(MATERIAL, "Notes", null, false), available, file)));
+        assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
+
         MaterialVersionEntity noFingerprint = version(MaterialVersionStatus.AVAILABLE);
         noFingerprint.refreeze(null);
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(noFingerprint));
+        when(files.activationFacts(List.of(VERSION)))
+                .thenReturn(List.of(fact(material(false), noFingerprint, file)));
         assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
 
         MaterialVersionEntity superseded = version(MaterialVersionStatus.SUPERSEDED);
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(superseded));
+        when(files.activationFacts(List.of(VERSION))).thenReturn(List.of());
         assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
 
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(available));
-        MaterialFileEntity issued = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "a.pdf",
-                "application/pdf", 10, NOW);
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(issued));
+        when(files.activationFacts(List.of(VERSION))).thenReturn(List.of());
         assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
 
         MaterialFileEntity withoutObject = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "a.pdf",
                 "application/pdf", 10, NOW);
         withoutObject.confirm(null, 10, "checksum");
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(withoutObject));
+        when(files.activationFacts(List.of(VERSION)))
+                .thenReturn(List.of(fact(material(false), available, withoutObject)));
         assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
 
-        MaterialFileEntity wrongVersion = confirmed(FILE, UUID.randomUUID(), "application/pdf");
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(wrongVersion));
+        when(files.activationFacts(List.of(VERSION)))
+                .thenReturn(List.of(new MaterialActivationFact(MATERIAL, "Notes", 0, false, ACTOR,
+                        UUID.randomUUID(), fingerprint, FILE, OBJECT, "application/pdf")));
         assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
 
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(file));
+        when(files.activationFacts(List.of(VERSION)))
+                .thenReturn(List.of(new MaterialActivationFact(SECOND_MATERIAL, "Notes", 0, false, ACTOR,
+                        VERSION, fingerprint, FILE, OBJECT, "application/pdf")));
+        assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
+
         MaterialVersionEntity stale = version(MaterialVersionStatus.AVAILABLE);
         stale.refreeze("stale");
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(stale));
+        when(files.activationFacts(List.of(VERSION)))
+                .thenReturn(List.of(fact(material(false), stale, file)));
         assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
     }
 
@@ -392,7 +416,7 @@ class MaterialPortsImplTest {
                 CoursePorts.DisplayMode.PDF))).isEmpty());
         verify(materials, never()).lockByIds(anyList());
         verify(versions, never()).lockAvailableByMaterialIds(anyList());
-        verify(files, never()).confirmedByVersionIds(anyList());
+        verify(files, never()).activationFacts(anyList());
     }
 
     @Test
@@ -402,7 +426,7 @@ class MaterialPortsImplTest {
         MaterialFileEntity file = confirmed(VERSION);
         when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(material));
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(version));
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(file));
+        when(files.activationFacts(List.of(VERSION))).thenReturn(List.of(fact(material, version, file)));
 
         MaterialPorts.ActivationTarget pdfReference = new MaterialPorts.ActivationTarget(MATERIAL, MATERIAL,
                 CoursePorts.DisplayMode.PDF);
@@ -432,9 +456,9 @@ class MaterialPortsImplTest {
                 .thenReturn(List.of(version(MaterialVersionStatus.AVAILABLE)));
         assertSame(failure, assertThrows(IllegalStateException.class,
                 () -> ports.lockAndValidate(List.of(target))));
-        verify(files, never()).confirmedByVersionIds(anyList());
+        verify(files, never()).activationFacts(anyList());
 
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenThrow(failure);
+        when(files.activationFacts(List.of(VERSION))).thenThrow(failure);
         assertSame(failure, assertThrows(IllegalStateException.class,
                 () -> ports.lockAndValidate(List.of(target))));
     }
@@ -452,19 +476,34 @@ class MaterialPortsImplTest {
                 MaterialExtractions.fingerprint(firstFile));
         MaterialVersionEntity secondVersion = availableVersion(SECOND_VERSION, SECOND_MATERIAL,
                 MaterialExtractions.fingerprint(secondFile));
+        MaterialActivationFact firstFact = fact(firstMaterial, firstVersion, firstFile);
+        MaterialActivationFact secondFact = fact(secondMaterial, secondVersion, secondFile);
         MaterialPorts.ActivationTarget first = new MaterialPorts.ActivationTarget(MATERIAL, null, null);
         MaterialPorts.ActivationTarget second = new MaterialPorts.ActivationTarget(SECOND_MATERIAL, null, null);
         when(materials.lockByIds(List.of(MATERIAL, SECOND_MATERIAL)))
                 .thenReturn(List.of(firstMaterial, secondMaterial));
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL, SECOND_MATERIAL)))
                 .thenReturn(List.of(firstVersion, secondVersion));
-        when(files.confirmedByVersionIds(List.of(VERSION, SECOND_VERSION)))
-                .thenReturn(List.of(firstFile, secondFile));
-        return new MixedBatch(firstMaterial, firstFile, List.of(first, second));
+        when(files.activationFacts(List.of(VERSION, SECOND_VERSION)))
+                .thenReturn(List.of(firstFact, secondFact));
+        return new MixedBatch(firstFact, secondFact, List.of(first, second));
     }
 
-    private record MixedBatch(MaterialEntity firstMaterial, MaterialFileEntity firstFile,
+    private record MixedBatch(MaterialActivationFact firstFact, MaterialActivationFact secondFact,
             List<MaterialPorts.ActivationTarget> targets) { }
+
+    private static MaterialActivationFact fact(MaterialEntity material, MaterialVersionEntity version,
+            MaterialFileEntity file) {
+        return new MaterialActivationFact(material.id(), material.name(), material.sourceRevision(),
+                material.restrictNewBinding(), material.currentMaintainerId(), version.id(),
+                version.fileSetFingerprint(), file.id(), file.objectId(), file.mediaType());
+    }
+
+    private static MaterialActivationFact restricted(MaterialActivationFact fact) {
+        return new MaterialActivationFact(fact.materialId(), fact.materialName(), fact.sourceRevision(), true,
+                fact.currentMaintainerId(), fact.versionId(), fact.fileSetFingerprint(), fact.fileId(),
+                fact.objectId(), fact.mediaType());
+    }
 
     private static PublicationPort.Candidate candidate(UUID versionId, UUID materialId, long epoch, String digest) {
         return new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, materialId, versionId, epoch, digest);

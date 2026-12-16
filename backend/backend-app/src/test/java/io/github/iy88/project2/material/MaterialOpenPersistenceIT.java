@@ -31,12 +31,15 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 
+import jakarta.persistence.EntityManagerFactory;
 import org.flywaydb.core.Flyway;
+import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -90,7 +93,7 @@ class MaterialOpenPersistenceIT {
                 settings.getProperty("DATABASE_USERNAME"), settings.getProperty("DATABASE_PASSWORD"));
         Flyway.configure().dataSource(appSource).defaultSchema("public").load().migrate();
         jdbc = new JdbcTemplate(appSource);
-        seedMaterial();
+        seedMaterial(MATERIAL, VERSION, FILE);
         context = materialContext(appSource);
         access = context.getBean(MaterialAccess.class);
         transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
@@ -151,7 +154,7 @@ class MaterialOpenPersistenceIT {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             transactions.executeWithoutResult(status -> {
                 jdbc.update("UPDATE public.material_version SET version_status = 'SUPERSEDED' WHERE id = ?", VERSION);
-                insertVersion(UUID.randomUUID(), UUID.randomUUID(), 2, "AVAILABLE", "v2.pdf");
+                insertVersion(MATERIAL, UUID.randomUUID(), UUID.randomUUID(), 2, "AVAILABLE", "v2.pdf");
             });
             return "https://signed.example/object";
         });
@@ -161,6 +164,59 @@ class MaterialOpenPersistenceIT {
 
         assertEquals("MATERIAL_VERSION_SUPERSEDED", failure.code());
         assertEquals(0, count("SELECT count(*) FROM public.material_open_fact"));
+    }
+
+    @Test
+    void activationReadsOneAndEightMaterialsWithThreeStatementsEach() {
+        List<MaterialPorts.ActivationTarget> batch = new ArrayList<>(targets());
+        for (int index = 1; index < 8; index++) {
+            UUID id = UUID.randomUUID();
+            seedMaterial(id, UUID.randomUUID(), UUID.randomUUID());
+            batch.add(new MaterialPorts.ActivationTarget(id, id, CoursePorts.DisplayMode.PDF));
+        }
+        long single = activationStatementCount(targets());
+        long multiple = activationStatementCount(batch);
+        assertEquals(List.of(3L, 3L), List.of(single, multiple));
+    }
+
+    private long activationStatementCount(List<MaterialPorts.ActivationTarget> batch) {
+        var statistics = context.getBean(EntityManagerFactory.class).unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        transactions.executeWithoutResult(status ->
+                assertEquals(batch.size(), activation().lockAndValidate(batch).orElseThrow().size()));
+        return statistics.getPrepareStatementCount();
+    }
+
+    @Test
+    void activationUsesFreshEvidenceAfterTheCallerHasLoadedTheEntities() {
+        transactions.executeWithoutResult(status -> {
+            context.getBean(MaterialRepository.class).require(MATERIAL, false);
+            context.getBean(MaterialVersionRepository.class).require(VERSION, false);
+            context.getBean(MaterialFileRepository.class).require(FILE, false);
+            UUID replacement = UUID.randomUUID();
+            String fingerprint = MaterialExtractions.sha256(FILE + ":" + replacement);
+            independentTransaction().executeWithoutResult(other -> {
+                jdbc.update("UPDATE public.material SET name = 'Updated', source_revision = 2 WHERE id = ?", MATERIAL);
+                jdbc.update("UPDATE public.material_version SET file_set_fingerprint = ? WHERE id = ?",
+                        fingerprint, VERSION);
+                jdbc.update("UPDATE public.material_file SET object_id = ? WHERE id = ?", replacement, FILE);
+            });
+            var material = activation().lockAndValidate(targets()).orElseThrow().getFirst().material();
+            assertEquals("Updated", material.name());
+            assertEquals(2L, material.sourceRevision());
+            assertEquals(fingerprint, material.fileSetFingerprint());
+        });
+    }
+
+    @Test
+    void activationExcludesAnOriginalThatIsNoLongerConfirmed() {
+        transactions.executeWithoutResult(status -> {
+            context.getBean(MaterialFileRepository.class).require(FILE, false);
+            independentTransaction().executeWithoutResult(other -> jdbc.update(
+                    "UPDATE public.material_file SET upload_status = 'REPLACED' WHERE id = ?", FILE));
+            assertTrue(activation().lockAndValidate(targets()).isEmpty());
+        });
     }
 
     @Test
@@ -274,17 +330,18 @@ class MaterialOpenPersistenceIT {
         return application;
     }
 
-    private void seedMaterial() {
+    private void seedMaterial(UUID materialId, UUID versionId, UUID fileId) {
         Timestamp timestamp = Timestamp.from(NOW);
         jdbc.update("""
                 INSERT INTO public.material
                 (id, name, current_maintainer_id, restrict_new_binding, created_by, created_at, row_version, source_revision)
                 VALUES (?, 'Persistence notes', ?, false, ?, ?, 0, 0)
-                """, MATERIAL, ACTOR, ACTOR, timestamp);
-        insertVersion(VERSION, FILE, 1, "AVAILABLE", "notes.pdf");
+                """, materialId, ACTOR, ACTOR, timestamp);
+        insertVersion(materialId, versionId, fileId, 1, "AVAILABLE", "notes.pdf");
     }
 
-    private void insertVersion(UUID versionId, UUID fileId, int versionNo, String versionStatus, String fileName) {
+    private void insertVersion(UUID materialId, UUID versionId, UUID fileId, int versionNo, String versionStatus,
+            String fileName) {
         Timestamp timestamp = Timestamp.from(NOW);
         if (versionId == null) {
             return;
@@ -293,7 +350,7 @@ class MaterialOpenPersistenceIT {
                 INSERT INTO public.material_version
                 (id, material_id, version_no, version_status, version_note, created_by, created_at, row_version)
                 VALUES (?, ?, ?, ?, 'v', ?, ?, 0)
-                """, versionId, MATERIAL, versionNo, versionStatus, ACTOR, timestamp);
+                """, versionId, materialId, versionNo, versionStatus, ACTOR, timestamp);
         if (fileId == null || fileName == null) {
             return;
         }
@@ -310,7 +367,7 @@ class MaterialOpenPersistenceIT {
 
     private void replaceAvailableWith(UUID versionId, UUID fileId, String fileName) {
         jdbc.update("UPDATE public.material_version SET version_status = 'SUPERSEDED' WHERE id = ?", VERSION);
-        insertVersion(versionId, fileId, 2, "AVAILABLE", fileName);
+        insertVersion(MATERIAL, versionId, fileId, 2, "AVAILABLE", fileName);
     }
 
     private int count(String sql) {

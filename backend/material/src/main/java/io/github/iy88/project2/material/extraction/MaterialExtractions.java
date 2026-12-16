@@ -243,7 +243,11 @@ public class MaterialExtractions {
     }
 
     public static String fingerprint(MaterialFileEntity file) {
-        return sha256(file.id() + ":" + file.objectId());
+        return fingerprint(file.id(), file.objectId());
+    }
+
+    public static String fingerprint(UUID fileId, UUID objectId) {
+        return sha256(fileId + ":" + objectId);
     }
 
     private static String contentHash(List<MaterialTextExtractor.Unit> units) {

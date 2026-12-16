@@ -51,20 +51,26 @@ public class MaterialFileRepository {
                 .getResultList().stream().findFirst();
     }
 
-    public List<MaterialFileEntity> confirmedByVersionIds(List<UUID> versionIds) {
+    /** Reads latest activation fields for locked versions, including cached-state changes. */
+    public List<MaterialActivationFact> activationFacts(List<UUID> versionIds) {
         if (versionIds.isEmpty()) {
             return List.of();
         }
-        List<MaterialFileEntity> originals = em.createQuery("""
-                FROM MaterialFileEntity f
-                WHERE f.versionId IN :versionIds AND f.uploadState = :state
-                ORDER BY f.id
-                """, MaterialFileEntity.class)
+        return em.createQuery("""
+                SELECT NEW io.github.iy88.project2.material.version.MaterialActivationFact(
+                    m.id, m.name, m.sourceRevision, m.restrictNewBinding, m.currentMaintainerId,
+                    v.id, v.fileSetFingerprint, f.id, f.objectId, f.mediaType)
+                FROM MaterialFileEntity f, MaterialVersionEntity v, MaterialEntity m
+                WHERE f.versionId = v.id AND v.materialId = m.id
+                  AND v.id IN :versionIds
+                  AND v.versionStatus = :available
+                  AND f.uploadState = :confirmed
+                ORDER BY v.id, f.id
+                """, MaterialActivationFact.class)
                 .setParameter("versionIds", versionIds)
-                .setParameter("state", MaterialUploadState.CONFIRMED)
+                .setParameter("available", MaterialVersionStatus.AVAILABLE)
+                .setParameter("confirmed", MaterialUploadState.CONFIRMED)
                 .getResultList();
-        originals.forEach(em::refresh);
-        return originals;
     }
 
     public List<MaterialFileEntity> byVersion(UUID versionId) {

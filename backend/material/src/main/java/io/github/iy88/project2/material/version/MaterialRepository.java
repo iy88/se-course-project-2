@@ -39,12 +39,12 @@ public class MaterialRepository {
                 .getResultList();
     }
 
-    /** Locks every requested material in stable id order and refreshes any cached state. */
+    /** Locks every requested material in stable id order. */
     public List<MaterialEntity> lockByIds(List<UUID> ids) {
         if (ids.isEmpty()) {
             return List.of();
         }
-        List<MaterialEntity> locked = em.createQuery("""
+        return em.createQuery("""
                 FROM MaterialEntity m
                 WHERE m.id IN :ids
                 ORDER BY m.id
@@ -52,9 +52,5 @@ public class MaterialRepository {
                 .setParameter("ids", ids)
                 .setLockMode(LockModeType.PESSIMISTIC_WRITE)
                 .getResultList();
-        for (MaterialEntity material : locked) {
-            em.refresh(material, LockModeType.PESSIMISTIC_WRITE);
-        }
-        return locked;
     }
 }

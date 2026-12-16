@@ -12,6 +12,7 @@ import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
+import io.github.iy88.project2.material.version.MaterialActivationFact;
 import io.github.iy88.project2.material.version.MaterialEntity;
 import io.github.iy88.project2.material.version.MaterialFileEntity;
 import io.github.iy88.project2.material.version.MaterialFileRepository;
@@ -25,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Function;
 import org.springframework.stereotype.Component;
 
 /**
@@ -175,14 +175,13 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
         List<ActivationTarget> ordered = new ArrayList<>(targets);
         ordered.sort((left, right) -> left.materialId().compareTo(right.materialId()));
         List<UUID> materialIds = ordered.stream().map(ActivationTarget::materialId).distinct().toList();
-        LockedTargets locked = lockForActivation(materialIds);
-        if (locked == null) {
+        Map<UUID, MaterialActivationFact> facts = lockForActivation(materialIds);
+        if (facts.size() != materialIds.size()) {
             return Optional.empty();
         }
         List<ActivationEvidence> evidence = new ArrayList<>();
         for (ActivationTarget target : ordered) {
-            ActivationEvidence item = activation(target, locked.materials().get(target.materialId()),
-                    locked.versions().get(target.materialId()), locked.files());
+            ActivationEvidence item = activation(target, facts.get(target.materialId()));
             if (item == null) {
                 return Optional.empty();
             }
@@ -201,55 +200,49 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
         return target.logicalFileId() == null || target.logicalFileId().equals(target.materialId());
     }
 
-    private LockedTargets lockForActivation(List<UUID> materialIds) {
-        Map<UUID, MaterialEntity> lockedMaterials = byId(materials.lockByIds(materialIds), MaterialEntity::id);
-        if (lockedMaterials.size() != materialIds.size()) {
-            return null;
+    private Map<UUID, MaterialActivationFact> lockForActivation(List<UUID> materialIds) {
+        if (materials.lockByIds(materialIds).size() != materialIds.size()) {
+            return Map.of();
         }
-        List<MaterialVersionEntity> lockedVersions = versions.lockAvailableByMaterialIds(materialIds);
-        Map<UUID, MaterialVersionEntity> versionsByMaterial = byId(lockedVersions,
-                MaterialVersionEntity::materialId);
-        if (versionsByMaterial.size() != materialIds.size() || lockedVersions.size() != materialIds.size()) {
-            return null;
+        // Managed entities may predate the locks. Only use their immutable keys here.
+        Map<UUID, UUID> versionsByMaterial = new HashMap<>();
+        for (MaterialVersionEntity version : versions.lockAvailableByMaterialIds(materialIds)) {
+            if (versionsByMaterial.put(version.materialId(), version.id()) != null) {
+                return Map.of();
+            }
         }
-        List<UUID> versionIds = lockedVersions.stream().map(MaterialVersionEntity::id).sorted().toList();
-        Map<UUID, MaterialFileEntity> filesByVersion = byId(files.confirmedByVersionIds(versionIds),
-                MaterialFileEntity::versionId);
-        return new LockedTargets(lockedMaterials, versionsByMaterial, filesByVersion);
+        if (!versionsByMaterial.keySet().containsAll(materialIds)) {
+            return Map.of();
+        }
+        List<UUID> versionIds = versionsByMaterial.values().stream().sorted().toList();
+        Map<UUID, MaterialActivationFact> facts = new HashMap<>();
+        for (MaterialActivationFact fact : files.activationFacts(versionIds)) {
+            if (!fact.versionId().equals(versionsByMaterial.get(fact.materialId()))
+                    || facts.put(fact.materialId(), fact) != null) {
+                return Map.of();
+            }
+        }
+        return facts;
     }
 
-    private static <T> Map<UUID, T> byId(List<T> values, Function<T, UUID> key) {
-        Map<UUID, T> result = new HashMap<>();
-        for (T value : values) {
-            result.putIfAbsent(key.apply(value), value);
+    private static ActivationEvidence activation(ActivationTarget target, MaterialActivationFact fact) {
+        if (fact == null || fact.restrictNewBinding()
+                || fact.currentMaintainerId() == null || fact.fileSetFingerprint() == null
+                || fact.fileId() == null || fact.objectId() == null) {
+            return null;
         }
-        return result;
+        if (!fact.fileSetFingerprint().equals(MaterialExtractions.fingerprint(fact.fileId(), fact.objectId()))) {
+            return null;
+        }
+        if (target.displayMode() != null && !compatible(target.displayMode(), fact.mediaType())) {
+            return null;
+        }
+        return new ActivationEvidence(target, active(fact), fact.fileId());
     }
 
-    private record LockedTargets(Map<UUID, MaterialEntity> materials,
-            Map<UUID, MaterialVersionEntity> versions, Map<UUID, MaterialFileEntity> files) { }
-
-    private static ActivationEvidence activation(ActivationTarget target, MaterialEntity material,
-            MaterialVersionEntity version, Map<UUID, MaterialFileEntity> filesByVersion) {
-        if (material == null || material.restrictNewBinding() || material.currentMaintainerId() == null) {
-            return null;
-        }
-        if (version == null || version.status() != MaterialVersionStatus.AVAILABLE
-                || !target.materialId().equals(version.materialId()) || version.fileSetFingerprint() == null) {
-            return null;
-        }
-        MaterialFileEntity file = filesByVersion.get(version.id());
-        if (file == null || !version.id().equals(file.versionId())
-                || file.uploadState() != MaterialUploadState.CONFIRMED || file.objectId() == null) {
-            return null;
-        }
-        if (!version.fileSetFingerprint().equals(MaterialExtractions.fingerprint(file))) {
-            return null;
-        }
-        if (target.displayMode() != null && !compatible(target.displayMode(), file.mediaType())) {
-            return null;
-        }
-        return new ActivationEvidence(target, active(material, version, file), file.id());
+    private static ActiveMaterial active(MaterialActivationFact fact) {
+        return new ActiveMaterial(fact.materialId(), fact.versionId(), fact.sourceRevision(),
+                fact.sourceRevision(), fact.fileSetFingerprint(), fact.materialName());
     }
 
     private static ActiveMaterial active(MaterialEntity material, MaterialVersionEntity version,

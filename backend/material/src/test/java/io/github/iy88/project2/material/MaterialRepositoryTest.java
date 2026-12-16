@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -39,6 +40,7 @@ import io.github.iy88.project2.material.upload.MaterialObjectRepository;
 import io.github.iy88.project2.material.upload.MaterialObjectStorage;
 import io.github.iy88.project2.material.upload.MaterialUploadTicketEntity;
 import io.github.iy88.project2.material.upload.MaterialUploadTicketRepository;
+import io.github.iy88.project2.material.version.MaterialActivationFact;
 import io.github.iy88.project2.material.version.MaterialCreateRequestEntity;
 import io.github.iy88.project2.material.version.MaterialCreateRequestKey;
 import io.github.iy88.project2.material.version.MaterialCreateRequestRepository;
@@ -113,7 +115,7 @@ class MaterialRepositoryTest {
         assertEquals(List.of(), repository.availableByMaterialIds(List.of()));
         assertEquals(List.of(version), repository.availableByMaterialIds(List.of(id)));
         assertEquals(List.of(version), repository.lockAvailableByMaterialIds(List.of(id)));
-        verify(em).refresh(version, LockModeType.PESSIMISTIC_WRITE);
+        verify(em, never()).refresh(any(), any(LockModeType.class));
         assertEquals(List.of(), repository.lockAvailableByMaterialIds(List.of()));
     }
 
@@ -154,8 +156,12 @@ class MaterialRepositoryTest {
         stubQuery(List.of(file), 0L);
         assertEquals(List.of(file), files.byVersion(id));
         assertEquals(file, files.active(id, true).orElseThrow());
-        assertEquals(List.of(), files.confirmedByVersionIds(List.of()));
-        assertEquals(List.of(file), files.confirmedByVersionIds(List.of(id)));
+        MaterialActivationFact fact = new MaterialActivationFact(id, "Notes", 3, false, id,
+                UUID.randomUUID(), "fp", UUID.randomUUID(), UUID.randomUUID(), "application/pdf");
+        stubQuery(List.of(fact), null);
+        assertEquals(List.of(), files.activationFacts(List.of()));
+        assertEquals(List.of(fact), files.activationFacts(List.of(id)));
+        stubQuery(List.of(file), 0L);
         assertEquals(1, files.picker(id, false, null, 0, 10).size());
         assertEquals(1, files.picker(id, true, "name", 0, 10).size());
         assertEquals(0L, files.countPicker(id, false, null));
@@ -165,7 +171,7 @@ class MaterialRepositoryTest {
         assertEquals(List.of(), materials.lockByIds(List.of()));
         stubQuery(List.of(material), null);
         assertEquals(List.of(material), materials.lockByIds(List.of(id)));
-        verify(em).refresh(material, LockModeType.PESSIMISTIC_WRITE);
+        verify(em, never()).refresh(any(), any(LockModeType.class));
     }
 
     @Test

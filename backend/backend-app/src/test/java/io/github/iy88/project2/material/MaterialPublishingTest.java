@@ -15,6 +15,7 @@ import io.github.iy88.project2.material.review.MaterialReviewRepository;
 import io.github.iy88.project2.material.review.MaterialReviews;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.material.upload.MaterialObjectRepository;
+import io.github.iy88.project2.material.version.MaterialActivationFact;
 import io.github.iy88.project2.material.version.MaterialEntity;
 import io.github.iy88.project2.material.version.MaterialFileEntity;
 import io.github.iy88.project2.material.version.MaterialFileRepository;
@@ -261,7 +262,7 @@ class MaterialPublishingTest {
         MaterialVersionEntity eligible = availableVersion(VERSION, 1);
         eligible.refreeze(MaterialExtractions.fingerprint(original));
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(eligible));
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(original));
+        when(files.activationFacts(List.of(VERSION))).thenReturn(List.of(fact(restricted, eligible, original)));
 
         assertTrue(ports.lockAndValidate(List.of(new MaterialPorts.ActivationTarget(MATERIAL, null, null)))
                 .isEmpty());
@@ -270,7 +271,8 @@ class MaterialPublishingTest {
         MaterialVersionEntity version = availableVersion(VERSION, 1);
         when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(normal));
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(version));
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(confirmedFile()));
+        when(files.activationFacts(List.of(VERSION)))
+                .thenReturn(List.of(fact(normal, version, confirmedFile())));
 
         assertTrue(ports.lockAndValidate(List.of(new MaterialPorts.ActivationTarget(MATERIAL, null, null)))
                 .isEmpty());
@@ -279,12 +281,13 @@ class MaterialPublishingTest {
     @Test
     void courseActivationReturnsEvidenceForAnEligibleFileReference() {
         MaterialPortsImpl ports = ports();
+        MaterialEntity material = material();
         MaterialVersionEntity version = availableVersion(VERSION, 1);
         MaterialFileEntity file = confirmedFile();
         version.refreeze(MaterialExtractions.fingerprint(file));
-        when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(material()));
+        when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(material));
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(version));
-        when(files.confirmedByVersionIds(List.of(VERSION))).thenReturn(List.of(file));
+        when(files.activationFacts(List.of(VERSION))).thenReturn(List.of(fact(material, version, file)));
 
         Optional<List<MaterialPorts.ActivationEvidence>> result = ports.lockAndValidate(List.of(
                 new MaterialPorts.ActivationTarget(MATERIAL, MATERIAL, CoursePorts.DisplayMode.PDF)));
@@ -302,6 +305,13 @@ class MaterialPublishingTest {
 
     private static MaterialEntity material() {
         return new MaterialEntity(MATERIAL, "Notes", REVIEWER, NOW);
+    }
+
+    private static MaterialActivationFact fact(MaterialEntity material, MaterialVersionEntity version,
+            MaterialFileEntity file) {
+        return new MaterialActivationFact(material.id(), material.name(), material.sourceRevision(),
+                material.restrictNewBinding(), material.currentMaintainerId(), version.id(),
+                version.fileSetFingerprint(), file.id(), file.objectId(), file.mediaType());
     }
 
     private static MaterialVersionEntity pendingVersion() {
