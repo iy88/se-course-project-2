@@ -7,6 +7,7 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
@@ -302,13 +303,41 @@ class CoursePortsAdapterTest {
     }
 
     @Test
-    void activeProjectionReturnsEmptyForNullAndEmptyCourseIds() {
+    void activeProjectionReturnsEmptyWhenBothLookupsAreEmpty() {
         CoursePorts.ActiveProjection expected = new CoursePorts.ActiveProjection(List.of(), List.of(), List.of(),
                 List.of());
         assertThat(adapter().activeProjection(null, null)).isEqualTo(expected);
         assertThat(adapter().activeProjection(List.of(), null)).isEqualTo(expected);
-        verify(repo, never()).activeCategories();
-        verify(repo, never()).activeTags();
+        assertThat(adapter().activeProjection(null, List.of())).isEqualTo(expected);
+        assertThat(adapter().activeProjection(List.of(), List.of())).isEqualTo(expected);
+        verifyNoInteractions(repo);
+    }
+
+    @Test
+    void activeProjectionFindsPublishedCoursesAndBindingsByMaterialWhenCourseIdsAreEmpty() {
+        UUID courseOne = id(1);
+        UUID contentOne = id(11);
+        UUID sectionOne = id(41);
+        UUID materialOne = id(31);
+        UUID materialTwo = id(32);
+        when(repo.publishedCoursesByMaterials(Set.of(materialOne)))
+                .thenReturn(List.of(row(courseOne, contentOne, null, "课程一", null)));
+        when(repo.contentTags(contentOne)).thenReturn(List.of());
+        when(repo.bindingsForContents(Set.of(contentOne))).thenReturn(List.of(
+                binding(contentOne, "SECTION", sectionOne, materialOne),
+                binding(contentOne, "SECTION", id(42), materialTwo)));
+        when(repo.activeCategories()).thenReturn(List.of());
+        when(repo.activeTags()).thenReturn(List.of());
+
+        CoursePorts.ActiveProjection projection = adapter().activeProjection(List.of(), List.of(materialOne));
+
+        assertThat(projection.courses()).extracting(CoursePorts.ActiveCourse::courseId)
+                .containsExactly(courseOne);
+        assertThat(projection.sectionBindings()).singleElement().satisfies(binding -> {
+            assertThat(binding.materialId()).isEqualTo(materialOne);
+            assertThat(binding.section()).isEqualTo(new SectionContext(courseOne, contentOne, sectionOne));
+        });
+        verify(repo, never()).publishedCourses(any());
     }
 
     @Test
