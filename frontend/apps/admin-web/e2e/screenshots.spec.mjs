@@ -28,7 +28,7 @@ async function expectStatisticsLayout(page, { mobile }) {
     documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     overflowing: [
       ...document.querySelectorAll(
-        ".statistics-card, .statistics-cards, .statistics-panel, figure.daily-chart, .daily-chart-plot",
+        ".statistics-card, .statistics-cards, .statistics-panel, figure.daily-chart, .daily-chart-plot, figure.model-comparison-chart, .model-comparison-row, .model-comparison-track",
       ),
     ]
       .filter((element) => element.scrollWidth > element.clientWidth + 1)

@@ -46,16 +46,16 @@ test.describe("模型用量汇总与明细", () => {
       "page",
     );
 
-    await expect(metric(page, "已发送")).toHaveText("24");
+    await expect(metric(page, "已发送")).toHaveText("25");
     await expect(metric(page, "成功")).toHaveText("22");
     await expect(metric(page, "失败")).toHaveText("1");
-    await expect(metric(page, "结果不明")).toHaveText("1");
+    await expect(metric(page, "结果不明")).toHaveText("2");
     await expect(metric(page, "重试")).toHaveText("1");
     await expect(metric(page, "未出站")).toHaveText("1");
     await expect(metric(page, "输入 Token")).toHaveText("616");
     await expect(metric(page, "输出 Token")).toHaveText("17");
     await expect(metric(page, "总 Token")).toHaveText("633");
-    await expect(metric(page, "用量未知条数")).toHaveText("2");
+    await expect(metric(page, "用量未知条数")).toHaveText("3");
 
     const byModel = page.getByRole("table", { name: "按模型汇总" });
     await expect(byModel.locator("tbody tr")).toHaveCount(3);
@@ -65,8 +65,29 @@ test.describe("模型用量汇总与明细", () => {
     await expect(
       byModel.locator("tbody tr").filter({ hasText: "qwen3.7-text-embedding-flash" }).first(),
     ).toBeVisible();
+    const rerankRow = byModel.locator("tbody tr").filter({ hasText: "qwen3.7-text-rerank" });
+    await expect(rerankRow.locator("td").nth(5)).toHaveText("1");
+    await expect(rerankRow.locator("td").nth(7)).toHaveText("0");
+    await expect(rerankRow.locator("td").nth(8)).toHaveText("0");
+    await expect(rerankRow.locator("td").nth(9)).toHaveText("0");
+    await expect(rerankRow.locator("td").nth(10)).toHaveText("1");
 
-    await expect(page.getByText(/共 25 条/)).toBeVisible();
+    const resultChart = page.locator('figure.model-comparison-chart[data-chart="results"]');
+    const tokenChart = page.locator('figure.model-comparison-chart[data-chart="tokens"]');
+    await expect(resultChart).toHaveAttribute("data-model-count", "3");
+    await expect(tokenChart).toHaveAttribute("data-model-count", "3");
+    await expect(resultChart).toContainText("调用结果（次数）");
+    await expect(tokenChart).toContainText("Token 用量");
+    const rerankTokenRow = tokenChart.locator(".model-comparison-row").filter({
+      hasText: "qwen3.7-text-rerank",
+    });
+    await expect(rerankTokenRow).toContainText("用量未知 1 条");
+    await expect(rerankTokenRow.locator('[data-series="totalTokens"]')).toHaveAttribute(
+      "data-value",
+      "0",
+    );
+
+    await expect(page.getByText(/共 26 条/)).toBeVisible();
     await expect(calls.locator("tbody tr")).toHaveCount(20);
   });
 });
@@ -126,9 +147,9 @@ test.describe("模型用量明细与筛选", () => {
 
     await page.getByLabel("用途").selectOption("SEARCH_QUERY");
     await page.getByRole("button", { name: "查询" }).click();
-    await expect(page.getByText(/第 1 \/ 1 页，共 3 条/)).toBeVisible();
-    await expect(calls.locator("tbody tr")).toHaveCount(3);
-    await expect(metric(page, "已发送")).toHaveText("3");
+    await expect(page.getByText(/第 1 \/ 1 页，共 4 条/)).toBeVisible();
+    await expect(calls.locator("tbody tr")).toHaveCount(4);
+    await expect(metric(page, "已发送")).toHaveText("4");
     await expect(metric(page, "未出站")).toHaveText("0");
 
     const modelSelect = page.getByRole("combobox", { name: /模型/ });
@@ -139,7 +160,7 @@ test.describe("模型用量明细与筛选", () => {
     await expect(modelSelect.locator("option")).toHaveCount(4);
 
     await page.getByRole("button", { name: "清除" }).click();
-    await expect(page.getByText(/共 25 条/)).toBeVisible();
+    await expect(page.getByText(/共 26 条/)).toBeVisible();
     await expect(page.getByLabel("用途")).toHaveValue("");
     await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
   });
