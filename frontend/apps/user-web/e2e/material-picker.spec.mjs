@@ -53,6 +53,66 @@ async function openPicker(page, items = DEFAULT_ITEMS) {
   await expect(page.getByRole("dialog", { name: "插入资料" })).toBeVisible();
 }
 
+async function mockUploadProgressAndFailure(page) {
+  // The signed storage PUT uses XMLHttpRequest; hold it open so progress and failure states
+  // stay deterministic while capturing both viewports.
+  await page.addInitScript(() => {
+    const nativeOpen = XMLHttpRequest.prototype.open;
+    const nativeSend = XMLHttpRequest.prototype.send;
+    const storageRequests = new WeakSet();
+    let activeUpload;
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      if (String(url).startsWith("https://storage.example.test/")) {
+        storageRequests.add(this);
+      }
+      return nativeOpen.call(this, method, url, ...rest);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      if (!storageRequests.has(this)) return nativeSend.call(this, body);
+      activeUpload = this;
+      const control = {
+        progress(loaded, total) {
+          activeUpload.upload.onprogress?.({
+            lengthComputable: true,
+            loaded,
+            total,
+          });
+        },
+        finish(status) {
+          Object.defineProperty(activeUpload, "status", { value: status, configurable: true });
+          activeUpload.onload?.();
+        },
+      };
+      window.pickerUploadControl = control;
+      window.setTimeout(() => control.progress(45, 100), 0);
+    };
+  });
+  await page.route(/\/api\/v1\/materials$/u, (route) => {
+    const body = route.request().postDataJSON();
+    return route.fulfill({
+      status: 201,
+      json: {
+        materialId: "44444444-4444-4444-8444-444444444444",
+        versionId: "55555555-5555-4555-8555-555555555555",
+        upload: {
+          fileId: "66666666-6666-4666-8666-666666666666",
+          fileName: body.file.fileName,
+          uploadId: "77777777-7777-4777-8777-777777777777",
+          putUrl: "https://storage.example.test/put/picker-screenshot",
+          requiredHeaders: { "Content-Type": "application/pdf" },
+          expiresAt: "2026-12-16T04:25:00Z",
+        },
+      },
+    });
+  });
+  await page.route(/\/api\/v1\/material-files\/[^/]+\/confirm$/u, (route) =>
+    route.fulfill({
+      status: 503,
+      json: { code: "UPLOAD_CONFIRM_FAILED", message: "确认上传失败，请重试。" },
+    }),
+  );
+}
+
 test("chooses an existing confirmed material and returns its stable logical file id", async ({
   page,
 }) => {
@@ -245,6 +305,7 @@ test("captures desktop and mobile picker screenshots when enabled", async ({ pag
   );
   const outputDirectory = resolve("test-results", "screens");
   mkdirSync(outputDirectory, { recursive: true });
+  await mockUploadProgressAndFailure(page);
   await openPicker(page);
   const dialog = page.getByRole("dialog", { name: "插入资料" });
   for (const [name, width, height] of [
@@ -268,6 +329,48 @@ test("captures desktop and mobile picker screenshots when enabled", async ({ pag
     ["material-picker-upload-mobile-390", 390, 844],
   ]) {
     await page.setViewportSize({ width, height });
+    await page.screenshot({
+      path: resolve(outputDirectory, `${name}.png`),
+      fullPage: false,
+      animations: "disabled",
+    });
+  }
+  const uploadPanel = page.getByRole("tabpanel", { name: "上传新资料" });
+  await uploadPanel.locator('input[type="file"]').setInputFiles({
+    name: "progress-notes.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 picker progress screenshot"),
+  });
+  await uploadPanel.getByRole("button", { name: "上传并插入" }).click();
+  const uploadStatus = uploadPanel.getByRole("status");
+  await expect(uploadStatus).toContainText("正在上传到存储（45%）");
+  await expect(uploadStatus).toBeVisible();
+  for (const [name, width, height] of [
+    ["material-picker-upload-progress-desktop", 1280, 800],
+    ["material-picker-upload-progress-mobile-390", 390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(uploadStatus).toContainText("正在上传到存储（45%）");
+    await expect(uploadStatus).toBeVisible();
+    await page.screenshot({
+      path: resolve(outputDirectory, `${name}.png`),
+      fullPage: false,
+      animations: "disabled",
+    });
+  }
+  await page.evaluate(() => window.pickerUploadControl.finish(200));
+  await expect(uploadStatus).toContainText("上传未完成：确认上传失败，请重试。");
+  await expect(uploadStatus).toBeVisible();
+  const retryButton = uploadPanel.getByRole("button", { name: "重试此项" });
+  await expect(retryButton).toBeVisible();
+  for (const [name, width, height] of [
+    ["material-picker-upload-failed-desktop", 1280, 800],
+    ["material-picker-upload-failed-mobile-390", 390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(uploadStatus).toContainText("上传未完成：确认上传失败，请重试。");
+    await expect(uploadStatus).toBeVisible();
+    await expect(retryButton).toBeVisible();
     await page.screenshot({
       path: resolve(outputDirectory, `${name}.png`),
       fullPage: false,
