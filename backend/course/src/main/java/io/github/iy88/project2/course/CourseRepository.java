@@ -471,6 +471,23 @@ class CourseRepository {
                 """, CoursePublicRow.class).setParameter("courseIds", courseIds).getResultList();
     }
 
+    List<CoursePublicRow> publishedCoursesByMaterials(java.util.Collection<UUID> materialIds) {
+        if (materialIds.isEmpty()) {
+            return List.of();
+        }
+        return em.createQuery("""
+                SELECT new io.github.iy88.project2.course.CoursePublicRow(
+                    c.id, c.currentPublishedContentId, c.publicationEpoch, c.firstPublishedAt,
+                    p.name, p.intro, p.categoryId)
+                FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
+                WHERE c.currentPublishedContentId IS NOT NULL
+                  AND EXISTS (SELECT b.id FROM CourseBindingEntity b
+                              WHERE b.contentId = c.currentPublishedContentId
+                                AND b.materialId IN :materialIds)
+                ORDER BY c.firstPublishedAt DESC, c.id ASC
+                """, CoursePublicRow.class).setParameter("materialIds", materialIds).getResultList();
+    }
+
     java.util.Collection<UUID> contentIdsOf(List<UUID> courseIds) {
         if (courseIds.isEmpty()) {
             return List.of();

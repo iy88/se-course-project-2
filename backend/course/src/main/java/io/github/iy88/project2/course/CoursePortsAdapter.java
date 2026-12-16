@@ -76,12 +76,14 @@ public class CoursePortsAdapter extends CourseSupport
     @Transactional(readOnly = true)
     public ActiveProjection activeProjection(List<UUID> courseIds, List<UUID> materialIds) {
         List<UUID> requestedCourses = courseIds == null ? List.of() : courseIds;
-        if (requestedCourses.isEmpty()) {
+        Set<UUID> requestedMaterials = materialIds == null ? Set.of() : new HashSet<>(materialIds);
+        if (requestedCourses.isEmpty() && requestedMaterials.isEmpty()) {
             return new ActiveProjection(List.of(), List.of(), List.of(), List.of());
         }
-        Set<UUID> requestedMaterials = materialIds == null ? Set.of() : new HashSet<>(materialIds);
-        List<CoursePublicRow> rows = repo.publishedCourses(requestedCourses);
-        if (!requestedMaterials.isEmpty()) {
+        List<CoursePublicRow> rows = requestedCourses.isEmpty()
+                ? repo.publishedCoursesByMaterials(requestedMaterials)
+                : repo.publishedCourses(requestedCourses);
+        if (!requestedCourses.isEmpty() && !requestedMaterials.isEmpty()) {
             rows = rows.stream().filter(row -> repo.bindings(row.contentId()).stream()
                     .anyMatch(binding -> requestedMaterials.contains(binding.materialId))).toList();
         }

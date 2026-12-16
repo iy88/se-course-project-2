@@ -492,6 +492,12 @@ class CoursePersistenceIT {
         assertThat(secondTagPage.nextCursor()).isNull();
         assertThat(ports.list(new PublicCourseTagPort.Filter(draft.categoryId(), null, 10)).items()).hasSize(2);
         assertThat(ports.activeProjection(List.of(), null).courses()).isEmpty();
+        assertThat(ports.activeProjection(List.of(), List.of()).courses()).isEmpty();
+        var materialOnlyProjection = ports.activeProjection(List.of(), List.of(MATERIAL_ID));
+        assertThat(materialOnlyProjection.courses()).extracting(CoursePorts.ActiveCourse::courseId)
+                .containsExactly(draft.courseId());
+        assertThat(materialOnlyProjection.sectionBindings()).singleElement()
+                .satisfies(binding -> assertThat(binding.materialId()).isEqualTo(MATERIAL_ID));
         var projection = ports.activeProjection(List.of(draft.courseId(), courseTwo), null);
         assertThat(projection.courses()).hasSize(2);
         assertThat(projection.sectionBindings()).hasSize(1);
@@ -503,6 +509,8 @@ class CoursePersistenceIT {
         assertThat(materialProjection.courses()).extracting(CoursePorts.ActiveCourse::courseId)
                 .containsExactly(draft.courseId());
         assertThat(materialProjection.sectionBindings()).hasSize(1);
+        assertThat(ports.activeProjection(List.of(courseTwo), List.of(MATERIAL_ID))).isEqualTo(
+                new CoursePorts.ActiveProjection(List.of(), List.of(), List.of(), List.of()));
         assertThat(ports.activeProjection(List.of(draft.courseId(), courseTwo), List.of(UUID.randomUUID()))
                 .courses()).isEmpty();
     }
