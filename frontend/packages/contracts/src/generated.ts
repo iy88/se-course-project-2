@@ -195,7 +195,7 @@ export interface paths {
         put?: never;
         /**
          * Retry an eligible failed material publication
-         * @description Administrator only. Register or replay the same attempt in the publication workflow; a 202 does not activate the candidate. Refuse superseded candidates and concurrent active attempts.
+         * @description Administrator only. Register or replay the same attempt for a failed candidate; a 202 does not activate it. Refuse invalidated or superseded candidates, candidates that are not retryable, and concurrent active attempts.
          */
         post: operations["retryMaterialPublication"];
         delete?: never;
@@ -2555,7 +2555,7 @@ export interface components {
             modificationRequirement?: string;
         };
         /** @enum {string} */
-        MaterialVersionStatus: "EDITING" | "PENDING_REVIEW" | "APPROVED_PENDING_PUBLICATION" | "AVAILABLE" | "REJECTED" | "WITHDRAWN" | "SUPERSEDED" | "OFF_SHELF";
+        MaterialVersionStatus: "EDITING" | "PENDING_REVIEW" | "APPROVED_PENDING_PUBLICATION" | "PUBLICATION_FAILED" | "PUBLICATION_INVALIDATED" | "AVAILABLE" | "REJECTED" | "WITHDRAWN" | "SUPERSEDED" | "OFF_SHELF";
         /** @enum {string} */
         MaterialUploadState: "ISSUED" | "CONFIRMED" | "REPLACED" | "REMOVED" | "FAILED";
         /** @enum {string} */

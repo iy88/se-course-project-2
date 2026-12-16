@@ -132,6 +132,21 @@ public class MaterialVersionEntity {
         rowVersion++;
     }
 
+    public void publicationFailed() {
+        versionStatus = MaterialVersionStatus.PUBLICATION_FAILED;
+        rowVersion++;
+    }
+
+    public void publicationInvalidated() {
+        versionStatus = MaterialVersionStatus.PUBLICATION_INVALIDATED;
+        rowVersion++;
+    }
+
+    public void retryPublication() {
+        versionStatus = MaterialVersionStatus.APPROVED_PENDING_PUBLICATION;
+        rowVersion++;
+    }
+
     public void activate(Instant now) {
         versionStatus = MaterialVersionStatus.AVAILABLE;
         effectiveAt = now;

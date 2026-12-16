@@ -1,14 +1,50 @@
+import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 import { MATERIAL_IDS, mockMaterialApi } from "./support/material-api.mjs";
 
-async function openMaterials(page, query = "") {
+const PUBLICATION_ROWS = [
+  {
+    materialId: "91111111-1111-4111-8111-111111111111",
+    name: "发布失败讲义",
+    versionId: "92222222-2222-4222-8222-222222222222",
+    versionStatus: "PUBLICATION_FAILED",
+    activeVersionId: null,
+    activeVersionNo: null,
+    updatedAt: "2026-12-11T04:25:00Z",
+  },
+  {
+    materialId: "93333333-3333-4333-8333-333333333333",
+    name: "发布失效讲义",
+    versionId: "94444444-4444-4444-8444-444444444444",
+    versionStatus: "PUBLICATION_INVALIDATED",
+    activeVersionId: null,
+    activeVersionNo: null,
+    updatedAt: "2026-12-11T04:25:00Z",
+  },
+];
+
+async function mockPublicationWorkbench(page) {
+  await page.route(/\/api\/v1\/materials\/management(?:\?.*)?$/u, (route) => {
+    if (route.request().method() !== "GET") {
+      return route.fallback();
+    }
+    return route.fulfill({
+      status: 200,
+      json: { items: PUBLICATION_ROWS, total: PUBLICATION_ROWS.length, page: 1, size: 20 },
+    });
+  });
+}
+
+async function openMaterials(page, query = "", prepare) {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
   await mockMaterialApi(page);
   await page.route("https://storage.example.test/**", (route) =>
     route.fulfill({ status: 200, body: "" }),
   );
+  await prepare?.(page);
   await page.goto(`/materials${query}`);
 }
 
@@ -43,6 +79,80 @@ test.describe("资料工作台", () => {
     await expect(page.locator(".material-manage")).toContainText("示例讲义.pdf");
     await expect(page.getByRole("button", { name: "变更维护人" })).toBeVisible();
     await expect(page.getByRole("button", { name: "预览" })).toBeVisible();
+  });
+
+  test("发布失败与发布失效展示中文标签且仅失败态提供重试", async ({ page }) => {
+    const retries = [];
+    await openMaterials(page, "", async (target) => {
+      await mockPublicationWorkbench(target);
+      await target.route(
+        /\/api\/v1\/admin\/material-publications\/[^/]+\/retry$/u,
+        async (route) => {
+          if (route.request().method() !== "POST") {
+            await route.fallback();
+            return;
+          }
+          retries.push({
+            versionId: route.request().url().split("/").at(-2),
+            idempotencyKey: route.request().headers()["idempotency-key"],
+          });
+          await route.fulfill({
+            status: 202,
+            json: {
+              candidateId: PUBLICATION_ROWS[0].versionId,
+              publicationEpoch: 1,
+              attempt: 2,
+            },
+          });
+        },
+      );
+    });
+
+    const failed = page.locator("tbody tr", { hasText: "发布失败讲义" });
+    const invalidated = page.locator("tbody tr", { hasText: "发布失效讲义" });
+    await expect(failed).toContainText("发布失败，可重试");
+    await expect(invalidated).toContainText("发布已失效，需重新送审");
+    await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(1);
+    await expect(failed.getByRole("button", { name: "重试发布" })).toBeVisible();
+    await expect(invalidated.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+
+    await failed.getByRole("button", { name: "重试发布" }).click();
+    await expect(page.getByText("已受理发布重试，稍后刷新查看结果。")).toBeVisible();
+    await expect.poll(() => retries.length).toBe(1);
+    expect(retries[0].versionId).toBe(PUBLICATION_ROWS[0].versionId);
+    expect(retries[0].idempotencyKey).toBeTruthy();
+  });
+
+  // Review screenshots stay out of version control; opt in with MATERIALS_SCREENSHOTS=1.
+  test("captures desktop and mobile workbench publication screenshots when enabled", async ({
+    page,
+  }) => {
+    test.skip(
+      process.env.MATERIALS_SCREENSHOTS !== "1",
+      "Set MATERIALS_SCREENSHOTS=1 to write review screenshots.",
+    );
+    const outputDirectory = resolve("test-results", "screens");
+    mkdirSync(outputDirectory, { recursive: true });
+    await openMaterials(page, "", mockPublicationWorkbench);
+    const failed = page.locator("tbody tr", { hasText: "发布失败讲义" });
+    const invalidated = page.locator("tbody tr", { hasText: "发布失效讲义" });
+    await expect(failed).toContainText("发布失败，可重试");
+    await expect(invalidated).toContainText("发布已失效，需重新送审");
+    await expect(failed.getByRole("button", { name: "重试发布" })).toBeVisible();
+    await expect(invalidated.getByRole("button", { name: "重试发布" })).toHaveCount(0);
+
+    for (const [name, width, height] of [
+      ["materials-workbench-publication-desktop", 1280, 800],
+      ["materials-workbench-publication-mobile-390", 390, 844],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect(failed).toContainText("发布失败，可重试");
+      await page.screenshot({
+        path: resolve(outputDirectory, `${name}.png`),
+        fullPage: true,
+        animations: "disabled",
+      });
+    }
   });
 });
 

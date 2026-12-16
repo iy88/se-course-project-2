@@ -8,6 +8,8 @@ public enum MaterialVersionStatus {
     EDITING,
     PENDING_REVIEW,
     APPROVED_PENDING_PUBLICATION,
+    PUBLICATION_FAILED,
+    PUBLICATION_INVALIDATED,
     AVAILABLE,
     SUPERSEDED,
     REJECTED,
@@ -15,7 +17,7 @@ public enum MaterialVersionStatus {
     OFF_SHELF;
 
     public boolean candidate() {
-        return this == PENDING_REVIEW || this == APPROVED_PENDING_PUBLICATION;
+        return this == PENDING_REVIEW || this == APPROVED_PENDING_PUBLICATION || this == PUBLICATION_FAILED;
     }
 
     public boolean editable() {

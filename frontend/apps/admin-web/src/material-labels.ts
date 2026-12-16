@@ -13,6 +13,8 @@ export const versionStatusLabels: Record<MaterialVersionStatus, string> = {
   EDITING: "编辑中",
   PENDING_REVIEW: "待审核",
   APPROVED_PENDING_PUBLICATION: "已通过待发布",
+  PUBLICATION_FAILED: "发布失败，可重试",
+  PUBLICATION_INVALIDATED: "发布已失效，需重新送审",
   AVAILABLE: "当前可用",
   REJECTED: "已驳回",
   WITHDRAWN: "已撤回",

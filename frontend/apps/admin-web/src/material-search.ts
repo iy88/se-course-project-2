@@ -10,6 +10,8 @@ export const materialVersionStatuses: readonly MaterialVersionStatus[] = [
   "EDITING",
   "PENDING_REVIEW",
   "APPROVED_PENDING_PUBLICATION",
+  "PUBLICATION_FAILED",
+  "PUBLICATION_INVALIDATED",
   "AVAILABLE",
   "REJECTED",
   "WITHDRAWN",

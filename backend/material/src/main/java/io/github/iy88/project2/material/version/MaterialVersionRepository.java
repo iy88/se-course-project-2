@@ -89,7 +89,8 @@ public class MaterialVersionRepository {
                 """, MaterialVersionEntity.class)
                 .setParameter("materialId", materialId)
                 .setParameter("statuses", List.of(MaterialVersionStatus.PENDING_REVIEW,
-                        MaterialVersionStatus.APPROVED_PENDING_PUBLICATION))
+                        MaterialVersionStatus.APPROVED_PENDING_PUBLICATION,
+                        MaterialVersionStatus.PUBLICATION_FAILED))
                 .setLockMode(lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE)
                 .getResultList().stream().findFirst();
     }

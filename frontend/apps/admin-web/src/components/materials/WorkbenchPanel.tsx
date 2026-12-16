@@ -134,7 +134,7 @@ function WorkbenchRows({
               >
                 撤下
               </button>
-              {row.versionStatus === "APPROVED_PENDING_PUBLICATION" ? (
+              {row.versionStatus === "PUBLICATION_FAILED" ? (
                 <PublishRetryButton versionId={row.versionId} />
               ) : null}
             </span>
