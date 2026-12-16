@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 class LearningVisitsTest {
@@ -38,11 +39,27 @@ class LearningVisitsTest {
     private static final UUID VISIT = UUID.randomUUID();
 
     @Test
-    void pendingTeacherCountsAsStudent() {
+    void rolesDoNotImplyEligibilityForStudentAggregates() {
         assertThat(LearningVisits.roleOf(AccessLevel.PENDING_TEACHER)).isEqualTo(LearningPorts.ActorRole.STUDENT);
         assertThat(LearningVisits.roleOf(AccessLevel.STUDENT)).isEqualTo(LearningPorts.ActorRole.STUDENT);
         assertThat(LearningVisits.roleOf(AccessLevel.TEACHER)).isEqualTo(LearningPorts.ActorRole.TEACHER);
         assertThat(LearningVisits.roleOf(AccessLevel.ADMIN)).isEqualTo(LearningPorts.ActorRole.ADMIN);
+    }
+
+    @Test
+    void pendingTeacherKeepsPersonalVisitWithoutEnteringStudentAggregates() {
+        when(repository.findVisit(ACCOUNT, VISIT)).thenReturn(Optional.empty());
+        when(courses.activeProjection(List.of(COURSE), List.of())).thenReturn(active(COURSE, CONTENT));
+        when(titles.readCurrentTitles(eq(ACCOUNT), anyList(), anyList())).thenReturn(visibleSection());
+
+        visits.confirm(ACCOUNT, AccessLevel.PENDING_TEACHER,
+                new LearningViews.VisitRequest(VISIT, COURSE, CONTENT, SECTION));
+
+        var captured = ArgumentCaptor.forClass(LearningVisitEntity.class);
+        verify(repository).insertVisit(captured.capture());
+        assertThat(captured.getValue().accountId()).isEqualTo(ACCOUNT);
+        assertThat(captured.getValue().actorRole()).isEqualTo(LearningPorts.ActorRole.STUDENT);
+        assertThat(captured.getValue().countsAsStudent()).isFalse();
     }
 
     @Test

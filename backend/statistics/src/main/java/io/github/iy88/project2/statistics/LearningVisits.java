@@ -44,7 +44,7 @@ public class LearningVisits {
         }
         requirePublishedVersion(accountId, request);
         var visit = new LearningVisitEntity(UUID.randomUUID(), accountId, request.courseId(), request.contentId(),
-                request.sectionId(), request.visitId(), role, role == LearningPorts.ActorRole.STUDENT, Instant.now());
+                request.sectionId(), request.visitId(), role, accessLevel == AccessLevel.STUDENT, Instant.now());
         try {
             store.insert(visit);
         } catch (DataIntegrityViolationException concurrent) {
@@ -96,7 +96,7 @@ public class LearningVisits {
         return switch (accessLevel) {
             case TEACHER -> LearningPorts.ActorRole.TEACHER;
             case ADMIN -> LearningPorts.ActorRole.ADMIN;
-            // Pending teachers hold student access until their application is approved.
+            // Student capability does not determine eligibility for student aggregates.
             case STUDENT, PENDING_TEACHER -> LearningPorts.ActorRole.STUDENT;
         };
     }

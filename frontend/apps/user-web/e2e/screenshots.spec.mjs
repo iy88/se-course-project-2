@@ -2,6 +2,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { createLearningRecordsDouble } from "./support/fake-learning-records.mjs";
 import { READING_IDS, createReadingDouble } from "./support/fake-reading-api.mjs";
 import { accountMenuTrigger, openAccountMenu } from "./support/session.mjs";
 
@@ -29,6 +30,35 @@ async function signIn(page, email) {
 
 test.beforeAll(() => {
   rmSync(outputDirectory, { recursive: true, force: true });
+});
+
+test("captures personal learning records on desktop and mobile", async ({ page }) => {
+  const account = createAccountDouble();
+  account.signInAs("student@example.test");
+  const learning = createLearningRecordsDouble();
+  await account.attach(page);
+  await learning.attach(page);
+  const release = learning.holdNext();
+  await page.goto("/dashboard");
+  await expect(page.getByRole("status")).toHaveText("正在读取学习记录…");
+  await capture(page, "34-learning-records-loading");
+  release();
+  await expect(page.getByRole("region", { name: "最近浏览" })).toBeVisible();
+  await capture(page, "31-learning-records-desktop");
+  await capture(page, "32-learning-records-mobile", narrow);
+  learning.state.failure = 503;
+  await page.getByRole("button", { name: "刷新记录" }).click();
+  await expect(page.getByRole("alert")).toContainText("学习记录暂不可用");
+  await capture(page, "33-learning-records-unavailable", desktop);
+  learning.state.failure = null;
+  learning.state.records = { courses: [], uncategorizedMaterials: [], uncategorizedQuestions: [] };
+  await page.getByRole("button", { name: "刷新记录" }).click();
+  await expect(page.getByText("暂无学习记录。")).toBeVisible();
+  await capture(page, "35-learning-records-empty");
+  learning.state.failure = 403;
+  await page.getByRole("button", { name: "刷新记录" }).click();
+  await expect(page.getByRole("alert")).toContainText("当前账号无权查看学习记录");
+  await capture(page, "36-learning-records-forbidden");
 });
 
 test("captures the public entry and the sign-in states", async ({ page }) => {

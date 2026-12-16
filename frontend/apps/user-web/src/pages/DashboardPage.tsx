@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { canUse } from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
+import { PersonalLearning } from "../components/PersonalLearning";
 
 export function DashboardPage({ discovery }: { discovery?: ReactNode }) {
   const current = sessionIdentity(useSessionState());
@@ -14,10 +15,10 @@ export function DashboardPage({ discovery }: { discovery?: ReactNode }) {
       <header className="page-head">
         <h1>学习空间</h1>
       </header>
-      <section className="panel" aria-labelledby="learning-heading">
-        <h2 id="learning-heading">我的学习</h2>
-        <p className="muted">暂无学习记录。</p>
-      </section>
+      <PersonalLearning
+        key={`${current.accountId}:${current.session.issuedAt}`}
+        identity={current}
+      />
       {discovery}
       {canUse(current, "teacher") ? (
         <Link to="/teacher" className="link-button">

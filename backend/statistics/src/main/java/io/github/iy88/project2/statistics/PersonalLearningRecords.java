@@ -23,7 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PersonalLearningRecords {
     private static final Instant FLOOR = Instant.EPOCH;
-    private static final long HORIZON_DAYS = 3650;
 
     private final LearningRepository repository;
     private final ObjectProvider<LearningPorts.CourseRecordTitles> courseTitles;
@@ -40,7 +39,20 @@ public class PersonalLearningRecords {
     @Transactional(readOnly = true)
     public LearningViews.PersonalRecords read(UUID accountId, Instant from, Instant to) {
         Instant start = from == null ? FLOOR : from;
-        Instant end = to == null ? Instant.now().plusSeconds(HORIZON_DAYS * 86_400) : to;
+        Instant end = to == null ? Instant.now() : to;
+        if (!start.isBefore(end)) {
+            throw new LearningFailure(400, "INVALID_REQUEST", "Invalid time window.");
+        }
+        try {
+            return readRecords(accountId, start, end);
+        } catch (LearningFailure failure) {
+            throw failure;
+        } catch (RuntimeException unavailable) {
+            throw new LearningFailure(503, "STATISTICS_UNAVAILABLE", "Learning records are temporarily unavailable.");
+        }
+    }
+
+    private LearningViews.PersonalRecords readRecords(UUID accountId, Instant start, Instant end) {
         Facts facts = collect(repository.ownCourseSections(accountId, start, end),
                 repository.ownMaterialOpens(accountId, start, end));
         if (facts.isEmpty()) {
@@ -58,15 +70,19 @@ public class PersonalLearningRecords {
             Instant occurredAt = (Instant) row[2];
             facts.courseTimes.merge(courseId, occurredAt, PersonalLearningRecords::latest);
             if (row[1] != null) {
-                UUID sectionId = (UUID) row[1];
-                facts.sectionTimes.merge(sectionId, occurredAt, PersonalLearningRecords::latest);
-                facts.sectionCourse.put(sectionId, courseId);
+                var section = new LearningPorts.SectionKey(courseId, (UUID) row[1]);
+                facts.sectionTimes.merge(section, occurredAt, PersonalLearningRecords::latest);
+                facts.sectionKeys.add(section);
             }
         }
         for (Object[] row : materials) {
             facts.materialIds.add((UUID) row[0]);
             if (row[1] != null) {
                 facts.courseTimes.merge((UUID) row[1], (Instant) row[4], PersonalLearningRecords::latest);
+                if (row[2] != null) {
+                    // A material-only visit needs section visibility without creating a section visit.
+                    facts.sectionKeys.add(new LearningPorts.SectionKey((UUID) row[1], (UUID) row[2]));
+                }
             }
         }
         facts.materialRows = materials;
@@ -98,12 +114,11 @@ public class PersonalLearningRecords {
 
     private static void addSections(Facts facts, LearningPorts.CourseTitles titles,
             Map<UUID, CourseAccumulator> byCourse) {
-        facts.sectionTimes.forEach((sectionId, occurredAt) -> {
-            UUID courseId = facts.sectionCourse.get(sectionId);
-            CourseAccumulator course = byCourse.get(courseId);
-            String title = titles.sections().get(new LearningPorts.SectionKey(courseId, sectionId));
+        facts.sectionTimes.forEach((section, occurredAt) -> {
+            CourseAccumulator course = byCourse.get(section.courseId());
+            String title = titles.sections().get(section);
             if (course != null && title != null) {
-                course.sections.add(new LearningViews.PersonalSection(sectionId, title, occurredAt));
+                course.sections.add(new LearningViews.PersonalSection(section.sectionId(), title, occurredAt));
             }
         });
     }
@@ -143,10 +158,8 @@ public class PersonalLearningRecords {
         if (port == null) {
             throw new LearningFailure(503, "STATISTICS_UNAVAILABLE", "Learning records are temporarily unavailable.");
         }
-        List<LearningPorts.SectionKey> sections = facts.sectionTimes.keySet().stream()
-                .map(sectionId -> new LearningPorts.SectionKey(facts.sectionCourse.get(sectionId), sectionId))
-                .toList();
-        return port.readCurrentTitles(accountId, List.copyOf(facts.courseTimes.keySet()), sections);
+        return port.readCurrentTitles(accountId, List.copyOf(facts.courseTimes.keySet()),
+                List.copyOf(facts.sectionKeys));
     }
 
     private Map<UUID, String> resolveMaterialTitles(UUID accountId, Set<UUID> materialIds) {
@@ -166,8 +179,8 @@ public class PersonalLearningRecords {
 
     private static final class Facts {
         private final Map<UUID, Instant> courseTimes = new LinkedHashMap<>();
-        private final Map<UUID, Instant> sectionTimes = new LinkedHashMap<>();
-        private final Map<UUID, UUID> sectionCourse = new LinkedHashMap<>();
+        private final Map<LearningPorts.SectionKey, Instant> sectionTimes = new LinkedHashMap<>();
+        private final Set<LearningPorts.SectionKey> sectionKeys = new LinkedHashSet<>();
         private final Set<UUID> materialIds = new LinkedHashSet<>();
         private List<Object[]> materialRows = List.of();
 

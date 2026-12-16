@@ -119,6 +119,11 @@ export function createAccountDouble() {
   }
 
   async function attach(page) {
+    await page.route("**/api/v1/me/learning-records", (route) =>
+      route.fulfill({
+        json: { courses: [], uncategorizedMaterials: [], uncategorizedQuestions: [] },
+      }),
+    );
     await page.route("**/api/v1/account/entry-context", (route) => {
       if (state.failure.entry) return fail(route, state.failure.entry);
       return route.fulfill({

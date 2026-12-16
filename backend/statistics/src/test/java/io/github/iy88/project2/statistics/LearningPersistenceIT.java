@@ -63,6 +63,8 @@ class LearningPersistenceIT {
             UUID material = UUID.randomUUID();
             UUID student = UUID.randomUUID();
             UUID teacher = UUID.randomUUID();
+            UUID pendingTeacher = UUID.randomUUID();
+            UUID administrator = UUID.randomUUID();
             var courses = mock(CoursePorts.class);
             when(courses.activeProjection(anyList(), anyList())).thenReturn(new CoursePorts.ActiveProjection(
                     List.of(new CoursePorts.ActiveCourse(course, content, 3L, Instant.now(), null, List.of())),
@@ -97,6 +99,10 @@ class LearningPersistenceIT {
                         new LearningViews.VisitRequest(studentVisit, course, content, section));
                 visits.confirm(teacher, AccessLevel.TEACHER,
                         new LearningViews.VisitRequest(UUID.randomUUID(), course, content, null));
+                visits.confirm(pendingTeacher, AccessLevel.PENDING_TEACHER,
+                        new LearningViews.VisitRequest(UUID.randomUUID(), course, content, section));
+                visits.confirm(administrator, AccessLevel.ADMIN,
+                        new LearningViews.VisitRequest(UUID.randomUUID(), course, content, section));
 
                 assertThatThrownBy(() -> visits.confirm(student, AccessLevel.STUDENT,
                         new LearningViews.VisitRequest(studentVisit, course, content, UUID.randomUUID())))
@@ -137,6 +143,10 @@ class LearningPersistenceIT {
                 assertThat(personal.courses().getFirst().title()).isEqualTo("数据结构");
                 assertThat(personal.courses().getFirst().sections().getFirst().title()).isEqualTo("第一个概念");
                 assertThat(personal.courses().getFirst().materials().getFirst().title()).isEqualTo("讲义.pdf");
+                assertThat(records.read(pendingTeacher, null, null).courses().getFirst().sections()).hasSize(1);
+                assertThat(records.read(administrator, null, null).courses()).hasSize(1);
+                assertThat(jdbc.queryForObject("SELECT counts_as_student FROM public.learning_visit WHERE account_id = ?",
+                        Boolean.class, pendingTeacher)).isFalse();
 
                 assertConcurrentConfirmationIsIdempotent(visits, jdbc, student, course, content, section);
             }

@@ -1,4 +1,6 @@
 import { useCallback, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { learningRecordsQueryKey } from "../learning/records";
 import { recordLearningVisit } from "../reading/api";
 
 export type VisitReport = { courseId: string; contentId: string; sectionId?: string };
@@ -21,24 +23,29 @@ function visitKey(target: VisitReport): string {
  * body was rendered by a direct read or a successful C-04 revalidation.
  */
 export function useLearningVisit() {
+  const queryClient = useQueryClient();
   const open = useRef<OpenVisit | null>(null);
   const [state, setState] = useState<VisitState>({ status: "idle" });
 
-  const send = useCallback(async (target: VisitReport, visit: OpenVisit) => {
-    setState({ status: "reporting" });
-    try {
-      await recordLearningVisit({
-        visitId: visit.visitId,
-        courseId: target.courseId,
-        contentId: target.contentId,
-        ...(target.sectionId === undefined ? {} : { sectionId: target.sectionId }),
-      });
-      setState({ status: "reported" });
-    } catch (error) {
-      visit.reported = false;
-      setState({ status: "failed", error });
-    }
-  }, []);
+  const send = useCallback(
+    async (target: VisitReport, visit: OpenVisit) => {
+      setState({ status: "reporting" });
+      try {
+        await recordLearningVisit({
+          visitId: visit.visitId,
+          courseId: target.courseId,
+          contentId: target.contentId,
+          ...(target.sectionId === undefined ? {} : { sectionId: target.sectionId }),
+        });
+        setState({ status: "reported" });
+        void queryClient.invalidateQueries({ queryKey: learningRecordsQueryKey });
+      } catch (error) {
+        visit.reported = false;
+        setState({ status: "failed", error });
+      }
+    },
+    [queryClient],
+  );
 
   const report = useCallback(
     async (target: VisitReport) => {
