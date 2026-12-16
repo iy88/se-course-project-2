@@ -17,11 +17,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CourseReviewService extends CourseSupport {
     private final ObjectProvider<PublicationPort> publications;
+    private final CourseIndexOutbox indexOutbox;
 
     public CourseReviewService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications) {
+            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications,
+            CourseIndexOutbox indexOutbox) {
         super(repo, accountNames, materials);
         this.publications = publications;
+        this.indexOutbox = indexOutbox;
     }
 
     public record Submission(String type, long draftRevision, String note) { }
@@ -228,10 +231,13 @@ public class CourseReviewService extends CourseSupport {
         }
         CourseContentEntity content = repo.content(contentId).orElseThrow(() ->
                 CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
+        String digest = publication.inputDigest == null || publication.inputDigest.isBlank()
+                ? freezeDigest(content) : publication.inputDigest;
         PublicationPort.Candidate candidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
-                publication.courseId, contentId, publication.publicationEpoch, freezeDigest(content));
+                publication.courseId, contentId, publication.publicationEpoch, digest);
         PublicationPort.ExecutionKey execution = port.requestRetry(candidate,
                 idempotencyKey == null || idempotencyKey.isBlank() ? UUID.randomUUID().toString() : idempotencyKey);
+        publication.inputDigest = digest;
         publication.attempt = execution.attempt();
         publication.status = "PENDING";
         publication.failureCode = null;
@@ -246,17 +252,21 @@ public class CourseReviewService extends CourseSupport {
             throw CourseFailure.conflict("COURSE_NOT_PUBLISHED", "The course is already offline.");
         }
         Instant now = Instant.now();
+        UUID publishedContentId = course.currentPublishedContentId;
         CourseSnapshotEntity snapshot = new CourseSnapshotEntity();
         snapshot.id = UUID.randomUUID();
         snapshot.courseId = course.id;
         snapshot.event = "OFFLINE";
-        snapshot.contentId = course.currentPublishedContentId;
+        snapshot.contentId = publishedContentId;
         snapshot.publishedFlag = false;
         snapshot.reviewRequestId = request.id;
         snapshot.takenAt = now;
         snapshot.takenBy = actor.accountId();
         repo.persist(snapshot);
-        addSnapshotBindings(snapshot.id, course.currentPublishedContentId);
+        addSnapshotBindings(snapshot.id, publishedContentId);
+        supersedePublications(course.id, null, now)
+                .forEach(value -> indexOutbox.recordPublishedCleanup(value, now));
+        repo.publication(publishedContentId).ifPresent(value -> indexOutbox.recordPublishedCleanup(value, now));
         course.currentPublishedContentId = null;
         course.publicationEpoch++;
         course.publicationStatus = "OFFLINE";
@@ -300,16 +310,17 @@ public class CourseReviewService extends CourseSupport {
         publication.publicationEpoch = course.publicationEpoch;
         publication.status = "PENDING";
         publication.attempt = 1;
+        String inputDigest = freezeDigest(candidate);
+        publication.inputDigest = inputDigest;
         publication.createdAt = now;
         publication.updatedAt = now;
         repo.persist(publication);
+        supersedePublications(course.id, candidateId, now)
+                .forEach(value -> indexOutbox.recordPublishedCleanup(value, now));
 
-        PublicationPort port = publications.getIfAvailable();
-        if (port != null) {
-            port.register(new PublicationPort.Intent(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
-                    course.id, candidateId, course.publicationEpoch, freezeDigest(candidate)),
-                    course.currentPublishedContentId, null, null));
-        }
+        indexOutbox.recordIntent(new PublicationPort.Intent(new PublicationPort.Candidate(
+                PublicationPort.Kind.COURSE, course.id, candidateId, course.publicationEpoch, inputDigest),
+                course.currentPublishedContentId, null, null), now);
     }
 
     private CourseContentEntity freezeCandidate(UUID courseId, CourseContentEntity draft, long targetRevision,

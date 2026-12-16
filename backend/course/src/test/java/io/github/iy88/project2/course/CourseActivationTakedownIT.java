@@ -6,6 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.postgresql.JpaOutboxStore;
+import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
+import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.io.IOException;
@@ -58,6 +61,10 @@ class CourseActivationTakedownIT {
             var owner = new JdbcTemplate(ownerSource);
             new JdbcTemplate(admin.source(database)).execute("CREATE EXTENSION IF NOT EXISTS vector");
             Flyway.configure().dataSource(ownerSource).defaultSchema("public").load().migrate();
+            owner.update("""
+                    INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
+                    VALUES (true, 'OPEN', ?, 'course-it')
+                    """, UUID.randomUUID());
             owner.execute("""
                     CREATE TABLE public.test_material (
                         material_id uuid PRIMARY KEY,
@@ -106,7 +113,7 @@ class CourseActivationTakedownIT {
             CourseAuthoringService authoring, CourseReviewService reviews, CoursePublicationService publication,
             LockedActivation activation, MaterialTakedownHarness harness, CourseSupport.Actor teacher,
             CourseSupport.Actor admin) throws Exception {
-        var pending = prepareCandidate(authoring, reviews, teacher, admin, "激活先于撤下");
+        var pending = prepareCandidate(authoring, reviews, jdbc, teacher, admin, "激活先于撤下");
         var acquired = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         activation.hold(acquired, release);
@@ -128,13 +135,19 @@ class CourseActivationTakedownIT {
         assertThat(column(jdbc, "publication_status", pending.courseId())).isEqualTo("OFFLINE");
         assertThat(snapshotCount(jdbc, pending.courseId(), "FIRST_PUBLISH")).isEqualTo(1);
         assertThat(snapshotCount(jdbc, pending.courseId(), "CASCADE_OFFLINE")).isEqualTo(1);
+        assertThat(jdbc.queryForList("""
+                SELECT payload_ref FROM public.async_outbox
+                WHERE routing_key = 'qa.index.cleanup' AND payload_ref LIKE ?
+                """, String.class, "%" + pending.candidateId() + "%")).singleElement()
+                .satisfies(payload -> assertThat(payload).contains("\"publicationEpoch\":0",
+                        "\"scope\":\"scope\"", "\"candidateId\":\"" + pending.candidateId() + "\""));
     }
 
     private static void runTakedownThenActivation(ExecutorService pool, JdbcTemplate jdbc, JdbcTemplate monitor,
             CourseAuthoringService authoring, CourseReviewService reviews, CoursePublicationService publication,
             LockedActivation activation, MaterialTakedownHarness harness, CourseSupport.Actor teacher,
             CourseSupport.Actor admin) throws Exception {
-        var pending = prepareCandidate(authoring, reviews, teacher, admin, "撤下先于激活");
+        var pending = prepareCandidate(authoring, reviews, jdbc, teacher, admin, "撤下先于激活");
         activation.clearHold();
         var takedownLocked = new CountDownLatch(1);
         var proceed = new CountDownLatch(1);
@@ -163,7 +176,7 @@ class CourseActivationTakedownIT {
     private record PendingCourse(UUID courseId, UUID candidateId, PublicationPort.ExecutionKey execution) { }
 
     private static PendingCourse prepareCandidate(CourseAuthoringService authoring, CourseReviewService reviews,
-            CourseSupport.Actor teacher, CourseSupport.Actor admin, String name) {
+            JdbcTemplate jdbc, CourseSupport.Actor teacher, CourseSupport.Actor admin, String name) {
         var created = authoring.create(teacher, new CourseAuthoringService.CreateRequest(name, "并发验收课程"));
         UUID courseId = created.courseId();
         var structure = authoring.saveStructure(teacher, courseId, new CourseAuthoringService.StructureRequest(0,
@@ -182,8 +195,10 @@ class CourseActivationTakedownIT {
                 new CourseReviewService.Decision("APPROVE", null, null, false, null));
         UUID candidateId = approved.publishedContentId();
         long epoch = 0;
+        String digest = jdbc.queryForObject(
+                "SELECT input_digest FROM public.course_publication WHERE content_id = ?", String.class, candidateId);
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE, courseId, candidateId, epoch,
-                "digest");
+                digest);
         return new PendingCourse(courseId, candidateId, new PublicationPort.ExecutionKey(candidate, 1L));
     }
 
@@ -312,7 +327,9 @@ class CourseActivationTakedownIT {
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.register(JpaConfiguration.class, CourseRepository.class, CourseAuthoringService.class,
-                CourseReviewService.class, CoursePublicationService.class, CoursePortsAdapter.class);
+                CourseReviewService.class, CoursePublicationService.class, CoursePortsAdapter.class,
+                JpaRuntimeStateStore.class, PostgresOutboxNotification.class, JpaOutboxStore.class,
+                CourseIndexOutbox.class);
         context.registerBean(LockedActivation.class);
         context.registerBean(MaterialTakedownHarness.class);
         context.registerBean(CourseAccountNames.class, () -> new CourseAccountNames() {
@@ -360,6 +377,7 @@ class CourseActivationTakedownIT {
         context.registerBean(PublicationPort.class, () -> new PublicationPort() {
             @Override
             public void register(Intent intent) {
+                throw new AssertionError("Production approval must write the outbox instead of calling register");
             }
 
             @Override
@@ -411,7 +429,7 @@ class CourseActivationTakedownIT {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @EntityScan(basePackages = {"io.github.iy88.project2.course"})
+    @EntityScan(basePackages = {"io.github.iy88.project2.course", "io.github.iy88.project2.postgresql"})
     static class JpaConfiguration {
     }
 

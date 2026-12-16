@@ -2,6 +2,7 @@ package io.github.iy88.project2.account.maintenance;
 
 import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
 import io.github.iy88.project2.account.verification.AccountVerificationMessaging;
+import io.github.iy88.project2.course.publication.CoursePublicationMessaging;
 import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
 import io.github.iy88.project2.postgresql.PostgresNotificationListener;
 
@@ -21,14 +22,16 @@ final class AccountNotificationBridge implements AutoCloseable {
 
     private final AccountVerificationMessaging verification;
     private final PendingAdminInvitations adminInvitations;
+    private final CoursePublicationMessaging coursePublication;
     private final PostgresNotificationListener listener;
 
     AccountNotificationBridge(DataSource dataSource, AccountVerificationMessaging verification,
-            PendingAdminInvitations adminInvitations) {
+            PendingAdminInvitations adminInvitations, CoursePublicationMessaging coursePublication) {
         this.verification = verification;
         this.adminInvitations = adminInvitations;
+        this.coursePublication = coursePublication;
         listener = new PostgresNotificationListener(dataSource, Map.of(
-                PostgresNotificationChannels.OUTBOX, verification::publishImmediately,
+                PostgresNotificationChannels.OUTBOX, this::outboxChanged,
                 PostgresNotificationChannels.ADMIN_INVITATION, adminInvitations::enqueueOne));
     }
 
@@ -37,11 +40,25 @@ final class AccountNotificationBridge implements AutoCloseable {
         verification.startConsumer();
         listener.start();
         // Catch up work committed before the listener connected or while the process was down.
+        catchUp();
+    }
+
+    void outboxChanged() {
+        runIsolated("account outbox publish", verification::publishImmediately);
+        runIsolated("course outbox publish", coursePublication::publishImmediately);
+    }
+
+    void catchUp() {
+        runIsolated("account verification catch-up", verification::publishImmediately);
+        runIsolated("admin invitation catch-up", adminInvitations::enqueueOne);
+        runIsolated("course publication catch-up", coursePublication::publishImmediately);
+    }
+
+    private static void runIsolated(String action, Runnable work) {
         try {
-            verification.publishImmediately();
-            adminInvitations.enqueueOne();
+            work.run();
         } catch (RuntimeException failure) {
-            LOGGER.warn("Account notification catch-up will retry from the recovery schedule", failure);
+            LOGGER.warn("{} will retry from its recovery schedule", action);
         }
     }
 

@@ -1,6 +1,7 @@
 package io.github.iy88.project2.http;
 
 import io.github.iy88.project2.account.verification.MockAccountDelivery;
+import io.github.iy88.project2.MockCoursePublication;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @MockAccountDelivery
+@MockCoursePublication
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ELASTICSEARCH_URL=http://127.0.0.1:1",
         "ELASTICSEARCH_USERNAME=synthetic",

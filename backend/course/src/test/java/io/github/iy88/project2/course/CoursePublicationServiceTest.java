@@ -26,9 +26,10 @@ class CoursePublicationServiceTest {
     private final CourseRepository repo = mock(CourseRepository.class);
     private final PublicationPort publications = mock(PublicationPort.class);
     private final MaterialPorts.CourseActivation activation = mock(MaterialPorts.CourseActivation.class);
+    private final CourseIndexOutbox indexOutbox = mock(CourseIndexOutbox.class);
     private final CoursePublicationService service =
             new CoursePublicationService(repo, provider(null), provider(null), provider(publications),
-                    provider(activation));
+                    provider(activation), indexOutbox);
     private final UUID courseId = UUID.randomUUID();
     private final UUID contentId = UUID.randomUUID();
     private final PublicationPort.Candidate candidate = new PublicationPort.Candidate(
@@ -179,7 +180,7 @@ class CoursePublicationServiceTest {
     @Test
     void activateVerifiedRejectsMissingPortsAndUnverifiedReceipt() {
         var noPort = new CoursePublicationService(repo, provider(null), provider(null), provider(null),
-                provider(activation));
+                provider(activation), indexOutbox);
         assertFailure(() -> noPort.activateVerified(execution), "DEPENDENCY_UNAVAILABLE");
         when(publications.lockCurrentReceipt(execution)).thenReturn(Optional.empty());
         assertFailure(() -> service.activateVerified(execution), "CANDIDATE_SUPERSEDED");
@@ -189,7 +190,7 @@ class CoursePublicationServiceTest {
         when(publications.lockCurrentReceipt(execution))
                 .thenReturn(publication(PublicationPort.Outcome.VERIFIED, null));
         var noActivation = new CoursePublicationService(repo, provider(null), provider(null), provider(publications),
-                provider(null));
+                provider(null), indexOutbox);
         assertFailure(() -> noActivation.activateVerified(execution), "DEPENDENCY_UNAVAILABLE");
         when(activation.lockAndValidate(any())).thenReturn(Optional.empty());
         assertFailure(() -> service.activateVerified(execution), "BINDING_MATERIAL_NOT_AVAILABLE");
@@ -412,7 +413,8 @@ class CoursePublicationServiceTest {
 
         PublicationPort.ExecutionKey manualKey = new PublicationPort.ExecutionKey(candidate, 5L);
         when(publications.requestRetry(any(), eq("manual-retry"))).thenReturn(manualKey);
-        var reviews = new CourseReviewService(repo, provider(null), provider(null), provider(publications));
+        var reviews = new CourseReviewService(repo, provider(null), provider(null), provider(publications),
+                indexOutbox);
         var admin = new CourseSupport.Actor(UUID.randomUUID(), "ADMIN", true);
         var accepted = reviews.retry(admin, contentId, "manual-retry");
         assertThat(accepted.attempt()).isEqualTo(5L);
@@ -453,6 +455,126 @@ class CoursePublicationServiceTest {
         when(publications.lockLatestReceipt(candidate)).thenReturn(Optional.empty());
         assertThat(service.applyLatestReceipt(candidate)).isFalse();
         assertThat(publication.status).isEqualTo("PENDING");
+        assertThat(publication.receiptCheckedAt).isNotNull();
+    }
+
+    @Test
+    void verifiedReceiptPersistsScopeAndRetiresThePreviousPublishedScope() {
+        UUID oldContentId = UUID.randomUUID();
+        course.currentPublishedContentId = oldContentId;
+        course.firstPublishedAt = Instant.now();
+        publication.expectedPublishedContentId = oldContentId;
+        CoursePublicationEntity previous = new CoursePublicationEntity();
+        previous.contentId = oldContentId;
+        previous.courseId = courseId;
+        previous.publicationEpoch = 0;
+        previous.status = "VERIFIED";
+        previous.inputDigest = "sha256:old";
+        previous.indexScope = "scope-old";
+        when(repo.publication(oldContentId)).thenReturn(Optional.of(previous));
+        when(publications.lockCurrentReceipt(execution)).thenReturn(publication(PublicationPort.Outcome.VERIFIED, null));
+
+        service.applyReceipt(execution);
+
+        assertThat(publication.indexScope).isEqualTo("scope");
+        assertThat(publication.inputDigest).isEqualTo("sha256:input");
+        assertThat(course.currentPublishedContentId).isEqualTo(contentId);
+        verify(indexOutbox).recordPublishedCleanup(org.mockito.ArgumentMatchers.eq(previous), any(Instant.class));
+        verify(publications).visibilityChanged();
+    }
+
+    @Test
+    void legacyVerifiedPublicationWithoutPersistedScopeIsNotGuessed() {
+        UUID oldContentId = UUID.randomUUID();
+        course.currentPublishedContentId = oldContentId;
+        course.firstPublishedAt = Instant.now();
+        publication.expectedPublishedContentId = oldContentId;
+        CoursePublicationEntity legacy = new CoursePublicationEntity();
+        legacy.contentId = oldContentId;
+        legacy.courseId = courseId;
+        legacy.publicationEpoch = 0;
+        legacy.status = "VERIFIED";
+        when(repo.publication(oldContentId)).thenReturn(Optional.of(legacy));
+        when(publications.lockCurrentReceipt(execution)).thenReturn(publication(PublicationPort.Outcome.VERIFIED, null));
+
+        service.applyReceipt(execution);
+
+        assertThat(course.currentPublishedContentId).isEqualTo(contentId);
+        verify(indexOutbox, org.mockito.Mockito.never()).recordCleanup(any(), any());
+    }
+
+    @Test
+    void settleActivationConflictMarksFailedAndRetiresTheUnactivatedVerifiedScope() {
+        publication.inputDigest = "sha256:input";
+        when(publications.lockLatestReceipt(candidate)).thenReturn(
+                publication(PublicationPort.Outcome.VERIFIED, null));
+
+        assertThat(service.settleActivationConflict(candidate, "BINDING_MATERIAL_NOT_AVAILABLE")).isTrue();
+
+        assertThat(publication.status).isEqualTo("FAILED");
+        assertThat(publication.failureCode).isEqualTo("BINDING_MATERIAL_NOT_AVAILABLE");
+        assertThat(publication.receiptCheckedAt).isNotNull();
+        assertThat(course.publicationStatus).isEqualTo("FAILED");
+        assertThat(course.lastPublicationError).isEqualTo("BINDING_MATERIAL_NOT_AVAILABLE");
+        verify(indexOutbox).recordCleanup(
+                org.mockito.ArgumentMatchers.eq(new PublicationPort.RetiredScope(candidate, "scope")),
+                any(Instant.class));
+    }
+
+    @Test
+    void settleActivationConflictMarksStaleCandidateSupersededAndStillRetiresItsScope() {
+        publication.inputDigest = "sha256:input";
+        when(publications.lockLatestReceipt(candidate)).thenReturn(
+                publication(PublicationPort.Outcome.VERIFIED, null));
+
+        assertThat(service.settleActivationConflict(candidate, "PUBLICATION_STALE")).isTrue();
+
+        assertThat(publication.status).isEqualTo("SUPERSEDED");
+        assertThat(publication.failureCode).isNull();
+        org.mockito.Mockito.verify(indexOutbox).recordCleanup(
+                org.mockito.ArgumentMatchers.eq(new PublicationPort.RetiredScope(candidate, "scope")), any(Instant.class));
+        assertThat(course.publicationStatus).isEqualTo("PENDING_PUBLICATION");
+    }
+
+    @Test
+    void applyLatestReceiptStalePointerNeverActivatesAndReplayIsIgnored() {
+        publication.inputDigest = "sha256:input";
+        course.currentPublishedContentId = UUID.randomUUID();
+        when(publications.lockLatestReceipt(candidate)).thenReturn(
+                publication(PublicationPort.Outcome.VERIFIED, null));
+        assertFailure(() -> service.applyLatestReceipt(candidate), "PUBLICATION_STALE");
+        assertThat(publication.status).isEqualTo("SUPERSEDED");
+        assertThat(course.currentPublishedContentId).isNotNull();
+        verify(publications, org.mockito.Mockito.never()).visibilityChanged();
+
+        CoursePublicationService verified = new CoursePublicationService(repo, provider(null), provider(null),
+                provider(publications), provider(activation), indexOutbox);
+        publication.status = "VERIFIED";
+        assertThat(verified.applyLatestReceipt(candidate)).isFalse();
+    }
+
+    @Test
+    void pendingReceiptCandidatesUsePersistedDigestAndBoundedSelection() {
+        publication.inputDigest = "sha256:stored";
+        when(repo.pendingPublicationsForReceipt(5)).thenReturn(List.of(publication));
+
+        List<PublicationPort.Candidate> candidates = service.pendingReceiptCandidates(5);
+
+        assertThat(candidates).singleElement().satisfies(value -> {
+            assertThat(value.subjectId()).isEqualTo(courseId);
+            assertThat(value.candidateId()).isEqualTo(contentId);
+            assertThat(value.publicationEpoch()).isZero();
+            assertThat(value.inputDigest()).isEqualTo("sha256:stored");
+        });
+        assertThatThrownBy(() -> service.pendingReceiptCandidates(0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void applyLatestReceiptRejectsAMismatchedPublicationDigest() {
+        publication.inputDigest = "another-digest";
+        assertThat(service.applyLatestReceipt(candidate)).isFalse();
+        verifyNoInteractions(publications);
     }
 
     private static void assertFailure(org.assertj.core.api.ThrowableAssert.ThrowingCallable action, String code) {

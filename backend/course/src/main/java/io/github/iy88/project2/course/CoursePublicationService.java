@@ -26,13 +26,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class CoursePublicationService extends CourseSupport {
     private final ObjectProvider<PublicationPort> publications;
     private final ObjectProvider<MaterialPorts.CourseActivation> activations;
+    private final CourseIndexOutbox indexOutbox;
 
     public CoursePublicationService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
             ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications,
-            ObjectProvider<MaterialPorts.CourseActivation> activations) {
+            ObjectProvider<MaterialPorts.CourseActivation> activations, CourseIndexOutbox indexOutbox) {
         super(repo, accountNames, materials);
         this.publications = publications;
         this.activations = activations;
+        this.indexOutbox = indexOutbox;
     }
 
     @Transactional
@@ -57,6 +59,12 @@ public class CoursePublicationService extends CourseSupport {
         if (candidate == null || candidate.kind() != PublicationPort.Kind.COURSE) {
             return false;
         }
+        CoursePublicationEntity publication = repo.publication(candidate.candidateId()).orElse(null);
+        if (publication == null || !"PENDING".equals(publication.status)
+                || !matchesPublication(publication, candidate)) {
+            return false;
+        }
+        publication.receiptCheckedAt = Instant.now();
         return applyLatestLocked(candidate);
     }
 
@@ -70,9 +78,61 @@ public class CoursePublicationService extends CourseSupport {
         if (content == null) {
             return false;
         }
-        var candidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE, publication.courseId, contentId,
-                publication.publicationEpoch, freezeDigest(content));
+        publication.receiptCheckedAt = Instant.now();
+        var candidate = candidateFor(publication, content);
         return applyLatestLocked(candidate);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PublicationPort.Candidate> pendingReceiptCandidates(int limit) {
+        if (limit < 1 || limit > 1000) {
+            throw new IllegalArgumentException("Receipt scan limit must be between 1 and 1000");
+        }
+        List<PublicationPort.Candidate> candidates = new ArrayList<>();
+        for (CoursePublicationEntity publication : repo.pendingPublicationsForReceipt(limit)) {
+            CourseContentEntity content = repo.content(publication.contentId).orElse(null);
+            if (content != null) {
+                candidates.add(candidateFor(publication, content));
+            }
+        }
+        return candidates;
+    }
+
+    @Transactional
+    public boolean settleActivationConflict(PublicationPort.Candidate candidate, String failureCode) {
+        if (candidate == null || candidate.kind() != PublicationPort.Kind.COURSE) {
+            return false;
+        }
+        CoursePublicationEntity publication = repo.publication(candidate.candidateId()).orElse(null);
+        if (publication == null || !"PENDING".equals(publication.status)
+                || !matchesPublication(publication, candidate)) {
+            return false;
+        }
+        Instant now = Instant.now();
+        publication.receiptCheckedAt = now;
+        // Keep the shared receipt-before-course lock order even when rejecting a verified scope.
+        String cleanupScope = verifiedScopeFor(candidate);
+        if ("PUBLICATION_STALE".equals(failureCode) || "CANDIDATE_SUPERSEDED".equals(failureCode)
+                || "PUBLICATION_NOT_PENDING".equals(failureCode)) {
+            markSuperseded(publication);
+        } else {
+            publication.status = "FAILED";
+            publication.failureCode = failureCode;
+            publication.updatedAt = now;
+            repo.course(publication.courseId, true).ifPresent(course -> {
+                if (course.publicationEpoch == candidate.publicationEpoch()
+                        && Objects.equals(course.currentPublishedContentId, publication.expectedPublishedContentId)) {
+                    course.publicationStatus = "FAILED";
+                    course.lastPublicationError = failureCode;
+                    course.updatedAt = now;
+                }
+            });
+        }
+        if (cleanupScope != null) {
+            indexOutbox.recordCleanup(new PublicationPort.RetiredScope(candidate, cleanupScope), now);
+        }
+        repo.flush();
+        return true;
     }
 
     private boolean applyLatestLocked(PublicationPort.Candidate candidate) {
@@ -85,10 +145,46 @@ public class CoursePublicationService extends CourseSupport {
         return true;
     }
 
+    private static boolean matchesPublication(CoursePublicationEntity publication,
+            PublicationPort.Candidate candidate) {
+        if (!publication.courseId.equals(candidate.subjectId())
+                || publication.publicationEpoch != candidate.publicationEpoch()) {
+            return false;
+        }
+        return publication.inputDigest == null || publication.inputDigest.isBlank()
+                || publication.inputDigest.equals(candidate.inputDigest());
+    }
+
+    private PublicationPort.Candidate candidateFor(CoursePublicationEntity publication,
+            CourseContentEntity content) {
+        String digest = publication.inputDigest == null || publication.inputDigest.isBlank()
+                ? freezeDigest(content) : publication.inputDigest;
+        return new PublicationPort.Candidate(PublicationPort.Kind.COURSE, publication.courseId,
+                publication.contentId, publication.publicationEpoch, digest);
+    }
+
+    private String verifiedScopeFor(PublicationPort.Candidate candidate) {
+        PublicationPort port = publications.getIfAvailable();
+        if (port == null) {
+            return null;
+        }
+        Optional<PublicationPort.Receipt> receipt = port.lockLatestReceipt(candidate);
+        if (receipt.isEmpty()
+                || receipt.get().outcome() != PublicationPort.Outcome.VERIFIED
+                || receipt.get().execution() == null
+                || !sameCandidate(candidate, receipt.get().execution().candidate())
+                || receipt.get().verification() == null
+                || receipt.get().verification().indexScope() == null
+                || receipt.get().verification().indexScope().isBlank()) {
+            return null;
+        }
+        return receipt.get().verification().indexScope();
+    }
+
     private void applyLockedReceipt(PublicationPort.Candidate candidate, PublicationPort.Receipt receipt) {
         PublicationPort.ExecutionKey execution = validatedExecution(candidate, receipt.execution());
         switch (receipt.outcome()) {
-            case VERIFIED -> applyVerifiedReceipt(execution);
+            case VERIFIED -> applyVerifiedReceipt(execution, receipt.verification());
             case RETRYABLE_FAILURE -> recordRetryableAttempt(execution);
             case SUPERSEDED -> applySupersededReceipt(execution);
             case RETRIES_EXHAUSTED -> applyExhaustedReceipt(execution, receipt.failureCode());
@@ -110,7 +206,8 @@ public class CoursePublicationService extends CourseSupport {
                 && Objects.equals(left.inputDigest(), right.inputDigest());
     }
 
-    private void applyVerifiedReceipt(PublicationPort.ExecutionKey execution) {
+    private void applyVerifiedReceipt(PublicationPort.ExecutionKey execution,
+            PublicationPort.Verification verification) {
         CoursePublicationEntity publication = repo.publication(execution.candidate().candidateId()).orElse(null);
         if (publication != null) {
             if ("VERIFIED".equals(publication.status)) {
@@ -121,7 +218,7 @@ public class CoursePublicationService extends CourseSupport {
             }
         }
         CourseContentEntity content = requireCandidateContent(execution);
-        activateLocked(content, execution);
+        activateLocked(content, execution, verification);
     }
 
     private void recordRetryableAttempt(PublicationPort.ExecutionKey execution) {
@@ -180,17 +277,19 @@ public class CoursePublicationService extends CourseSupport {
     public Activation activateVerified(PublicationPort.ExecutionKey execution) {
         CourseContentEntity content = requireCandidateContent(execution);
         PublicationPort port = requirePublicationPort();
-        requireVerifiedReceipt(port, execution);
-        return activateLocked(content, execution);
+        PublicationPort.Receipt receipt = requireVerifiedReceipt(port, execution);
+        return activateLocked(content, execution, receipt.verification());
     }
 
-    private Activation activateLocked(CourseContentEntity content, PublicationPort.ExecutionKey execution) {
+    private Activation activateLocked(CourseContentEntity content, PublicationPort.ExecutionKey execution,
+            PublicationPort.Verification verification) {
+        String indexScope = requireIndexScope(verification);
         PublicationPort.Candidate candidate = execution.candidate();
         prepareDirectory(content);
         requireActivationEvidence(content);
         CourseEntity course = requireLockedCourse(content.courseId);
         CoursePublicationEntity publication = requireLockedPublication(content, course, candidate, execution);
-        Activation activation = completeActivation(course, content, publication);
+        Activation activation = completeActivation(course, content, publication, execution, indexScope);
         requirePublicationPort().visibilityChanged();
         return activation;
     }
@@ -210,6 +309,10 @@ public class CoursePublicationService extends CourseSupport {
         if ("SUPERSEDED".equals(publication.status)
                 || publication.publicationEpoch != candidate.publicationEpoch()) {
             throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The candidate is no longer current.");
+        }
+        if (publication.inputDigest != null && !publication.inputDigest.isBlank()
+                && !publication.inputDigest.equals(candidate.inputDigest())) {
+            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication input digest changed.");
         }
         if (execution.attempt() < publication.attempt) {
             throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication attempt is stale.");
@@ -232,7 +335,7 @@ public class CoursePublicationService extends CourseSupport {
         return port;
     }
 
-    private static void requireVerifiedReceipt(PublicationPort port,
+    private static PublicationPort.Receipt requireVerifiedReceipt(PublicationPort port,
             PublicationPort.ExecutionKey execution) {
         PublicationPort.Receipt receipt = port.lockCurrentReceipt(execution).orElseThrow(() ->
                 CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication attempt is not current."));
@@ -240,6 +343,15 @@ public class CoursePublicationService extends CourseSupport {
             throw CourseFailure.conflict("PUBLICATION_NOT_VERIFIED", "The publication is not verified.");
         }
         validatedExecution(execution.candidate(), receipt.execution());
+        return receipt;
+    }
+
+    private static String requireIndexScope(PublicationPort.Verification verification) {
+        if (verification == null || verification.indexScope() == null || verification.indexScope().isBlank()) {
+            throw CourseFailure.conflict("PUBLICATION_NOT_VERIFIED",
+                    "The verified publication receipt has no exact index scope.");
+        }
+        return verification.indexScope();
     }
 
     private void requireActivationEvidence(CourseContentEntity content) {
@@ -274,8 +386,9 @@ public class CoursePublicationService extends CourseSupport {
     }
 
     private Activation completeActivation(CourseEntity course, CourseContentEntity content,
-            CoursePublicationEntity publication) {
+            CoursePublicationEntity publication, PublicationPort.ExecutionKey execution, String indexScope) {
         Instant now = Instant.now();
+        UUID retiredContentId = course.currentPublishedContentId;
         boolean first = course.firstPublishedAt == null;
         String event = first ? "FIRST_PUBLISH"
                 : course.currentPublishedContentId == null ? "REPUBLISH" : "UPDATE_PUBLISH";
@@ -291,6 +404,11 @@ public class CoursePublicationService extends CourseSupport {
         snapshot.takenBy = request == null || request.reviewerId == null ? course.createdBy : request.reviewerId;
         repo.persist(snapshot);
         addSnapshotBindings(snapshot.id, content.id);
+        if (retiredContentId != null && !retiredContentId.equals(content.id)) {
+            repo.publication(retiredContentId).ifPresent(value -> indexOutbox.recordPublishedCleanup(value, now));
+        }
+        supersedePublications(course.id, content.id, now)
+                .forEach(value -> indexOutbox.recordPublishedCleanup(value, now));
         course.currentPublishedContentId = content.id;
         course.publicationEpoch++;
         if (first) {
@@ -300,6 +418,10 @@ public class CoursePublicationService extends CourseSupport {
         course.lastPublicationError = null;
         course.updatedAt = now;
         publication.status = "VERIFIED";
+        if (publication.inputDigest == null || publication.inputDigest.isBlank()) {
+            publication.inputDigest = execution.candidate().inputDigest();
+        }
+        publication.indexScope = indexScope;
         publication.updatedAt = now;
         if (request != null) {
             request.snapshotId = snapshot.id;

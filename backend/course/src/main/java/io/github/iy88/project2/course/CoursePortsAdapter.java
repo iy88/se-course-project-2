@@ -37,11 +37,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class CoursePortsAdapter extends CourseSupport
         implements CoursePorts, PublicCourseTagPort, LearningPorts.CourseRecordTitles, FeedbackPorts.TargetEvidence {
     private final ObjectProvider<PublicationPort> publications;
+    private final CourseIndexOutbox indexOutbox;
 
     public CoursePortsAdapter(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications) {
+            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications,
+            CourseIndexOutbox indexOutbox) {
         super(repo, accountNames, materials);
         this.publications = publications;
+        this.indexOutbox = indexOutbox;
     }
 
     @Override
@@ -217,17 +220,18 @@ public class CoursePortsAdapter extends CourseSupport
             }
             changed = true;
             Instant now = Instant.now();
+            UUID retiredContentId = course.currentPublishedContentId;
             CourseSnapshotEntity snapshot = new CourseSnapshotEntity();
             snapshot.id = UUID.randomUUID();
             snapshot.courseId = course.id;
             snapshot.event = "CASCADE_OFFLINE";
-            snapshot.contentId = course.currentPublishedContentId;
+            snapshot.contentId = retiredContentId;
             snapshot.publishedFlag = false;
             snapshot.reviewRequestId = null;
             snapshot.takenAt = now;
             snapshot.takenBy = materialId;
             repo.persist(snapshot);
-            for (CourseBindingEntity binding : repo.bindings(course.currentPublishedContentId)) {
+            for (CourseBindingEntity binding : repo.bindings(retiredContentId)) {
                 CourseSnapshotBindingEntity row = new CourseSnapshotBindingEntity();
                 row.id = UUID.randomUUID();
                 row.snapshotId = snapshot.id;
@@ -239,16 +243,13 @@ public class CoursePortsAdapter extends CourseSupport
                 row.materialVersionIdSnapshot = null;
                 repo.persist(row);
             }
+            supersedePublications(course.id, null, now)
+                    .forEach(value -> indexOutbox.recordPublishedCleanup(value, now));
+            repo.publication(retiredContentId).ifPresent(value -> indexOutbox.recordPublishedCleanup(value, now));
             course.currentPublishedContentId = null;
             course.publicationEpoch++;
             course.publicationStatus = "OFFLINE";
             course.updatedAt = now;
-            for (CoursePublicationEntity publication : repo.publications(course.id)) {
-                if ("PENDING".equals(publication.status) || "FAILED".equals(publication.status)) {
-                    publication.status = "SUPERSEDED";
-                    publication.updatedAt = now;
-                }
-            }
         }
         repo.flush();
         if (changed && publications != null) {

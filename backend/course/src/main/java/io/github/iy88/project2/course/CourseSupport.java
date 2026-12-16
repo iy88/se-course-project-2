@@ -130,6 +130,22 @@ public abstract class CourseSupport {
         }
     }
 
+    List<CoursePublicationEntity> supersedePublications(UUID courseId, UUID exceptContentId,
+            java.time.Instant now) {
+        List<CoursePublicationEntity> superseded = new ArrayList<>();
+        for (CoursePublicationEntity publication : repo.publications(courseId)) {
+            if (publication.contentId.equals(exceptContentId)) {
+                continue;
+            }
+            if ("PENDING".equals(publication.status) || "FAILED".equals(publication.status)) {
+                publication.status = "SUPERSEDED";
+                publication.updatedAt = now;
+                superseded.add(publication);
+            }
+        }
+        return superseded;
+    }
+
     static String requiredText(String value, int max, String code, String field) {
         if (value == null || value.isBlank()) {
             throw CourseFailure.badRequest(code, field + " is required.");

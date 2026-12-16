@@ -5,10 +5,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
+import io.github.iy88.project2.contracts.course.IndexMessageCodec;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicCourseTagPort;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.core.async.message.MessageEnvelope;
+import io.github.iy88.project2.core.async.message.MessageKind;
+import io.github.iy88.project2.postgresql.JpaOutboxStore;
+import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
+import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -73,6 +79,7 @@ class CoursePersistenceIT {
                     SELECT count(*) FROM public.flyway_schema_history
                     WHERE version = '8' AND success
                     """, Integer.class)).isEqualTo(1);
+            seedRuntimeState(owner);
             grantApplicationAccess(owner, appRole);
             var appSource = admin.source(database, appRole, appPassword);
             try (var context = context(appSource)) {
@@ -103,6 +110,7 @@ class CoursePersistenceIT {
             new JdbcTemplate(admin.source(database)).execute("CREATE EXTENSION IF NOT EXISTS vector");
             var flyway = Flyway.configure().dataSource(ownerSource).defaultSchema("public").load();
             assertThat(flyway.migrate().migrationsExecuted).isPositive();
+            seedRuntimeState(owner);
             grantApplicationAccess(owner, appRole);
             var appSource = admin.source(database, appRole, appPassword);
             try (var context = context(appSource)) {
@@ -135,7 +143,7 @@ class CoursePersistenceIT {
         assertThat(rejected.maintenanceItemId()).isNotNull();
         verifyMaintenanceFlow(maintenance, teacher, teacher2, admin, rejected.maintenanceItemId());
         UUID candidateOne = publishFirst(reviews, publication, jdbc, admin, teacher, draft);
-        verifyFrozenDigest(ports, context.getBean(PublicationRecorder.class));
+        verifyFrozenDigest(ports, jdbc, draft.courseId(), candidateOne);
         UUID candidateTwo = publishUpdateWithRenames(authoring, reviews, publication, jdbc, admin, teacher, draft,
                 candidateOne);
         verifyTaxonomyAndDirectories(context, authoring, repo, jdbc, teacher, admin, draft);
@@ -314,8 +322,9 @@ class CoursePersistenceIT {
         assertThat(closed.items()).anySatisfy(item -> assertThat(item.itemId()).isEqualTo(itemId));
     }
 
-    private static void verifyFrozenDigest(CoursePortsAdapter ports, PublicationRecorder recorder) {
-        var intent = recorder.last();
+    private static void verifyFrozenDigest(CoursePortsAdapter ports, JdbcTemplate jdbc, UUID courseId,
+            UUID candidateId) {
+        var intent = searchIntent(jdbc, courseId, candidateId);
         assertThat(intent).isNotNull();
         var execution = new PublicationPort.ExecutionKey(intent.candidate(), 1L);
         var first = ports.frozenForIndex(execution);
@@ -343,7 +352,7 @@ class CoursePersistenceIT {
         long epoch = jdbc.queryForObject("SELECT publication_epoch FROM public.course WHERE id = ?", Long.class,
                 draft.courseId());
         var execution = new PublicationPort.ExecutionKey(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
-                draft.courseId(), candidateId, epoch, "digest"), 1L);
+                draft.courseId(), candidateId, epoch, publicationDigest(jdbc, candidateId)), 1L);
         var activation = publication.activateVerified(execution);
         assertThat(activation.event()).isEqualTo("FIRST_PUBLISH");
         assertThat(activation.publicationEpoch()).isEqualTo(epoch + 1);
@@ -372,7 +381,7 @@ class CoursePersistenceIT {
         long epoch = jdbc.queryForObject("SELECT publication_epoch FROM public.course WHERE id = ?", Long.class,
                 draft.courseId());
         var execution = new PublicationPort.ExecutionKey(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
-                draft.courseId(), candidateId, epoch, "digest"), 1L);
+                draft.courseId(), candidateId, epoch, publicationDigest(jdbc, candidateId)), 1L);
         var activation = publication.activateVerified(execution);
         assertThat(activation.event()).isEqualTo("UPDATE_PUBLISH");
         assertThat(activation.publicationEpoch()).isEqualTo(epoch + 1);
@@ -443,7 +452,7 @@ class CoursePersistenceIT {
         long epoch = jdbc.queryForObject("SELECT publication_epoch FROM public.course WHERE id = ?", Long.class,
                 courseId);
         var execution = new PublicationPort.ExecutionKey(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
-                courseId, candidateId, epoch, "digest"), 1L);
+                courseId, candidateId, epoch, publicationDigest(jdbc, candidateId)), 1L);
         assertThat(publication.activateVerified(execution).event()).isEqualTo("FIRST_PUBLISH");
         return courseId;
     }
@@ -628,7 +637,8 @@ class CoursePersistenceIT {
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.register(JpaIntegrationConfiguration.class, CourseRepository.class, CourseAuthoringService.class,
                 CourseReviewService.class, CourseReadService.class, CoursePublicationService.class,
-                CourseMaintenanceService.class, CoursePortsAdapter.class);
+                CourseMaintenanceService.class, CoursePortsAdapter.class, JpaRuntimeStateStore.class,
+                PostgresOutboxNotification.class, JpaOutboxStore.class, CourseIndexOutbox.class);
         context.registerBean(CourseAccountNames.class, () -> new CourseAccountNames() {
             @Override
             public Map<UUID, String> displayNames(Collection<UUID> accountIds) {
@@ -672,12 +682,10 @@ class CoursePersistenceIT {
             }
         });
         context.registerBean(MaterialPorts.CourseActivation.class, () -> targets -> Optional.of(List.of()));
-        var recorder = new PublicationRecorder();
-        context.registerBean(PublicationRecorder.class, () -> recorder);
         context.registerBean(PublicationPort.class, () -> new PublicationPort() {
             @Override
             public void register(Intent intent) {
-                recorder.record(intent);
+                throw new AssertionError("Production approval must write the outbox instead of calling register");
             }
 
             @Override
@@ -706,18 +714,6 @@ class CoursePersistenceIT {
         });
         context.refresh();
         return context;
-    }
-
-    static class PublicationRecorder {
-        private final List<PublicationPort.Intent> intents = new ArrayList<>();
-
-        void record(PublicationPort.Intent intent) {
-            intents.add(intent);
-        }
-
-        PublicationPort.Intent last() {
-            return intents.isEmpty() ? null : intents.getLast();
-        }
     }
 
     private record FlowUsers(UUID teacherId, UUID adminId, CourseSupport.Actor teacher,
@@ -835,7 +831,7 @@ class CoursePersistenceIT {
         long epoch = jdbc.queryForObject("SELECT publication_epoch FROM public.course WHERE id = ?", Long.class,
                 courseId);
         var execution = new PublicationPort.ExecutionKey(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
-                courseId, candidateId, epoch, "digest"), 1L);
+                courseId, candidateId, epoch, publicationDigest(jdbc, candidateId)), 1L);
         var activated = publication.activateVerified(execution);
         assertThat(activated.event()).isEqualTo("FIRST_PUBLISH");
         assertThat(activated.publicationEpoch()).isEqualTo(epoch + 1);
@@ -946,6 +942,37 @@ class CoursePersistenceIT {
         admin.execute("CREATE DATABASE " + database + " OWNER " + ownerRole);
     }
 
+    private static PublicationPort.Intent searchIntent(JdbcTemplate jdbc, UUID courseId, UUID candidateId) {
+        var codec = new IndexMessageCodec();
+        for (String payload : jdbc.queryForList("""
+                SELECT payload_ref FROM public.async_outbox
+                WHERE routing_key = 'course.search' AND source_id = ? ORDER BY created_at, message_id
+                """, String.class, courseId)) {
+            var envelope = new MessageEnvelope(UUID.randomUUID(), UUID.randomUUID(), MessageKind.TASK,
+                    IndexMessageCodec.SCHEMA_VERSION, "course", "course.publication", courseId, 0,
+                    candidateId, IndexMessageCodec.DESTINATION, IndexMessageCodec.COURSE_ROUTING_KEY, 1,
+                    payload, null, null);
+            PublicationPort.Intent intent = codec.decodeIntent(envelope);
+            if (intent.candidate().candidateId().equals(candidateId)) {
+                return intent;
+            }
+        }
+        throw new AssertionError("Missing course.search outbox intent for candidate " + candidateId);
+    }
+
+    private static void seedRuntimeState(JdbcTemplate owner) {
+        owner.update("""
+                INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
+                VALUES (true, 'OPEN', ?, 'course-it')
+                ON CONFLICT (singleton) DO UPDATE SET gate_state = 'OPEN', recovery_epoch = EXCLUDED.recovery_epoch
+                """, UUID.randomUUID());
+    }
+
+    private static String publicationDigest(JdbcTemplate jdbc, UUID contentId) {
+        return jdbc.queryForObject("SELECT input_digest FROM public.course_publication WHERE content_id = ?",
+                String.class, contentId);
+    }
+
     private static void grantApplicationAccess(JdbcTemplate owner, String appRole) {
         owner.execute("GRANT USAGE ON SCHEMA public TO " + appRole);
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO " + appRole);
@@ -960,7 +987,7 @@ class CoursePersistenceIT {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @EntityScan(basePackages = {"io.github.iy88.project2.course"})
+    @EntityScan(basePackages = {"io.github.iy88.project2.course", "io.github.iy88.project2.postgresql"})
     static class JpaIntegrationConfiguration {
     }
 

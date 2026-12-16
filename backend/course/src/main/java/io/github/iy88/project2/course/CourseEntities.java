@@ -451,6 +451,12 @@ class CoursePublicationEntity {
     long attempt;
     @Column(name = "failure_code")
     String failureCode;
+    @Column(name = "input_digest")
+    String inputDigest;
+    @Column(name = "index_scope")
+    String indexScope;
+    @Column(name = "receipt_checked_at")
+    Instant receiptCheckedAt;
     @Column(name = "created_at")
     Instant createdAt;
     @Column(name = "updated_at")

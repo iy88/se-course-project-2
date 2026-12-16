@@ -2,19 +2,26 @@ package io.github.iy88.project2.course;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.PublicationPort;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 class CourseReviewServiceTest {
     private final CourseRepository repo = mock(CourseRepository.class);
+    private final CourseIndexOutbox indexOutbox = mock(CourseIndexOutbox.class);
     private final CourseReviewService service = new CourseReviewService(repo, provider(null), provider(null),
-            provider(null));
+            provider(null), indexOutbox);
     private final CourseSupport.Actor teacher = new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false);
     private final CourseSupport.Actor admin = new CourseSupport.Actor(UUID.randomUUID(), "ADMIN", true);
 
@@ -98,6 +105,103 @@ class CourseReviewServiceTest {
         assertThat(course.currentPublishedContentId).isNull();
         assertThat(course.publicationEpoch).isEqualTo(4);
         assertThat(course.publicationStatus).isEqualTo("OFFLINE");
+    }
+
+    @Test
+    void approvalWritesTheCourseSearchIntentWithoutASearchProvider() {
+        UUID requestId = UUID.randomUUID();
+        UUID courseId = UUID.randomUUID();
+        UUID draftId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = courseId;
+        request.type = "FIRST_PUBLISH";
+        request.status = "OPEN";
+        request.targetRevision = 1;
+        request.applicantId = teacher.accountId();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 1;
+        course.publicationEpoch = 2;
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = draftId;
+        draft.courseId = courseId;
+        draft.kind = "DRAFT";
+        draft.revision = 1;
+        draft.name = "课程";
+        draft.intro = "介绍";
+        when(repo.request(requestId, true)).thenReturn(Optional.of(request));
+        when(repo.course(courseId, true)).thenReturn(Optional.of(course));
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.maintenanceItemByRequest(requestId)).thenReturn(Optional.empty());
+        var approval = new CourseReviewService(repo, provider(null), provider(null), provider(null),
+                indexOutbox);
+
+        approval.decide(admin, requestId, new CourseReviewService.Decision("APPROVE", null, null, false, null));
+
+        ArgumentCaptor<Object> persisted = ArgumentCaptor.forClass(Object.class);
+        verify(repo, atLeastOnce()).persist(persisted.capture());
+        CoursePublicationEntity publication = persisted.getAllValues().stream()
+                .filter(CoursePublicationEntity.class::isInstance)
+                .map(CoursePublicationEntity.class::cast).findFirst().orElseThrow();
+        ArgumentCaptor<PublicationPort.Intent> intent = ArgumentCaptor.forClass(PublicationPort.Intent.class);
+        verify(indexOutbox).recordIntent(intent.capture(), any(Instant.class));
+        assertThat(publication.status).isEqualTo("PENDING");
+        assertThat(publication.publicationEpoch).isEqualTo(2);
+        assertThat(publication.expectedPublishedContentId).isNull();
+        assertThat(publication.inputDigest).isEqualTo(intent.getValue().candidate().inputDigest());
+        assertThat(intent.getValue().candidate().subjectId()).isEqualTo(courseId);
+        assertThat(intent.getValue().candidate().candidateId()).isEqualTo(publication.contentId);
+        assertThat(intent.getValue().candidate().publicationEpoch()).isEqualTo(2);
+        assertThat(intent.getValue().expectedPublishedContentId()).isNull();
+    }
+
+    @Test
+    void offlineRetiresThePublishedScopeAndSupersedesPendingCandidates() {
+        UUID requestId = UUID.randomUUID();
+        UUID courseId = UUID.randomUUID();
+        UUID publishedId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = courseId;
+        request.type = "OFFLINE";
+        request.status = "OPEN";
+        request.targetRevision = 1;
+        request.applicantId = teacher.accountId();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.currentPublishedContentId = publishedId;
+        course.publicationEpoch = 4;
+        CoursePublicationEntity published = new CoursePublicationEntity();
+        published.contentId = publishedId;
+        published.courseId = courseId;
+        published.publicationEpoch = 3;
+        published.status = "VERIFIED";
+        published.inputDigest = "sha256:published";
+        published.indexScope = "scope-published";
+        CoursePublicationEntity pending = new CoursePublicationEntity();
+        pending.contentId = UUID.randomUUID();
+        pending.courseId = courseId;
+        pending.status = "PENDING";
+        pending.updatedAt = Instant.EPOCH;
+        when(repo.request(requestId, true)).thenReturn(Optional.of(request));
+        when(repo.course(courseId, true)).thenReturn(Optional.of(course));
+        when(repo.publications(courseId)).thenReturn(List.of(published, pending));
+        when(repo.publication(publishedId)).thenReturn(Optional.of(published));
+        when(repo.bindings(publishedId)).thenReturn(List.of());
+        when(repo.maintenanceItemByRequest(requestId)).thenReturn(Optional.empty());
+        PublicationPort searchPort = mock(PublicationPort.class);
+        var offline = new CourseReviewService(repo, provider(null), provider(null), provider(searchPort),
+                indexOutbox);
+
+        offline.decide(admin, requestId, new CourseReviewService.Decision("APPROVE", null, null, false, null));
+
+        assertThat(pending.status).isEqualTo("SUPERSEDED");
+        assertThat(published.status).isEqualTo("VERIFIED");
+        assertThat(course.currentPublishedContentId).isNull();
+        assertThat(course.publicationEpoch).isEqualTo(5);
+        verify(indexOutbox).recordPublishedCleanup(org.mockito.ArgumentMatchers.eq(published), any(Instant.class));
+        verify(searchPort).visibilityChanged();
     }
 
     @Test

@@ -49,6 +49,7 @@ class CoursePortsAdapterTest {
 
     private final CourseRepository repo = mock(CourseRepository.class);
     private final MaterialPorts materials = mock(MaterialPorts.class);
+    private final CourseIndexOutbox indexOutbox = mock(CourseIndexOutbox.class);
     private final TestNames names = new TestNames();
 
     @SuppressWarnings("unchecked")
@@ -59,11 +60,11 @@ class CoursePortsAdapterTest {
     }
 
     private CoursePortsAdapter adapter() {
-        return new CoursePortsAdapter(repo, provider(names), provider(materials), provider(null));
+        return new CoursePortsAdapter(repo, provider(names), provider(materials), provider(null), indexOutbox);
     }
 
     private CoursePortsAdapter adapterWithoutAccounts() {
-        return new CoursePortsAdapter(repo, provider(null), provider(materials), provider(null));
+        return new CoursePortsAdapter(repo, provider(null), provider(materials), provider(null), indexOutbox);
     }
 
     private static UUID id(int suffix) {
@@ -707,6 +708,7 @@ class CoursePortsAdapterTest {
         CoursePublicationEntity failed = publication(contentA, courseA, 2, null, "FAILED", 1);
         CoursePublicationEntity verified = publication(contentA, courseA, 2, null, "VERIFIED", 1);
         when(repo.publications(courseA)).thenReturn(List.of(pending, failed, verified));
+        when(repo.publication(contentA)).thenReturn(Optional.of(verified));
 
         CoursePorts.TakedownImpact impact = adapter().recheckAndApplyTakedown(materialId, null, null);
 
@@ -722,6 +724,7 @@ class CoursePortsAdapterTest {
         assertThat(pending.updatedAt).isAfter(NOW);
         assertThat(verified.status).isEqualTo("VERIFIED");
         assertThat(verified.updatedAt).isEqualTo(NOW);
+        verify(indexOutbox).recordPublishedCleanup(org.mockito.ArgumentMatchers.eq(verified), any(Instant.class));
         List<CourseSnapshotEntity> snapshots = persisted(CourseSnapshotEntity.class);
         assertThat(snapshots).singleElement().satisfies(snapshot -> {
             assertThat(snapshot.courseId).isEqualTo(courseA);
