@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,6 +33,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
+import org.springframework.context.ApplicationEvent;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.PayloadApplicationEvent;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -661,6 +666,66 @@ class IndexExecutionStoreIT {
     }
 
     @Test
+    void retiringAttemptOneScopeSupersedesAttemptTwoAndAnnouncesTheTerminalReceiptOnce() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        var listener = new RecordingListener();
+        context.addApplicationListener(listener);
+        try {
+            String digest = "sha256:pr87-retire";
+            String scope = "scope-pr87-retire";
+            var candidate = verified(store, digest, scope);
+            assertThat(listener.events).containsExactly(candidate);
+            listener.events.clear();
+
+            var retry = store.requestRetry(candidate, "pr87-retry");
+            assertThat(retry.attempt()).isEqualTo(2);
+            var second = store.claimDue().orElseThrow();
+            assertThat(second.attempt().attempt()).isEqualTo(2);
+            store.markRetryable(second, "INDEX_DEPENDENCY_UNAVAILABLE", Duration.ofSeconds(5));
+            assertThat(listener.events).isEmpty();
+
+            transactions.executeWithoutResult(status -> {
+                store.retire(new PublicationPort.RetiredScope(candidate, scope));
+                assertThat(listener.events).isEmpty();
+                status.setRollbackOnly();
+            });
+            assertThat(listener.events).isEmpty();
+            assertThat(store.lockLatestReceipt(candidate)).get()
+                    .extracting(receipt -> receipt.outcome())
+                    .isEqualTo(PublicationPort.Outcome.RETRYABLE_FAILURE);
+            assertThat(store.lockCurrentReceipt(second.attempt().key())).get()
+                    .extracting(receipt -> receipt.outcome())
+                    .isEqualTo(PublicationPort.Outcome.RETRYABLE_FAILURE);
+
+            transactions.executeWithoutResult(status -> {
+                store.retire(new PublicationPort.RetiredScope(candidate, scope));
+                assertThat(listener.events).isEmpty();
+            });
+            assertThat(listener.events).containsExactly(candidate);
+            var latest = store.lockLatestReceipt(candidate).orElseThrow();
+            assertThat(latest.execution()).isEqualTo(second.attempt().key());
+            assertThat(latest.outcome()).isEqualTo(PublicationPort.Outcome.SUPERSEDED);
+            assertThat(latest.failureCode()).isEqualTo("INDEX_SCOPE_RETIRED");
+            var current = store.lockCurrentReceipt(second.attempt().key()).orElseThrow();
+            assertThat(current).isEqualTo(latest);
+
+            assertThat(store.lockCurrentReceipt(new ExecutionKey(candidate, 1))).isEmpty();
+            var wrongDigest = new Candidate(candidate.kind(), candidate.subjectId(), candidate.candidateId(),
+                    candidate.publicationEpoch(), "sha256:pr87-wrong");
+            assertThat(store.lockLatestReceipt(wrongDigest)).isEmpty();
+            assertThat(store.lockCurrentReceipt(new ExecutionKey(wrongDigest, 2))).isEmpty();
+
+            store.retire(new PublicationPort.RetiredScope(candidate, scope));
+            assertThat(listener.events).containsExactly(candidate);
+            assertThat(store.lockLatestReceipt(candidate)).contains(latest);
+            assertThat(store.lockCurrentReceipt(second.attempt().key())).contains(current);
+        } finally {
+            context.removeApplicationListener(listener);
+        }
+    }
+
+    @Test
     void aRetryKeySharedByTwoFailedCandidatesAcceptsOnlyTheFirstContender() throws Exception {
         var store = context.getBean(IndexExecutionStore.class);
         var winner = failed(store, "sha256:key-winner");
@@ -887,6 +952,18 @@ class IndexExecutionStoreIT {
     private record OpenRetry(CountDownLatch inserted, CountDownLatch release, CompletableFuture<Integer> backend,
             Future<String> result) { }
 
+    static final class RecordingListener implements ApplicationListener<ApplicationEvent> {
+        final List<PublicationPort.Candidate> events = new ArrayList<>();
+
+        @Override
+        public void onApplicationEvent(ApplicationEvent event) {
+            if (event instanceof PayloadApplicationEvent<?> payload
+                    && payload.getPayload() instanceof PublicationPort.ReceiptAvailable receipt) {
+                events.add(receipt.candidate());
+            }
+        }
+    }
+
     private static String required(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
@@ -909,8 +986,9 @@ class IndexExecutionStoreIT {
         }
 
         @Bean
-        IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime) {
-            return new IndexExecutionStore(jdbc, clock, runtime);
+        IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime,
+                ApplicationEventPublisher events) {
+            return new IndexExecutionStore(jdbc, clock, runtime, IndexWakeSignal.NONE, events);
         }
 
         @Bean

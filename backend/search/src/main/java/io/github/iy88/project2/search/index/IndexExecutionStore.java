@@ -153,30 +153,35 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     @Transactional
     public Optional<Receipt> lockCurrentReceipt(ExecutionKey expected) {
         List<IndexAttempt> attempts = lockAttempts(expected.candidate());
-        // A retired candidate has no current receipt, and the receipt binds the whole candidate identity:
-        // an attempt or input digest that drifted belongs to another execution.
-        if (attempts.isEmpty() || isRetired(expected.candidate())) {
+        if (attempts.isEmpty()) {
             return Optional.empty();
         }
         IndexAttempt latest = attempts.getFirst();
-        if (latest.attempt() != expected.attempt()
-                || !latest.inputDigest().equals(expected.candidate().inputDigest())) {
+        // The receipt binds the whole candidate identity: an attempt that drifted belongs to another
+        // execution, and the latest input digest must still match the candidate.
+        if (latest.attempt() != expected.attempt()) {
             return Optional.empty();
         }
-        return receipt(latest);
+        return replayableReceipt(latest, expected.candidate());
     }
 
     @Override
     @Transactional
     public Optional<Receipt> lockLatestReceipt(Candidate candidate) {
         List<IndexAttempt> attempts = lockAttempts(candidate);
-        // The business transaction applies the current execution only while the candidate is active and
-        // still has the input digest that was verified.
-        if (attempts.isEmpty() || isRetired(candidate)) {
+        if (attempts.isEmpty()) {
             return Optional.empty();
         }
-        IndexAttempt latest = attempts.getFirst();
+        return replayableReceipt(attempts.getFirst(), candidate);
+    }
+
+    private Optional<Receipt> replayableReceipt(IndexAttempt latest, Candidate candidate) {
         if (!latest.inputDigest().equals(candidate.inputDigest())) {
+            return Optional.empty();
+        }
+        // A retired candidate can replay only the terminal SUPERSEDED receipt; an expired verification
+        // stays inaccessible.
+        if (isRetired(candidate) && !Outcome.SUPERSEDED.name().equals(latest.outcome())) {
             return Optional.empty();
         }
         return receipt(latest);
@@ -214,17 +219,11 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 || candidate.candidateId() == null || scope == null || scope.isBlank()) {
             throw new IllegalArgumentException("A retirement requires an exact scope and candidate identity");
         }
-        List<IndexAttempt> matches = jdbc.query("""
-                SELECT * FROM search_index_attempt
-                WHERE index_scope = ? AND kind = ? AND subject_id = ? AND candidate_id = ?
-                  AND publication_epoch = ?
-                ORDER BY attempt DESC LIMIT 1 FOR UPDATE
-                """, IndexExecutionStore::map, scope, candidate.kind().name(), candidate.subjectId(),
-                candidate.candidateId(), candidate.publicationEpoch());
-        if (matches.isEmpty()) {
-            throw new IllegalArgumentException("Retirement does not match an exact index attempt");
-        }
-        if (!matches.getFirst().inputDigest().equals(candidate.inputDigest())) {
+        List<IndexAttempt> locked = lockAttempts(candidate);
+        IndexAttempt matched = locked.stream().filter(attempt -> scope.equals(attempt.indexScope()))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException(
+                        "Retirement does not match an exact index attempt"));
+        if (!matched.inputDigest().equals(candidate.inputDigest())) {
             throw new IllegalArgumentException("Retirement input digest differs from the indexed candidate");
         }
         Instant now = clock.instant();
@@ -269,15 +268,23 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 """, scope, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
                 candidate.publicationEpoch());
         // A retired candidate must not start or keep waiting for another automatic attempt.
-        changed += jdbc.update("""
+        List<Long> superseded = jdbc.queryForList("""
                 UPDATE search_index_attempt
                 SET status = 'SUPERSEDED', outcome = 'SUPERSEDED', failure_code = 'INDEX_SCOPE_RETIRED',
                     finished_at = ?, updated_at = ?
                 WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
                   AND status IN ('PENDING', 'RETRY_WAIT')
-                """, timestamp(now), timestamp(now), candidate.kind().name(),
+                RETURNING attempt
+                """, Long.class, timestamp(now), timestamp(now), candidate.kind().name(),
                 candidate.subjectId(), candidate.candidateId(), candidate.publicationEpoch());
-        if (changed > 0) {
+        if (!superseded.isEmpty()) {
+            // The first lock query may have waited for a retry that inserted a newer attempt.
+            IndexAttempt latest = lockAttempts(candidate).getFirst();
+            if (superseded.contains(latest.attempt())) {
+                publishReceiptAfterCommit(latest.candidate());
+            }
+        }
+        if (changed > 0 || !superseded.isEmpty()) {
             wakeAfterCommit();
         }
     }

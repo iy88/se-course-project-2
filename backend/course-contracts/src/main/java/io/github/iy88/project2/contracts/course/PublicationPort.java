@@ -42,8 +42,9 @@ public interface PublicationPort {
     // Protect the checked execution from a competing attempt advance until the business transaction ends.
     Optional<Receipt> lockCurrentReceipt(ExecutionKey expected);
 
-    // Lock the candidate's current latest execution and return its receipt. Retired candidates and
-    // candidates whose input digest no longer matches have no current receipt.
+    // Lock the candidate's current latest execution and return its receipt. A candidate whose input
+    // digest no longer matches has no current receipt. A retired candidate can replay only its latest
+    // SUPERSEDED receipt; an expired verification remains inaccessible.
     Optional<Receipt> lockLatestReceipt(Candidate candidate);
 
     // Advance the searchable index revision inside the caller's business transaction. Business
