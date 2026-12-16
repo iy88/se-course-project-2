@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -18,12 +21,24 @@ import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+import io.github.iy88.project2.search.SearchProjection;
+import io.github.iy88.project2.search.index.IndexExecutionStore;
+import io.github.iy88.project2.search.index.IndexExecutor;
+import io.github.iy88.project2.search.index.IndexGenerationStore;
+import io.github.iy88.project2.search.index.IndexAttempt;
+import io.github.iy88.project2.search.index.IndexWorkScheduler;
+import io.github.iy88.project2.search.index.IndexWorker;
 import java.math.BigInteger;
+import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.env.MockEnvironment;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -171,6 +186,85 @@ class SearchMessagingTest {
                 assertThat(consumer.process(raw("qa.index.cleanup", payloadRef))).isEqualTo(DeliveryDisposition.STALE);
             }
             verifyNoInteractions(publications);
+        }
+    }
+
+    @Test
+    void wakesAfterCommittedRegisterAndRetireForAllThreeRoutesAndIsolatesWakeFailure() {
+        state(AsyncRuntimeState.GateState.OPEN, epoch);
+        var wake = mock(Runnable.class);
+        try (var consumer = new SearchMessagingConfiguration()
+                .searchMessaging(publications, runtime, wake, env)) {
+            var courseCandidate = new PublicationPort.Candidate(
+                    PublicationPort.Kind.COURSE, subject, version, 2, "input");
+            var course = new PublicationPort.Intent(courseCandidate, null, null, null);
+            var materialCandidate = new PublicationPort.Candidate(
+                    PublicationPort.Kind.MATERIAL, subject, UUID.randomUUID(), 2, "input");
+            var material = new PublicationPort.Intent(materialCandidate, null, 4L, "files");
+            var cleanup = new PublicationPort.RetiredScope(courseCandidate, "scope-2");
+
+            var order = inOrder(publications, wake);
+            assertThat(consumer.process(message(indexCodec.encode(course))))
+                    .isEqualTo(DeliveryDisposition.PROCESSED);
+            order.verify(publications).register(course);
+            order.verify(wake).run();
+            assertThat(consumer.process(message(indexCodec.encode(material))))
+                    .isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(consumer.process(message(indexCodec.encode(cleanup))))
+                    .isEqualTo(DeliveryDisposition.PROCESSED);
+            verify(publications).register(material);
+            verify(publications).retire(cleanup);
+            verify(wake, times(3)).run();
+
+            assertThat(consumer.process(message("other.route", payload("COURSE"))))
+                    .isEqualTo(DeliveryDisposition.STALE);
+            verify(wake, times(3)).run();
+
+            doThrow(new IllegalStateException("wake")).when(wake).run();
+            assertThat(consumer.process(message(indexCodec.encode(course))))
+                    .isEqualTo(DeliveryDisposition.PROCESSED);
+            verify(wake, times(4)).run();
+        }
+    }
+
+    @Test
+    void consumerReturnsWithoutWaitingForIndexExecution() throws Exception {
+        state(AsyncRuntimeState.GateState.OPEN, epoch);
+        var store = mock(IndexExecutionStore.class);
+        var executor = mock(IndexExecutor.class);
+        var generations = mock(IndexGenerationStore.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<SearchProjection> projections = mock(ObjectProvider.class);
+        var attempt = new IndexAttempt(PublicationPort.Kind.COURSE, subject, version, 2, 1, "input",
+                null, null, null, "RUNNING", null, null, null, null, null, null, null, null, null);
+        var claim = new IndexExecutionStore.Claim(attempt, epoch);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(store.claimDue()).thenReturn(Optional.of(claim), Optional.empty());
+        when(store.claimCleanup()).thenReturn(Optional.empty());
+        when(store.nextDueAt(any())).thenReturn(Optional.empty());
+        doAnswer(invocation -> {
+            entered.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("execution was not released");
+            }
+            return null;
+        }).when(executor).execute(claim);
+
+        try (var scheduler = new IndexWorkScheduler(Clock.systemUTC());
+                var pool = Executors.newSingleThreadExecutor()) {
+            var worker = new IndexWorker(store, executor, projections, generations, scheduler,
+                    Clock.systemUTC());
+            try (var consumer = new SearchMessagingConfiguration()
+                    .searchMessaging(publications, runtime, worker::wake, env)) {
+                var candidate = new PublicationPort.Candidate(
+                        PublicationPort.Kind.COURSE, subject, version, 2, "input");
+                var future = pool.submit(() -> consumer.process(
+                        message(indexCodec.encode(new PublicationPort.Intent(candidate, null, null, null)))));
+                assertThat(future.get(2, TimeUnit.SECONDS)).isEqualTo(DeliveryDisposition.PROCESSED);
+                assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
+                release.countDown();
+            }
         }
     }
 

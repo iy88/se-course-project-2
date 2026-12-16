@@ -1,5 +1,6 @@
 package io.github.iy88.project2.contracts.course;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -21,6 +22,17 @@ public interface PublicationPort {
     record Receipt(ExecutionKey execution, Outcome outcome, Verification verification, String failureCode) { }
 
     record RetiredScope(Candidate candidate, String scope) { }
+
+    /**
+     * Advisory post-commit wake published inside the same application after a durable receipt is
+     * recorded for the stable candidate. Listeners must open their own transaction and replay
+     * {@link #lockLatestReceipt(Candidate)} before applying any change.
+     */
+    record ReceiptAvailable(Candidate candidate) {
+        public ReceiptAvailable {
+            Objects.requireNonNull(candidate, "candidate");
+        }
+    }
 
     // Register alongside the caller's business write; no remote call occurs here.
     void register(Intent intent);

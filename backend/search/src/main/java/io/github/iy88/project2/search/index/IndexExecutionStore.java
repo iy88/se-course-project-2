@@ -12,9 +12,11 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,18 +31,27 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final RuntimeStateStore runtime;
+    private final IndexWakeSignal scheduler;
+    private final ApplicationEventPublisher events;
 
     public IndexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime) {
-        this.jdbc = jdbc;
-        this.clock = clock;
-        this.runtime = runtime;
+        this(jdbc, clock, runtime, IndexWakeSignal.NONE, null);
+    }
+
+    public IndexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime,
+            IndexWakeSignal scheduler, ApplicationEventPublisher events) {
+        this.jdbc = Objects.requireNonNull(jdbc);
+        this.clock = Objects.requireNonNull(clock);
+        this.runtime = Objects.requireNonNull(runtime);
+        this.scheduler = scheduler == null ? IndexWakeSignal.NONE : scheduler;
+        this.events = events;
     }
 
     @Override
     @Transactional
     public void register(Intent intent) {
         Candidate candidate = intent.candidate();
-        jdbc.update("""
+        int inserted = jdbc.update("""
                 INSERT INTO search_index_attempt
                 (kind, subject_id, candidate_id, publication_epoch, attempt, input_digest,
                  expected_published_content_id, source_revision, file_set_fingerprint, status,
@@ -56,6 +67,9 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 intent.sourceRevision(), intent.fileSetFingerprint(), timestamp(clock.instant()),
                 timestamp(clock.instant()), timestamp(clock.instant()), candidate.kind().name(),
                 candidate.subjectId(), candidate.candidateId(), candidate.publicationEpoch());
+        if (inserted > 0) {
+            wakeAfterCommit();
+        }
     }
 
     @Override
@@ -88,6 +102,7 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
             if (!active) {
                 insertAttempt(current, accepted, "PENDING", clock.instant());
             }
+            wakeAfterCommit();
             return new ExecutionKey(current.candidate(), accepted);
         }
         return recordedRetry(idempotencyKey).filter(key -> sameIdentity(key.candidate(), candidate))
@@ -212,13 +227,14 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
         if (!matches.getFirst().inputDigest().equals(candidate.inputDigest())) {
             throw new IllegalArgumentException("Retirement input digest differs from the indexed candidate");
         }
-        jdbc.update("""
+        Instant now = clock.instant();
+        int changed = jdbc.update("""
                 INSERT INTO search_scope_retirement
                 (index_scope, kind, subject_id, candidate_id, publication_epoch, retired_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (index_scope) DO NOTHING
                 """, scope, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
-                candidate.publicationEpoch(), timestamp(clock.instant()));
+                candidate.publicationEpoch(), timestamp(now));
         ScopeIdentity recorded = jdbc.query("""
                 SELECT kind, subject_id, candidate_id, publication_epoch
                 FROM search_scope_retirement WHERE index_scope = ?
@@ -228,14 +244,14 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
         if (!recorded.matches(candidate)) {
             throw new IllegalArgumentException("Retirement identity differs from the recorded scope");
         }
-        jdbc.update("""
+        changed += jdbc.update("""
                 INSERT INTO search_index_cleanup
                 (index_scope, kind, subject_id, candidate_id, publication_epoch, status,
                  cleanup_attempt, next_attempt_at)
                 VALUES (?, ?, ?, ?, ?, 'PENDING', 1, ?)
                 ON CONFLICT (index_scope) DO NOTHING
                 """, scope, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
-                candidate.publicationEpoch(), timestamp(clock.instant()));
+                candidate.publicationEpoch(), timestamp(now));
         ScopeIdentity cleanup = jdbc.query("""
                 SELECT kind, subject_id, candidate_id, publication_epoch
                 FROM search_index_cleanup WHERE index_scope = ?
@@ -245,28 +261,25 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
         if (!cleanup.matches(candidate)) {
             throw new IllegalArgumentException("Cleanup identity differs from the retired scope");
         }
-        jdbc.update("""
-                UPDATE search_index_cleanup
-                SET status = CASE WHEN status = 'FAILED' THEN 'PENDING' ELSE status END,
-                    failure_code = CASE WHEN status = 'FAILED' THEN NULL ELSE failure_code END,
-                    next_attempt_at = CASE WHEN status = 'FAILED' THEN ? ELSE next_attempt_at END,
-                    updated_at = ?
-                WHERE index_scope = ? AND status <> 'DONE'
-                """, timestamp(clock.instant()), timestamp(clock.instant()), scope);
-        jdbc.update("""
+        // Replaying retirement must not reopen a failed cleanup, pull its retry forward, or refresh
+        // the lease timestamp of a running cleanup.
+        changed += jdbc.update("""
                 DELETE FROM search_active_scope WHERE index_scope = ? AND subject_kind = ? AND subject_id = ?
                   AND candidate_id = ? AND publication_epoch = ?
                 """, scope, candidate.kind().name(), candidate.subjectId(), candidate.candidateId(),
                 candidate.publicationEpoch());
         // A retired candidate must not start or keep waiting for another automatic attempt.
-        jdbc.update("""
+        changed += jdbc.update("""
                 UPDATE search_index_attempt
                 SET status = 'SUPERSEDED', outcome = 'SUPERSEDED', failure_code = 'INDEX_SCOPE_RETIRED',
                     finished_at = ?, updated_at = ?
                 WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
                   AND status IN ('PENDING', 'RETRY_WAIT')
-                """, timestamp(clock.instant()), timestamp(clock.instant()), candidate.kind().name(),
+                """, timestamp(now), timestamp(now), candidate.kind().name(),
                 candidate.subjectId(), candidate.candidateId(), candidate.publicationEpoch());
+        if (changed > 0) {
+            wakeAfterCommit();
+        }
     }
 
     @Transactional
@@ -320,8 +333,11 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
 
     private Optional<IndexAttempt> reclaimInterrupted(IndexAttempt selected, Instant now) {
         if (selected.attempt() >= MAX_ATTEMPTS) {
-            terminal(selected, selected.status(), "FAILED", "RETRIES_EXHAUSTED",
+            int updated = terminal(selected, selected.status(), "FAILED", "RETRIES_EXHAUSTED",
                     "INDEX_EXECUTION_INTERRUPTED");
+            if (updated > 0) {
+                publishReceiptAfterCommit(selected.candidate());
+            }
             return Optional.empty();
         }
         long attempt = selected.attempt() + 1;
@@ -414,6 +430,7 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 """, attempt.kind().name(), attempt.subjectId(), attempt.candidateId(),
                 attempt.publicationEpoch(), attempt.attempt(), verification.modelGeneration(),
                 verification.vectorDimensions(), verification.indexScope(), timestamp(clock.instant()));
+        publishReceiptAfterCommit(attempt.candidate());
         return true;
     }
 
@@ -423,34 +440,47 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
         if (!isCurrentRecovery(claim.recoveryEpoch())) {
             return;
         }
-        jdbc.update("""
+        Instant now = clock.instant();
+        Instant next = now.plus(delay);
+        int updated = jdbc.update("""
                 UPDATE search_index_attempt
                 SET status = 'RETRY_WAIT', outcome = 'RETRYABLE_FAILURE', failure_code = ?,
                     next_attempt_at = ?, finished_at = ?, updated_at = ?
                 WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ? AND attempt = ?
                   AND status = 'RUNNING'
-                """, failureCode, timestamp(clock.instant().plus(delay)), timestamp(clock.instant()),
-                timestamp(clock.instant()), attempt.kind().name(), attempt.subjectId(), attempt.candidateId(),
+                """, failureCode, timestamp(next), timestamp(now),
+                timestamp(now), attempt.kind().name(), attempt.subjectId(), attempt.candidateId(),
                 attempt.publicationEpoch(), attempt.attempt());
+        if (updated > 0) {
+            // Q-03 keeps domain receipt wakeups terminal-only; retryable failures are resumed by the
+            // deadline wake scheduled at next_attempt_at.
+            wakeAtAfterCommit(next);
+        }
     }
 
     @Transactional
     public void markExhausted(Claim claim, String failureCode) {
         if (isCurrentRecovery(claim.recoveryEpoch())) {
-            terminal(claim.attempt(), "RUNNING", "FAILED", "RETRIES_EXHAUSTED", failureCode);
+            int updated = terminal(claim.attempt(), "RUNNING", "FAILED", "RETRIES_EXHAUSTED", failureCode);
+            if (updated > 0) {
+                publishReceiptAfterCommit(claim.attempt().candidate());
+            }
         }
     }
 
     @Transactional
     public void markSuperseded(Claim claim, String failureCode) {
         if (isCurrentRecovery(claim.recoveryEpoch())) {
-            terminal(claim.attempt(), "RUNNING", "SUPERSEDED", "SUPERSEDED", failureCode);
+            int updated = terminal(claim.attempt(), "RUNNING", "SUPERSEDED", "SUPERSEDED", failureCode);
+            if (updated > 0) {
+                publishReceiptAfterCommit(claim.attempt().candidate());
+            }
         }
     }
 
-    private void terminal(IndexAttempt attempt, String expectedStatus, String status, String outcome,
+    private int terminal(IndexAttempt attempt, String expectedStatus, String status, String outcome,
             String failureCode) {
-        jdbc.update("""
+        return jdbc.update("""
                 UPDATE search_index_attempt
                 SET status = ?, outcome = ?, failure_code = ?, finished_at = ?, updated_at = ?
                 WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ? AND attempt = ?
@@ -549,7 +579,7 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
 
     @Transactional
     public void enqueueCleanup(IndexAttempt attempt, String scope) {
-        jdbc.update("""
+        int inserted = jdbc.update("""
                 INSERT INTO search_index_cleanup
                 (index_scope, kind, subject_id, candidate_id, publication_epoch, status,
                  cleanup_attempt, next_attempt_at)
@@ -557,6 +587,9 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
                 ON CONFLICT (index_scope) DO NOTHING
                 """, scope, attempt.kind().name(), attempt.subjectId(), attempt.candidateId(),
                 attempt.publicationEpoch(), timestamp(clock.instant()));
+        if (inserted > 0) {
+            wakeAfterCommit();
+        }
     }
 
     @Transactional
@@ -630,13 +663,78 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
         if (!isCurrentRecovery(cleanup.recoveryEpoch())) {
             return;
         }
-        jdbc.update("""
+        Instant now = clock.instant();
+        Instant next = success ? null : now.plusSeconds(30);
+        int updated = jdbc.update("""
                 UPDATE search_index_cleanup
                 SET status = ?, failure_code = ?, next_attempt_at = ?, updated_at = ?
                 WHERE index_scope = ? AND cleanup_attempt = ? AND status = 'RUNNING'
                 """, success ? "DONE" : "FAILED", failureCode,
-                success ? null : timestamp(clock.instant().plusSeconds(30)), timestamp(clock.instant()),
+                next == null ? null : timestamp(next), timestamp(now),
                 cleanup.scope(), cleanup.cleanupAttempt());
+        if (updated > 0 && next != null) {
+            wakeAtAfterCommit(next);
+        }
+    }
+
+    /** Earliest persisted attempt or cleanup deadline strictly after the supplied cutoff. */
+    @Transactional(readOnly = true)
+    public Optional<Instant> nextDueAt(Instant cutoff) {
+        Objects.requireNonNull(cutoff, "cutoff");
+        double staleSeconds = STALE_RUNNING_AFTER.toSeconds();
+        return jdbc.query("""
+                SELECT due_at FROM (
+                    SELECT a.next_attempt_at AS due_at
+                    FROM public.search_index_attempt a
+                    WHERE a.status IN ('PENDING', 'RETRY_WAIT') AND a.next_attempt_at IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM public.search_scope_retirement retired
+                                      WHERE retired.kind = a.kind AND retired.subject_id = a.subject_id
+                                        AND retired.candidate_id = a.candidate_id
+                                        AND retired.publication_epoch = a.publication_epoch)
+                      AND NOT EXISTS (SELECT 1 FROM public.search_index_attempt later
+                                      WHERE later.kind = a.kind AND later.subject_id = a.subject_id
+                                        AND later.candidate_id = a.candidate_id
+                                        AND later.publication_epoch = a.publication_epoch
+                                        AND later.attempt > a.attempt)
+                    UNION ALL
+                    SELECT a.started_at + (CAST(? AS double precision) * interval '1 second')
+                    FROM public.search_index_attempt a
+                    WHERE a.status = 'RUNNING' AND a.started_at IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM public.search_index_attempt later
+                                      WHERE later.kind = a.kind AND later.subject_id = a.subject_id
+                                        AND later.candidate_id = a.candidate_id
+                                        AND later.publication_epoch = a.publication_epoch
+                                        AND later.attempt > a.attempt)
+                    UNION ALL
+                    SELECT c.next_attempt_at
+                    FROM public.search_index_cleanup c
+                    WHERE c.status IN ('PENDING', 'FAILED') AND c.next_attempt_at IS NOT NULL
+                    UNION ALL
+                    SELECT c.updated_at + (CAST(? AS double precision) * interval '1 second')
+                    FROM public.search_index_cleanup c
+                    WHERE c.status = 'RUNNING'
+                ) due
+                WHERE due_at > ?
+                ORDER BY due_at ASC
+                LIMIT 1
+                """, (row, index) -> row.getTimestamp(1).toInstant(), staleSeconds,
+                (double) STALE_CLEANUP_AFTER.toSeconds(), timestamp(cutoff)).stream().findFirst();
+    }
+
+    private void wakeAfterCommit() {
+        IndexPostCommit.run("index wake", scheduler::wake);
+    }
+
+    private void wakeAtAfterCommit(Instant dueAt) {
+        IndexPostCommit.run("index wake schedule", () -> scheduler.wakeAt(dueAt));
+    }
+
+    private void publishReceiptAfterCommit(Candidate candidate) {
+        if (events == null) {
+            return;
+        }
+        var event = new PublicationPort.ReceiptAvailable(candidate);
+        IndexPostCommit.run("receipt event", () -> events.publishEvent(event));
     }
 
     private Optional<Receipt> receipt(IndexAttempt attempt) {

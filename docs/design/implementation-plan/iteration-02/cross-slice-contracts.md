@@ -28,15 +28,15 @@
 
 ## 索引任务、发布与检索资格
 
-- **索引意图与执行尝试分开。** 01／02 审核通过在业务事务内登记索引意图和 Outbox，交 03 `{kind,subjectId,candidateId,publicationEpoch,inputDigest}`；课程另给 `expectedPublishedContentId`，资料另给 `sourceRevision,fileSetFingerprint`。意图不由业务方分配执行 attempt；03 领取后记录和推进 attempt，并固定该次执行的模型代；回执中的模型代必须与可激活代一致。执行及回执沿用 [共用夹具](contract-fixtures.md)。不在业务事务内查 ES 或调用模型。
-- **应用回执必须查实际当前 attempt。** 03 提供本地执行状态 `{候选身份,attempt,outcome,indexScope?}`，01／02 使用同库事务核对该状态与业务发布代、候选和指针；核对与尝试推进以同一执行身份串行或作原子条件比较；核对失败不应用回执。不能从最后到达的消息推断当前 attempt。人工重试由 01／02 验权、确认业务候选仍有效，再把候选身份与现有幂等键交 03；同键复用受理结果，不并起新执行。核验成功但业务资格有冲突，业务方拒绝切换并交还未激活 scope 清理，不按暂态索引失败重试。
+- **索引意图与执行尝试分开。** 01／02 审核通过在业务事务内登记索引意图和 Outbox，交 03 `{kind,subjectId,candidateId,publicationEpoch,inputDigest}`；课程另给 `expectedPublishedContentId`，资料另给 `sourceRevision,fileSetFingerprint`。意图不由业务方分配执行 attempt；03 领取后记录和推进 attempt，并固定该次执行的模型代；回执中的模型代必须与可激活代一致。执行及回执沿用 [共用夹具](contract-fixtures.md)。不在业务事务内查 ES 或调用模型。提交后的 `register`/`retire` 只异步唤醒 03 的索引 worker，消费线程不等待模型或索引写入；自动重试按到期时间调度，低频对账仅用于启动、丢失唤醒和失败恢复。
+- **应用回执必须查实际当前 attempt。** 03 提供本地执行状态 `{候选身份,attempt,outcome,indexScope?}`，01／02 使用同库事务核对该状态与业务发布代、候选和指针；核对与尝试推进以同一执行身份串行或作原子条件比较；核对失败不应用回执。不能从最后到达的消息推断当前 attempt。03 在持久回执提交后通过应用内 Spring 应用事件 `PublicationPort.ReceiptAvailable(Candidate)` 建议性唤醒 01／02；该事件不新增消息契约、不跨领域写表，监听器必须在自己的新事务中重放 `lockLatestReceipt(Candidate)` 并复核后应用，监听失败不影响索引提交与调度。人工重试由 01／02 验权、确认业务候选仍有效，再把候选身份与现有幂等键交 03；同键复用受理结果，不并起新执行。核验成功但业务资格有冲突，业务方拒绝切换并交还未激活 scope 清理，不按暂态索引失败重试。
 - **冻结构建不授予搜索资格。** 01 按候选提供课程详情、稳定章／节 ID、标题与正文、目录修订及输入摘要。02 复用 [KD-03 冻结读取](../../detailed-design/key-designs/KD-03-资料提取检索资格与访问事件.md) 交提取代、指纹、完整稳定块及有权展示的定位。03 从 01 节正文及 02 冻结块生成[检索切片](../../detailed-design/key-designs/课程与关联资料混合检索.md#检索切片)，不改写源块；切片实现和参数由 03 单独维护。没有已上线课程绑定不妨碍资料构建、核验和激活；否则新资料与首发课程互相等待。实际搜索仍要求有效上线节绑定。
 - **公开标签选项。** 课程目录提供 `PublicCourseTagPort`，从当前公开上线课程使用的有效标签计算分类范围内的分页投影。#81 的搜索界面及 #85 的公开标签交付共同使用此契约。读取发布事务已提交生效的目录名称。HTTP 层将 `DirectoryEntry.id` 映射为 `tagId`；搜索筛选继续传稳定 ID。
 
 - **召回与输出都用当前资格。** 01 批量提供课程 `{courseId,contentId,publicationEpoch,firstPublishedAt,categoryId?,tagIds}`、当前目录名称，以及实际上线节绑定 `{bindingId,courseId,contentId,sectionId,materialId}`；02 批量提供活动资料 `{materialId,materialVersionId,sourceRevision,publicationEpoch,fileSetFingerprint}` 及允许展示的名称、定位。03 建榜时合并各自资格与活动索引 scope，召回前限定条件，建榜发布前按同样身份和筛选复核。命中同版排名不按页重查：01／02 在所有影响线上结果的事务内调用 `PublicationPort.visibilityChanged()`；03 每次查 PG 版本，按身份隔离缓存。一料可反查多课；课程级绑定、草稿、旧版不进入资料搜索，匿名不读私有分支。空集合与查询失败须区分，非空搜索的必要资格读取失败仍为 500。
 - **退役由业务登记，清理由 03 执行。** 01／02 切换或下线时在同一业务事务登记需清理的准确 scope／来源身份和发布代。03 只处理该身份，清理前复核不再活动且不可激活，不按整个 courseId／materialId 删除。重播或迟到清理不删新上线或仍可激活的重建投影，不负责 OSS 清理。
 
-验收：attempt 1 迟到而 attempt 2 已开始，不应用旧回执；尚无绑定的资料可激活但搜不到，课程上线有效节绑定后可搜，无需重算资料向量。A/B 当前绑定、C 只有草稿时只归 A/B；版本变化不复用旧绑定。
+验收：真实 RabbitMQ 投递后无需人工扫描即自动执行，三路均生效，重复投递只执行一次，延迟重试按到期时间执行且不提前；attempt 1 迟到而 attempt 2 已开始，不应用旧回执；持久回执事件仅在提交后发出并可重放最新回执，监听异常被隔离；尚无绑定的资料可激活但搜不到，课程上线有效节绑定后可搜，无需重算资料向量。A/B 当前绑定、C 只有草稿时只归 A/B；版本变化不复用旧绑定。
 
 ## 阅读、组件与站内链接
 
@@ -58,7 +58,7 @@
 
 03 保有实际出站的权威事实，给 04 只读查询；过滤 `{from,to,model?,purpose?,outcome?}` 使用半开时间窗，明细按 `startedAt DESC,callId DESC`，同一 callId 一条。04 管管理员授权与 ST-06／ST-07 对外格式；03 的 `ModelUsagePort.summarize(Filter)` 在一次一致性读取中返回 `asOf`、全窗口合计和按 `(provider, model)` 分组，不以当前页代替汇总。调用者若要模型下拉选项，用同一时窗但不带模型筛选的汇总。ST-07 继续分页；两次 HTTP 查询各自报告读取时点，不承诺跨请求同一快照。PREPARED 仅计独立 `prepared`，不计入已发送或用量；重试是具有 `retryOfCallId` 的实际出站，结果不明与用量未知分别计数。没有已知值的 Token 合计为 null，空窗口的请求计数为 0、分组为空；依赖错误不返回空汇总。已出站但本地拒绝向量的请求仍保存供应商用量，重试另计；未发送的授权、MQ 重播或已有向量命中不新增调用。未知数值不补零，查询失败不伪装成空，端口不传原文、密钥、向量或原始错误。沿用 [共用 Token 字段](00-public-contract.md#9-模型调用用量契约)及 [04 的 ST-06／ST-07 接口约定](04-learning-and-feedback.md#管理端模型用量)。
 
-索引交接按[Q-03](../../decisions/questions/Q-03-索引消息负载格式与投递交接.md)核对三路公共编解码、自动投递归属、lockLatestReceipt 最新尝试及 visibilityChanged 同事务失效。
+索引交接按[Q-03](../../decisions/questions/Q-03-索引消息负载格式与投递交接.md)核对三路公共编解码、自动投递归属、提交后异步唤醒与到期调度、lockLatestReceipt 最新尝试、持久回执事件重放及 visibilityChanged 同事务失效。
 
 ## 学习记录标题与统计趋势
 

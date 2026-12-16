@@ -101,7 +101,7 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 | `SESSION_ENTRY_SIGNING_KEY`、`ACCOUNT_VERIFICATION_KEY`、`SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` | 后端启动必填。使用独立生成的密钥及有效的会话时间。 |
 | `OSS_REGION`、`OSS_ENDPOINT`、`OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`、`OSS_MATERIAL_BUCKET`、`OSS_PREFIX` | 后端启动必填。头像存储使用配置的存储桶与路径前缀。 |
 | `SMTP_CONNECTION_TIMEOUT_MS`、`SMTP_READ_TIMEOUT_MS`、`SMTP_WRITE_TIMEOUT_MS` | 后端启动必填。分别限制 SMTP 建连、读取和写入时间。 |
-| `SEARCH_INDEX_SCAN_INTERVAL_MS`、`PAGINATION_MAX_ITEMS` | 后端启动必填。分别控制索引任务扫描间隔和单页结果上限。 |
+| `SEARCH_INDEX_SCAN_INTERVAL_MS`、`PAGINATION_MAX_ITEMS` | 后端启动必填。分别控制索引任务兜底扫描间隔（毫秒）和单页结果上限。新索引任务由消息唤醒，自动重试按到期时间调度。 |
 | `APP_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
 
 后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `APP_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。

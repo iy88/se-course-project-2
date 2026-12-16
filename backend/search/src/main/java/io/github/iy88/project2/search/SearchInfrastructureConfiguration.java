@@ -19,6 +19,7 @@ import io.github.iy88.project2.search.index.GenerationRolloverStore;
 import io.github.iy88.project2.search.index.IndexExecutionStore;
 import io.github.iy88.project2.search.index.IndexExecutor;
 import io.github.iy88.project2.search.index.IndexGenerationStore;
+import io.github.iy88.project2.search.index.IndexWorkScheduler;
 import io.github.iy88.project2.search.index.IndexWorker;
 import io.github.iy88.project2.search.index.ProjectionWriter;
 import io.github.iy88.project2.search.index.SnapshotStore;
@@ -30,6 +31,7 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -57,8 +59,14 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
-    IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime) {
-        return new IndexExecutionStore(jdbc, clock, runtime);
+    IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime,
+            IndexWorkScheduler scheduler, ApplicationEventPublisher events) {
+        return new IndexExecutionStore(jdbc, clock, runtime, scheduler, events);
+    }
+
+    @Bean(destroyMethod = "close")
+    IndexWorkScheduler indexWorkScheduler(Clock clock) {
+        return new IndexWorkScheduler(clock);
     }
 
     @Bean
@@ -105,8 +113,9 @@ public class SearchInfrastructureConfiguration {
 
     @Bean
     IndexWorker indexWorker(IndexExecutionStore store, IndexExecutor executor,
-            ObjectProvider<SearchProjection> projections, IndexGenerationStore generations) {
-        return new IndexWorker(store, executor, projections, generations);
+            ObjectProvider<SearchProjection> projections, IndexGenerationStore generations,
+            IndexWorkScheduler scheduler, Clock clock) {
+        return new IndexWorker(store, executor, projections, generations, scheduler, clock);
     }
 
     @Bean

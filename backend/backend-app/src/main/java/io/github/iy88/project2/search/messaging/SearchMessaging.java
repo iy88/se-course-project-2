@@ -33,13 +33,20 @@ public final class SearchMessaging implements AutoCloseable {
     private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
     private final IndexMessageCodec indexCodec = new IndexMessageCodec();
     private final RabbitPushConsumer consumer;
+    private final Runnable wake;
     private final List<SimpleMessageListenerContainer> containers = new java.util.ArrayList<>(3);
     private boolean started;
 
     public SearchMessaging(PublicationPort publications, RuntimeStateStore runtime,
             CachingConnectionFactory connection) {
+        this(publications, runtime, connection, () -> { });
+    }
+
+    public SearchMessaging(PublicationPort publications, RuntimeStateStore runtime,
+            CachingConnectionFactory connection, Runnable wake) {
         this.publications = publications;
         this.runtime = runtime;
+        this.wake = Objects.requireNonNull(wake);
         consumer = new RabbitPushConsumer(connection);
     }
 
@@ -116,6 +123,7 @@ public final class SearchMessaging implements AutoCloseable {
             } else {
                 publications.register(indexCodec.decodeIntent(envelope));
             }
+            wakeAfterCommit();
             return Settlement.PROCESSED;
         } catch (IllegalArgumentException invalid) {
             return Settlement.malformed(
@@ -123,6 +131,16 @@ public final class SearchMessaging implements AutoCloseable {
         } catch (RuntimeException failure) {
             LOG.warn("Index intent delivery will retry ({})", failure.getClass().getSimpleName());
             return Settlement.DEFERRED;
+        }
+    }
+
+    private void wakeAfterCommit() {
+        try {
+            // The publication transaction has already committed; waking only signals the worker
+            // scheduler so this consumer thread never waits for Embedding or Elasticsearch.
+            wake.run();
+        } catch (RuntimeException failure) {
+            LOG.warn("Index worker wake failed ({})", failure.getClass().getSimpleName());
         }
     }
 

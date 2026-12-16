@@ -40,13 +40,13 @@
 | 草稿保存/送审 | 保存唯一草稿；申请 OPEN 绑定冻结候选及当时修订 | 旧版照常；首次不可见 |
 | 批准 | 申请 APPROVED，并同事务登记发布意图；独立 coursePublicationStatus 为 PENDING_PUBLICATION | 未切换，批准不等于发布 |
 | 核验成功 | 比较当前候选、尝试、全库代、输入摘要、发布代及预期旧指针；事务内复核资料资格和目录冲突，更新目录、指针、发布快照及发布代 | 仅切换后新版进入详情/发现/检索 |
-| 暂态失败或耗尽 | 后台有界退避，耗尽标 FAILED；管理员重试相同有效候选，每候选同时只一个活跃执行；首次尝试之外自动重试最多 3 次，分别在前一次失败后等待 5／30／120 秒 | 首发仍不见，更新仍见旧版 |
+| 暂态失败或耗尽 | 后台按到期时间有界退避，耗尽标 FAILED；管理员重试相同有效候选，每候选同时只一个活跃执行；首次尝试之外自动重试最多 3 次，分别在前一次失败后等待 5／30／120 秒 | 首发仍不见，更新仍见旧版 |
 | 目标过期/内容或目录冲突 | 不用重试替代重送审；业务冲突可读可定位 | 无部分发布 |
 | 实际下线/级联 | 持同一课程锁清指针、递增 publicationEpoch、作废候选 SUPERSEDED、同事务写清理意图 | 数据资格立即失效，ES/OSS 清理异步；迟到 worker 不能复活 |
 
 资料版本遵循 KD-02/KD-03；活动版 AVAILABLE，替换后 SUPERSEDED，撤下 OFF_SHELF。提取 READY 且文件指纹相同只是开始发布的前置条件，不等于生效。任务结果不能复用旧 sourceRevision、提取指纹或已失效 scope。撤下事务在相关资料/版本锁下按稳定顺序锁受影响课程并复核影响指纹，通过课程事务端口完成课程下线。课程激活调用 02 的[资料锁内复核端口](cross-slice-contracts.md#课程激活的资料复核)，通过后才锁课并复核候选、切换指针。发布事务相同锁序：目录（按 ID）、资料、版本、课程、课程内容；外部调用都在事务外。
 
-索引消息遵循[Q-03](../../decisions/questions/Q-03-索引消息负载格式与投递交接.md)。生产方用 IndexMessageCodec 将 Intent 或 RetiredScope 编码为固定路由及平铺 payloadRef。
+索引消息遵循[Q-03](../../decisions/questions/Q-03-索引消息负载格式与投递交接.md)。生产方用 IndexMessageCodec 将 Intent 或 RetiredScope 编码为固定路由及平铺 payloadRef。消费方在 `register`/`retire` 提交后异步唤醒索引 worker，消费线程不等待模型或索引写入；自动重试按持久化到期时间调度，低频对账只负责启动、丢失唤醒和失败恢复。持久回执提交后，03 通过应用内 Spring 事件 `PublicationPort.ReceiptAvailable(Candidate)` 建议性唤醒 01/02；监听器在自己的新事务中重放 `lockLatestReceipt(Candidate)` 后应用，不新增消息路由，不跨领域写表。
 
 ## 关键词排名快照
 

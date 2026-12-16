@@ -215,6 +215,51 @@ class IndexExecutionStoreIT {
     }
 
     @Test
+    void aDuplicateRetirementDoesNotReopenFailedCleanupOrRefreshARunningLease() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var jdbc = context.getBean(JdbcTemplate.class);
+        var failedCandidate = verified(store, "sha256:retire-failed", "scope-retire-failed");
+        store.retire(new PublicationPort.RetiredScope(failedCandidate, "scope-retire-failed"));
+        var failedCleanup = store.claimCleanup().orElseThrow();
+        store.finishCleanup(failedCleanup, false, "INDEX_CLEANUP_FAILED");
+        Instant failedNext = cleanupNextAttemptAt(jdbc, "scope-retire-failed");
+        Instant failedUpdated = cleanupUpdatedAt(jdbc, "scope-retire-failed");
+
+        clock.advance(Duration.ofSeconds(5));
+        store.retire(new PublicationPort.RetiredScope(failedCandidate, "scope-retire-failed"));
+
+        assertThat(cleanupStatus("scope-retire-failed")).isEqualTo("FAILED");
+        assertThat(jdbc.queryForObject(
+                "SELECT failure_code FROM search_index_cleanup WHERE index_scope = ?",
+                String.class, "scope-retire-failed")).isEqualTo("INDEX_CLEANUP_FAILED");
+        assertThat(cleanupNextAttemptAt(jdbc, "scope-retire-failed")).isEqualTo(failedNext);
+        assertThat(cleanupUpdatedAt(jdbc, "scope-retire-failed")).isEqualTo(failedUpdated);
+        assertThat(store.claimCleanup()).isEmpty();
+        clock.advance(Duration.ofSeconds(25));
+        var failedRetry = store.claimCleanup().orElseThrow();
+        assertThat(failedRetry.scope()).isEqualTo("scope-retire-failed");
+        store.finishCleanup(failedRetry, true, null);
+
+        var runningCandidate = verified(store, "sha256:retire-running", "scope-retire-running");
+        store.retire(new PublicationPort.RetiredScope(runningCandidate, "scope-retire-running"));
+        var running = store.claimCleanup().orElseThrow();
+        assertThat(running.scope()).isEqualTo("scope-retire-running");
+        Instant runningUpdated = cleanupUpdatedAt(jdbc, "scope-retire-running");
+
+        clock.advance(Duration.ofMinutes(14));
+        store.retire(new PublicationPort.RetiredScope(runningCandidate, "scope-retire-running"));
+
+        assertThat(cleanupStatus("scope-retire-running")).isEqualTo("RUNNING");
+        assertThat(cleanupUpdatedAt(jdbc, "scope-retire-running")).isEqualTo(runningUpdated);
+        assertThat(store.claimCleanup()).isEmpty();
+        clock.advance(Duration.ofMinutes(2));
+        var recovered = store.claimCleanup().orElseThrow();
+        assertThat(recovered.scope()).isEqualTo("scope-retire-running");
+        assertThat(recovered.cleanupAttempt()).isEqualTo(3);
+        store.finishCleanup(recovered, true, null);
+    }
+
+    @Test
     void aLateReceiptCannotApplyAfterANewerAttemptExists() {
         var store = context.getBean(IndexExecutionStore.class);
         UUID courseId = UUID.randomUUID();
@@ -283,6 +328,34 @@ class IndexExecutionStoreIT {
         assertThat(context.getBean(JdbcTemplate.class).queryForObject(
                 "SELECT status FROM search_index_cleanup WHERE index_scope = ?",
                 String.class, "scope-cleanup")).isEqualTo("DONE");
+    }
+
+    @Test
+    void nextDueAtTracksAttemptBackoffStaleRecoveryAndCleanupRetry() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = course("sha256:next-due");
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        assertThat(store.nextDueAt(clock.instant())).isEmpty();
+        var claim = store.claimDue().orElseThrow();
+        assertThat(store.nextDueAt(clock.instant())).contains(clock.instant().plus(Duration.ofMinutes(15)));
+
+        store.markRetryable(claim, "INDEX_DEPENDENCY_UNAVAILABLE", Duration.ofSeconds(5));
+        assertThat(store.nextDueAt(clock.instant())).contains(clock.instant().plus(Duration.ofSeconds(5)));
+        clock.advance(Duration.ofSeconds(5));
+        var second = store.claimDue().orElseThrow();
+        store.markExhausted(second, "INDEX_DEPENDENCY_UNAVAILABLE");
+        assertThat(store.nextDueAt(clock.instant())).isEmpty();
+
+        store.enqueueCleanup(second.attempt(), "scope-next-due");
+        assertThat(store.nextDueAt(clock.instant())).isEmpty();
+        var cleanup = store.claimCleanup().orElseThrow();
+        assertThat(store.nextDueAt(clock.instant())).contains(clock.instant().plus(Duration.ofMinutes(15)));
+        store.finishCleanup(cleanup, false, "INDEX_CLEANUP_FAILED");
+        assertThat(store.nextDueAt(clock.instant())).contains(clock.instant().plusSeconds(30));
+        clock.advance(Duration.ofSeconds(30));
+        var retried = store.claimCleanup().orElseThrow();
+        store.finishCleanup(retried, true, null);
+        assertThat(store.nextDueAt(clock.instant())).isEmpty();
     }
 
     @Test
@@ -798,6 +871,17 @@ class IndexExecutionStoreIT {
     private static String cleanupStatus(String scope) {
         return context.getBean(JdbcTemplate.class).queryForObject(
                 "SELECT status FROM search_index_cleanup WHERE index_scope = ?", String.class, scope);
+    }
+
+    private static Instant cleanupNextAttemptAt(JdbcTemplate jdbc, String scope) {
+        return jdbc.queryForObject(
+                "SELECT next_attempt_at FROM search_index_cleanup WHERE index_scope = ?",
+                (row, index) -> row.getTimestamp(1).toInstant(), scope);
+    }
+
+    private static Instant cleanupUpdatedAt(JdbcTemplate jdbc, String scope) {
+        return jdbc.queryForObject("SELECT updated_at FROM search_index_cleanup WHERE index_scope = ?",
+                (row, index) -> row.getTimestamp(1).toInstant(), scope);
     }
 
     private record OpenRetry(CountDownLatch inserted, CountDownLatch release, CompletableFuture<Integer> backend,

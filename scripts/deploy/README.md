@@ -54,7 +54,7 @@
 
 由 #77 发布负责人在维护窗口手动执行。先记录候选提交、当前槽位、库版本、未完成任务和资源边界。停止写入并保持维护页，等待在途上传及签名过期，停止旧服务、发布器与消费者。备份数据库、Demo 素材、配置和发布包，核实可恢复性。保留域名证书、签名密钥、账号、凭据、资源名称、其他部署的数据和备份。
 
-1. 对照候选版本的 `backend/.env.prod.example` 和 `backend/.env.maintenance.example` 补齐必填项。运行文件新增 `SEARCH_INDEX_SCAN_INTERVAL_MS` 和 `ELASTICSEARCH_INDEX_PREFIX`。核对 `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS`、`EMBEDDING_QUOTA_GROUP`、`EMBEDDING_REQUESTS_PER_MINUTE`、`EMBEDDING_INPUT_UNITS_PER_MINUTE`、`EMBEDDING_MAX_IN_FLIGHT` 和 `EMBEDDING_CALL_TIMEOUT_MS`。两份配置的 ES 地址、索引前缀、运行账号和密码须对应现有部署，并填写 `ELASTICSEARCH_TIMEOUT_MS`。保留已有签名密钥、数据库和 MQ 账号以及 Redis 命名空间。
+1. 对照候选版本的 `backend/.env.prod.example` 和 `backend/.env.maintenance.example` 补齐必填项。运行文件新增 `SEARCH_INDEX_SCAN_INTERVAL_MS` 和 `ELASTICSEARCH_INDEX_PREFIX`。将索引兜底扫描间隔设为 `60000` 毫秒，正常任务由消息唤醒，自动重试按到期时间调度。核对 `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS`、`EMBEDDING_QUOTA_GROUP`、`EMBEDDING_REQUESTS_PER_MINUTE`、`EMBEDDING_INPUT_UNITS_PER_MINUTE`、`EMBEDDING_MAX_IN_FLIGHT` 和 `EMBEDDING_CALL_TIMEOUT_MS`。两份配置的 ES 地址、索引前缀、运行账号和密码须对应现有部署，并填写 `ELASTICSEARCH_TIMEOUT_MS`。保留已有签名密钥、数据库和 MQ 账号以及 Redis 命名空间。
 2. 选择数据处理路径并记录实际目标。结构兼容时由激活步骤执行 db migrate，保留现有业务数据和兼容的任务。开发中间结构不兼容时，先列出需要重建的专属资源，逐项确认授权。空库用 db init。旧角色与下列权限不符时暂停，由管理员核实归属并重建专用角色，init 只补缺和校验。
 
    **统一 reset 会清数据。** 仅在全部目标均已明确获准丢弃时使用交互预演并逐项核对。它删除整个专属数据库（包括自建 schema 和迁移历史）、重建专属 vhost（含消息）、清除 Redis 命名空间和指定前缀的 ES 索引。两个 OSS 目标均限已确认的 Demo 专用前缀，选择 `--oss-mode=prefix`。整桶模式会删除桶内所有对象，Demo 不使用。任一边界不清立即停止。单项不兼容时只处理该项，重建数据库或索引后同步使旧排名失效。
