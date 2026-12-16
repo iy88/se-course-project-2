@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -36,6 +37,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 /** Provider ports consumed when the course slice activates, renders or indexes material. */
 class MaterialPortsImplTest {
@@ -46,6 +48,9 @@ class MaterialPortsImplTest {
     private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-000000000005");
     private static final UUID COURSE = UUID.fromString("00000000-0000-4000-8000-000000000006");
     private static final UUID CONTENT = UUID.fromString("00000000-0000-4000-8000-000000000007");
+    private static final UUID SECOND_MATERIAL = UUID.fromString("00000000-0000-4000-8000-000000000008");
+    private static final UUID SECOND_VERSION = UUID.fromString("00000000-0000-4000-8000-000000000009");
+    private static final UUID SECOND_FILE = UUID.fromString("00000000-0000-4000-8000-00000000000a");
     private static final Instant NOW = Instant.parse("2026-12-11T04:25:00Z");
     private final MaterialRepository materials = mock(MaterialRepository.class);
     private final MaterialVersionRepository versions = mock(MaterialVersionRepository.class);
@@ -279,9 +284,10 @@ class MaterialPortsImplTest {
         assertEquals(versionForHigh, evidence.get(1).material().materialVersionId());
         assertEquals(highPure, evidence.get(2).target());
         assertEquals(fileForHigh, evidence.get(2).fileId());
-        verify(materials).lockByIds(List.of(materialLow, materialHigh));
-        verify(versions).lockAvailableByMaterialIds(List.of(materialLow, materialHigh));
-        verify(files).confirmedByVersionIds(List.of(versionForHigh, versionForLow));
+        InOrder order = inOrder(materials, versions, files);
+        order.verify(materials).lockByIds(List.of(materialLow, materialHigh));
+        order.verify(versions).lockAvailableByMaterialIds(List.of(materialLow, materialHigh));
+        order.verify(files).confirmedByVersionIds(List.of(versionForHigh, versionForLow));
     }
 
     @Test
@@ -307,47 +313,24 @@ class MaterialPortsImplTest {
 
     @Test
     void lockAndValidateReturnsEmptyWithoutPartialEvidenceWhenOriginalIsMissing() {
-        UUID second = UUID.fromString("00000000-0000-4000-8000-000000000008");
-        UUID secondVersion = UUID.fromString("00000000-0000-4000-8000-000000000009");
-        UUID secondFile = UUID.fromString("00000000-0000-4000-8000-00000000000a");
-        MaterialEntity firstMaterial = material(false);
-        MaterialEntity secondMaterial = material(second, "Second", ACTOR, false);
-        MaterialVersionEntity firstVersion = version(MaterialVersionStatus.AVAILABLE);
-        MaterialFileEntity firstFile = confirmed(VERSION);
-        MaterialFileEntity otherFile = confirmed(secondFile, secondVersion, "application/pdf");
-        MaterialVersionEntity otherVersion = availableVersion(secondVersion, second,
-                MaterialExtractions.fingerprint(otherFile));
-        MaterialPorts.ActivationTarget first = new MaterialPorts.ActivationTarget(MATERIAL, null, null);
-        MaterialPorts.ActivationTarget secondTarget = new MaterialPorts.ActivationTarget(second, null, null);
-        when(materials.lockByIds(List.of(MATERIAL, second))).thenReturn(List.of(firstMaterial, secondMaterial));
-        when(versions.lockAvailableByMaterialIds(List.of(MATERIAL, second)))
-                .thenReturn(List.of(firstVersion, otherVersion));
-        when(files.confirmedByVersionIds(List.of(VERSION, secondVersion))).thenReturn(List.of(firstFile));
+        MixedBatch batch = stubValidMixedBatch();
+        assertEquals(2, ports.lockAndValidate(batch.targets()).orElseThrow().size());
 
-        assertTrue(ports.lockAndValidate(List.of(first, secondTarget)).isEmpty());
+        when(files.confirmedByVersionIds(List.of(VERSION, SECOND_VERSION)))
+                .thenReturn(List.of(batch.firstFile()));
+
+        assertTrue(ports.lockAndValidate(batch.targets()).isEmpty());
     }
 
     @Test
     void lockAndValidateReturnsEmptyWithoutPartialEvidenceWhenOneMaterialIsRestricted() {
-        UUID second = UUID.fromString("00000000-0000-4000-8000-000000000008");
-        UUID secondVersion = UUID.fromString("00000000-0000-4000-8000-000000000009");
-        UUID secondFile = UUID.fromString("00000000-0000-4000-8000-00000000000a");
-        MaterialEntity firstMaterial = material(false);
-        MaterialEntity secondMaterial = material(second, "Second", ACTOR, true);
-        MaterialVersionEntity firstVersion = version(MaterialVersionStatus.AVAILABLE);
-        MaterialFileEntity firstFile = confirmed(VERSION);
-        MaterialFileEntity otherFile = confirmed(secondFile, secondVersion, "application/pdf");
-        MaterialVersionEntity otherVersion = availableVersion(secondVersion, second,
-                MaterialExtractions.fingerprint(otherFile));
-        MaterialPorts.ActivationTarget first = new MaterialPorts.ActivationTarget(MATERIAL, null, null);
-        MaterialPorts.ActivationTarget secondTarget = new MaterialPorts.ActivationTarget(second, null, null);
-        when(materials.lockByIds(List.of(MATERIAL, second))).thenReturn(List.of(firstMaterial, secondMaterial));
-        when(versions.lockAvailableByMaterialIds(List.of(MATERIAL, second)))
-                .thenReturn(List.of(firstVersion, otherVersion));
-        when(files.confirmedByVersionIds(List.of(VERSION, secondVersion)))
-                .thenReturn(List.of(firstFile, otherFile));
+        MixedBatch batch = stubValidMixedBatch();
+        assertEquals(2, ports.lockAndValidate(batch.targets()).orElseThrow().size());
 
-        assertTrue(ports.lockAndValidate(List.of(first, secondTarget)).isEmpty());
+        when(materials.lockByIds(List.of(MATERIAL, SECOND_MATERIAL)))
+                .thenReturn(List.of(batch.firstMaterial(), material(SECOND_MATERIAL, "Second", ACTOR, true)));
+
+        assertTrue(ports.lockAndValidate(batch.targets()).isEmpty());
     }
 
     @Test
@@ -459,6 +442,29 @@ class MaterialPortsImplTest {
     private static MaterialFailure failure(org.junit.jupiter.api.function.Executable executable) {
         return assertThrows(MaterialFailure.class, executable);
     }
+
+    private MixedBatch stubValidMixedBatch() {
+        MaterialEntity firstMaterial = material(false);
+        MaterialEntity secondMaterial = material(SECOND_MATERIAL, "Second", ACTOR, false);
+        MaterialFileEntity firstFile = confirmed(VERSION);
+        MaterialFileEntity secondFile = confirmed(SECOND_FILE, SECOND_VERSION, "application/pdf");
+        MaterialVersionEntity firstVersion = availableVersion(VERSION, MATERIAL,
+                MaterialExtractions.fingerprint(firstFile));
+        MaterialVersionEntity secondVersion = availableVersion(SECOND_VERSION, SECOND_MATERIAL,
+                MaterialExtractions.fingerprint(secondFile));
+        MaterialPorts.ActivationTarget first = new MaterialPorts.ActivationTarget(MATERIAL, null, null);
+        MaterialPorts.ActivationTarget second = new MaterialPorts.ActivationTarget(SECOND_MATERIAL, null, null);
+        when(materials.lockByIds(List.of(MATERIAL, SECOND_MATERIAL)))
+                .thenReturn(List.of(firstMaterial, secondMaterial));
+        when(versions.lockAvailableByMaterialIds(List.of(MATERIAL, SECOND_MATERIAL)))
+                .thenReturn(List.of(firstVersion, secondVersion));
+        when(files.confirmedByVersionIds(List.of(VERSION, SECOND_VERSION)))
+                .thenReturn(List.of(firstFile, secondFile));
+        return new MixedBatch(firstMaterial, firstFile, List.of(first, second));
+    }
+
+    private record MixedBatch(MaterialEntity firstMaterial, MaterialFileEntity firstFile,
+            List<MaterialPorts.ActivationTarget> targets) { }
 
     private static PublicationPort.Candidate candidate(UUID versionId, UUID materialId, long epoch, String digest) {
         return new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, materialId, versionId, epoch, digest);
