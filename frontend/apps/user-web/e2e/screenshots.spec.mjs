@@ -9,6 +9,8 @@ import {
   pagedKeyword,
 } from "./support/fake-discovery-api.mjs";
 import { accountMenuTrigger, openAccountMenu } from "./support/session.mjs";
+import { createLearningRecordsDouble } from "./support/fake-learning-records.mjs";
+import { READING_IDS, createReadingDouble } from "./support/fake-reading-api.mjs";
 
 // Review evidence only: the PNG files stay in the git-ignored test-results directory.
 const outputDirectory = resolve("test-results", "screens");
@@ -125,6 +127,132 @@ test("captures the signed-in home and the account menu", async ({ page }) => {
   await accountMenuTrigger(page, "示例学生").hover();
   await expect(page.locator(".account-popover")).toBeVisible();
   await capture(page, "11-account-menu-narrow", narrow);
+});
+
+test("captures personal learning records on desktop and mobile", async ({ page }) => {
+  const account = createAccountDouble();
+  account.signInAs("student@example.test");
+  const learning = createLearningRecordsDouble();
+  await account.attach(page);
+  await learning.attach(page);
+  const release = learning.holdNext();
+  await page.goto("/dashboard");
+  await expect(page.getByRole("status")).toHaveText("正在读取学习记录…");
+  await capture(page, "34-learning-records-loading");
+  release();
+  await expect(page.getByRole("region", { name: "最近浏览" })).toBeVisible();
+  await capture(page, "31-learning-records-desktop");
+  await capture(page, "32-learning-records-mobile", narrow);
+  learning.state.failure = 503;
+  await page.getByRole("button", { name: "刷新记录" }).click();
+  await expect(page.getByRole("alert")).toContainText("学习记录暂不可用");
+  await capture(page, "33-learning-records-unavailable", desktop);
+  learning.state.failure = null;
+  learning.state.records = { courses: [], uncategorizedMaterials: [], uncategorizedQuestions: [] };
+  await page.getByRole("button", { name: "刷新记录" }).click();
+  await expect(page.getByText("暂无学习记录。")).toBeVisible();
+  await capture(page, "35-learning-records-empty");
+  learning.state.failure = 403;
+  await page.getByRole("button", { name: "刷新记录" }).click();
+  await expect(page.getByRole("alert")).toContainText("当前账号无权查看学习记录");
+  await capture(page, "36-learning-records-forbidden");
+});
+
+test("captures the course reading and the section reading", async ({ page }) => {
+  const account = createAccountDouble();
+  const reading = createReadingDouble();
+  await account.attach(page);
+  await reading.attach(page);
+  await signIn(page, "student@example.test");
+  await page.waitForURL(/\/dashboard$/);
+
+  const coursePath = `/courses/${READING_IDS.courseId}`;
+  await page.goto(coursePath);
+  await expect(page.getByRole("heading", { name: "数据结构示例课", level: 1 })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "课程目录" })).toContainText("1.1 准备开始");
+  await capture(page, "25-course-reading");
+
+  await page.goto(`${coursePath}/sections/${READING_IDS.sections.concept}`);
+  await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
+  await expect(page.getByText("（第 1 版）")).toBeVisible();
+  await capture(page, "26-section-reading");
+
+  await page.getByRole("button", { name: "反馈本节内容" }).click();
+  await expect(page.getByRole("region", { name: "反馈本节内容" })).toBeVisible();
+  await capture(page, "27-section-feedback");
+  await page.getByRole("button", { name: "取消" }).click();
+
+  await page.setViewportSize(narrow);
+  await page.getByRole("button", { name: "展开课程目录" }).click();
+  await expect(
+    page.getByRole("navigation", { name: "课程目录" }).getByRole("link", { name: "2.1 跨章进阶" }),
+  ).toBeVisible();
+  await capture(page, "28-section-reading-narrow", narrow, false);
+});
+
+test("captures optimistic blocked references and the usable validated reading", async ({
+  page,
+}) => {
+  const account = createAccountDouble();
+  const reading = createReadingDouble();
+  await account.attach(page);
+  await reading.attach(page);
+  await signIn(page, "student@example.test");
+  await page.waitForURL(/\/dashboard$/);
+
+  const coursePath = `/courses/${READING_IDS.courseId}`;
+  const conceptPath = `${coursePath}/sections/${READING_IDS.sections.concept}`;
+  const imageReferenceId = "eeeeeeee-eeee-4eee-8eee-000000000002";
+  const toc = page.getByRole("navigation", { name: "课程目录" });
+  const article = page.locator("[data-reading-state]");
+  const imageOpens = () =>
+    reading.materialOpenRequests.filter((row) => row.referenceId === imageReferenceId);
+  const validations = () =>
+    reading.sectionRequests.filter(
+      ({ sectionId, validateOnly }) => sectionId === READING_IDS.sections.concept && validateOnly,
+    );
+
+  await page.goto(conceptPath);
+  await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
+  await expect.poll(() => imageOpens().length).toBe(1);
+
+  await page.getByRole("link", { name: /下一节：2\.1 跨章进阶/u }).click();
+  await expect(page.getByRole("heading", { name: "2.1 跨章进阶", level: 1 })).toBeVisible();
+  const release = reading.holdValidation();
+  const opensBeforeValidation = reading.materialOpenRequests.length;
+  const validationsBefore = validations().length;
+  await toc.getByRole("link", { name: "1.2 第一个概念" }).click();
+
+  await expect(article).toHaveAttribute("data-reading-state", "optimistic");
+  await expect(page.getByText("正在校验内容版本，资料暂不可用。")).toBeVisible();
+  await expect(article.locator('[data-reference-state="placeholder"]')).toHaveCount(2);
+  await expect(article.locator("img, iframe, a.reading-reference-open")).toHaveCount(0);
+  await expect.poll(() => validations().length).toBe(validationsBefore + 1);
+  expect(validations().at(-1).contentId).toBe(READING_IDS.contentId);
+  // Optimistic references are blocked placeholders; no material open request may start before 204.
+  await expect.poll(() => reading.materialOpenRequests.length).toBe(opensBeforeValidation);
+  expect(reading.materialOpenRequests.length).toBe(opensBeforeValidation);
+  await capture(page, "29-section-revalidation-optimistic");
+  expect(reading.materialOpenRequests.length).toBe(opensBeforeValidation);
+
+  release();
+  await expect(article).toHaveAttribute("data-reading-state", "validated");
+  const image = article.locator(`[data-reference-id="${imageReferenceId}"] img`);
+  await expect(image).toBeVisible();
+  await expect
+    .poll(() => image.evaluate((element) => element.complete && element.naturalWidth > 0))
+    .toBe(true);
+  await expect(article.getByRole("link", { name: "打开资料（图片）" })).toHaveAttribute(
+    "href",
+    new RegExp(`/references/${imageReferenceId}/open\\?contentId=`, "u"),
+  );
+  await expect(article.getByRole("link", { name: "打开资料（下载）" })).toHaveAttribute(
+    "href",
+    /\/references\/eeeeeeee-eeee-4eee-8eee-000000000003\/open\?contentId=/u,
+  );
+  await expect.poll(() => imageOpens().length).toBe(2);
+  expect(reading.materialOpenRequests.length).toBe(opensBeforeValidation + 1);
+  await capture(page, "30-section-revalidation-validated");
 });
 
 test("captures the teacher navigation and workspace", async ({ page }) => {

@@ -19,6 +19,8 @@
 
 写入要求：签发成功后提交事实，提交成功才返回 302。重放仍鉴权，同键同目标复用事实、异目标 409。302 计为资料访问，OSS 之后返回错误也不反冲；预取、管理预览、鉴权或签发失败不写。02 单独拥有 `material_open_feed_head(id smallint PK CHECK id=1, last_seq bigint NOT NULL CHECK >=0)`，初始 `(1,0)`。首次打开在短写事务的末尾以 `UPDATE ... RETURNING` 分配 `feed_seq` 后插入事实；同事务提交或回滚，已成功重放不分配。围绕排序行不做签发或网络调用。`readCommitted(cursor,limit)` 按 `feed_seq ASC` 查询大于游标的已提交事实；游标为不透明的最后一个序号，首次为零，空页不推进水位。04 在同一事务落回执与聚合后才推进自身游标；晚提交不因较小的事件时间被漏掉。已提交事实与聚合不可在同一个模块重复写。
 
+资料模块插入新访问事实后，在同一事务内发布无载荷的 `LearningPorts.MaterialOpenWritten` 事件。幂等重放不发布事件。统计模块在事务提交后异步启动投影，事务回滚不触发投影。投影通过 `LearningPorts.MaterialOpenFacts.readCommitted` 读取已提交事实并持久化游标，定时轮询负责故障恢复。
+
 ## 04：课程／节事实及投影
 
 | 表 | 关键字段与约束 | 写入方 |

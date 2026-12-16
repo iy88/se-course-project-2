@@ -72,3 +72,27 @@ export function apiErrorMessage(error: unknown, fallback = defaultMessage): stri
 export function isConflict(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409;
 }
+
+/**
+ * Management views that read a protected resource explain the transport status before the code map:
+ * a refusal or a dependency outage must not be phrased as a generic input problem.
+ */
+export function apiStatusMessage(error: unknown, fallback = defaultMessage): string {
+  if (error instanceof ApiError) {
+    switch (error.status) {
+      case 401:
+        return "需要重新登录。";
+      case 403:
+        return "当前账号没有此操作权限。";
+      case 404:
+        return "目标不存在或你没有查看权限。";
+      case 409:
+        return "内容已更新，请刷新后重试。";
+      case 503:
+        return "服务暂不可用，请稍后重试。";
+      default:
+        break;
+    }
+  }
+  return apiErrorMessage(error, fallback);
+}

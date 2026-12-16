@@ -12,6 +12,7 @@ import {
   subscribeIdentityEvents,
   type Identity,
 } from "../identity";
+import { clearReadingCaches } from "../reading/section-cache";
 
 export type IdentityCheck =
   | { status: "idle" }
@@ -34,6 +35,7 @@ export function useIdentitySync() {
     setUnauthorizedHandler(() => {
       queryClient.setQueryData(identityQueryKey, null);
       clearProtectedCaches(queryClient);
+      clearReadingCaches();
       const path = normalizeEntryPath(router.state.location.pathname);
       if (isProtectedPath(path)) {
         void router.navigate({ to: "/login", search: { redirect: path } });
@@ -49,7 +51,6 @@ export function useIdentitySync() {
     const run = latestCheck.current + 1;
     latestCheck.current = run;
     setCheck({ status: "checking" });
-
     const previous = queryClient.getQueryData<Identity | null>(identityQueryKey);
     let next: Identity | null;
     try {
@@ -72,6 +73,10 @@ export function useIdentitySync() {
       // Another tab can replace the session without a sign-out this tab ever sees, so data of
       // the previous account or session is dropped, like it is on a 401 and on a sign-out.
       clearProtectedCaches(queryClient);
+    }
+    // Prefetched bodies belong to the account that loaded them; an account switch drops them.
+    if (previous?.accountId !== next?.accountId) {
+      clearReadingCaches();
     }
     // A changed access level may change the allowed entry, and a 401 must reach the login page.
     await router.invalidate().catch(() => undefined);

@@ -14,6 +14,124 @@ async function shot(page, name) {
   await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true, animations: "disabled" });
 }
 
+async function expectStatisticsLayout(page, { mobile }) {
+  if (mobile) {
+    await expect(page.locator(".statistics-sidebar")).toBeHidden();
+    await expect(page.locator(".statistics-subnav-select")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "统计子页" })).toBeHidden();
+  } else {
+    await expect(page.locator(".statistics-sidebar")).toBeVisible();
+    await expect(page.locator(".statistics-subnav-select")).toBeHidden();
+    await expect(page.getByRole("navigation", { name: "统计子页" })).toBeVisible();
+  }
+  const layout = await page.evaluate(() => ({
+    documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    overflowing: [
+      ...document.querySelectorAll(
+        ".statistics-card, .statistics-cards, .statistics-panel, figure.daily-chart, .daily-chart-plot, figure.model-comparison-chart, .model-comparison-row, .model-comparison-track",
+      ),
+    ]
+      .filter((element) => element.scrollWidth > element.clientWidth + 1)
+      .map((element) => `${element.className}:${element.scrollWidth}>${element.clientWidth}`),
+    icons: [...document.querySelectorAll(".statistics-content svg")].map((element) => {
+      const box = element.getBoundingClientRect();
+      return { width: box.width, height: box.height };
+    }),
+  }));
+  expect(layout.documentOverflow).toBeLessThanOrEqual(1);
+  expect(layout.overflowing).toEqual([]);
+  for (const icon of layout.icons) {
+    expect(icon.width).toBeGreaterThan(0);
+    expect(icon.width).toBeLessThanOrEqual(32);
+    expect(icon.height).toBeLessThanOrEqual(32);
+  }
+}
+
+function learningDailySeries(period) {
+  const days = period === "30d" ? 30 : 7;
+  return {
+    courseVisits: Array.from({ length: days }, (_, index) => 60 + index * 3),
+    sectionVisits: Array.from({ length: days }, (_, index) => 120 + index * 5),
+    materialVisits: Array.from({ length: days }, (_, index) => 40 + index * 2),
+  };
+}
+
+function objectDailySeries(period) {
+  const days = period === "30d" ? 30 : 7;
+  return { visits: Array.from({ length: days }, (_, index) => 10 + index * 2) };
+}
+
+async function expectChartSeries(page, expectedSeries) {
+  for (const [series, expected] of Object.entries(expectedSeries)) {
+    const bars = page.locator(`figure.daily-chart [data-series="${series}"]`);
+    await expect
+      .poll(() => bars.evaluateAll((elements) => elements.map((bar) => Number(bar.dataset.value))))
+      .toEqual(expected);
+    const heights = await bars.evaluateAll((elements) =>
+      elements.map((bar) => bar.getBoundingClientRect().height),
+    );
+    expect(heights.every((height) => height > 2)).toBe(true);
+  }
+}
+
+async function waitForStatisticsChart(page, { period = "7d", series } = {}) {
+  const buckets = period === "30d" ? "30" : "7";
+  const chart = page.locator("figure.daily-chart").first();
+  await expect(chart).toBeVisible();
+  await expect(chart).toHaveAttribute("data-bucket-count", buckets);
+  await expect(chart.locator(".daily-chart-bucket")).toHaveCount(Number(buckets));
+  await expect(chart.locator(".daily-chart-bar").first()).toBeVisible();
+  const selected = period === "30d" ? "近 30 天" : "近 7 天";
+  const other = period === "30d" ? "近 7 天" : "近 30 天";
+  const selectedButton = page.getByRole("button", { name: selected }).first();
+  const otherButton = page.getByRole("button", { name: other }).first();
+  await expect(selectedButton).toHaveAttribute("aria-pressed", "true");
+  await expect(selectedButton).toHaveClass(/is-selected/u);
+  await expect(otherButton).toHaveAttribute("aria-pressed", "false");
+  if (series) {
+    await expectChartSeries(page, series);
+  }
+}
+
+async function sparseLearning(page) {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.route(/\/api\/v1\/admin\/statistics\?/u, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        activeStudents: 2,
+        courseVisits: 7,
+        sectionVisits: 9,
+        materialVisits: 11,
+        from: "2026-12-01T00:00:00Z",
+        to: "2026-12-04T00:00:00Z",
+        asOf: "2026-12-04T00:00:00Z",
+        daily: [
+          {
+            bucketFrom: "2026-12-01T00:00:00Z",
+            bucketTo: "2026-12-01T16:00:00Z",
+            activeStudents: 1,
+            courseVisits: 2,
+            sectionVisits: 3,
+            materialVisits: 4,
+          },
+          {
+            bucketFrom: "2026-12-02T16:00:00Z",
+            bucketTo: "2026-12-03T16:00:00Z",
+            activeStudents: 1,
+            courseVisits: 5,
+            sectionVisits: 6,
+            materialVisits: 7,
+          },
+        ],
+      }),
+    }),
+  );
+  return server;
+}
+
 test("登录与错误状态", async ({ page }) => {
   await mockAdminApi(page);
   await page.goto("/sign-in");
@@ -184,6 +302,105 @@ test("管理员激活与重新获取链接", async ({ page }) => {
   await shot(page, "27-admin-activated");
 });
 
+test("模型用量与反馈处理", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  const calls = page.getByRole("table", { name: "模型调用明细" });
+  await page.goto("/statistics/model-usage");
+  await calls.waitFor();
+  await expect(page.locator("figure.daily-chart")).toBeVisible();
+  await expect(page.locator('figure.daily-chart [data-series="unknown"]').first()).toBeVisible();
+  await shot(page, "34-model-usage-summary");
+
+  await calls
+    .locator("tbody tr")
+    .filter({ hasText: "req-embed-0001" })
+    .getByRole("button", { name: "展开" })
+    .click();
+  // Clicking the trailing action scrolled the wide table; show it from its first column instead.
+  await calls.evaluate((table) => table.parentElement?.scrollTo({ left: 0 }));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, "35-model-usage-call-detail");
+
+  const inbox = page.getByRole("table", { name: "反馈处理列表" });
+  await page.goto("/feedback");
+  await inbox.waitFor();
+  await shot(page, "36-feedback-inbox");
+
+  await inbox
+    .locator("tbody tr")
+    .filter({
+      has: page.getByRole("cell", { name: "示例课程 A · 第 2 章 · 第 1 节", exact: true }),
+    })
+    .getByRole("button", { name: "查看" })
+    .click();
+  await page.getByRole("heading", { name: "反馈详情", level: 2 }).waitFor();
+  await page.getByRole("button", { name: "查看异议（1）" }).click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, "37-feedback-detail");
+});
+
+test("管理端统计", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto("/statistics");
+  await page.getByRole("heading", { name: "统计概览" }).waitFor();
+  await expect(page.locator('.statistics-card[data-state="ready"]')).toHaveCount(4);
+  await waitForStatisticsChart(page, { period: "7d", series: learningDailySeries("7d") });
+  await expect(page.getByRole("article", { name: "活跃学生" })).toContainText("213");
+  await expect
+    .poll(() => server.state.statisticsRequests.some((row) => row.period === "7d"))
+    .toBe(true);
+  await expectStatisticsLayout(page, { mobile: false });
+  await shot(page, "38-statistics-desktop");
+
+  await page.goto("/statistics/learning");
+  await page.getByRole("heading", { name: "学习统计" }).waitFor();
+  await waitForStatisticsChart(page);
+  await expectStatisticsLayout(page, { mobile: false });
+  await shot(page, "40-statistics-learning");
+
+  await page.goto("/statistics/feedback");
+  await page.getByRole("heading", { name: "纠错统计" }).waitFor();
+  await page.getByText("1.5 小时").waitFor();
+  await waitForStatisticsChart(page);
+  await shot(page, "41-statistics-feedback");
+
+  await page
+    .getByRole("navigation", { name: "统计子页" })
+    .getByRole("link", { name: /对象/ })
+    .click();
+  await expect(page).toHaveURL(/\/statistics\/objects$/u);
+  await page.getByRole("heading", { name: "对象统计" }).waitFor();
+  const courseSelect = page.getByLabel("课程", { exact: true });
+  await expect(courseSelect).toBeEnabled();
+  await courseSelect.selectOption({ label: "数据结构示例课" });
+  const selectedCourseId = await courseSelect.inputValue();
+  expect(selectedCourseId).toMatch(/^[0-9a-f-]{36}$/u);
+  await expect(page.getByRole("heading", { name: "课程：数据结构示例课" })).toBeVisible();
+  await expect(page.getByText("128", { exact: true })).toBeVisible();
+  await expect(page.getByText("640", { exact: true })).toBeVisible();
+  await waitForStatisticsChart(page, { period: "7d", series: objectDailySeries("7d") });
+  await expect
+    .poll(() => server.state.statisticsRequests.at(-1))
+    .toEqual({
+      period: "7d",
+      objectType: "course",
+      objectId: selectedCourseId,
+    });
+  await shot(page, "42-statistics-objects");
+});
+
+test("统计缺日补齐证据", async ({ page }) => {
+  await sparseLearning(page);
+  await page.goto("/statistics");
+  await expect(page.getByRole("heading", { name: "统计概览" })).toBeVisible();
+  const chart = page.locator("figure.daily-chart").first();
+  await expect(chart).toHaveAttribute("data-bucket-count", "4");
+  await expect(chart.locator(".daily-chart-tick.is-partial")).toHaveCount(2);
+  await shot(page, "45-statistics-gaps-desktop");
+});
+
 async function invitationCancellation(page) {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
@@ -233,5 +450,55 @@ test.describe("移动端管理界面", () => {
       .getByRole("region", { name: "教师邀请记录" })
       .evaluate((region) => region.scrollTo({ left: 0 }));
     await shot(page, "33-invitation-cancel-result-mobile");
+  });
+
+  test("统计缺日补齐（移动）", async ({ page }) => {
+    await sparseLearning(page);
+    await page.goto("/statistics");
+    await expect(page.getByRole("heading", { name: "统计概览" })).toBeVisible();
+    const chart = page.locator("figure.daily-chart").first();
+    await expect(chart).toHaveAttribute("data-bucket-count", "4");
+    await expect(chart.locator(".daily-chart-tick.is-partial")).toHaveCount(2);
+    await expectStatisticsLayout(page, { mobile: true });
+    await shot(page, "46-statistics-gaps-mobile");
+  });
+
+  test("管理端模型用量（移动）", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.goto("/statistics/model-usage");
+    await expect(page.getByRole("heading", { name: "模型用量", level: 2 })).toBeVisible();
+    await expect(page.locator("figure.daily-chart")).toBeVisible();
+    await expect(page.locator('figure.daily-chart [data-series="unknown"]').first()).toBeVisible();
+    await expectStatisticsLayout(page, { mobile: true });
+    await shot(page, "44-model-usage-mobile");
+  });
+
+  test("管理端统计（移动）", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.goto("/statistics");
+    await page.getByRole("heading", { name: "统计概览" }).waitFor();
+    await expect(page.locator('.statistics-card[data-state="ready"]')).toHaveCount(4);
+    await waitForStatisticsChart(page, { period: "7d", series: learningDailySeries("7d") });
+    await page.getByRole("button", { name: "近 30 天" }).click();
+    await waitForStatisticsChart(page, { period: "30d", series: learningDailySeries("30d") });
+    await expect(page.getByRole("article", { name: "活跃学生" })).toContainText("512");
+    await expect(page.locator('.statistics-card[data-state="ready"]')).toHaveCount(4);
+    await expect
+      .poll(() => server.state.statisticsRequests.some((row) => row.period === "30d"))
+      .toBe(true);
+    await expectStatisticsLayout(page, { mobile: true });
+    await expect(page.getByRole("combobox", { name: "统计子页" })).toHaveValue("/statistics");
+    await shot(page, "39-statistics-mobile");
+
+    await page.goto("/statistics/learning");
+    await page.getByRole("heading", { name: "学习统计" }).waitFor();
+    await waitForStatisticsChart(page);
+    await expectStatisticsLayout(page, { mobile: true });
+    await expect(page.getByRole("combobox", { name: "统计子页" })).toHaveValue(
+      "/statistics/learning",
+    );
+    await shot(page, "43-statistics-learning-mobile");
   });
 });

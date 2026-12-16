@@ -128,6 +128,11 @@ export function createAccountDouble() {
   async function attach(page) {
     await attachEntryContext(page, state);
     await attachProfileRoutes(page, state);
+    await page.route("**/api/v1/me/learning-records", (route) =>
+      route.fulfill({
+        json: { courses: [], uncategorizedMaterials: [], uncategorizedQuestions: [] },
+      }),
+    );
     await page.route("**/api/v1/account/session", async (route) => {
       const request = route.request();
       switch (request.method()) {

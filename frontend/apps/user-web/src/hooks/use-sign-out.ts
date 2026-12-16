@@ -9,6 +9,7 @@ import {
   type Identity,
 } from "../identity";
 import { signOutErrorMessage } from "../messages";
+import { clearReadingCaches } from "../reading/section-cache";
 
 /** Identifies the sign-out mutation so searches can pause until navigation finishes. */
 export const signOutMutationKey = ["account", "sign-out"] as const;
@@ -26,6 +27,7 @@ export function useSignOut() {
       queryClient.setQueryData(identityQueryKey, null);
       clearProtectedCaches(queryClient);
       queryClient.removeQueries({ queryKey: ["account", "entry-context"] });
+      clearReadingCaches();
       if (current) {
         publishIdentityEvent({ type: "signed-out", issuedAt: current.session.issuedAt });
       }
