@@ -108,6 +108,22 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar --env-file=backend/.env.prod
 ```
 
+#### 资料上传与提取
+
+单个原件的上传上限由 `MATERIAL_MAX_UPLOAD_BYTES` 控制，默认 100 MiB。提取按确认记录校验并读取完整的 OSS 原件。
+
+DOCX、PPTX 和 XLSX 在 JVM 堆内解压。两项展开预算分别控制单条目和整个文件，默认 100 MiB 和 256 MiB。启动时要求上传上限不大于单条目预算，单条目预算不大于总预算。原件、解压副本和解析结果都可能占用堆内存。`MATERIAL_EXTRACTION_PLANNED_DEADLINE_SECONDS` 只记录任务的计划截止时间，不会中断正在读取或解析的任务。扫描、重试、签名有效期、MQ 和表单长度的配置见 [后端开发样例](backend/.env.dev.example)。
+
+两端 SPA 构建和开发服务器从进程环境读取以下公开配置。
+
+| 配置项 | 默认值 |
+| --- | --- |
+| `PUBLIC_MATERIAL_UPLOAD_TIMEOUT_MS` | `45000`，等待新的 PUT 上传进度或最终响应的空闲时长 |
+| `PUBLIC_MATERIAL_PAGE_SIZE` | `20` |
+| `PUBLIC_MATERIAL_PAGE_SIZES` | `10,20,50` |
+
+分页选项应在后端 `PAGINATION_MAX_ITEMS` 允许的范围内。
+
 #### 初始化数据库
 
 安装 PostgreSQL 18 和 pgvector。使用 Redis 时另行启动 Redis 8。

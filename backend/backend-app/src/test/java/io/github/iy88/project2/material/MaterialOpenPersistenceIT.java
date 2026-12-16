@@ -1,0 +1,420 @@
+package io.github.iy88.project2.material;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.material.access.MaterialAccess;
+import io.github.iy88.project2.material.access.MaterialOpenFactRepository;
+import io.github.iy88.project2.material.access.MaterialOpenFeedHeadRepository;
+import io.github.iy88.project2.material.access.MaterialPortsImpl;
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractions;
+import io.github.iy88.project2.material.kernel.MaterialFailure;
+import io.github.iy88.project2.material.upload.MaterialUploads;
+import io.github.iy88.project2.material.version.MaterialFileRepository;
+import io.github.iy88.project2.material.version.MaterialRepository;
+import io.github.iy88.project2.material.version.MaterialVersionRepository;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.UUID;
+
+import jakarta.persistence.EntityManagerFactory;
+import org.flywaydb.core.Flyway;
+import org.hibernate.SessionFactory;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.postgresql.ds.PGSimpleDataSource;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** Real PostgreSQL transactions for stable reference opens, version upgrades and withdraw races. */
+@EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
+class MaterialOpenPersistenceIT {
+    private static final Instant NOW = Instant.parse("2026-12-11T04:25:00Z");
+    private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-000000000001");
+    private static final UUID MATERIAL = UUID.fromString("00000000-0000-4000-8000-000000000002");
+    private static final UUID VERSION = UUID.fromString("00000000-0000-4000-8000-000000000003");
+    private static final UUID FILE = UUID.fromString("00000000-0000-4000-8000-000000000004");
+    private static final UUID COURSE = UUID.fromString("00000000-0000-4000-8000-000000000006");
+    private static final UUID CONTENT = UUID.fromString("00000000-0000-4000-8000-000000000007");
+    private static final UUID SECTION = UUID.fromString("00000000-0000-4000-8000-000000000008");
+    private static final UUID REFERENCE = UUID.fromString("00000000-0000-4000-8000-000000000009");
+
+    private final String database = "material_it_" + UUID.randomUUID().toString().replace("-", "");
+    private PGSimpleDataSource adminSource;
+    private PGSimpleDataSource appSource;
+    private JdbcTemplate jdbc;
+    private AnnotationConfigApplicationContext context;
+    private MaterialAccess access;
+    private TransactionTemplate transactions;
+    private CoursePorts ports;
+
+    @BeforeEach
+    void createIsolatedDatabase() throws IOException {
+        Properties settings = properties("it.dbInitEnvFile");
+        String adminUrl = settings.getProperty("DATABASE_URL");
+        if (!adminUrl.endsWith("/postgres")) {
+            throw new IllegalArgumentException("Integration admin URL must target the postgres database");
+        }
+        adminSource = source(adminUrl, settings.getProperty("DATABASE_USERNAME"),
+                settings.getProperty("DATABASE_PASSWORD"));
+        new JdbcTemplate(adminSource).execute("CREATE DATABASE " + database);
+        appSource = source(adminUrl.substring(0, adminUrl.lastIndexOf('/') + 1) + database,
+                settings.getProperty("DATABASE_USERNAME"), settings.getProperty("DATABASE_PASSWORD"));
+        Flyway.configure().dataSource(appSource).defaultSchema("public").load().migrate();
+        jdbc = new JdbcTemplate(appSource);
+        seedMaterial(MATERIAL, VERSION, FILE);
+        context = materialContext(appSource);
+        access = context.getBean(MaterialAccess.class);
+        transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+    }
+
+    @AfterEach
+    void dropIsolatedDatabase() {
+        if (context != null) {
+            context.close();
+            context = null;
+        }
+        if (adminSource != null) {
+            new JdbcTemplate(adminSource).execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
+            adminSource = null;
+        }
+        jdbc = null;
+    }
+
+    @Test
+    void aStableCourseReferenceOpensTheCurrentAvailableVersion() {
+        UUID nextVersion = UUID.randomUUID();
+        UUID nextFile = UUID.randomUUID();
+        replaceAvailableWith(nextVersion, nextFile, "v2.pdf");
+
+        String url = access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW);
+
+        assertEquals("https://signed.example/object", url);
+        assertEquals(1, count("SELECT count(*) FROM public.material_open_fact"));
+        Map<String, Object> fact = jdbc.queryForMap(
+                "SELECT material_id, material_version_id, file_id, source, feed_seq FROM public.material_open_fact");
+        assertEquals(MATERIAL, fact.get("material_id"));
+        assertEquals(nextVersion, fact.get("material_version_id"));
+        assertEquals(nextFile, fact.get("file_id"));
+        assertEquals("REFERENCE", fact.get("source"));
+        assertEquals(1L, ((Number) fact.get("feed_seq")).longValue());
+    }
+
+    @Test
+    void aWithdrawCommittedDuringSigningRejectsTheOldOpenWithoutAFact() {
+        when(uploads().signObject(anyString(), any())).thenAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            transactions.executeWithoutResult(status ->
+                    jdbc.update("UPDATE public.material_version SET version_status = 'OFF_SHELF' WHERE id = ?", VERSION));
+            return "https://signed.example/object";
+        });
+
+        MaterialFailure failure = assertThrows(MaterialFailure.class, () -> access.openReference(ACTOR,
+                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW));
+
+        assertEquals("MATERIAL_NOT_PUBLIC", failure.code());
+        assertEquals(0, count("SELECT count(*) FROM public.material_open_fact"));
+        assertEquals(0, count("SELECT last_seq FROM public.material_open_feed_head WHERE id = 1"));
+    }
+
+    @Test
+    void aVersionUpgradeCommittedDuringSigningRejectsTheOldVersionOpenWithoutAFact() {
+        when(uploads().signObject(anyString(), any())).thenAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            transactions.executeWithoutResult(status -> {
+                jdbc.update("UPDATE public.material_version SET version_status = 'SUPERSEDED' WHERE id = ?", VERSION);
+                insertVersion(MATERIAL, UUID.randomUUID(), UUID.randomUUID(), 2, "AVAILABLE", "v2.pdf");
+            });
+            return "https://signed.example/object";
+        });
+
+        MaterialFailure failure = assertThrows(MaterialFailure.class, () -> access.openReference(ACTOR,
+                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW));
+
+        assertEquals("MATERIAL_VERSION_SUPERSEDED", failure.code());
+        assertEquals(0, count("SELECT count(*) FROM public.material_open_fact"));
+    }
+
+    @Test
+    void configurableAuthoringLengthsAreNotCappedByLegacyColumns() {
+        String name = "名".repeat(201);
+        String note = "文".repeat(501);
+        String fileName = "a".repeat(256) + ".png";
+        assertEquals(1, jdbc.update("UPDATE public.material SET name = ? WHERE id = ?", name, MATERIAL));
+        assertEquals(1, jdbc.update("UPDATE public.material_version SET version_note = ? WHERE id = ?",
+                note, VERSION));
+        assertEquals(1, jdbc.update("UPDATE public.material_file SET file_name = ? WHERE id = ?", fileName, FILE));
+        assertEquals(6, count("""
+                SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
+                AND (table_name, column_name) IN (('material', 'name'), ('material_version', 'version_note'),
+                  ('material_file', 'file_name'), ('material_upload_ticket', 'file_name'),
+                  ('material_extraction_block', 'unit_ref'), ('material_extraction_image', 'unit_ref'))
+                AND data_type = 'text'
+                """));
+    }
+
+    @Test
+    void activationReadsOneAndEightMaterialsWithThreeStatementsEach() {
+        List<MaterialPorts.ActivationTarget> batch = new ArrayList<>(targets());
+        for (int index = 1; index < 8; index++) {
+            UUID id = UUID.randomUUID();
+            seedMaterial(id, UUID.randomUUID(), UUID.randomUUID());
+            batch.add(new MaterialPorts.ActivationTarget(id, id, CoursePorts.DisplayMode.PDF));
+        }
+        long single = activationStatementCount(targets());
+        long multiple = activationStatementCount(batch);
+        assertEquals(List.of(3L, 3L), List.of(single, multiple));
+    }
+
+    private long activationStatementCount(List<MaterialPorts.ActivationTarget> batch) {
+        var statistics = context.getBean(EntityManagerFactory.class).unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        transactions.executeWithoutResult(status ->
+                assertEquals(batch.size(), activation().lockAndValidate(batch).orElseThrow().size()));
+        return statistics.getPrepareStatementCount();
+    }
+
+    @Test
+    void activationUsesFreshEvidenceAfterTheCallerHasLoadedTheEntities() {
+        transactions.executeWithoutResult(status -> {
+            context.getBean(MaterialRepository.class).require(MATERIAL, false);
+            context.getBean(MaterialVersionRepository.class).require(VERSION, false);
+            context.getBean(MaterialFileRepository.class).require(FILE, false);
+            UUID replacement = UUID.randomUUID();
+            String fingerprint = MaterialExtractions.sha256(FILE + ":" + replacement);
+            independentTransaction().executeWithoutResult(other -> {
+                jdbc.update("UPDATE public.material SET name = 'Updated', source_revision = 2 WHERE id = ?", MATERIAL);
+                jdbc.update("UPDATE public.material_version SET file_set_fingerprint = ? WHERE id = ?",
+                        fingerprint, VERSION);
+                jdbc.update("UPDATE public.material_file SET object_id = ? WHERE id = ?", replacement, FILE);
+            });
+            var material = activation().lockAndValidate(targets()).orElseThrow().getFirst().material();
+            assertEquals("Updated", material.name());
+            assertEquals(2L, material.sourceRevision());
+            assertEquals(fingerprint, material.fileSetFingerprint());
+        });
+    }
+
+    @Test
+    void activationExcludesAnOriginalThatIsNoLongerConfirmed() {
+        transactions.executeWithoutResult(status -> {
+            context.getBean(MaterialFileRepository.class).require(FILE, false);
+            independentTransaction().executeWithoutResult(other -> jdbc.update(
+                    "UPDATE public.material_file SET upload_status = 'REPLACED' WHERE id = ?", FILE));
+            assertTrue(activation().lockAndValidate(targets()).isEmpty());
+        });
+    }
+
+    @Test
+    void activationRechecksBindingRestrictionEvenWhenMaterialWasAlreadyLoaded() {
+        transactions.executeWithoutResult(status -> {
+            MaterialRepository repository = context.getBean(MaterialRepository.class);
+            assertFalse(repository.require(MATERIAL, false).restrictNewBinding());
+            independentTransaction().executeWithoutResult(other -> jdbc.update(
+                    "UPDATE public.material SET restrict_new_binding = true WHERE id = ?", MATERIAL));
+            assertTrue(activation().lockAndValidate(targets()).isEmpty());
+        });
+    }
+
+    @Test
+    void activationRechecksTheOriginalEvenWhenTheFileWasAlreadyLoaded() {
+        transactions.executeWithoutResult(status -> {
+            MaterialFileRepository repository = context.getBean(MaterialFileRepository.class);
+            assertEquals("application/pdf", repository.require(FILE, false).mediaType());
+            independentTransaction().executeWithoutResult(other -> jdbc.update(
+                    "UPDATE public.material_file SET media_type = 'image/png' WHERE id = ?", FILE));
+            assertTrue(activation().lockAndValidate(targets()).isEmpty());
+        });
+    }
+
+    @Test
+    void withdrawalBeforeActivationInvalidatesTheCachedVersion() {
+        transactions.executeWithoutResult(status -> {
+            assertTrue(context.getBean(MaterialVersionRepository.class).available(MATERIAL, false).isPresent());
+            independentTransaction().executeWithoutResult(other -> withdraw());
+            assertTrue(activation().lockAndValidate(targets()).isEmpty());
+        });
+    }
+
+    @Test
+    void activationHoldsBothLocksUntilTheCallerCommits() {
+        transactions.executeWithoutResult(status -> {
+            var evidence = activation().lockAndValidate(targets()).orElseThrow();
+            assertEquals(FILE, evidence.getFirst().fileId());
+            assertEquals(VERSION, evidence.getFirst().material().materialVersionId());
+            assertLocked("SELECT id FROM public.material WHERE id = ? FOR UPDATE NOWAIT", MATERIAL);
+            assertLocked("SELECT id FROM public.material_version WHERE id = ? FOR UPDATE NOWAIT", VERSION);
+        });
+        independentTransaction().executeWithoutResult(other -> withdraw());
+        transactions.executeWithoutResult(status -> assertTrue(activation().lockAndValidate(targets()).isEmpty()));
+    }
+
+    private void assertLocked(String sql, UUID id) {
+        try (var connection = appSource.getConnection();
+                var statement = connection.prepareStatement(sql)) {
+            statement.setObject(1, id);
+            SQLException conflict = assertThrows(SQLException.class, statement::execute);
+            assertEquals("55P03", conflict.getSQLState());
+        } catch (SQLException failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
+    private void withdraw() {
+        jdbc.queryForObject("SELECT id FROM public.material WHERE id = ? FOR UPDATE NOWAIT", UUID.class, MATERIAL);
+        assertEquals(1, jdbc.update("UPDATE public.material_version SET version_status = 'OFF_SHELF' WHERE id = ?",
+                VERSION));
+    }
+
+    private TransactionTemplate independentTransaction() {
+        var transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return transaction;
+    }
+
+    private MaterialPorts.CourseActivation activation() {
+        return context.getBean(MaterialPorts.CourseActivation.class);
+    }
+
+    private static List<MaterialPorts.ActivationTarget> targets() {
+        return List.of(new MaterialPorts.ActivationTarget(MATERIAL, MATERIAL, CoursePorts.DisplayMode.PDF));
+    }
+
+    private MaterialUploads uploads() {
+        return context.getBean(MaterialUploads.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    private AnnotationConfigApplicationContext materialContext(PGSimpleDataSource source) {
+        var application = new AnnotationConfigApplicationContext();
+        application.getEnvironment().getPropertySources().addFirst(new MapPropertySource("material-it", Map.of(
+                "spring.flyway.enabled", "false", "spring.jpa.hibernate.ddl-auto", "none")));
+        application.registerBean(PGSimpleDataSource.class, () -> source);
+        application.register(JpaConfiguration.class, MaterialRepository.class, MaterialVersionRepository.class,
+                MaterialFileRepository.class, MaterialOpenFactRepository.class, MaterialOpenFeedHeadRepository.class,
+                MaterialExtractionRepository.class, MaterialExtractionBlockRepository.class, MaterialPortsImpl.class);
+        MaterialUploads uploads = mock(MaterialUploads.class);
+        when(uploads.objectKey(any())).thenReturn("object-key");
+        when(uploads.signObject(anyString(), any())).thenReturn("https://signed.example/object");
+        ports = mock(CoursePorts.class);
+        CoursePorts.SectionReference reference = new CoursePorts.SectionReference(
+                new CoursePorts.Binding(UUID.randomUUID(),
+                        new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL),
+                MATERIAL, CoursePorts.DisplayMode.PDF);
+        when(ports.resolveReference(any(), any(), any())).thenReturn(reference);
+        when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(),
+                List.of(reference.binding()), List.of(), List.of()));
+        var courses = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(courses.getIfAvailable()).thenReturn(ports);
+        application.registerBean(MaterialUploads.class, () -> uploads);
+        application.registerBean(MaterialAccess.class, () -> new MaterialAccess(
+                application.getBean(MaterialRepository.class), application.getBean(MaterialVersionRepository.class),
+                application.getBean(MaterialFileRepository.class), application.getBean(MaterialOpenFactRepository.class),
+                application.getBean(MaterialOpenFeedHeadRepository.class), uploads, courses,
+                application.getBean(PlatformTransactionManager.class), application));
+        application.refresh();
+        return application;
+    }
+
+    private void seedMaterial(UUID materialId, UUID versionId, UUID fileId) {
+        Timestamp timestamp = Timestamp.from(NOW);
+        jdbc.update("""
+                INSERT INTO public.material
+                (id, name, current_maintainer_id, restrict_new_binding, created_by, created_at, row_version, source_revision)
+                VALUES (?, 'Persistence notes', ?, false, ?, ?, 0, 0)
+                """, materialId, ACTOR, ACTOR, timestamp);
+        insertVersion(materialId, versionId, fileId, 1, "AVAILABLE", "notes.pdf");
+    }
+
+    private void insertVersion(UUID materialId, UUID versionId, UUID fileId, int versionNo, String versionStatus,
+            String fileName) {
+        Timestamp timestamp = Timestamp.from(NOW);
+        if (versionId == null) {
+            return;
+        }
+        jdbc.update("""
+                INSERT INTO public.material_version
+                (id, material_id, version_no, version_status, version_note, created_by, created_at, row_version)
+                VALUES (?, ?, ?, ?, 'v', ?, ?, 0)
+                """, versionId, materialId, versionNo, versionStatus, ACTOR, timestamp);
+        if (fileId == null || fileName == null) {
+            return;
+        }
+        UUID objectId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO public.material_file
+                (id, version_id, upload_id, object_id, file_name, media_type, size_bytes, checksum,
+                 upload_status, extraction_status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'application/pdf', 12, 'checksum', 'CONFIRMED', 'READY', ?)
+                """, fileId, versionId, UUID.randomUUID(), objectId, fileName, timestamp);
+        jdbc.update("UPDATE public.material_version SET file_set_fingerprint = ? WHERE id = ?",
+                MaterialExtractions.sha256(fileId + ":" + objectId), versionId);
+    }
+
+    private void replaceAvailableWith(UUID versionId, UUID fileId, String fileName) {
+        jdbc.update("UPDATE public.material_version SET version_status = 'SUPERSEDED' WHERE id = ?", VERSION);
+        insertVersion(MATERIAL, versionId, fileId, 2, "AVAILABLE", fileName);
+    }
+
+    private int count(String sql) {
+        Number value = jdbc.queryForObject(sql, Number.class);
+        return value == null ? 0 : value.intValue();
+    }
+
+    private static Properties properties(String name) throws IOException {
+        var values = new Properties();
+        try (var reader = Files.newBufferedReader(Path.of(System.getProperty(name)))) {
+            values.load(reader);
+        }
+        if (!"dev".equals(values.getProperty("APP_ENV"))) {
+            throw new IllegalArgumentException("Integration requires a disposable dev environment");
+        }
+        return values;
+    }
+
+    private static PGSimpleDataSource source(String url, String username, String password) {
+        var source = new PGSimpleDataSource();
+        source.setUrl(url);
+        source.setUser(username);
+        source.setPassword(password);
+        return source;
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @EnableTransactionManagement
+    @EntityScan(basePackages = "io.github.iy88.project2.material")
+    static class JpaConfiguration { }
+}

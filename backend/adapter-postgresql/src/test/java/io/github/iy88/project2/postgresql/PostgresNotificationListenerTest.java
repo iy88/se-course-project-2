@@ -28,6 +28,7 @@ class PostgresNotificationListenerTest {
         var postgres = mock(PGConnection.class);
         var notification = mock(PGNotification.class);
         var handled = new CountDownLatch(1);
+        var listening = new CountDownLatch(1);
         when(dataSource.getConnection()).thenReturn(connection);
         when(connection.createStatement()).thenReturn(statement);
         when(connection.unwrap(PGConnection.class)).thenReturn(postgres);
@@ -36,9 +37,10 @@ class PostgresNotificationListenerTest {
                 new PGNotification[] {notification}, new PGNotification[0]);
 
         try (var listener = new PostgresNotificationListener(dataSource,
-                Map.of(PostgresNotificationChannels.OUTBOX, handled::countDown))) {
+                Map.of(PostgresNotificationChannels.OUTBOX, handled::countDown), listening::countDown)) {
             listener.start();
             org.assertj.core.api.Assertions.assertThat(listener.awaitReady(Duration.ofSeconds(2))).isTrue();
+            org.assertj.core.api.Assertions.assertThat(listening.await(2, TimeUnit.SECONDS)).isTrue();
             org.assertj.core.api.Assertions.assertThat(handled.await(2, TimeUnit.SECONDS)).isTrue();
         }
         verify(statement).execute("LISTEN " + PostgresNotificationChannels.OUTBOX);

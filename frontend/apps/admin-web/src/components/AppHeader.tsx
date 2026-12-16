@@ -1,3 +1,4 @@
+import { materialSettings } from "../../../../material-settings";
 import { Link } from "@tanstack/react-router";
 import { AccountMenu } from "@project2/account-ui";
 import { NavigationDrawer, ProductHeader, SiteNavigation } from "@project2/ui/shell";
@@ -26,6 +27,14 @@ function AdminNavigation({ pathname }: { pathname: string }) {
         aria-current={currentPage(pathname, "/teacher-applications")}
       >
         教师资格
+      </Link>
+      <Link
+        to="/materials"
+        search={{ page: 1, size: materialSettings.pageSize }}
+        className="site-navigation-link"
+        aria-current={currentPage(pathname, "/materials")}
+      >
+        资料
       </Link>
     </SiteNavigation>
   );
@@ -58,6 +67,14 @@ function AdminMobileNavigation({
               onClick={close}
             >
               教师资格
+            </Link>
+            <Link
+              to="/materials"
+              search={{ page: 1, size: materialSettings.pageSize }}
+              aria-current={currentPage(pathname, "/materials")}
+              onClick={close}
+            >
+              资料
             </Link>
           </>
         ) : (

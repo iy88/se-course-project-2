@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -110,6 +111,11 @@ class OutboxPublisherTest {
         public List<OutboxRecord> due(UUID recoveryEpoch, OutboxRoute route, int limit, Instant now) {
             return records.stream().filter(record -> route.destination().equals(record.envelope().destination())
                     && route.routingKey().equals(record.envelope().routingKey())).toList();
+        }
+
+        @Override
+        public Optional<Instant> nextPendingAt(UUID recoveryEpoch, OutboxRoute route) {
+            return Optional.empty();
         }
 
         @Override

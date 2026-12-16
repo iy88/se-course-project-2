@@ -505,6 +505,166 @@ p {
   word-break: break-word;
 }
 
+/* Material lifecycle screens: tab strip, row actions, per-file upload results and impact facts. */
+.material-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.material-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.material-tab {
+  padding: 0.4rem 0.95rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.material-tab:hover:not(.is-active) {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.material-tab.is-active {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.material-name {
+  font-weight: 600;
+}
+
+.material-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.material-row-actions .link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--brand-strong);
+  cursor: pointer;
+}
+
+.material-row-actions .link-button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.material-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+.file-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.file-picker-hint {
+  font-size: 0.85rem;
+}
+
+.material-upload-list {
+  display: flex;
+  flex-direction: column;
+  margin: 1rem 0 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  list-style: none;
+  background: #fbfcfd;
+}
+
+.material-upload-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.7rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.material-upload-item:last-child {
+  border-bottom: 0;
+}
+
+.material-upload-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.material-upload-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.material-upload-size {
+  font-size: 0.8rem;
+}
+
+.material-upload-state {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  font-size: 0.85rem;
+}
+
+.material-upload-error {
+  color: var(--danger);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.material-upload-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.material-upload-actions .button {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.8rem;
+}
+
+.material-review-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcfd;
+}
+
+.material-manage {
+  border-color: var(--line-strong);
+}
+
 @media (max-width: 720px) {
   .app-main {
     padding: 1.5rem 1rem 2.5rem;
@@ -549,6 +709,15 @@ p {
   .detail-row {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+
+  .material-upload-item {
+    grid-template-columns: 1fr;
+    gap: 0.35rem;
+  }
+
+  .material-upload-actions {
+    justify-content: flex-start;
   }
 }
 

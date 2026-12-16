@@ -84,6 +84,14 @@ public final class RabbitMqProvisioner {
         putQueue("project2.dead.quarantine");
         putQueue("project2.task.account.email-verification");
         bindQueue("project2.task", "project2.task.account.email-verification", "account.email-verification");
+        putQueue("project2.task.material.extract");
+        bindQueue("project2.task", "project2.task.material.extract", "material.extract");
+        putQueue("project2.task.material.cleanup");
+        bindQueue("project2.task", "project2.task.material.cleanup", "material.cleanup");
+        putQueue("project2.task.qa.index.write");
+        bindQueue("project2.task", "project2.task.qa.index.write", "qa.index.write");
+        putQueue("project2.task.qa.index.cleanup");
+        bindQueue("project2.task", "project2.task.qa.index.cleanup", "qa.index.cleanup");
         putQueue("project2.task.account.avatar-cleanup");
         bindQueue("project2.task", "project2.task.account.avatar-cleanup", "account.avatar-cleanup");
         putPermissions(settings.publisherUsername(), NONE, ALLOWED_EXCHANGES, NONE);

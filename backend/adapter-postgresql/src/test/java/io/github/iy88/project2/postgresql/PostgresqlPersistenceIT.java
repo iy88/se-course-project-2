@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -173,6 +174,10 @@ class PostgresqlPersistenceIT {
         var unfiltered = transactions.execute(status -> outbox.due(epoch, 5, NOW.plusSeconds(20)));
         assertThat(unfiltered).extracting(record -> record.envelope().messageId())
                 .containsExactlyElementsOf(older.stream().map(item -> item.envelope().messageId()).toList());
+        Optional<Instant> earliest = transactions.execute(status -> outbox.nextPendingAt(epoch, route));
+        assertThat(earliest).contains(NOW.plusSeconds(10));
+        Optional<Instant> missing = transactions.execute(status -> outbox.nextPendingAt(UUID.randomUUID(), route));
+        assertThat(missing).isEmpty();
         List<OutboxRecord> stale = transactions.execute(
                 status -> outbox.due(UUID.randomUUID(), route, 10, NOW.plusSeconds(20)));
         assertThat(stale).isEmpty();

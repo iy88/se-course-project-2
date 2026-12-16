@@ -6,7 +6,9 @@
     "dev": "node ../../dev.mjs",
     "build": "rsbuild build --mode production --no-env",
     "typecheck": "tsc",
-    "test:e2e": "playwright test --project regression",
+    "test:e2e": "playwright test --project regression && playwright test --config playwright.picker.config.mjs",
+    "test:picker": "playwright test --config playwright.picker.config.mjs",
+    "test:picker:screenshots": "PICKER_SCREENSHOTS=1 playwright test --config playwright.picker.config.mjs",
     "test:screenshots": "playwright test --project screenshots"
   },
   "dependencies": {
