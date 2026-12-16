@@ -14,6 +14,55 @@ async function shot(page, name) {
   await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true, animations: "disabled" });
 }
 
+async function expectStatisticsLayout(page, { mobile }) {
+  if (mobile) {
+    await expect(page.locator(".statistics-sidebar")).toBeHidden();
+    await expect(page.locator(".statistics-subnav-select")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "统计子页" })).toBeHidden();
+  } else {
+    await expect(page.locator(".statistics-sidebar")).toBeVisible();
+    await expect(page.locator(".statistics-subnav-select")).toBeHidden();
+    await expect(page.getByRole("navigation", { name: "统计子页" })).toBeVisible();
+  }
+  const layout = await page.evaluate(() => ({
+    documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    overflowing: [
+      ...document.querySelectorAll(
+        ".statistics-card, .statistics-cards, .statistics-panel, figure.daily-chart, .daily-chart-plot",
+      ),
+    ]
+      .filter((element) => element.scrollWidth > element.clientWidth + 1)
+      .map((element) => `${element.className}:${element.scrollWidth}>${element.clientWidth}`),
+    icons: [...document.querySelectorAll(".statistics-content svg")].map((element) => {
+      const box = element.getBoundingClientRect();
+      return { width: box.width, height: box.height };
+    }),
+  }));
+  expect(layout.documentOverflow).toBeLessThanOrEqual(1);
+  expect(layout.overflowing).toEqual([]);
+  for (const icon of layout.icons) {
+    expect(icon.width).toBeGreaterThan(0);
+    expect(icon.width).toBeLessThanOrEqual(32);
+    expect(icon.height).toBeLessThanOrEqual(32);
+  }
+}
+
+async function waitForStatisticsChart(page, expectedBuckets = "7") {
+  const chart = page.locator("figure.daily-chart").first();
+  await expect(chart).toBeVisible();
+  await expect(chart).toHaveAttribute("data-bucket-count", expectedBuckets);
+  await expect(chart.locator(".daily-chart-bucket")).toHaveCount(Number(expectedBuckets));
+  await expect(chart.locator(".daily-chart-bar").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "近 7 天" }).first()).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByRole("button", { name: "近 30 天" }).first()).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+}
+
 test("登录与错误状态", async ({ page }) => {
   await mockAdminApi(page);
   await page.goto("/sign-in");
@@ -225,16 +274,21 @@ test("管理端统计", async ({ page }) => {
   server.signInAs("ADMIN");
   await page.goto("/statistics");
   await page.getByRole("heading", { name: "统计概览" }).waitFor();
+  await page.locator('.statistics-card[data-state="ready"]').first().waitFor();
+  await waitForStatisticsChart(page);
+  await expectStatisticsLayout(page, { mobile: false });
   await shot(page, "38-statistics-desktop");
 
   await page.goto("/statistics/learning");
   await page.getByRole("heading", { name: "学习统计" }).waitFor();
-  await page.locator("figure.daily-chart").first().waitFor();
+  await waitForStatisticsChart(page);
+  await expectStatisticsLayout(page, { mobile: false });
   await shot(page, "40-statistics-learning");
 
   await page.goto("/statistics/feedback");
   await page.getByRole("heading", { name: "纠错统计" }).waitFor();
   await page.getByText("1.5 小时").waitFor();
+  await waitForStatisticsChart(page);
   await shot(page, "41-statistics-feedback");
 
   await page.goto(
@@ -242,6 +296,7 @@ test("管理端统计", async ({ page }) => {
   );
   await page.getByRole("heading", { name: "对象统计" }).waitFor();
   await page.getByText("128").waitFor();
+  await waitForStatisticsChart(page);
   await shot(page, "42-statistics-objects");
 });
 
@@ -301,10 +356,19 @@ test.describe("移动端管理界面", () => {
     server.signInAs("ADMIN");
     await page.goto("/statistics");
     await page.getByRole("heading", { name: "统计概览" }).waitFor();
+    await page.locator('.statistics-card[data-state="ready"]').first().waitFor();
+    await waitForStatisticsChart(page);
+    await expectStatisticsLayout(page, { mobile: true });
+    await expect(page.getByRole("combobox", { name: "统计子页" })).toHaveValue("/statistics");
     await shot(page, "39-statistics-mobile");
 
     await page.goto("/statistics/learning");
     await page.getByRole("heading", { name: "学习统计" }).waitFor();
+    await waitForStatisticsChart(page);
+    await expectStatisticsLayout(page, { mobile: true });
+    await expect(page.getByRole("combobox", { name: "统计子页" })).toHaveValue(
+      "/statistics/learning",
+    );
     await shot(page, "43-statistics-learning-mobile");
   });
 });

@@ -1,0 +1,292 @@
+import { sectionReferenceHref } from "@project2/api-client";
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import type { SectionMaterialReference } from "../../reading/api";
+import { materialLabel } from "../../reading/labels";
+
+const denialMessages: Record<string, string> = {
+  AUTHENTICATION_REQUIRED: "登录状态已失效，请重新登录后再打开资料。",
+  COURSE_CONTENT_CHANGED: "内容版本已更新，请刷新版本后重试。",
+  MATERIAL_NOT_FOUND: "资料不存在或当前不可访问。",
+  MATERIAL_NOT_PUBLIC: "资料暂不可访问。",
+  MATERIAL_OFF_SHELF: "资料已撤下，无法打开。",
+  MATERIAL_VERSION_SUPERSEDED: "资料版本已更新，请刷新页面后重试。",
+  STORAGE_UNAVAILABLE: "资料存储暂不可用，请稍后重试。",
+};
+
+function denialMessage(code: string | undefined): string {
+  return (
+    (code !== undefined ? denialMessages[code] : undefined) ?? "资料暂时无法打开，请稍后重试。"
+  );
+}
+
+function errorCodeFromHtml(text: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "code" in parsed &&
+      typeof parsed.code === "string"
+    ) {
+      return parsed.code;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+type Props = {
+  courseId: string;
+  sectionId: string;
+  contentId: string;
+  reference: SectionMaterialReference;
+  /** Only an access-confirmed section may issue the same-origin opening request. */
+  ready: boolean;
+};
+
+function ReferencePlaceholder({
+  reference,
+  label,
+}: {
+  reference: SectionMaterialReference;
+  label: string;
+}) {
+  return (
+    <div
+      className="reading-reference-card is-placeholder"
+      data-reference-state="placeholder"
+      data-display-mode={reference.displayMode}
+      data-reference-id={reference.referenceId}
+    >
+      <span className="reading-reference-label">{label}</span>
+      <span className="reading-reference-placeholder-text">资料加载中，暂不可用。</span>
+    </div>
+  );
+}
+
+function ReferenceFailure({
+  reference,
+  message,
+  onRetry,
+}: {
+  reference: SectionMaterialReference;
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div
+      className="reading-reference-card is-denied"
+      data-reference-state="denied"
+      data-display-mode={reference.displayMode}
+      data-reference-id={reference.referenceId}
+      role="alert"
+    >
+      <p className="reading-reference-error">{message}</p>
+      <button type="button" className="button button-sm" onClick={onRetry}>
+        重试
+      </button>
+    </div>
+  );
+}
+
+function ReferenceOpenLink({ href, label }: { href: string; label: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="reading-reference-open"
+      aria-label={`打开资料（${label}）`}
+    >
+      打开资料（{label}）
+    </a>
+  );
+}
+
+function ReadyReferenceFigure({
+  reference,
+  className,
+  label,
+  href,
+  children,
+}: {
+  reference: SectionMaterialReference;
+  className: string;
+  label: string;
+  href: string;
+  children: ReactNode;
+}) {
+  return (
+    <figure
+      className={`reading-reference-card ${className}`}
+      data-reference-state="ready"
+      data-display-mode={reference.displayMode}
+      data-reference-id={reference.referenceId}
+    >
+      {children}
+      <figcaption>
+        <span className="reading-reference-label">{label}</span>
+        <ReferenceOpenLink href={href} label={label} />
+      </figcaption>
+    </figure>
+  );
+}
+
+function ImageReference({
+  reference,
+  label,
+  href,
+  attempt,
+  onError,
+}: {
+  reference: SectionMaterialReference;
+  label: string;
+  href: string;
+  attempt: number;
+  onError: () => void;
+}) {
+  return (
+    <ReadyReferenceFigure reference={reference} className="is-image" label={label} href={href}>
+      <img
+        key={attempt}
+        className="reading-reference-image"
+        src={href}
+        alt={`资料图片：${label}`}
+        onError={onError}
+      />
+    </ReadyReferenceFigure>
+  );
+}
+
+function pdfFrameFailure(event: SyntheticEvent<HTMLIFrameElement>): string | undefined {
+  try {
+    const text = event.currentTarget.contentDocument?.body?.textContent?.trim() ?? "";
+    if (!text.startsWith("{")) return undefined;
+    const code = errorCodeFromHtml(text);
+    return code === undefined ? undefined : denialMessage(code);
+  } catch {
+    // A cross-origin OSS document is expected after the same-origin redirect succeeds.
+    return undefined;
+  }
+}
+
+function PdfReference({
+  reference,
+  label,
+  href,
+  attempt,
+  onFailure,
+}: {
+  reference: SectionMaterialReference;
+  label: string;
+  href: string;
+  attempt: number;
+  onFailure: (message: string) => void;
+}) {
+  const inspectFrame = (event: SyntheticEvent<HTMLIFrameElement>) => {
+    const failure = pdfFrameFailure(event);
+    if (failure !== undefined) onFailure(failure);
+  };
+  return (
+    <ReadyReferenceFigure reference={reference} className="is-pdf" label={label} href={href}>
+      <iframe
+        key={attempt}
+        className="reading-reference-frame"
+        src={href}
+        title={`资料 PDF：${label}`}
+        onLoad={inspectFrame}
+        onError={() => onFailure(denialMessage(undefined))}
+      />
+    </ReadyReferenceFigure>
+  );
+}
+
+function DownloadReference({
+  reference,
+  label,
+  href,
+}: {
+  reference: SectionMaterialReference;
+  label: string;
+  href: string;
+}) {
+  return (
+    <div
+      className="reading-reference-card is-download"
+      data-reference-state="ready"
+      data-display-mode={reference.displayMode}
+      data-reference-id={reference.referenceId}
+    >
+      <span className="reading-reference-label">{label}</span>
+      <ReferenceOpenLink href={href} label={label} />
+    </div>
+  );
+}
+
+/**
+ * One controlled material reference. During optimistic display it is only a placeholder with no
+ * href or source; after the section access confirmation it points at the formal same-origin open
+ * route and reuses the visit id for a retry of the same open.
+ */
+export function MaterialReference({ courseId, sectionId, contentId, reference, ready }: Props) {
+  const label = materialLabel(reference.displayMode);
+  const contextKey = `${courseId}:${sectionId}:${contentId}:${reference.referenceId}`;
+  const visitRef = useRef<{ key: string; visitId: string } | undefined>(undefined);
+  if (visitRef.current?.key !== contextKey) {
+    visitRef.current = { key: contextKey, visitId: crypto.randomUUID() };
+  }
+  const visitId = visitRef.current.visitId;
+  const [attempt, setAttempt] = useState(0);
+  const [failure, setFailure] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    setAttempt(0);
+    setFailure(undefined);
+  }, [contextKey, ready]);
+
+  if (!ready) {
+    return <ReferencePlaceholder reference={reference} label={label} />;
+  }
+
+  // The formal section-reference open route is implemented by slices 01/02; the shared helper
+  // builds the same-origin URL only after the section access recheck has succeeded.
+  const href = sectionReferenceHref(
+    { courseId, contentId, sectionId, referenceId: reference.referenceId },
+    visitId,
+  );
+  const retry = () => {
+    setFailure(undefined);
+    setAttempt((current) => current + 1);
+  };
+
+  if (failure !== undefined) {
+    return <ReferenceFailure reference={reference} message={failure} onRetry={retry} />;
+  }
+
+  if (reference.displayMode === "IMAGE") {
+    return (
+      <ImageReference
+        reference={reference}
+        label={label}
+        href={href}
+        attempt={attempt}
+        onError={() => setFailure("资料暂时无法打开，可能已撤下或当前版本已更新。")}
+      />
+    );
+  }
+
+  if (reference.displayMode === "PDF") {
+    return (
+      <PdfReference
+        reference={reference}
+        label={label}
+        href={href}
+        attempt={attempt}
+        onFailure={setFailure}
+      />
+    );
+  }
+
+  return <DownloadReference reference={reference} label={label} href={href} />;
+}

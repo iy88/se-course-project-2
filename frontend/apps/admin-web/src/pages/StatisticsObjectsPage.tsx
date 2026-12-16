@@ -1,115 +1,50 @@
-import { useState } from "react";
-import {
-  isUuid,
-  type ObjectDailyBucket,
-  type ObjectStatistics,
-  type StatisticsObjectType,
-  type StatisticsPeriod,
-} from "../api";
-import { DailyTrendChart, type TrendSeries } from "../components/DailyTrendChart";
-import { StatisticsFailureState } from "../components/StatisticsFailureState";
+import { useMemo, useState } from "react";
+import type { StatisticsPeriod } from "../api";
 import { StatisticsLayout } from "../components/StatisticsLayout";
-import { StatisticsMetric } from "../components/StatisticsMetric";
+import { StatisticsObjectFilters } from "../components/StatisticsObjectFilters";
+import { StatisticsObjectReport } from "../components/StatisticsObjectReport";
 import { StatisticsPeriodPicker } from "../components/StatisticsPeriodPicker";
-import { StatisticsWindowNote } from "../components/StatisticsWindowNote";
-import { LoadingScreen } from "../components/StatusPanel";
-import { useObjectStatistics } from "../hooks/use-admin-statistics";
-import { groupedCountText, statisticsObjectTypeLabels } from "../labels";
-import { statisticsFailure } from "../statistics-failure";
-
-const objectTypes: readonly StatisticsObjectType[] = ["course", "section", "material"];
-
-function initialSelection(): { objectType: StatisticsObjectType; objectId: string } | undefined {
-  const search = new URLSearchParams(window.location.search);
-  const type = search.get("objectType");
-  const id = search.get("objectId") ?? "";
-  if (type !== null && (objectTypes as readonly string[]).includes(type) && isUuid(id)) {
-    return { objectType: type as StatisticsObjectType, objectId: id };
-  }
-  return undefined;
-}
-
-function visitSeries(daily: readonly ObjectDailyBucket[]): TrendSeries[] {
-  return [
-    {
-      key: "visits",
-      label: "每日访问次数",
-      tone: "course",
-      values: daily.map((bucket) => bucket.visits),
-    },
-  ];
-}
-
-function ObjectReport({
-  query,
-  period,
-  requestRevision,
-}: {
-  query: { objectType: StatisticsObjectType; objectId: string };
-  period: StatisticsPeriod;
-  requestRevision: number;
-}) {
-  const statistics = useObjectStatistics({ period, ...query }, requestRevision);
-  if (statistics.isPending) {
-    return <LoadingScreen label="正在加载对象统计…" />;
-  }
-  if (statistics.isError) {
-    return (
-      <StatisticsFailureState
-        failure={statisticsFailure(statistics.error, "对象统计加载失败，请重试。")}
-        onRetry={() => void statistics.refetch()}
-      />
-    );
-  }
-  return statistics.data === undefined ? null : <ObjectMetrics data={statistics.data} />;
-}
-
-function ObjectMetrics({ data }: { data: ObjectStatistics }) {
-  return (
-    <>
-      <section className="panel statistics-panel">
-        <h3>{statisticsObjectTypeLabels[data.objectType]}</h3>
-        <dl className="summary-grid">
-          <StatisticsMetric label="累计去重学生" value={groupedCountText(data.studentsTotal)} />
-          <StatisticsMetric label="周期访问次数" value={groupedCountText(data.visitsInPeriod)} />
-        </dl>
-        <p className="panel-hint">累计人数不受周期影响；周期访问次数与人数不是同一刻度。</p>
-      </section>
-      <section className="panel statistics-panel">
-        <h3>按日访问次数</h3>
-        <DailyTrendChart
-          caption="按访问发生时间归入 UTC 自然日。"
-          buckets={data.daily}
-          series={visitSeries(data.daily)}
-          emptyMessage="该周期没有访问记录。"
-        />
-      </section>
-      <StatisticsWindowNote from={data.from} to={data.to} asOf={data.asOf} />
-    </>
-  );
-}
+import { useStatisticsObjectCatalogs } from "../hooks/use-statistics-object-catalogs";
+import { useStatisticsObjectSelection } from "../hooks/use-statistics-object-selection";
+import { buildObjectSelectionView } from "../statistics-object-selection";
 
 /**
- * Object reach. A deep link may carry the object; otherwise the operator picks a type and supplies
- * the identifier, which stays a fallback rather than the primary path.
+ * Object reach selected from the real course, section and material catalogs. A detail entry may
+ * link with `objectType`, `objectId` and for a section its `courseId`; the matching option is
+ * selected automatically and its name is read from the catalog or detail projection. There is no
+ * manual identifier input.
  */
 export function StatisticsObjectsPage() {
+  const selection = useStatisticsObjectSelection();
   const [period, setPeriod] = useState<StatisticsPeriod>("7d");
   const [requestRevision, setRequestRevision] = useState(0);
-  const [selected, setSelected] = useState(() => initialSelection());
-  const [type, setType] = useState<StatisticsObjectType>(selected?.objectType ?? "course");
-  const [identifier, setIdentifier] = useState(selected?.objectId ?? "");
-  const [error, setError] = useState<string>();
-
-  const apply = () => {
-    if (!isUuid(identifier.trim())) {
-      setError("请输入有效的对象 ID（UUID）。");
-      return;
-    }
-    setError(undefined);
-    setSelected({ objectType: type, objectId: identifier.trim() });
-  };
-
+  const catalogs = useStatisticsObjectCatalogs(
+    selection.type,
+    selection.selected,
+    selection.courseContextId,
+    selection.setCourseContextId,
+  );
+  const view = useMemo(
+    () =>
+      buildObjectSelectionView({
+        selected: selection.selected,
+        courseContextId: selection.courseContextId,
+        courseItems: catalogs.courses.items,
+        materialItems: catalogs.materials.items,
+        displayedCourseDetail: catalogs.displayedCourseDetail,
+        materialDetailName: catalogs.materialDetailName,
+      }),
+    [
+      selection.selected,
+      selection.courseContextId,
+      catalogs.courses.items,
+      catalogs.materials.items,
+      catalogs.displayedCourseDetail,
+      catalogs.materialDetailName,
+    ],
+  );
+  const { chooseObject } = selection;
+  const selected = selection.selected;
   return (
     <StatisticsLayout
       current="/statistics/objects"
@@ -122,56 +57,33 @@ export function StatisticsObjectsPage() {
         onRefresh={() => setRequestRevision((revision) => revision + 1)}
       />
       <section className="panel statistics-panel">
-        <div className="filters">
-          <label className="field">
-            <span>对象类型</span>
-            <select
-              value={type}
-              onChange={(event) => setType(event.target.value as StatisticsObjectType)}
-            >
-              {objectTypes.map((value) => (
-                <option key={value} value={value}>
-                  {statisticsObjectTypeLabels[value]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field field-wide">
-            <span>对象 ID</span>
-            <input
-              value={identifier}
-              placeholder="从课程或资料详情进入时会自动带入"
-              onChange={(event) => setIdentifier(event.target.value)}
-            />
-          </label>
-          <button type="button" className="button button-primary" onClick={apply}>
-            查询
-          </button>
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              setSelected(undefined);
-              setIdentifier("");
-              setError(undefined);
-            }}
-          >
-            清除
-          </button>
-        </div>
-        {error === undefined ? null : (
-          <p className="notice notice-error" role="alert">
-            {error}
-          </p>
-        )}
+        <StatisticsObjectFilters
+          type={selection.type}
+          selected={selected}
+          courseContextId={selection.courseContextId}
+          view={view}
+          courses={catalogs.courses}
+          materials={catalogs.materials}
+          courseDetail={catalogs.courseDetail}
+          onTypeChange={selection.changeType}
+          onCourseChange={(value) => chooseObject("course", value)}
+          onSectionCourseChange={selection.changeSectionCourse}
+          onSectionChange={(value) => chooseObject("section", value)}
+          onMaterialCourseChange={selection.changeMaterialCourse}
+          onMaterialChange={(value) => chooseObject("material", value)}
+          onClear={selection.clear}
+        />
         {selected === undefined ? (
-          <p className="panel-hint">请选择对象类型并填写对象 ID，或从课程、资料详情进入。</p>
+          <p className="panel-hint">请选择课程、节或资料，或从课程、节、资料详情进入。</p>
         ) : (
-          <ObjectReport
-            key={`${selected.objectType}:${selected.objectId}:${period}:${requestRevision}`}
+          <StatisticsObjectReport
+            key={
+              selected.objectType + ":" + selected.objectId + ":" + period + ":" + requestRevision
+            }
             query={selected}
             period={period}
             requestRevision={requestRevision}
+            objectName={view.selectedName}
           />
         )}
       </section>

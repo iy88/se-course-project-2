@@ -108,7 +108,7 @@ function DailyChartTable({
   series: readonly TrendSeries[];
 }) {
   return (
-    <table className="visually-hidden daily-chart-table">
+    <table className="daily-chart-table">
       <caption>{caption}（逐日数值）</caption>
       <thead>
         <tr>
@@ -188,7 +188,9 @@ export function DailyTrendChart({
         按 UTC 自然日分桶，标 * 的桶与查询窗口相交，只含部分时间；没有事件的桶为 0。
         {hasUnknown ? "斜纹表示未知，不按 0 处理。" : ""}
       </p>
-      <DailyChartTable caption={caption} buckets={buckets} series={series} />
+      <div className="visually-hidden">
+        <DailyChartTable caption={caption} buckets={buckets} series={series} />
+      </div>
     </figure>
   );
 }

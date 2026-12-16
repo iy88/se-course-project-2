@@ -41,7 +41,11 @@ type Options = {
 export function useSectionReading(options: Options) {
   const { courseId, sectionId, contentId, contentResolved } = options;
   const router = useRouter();
-  const [state, setState] = useState<SectionReadingState>({ status: "loading" });
+  const routeKey = `${courseId}:${sectionId}:${contentId ?? ""}:${contentResolved ? "1" : "0"}`;
+  const [entry, setEntry] = useState<{ key: string; state: SectionReadingState }>({
+    key: routeKey,
+    state: { status: "loading" },
+  });
   const [attempt, setAttempt] = useState(0);
   const readyRef = useRef(options.onReady);
   const staleRef = useRef(options.onStaleVersion);
@@ -59,6 +63,7 @@ export function useSectionReading(options: Options) {
     const controller = new AbortController();
     let active = true;
     const isCurrent = () => active && !controller.signal.aborted;
+    const setState = (next: SectionReadingState) => setEntry({ key: routeKey, state: next });
     setState({ status: "loading" });
 
     const fail = (error: unknown) => {
@@ -127,7 +132,8 @@ export function useSectionReading(options: Options) {
       active = false;
       controller.abort();
     };
-  }, [courseId, sectionId, contentId, contentResolved, attempt, router]);
+  }, [courseId, sectionId, contentId, contentResolved, attempt, router, routeKey]);
 
+  const state: SectionReadingState = entry.key === routeKey ? entry.state : { status: "loading" };
   return { state, retry };
 }

@@ -48,6 +48,51 @@ const OBJECT_DIMENSION = {
   material: { studentsTotal: 96, visitsInPeriod: 160 },
 };
 
+const COURSE_CATALOG = [
+  {
+    courseId: STATISTICS_OBJECT_IDS.course,
+    name: "数据结构示例课",
+    intro: "用于验证统计对象选择的课程。",
+    category: null,
+    tagIds: [],
+    cover: null,
+  },
+];
+
+const COURSE_DETAIL = {
+  courseId: STATISTICS_OBJECT_IDS.course,
+  contentId: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
+  name: "数据结构示例课",
+  intro: "用于验证统计对象选择的课程。",
+  chapters: [
+    {
+      chapterId: "cccccccc-cccc-4ccc-8ccc-000000000001",
+      title: "第 1 章 基础",
+      seq: 1,
+      sections: [{ sectionId: STATISTICS_OBJECT_IDS.section, title: "1.2 第一个概念", seq: 2 }],
+    },
+  ],
+  materials: [
+    {
+      materialId: STATISTICS_OBJECT_IDS.material,
+      materialName: "示例讲义.pdf",
+      materialType: "PDF",
+      targetType: "COURSE",
+    },
+  ],
+};
+
+const MATERIAL_CATALOG = [
+  {
+    materialId: STATISTICS_OBJECT_IDS.material,
+    name: "示例讲义.pdf",
+    versionId: "dddddddd-dddd-4ddd-8ddd-000000000003",
+    versionStatus: "AVAILABLE",
+    activeVersionId: "dddddddd-dddd-4ddd-8ddd-000000000003",
+    updatedAt: now(),
+  },
+];
+
 function dayStart(offset) {
   const date = new Date(Date.now() - offset * 86_400_000);
   return new Date(
@@ -61,7 +106,7 @@ function bucket(offset, values) {
 
 function dailyBuckets(period, builder) {
   const days = PERIOD_DAYS[period];
-  return Array.from({ length: days }, (_, index) => bucket(index, builder(index)));
+  return Array.from({ length: days }, (_, index) => bucket(days - 1 - index, builder(index)));
 }
 
 function record(state, request) {
@@ -148,5 +193,53 @@ export function objects(state, request) {
     to: dayStart(0),
     asOf: now(),
     daily: dailyBuckets(period, (index) => ({ visits: 10 + index * 2 })),
+  });
+}
+
+/** Real course names for the statistics object selector. */
+export function courseCatalog(state) {
+  const admin = requireAdmin(state);
+  if (isFailure(admin)) return admin;
+  return ok(200, {
+    items: COURSE_CATALOG,
+    page: 1,
+    size: 100,
+    total: COURSE_CATALOG.length,
+    hasNext: false,
+  });
+}
+
+/** Course detail supplies the real section and bound-material names. */
+export function courseDetail(state, _request, match) {
+  const admin = requireAdmin(state);
+  if (isFailure(admin)) return admin;
+  if (match[0] !== STATISTICS_OBJECT_IDS.course) {
+    return failure(404, "COURSE_NOT_FOUND", "课程不存在或不可见。");
+  }
+  return ok(200, COURSE_DETAIL);
+}
+
+/** Material names for the statistics object selector. */
+export function materialCatalog(state) {
+  const admin = requireAdmin(state);
+  if (isFailure(admin)) return admin;
+  return ok(200, { items: MATERIAL_CATALOG, page: 1, size: 100, total: MATERIAL_CATALOG.length });
+}
+
+/** Resolves the name of a material entry linked directly to the statistics page. */
+export function materialDetail(state, _request, match) {
+  const admin = requireAdmin(state);
+  if (isFailure(admin)) return admin;
+  if (match[0] !== STATISTICS_OBJECT_IDS.material) {
+    return failure(404, "MATERIAL_NOT_FOUND", "资料不存在或不可见。");
+  }
+  return ok(200, {
+    materialId: STATISTICS_OBJECT_IDS.material,
+    name: "示例讲义.pdf",
+    maintainer: null,
+    restrictNewBinding: false,
+    currentAvailableVersionId: "dddddddd-dddd-4ddd-8ddd-000000000003",
+    versions: [],
+    openTakedownRequest: null,
   });
 }

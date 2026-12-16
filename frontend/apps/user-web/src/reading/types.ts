@@ -1,11 +1,7 @@
 import type { ComponentType, ReactNode } from "react";
 import type { SectionMaterialReference } from "./api";
 
-/**
- * Mirrors the `@project2/contracts` course-composition `MarkdownDisplayProps` until the shared
- * safe renderer from slice 01 is injected at the composition root. Keeping the shape identical
- * lets the host swap the implementation without touching the reading pages.
- */
+/** Mirrors `@project2/contracts` course-composition `MarkdownDisplayProps` for the reading host. */
 export interface MarkdownDisplayProps<RenderResult = ReactNode> {
   markdown: string;
   references: readonly SectionMaterialReference[];

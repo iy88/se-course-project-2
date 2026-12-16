@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { TocColumn } from "../components/reading/CourseToc";
-import { MarkdownPlaceholder } from "../components/reading/MarkdownPlaceholder";
+import { ReadingMarkdown } from "../components/reading/ReadingMarkdown";
 import { SectionReadingPane } from "../components/reading/SectionReadingPane";
 import {
   courseOutlineQueryKey,
@@ -32,7 +32,7 @@ function InvalidSection() {
 type Props = {
   courseId: string;
   sectionId: string;
-  /** Injection point for the slice-01 safe renderer; the placeholder is used until it exists. */
+  /** Injection point for the shared safe renderer; production uses ReadingMarkdown. */
   MarkdownDisplay?: MarkdownRenderer;
 };
 
@@ -40,7 +40,7 @@ type Props = {
  * Section reading. A cached body is shown first and then revalidated with C-04; only a direct
  * read or a 204 revalidation reports the visit and unlocks the reference entries.
  */
-export function SectionPage({ courseId, sectionId, MarkdownDisplay = MarkdownPlaceholder }: Props) {
+export function SectionPage({ courseId, sectionId, MarkdownDisplay = ReadingMarkdown }: Props) {
   const valid = isResourceId(courseId) && isResourceId(sectionId);
   const queryClient = useQueryClient();
   const outline = useCourseOutline(courseId, valid);

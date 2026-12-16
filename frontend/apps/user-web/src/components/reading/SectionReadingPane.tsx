@@ -1,20 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { VisitState } from "../../hooks/use-learning-visit";
 import type { SectionReadingState } from "../../hooks/use-section-reading";
 import { readingErrorMessage } from "../../messages";
 import type { SectionMaterialReference } from "../../reading/api";
-import { materialLabel } from "../../reading/labels";
 import type { OutlineEntry } from "../../reading/prefetch-budget";
 import type { FeedbackTarget, MarkdownRenderer } from "../../reading/types";
 import { FeedbackForm } from "./FeedbackForm";
+import { MaterialReference } from "./MaterialReference";
 import { ReadingLink } from "./ReadingLink";
 import { SectionArticle } from "./SectionArticle";
 import { VisitNotice } from "./VisitNotice";
 import { LoadingScreen, RetryPanel } from "../StatusPanel";
-
-function renderReference(reference: SectionMaterialReference) {
-  return <span className="reading-reference-label">{materialLabel(reference.displayMode)}</span>;
-}
 
 function RemovedSection({ courseId }: { courseId: string }) {
   return (
@@ -57,6 +53,14 @@ function feedbackTarget(
   };
 }
 
+function readyBodyOf(state: SectionReadingState) {
+  return state.status === "ready" ? state.body : undefined;
+}
+
+function displayedBodyOf(state: SectionReadingState) {
+  return state.status === "optimistic" || state.status === "ready" ? state.body : undefined;
+}
+
 type Props = {
   courseId: string;
   sectionId: string;
@@ -69,6 +73,78 @@ type Props = {
   onRetry: () => void;
   onRetryVisit: (contentId: string) => void;
 };
+
+function SectionStatusView({
+  courseId,
+  state,
+  onRetry,
+}: {
+  courseId: string;
+  state: SectionReadingState;
+  onRetry: () => void;
+}) {
+  if (state.status === "loading") return <LoadingScreen label="正在加载本节…" />;
+  if (state.status === "removed") return <RemovedSection courseId={courseId} />;
+  if (state.status === "failed") {
+    return (
+      <RetryPanel
+        title="无法读取本节"
+        message={readingErrorMessage(state.error)}
+        onRetry={onRetry}
+      />
+    );
+  }
+  return null;
+}
+
+function ActiveSectionArticle({
+  courseId,
+  chapter,
+  state,
+  MarkdownDisplay,
+  renderReference,
+  onFeedback,
+}: {
+  courseId: string;
+  chapter: OutlineEntry | undefined;
+  state: SectionReadingState;
+  MarkdownDisplay: MarkdownRenderer;
+  renderReference: (reference: SectionMaterialReference) => ReactNode;
+  onFeedback: (mode: FeedbackMode) => void;
+}) {
+  if (state.status !== "optimistic" && state.status !== "ready") return null;
+  const readyBody = state.status === "ready" ? state.body : undefined;
+  return (
+    <SectionArticle
+      courseId={courseId}
+      body={state.body}
+      mode={state.status === "optimistic" ? "optimistic" : state.source}
+      MarkdownDisplay={MarkdownDisplay}
+      renderReference={renderReference}
+      onFeedbackSection={readyBody ? () => onFeedback("section") : undefined}
+      onFeedbackChapter={readyBody && chapter ? () => onFeedback("chapter") : undefined}
+    />
+  );
+}
+
+function FeedbackPanel({
+  feedback,
+  target,
+  onDismiss,
+}: {
+  feedback: FeedbackMode | null;
+  target: FeedbackTarget | undefined;
+  onDismiss: () => void;
+}) {
+  if (target === undefined) return null;
+  return (
+    <FeedbackForm
+      target={target}
+      title={feedback === "chapter" ? "反馈本章信息" : "反馈本节内容"}
+      onDismiss={onDismiss}
+    />
+  );
+}
 
 /** Right column of the section route: body, neighbour entries, correction and visit notices. */
 export function SectionReadingPane({
@@ -88,8 +164,18 @@ export function SectionReadingPane({
     setFeedback(null);
   }, [sectionId]);
 
-  const readyBody = state.status === "ready" ? state.body : undefined;
+  const readyBody = readyBodyOf(state);
+  const displayedBody = displayedBodyOf(state);
   const target = feedbackTarget(feedback, readyBody, courseId, sectionId, chapter);
+  const renderReference = (reference: SectionMaterialReference) => (
+    <MaterialReference
+      courseId={courseId}
+      sectionId={sectionId}
+      contentId={displayedBody?.contentId ?? ""}
+      reference={reference}
+      ready={state.status === "ready"}
+    />
+  );
 
   return (
     <div className="reading-main">
@@ -101,33 +187,16 @@ export function SectionReadingPane({
           刷新版本
         </button>
       </div>
-      {state.status === "loading" ? <LoadingScreen label="正在加载本节…" /> : null}
-      {state.status === "removed" ? <RemovedSection courseId={courseId} /> : null}
-      {state.status === "failed" ? (
-        <RetryPanel
-          title="无法读取本节"
-          message={readingErrorMessage(state.error)}
-          onRetry={onRetry}
-        />
-      ) : null}
-      {state.status === "optimistic" || state.status === "ready" ? (
-        <SectionArticle
-          courseId={courseId}
-          body={state.body}
-          mode={state.status === "optimistic" ? "optimistic" : state.source}
-          MarkdownDisplay={MarkdownDisplay}
-          renderReference={renderReference}
-          onFeedbackSection={readyBody ? () => setFeedback("section") : undefined}
-          onFeedbackChapter={readyBody && chapter ? () => setFeedback("chapter") : undefined}
-        />
-      ) : null}
-      {target ? (
-        <FeedbackForm
-          target={target}
-          title={feedback === "chapter" ? "反馈本章信息" : "反馈本节内容"}
-          onDismiss={() => setFeedback(null)}
-        />
-      ) : null}
+      <SectionStatusView courseId={courseId} state={state} onRetry={onRetry} />
+      <ActiveSectionArticle
+        courseId={courseId}
+        chapter={chapter}
+        state={state}
+        MarkdownDisplay={MarkdownDisplay}
+        renderReference={renderReference}
+        onFeedback={setFeedback}
+      />
+      <FeedbackPanel feedback={feedback} target={target} onDismiss={() => setFeedback(null)} />
       <VisitNotice
         state={visitState}
         onRetry={() => {

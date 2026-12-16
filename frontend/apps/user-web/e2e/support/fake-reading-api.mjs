@@ -27,7 +27,8 @@ const SECTION_FIXTURES = [
     chapterTitle: "第 1 章 基础",
     seq: 1,
     title: "1.1 准备开始",
-    bodyMarkdown: "准备开始：本节介绍阅读页的使用方式。",
+    bodyMarkdown:
+      '## 准备开始\n\n准备开始：本节介绍阅读页的使用方式。\n\n::material{ref="eeeeeeee-eeee-4eee-8eee-000000000001"}',
     bytes: 1200,
     references: [
       {
@@ -43,7 +44,30 @@ const SECTION_FIXTURES = [
     chapterTitle: "第 1 章 基础",
     seq: 2,
     title: "1.2 第一个概念",
-    bodyMarkdown: "第一个概念：预取只读取与当前节相邻的正文。",
+    bodyMarkdown: [
+      "## 概念说明",
+      "",
+      "第一个概念：预取只读取与当前节相邻的正文。",
+      "",
+      "- 要点一",
+      "- 要点二",
+      "",
+      "[课程链接](https://example.test/lesson)",
+      "",
+      "[危险链接](javascript:alert(1))",
+      "",
+      "![远程图](https://example.test/remote.png)",
+      "",
+      '<span id="raw-html">原始 HTML</span>',
+      "",
+      "```text",
+      '::material{ref="eeeeeeee-eeee-4eee-8eee-000000000001"}',
+      "```",
+      "",
+      '::material{ref="eeeeeeee-eeee-4eee-8eee-000000000002"}',
+      "",
+      '::material{ref="eeeeeeee-eeee-4eee-8eee-000000000003"}',
+    ].join("\n"),
     bytes: 8000,
     references: [
       {
@@ -64,7 +88,7 @@ const SECTION_FIXTURES = [
     chapterTitle: "第 2 章 进阶",
     seq: 1,
     title: "2.1 跨章进阶",
-    bodyMarkdown: "跨章进阶：本章第一节与上一章末节相邻。",
+    bodyMarkdown: "## 跨章进阶\n\n跨章进阶：本章第一节与上一章末节相邻。",
     bytes: 60000,
     references: [],
   },
@@ -74,7 +98,7 @@ const SECTION_FIXTURES = [
     chapterTitle: "第 2 章 进阶",
     seq: 2,
     title: "2.2 附录",
-    bodyMarkdown: "附录：用于确认更远的节不会被预取。",
+    bodyMarkdown: "## 附录\n\n附录：用于确认更远的节不会被预取。",
     bytes: 4000,
     references: [],
   },
@@ -91,7 +115,19 @@ function ok(status, json) {
 // A cancelled request makes fulfil reject; the spec only cares about requests it did not cancel.
 async function respond(route, result) {
   try {
-    await route.fulfill({ status: result.status, json: result.json });
+    if (result.body !== undefined) {
+      await route.fulfill({
+        status: result.status,
+        headers: result.headers ?? {},
+        body: result.body,
+      });
+    } else {
+      await route.fulfill({
+        status: result.status,
+        headers: result.headers ?? {},
+        ...(result.json === undefined ? {} : { json: result.json }),
+      });
+    }
   } catch {
     return;
   }
@@ -119,6 +155,7 @@ function initialState(options) {
     tocFailure: null,
     removedSections: new Set(),
     validateOutcome: null,
+    materialFailure: null,
     feedbackFailure: null,
     validationGate: null,
     visitFailure: null,
@@ -127,6 +164,7 @@ function initialState(options) {
     ),
     tocCalls: 0,
     sectionRequests: [],
+    materialOpenRequests: [],
     visitCalls: [],
     feedbackCalls: [],
     replayedVisits: new Map(),
@@ -237,6 +275,52 @@ function readSection(state, url, sectionId) {
   return prefetchAnswer(state, sectionId, maxBytes);
 }
 
+function openReference(state, url, courseId, sectionId, referenceId) {
+  const record = {
+    courseId,
+    sectionId,
+    referenceId,
+    contentId: url.searchParams.get("contentId") ?? undefined,
+    visitId: url.searchParams.get("visitId") ?? undefined,
+  };
+  state.materialOpenRequests.push(record);
+  if (!state.courseOnline) return failure(404, "COURSE_NOT_FOUND", "课程不存在或已下线。");
+  if (record.contentId !== state.contentId) {
+    return failure(409, "COURSE_CONTENT_CHANGED", "内容版本已更新。");
+  }
+  if (!record.visitId) return failure(400, "INVALID_REQUEST", "请求无效。");
+  if (state.materialFailure) {
+    return failure(
+      state.materialFailure.status,
+      state.materialFailure.code,
+      state.materialFailure.message,
+    );
+  }
+  const section = fixtureOf(sectionId);
+  const reference = section?.references.find((entry) => entry.referenceId === referenceId);
+  if (!reference) return failure(404, "MATERIAL_NOT_FOUND", "资料不存在或不可访问。");
+  // Playwright does not run page routes for redirects issued by another fulfilled route, so the
+  // double answers with the object the production 302 would lead to.
+  return {
+    status: 200,
+    headers: {
+      "Content-Type":
+        reference.displayMode === "IMAGE"
+          ? "image/svg+xml"
+          : reference.displayMode === "PDF"
+            ? "text/html"
+            : "application/octet-stream",
+      "Cache-Control": "private, no-store",
+    },
+    body:
+      reference.displayMode === "IMAGE"
+        ? '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" fill="#eaf3ff"/></svg>'
+        : reference.displayMode === "PDF"
+          ? "<!doctype html><title>资料预览</title><p>资料预览</p>"
+          : "资料下载内容",
+  };
+}
+
 function recordVisit(state, payload) {
   state.visitCalls.push({ ...payload });
   if (state.visitFailure) {
@@ -326,6 +410,15 @@ async function attachRoutes(page, state) {
       : respond(route, failure(404, "COURSE_NOT_FOUND", "课程不存在或已下线。")),
   );
 
+  await page.route(
+    /\/api\/v1\/courses\/[0-9a-f-]+\/sections\/[0-9a-f-]+\/references\/[0-9a-f-]+\/open(?:\?.*)?$/u,
+    (route) => {
+      const url = new URL(route.request().url());
+      const parts = url.pathname.split("/");
+      return respond(route, openReference(state, url, parts[4], parts[6], parts[8]));
+    },
+  );
+
   await page.route(/\/api\/v1\/learning\/visits$/u, (route) =>
     respond(route, recordVisit(state, route.request().postDataJSON())),
   );
@@ -353,6 +446,9 @@ export function createReadingDouble(options = {}) {
     },
     get sectionRequests() {
       return state.sectionRequests;
+    },
+    get materialOpenRequests() {
+      return state.materialOpenRequests;
     },
     get prefetchRequests() {
       return state.sectionRequests.filter(({ maxBytes }) => maxBytes !== undefined);
@@ -382,6 +478,9 @@ export function createReadingDouble(options = {}) {
     },
     failFeedback(failureOptions) {
       state.feedbackFailure = failureOptions;
+    },
+    failMaterial(failureOptions) {
+      state.materialFailure = failureOptions;
     },
     failVisit(failureOptions) {
       state.visitFailure = failureOptions;

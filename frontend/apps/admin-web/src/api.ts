@@ -64,6 +64,17 @@ export type FeedbackDailyBucket = FeedbackStatistics["daily"][number];
 export type ObjectStatistics = Schemas["AdminObjectStatistics"];
 export type ObjectDailyBucket = ObjectStatistics["daily"][number];
 
+export type CourseCatalogPage =
+  paths["/courses"]["get"]["responses"][200]["content"]["application/json"];
+export type CourseCatalogItem = CourseCatalogPage["items"][number];
+export type CourseAuthoringPage =
+  paths["/me/courses"]["get"]["responses"][200]["content"]["application/json"];
+export type CourseDetail = Schemas["CourseDetail"];
+export type MaterialCatalogPage =
+  paths["/materials/management"]["get"]["responses"][200]["content"]["application/json"];
+export type MaterialCatalogItem = MaterialCatalogPage["items"][number];
+export type MaterialManagement = Schemas["MaterialManagementView"];
+
 /** The object dimension is one pair: a type alone or an identifier alone is not a query. */
 export type ObjectStatisticsQuery = {
   period: StatisticsPeriod;
@@ -139,11 +150,26 @@ function statisticsMethods(request: ApiRequest) {
   };
 }
 
+function catalogMethods(request: ApiRequest) {
+  return {
+    courses: (query: { page?: number; size?: number } = {}) =>
+      request<CourseCatalogPage>("/courses", { query }),
+    myCourses: (query: { page?: number; size?: number } = {}) =>
+      request<CourseAuthoringPage>("/me/courses", { query }),
+    course: (courseId: string) => request<CourseDetail>(`/courses/${resourceId(courseId)}`),
+    materials: (query: { page?: number; size?: number } = {}) =>
+      request<MaterialCatalogPage>("/materials/management", { query }),
+    material: (materialId: string) =>
+      request<MaterialManagement>(`/materials/${resourceId(materialId)}/management`),
+  };
+}
+
 export const api = {
   ...client,
   adminModelUsage: modelUsageMethods(client.request),
   adminFeedback: feedbackMethods(client.request),
   adminStatistics: statisticsMethods(client.request),
+  adminCatalog: catalogMethods(client.request),
 };
 
 export function setUnauthorizedHandler(handler: (() => void) | undefined) {

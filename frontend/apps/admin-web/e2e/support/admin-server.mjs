@@ -21,8 +21,12 @@ import {
   seedFeedback,
 } from "./feedback-api.mjs";
 import {
+  courseCatalog,
+  courseDetail,
   feedback as readFeedbackStatistics,
   learning as readLearningStatistics,
+  materialCatalog,
+  materialDetail,
   objects as readObjectStatistics,
   STATISTICS_OBJECT_IDS,
 } from "./statistics-api.mjs";
@@ -592,6 +596,10 @@ const routes = [
   ["GET", /^\/admin\/statistics$/, readLearningStatistics],
   ["GET", /^\/admin\/statistics\/feedback$/, readFeedbackStatistics],
   ["GET", /^\/admin\/statistics\/objects$/, readObjectStatistics],
+  ["GET", /^\/courses$/, courseCatalog],
+  ["GET", /^\/courses\/([0-9a-f-]+)$/, courseDetail],
+  ["GET", /^\/materials\/management$/, materialCatalog],
+  ["GET", /^\/materials\/([0-9a-f-]+)\/management$/, materialDetail],
   ["GET", /^\/feedback-inbox$/, listFeedbackInbox],
   ["GET", /^\/feedbacks\/([0-9a-f-]+)$/, feedbackDetail],
   ["POST", /^\/feedbacks\/([0-9a-f-]+)\/assignment$/, assignFeedback],

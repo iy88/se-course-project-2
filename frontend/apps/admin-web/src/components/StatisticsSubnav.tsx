@@ -53,8 +53,8 @@ export function StatisticsSubnavSelect({ current }: { current: StatisticsSection
 
   return (
     <div className="statistics-subnav-select">
-      <label className="field" htmlFor={id}>
-        <span>统计子页</span>
+      <div className="field">
+        <label htmlFor={id}>统计子页</label>
         <select id={id} value={current} onChange={(event) => go(event.currentTarget.value)}>
           {statisticsSections.map((section) => (
             <option key={section.path} value={section.path}>
@@ -62,7 +62,7 @@ export function StatisticsSubnavSelect({ current }: { current: StatisticsSection
             </option>
           ))}
         </select>
-      </label>
+      </div>
     </div>
   );
 }

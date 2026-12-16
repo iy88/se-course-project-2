@@ -6,7 +6,7 @@ const materialLabels: Record<SectionMaterialReference["displayMode"], string> = 
   DOWNLOAD: "下载",
 };
 
-/** Reference cards stay inactive this slice: the renderer and material opening live in 01/02. */
+/** Display-mode wording shared by the renderer and the authorized opening card. */
 export function materialLabel(displayMode: SectionMaterialReference["displayMode"]): string {
   return materialLabels[displayMode];
 }

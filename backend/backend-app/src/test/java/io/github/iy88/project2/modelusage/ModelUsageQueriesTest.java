@@ -3,9 +3,13 @@ package io.github.iy88.project2.modelusage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
@@ -62,41 +66,117 @@ class ModelUsageQueriesTest {
     }
 
     @Test
-    void pageWalksCursorAndSlices() {
+    void regularPageReadsOneBoundedSliceAndDropsOnlyTheLookaheadRow() {
         var first = attempt();
         var second = attempt();
-        var third = attempt();
-        when(port.read(filter, null, 2)).thenReturn(new ModelUsagePort.AttemptPage(List.of(first, second), 3,
-                "next", Instant.now()));
-        when(port.read(filter, "next", 2)).thenReturn(new ModelUsagePort.AttemptPage(List.of(third), 3, null,
-                Instant.now()));
+        var lookahead = attempt();
+        var asOf = Instant.parse("2026-12-08T00:05:00Z");
+        when(port.read(filter, 2L, 3)).thenReturn(new ModelUsagePort.AttemptPage(
+                List.of(first, second, lookahead), 7, asOf));
 
         ModelUsageQueries.Attempts page = queries.attempts(window(), 2, 2);
 
-        assertThat(page.items()).containsExactly(third);
-        assertThat(page.total()).isEqualTo(3);
-        assertThat(page.hasNext()).isFalse();
+        assertThat(page.items()).containsExactly(first, second);
+        assertThat(page.total()).isEqualTo(7);
+        assertThat(page.hasNext()).isTrue();
         assertThat(page.page()).isEqualTo(2);
+        assertThat(page.size()).isEqualTo(2);
+        assertThat(page.asOf()).isEqualTo(asOf);
+        verify(port, times(1)).read(filter, 2L, 3);
+        verifyNoMoreInteractions(port);
     }
 
     @Test
-    void pageBeyondTotalReturnsEmptyAfterOneRead() {
-        when(port.read(filter, null, 20)).thenReturn(new ModelUsagePort.AttemptPage(List.of(attempt()), 1,
-                null, Instant.now()));
+    void boundaryPageWithoutLookaheadHasNoNextAndExactFullPageHasNext() {
+        var first = attempt();
+        var second = attempt();
+        when(port.read(filter, 2L, 3)).thenReturn(new ModelUsagePort.AttemptPage(
+                List.of(first), 3, Instant.now()));
+        when(port.read(filter, 0L, 3)).thenReturn(new ModelUsagePort.AttemptPage(
+                List.of(first, second), 2, Instant.now()));
+
+        assertThat(queries.attempts(window(), 1, 2).hasNext()).isFalse();
+        assertThat(queries.attempts(window(), 2, 2).hasNext()).isFalse();
+
+        when(port.read(filter, 0L, 3)).thenReturn(new ModelUsagePort.AttemptPage(
+                List.of(first, second, attempt()), 3, Instant.now()));
+
+        ModelUsageQueries.Attempts full = queries.attempts(window(), 1, 2);
+        assertThat(full.items()).hasSize(2);
+        assertThat(full.hasNext()).isTrue();
+    }
+
+    @Test
+    void pageBeyondTotalReturnsEmptyAfterOneBoundedRead() {
+        var asOf = Instant.parse("2026-12-08T00:05:00Z");
+        when(port.read(filter, 80L, 21)).thenReturn(new ModelUsagePort.AttemptPage(List.of(), 1, asOf));
 
         ModelUsageQueries.Attempts page = queries.attempts(window(), 5, 20);
 
         assertThat(page.items()).isEmpty();
+        assertThat(page.total()).isEqualTo(1);
         assertThat(page.hasNext()).isFalse();
-        verify(port).read(filter, null, 20);
+        assertThat(page.asOf()).isEqualTo(asOf);
+        verify(port).read(filter, 80L, 21);
+        verifyNoMoreInteractions(port);
     }
 
     @Test
-    void deepPageIsRejectedWithoutWalking() {
-        assertThatThrownBy(() -> queries.attempts(window(), 1_000_000, 20))
+    void hugePageUsesLongOffsetAndReturnsEmptyWithoutRejecting() {
+        long offset = (Integer.MAX_VALUE - 1L) * 20L;
+        var asOf = Instant.parse("2026-12-08T00:05:00Z");
+        when(port.read(filter, offset, 21)).thenReturn(new ModelUsagePort.AttemptPage(List.of(), 3, asOf));
+
+        ModelUsageQueries.Attempts page = queries.attempts(window(), Integer.MAX_VALUE, 20);
+
+        assertThat(page.items()).isEmpty();
+        assertThat(page.page()).isEqualTo(Integer.MAX_VALUE);
+        assertThat(page.size()).isEqualTo(20);
+        assertThat(page.total()).isEqualTo(3);
+        assertThat(page.hasNext()).isFalse();
+        verify(port, times(1)).read(filter, offset, 21);
+        verifyNoMoreInteractions(port);
+    }
+
+    @Test
+    void lastRepresentablePageDoesNotAdvertiseAnInvalidNextPage() {
+        long offset = Integer.MAX_VALUE - 1L;
+        var first = attempt();
+        when(port.read(filter, offset, 2)).thenReturn(new ModelUsagePort.AttemptPage(
+                List.of(first, attempt()), offset + 2, Instant.now()));
+
+        ModelUsageQueries.Attempts page = queries.attempts(window(), Integer.MAX_VALUE, 1);
+
+        assertThat(page.items()).containsExactly(first);
+        assertThat(page.hasNext()).isFalse();
+    }
+
+    @Test
+    void filtersReachTheProviderUnchanged() {
+        var window = ModelUsageQueries.Window.of(from, to, " model-a ", "search_query", "succeeded");
+        when(port.read(window.filter(), 0L, 3)).thenReturn(new ModelUsagePort.AttemptPage(List.of(), 0,
+                Instant.now()));
+
+        queries.attempts(window, 1, 2);
+
+        verify(port).read(window.filter(), 0L, 3);
+        verifyNoMoreInteractions(port);
+    }
+
+    @Test
+    void invalidPageIsRejectedWithoutReadingTheProvider() {
+        assertThatThrownBy(() -> queries.attempts(window(), 0, 20))
                 .isInstanceOfSatisfying(ApiFailure.class, failure ->
                         assertThat(failure.status().value()).isEqualTo(400));
-        verify(port, never()).read(any(), any(), any(Integer.class));
+        verify(port, never()).read(any(), anyLong(), anyInt());
+    }
+
+    @Test
+    void pageSizeAboveLimitIsRejectedWithoutReadingTheProvider() {
+        assertThatThrownBy(() -> queries.attempts(window(), 1, 101))
+                .isInstanceOfSatisfying(ApiFailure.class, failure ->
+                        assertThat(failure.status().value()).isEqualTo(400));
+        verify(port, never()).read(any(), anyLong(), anyInt());
     }
 
     @Test

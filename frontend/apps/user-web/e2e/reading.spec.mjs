@@ -6,6 +6,8 @@ const coursePath = `/courses/${READING_IDS.courseId}`;
 const sectionPath = (sectionId) => `${coursePath}/sections/${sectionId}`;
 const toc = (page) => page.getByRole("navigation", { name: "课程目录" });
 const article = (page) => page.locator("[data-reading-state]");
+const imageReferenceId = "eeeeeeee-eeee-4eee-8eee-000000000002";
+const downloadReferenceId = "eeeeeeee-eeee-4eee-8eee-000000000003";
 
 async function signIn(page, email = "student@example.test") {
   await page.goto("/login");
@@ -71,9 +73,53 @@ test("a section opens directly and moves to the next and previous section", asyn
   );
   await expect.poll(() => reading.visitsFor(READING_IDS.sections.concept).length).toBe(1);
 
-  // Reference entries are placeholders: a click explains that nothing can be opened yet.
-  await page.getByRole("button", { name: "打开资料（图片）" }).click();
-  await expect(page.getByText("资料加载中，暂不可用。")).toBeVisible();
+  // Markdown is rendered safely and controlled material blocks open through the formal route.
+  await expect(page.getByRole("heading", { name: "概念说明", level: 2 })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "要点一" })).toBeVisible();
+  const safeLink = page.getByRole("link", { name: "课程链接" });
+  await expect(safeLink).toHaveAttribute("href", "https://example.test/lesson");
+  await expect(safeLink).toHaveAttribute("target", "_blank");
+  await expect(safeLink).toHaveAttribute("rel", "noopener noreferrer nofollow");
+  await expect(page.locator('a[href^="javascript:"]')).toHaveCount(0);
+  await expect(page.locator("#raw-html")).toHaveCount(0);
+  await expect(page.locator('img[src*="remote.png"]')).toHaveCount(0);
+  await expect(page.locator("pre")).toContainText(
+    '::material{ref="eeeeeeee-eeee-4eee-8eee-000000000001"}',
+  );
+
+  const image = page.locator(`[data-reference-id="${imageReferenceId}"] img`);
+  await expect(image).toHaveAttribute(
+    "src",
+    new RegExp(
+      `/api/v1/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.concept}/references/${imageReferenceId}/open\\?contentId=${READING_IDS.contentId}&visitId=`,
+      "u",
+    ),
+  );
+  await expect
+    .poll(
+      () =>
+        reading.materialOpenRequests.filter((row) => row.referenceId === imageReferenceId).length,
+    )
+    .toBe(1);
+  const firstOpen = reading.materialOpenRequests.find(
+    (row) => row.referenceId === imageReferenceId,
+  );
+  expect(firstOpen.courseId).toBe(READING_IDS.courseId);
+  expect(firstOpen.sectionId).toBe(READING_IDS.sections.concept);
+  expect(firstOpen.contentId).toBe(READING_IDS.contentId);
+  expect(firstOpen.visitId).toMatch(/^[a-f0-9-]{36}$/u);
+
+  const download = page.getByRole("link", { name: "打开资料（下载）" });
+  await expect(download).toHaveAttribute(
+    "href",
+    new RegExp(
+      `/api/v1/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.concept}/references/${downloadReferenceId}/open\\?contentId=${READING_IDS.contentId}&visitId=`,
+      "u",
+    ),
+  );
+  expect(reading.materialOpenRequests.some((row) => row.referenceId === downloadReferenceId)).toBe(
+    false,
+  );
 
   await page.getByRole("link", { name: /下一节：2\.1 跨章进阶/u }).click();
   await expect(page).toHaveURL(new RegExp(`/sections/${READING_IDS.sections.advanced}$`, "u"));
@@ -88,6 +134,16 @@ test("a section opens directly and moves to the next and previous section", asyn
   await expect.poll(() => reading.visitsFor(READING_IDS.sections.concept).length).toBe(2);
   const conceptVisits = reading.visitsFor(READING_IDS.sections.concept);
   expect(new Set(conceptVisits.map(({ visitId }) => visitId)).size).toBe(2);
+  await expect
+    .poll(
+      () =>
+        reading.materialOpenRequests.filter((row) => row.referenceId === imageReferenceId).length,
+    )
+    .toBe(2);
+  const conceptOpens = reading.materialOpenRequests.filter(
+    (row) => row.referenceId === imageReferenceId,
+  );
+  expect(new Set(conceptOpens.map(({ visitId }) => visitId)).size).toBe(2);
 });
 
 test("prefetch reads only the two neighbours, decreasing maxBytes, without confirming visits", async ({
@@ -164,6 +220,12 @@ test("a cached section is shown first and confirms only after the 204 revalidati
   await expect(article(page)).toHaveAttribute("data-reading-state", "optimistic");
   await expect(page.getByText("第一个概念：预取只读取与当前节相邻的正文。")).toBeVisible();
   await expect(page.getByText("正在校验内容版本，资料暂不可用。")).toBeVisible();
+  await expect(article(page).locator("img, iframe")).toHaveCount(0);
+  await expect(article(page).locator('[data-reference-state="placeholder"]')).toHaveCount(2);
+  const opensBeforeValidation = reading.materialOpenRequests.filter(
+    (row) => row.referenceId === imageReferenceId,
+  ).length;
+  expect(opensBeforeValidation).toBe(1);
   const validations = reading.sectionRequests.filter(
     ({ sectionId, validateOnly }) => sectionId === READING_IDS.sections.concept && validateOnly,
   );
@@ -174,6 +236,15 @@ test("a cached section is shown first and confirms only after the 204 revalidati
   release();
   await expect(article(page)).toHaveAttribute("data-reading-state", "validated");
   await expect.poll(() => reading.visitsFor(READING_IDS.sections.concept).length).toBe(2);
+  await expect(
+    article(page).locator(`[data-reference-id="${imageReferenceId}"] img`),
+  ).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        reading.materialOpenRequests.filter((row) => row.referenceId === imageReferenceId).length,
+    )
+    .toBe(opensBeforeValidation + 1);
 });
 
 test("a stale cached version is dropped and the outline plus section are read again", async ({
@@ -215,12 +286,14 @@ test("a 404 on revalidation drops the section and offers the course outline", as
 
   reading.setValidateOutcome("404");
   const visitsBefore = reading.visitsFor(READING_IDS.sections.concept).length;
+  const opensBefore = reading.materialOpenRequests.length;
   await toc(page).getByRole("link", { name: "1.2 第一个概念" }).click();
 
   await expect(page.getByRole("heading", { name: "本节已下线" })).toBeVisible();
   await expect(page.getByText("本节不再可读，已退回课程目录。")).toBeVisible();
   await expect(page.getByText("第一个概念：预取只读取与当前节相邻的正文。")).toHaveCount(0);
   expect(reading.visitsFor(READING_IDS.sections.concept).length).toBe(visitsBefore);
+  expect(reading.materialOpenRequests.length).toBe(opensBefore);
 
   await page.getByRole("link", { name: "返回课程目录" }).click();
   await expect(page).toHaveURL(new RegExp(`${coursePath}$`, "u"));
@@ -236,10 +309,69 @@ test("an offline course drops the cached section and returns to the outline", as
 
   reading.setCourseOnline(false);
   const visitsBefore = reading.visitsFor(READING_IDS.sections.concept).length;
+  const opensBefore = reading.materialOpenRequests.length;
   await toc(page).getByRole("link", { name: "1.2 第一个概念" }).click();
   await expect(page.getByRole("heading", { name: "本节已下线" })).toBeVisible();
   await expect(page.getByText("第一个概念：预取只读取与当前节相邻的正文。")).toHaveCount(0);
   expect(reading.visitsFor(READING_IDS.sections.concept).length).toBe(visitsBefore);
+  expect(reading.materialOpenRequests.length).toBe(opensBefore);
+});
+
+test("material opening denial is explained and retry keeps the same visit id", async ({ page }) => {
+  const account = createAccountDouble();
+  const reading = createReadingDouble();
+  reading.failMaterial({
+    status: 403,
+    code: "MATERIAL_OFF_SHELF",
+    message: "资料已撤下。",
+  });
+  await account.attach(page);
+  await reading.attach(page);
+  await signIn(page);
+  await page.goto(sectionPath(READING_IDS.sections.concept));
+
+  const denial = page.locator(`[data-reference-id="${imageReferenceId}"]`);
+  await expect(denial).toContainText("资料暂时无法打开");
+  const first = reading.materialOpenRequests.find((row) => row.referenceId === imageReferenceId);
+  expect(first).toBeDefined();
+
+  reading.failMaterial(null);
+  await denial.getByRole("button", { name: "重试" }).click();
+  await expect
+    .poll(
+      () =>
+        reading.materialOpenRequests.filter((row) => row.referenceId === imageReferenceId).length,
+    )
+    .toBe(2);
+  const retry = reading.materialOpenRequests.filter(
+    (row) => row.referenceId === imageReferenceId,
+  )[1];
+  expect(retry.visitId).toBe(first.visitId);
+  await expect(page.locator(`[data-reference-id="${imageReferenceId}"] img`)).toBeVisible();
+});
+
+test("a denied PDF reference reports the stable error code in the card", async ({ page }) => {
+  const account = createAccountDouble();
+  const reading = createReadingDouble();
+  reading.failMaterial({
+    status: 403,
+    code: "MATERIAL_OFF_SHELF",
+    message: "资料已撤下。",
+  });
+  await account.attach(page);
+  await reading.attach(page);
+  await signIn(page);
+  await page.goto(sectionPath(READING_IDS.sections.start));
+
+  const pdfReference = "eeeeeeee-eeee-4eee-8eee-000000000001";
+  await expect(page.locator(`[data-reference-id="${pdfReference}"]`)).toContainText(
+    "资料已撤下，无法打开。",
+  );
+  await expect
+    .poll(
+      () => reading.materialOpenRequests.filter((row) => row.referenceId === pdfReference).length,
+    )
+    .toBe(1);
 });
 
 test("a rejected confirmation stays visible and reuses the same visit id", async ({ page }) => {

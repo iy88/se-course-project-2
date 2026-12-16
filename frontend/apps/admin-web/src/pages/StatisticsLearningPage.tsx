@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { LearningDailyBucket, StatisticsPeriod } from "../api";
-import { DailyTrendChart, type TrendSeries } from "../components/DailyTrendChart";
+import type { StatisticsPeriod } from "../api";
+import { DailyTrendChart } from "../components/DailyTrendChart";
 import { StatisticsFailureState } from "../components/StatisticsFailureState";
 import { StatisticsLayout } from "../components/StatisticsLayout";
 import { StatisticsMetric } from "../components/StatisticsMetric";
@@ -9,41 +9,8 @@ import { StatisticsWindowNote } from "../components/StatisticsWindowNote";
 import { LoadingScreen } from "../components/StatusPanel";
 import { useLearningStatistics } from "../hooks/use-admin-statistics";
 import { groupedCountText } from "../labels";
+import { learningStudentSeries, learningVisitSeries } from "../statistics-series";
 import { statisticsFailure } from "../statistics-failure";
-
-function visitSeries(daily: readonly LearningDailyBucket[]): TrendSeries[] {
-  return [
-    {
-      key: "courseVisits",
-      label: "课程访问",
-      tone: "course",
-      values: daily.map((bucket) => bucket.courseVisits),
-    },
-    {
-      key: "sectionVisits",
-      label: "节访问",
-      tone: "section",
-      values: daily.map((bucket) => bucket.sectionVisits),
-    },
-    {
-      key: "materialVisits",
-      label: "资料访问",
-      tone: "material",
-      values: daily.map((bucket) => bucket.materialVisits),
-    },
-  ];
-}
-
-function studentSeries(daily: readonly LearningDailyBucket[]): TrendSeries[] {
-  return [
-    {
-      key: "activeStudents",
-      label: "活跃学生",
-      tone: "students",
-      values: daily.map((bucket) => bucket.activeStudents),
-    },
-  ];
-}
 
 /**
  * Learning statistics. Visits and people are two different measures, so they never share an axis:
@@ -99,7 +66,7 @@ export function StatisticsLearningPage() {
             <DailyTrendChart
               caption="课程、节、资料每日访问次数（UTC）"
               buckets={data.daily}
-              series={visitSeries(data.daily)}
+              series={learningVisitSeries(data.daily)}
               emptyMessage="该周期没有每日访问数据。"
             />
           </section>
@@ -112,7 +79,7 @@ export function StatisticsLearningPage() {
               caption="每日活跃学生人数（UTC）"
               description="单独成图：人数与访问次数不是同一刻度，也不相加。"
               buckets={data.daily}
-              series={studentSeries(data.daily)}
+              series={learningStudentSeries(data.daily)}
               emptyMessage="该周期没有每日活跃学生数据。"
             />
           </section>

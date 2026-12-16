@@ -23,7 +23,9 @@ export function StatisticsPeriodPicker({
           <button
             key={value}
             type="button"
-            className="statistics-period-option"
+            className={
+              value === period ? "statistics-period-option is-selected" : "statistics-period-option"
+            }
             aria-pressed={value === period}
             onClick={() => onChange(value)}
           >

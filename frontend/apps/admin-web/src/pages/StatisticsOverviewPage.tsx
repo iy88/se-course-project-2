@@ -1,17 +1,21 @@
 import { useMemo, useState } from "react";
 import type { StatisticsPeriod } from "../api";
+import { DailyTrendChart } from "../components/DailyTrendChart";
 import {
   StatisticsCard,
   StatisticsCardDetail,
   StatisticsCardValue,
   type StatisticsCardQuery,
 } from "../components/StatisticsCard";
+import { StatisticsFailureState } from "../components/StatisticsFailureState";
 import { FeedbackIcon, ModelIcon, StudentsIcon, VisitsIcon } from "../components/StatisticsIcons";
 import { StatisticsLayout } from "../components/StatisticsLayout";
 import { StatisticsPeriodPicker } from "../components/StatisticsPeriodPicker";
+import { LoadingScreen } from "../components/StatusPanel";
 import { useFeedbackStatistics, useLearningStatistics } from "../hooks/use-admin-statistics";
 import { useModelUsageSummary } from "../hooks/use-model-usage";
 import { groupedCountText, statisticsPeriodLabels } from "../labels";
+import { learningVisitSeries } from "../statistics-series";
 import { statisticsFailure } from "../statistics-failure";
 import { periodWindow } from "../statistics-time";
 
@@ -129,6 +133,32 @@ function ModelCallsCard({ period, requestRevision }: CardProps) {
   );
 }
 
+/** The overview trend uses the same UTC learning buckets as the learning page; nothing is invented. */
+function LearningTrendPanel({ period, requestRevision }: CardProps) {
+  const learning = useLearningStatistics(period, requestRevision);
+  return (
+    <section className="panel statistics-panel" aria-labelledby="overview-learning-trend-heading">
+      <h3 id="overview-learning-trend-heading">学习趋势</h3>
+      {learning.isPending ? <LoadingScreen label="正在加载学习趋势…" /> : null}
+      {learning.isError ? (
+        <StatisticsFailureState
+          failure={statisticsFailure(learning.error, "学习趋势加载失败，请重试。")}
+          onRetry={() => void learning.refetch()}
+        />
+      ) : null}
+      {learning.data === undefined ? null : (
+        <DailyTrendChart
+          caption="课程、节、资料每日访问次数（UTC）"
+          description="直接绘制接口返回的 UTC 日桶；部分日按实际边界展示，不补造缺失天数。"
+          buckets={learning.data.daily}
+          series={learningVisitSeries(learning.data.daily)}
+          emptyMessage="该周期没有每日访问数据。"
+        />
+      )}
+    </section>
+  );
+}
+
 /**
  * The overview reads each metric from the endpoint that owns it. There is no single combined read,
  * so an unavailable endpoint only replaces its own card and never blanks the others.
@@ -151,6 +181,7 @@ export function StatisticsOverviewPage() {
         <PendingFeedbackCard period={period} requestRevision={requestRevision} />
         <ModelCallsCard period={period} requestRevision={requestRevision} />
       </div>
+      <LearningTrendPanel period={period} requestRevision={requestRevision} />
       <p className="panel-hint">
         当前周期：{statisticsPeriodLabels[period]}。分桶按 UTC
         自然日切分，首尾桶只含与窗口相交的部分。
