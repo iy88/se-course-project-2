@@ -42,6 +42,13 @@ public class AccountLifecycleRepository {
                 .getResultList().stream().findFirst();
     }
 
+    public boolean avatarObjectInUse(UUID avatarObjectId) {
+        return !em.createQuery("""
+                SELECT account.id FROM AccountEntity account WHERE account.avatarObjectId = :avatarObjectId
+                """, UUID.class).setParameter("avatarObjectId", avatarObjectId).setMaxResults(1)
+                .getResultList().isEmpty();
+    }
+
     public Optional<AccountInvitationEntity> openInvitation(String email, boolean lock) {
         return em.createQuery("""
                 FROM AccountInvitationEntity i
