@@ -1,5 +1,8 @@
 package io.github.iy88.project2.material.version;
 
+import io.github.iy88.project2.material.kernel.MaterialUploadState;
+import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
+
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -36,6 +39,31 @@ public class MaterialRepository {
         }
         return em.createQuery("FROM MaterialEntity m WHERE m.id IN :ids", MaterialEntity.class)
                 .setParameter("ids", ids)
+                .getResultList();
+    }
+
+    /**
+     * Current materials with an AVAILABLE version and a CONFIRMED original object, matching the
+     * version and file checks used when opening a material. Callers must still require a current
+     * published course binding.
+     */
+    public List<MaterialEntity> openableByIds(List<UUID> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return em.createQuery("""
+                SELECT DISTINCT m FROM MaterialEntity m, MaterialVersionEntity v, MaterialFileEntity f
+                WHERE m.id = v.materialId
+                  AND v.id = f.versionId
+                  AND m.id IN :ids
+                  AND v.versionStatus = :available
+                  AND f.uploadState = :confirmed
+                  AND f.objectId IS NOT NULL
+                ORDER BY m.id
+                """, MaterialEntity.class)
+                .setParameter("ids", ids)
+                .setParameter("available", MaterialVersionStatus.AVAILABLE)
+                .setParameter("confirmed", MaterialUploadState.CONFIRMED)
                 .getResultList();
     }
 
