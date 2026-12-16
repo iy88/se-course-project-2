@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   courseAuthoringApi,
   type CourseDraftBindingView,
@@ -9,8 +9,9 @@ import {
   type SectionMaterialReference,
 } from "./api";
 import { courseErrorMessage, isDraftConflict } from "./messages";
+import { checkWysiwygMarkdown, type WysiwygSafety } from "./sectionWysiwygSafety";
 
-export type BodyEditorMode = "source" | "preview";
+export type BodyEditorMode = "wysiwyg" | "source" | "preview";
 
 export type BodyConflict = {
   latestBodyMarkdown: string;
@@ -113,6 +114,30 @@ export function isSectionDirty(state: {
   );
 }
 
+function syncReferenceList(
+  current: SectionMaterialReference[],
+  presentIds: readonly string[],
+  known: Map<string, SectionMaterialReference>,
+): SectionMaterialReference[] {
+  const present = new Set(presentIds);
+  let changed = false;
+  const next = current.filter((reference) => {
+    if (present.has(reference.referenceId)) return true;
+    changed = true;
+    return false;
+  });
+  const nextIds = new Set(next.map((reference) => reference.referenceId));
+  for (const referenceId of presentIds) {
+    if (nextIds.has(referenceId)) continue;
+    const knownReference = known.get(referenceId);
+    if (!knownReference) continue;
+    next.push({ ...knownReference });
+    nextIds.add(referenceId);
+    changed = true;
+  }
+  return changed ? next : current;
+}
+
 function useBodyState(courseId: string, sectionId: string, draft: CourseDraftView) {
   const bodyQuery = useSectionBodyQuery(courseId, sectionId);
   const [bodyMarkdown, setBodyMarkdown] = useState("");
@@ -124,6 +149,7 @@ function useBodyState(courseId: string, sectionId: string, draft: CourseDraftVie
   const [syncConflict, setSyncConflict] = useState<BodyConflict | null>(null);
   const [mediaByRef, setMediaByRef] = useState<Record<string, MaterialMediaMeta>>({});
   const [localBindings, setLocalBindings] = useState<CourseDraftBindingView[]>(draft.bindings);
+  const knownReferencesRef = useRef(new Map<string, SectionMaterialReference>());
 
   useEffect(() => {
     const data = bodyQuery.data;
@@ -168,6 +194,20 @@ function useBodyState(courseId: string, sectionId: string, draft: CourseDraftVie
     setLocalBindings(draft.bindings);
   }, [draft.bindings]);
 
+  useEffect(() => {
+    for (const reference of references) {
+      knownReferencesRef.current.set(reference.referenceId, reference);
+    }
+  }, [references]);
+
+  function rememberReference(reference: SectionMaterialReference) {
+    knownReferencesRef.current.set(reference.referenceId, reference);
+  }
+
+  function syncReferencesFromMaterialNodes(presentIds: readonly string[]) {
+    setReferences((current) => syncReferenceList(current, presentIds, knownReferencesRef.current));
+  }
+
   return {
     bodyQuery,
     bodyMarkdown,
@@ -188,6 +228,8 @@ function useBodyState(courseId: string, sectionId: string, draft: CourseDraftVie
     setMediaByRef,
     localBindings,
     setLocalBindings,
+    rememberReference,
+    syncReferencesFromMaterialNodes,
   };
 }
 
@@ -206,14 +248,18 @@ type EditorActions = {
   setPickerOpen: (open: boolean) => void;
   save: () => Promise<void>;
   enterConflict: () => Promise<void>;
-  addMaterial: (material: PickerMaterialRow) => Promise<void>;
+  addMaterial: (
+    material: PickerMaterialRow,
+    insertNode?: (referenceId: string) => boolean,
+  ) => Promise<void>;
   resolveDiscard: () => void;
   resolveMerge: () => void;
-  insertMarker: (referenceId: string) => void;
+  insertMarker: (referenceId: string, insertNode?: (referenceId: string) => boolean) => void;
   changeDisplayMode: (
     referenceId: string,
     displayMode: SectionMaterialReference["displayMode"],
   ) => void;
+  wysiwygSafety: WysiwygSafety;
 };
 
 type BodyNotices = {
@@ -359,17 +405,23 @@ async function ensureSectionBinding(
   return result.draftRevision;
 }
 
-function insertNewReference(state: BodyState, material: PickerMaterialRow) {
+function insertNewReference(
+  state: BodyState,
+  material: PickerMaterialRow,
+  insertNode?: (referenceId: string) => boolean,
+) {
   const reference: SectionMaterialReference = {
     referenceId: crypto.randomUUID(),
     logicalFileId: material.logicalFileId,
     displayMode: defaultDisplayMode(material.mediaType),
   };
+  state.rememberReference(reference);
   state.setReferences((current) => [...current, reference]);
   state.setMediaByRef((current) => ({
     ...current,
     [reference.referenceId]: { fileName: material.fileName, mediaType: material.mediaType },
   }));
+  if (insertNode?.(reference.referenceId)) return;
   state.setBodyMarkdown((current) => appendMarker(current, reference.referenceId));
 }
 
@@ -407,7 +459,10 @@ function useBodyEditing(
     }
   }
 
-  async function addMaterial(material: PickerMaterialRow) {
+  async function addMaterial(
+    material: PickerMaterialRow,
+    insertNode?: (referenceId: string) => boolean,
+  ) {
     if (busy || conflictApi.conflict || state.loadedRevision === null) return;
     setBusy(true);
     notices.setError("");
@@ -415,7 +470,7 @@ function useBodyEditing(
     try {
       const revision = await ensureSectionBinding(courseId, sectionId, material, state, onSaved);
       if (revision === null) return;
-      insertNewReference(state, material);
+      insertNewReference(state, material, insertNode);
       setPickerOpen(false);
       notices.setStatus("已绑定资料并插入引用，请保存小节正文。");
     } catch (failure) {
@@ -430,7 +485,8 @@ function useBodyEditing(
     }
   }
 
-  function insertMarker(referenceId: string) {
+  function insertMarker(referenceId: string, insertNode?: (referenceId: string) => boolean) {
+    if (insertNode?.(referenceId)) return;
     state.setBodyMarkdown((current) => appendMarker(current, referenceId));
   }
 
@@ -457,7 +513,30 @@ export function useSectionBodyEditor(input: EditorInput): SectionBodyEditorModel
     notices,
   );
   const editing = useBodyEditing(input, state, conflictApi, notices);
-  const [mode, setMode] = useState<BodyEditorMode>("source");
+  const [requestedMode, setRequestedMode] = useState<BodyEditorMode>("wysiwyg");
+  const wysiwygSafety = useMemo(
+    () => checkWysiwygMarkdown(state.bodyMarkdown, state.references),
+    [state.bodyMarkdown, state.references],
+  );
+  const mode: BodyEditorMode =
+    requestedMode === "wysiwyg" && !wysiwygSafety.safe ? "source" : requestedMode;
+  const setMode = useCallback(
+    (next: BodyEditorMode) => {
+      if (next === "wysiwyg" && !wysiwygSafety.safe) {
+        setRequestedMode("source");
+        return;
+      }
+      setRequestedMode(next);
+    },
+    [wysiwygSafety.safe],
+  );
+
+  useEffect(() => {
+    if (requestedMode === "wysiwyg" && !wysiwygSafety.safe) {
+      setRequestedMode("source");
+    }
+  }, [requestedMode, wysiwygSafety.safe]);
+
   return {
     state,
     mode,
@@ -474,5 +553,6 @@ export function useSectionBodyEditor(input: EditorInput): SectionBodyEditorModel
     resolveMerge: conflictApi.resolveMerge,
     insertMarker: editing.insertMarker,
     changeDisplayMode: editing.changeDisplayMode,
+    wysiwygSafety,
   };
 }

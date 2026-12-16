@@ -617,6 +617,187 @@ a {
   color: var(--danger);
 }
 
+.wysiwyg-editor-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.wysiwyg-toolbar-region {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.wysiwyg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+  padding: 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.wysiwyg-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.toolbar-button {
+  min-height: 32px;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.82rem;
+}
+
+.toolbar-button.is-active {
+  background: var(--brand-50);
+  border-color: var(--brand);
+  color: var(--brand-strong);
+}
+
+.wysiwyg-link-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.wysiwyg-link-form .field {
+  flex: 1;
+  min-width: min(18rem, 100%);
+}
+
+.wysiwyg-link-form .actions {
+  flex-wrap: wrap;
+}
+
+.wysiwyg-link-form .notice {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.wysiwyg-frame {
+  padding: 0.75rem 1rem;
+}
+
+.wysiwyg-frame:focus-within {
+  border-color: var(--brand);
+}
+
+.wysiwyg-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-height: 12rem;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+
+.wysiwyg-editor > * {
+  margin: 0;
+}
+
+.wysiwyg-editor h1 {
+  font-size: 1.45rem;
+}
+
+.wysiwyg-editor h2 {
+  font-size: 1.25rem;
+}
+
+.wysiwyg-editor h3 {
+  font-size: 1.08rem;
+}
+
+.wysiwyg-editor h4,
+.wysiwyg-editor h5,
+.wysiwyg-editor h6 {
+  font-size: 1rem;
+}
+
+.wysiwyg-editor ul,
+.wysiwyg-editor ol {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding-left: 1.4rem;
+}
+
+.wysiwyg-editor li > p {
+  margin: 0;
+}
+
+.wysiwyg-editor blockquote {
+  margin: 0;
+  padding-left: 0.85rem;
+  border-left: 3px solid var(--line-strong);
+  color: var(--ink-soft);
+}
+
+.wysiwyg-editor pre {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.wysiwyg-editor code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+}
+
+.wysiwyg-editor :not(pre) > code {
+  padding: 0.1rem 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.wysiwyg-editor a {
+  color: var(--brand);
+  text-decoration: underline;
+}
+
+.wysiwyg-editor hr {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--line-strong);
+}
+
+.material-node {
+  margin: 0.15rem 0;
+}
+
+.material-node-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.material-node.is-selected .material-node-body {
+  border-radius: 8px;
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.material-node-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .reference-panel h4 {
   margin: 0 0 0.5rem;
   font-size: 0.9rem;

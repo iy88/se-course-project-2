@@ -24,6 +24,13 @@ async function openCourse(page, name) {
 async function openSectionWorkspace(page) {
   await page.getByRole("link", { name: "小节正文" }).click();
   await expect(page).toHaveURL(/\/sections\/[0-9a-f-]+$/);
+  await showSource(page);
+}
+
+async function showSource(page) {
+  const sourceButton = page.getByRole("button", { name: "源码", exact: true });
+  await expect(sourceButton).toBeVisible();
+  await sourceButton.click();
   await expect(page.getByLabel("Markdown 源码")).toBeVisible();
 }
 
@@ -123,6 +130,7 @@ test("节编辑子路由支持双栏、深链刷新和前进后退", async ({ pa
 
   await page.goto(target);
   await expect(page.getByRole("heading", { name: "教师工作区", level: 1 })).toBeVisible();
+  await showSource(page);
   const tree = courseTree(page);
   await expect(tree).toBeVisible();
   await expect(tree.getByRole("link", { name: "第一节" })).toHaveAttribute("aria-current", "page");
@@ -136,6 +144,7 @@ test("节编辑子路由支持双栏、深链刷新和前进后退", async ({ pa
 
   await tree.getByRole("link", { name: "第二节" }).click();
   await expect(page).toHaveURL(new RegExp(`/teacher/courses/${courseId}/sections/${second}$`));
+  await showSource(page);
   await expect(courseTree(page).getByRole("link", { name: "第二节" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -144,6 +153,7 @@ test("节编辑子路由支持双栏、深链刷新和前进后退", async ({ pa
 
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`/sections/${first}$`));
+  await showSource(page);
   await expect(courseTree(page).getByRole("link", { name: "第一节" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -153,6 +163,7 @@ test("节编辑子路由支持双栏、深链刷新和前进后退", async ({ pa
   await page.goForward();
   await expect(page).toHaveURL(new RegExp(`/sections/${second}$`));
   await page.reload();
+  await showSource(page);
   await expect(courseTree(page).getByRole("link", { name: "第二节" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -171,6 +182,16 @@ test("节编辑窄屏使用可关闭抽屉且无横向溢出", async ({ page }) 
   const first = courses.sectionId;
   const second = courses.sectionTwoId;
   await page.goto(`/teacher/courses/${courseId}/sections/${first}`);
+  await expect(page.getByRole("button", { name: "所见即所得" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+  await showSource(page);
   await expect(page.getByLabel("Markdown 源码")).toHaveValue(/欢迎/);
 
   const toggle = page.getByRole("button", { name: "打开章节目录" });
@@ -199,6 +220,7 @@ test("节编辑窄屏使用可关闭抽屉且无横向溢出", async ({ page }) 
   await drawer.getByRole("link", { name: "第二节" }).click();
   await expect(page).toHaveURL(new RegExp(`/sections/${second}$`));
   await expect(drawer).toHaveCount(0);
+  await showSource(page);
   await expect(page.getByLabel("Markdown 源码")).toHaveValue("");
   expect(await noOverflow()).toBe(true);
 });
@@ -213,6 +235,7 @@ test("未保存的正文和引用在切节与离开时确认", async ({ page }) 
   const first = courses.sectionId;
   const second = courses.sectionTwoId;
   await page.goto(`/teacher/courses/${courseId}/sections/${first}`);
+  await showSource(page);
   const source = page.getByLabel("Markdown 源码");
   await expect(source).toHaveValue(/欢迎/);
   const dirtyBody = '## 未保存正文\n\n::material{ref="r1"}\n';
@@ -230,9 +253,11 @@ test("未保存的正文和引用在切节与离开时确认", async ({ page }) 
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "确认离开" }).click();
   await expect(page).toHaveURL(new RegExp(`/sections/${second}$`));
+  await showSource(page);
   await expect(page.getByLabel("Markdown 源码")).toHaveValue("");
 
   await page.goBack();
+  await showSource(page);
   await expect(source).toHaveValue(/欢迎/);
   const displayMode = page.getByLabel("引用 r1 展示方式");
   await displayMode.selectOption("DOWNLOAD");
@@ -248,6 +273,7 @@ test("未保存的正文和引用在切节与离开时确认", async ({ page }) 
   await expect(page).toHaveURL(new RegExp(`/teacher/courses/${courseId}$`));
 
   await page.getByRole("link", { name: "小节正文" }).click();
+  await showSource(page);
   await expect(source).toHaveValue(/欢迎/);
   await source.fill('## 已保存正文\n\n::material{ref="r1"}\n');
   await page.getByRole("button", { name: "保存小节正文" }).click();
@@ -257,23 +283,391 @@ test("未保存的正文和引用在切节与离开时确认", async ({ page }) 
   await expect(dialog).toHaveCount(0);
 });
 
-test("源码与预览互斥切换且保留内容", async ({ page }) => {
+test("所见即所得、源码与预览互斥切换且不改动源字符串", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
   const courses = createCourseAuthoringDouble();
   await courses.attach(page);
   await signIn(page);
   await page.goto(`/teacher/courses/${courses.courseIds.draft}/sections/${courses.sectionId}`);
-  const source = page.getByLabel("Markdown 源码");
-  await expect(source).toHaveValue(/欢迎/);
+  await expect(page.getByRole("button", { name: "所见即所得" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.locator(".wysiwyg-editor")).toBeVisible();
+  await expect(page.getByLabel("Markdown 源码")).toHaveCount(0);
   await expect(page.locator(".section-editor .markdown-preview")).toHaveCount(0);
+  const initialRevision = courses.state.drafts.get(courses.courseIds.draft).draftRevision;
+  await showSource(page);
+  const source = page.getByLabel("Markdown 源码");
+  await expect(source).toHaveValue('## 欢迎\n\n这是第一节正文。\n\n::material{ref="r1"}\n');
+  const original = await source.inputValue();
   await page.getByRole("button", { name: "预览" }).click();
   await expect(page.locator(".section-editor .markdown-preview")).toBeVisible();
   await expect(page.getByRole("button", { name: "预览" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Markdown 源码")).toHaveCount(0);
-  await page.getByRole("button", { name: "源码" }).click();
-  await expect(page.getByLabel("Markdown 源码")).toHaveValue(/欢迎/);
+  await expect(page.locator(".wysiwyg-editor")).toHaveCount(0);
+  await page.getByRole("button", { name: "所见即所得" }).click();
+  await expect(page.locator(".wysiwyg-editor")).toBeVisible();
   await expect(page.locator(".section-editor .markdown-preview")).toHaveCount(0);
+  await expect(page.getByLabel("Markdown 源码")).toHaveCount(0);
+  await page.getByRole("button", { name: "源码" }).click();
+  await expect(source).toHaveValue(original);
+  await expect(page.locator(".section-editor .markdown-preview")).toHaveCount(0);
+  expect(courses.state.drafts.get(courses.courseIds.draft).draftRevision).toBe(initialRevision);
+});
+
+test("工具栏所见即所得输入经源码与预览保存", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  await signIn(page);
+  await page.goto(`/teacher/courses/${courses.courseIds.draft}/sections/${courses.sectionTwoId}`);
+  const editor = page.locator(".wysiwyg-editor");
+  await expect(page.getByRole("button", { name: "所见即所得" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(editor).toBeVisible();
+
+  await editor.click();
+  await page.keyboard.type("学习目标");
+  await page.getByRole("button", { name: "标题 2" }).click();
+  await expect(editor.locator("h2")).toHaveText("学习目标");
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "项目符号列表" }).click();
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("条目一");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("条目二");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "粗体" }).click();
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("重点");
+  await page.getByRole("button", { name: "粗体" }).click();
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("说明");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("链接文字");
+  await editor.getByText("链接文字", { exact: true }).click({ clickCount: 3 });
+  await page.getByRole("button", { name: "链接", exact: true }).click();
+  await page.getByLabel("链接地址").fill("https://example.com/guide");
+  await page.getByRole("button", { name: "应用链接" }).click();
+  await expect(editor.locator('a[href="https://example.com/guide"]')).toContainText("链接文字");
+  await page.getByRole("button", { name: "链接", exact: true }).click();
+  await page.getByLabel("链接地址").fill("javascript:alert(1)");
+  await page.getByRole("button", { name: "应用链接" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "链接地址仅支持 http、https、mailto 或站内路径",
+  );
+  await expect(editor.locator('a[href^="javascript"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "取消" }).click();
+
+  await page.getByRole("button", { name: "源码" }).click();
+  const source = page.getByLabel("Markdown 源码");
+  await expect(source).toHaveValue(/## 学习目标/);
+  const markdown = await source.inputValue();
+  expect(markdown).toContain("## 学习目标");
+  expect(markdown).toContain("- 条目一");
+  expect(markdown).toContain("- 条目二");
+  expect(markdown).toContain("**重点**");
+  expect(markdown).toContain("[链接文字](https://example.com/guide)");
+  expect(markdown).not.toContain("javascript:");
+  expect(courses.state.drafts.get(courses.courseIds.draft).draftRevision).toBe(3);
+
+  await page.getByRole("button", { name: "预览" }).click();
+  const preview = page.locator(".section-editor .markdown-preview");
+  await expect(preview).toContainText("学习目标");
+  await expect(preview).toContainText("条目一");
+  await expect(preview.locator("a")).toHaveAttribute("href", "https://example.com/guide");
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText("小节正文已保存。")).toBeVisible();
+  expect(courses.state.bodies.get(courses.sectionTwoId).bodyMarkdown).toBe(markdown);
+  expect(courses.state.drafts.get(courses.courseIds.draft).draftRevision).toBe(4);
+});
+
+test("所见即所得插入资料保留光标并可删除同步引用", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  await signIn(page);
+  await page.goto(`/teacher/courses/${courses.courseIds.draft}/sections/${courses.sectionId}`);
+  const editor = page.locator(".wysiwyg-editor");
+  await expect(editor).toBeVisible();
+  await expect(page.locator('.material-node[data-reference-id="r1"]')).toContainText("图片");
+
+  await editor.getByText("这是第一节正文。").click();
+  await page.keyboard.press("End");
+  await chooseMaterial(page, "课程讲义.pdf");
+  await expect(page.getByText("已绑定资料并插入引用，请保存小节正文。")).toBeVisible();
+  await expect(page.locator(".material-node")).toHaveCount(2);
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("继续编辑");
+  await expect(editor).toContainText("继续编辑");
+
+  await page.getByRole("button", { name: "源码" }).click();
+  const source = page.getByLabel("Markdown 源码");
+  const sourceValue = await source.inputValue();
+  const markerIds = [...sourceValue.matchAll(/::material\{ref="([^"]+)"\}/gu)].map(
+    (match) => match[1],
+  );
+  expect(markerIds).toContain("r1");
+  expect(markerIds).toHaveLength(2);
+  expect(sourceValue).toContain("继续编辑");
+  const newReferenceId = markerIds.find((id) => id !== "r1");
+  await expect(page.locator(".reference-list")).toContainText("课程讲义.pdf");
+  await expect(page.getByLabel(`引用 ${newReferenceId} 展示方式`)).toHaveValue("PDF");
+
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText("小节正文已保存。")).toBeVisible();
+  expect(courses.state.bodies.get(courses.sectionId).references).toHaveLength(2);
+
+  await page.getByRole("button", { name: "所见即所得" }).click();
+  await expect(page.locator(".wysiwyg-editor")).toBeVisible();
+  await page.getByLabel("引用 r1 展示方式").selectOption("DOWNLOAD");
+  await expect(page.locator('.material-node[data-reference-id="r1"]')).toContainText("下载");
+  await page
+    .locator(`.material-node[data-reference-id="${newReferenceId}"]`)
+    .getByRole("button", { name: `删除资料引用 ${newReferenceId}` })
+    .click();
+  await expect(page.locator(".material-node")).toHaveCount(1);
+  await expect(page.locator(".reference-list")).not.toContainText("课程讲义.pdf");
+
+  await page.getByRole("button", { name: "源码" }).click();
+  await expect(source).not.toHaveValue(new RegExp(newReferenceId));
+  await expect(source).toHaveValue(/::material\{ref="r1"\}/);
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText("小节正文已保存。")).toBeVisible();
+  const saved = courses.state.bodies.get(courses.sectionId);
+  expect(saved.references).toHaveLength(1);
+  expect(saved.references[0].referenceId).toBe("r1");
+  expect(saved.references[0].displayMode).toBe("DOWNLOAD");
+  expect(saved.bodyMarkdown).not.toContain(newReferenceId);
+});
+
+test("所见即所得冲突后可明确合并或放弃并同步最新正文", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  await signIn(page);
+  const courseId = courses.courseIds.draft;
+  await page.goto(`/teacher/courses/${courseId}/sections/${courses.sectionId}`);
+  const editor = page.locator(".wysiwyg-editor");
+  await expect(editor).toBeVisible();
+
+  await editor.getByText("这是第一节正文。").click({ clickCount: 3 });
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.type(" 本地修改");
+  await expect(editor).toContainText("本地修改");
+  courses.bumpRevision();
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText(/草稿已被其他编辑更新，保存已暂停/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存小节正文" })).toBeDisabled();
+  await expect(editor).toContainText("本地修改");
+  await page.getByRole("button", { name: "保留我的内容并基于最新版本合并" }).click();
+  await expect(page.getByText(/已载入最新正文版本/)).toBeVisible();
+  await expect(editor).toContainText("本地修改");
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText("小节正文已保存。")).toBeVisible();
+  expect(courses.state.bodies.get(courses.sectionId).bodyMarkdown).toContain("本地修改");
+
+  await editor.getByText("本地修改", { exact: false }).click({ clickCount: 3 });
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.type(" 不应保留");
+  await expect(editor).toContainText("不应保留");
+  courses.bumpRevision();
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText(/草稿已被其他编辑更新，保存已暂停/)).toBeVisible();
+  await page.getByRole("button", { name: "放弃本地修改并加载最新正文" }).click();
+  await expect(editor).toContainText("本地修改");
+  await expect(editor).not.toContainText("不应保留");
+  await expect(page.locator('.material-node[data-reference-id="r1"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "保存小节正文" })).toBeEnabled();
+});
+
+test("所见即所得往返保留嵌套列表、代码语言、链接与代码内资料字样", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  const body = courses.state.bodies.get(courses.sectionId);
+  const richMarkdown = [
+    "- 一级",
+    "  - 二级",
+    "",
+    "1. 第一",
+    "2. 第二",
+    "",
+    "```ts",
+    '::material{ref="r1"}',
+    "[文档](https://example.com/inside)",
+    "```",
+    "",
+    "[课程文档](https://example.com/guide)",
+    "",
+    '::material{ref="r1"}',
+    "",
+  ].join("\n");
+  body.bodyMarkdown = richMarkdown;
+  await signIn(page);
+  await page.goto(`/teacher/courses/${courses.courseIds.draft}/sections/${courses.sectionId}`);
+  await expect(page.getByRole("button", { name: "所见即所得" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const editor = page.locator(".wysiwyg-editor");
+  await expect(editor.locator("ul ul")).toContainText("二级");
+  await expect(editor.locator("ol")).toContainText("第一");
+  await expect(editor.locator('a[href="https://example.com/guide"]')).toContainText("课程文档");
+  await expect(editor.locator('.material-node[data-reference-id="r1"]')).toBeVisible();
+  await expect(editor.locator("pre code")).toContainText('::material{ref="r1"}');
+  await expect(editor.locator("pre code")).toContainText("[文档](https://example.com/inside)");
+  await expect(editor.locator('a[href="https://example.com/inside"]')).toHaveCount(0);
+
+  await page.getByRole("button", { name: "源码" }).click();
+  const source = page.getByLabel("Markdown 源码");
+  await expect(source).toHaveValue(richMarkdown);
+  await page.getByRole("button", { name: "所见即所得" }).click();
+  await editor.getByText("课程文档", { exact: true }).click({ clickCount: 3 });
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.type(" 补充");
+  await page.getByRole("button", { name: "源码" }).click();
+  const editedMarkdown = await source.inputValue();
+  expect(editedMarkdown).toContain("```ts");
+  expect(editedMarkdown).toContain('::material{ref="r1"}\n[文档](https://example.com/inside)');
+  expect(editedMarkdown).toContain("[课程文档](https://example.com/guide)");
+  expect(editedMarkdown).toContain("- 一级\n  - 二级");
+  expect(editedMarkdown).toContain('::material{ref="r1"}');
+  expect(editedMarkdown).toContain("补充");
+  expect(courses.state.drafts.get(courses.courseIds.draft).draftRevision).toBe(3);
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText("小节正文已保存。")).toBeVisible();
+  expect(courses.state.bodies.get(courses.sectionId).bodyMarkdown).toBe(editedMarkdown);
+
+  await page.getByRole("button", { name: "所见即所得" }).click();
+  await expect(page.locator(".wysiwyg-editor")).toBeVisible();
+  await expect(page.locator(".material-node")).toHaveCount(1);
+  await page.getByRole("button", { name: "删除资料引用 r1" }).click();
+  await expect(page.locator(".material-node")).toHaveCount(0);
+  await expect(page.locator(".reference-panel")).toContainText("本节还没有资料引用");
+  await page.getByRole("button", { name: "源码" }).click();
+  const afterDelete = await page.getByLabel("Markdown 源码").inputValue();
+  expect(afterDelete).toContain('```ts\n::material{ref="r1"}\n[文档](https://example.com/inside)');
+  expect(afterDelete.match(/^::material\{ref="r1"\}$/gmu)).toHaveLength(1);
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText("小节正文已保存。")).toBeVisible();
+  const savedAfterDelete = courses.state.bodies.get(courses.sectionId);
+  expect(savedAfterDelete.references).toHaveLength(0);
+  expect(savedAfterDelete.bodyMarkdown).toContain(
+    '```ts\n::material{ref="r1"}\n[文档](https://example.com/inside)',
+  );
+});
+
+test("旧资料标记分隔不一致时保留正文且切换模式不弄脏草稿", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  const legacy = '## 旧数据\n\n第一段正文\n::material{ref="r1"}\n第二段正文';
+  courses.state.bodies.get(courses.sectionId).bodyMarkdown = legacy;
+  await signIn(page);
+  const courseId = courses.courseIds.draft;
+  await page.goto(`/teacher/courses/${courseId}/sections/${courses.sectionId}`);
+  await expect(page.getByRole("button", { name: "所见即所得" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const editor = page.locator(".wysiwyg-editor");
+  await expect(editor).toContainText("第一段正文");
+  await expect(editor).toContainText("第二段正文");
+  await expect(editor.locator('.material-node[data-reference-id="r1"]')).toBeVisible();
+  await page.getByRole("button", { name: "源码" }).click();
+  const source = page.getByLabel("Markdown 源码");
+  await expect(source).toHaveValue(legacy);
+  await page.getByRole("button", { name: "预览" }).click();
+  const preview = page.locator(".section-editor .markdown-preview");
+  await expect(preview).toContainText("第一段正文");
+  await expect(preview).toContainText("第二段正文");
+  await expect(preview.locator(".markdown-material-card")).toContainText("图片");
+  await page.getByRole("button", { name: "所见即所得" }).click();
+  await expect(page.locator(".wysiwyg-editor")).toContainText("第一段正文");
+  await page.getByRole("button", { name: "源码" }).click();
+  await expect(source).toHaveValue(legacy);
+  expect(courses.state.drafts.get(courseId).draftRevision).toBe(3);
+  await page.getByRole("link", { name: "课程设置" }).click();
+  await expect(page).toHaveURL(new RegExp(`/teacher/courses/${courseId}$`));
+  await expect(page.getByRole("dialog", { name: "存在未保存的修改" })).toHaveCount(0);
+});
+
+test("不受支持或会丢失语义的正文自动退回源码并解释原因", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  const unsafeMarkup = [
+    "<script>alert(1)</script>",
+    "",
+    "[危险链接](javascript:alert(1))",
+    "",
+    '::material{ref="r1"}',
+    "",
+  ].join("\n");
+  courses.state.bodies.get(courses.sectionId).bodyMarkdown = unsafeMarkup;
+  const tableMarkdown = [
+    "| 列 | 值 |",
+    "| --- | --- |",
+    "| 甲 | 乙 |",
+    "",
+    '::material{ref="r1"}',
+    "",
+  ].join("\n");
+  const secondBody = courses.state.bodies.get(courses.sectionTwoId);
+  secondBody.bodyMarkdown = tableMarkdown;
+  secondBody.references = [
+    {
+      referenceId: "r1",
+      logicalFileId: "11111111-1111-4111-8111-111111111111",
+      displayMode: "IMAGE",
+    },
+  ];
+  await signIn(page);
+  const courseId = courses.courseIds.draft;
+  await page.goto(`/teacher/courses/${courseId}/sections/${courses.sectionId}`);
+  await expect(page.getByRole("button", { name: "源码" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "所见即所得" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  const reason = page.locator("#wysiwyg-unavailable-reason");
+  await expect(reason).toContainText("原始 HTML");
+  await expect(reason).toContainText("保留原文");
+  const source = page.getByLabel("Markdown 源码");
+  await expect(source).toHaveValue(unsafeMarkup);
+  await page.getByRole("button", { name: "所见即所得" }).click();
+  await expect(source).toHaveValue(unsafeMarkup);
+  await expect(page.getByRole("button", { name: "源码" })).toHaveAttribute("aria-pressed", "true");
+  await expect(reason).toContainText("原始 HTML");
+  await page.getByRole("button", { name: "预览" }).click();
+  const preview = page.locator(".section-editor .markdown-preview");
+  await expect(preview).toContainText("<script>alert(1)</script>");
+  await expect(preview.locator("script")).toHaveCount(0);
+  await expect(preview.locator('a[href^="javascript"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "源码" }).click();
+  await expect(source).toHaveValue(unsafeMarkup);
+
+  await courseTree(page).getByRole("link", { name: "第二节" }).click();
+  await expect(page).toHaveURL(new RegExp(`/sections/${courses.sectionTwoId}$`));
+  await expect(page.getByRole("button", { name: "源码" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Markdown 源码")).toHaveValue(tableMarkdown);
+  await expect(page.locator("#wysiwyg-unavailable-reason")).toContainText("表格");
+  await expect(page.locator("#wysiwyg-unavailable-reason")).toContainText("保留原文");
+  expect(courses.state.drafts.get(courseId).draftRevision).toBe(3);
 });
 
 test("空目录与失效小节可以恢复", async ({ page }) => {
@@ -305,6 +699,7 @@ test("空目录与失效小节可以恢复", async ({ page }) => {
   await expect(page.getByLabel("Markdown 源码")).toHaveCount(0);
   await page.getByRole("link", { name: "打开第一节" }).click();
   await expect(page).toHaveURL(new RegExp(`/sections/${courses.sectionId}$`));
+  await showSource(page);
   await expect(page.getByLabel("Markdown 源码")).toHaveValue(/欢迎/);
 });
 
@@ -321,6 +716,7 @@ test("节编辑深链需要教师权限并在登录后恢复", async ({ page }) 
   await page.getByLabel("密码").fill("mock-pass-1234");
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await page.waitForURL((url) => url.pathname === target);
+  await showSource(page);
   await expect(page.getByLabel("Markdown 源码")).toHaveValue(/欢迎/);
   await expect(courseTree(page).getByRole("link", { name: "第一节" })).toHaveAttribute(
     "aria-current",
@@ -352,6 +748,7 @@ test("窄屏切节时确认框可操作，取消后保留草稿和地址", async
   await page.goto(
     "/teacher/courses/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1/sections/cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
   );
+  await showSource(page);
   const source = page.getByLabel("Markdown 源码");
   await expect(source).toBeEnabled();
   await source.fill("未保存的第二节");
@@ -372,6 +769,7 @@ test("节编辑会话失效会清理内容并跳转登录保留回跳路径", as
   await signIn(page);
   const target = `/teacher/courses/${courses.courseIds.draft}/sections/${courses.sectionId}`;
   await page.goto(target);
+  await showSource(page);
   await expect(page.getByLabel("Markdown 源码")).toHaveValue(/欢迎/);
   courses.failNextSectionSave();
   await page.getByLabel("Markdown 源码").fill("## 未保存内容");

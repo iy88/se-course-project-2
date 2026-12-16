@@ -15,6 +15,11 @@
     "@project2/ui": "workspace:*",
     "@tanstack/react-query": "5.108.4",
     "@tanstack/react-router": "1.171.0",
+    "@tiptap/core": "3.35.2",
+    "@tiptap/markdown": "3.35.2",
+    "@tiptap/pm": "3.35.2",
+    "@tiptap/react": "3.35.2",
+    "@tiptap/starter-kit": "3.35.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

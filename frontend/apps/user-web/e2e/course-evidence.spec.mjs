@@ -37,8 +37,55 @@ async function openCourse(page, name) {
 async function openFirstSection(page) {
   await page.getByRole("link", { name: "小节正文" }).click();
   await expect(page).toHaveURL(/\/sections\/[0-9a-f-]+$/);
+  await expect(page.getByRole("button", { name: "源码", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "源码", exact: true }).click();
   await expect(page.getByLabel("Markdown 源码")).toBeVisible();
 }
+
+test("captures section WYSIWYG editing and material insertion on desktop and narrow", async ({
+  page,
+}) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  await signIn(page);
+  await page.goto(`/teacher/courses/${courses.courseIds.draft}/sections/${courses.sectionId}`);
+  await expect(page.getByRole("button", { name: "所见即所得" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.locator(".wysiwyg-editor")).toBeVisible();
+  await capture(page, "26-user-section-wysiwyg");
+  await capture(page, "27-user-section-wysiwyg-narrow", narrow);
+
+  await page.setViewportSize(desktop);
+  await page.getByRole("button", { name: "插入资料" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("课程讲义.pdf");
+  await dialog
+    .locator(".picker-row", { hasText: "课程讲义.pdf" })
+    .getByRole("button", { name: "选择" })
+    .click();
+  await expect(page.locator(".wysiwyg-editor .material-node")).toHaveCount(2);
+  await capture(page, "28-user-section-wysiwyg-material");
+  await capture(page, "29-user-section-wysiwyg-material-narrow", narrow);
+});
+
+test("captures section WYSIWYG fallback to source on desktop and narrow", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  courses.state.bodies.get(courses.sectionId).bodyMarkdown =
+    '<script>alert(1)</script>\n\n[危险链接](javascript:alert(1))\n\n::material{ref="r1"}\n';
+  await signIn(page);
+  await page.goto(`/teacher/courses/${courses.courseIds.draft}/sections/${courses.sectionId}`);
+  await expect(page.locator("#wysiwyg-unavailable-reason")).toContainText("原始 HTML");
+  await expect(page.getByLabel("Markdown 源码")).toBeVisible();
+  await capture(page, "30-user-section-wysiwyg-fallback");
+  await capture(page, "31-user-section-wysiwyg-fallback-narrow", narrow);
+});
 
 test("captures teacher course authoring evidence", async ({ page }) => {
   const account = createAccountDouble();
