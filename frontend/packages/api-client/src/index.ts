@@ -48,6 +48,7 @@ export type Options = {
   csrf?: { entryToken: string } | "origin-only";
   signal?: AbortSignal;
   handleUnauthorized?: boolean;
+  timeout?: number;
   headers?: { "Idempotency-Key"?: string; "If-Match"?: string };
 };
 
@@ -122,6 +123,7 @@ export function createApiClient(onUnauthorized?: () => void) {
         params: options.query,
         data: options.body,
         signal: options.signal,
+        timeout: options.timeout ?? 10_000,
         withXSRFToken: write && options.csrf === undefined,
         headers: { ...options.headers, ...(entry === undefined ? {} : { [csrfHeader]: entry }) },
       });
