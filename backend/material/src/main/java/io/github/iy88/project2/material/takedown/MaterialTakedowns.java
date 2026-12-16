@@ -1,6 +1,7 @@
 package io.github.iy88.project2.material.takedown;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.material.audit.MaterialChangeLogEntity;
 import io.github.iy88.project2.material.audit.MaterialChangeLogRepository;
 import io.github.iy88.project2.material.audit.MaterialChangeType;
@@ -22,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -42,11 +44,12 @@ public class MaterialTakedowns {
     private final MaterialObjectRepository objects;
     private final MaterialTasks tasks;
     private final ObjectProvider<CoursePorts> courses;
+    private final ObjectProvider<PublicationPort> publications;
 
     public MaterialTakedowns(MaterialRepository materials, MaterialVersionRepository versions,
             MaterialTakedownRepository takedowns, MaterialChangeLogRepository changes, MaterialAccounts accounts,
             MaterialFileRepository files, MaterialObjectRepository objects, MaterialTasks tasks,
-            ObjectProvider<CoursePorts> courses) {
+            ObjectProvider<CoursePorts> courses, ObjectProvider<PublicationPort> publications) {
         this.materials = materials;
         this.versions = versions;
         this.takedowns = takedowns;
@@ -56,6 +59,7 @@ public class MaterialTakedowns {
         this.objects = objects;
         this.tasks = tasks;
         this.courses = courses;
+        this.publications = publications;
     }
 
     @Transactional
@@ -165,15 +169,60 @@ public class MaterialTakedowns {
         }
         List<MaterialViews.AffectedCourse> affected = updateCourses(ports, material.id(), target.id(),
                 request.impactFingerprint());
+        long publishedEpoch = material.sourceRevision();
+        PublicationPort publicationPort = publications.getIfAvailable();
+        enqueueIndexCleanupIfVerified(publicationPort, material, target, publishedEpoch, now);
+        MaterialVersionEntity candidate = versions.candidate(material.id(), true).orElse(null);
+        if (candidate != null && candidate.status() == MaterialVersionStatus.APPROVED_PENDING_PUBLICATION) {
+            enqueueIndexCleanupIfVerified(publicationPort, material, candidate, publishedEpoch + 1, now);
+        }
         target.offShelf(now);
         cleanupVersion(target.id(), now);
-        UUID withdrawn = withdrawCandidate(material.id(), reviewerId, reviewerRole, now);
-        if (withdrawn != null) {
+        UUID withdrawn = null;
+        if (candidate != null) {
+            candidate.withdraw("The material was taken down.", now);
+            withdrawn = candidate.id();
             cleanupVersion(withdrawn, now);
         }
         request.approve(reviewerId, reviewerRole, reason, target.id(), withdrawn, now);
         material.advanceSourceRevision();
+        visibilityChanged(publicationPort);
         return affected;
+    }
+
+    private void enqueueIndexCleanupIfVerified(PublicationPort port, MaterialEntity material,
+            MaterialVersionEntity version, long publicationEpoch, Instant now) {
+        // Without the search provider no verified index scope exists to retire.
+        if (port == null) {
+            return;
+        }
+        String fingerprint = version.fileSetFingerprint();
+        if (fingerprint == null || fingerprint.isBlank()) {
+            return;
+        }
+        var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(), version.id(),
+                publicationEpoch, fingerprint);
+        Optional<PublicationPort.Receipt> locked = port.lockLatestReceipt(candidate);
+        if (locked.isEmpty()) {
+            return;
+        }
+        PublicationPort.Receipt receipt = locked.get();
+        if (receipt.execution() == null || !candidate.equals(receipt.execution().candidate())
+                || receipt.outcome() != PublicationPort.Outcome.VERIFIED || receipt.verification() == null) {
+            return;
+        }
+        String scope = receipt.verification().indexScope();
+        if (scope == null || scope.isBlank()) {
+            return;
+        }
+        tasks.indexCleanup(new PublicationPort.RetiredScope(candidate, scope), now);
+    }
+
+    private static void visibilityChanged(PublicationPort port) {
+        // Optional only when the search slice is not deployed; when present it advances in this transaction.
+        if (port != null) {
+            port.visibilityChanged();
+        }
     }
 
     private void cleanupVersion(UUID versionId, Instant now) {
@@ -198,15 +247,6 @@ public class MaterialTakedowns {
             }
         }
         return affected;
-    }
-
-    private UUID withdrawCandidate(UUID materialId, UUID reviewerId, String reviewerRole, Instant now) {
-        var candidate = versions.candidate(materialId, true).orElse(null);
-        if (candidate == null) {
-            return null;
-        }
-        candidate.withdraw("The material was taken down.", now);
-        return candidate.id();
     }
 
     @Transactional

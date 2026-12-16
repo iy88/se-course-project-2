@@ -10,6 +10,7 @@ import io.github.iy88.project2.postgresql.SpringTransactionRunner;
 
 import java.time.Clock;
 import java.time.Duration;
+import javax.sql.DataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -34,7 +35,7 @@ class MaterialMessagingConfiguration {
     @ConditionalOnProperty(name = "RABBITMQ_HOST")
     MaterialMessaging materialMessaging(OutboxStore outbox, RuntimeStateStore runtime, ConsumerReceiptStore receipts,
             TransactionRunner transactions, MaterialExtractions extractions, MaterialCleanups cleanups, Clock clock,
-            Environment environment) {
+            Environment environment, DataSource dataSource) {
         var publish = rabbit(environment, "RABBITMQ_PUBLISHER");
         publish.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
         publish.setPublisherReturns(true);
@@ -47,7 +48,7 @@ class MaterialMessagingConfiguration {
                 environment.getProperty("MATERIAL_MQ_CLEANUP_CONCURRENCY", Integer.class, 1),
                 environment.getProperty("MATERIAL_MQ_CLEANUP_PREFETCH", Integer.class, 1));
         return new MaterialMessaging(outbox, runtime, receipts, transactions, extractions, cleanups, clock,
-                publish, consume, Duration.ofMillis(confirmTimeout), limits);
+                publish, consume, Duration.ofMillis(confirmTimeout), limits, dataSource);
     }
 
     private static CachingConnectionFactory rabbit(Environment environment, String role) {

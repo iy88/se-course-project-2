@@ -161,7 +161,9 @@ public class MaterialExtractions {
         if (!extraction.sourceFileSetFingerprint().equals(fingerprint(file))) {
             return;
         }
-        extraction.start(now, now.plus(limits.timeout()), "project2-material-text", "1");
+        // Record the planned deadline only; this does not cancel threads or connections and does
+        // not interrupt the parser, so it is not an execution guard.
+        extraction.start(now, now.plus(limits.plannedDeadline()), "project2-material-text", "1");
         try {
             byte[] content = read(file);
             if (content == null) {

@@ -173,7 +173,7 @@ class MaterialLifecycleTest {
                 mock(io.github.iy88.project2.material.tasks.MaterialTasks.class));
         MaterialVersionEntity version = version(MaterialVersionStatus.PENDING_REVIEW);
         version.submit("fingerprint", NOW);
-        when(versions.require(VERSION, false)).thenReturn(version);
+        when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(version);
         when(materials.require(MATERIAL, true)).thenReturn(material(MaterialVersionStatus.PENDING_REVIEW));
         when(reviews.byVersion(VERSION)).thenReturn(Optional.empty());
@@ -197,7 +197,7 @@ class MaterialLifecycleTest {
         MaterialTakedowns takedownService = new MaterialTakedowns(materials, versions, takedowns, changes, accounts,
                 mock(MaterialFileRepository.class),
                 mock(io.github.iy88.project2.material.upload.MaterialObjectRepository.class),
-                mock(io.github.iy88.project2.material.tasks.MaterialTasks.class), courses);
+                mock(io.github.iy88.project2.material.tasks.MaterialTasks.class), courses, publications);
         when(materials.require(MATERIAL, true)).thenReturn(material(MaterialVersionStatus.OFF_SHELF));
         when(versions.available(MATERIAL, false)).thenReturn(Optional.empty());
 
@@ -219,7 +219,7 @@ class MaterialLifecycleTest {
             @Override
             public void rollback(TransactionStatus status) { }
         };
-        return new MaterialAccess(materials, versions, files, facts, feedHead, uploads, courses, manager);
+        return new MaterialAccess(materials, versions, files, facts, feedHead, uploads, courses, manager, event -> { });
     }
 
     @Test

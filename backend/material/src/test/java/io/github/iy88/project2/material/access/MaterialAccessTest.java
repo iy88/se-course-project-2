@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
@@ -59,11 +61,13 @@ class MaterialAccessTest {
     private final ObjectProvider<CoursePorts> courses = mock(ObjectProvider.class);
     private final CoursePorts ports = mock(CoursePorts.class);
     private final TrackingTransactions transactions = new TrackingTransactions();
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private MaterialAccess access;
 
     @BeforeEach
     void setup() {
-        access = new MaterialAccess(materials, versions, files, facts, feedHead, uploads, courses, transactions);
+        access = new MaterialAccess(materials, versions, files, facts, feedHead, uploads, courses, transactions,
+                events);
         when(courses.getIfAvailable()).thenReturn(ports);
         when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material()));
         when(materials.find(MATERIAL, true)).thenReturn(Optional.of(material()));
@@ -98,6 +102,7 @@ class MaterialAccessTest {
         assertEquals(CONTENT, fact.contentId());
         assertNull(fact.sectionId());
         assertEquals(7L, fact.feedSeq());
+        verify(events).publishEvent(new LearningPorts.MaterialOpenWritten());
         assertEquals(2, transactions.started);
         assertEquals(0, transactions.active);
     }

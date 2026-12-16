@@ -1,0 +1,277 @@
+package io.github.iy88.project2.core.async.outbox;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.github.iy88.project2.core.async.message.MessageEnvelope;
+import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
+import io.github.iy88.project2.core.async.message.MessageIntent;
+import io.github.iy88.project2.core.async.message.MessageKind;
+import io.github.iy88.project2.core.async.message.MessagePublisher;
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+
+class OutboxPublishLauncherTest {
+    private static final UUID EPOCH = UUID.fromString("00000000-0000-4000-8000-000000000001");
+    private static final OutboxRoute ROUTE_A = new OutboxRoute("project2.task", "qa.index.write");
+    private static final OutboxRoute ROUTE_B = new OutboxRoute("project2.task", "qa.index.cleanup");
+    private static final MessageEnvelopeCodec CODEC = new MessageEnvelopeCodec();
+
+    @Test
+    void armsForTheEarliestPendingRecordWhenTheNotificationIsForAFutureDue() throws Exception {
+        var store = new MemoryOutboxStore();
+        Instant due = Instant.now().plusMillis(120);
+        UUID messageId = store.enqueue(EPOCH, ROUTE_A, due);
+        var delivered = new CopyOnWriteArrayList<UUID>();
+        var latch = new CountDownLatch(1);
+        MessagePublisher transport = (envelope, body) -> {
+            delivered.add(envelope.messageId());
+            latch.countDown();
+            return PublishOutcome.CONFIRMED;
+        };
+        try (var launcher = launcher(store, transport, new AtomicReference<>(open()), ROUTE_A)) {
+            launcher.start();
+            launcher.signalChanged();
+            assertThat(latch.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(delivered).containsExactly(messageId);
+            assertThat(store.confirmed()).containsExactly(messageId);
+        }
+    }
+
+    @Test
+    void rearmsForAFutureRetryAfterAPublishFailure() throws Exception {
+        var store = new MemoryOutboxStore();
+        UUID messageId = store.enqueue(EPOCH, ROUTE_A, Instant.now());
+        var attempts = new AtomicInteger();
+        var retried = new CountDownLatch(1);
+        MessagePublisher transport = (envelope, body) -> {
+            if (attempts.incrementAndGet() == 1) {
+                return PublishOutcome.UNROUTABLE;
+            }
+            retried.countDown();
+            return PublishOutcome.CONFIRMED;
+        };
+        var publisher = new OutboxPublisher(store, transport, CODEC, Duration.ofMillis(40),
+                Duration.ofMillis(100));
+        var runtime = new AtomicReference<>(open());
+        try (var launcher = new OutboxPublishLauncher(store, publisher, runtimeStore(runtime),
+                Clock.systemUTC(), List.of(ROUTE_A), 20)) {
+            launcher.start();
+            assertThat(retried.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(attempts).hasValue(2);
+            assertThat(store.confirmed()).containsExactly(messageId);
+        }
+    }
+
+    @Test
+    void scheduledRecoveryRespectsTheFenceAndLaterPublishesWhenOpen() throws Exception {
+        var store = new MemoryOutboxStore();
+        var runtime = new AtomicReference<>(new AsyncRuntimeState(AsyncRuntimeState.GateState.FENCED, EPOCH, "v1"));
+        UUID messageId = store.enqueue(EPOCH, ROUTE_A, Instant.now());
+        var delivered = new CopyOnWriteArrayList<UUID>();
+        MessagePublisher transport = (envelope, body) -> {
+            delivered.add(envelope.messageId());
+            return PublishOutcome.CONFIRMED;
+        };
+        try (var launcher = launcher(store, transport, runtime, ROUTE_A)) {
+            launcher.start();
+            launcher.recoverNow();
+            assertThat(delivered).isEmpty();
+            runtime.set(open());
+            launcher.recoverNow();
+            assertThat(delivered).containsExactly(messageId);
+        }
+    }
+
+    @Test
+    void publishesOnlyOwnedRoutesAndIgnoresOtherCommittedRoutes() throws Exception {
+        var store = new MemoryOutboxStore();
+        UUID owned = store.enqueue(EPOCH, ROUTE_A, Instant.now());
+        UUID foreign = store.enqueue(EPOCH, ROUTE_B, Instant.now());
+        var delivered = new CopyOnWriteArrayList<UUID>();
+        var latch = new CountDownLatch(1);
+        MessagePublisher transport = (envelope, body) -> {
+            delivered.add(envelope.messageId());
+            latch.countDown();
+            return PublishOutcome.CONFIRMED;
+        };
+        try (var launcher = launcher(store, transport, new AtomicReference<>(open()), ROUTE_A)) {
+            launcher.start();
+            launcher.signalChanged();
+            assertThat(latch.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(delivered).containsExactly(owned);
+            assertThat(store.pending()).containsExactly(foreign);
+        }
+    }
+
+    @Test
+    void closeCancelsTheScheduledTimer() throws Exception {
+        var store = new MemoryOutboxStore();
+        store.enqueue(EPOCH, ROUTE_A, Instant.now().plusMillis(180));
+        var delivered = new CopyOnWriteArrayList<UUID>();
+        MessagePublisher transport = (envelope, body) -> {
+            delivered.add(envelope.messageId());
+            return PublishOutcome.CONFIRMED;
+        };
+        var launcher = launcher(store, transport, new AtomicReference<>(open()), ROUTE_A);
+        launcher.start();
+        launcher.close();
+        Thread.sleep(260);
+        assertThat(delivered).isEmpty();
+        assertThat(store.pending()).hasSize(1);
+    }
+
+    @Test
+    void burstOfSignalsIsCoalescedIntoOneTimerDelivery() throws Exception {
+        var store = new MemoryOutboxStore();
+        UUID messageId = store.enqueue(EPOCH, ROUTE_A, Instant.now());
+        var delivered = new CopyOnWriteArrayList<UUID>();
+        var latch = new CountDownLatch(1);
+        MessagePublisher transport = (envelope, body) -> {
+            delivered.add(envelope.messageId());
+            latch.countDown();
+            return PublishOutcome.CONFIRMED;
+        };
+        try (var launcher = launcher(store, transport, new AtomicReference<>(open()), ROUTE_A)) {
+            launcher.start();
+            for (int index = 0; index < 50; index++) {
+                launcher.signalChanged();
+            }
+            assertThat(latch.await(3, TimeUnit.SECONDS)).isTrue();
+            Thread.sleep(80);
+            assertThat(delivered).containsExactly(messageId);
+            assertThat(store.pending()).isEmpty();
+        }
+    }
+
+    private static OutboxPublishLauncher launcher(OutboxStore store, MessagePublisher transport,
+            AtomicReference<AsyncRuntimeState> runtime, OutboxRoute... routes) {
+        return new OutboxPublishLauncher(store, new OutboxPublisher(store, transport, CODEC),
+                runtimeStore(runtime), Clock.systemUTC(), List.of(routes), 20);
+    }
+
+    private static RuntimeStateStore runtimeStore(AtomicReference<AsyncRuntimeState> state) {
+        return () -> Optional.ofNullable(state.get());
+    }
+
+    private static AsyncRuntimeState open() {
+        return new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "v1");
+    }
+
+    private static final class MemoryOutboxStore implements OutboxStore {
+        private final Map<UUID, Stored> rows = new HashMap<>();
+
+        UUID enqueue(UUID recoveryEpoch, OutboxRoute route, Instant availableAt) {
+            UUID messageId = UUID.randomUUID();
+            UUID eventId = UUID.randomUUID();
+            var envelope = new MessageEnvelope(messageId, recoveryEpoch, MessageKind.TASK, "1", "test",
+                    "fixture", UUID.randomUUID(), 1, eventId, route.destination(), route.routingKey(), 1,
+                    "payload-" + messageId, null, null);
+            synchronized (this) {
+                rows.put(messageId, new Stored(envelope, availableAt));
+            }
+            return messageId;
+        }
+
+        @Override
+        public UUID persist(MessageIntent intent) {
+            synchronized (this) {
+                rows.putIfAbsent(intent.envelope().messageId(),
+                        new Stored(intent.envelope(), intent.availableAt()));
+            }
+            return intent.envelope().messageId();
+        }
+
+        @Override
+        public synchronized List<OutboxRecord> due(UUID recoveryEpoch, int limit, Instant now) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public synchronized List<OutboxRecord> due(UUID recoveryEpoch, OutboxRoute route, int limit, Instant now) {
+            return rows.values().stream()
+                    .filter(row -> row.pending && row.envelope.recoveryEpoch().equals(recoveryEpoch))
+                    .filter(row -> row.envelope.destination().equals(route.destination())
+                            && row.envelope.routingKey().equals(route.routingKey()))
+                    .filter(row -> !row.nextPublishAt.isAfter(now))
+                    .sorted(Comparator.comparing((Stored row) -> row.nextPublishAt)
+                            .thenComparing(row -> row.envelope.messageId()))
+                    .limit(limit)
+                    .map(row -> new OutboxRecord(row.envelope, row.attempts))
+                    .toList();
+        }
+
+        @Override
+        public synchronized Optional<Instant> nextPendingAt(UUID recoveryEpoch, OutboxRoute route) {
+            return rows.values().stream()
+                    .filter(row -> row.pending && row.envelope.recoveryEpoch().equals(recoveryEpoch))
+                    .filter(row -> row.envelope.destination().equals(route.destination())
+                            && row.envelope.routingKey().equals(route.routingKey()))
+                    .map(row -> row.nextPublishAt)
+                    .min(Comparator.naturalOrder());
+        }
+
+        @Override
+        public synchronized boolean recordConfirmed(UUID messageId, UUID recoveryEpoch, Instant confirmedAt) {
+            Stored row = rows.get(messageId);
+            if (row == null || !row.pending || !row.envelope.recoveryEpoch().equals(recoveryEpoch)) {
+                return false;
+            }
+            row.pending = false;
+            return true;
+        }
+
+        @Override
+        public synchronized boolean recordFailure(UUID messageId, UUID recoveryEpoch, String errorCode,
+                Instant nextPublishAt) {
+            Stored row = rows.get(messageId);
+            if (row == null || !row.pending || !row.envelope.recoveryEpoch().equals(recoveryEpoch)) {
+                return false;
+            }
+            row.attempts++;
+            row.nextPublishAt = nextPublishAt;
+            return true;
+        }
+
+        synchronized List<UUID> confirmed() {
+            return rows.values().stream()
+                    .filter(row -> !row.pending)
+                    .map(row -> row.envelope.messageId())
+                    .toList();
+        }
+
+        synchronized List<UUID> pending() {
+            return rows.values().stream()
+                    .filter(row -> row.pending)
+                    .map(row -> row.envelope.messageId())
+                    .toList();
+        }
+
+        private static final class Stored {
+            private final MessageEnvelope envelope;
+            private Instant nextPublishAt;
+            private int attempts;
+            private boolean pending = true;
+
+            private Stored(MessageEnvelope envelope, Instant nextPublishAt) {
+                this.envelope = envelope;
+                this.nextPublishAt = nextPublishAt;
+            }
+        }
+    }
+}

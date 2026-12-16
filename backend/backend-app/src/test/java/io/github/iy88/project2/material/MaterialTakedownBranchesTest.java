@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.material.audit.MaterialChangeLogRepository;
 import io.github.iy88.project2.material.kernel.MaterialAccounts;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
@@ -63,14 +64,19 @@ class MaterialTakedownBranchesTest {
     private final MaterialTasks tasks = mock(MaterialTasks.class);
     @SuppressWarnings("unchecked")
     private final ObjectProvider<CoursePorts> courses = mock(ObjectProvider.class);
+    @SuppressWarnings("unchecked")
+    private final ObjectProvider<PublicationPort> publications = mock(ObjectProvider.class);
+    private final PublicationPort publicationPort = mock(PublicationPort.class);
     private final CoursePorts ports = mock(CoursePorts.class);
     private MaterialTakedowns service;
 
     @BeforeEach
     void setup() {
         service = new MaterialTakedowns(materials, versions, takedowns, changes, accounts, files, objects, tasks,
-                courses);
+                courses, publications);
         when(courses.getIfAvailable()).thenReturn(ports);
+        when(publications.getIfAvailable()).thenReturn(publicationPort);
+        when(publicationPort.lockLatestReceipt(any())).thenReturn(Optional.empty());
         when(accounts.summary(any())).thenReturn(new MaterialViews.AccountSummary(ACTOR, "Teacher"));
         when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(), List.of(),
                 List.of(), List.of()));
@@ -216,8 +222,15 @@ class MaterialTakedownBranchesTest {
         when(objects.find(objectId, true)).thenReturn(Optional.of(object));
         MaterialVersionEntity candidate = new MaterialVersionEntity(UUID.randomUUID(), MATERIAL, 2, "v2", ACTOR, NOW);
         candidate.submit("fp2", NOW);
+        candidate.approve();
         when(versions.candidate(MATERIAL, true)).thenReturn(Optional.of(candidate));
         when(files.active(eq(candidate.id()), anyBoolean())).thenReturn(Optional.empty());
+        var candidateKey = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, candidate.id(),
+                1, "fp2");
+        var execution = new PublicationPort.ExecutionKey(candidateKey, 1);
+        when(publicationPort.lockLatestReceipt(candidateKey)).thenReturn(Optional.of(new PublicationPort.Receipt(
+                execution, PublicationPort.Outcome.VERIFIED,
+                new PublicationPort.Verification("gen", 1024, "candidate-scope", 1, 1, "digest"), null)));
         CoursePorts.ActiveCourseIdentity identity = new CoursePorts.ActiveCourseIdentity(COURSE, CONTENT, 1);
         when(ports.recheckAndApplyTakedown(any(), any(), any()))
                 .thenReturn(new CoursePorts.TakedownImpact(List.of(identity), "fp"));
@@ -229,6 +242,8 @@ class MaterialTakedownBranchesTest {
         assertEquals(MaterialVersionStatus.OFF_SHELF, versions.require(VERSION, false).status());
         assertEquals("CLEANUP_PENDING", object.objectStatus());
         verify(tasks).cleanup(objectId, "key", NOW);
+        verify(tasks).indexCleanup(new PublicationPort.RetiredScope(candidateKey, "candidate-scope"), NOW);
+        verify(publicationPort).visibilityChanged();
         assertEquals(MaterialTakedownStatus.APPROVED, confirmed.status());
         assertEquals(MaterialVersionStatus.WITHDRAWN, candidate.status());
     }

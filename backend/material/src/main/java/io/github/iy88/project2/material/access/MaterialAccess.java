@@ -1,6 +1,7 @@
 package io.github.iy88.project2.material.access;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,11 +43,13 @@ public class MaterialAccess {
     private final MaterialUploads uploads;
     private final ObjectProvider<CoursePorts> courses;
     private final TransactionTemplate transactions;
+    private final ApplicationEventPublisher events;
 
     public MaterialAccess(MaterialRepository materials, MaterialVersionRepository versions,
             MaterialFileRepository files, MaterialOpenFactRepository facts,
             MaterialOpenFeedHeadRepository feedHead, MaterialUploads uploads,
-            ObjectProvider<CoursePorts> courses, PlatformTransactionManager transactionManager) {
+            ObjectProvider<CoursePorts> courses, PlatformTransactionManager transactionManager,
+            ApplicationEventPublisher events) {
         this.materials = materials;
         this.versions = versions;
         this.files = files;
@@ -54,6 +58,7 @@ public class MaterialAccess {
         this.uploads = uploads;
         this.courses = courses;
         this.transactions = new TransactionTemplate(transactionManager);
+        this.events = events;
     }
 
     /**
@@ -284,6 +289,7 @@ public class MaterialAccess {
                         countsAsStudent, now, selection.materialId(), selection.versionId(), selection.file().id(),
                         selection.source(), selection.courseId(), selection.contentId(), selection.sectionId(), seq,
                         selection.digest()));
+                events.publishEvent(new LearningPorts.MaterialOpenWritten());
                 return;
             }
         }

@@ -4,6 +4,7 @@ import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.material.audit.MaterialChangeLogRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionEntity;
 import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialReviewDecision;
@@ -22,6 +23,7 @@ import io.github.iy88.project2.material.version.MaterialVersionRepository;
 import io.github.iy88.project2.material.version.MaterialVersions;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -29,7 +31,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Material review decisions and publication. Approval moves the version to
- * APPROVED_PENDING_PUBLICATION; only a verified index receipt activates it.
+ * APPROVED_PENDING_PUBLICATION and writes the canonical index task into the caller's transaction;
+ * only a verified index receipt activates it.
  */
 @Service
 public class MaterialReviews {
@@ -64,8 +67,9 @@ public class MaterialReviews {
     @Transactional
     public MaterialViews.Management decide(UUID reviewerId, String reviewerRole, UUID versionId, String decision,
             String reason, String visibleReasonSummary, Instant now) {
-        MaterialVersionEntity stub = versions.require(versionId, false);
-        MaterialEntity material = materials.require(stub.materialId(), true);
+        // Read only the foreign key first so material and version locks load fresh managed state.
+        UUID materialId = versions.materialIdOf(versionId);
+        MaterialEntity material = materials.require(materialId, true);
         MaterialVersionEntity version = versions.require(versionId, true);
         MaterialReviewEntity existing = reviews.byVersion(versionId).orElse(null);
         if (existing != null) {
@@ -89,7 +93,7 @@ public class MaterialReviews {
                 reviewerId, reviewerRole, now));
         if (stored == MaterialReviewDecision.APPROVED) {
             version.approve();
-            registerPublication(material, version);
+            enqueueIndexWrite(material, version, now);
         } else {
             version.reject();
         }
@@ -110,22 +114,22 @@ public class MaterialReviews {
         }
     }
 
-    private void registerPublication(MaterialEntity material, MaterialVersionEntity version) {
-        PublicationPort port = publications.getIfAvailable();
-        if (port == null) {
-            throw MaterialFailure.unavailable("Publication indexing is temporarily unavailable.");
+    private void enqueueIndexWrite(MaterialEntity material, MaterialVersionEntity version, Instant now) {
+        String fingerprint = version.fileSetFingerprint();
+        if (fingerprint == null || fingerprint.isBlank()) {
+            throw MaterialFailure.conflict("EXTRACTION_NOT_READY", "The frozen file set fingerprint is missing.");
         }
-        long publicationEpoch = material.sourceRevision() + 1;
+        long sourceRevision = material.sourceRevision();
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(), version.id(),
-                publicationEpoch, version.fileSetFingerprint());
-        port.register(new PublicationPort.Intent(candidate, null, material.sourceRevision(),
-                version.fileSetFingerprint()));
+                sourceRevision + 1, fingerprint);
+        tasks.indexWrite(new PublicationPort.Intent(candidate, null, sourceRevision, fingerprint), now);
     }
 
     @Transactional
     public MaterialViews.PublicationRetry requestRetry(UUID versionId, String idempotencyKey, Instant now) {
-        MaterialVersionEntity version = versions.require(versionId, false);
-        MaterialEntity material = materials.require(version.materialId(), false);
+        UUID materialId = versions.materialIdOf(versionId);
+        MaterialEntity material = materials.require(materialId, true);
+        MaterialVersionEntity version = versions.require(versionId, true);
         if (version.status() != MaterialVersionStatus.APPROVED_PENDING_PUBLICATION) {
             throw MaterialFailure.conflict("PUBLICATION_NOT_RETRYABLE",
                     "Only a failed pending publication can be retried.");
@@ -142,61 +146,132 @@ public class MaterialReviews {
         return new MaterialViews.PublicationRetry(version.id(), publicationEpoch, key.attempt());
     }
 
-    /**
-     * Applies the verified index receipt. The search slice calls this after its verification commits;
-     * a superseded or non-current candidate never switches the material pointer.
-     */
+    /** Lists pending approved candidates without preloading managed entities into the sweep transactions. */
+    @Transactional(readOnly = true)
+    public List<UUID> pendingApprovedVersionIds() {
+        return versions.pendingApprovedVersionIds();
+    }
+
     /**
      * Applies the verified index receipt for the actual current attempt. The checked execution is
      * locked through the shared publication port so a competing attempt cannot advance while this
-     * transaction checks the business candidate; anything other than a verified receipt leaves the
-     * material pointer unchanged.
+     * transaction checks the business candidate; anything other than a matching verified receipt
+     * leaves the material pointer unchanged.
      */
     @Transactional
     public boolean applyVerifiedReceipt(UUID versionId, long attempt, Instant now) {
-        MaterialVersionEntity stub = versions.require(versionId, false);
-        MaterialEntity material = materials.require(stub.materialId(), true);
-        MaterialVersionEntity version = versions.require(versionId, true);
-        if (version.status() != MaterialVersionStatus.APPROVED_PENDING_PUBLICATION) {
+        if (attempt < 1) {
             return false;
         }
+        return applyReceipt(versionId, attempt, now);
+    }
+
+    /** Recovery sweep entry point; applies only the actual latest attempt and never a stale receipt. */
+    @Transactional
+    public boolean recoverVerifiedReceipt(UUID versionId, Instant now) {
+        return applyReceipt(versionId, null, now);
+    }
+
+    private boolean applyReceipt(UUID versionId, Long expectedAttempt, Instant now) {
+        UUID materialId = versions.materialIdOf(versionId);
+        MaterialEntity material = materials.require(materialId, true);
+        MaterialVersionEntity version = versions.require(versionId, true);
+        // The search provider is optional only because a deployment without the index slice has no receipts.
         PublicationPort port = publications.getIfAvailable();
-        if (port == null) {
-            throw MaterialFailure.unavailable("Publication indexing is temporarily unavailable.");
+        if (port == null || !pendingApproval(material, version)) {
+            return false;
+        }
+        String fingerprint = version.fileSetFingerprint();
+        if (fingerprint == null || fingerprint.isBlank()) {
+            return false;
         }
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(), version.id(),
-                material.sourceRevision() + 1, version.fileSetFingerprint());
-        var execution = new PublicationPort.ExecutionKey(candidate, attempt);
-        PublicationPort.Receipt receipt = port.lockCurrentReceipt(execution).orElse(null);
-        if (receipt == null || !execution.equals(receipt.execution())
-                || receipt.outcome() != PublicationPort.Outcome.VERIFIED || receipt.verification() == null) {
+                material.sourceRevision() + 1, fingerprint);
+        PublicationPort.Receipt receipt = expectedAttempt == null
+                ? port.lockLatestReceipt(candidate).orElse(null)
+                : port.lockCurrentReceipt(new PublicationPort.ExecutionKey(candidate, expectedAttempt)).orElse(null);
+        if (receipt == null || !verifiedReceipt(receipt, candidate)
+                || expectedAttempt != null && receipt.execution().attempt() != expectedAttempt) {
             return false;
         }
         if (!eligibleForActivation(version)) {
-            port.retire(new PublicationPort.RetiredScope(candidate, receipt.verification().indexScope()));
+            enqueueIndexCleanup(candidate, receipt, now);
             return false;
         }
+        activate(material, version, port, now);
+        return true;
+    }
+
+    private void activate(MaterialEntity material, MaterialVersionEntity version, PublicationPort port,
+            Instant now) {
         MaterialVersionEntity current = versions.available(material.id(), true).orElse(null);
         if (current != null && !current.id().equals(version.id())) {
+            retirePublishedVersion(material, current, material.sourceRevision(), port, now);
             cleanupOldVersion(current, now);
             current.supersede();
+            // V20 allows one AVAILABLE version per material; flush the old state before activation.
+            versions.flush();
         }
         version.activate(now);
         material.advanceSourceRevision();
-        return true;
+        port.visibilityChanged();
+    }
+
+    private static boolean pendingApproval(MaterialEntity material, MaterialVersionEntity version) {
+        return version.materialId().equals(material.id())
+                && version.status() == MaterialVersionStatus.APPROVED_PENDING_PUBLICATION;
+    }
+
+    private static boolean verifiedReceipt(PublicationPort.Receipt receipt, PublicationPort.Candidate candidate) {
+        return containsCandidate(receipt, candidate)
+                && receipt.outcome() == PublicationPort.Outcome.VERIFIED
+                && receipt.verification() != null
+                && receipt.verification().indexScope() != null
+                && !receipt.verification().indexScope().isBlank();
+    }
+
+    private static boolean containsCandidate(PublicationPort.Receipt receipt,
+            PublicationPort.Candidate candidate) {
+        return receipt.execution() != null && candidate.equals(receipt.execution().candidate());
     }
 
     private boolean eligibleForActivation(MaterialVersionEntity version) {
         MaterialFileEntity file = files.active(version.id(), false).orElse(null);
         if (file == null || file.uploadState() != MaterialUploadState.CONFIRMED
                 || version.fileSetFingerprint() == null
-                || !version.fileSetFingerprint().equals(io.github.iy88.project2.material.extraction.MaterialExtractions
-                        .fingerprint(file))) {
+                || !version.fileSetFingerprint().equals(MaterialExtractions.fingerprint(file))) {
             return false;
         }
         MaterialExtractionEntity extraction = extractions.latest(version.id()).orElse(null);
         return extraction != null && extraction.status() == MaterialExtractionState.READY
                 && extraction.sourceFileSetFingerprint().equals(version.fileSetFingerprint());
+    }
+
+    private void retirePublishedVersion(MaterialEntity material, MaterialVersionEntity publishedVersion,
+            long publishedEpoch, PublicationPort port, Instant now) {
+        if (publishedVersion.status() != MaterialVersionStatus.AVAILABLE) {
+            return;
+        }
+        String fingerprint = publishedVersion.fileSetFingerprint();
+        if (fingerprint == null || fingerprint.isBlank()) {
+            return;
+        }
+        var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(),
+                publishedVersion.id(), publishedEpoch, fingerprint);
+        port.lockLatestReceipt(candidate).ifPresent(receipt -> enqueueIndexCleanup(candidate, receipt, now));
+    }
+
+    private void enqueueIndexCleanup(PublicationPort.Candidate candidate, PublicationPort.Receipt receipt,
+            Instant now) {
+        if (receipt == null || !containsCandidate(receipt, candidate)
+                || receipt.outcome() != PublicationPort.Outcome.VERIFIED || receipt.verification() == null) {
+            return;
+        }
+        String scope = receipt.verification().indexScope();
+        if (scope == null || scope.isBlank()) {
+            return;
+        }
+        tasks.indexCleanup(new PublicationPort.RetiredScope(candidate, scope), now);
     }
 
     private void cleanupOldVersion(MaterialVersionEntity version, Instant now) {

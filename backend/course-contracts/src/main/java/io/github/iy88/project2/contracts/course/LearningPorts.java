@@ -15,6 +15,14 @@ public interface LearningPorts {
 
     record MaterialOpenPage(List<MaterialOpen> items, String nextCursor) { }
 
+    /**
+     * Lightweight Spring wake hint carrying no data. The material producer publishes it inside the
+     * fact write transaction only after a new fact is persisted; replays that reuse an existing fact
+     * do not publish it. Consumers must listen after commit, then read the committed feed through
+     * {@link MaterialOpenFacts} and keep the persisted cursor as the source of truth.
+     */
+    record MaterialOpenWritten() { }
+
     record Count(UUID courseId, long studentCount) { }
 
     record Counts(Instant asOf, List<Count> items) { }

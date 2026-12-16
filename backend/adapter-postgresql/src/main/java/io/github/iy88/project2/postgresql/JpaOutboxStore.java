@@ -3,6 +3,7 @@ package io.github.iy88.project2.postgresql;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
@@ -93,6 +94,7 @@ public class JpaOutboxStore implements OutboxStore {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<OutboxRecord> due(UUID recoveryEpoch, int limit, Instant now) {
         requireLimit(limit);
         return entities.createQuery("""
@@ -110,6 +112,7 @@ public class JpaOutboxStore implements OutboxStore {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<OutboxRecord> due(UUID recoveryEpoch, OutboxRoute route, int limit, Instant now) {
         requireLimit(limit);
         return entities.createQuery("""
@@ -127,6 +130,22 @@ public class JpaOutboxStore implements OutboxStore {
                 .getResultList().stream()
                 .map(JpaOutboxStore::record)
                 .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Instant> nextPendingAt(UUID recoveryEpoch, OutboxRoute route) {
+        return entities.createQuery("""
+                SELECT entity.nextPublishAt FROM AsyncOutboxEntity entity
+                WHERE entity.recoveryEpoch = :recoveryEpoch AND entity.publishState = 'PENDING'
+                  AND entity.destination = :destination AND entity.routingKey = :routingKey
+                ORDER BY entity.nextPublishAt, entity.messageId
+                """, Instant.class)
+                .setParameter("recoveryEpoch", recoveryEpoch)
+                .setParameter("destination", route.destination())
+                .setParameter("routingKey", route.routingKey())
+                .setMaxResults(1)
+                .getResultList().stream().findFirst();
     }
 
     private static void requireLimit(int limit) {
@@ -156,14 +175,20 @@ public class JpaOutboxStore implements OutboxStore {
 
     @Override
     public boolean recordFailure(UUID messageId, UUID recoveryEpoch, String errorCode, Instant nextPublishAt) {
-        return Boolean.TRUE.equals(transactions.execute(status -> entities.createQuery("""
-                UPDATE AsyncOutboxEntity entity SET entity.publishAttempts = entity.publishAttempts + 1,
-                    entity.nextPublishAt = :nextPublishAt, entity.lastErrorCode = :errorCode
-                WHERE entity.messageId = :messageId AND entity.recoveryEpoch = :recoveryEpoch
-                  AND entity.publishState = 'PENDING'
-                """).setParameter("nextPublishAt", nextPublishAt).setParameter("errorCode", errorCode)
-                .setParameter("messageId", messageId).setParameter("recoveryEpoch", recoveryEpoch)
-                .executeUpdate() == 1));
+        return Boolean.TRUE.equals(transactions.execute(status -> {
+            int updated = entities.createQuery("""
+                    UPDATE AsyncOutboxEntity entity SET entity.publishAttempts = entity.publishAttempts + 1,
+                        entity.nextPublishAt = :nextPublishAt, entity.lastErrorCode = :errorCode
+                    WHERE entity.messageId = :messageId AND entity.recoveryEpoch = :recoveryEpoch
+                      AND entity.publishState = 'PENDING'
+                    """).setParameter("nextPublishAt", nextPublishAt).setParameter("errorCode", errorCode)
+                    .setParameter("messageId", messageId).setParameter("recoveryEpoch", recoveryEpoch)
+                    .executeUpdate();
+            if (updated == 1) {
+                notifications.outboxChanged();
+            }
+            return updated == 1;
+        }));
     }
 
     private static void requireTransaction() {

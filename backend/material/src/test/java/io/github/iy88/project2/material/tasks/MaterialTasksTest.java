@@ -8,12 +8,15 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.IndexMessageCodec;
+import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -63,5 +66,69 @@ class MaterialTasksTest {
         assertEquals(1, envelope.dispatchNo());
         assertTrue(envelope.payloadRef().startsWith(object.toString()));
         assertTrue(captor.getValue().availableAt().isBefore(NOW.plusSeconds(1)));
+    }
+
+    @Test
+    void publishedRoutesIncludeMaterialIndexRoutesAndNeverCourseSearch() {
+        assertEquals(MaterialTasks.PUBLISHED_ROUTES, List.of(MaterialTasks.EXTRACT_ROUTE,
+                MaterialTasks.CLEANUP_ROUTE, MaterialTasks.INDEX_WRITE_ROUTE,
+                MaterialTasks.INDEX_CLEANUP_ROUTE));
+        assertEquals(IndexMessageCodec.DESTINATION, MaterialTasks.INDEX_WRITE_ROUTE.destination());
+        assertEquals(IndexMessageCodec.MATERIAL_ROUTING_KEY, MaterialTasks.INDEX_WRITE_ROUTE.routingKey());
+        assertEquals(IndexMessageCodec.CLEANUP_ROUTING_KEY, MaterialTasks.INDEX_CLEANUP_ROUTE.routingKey());
+        assertTrue(MaterialTasks.PUBLISHED_ROUTES.stream()
+                .noneMatch(route -> IndexMessageCodec.COURSE_ROUTING_KEY.equals(route.routingKey())));
+    }
+
+    @Test
+    void indexWriteUsesTheCanonicalCodecAndFrozenCandidateIdentity() {
+        UUID material = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "v1")));
+        var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material, version, 2,
+                "fingerprint");
+        var intent = new PublicationPort.Intent(candidate, null, 1L, "fingerprint");
+
+        tasks.indexWrite(intent, NOW);
+
+        ArgumentCaptor<MessageIntent> captor = ArgumentCaptor.forClass(MessageIntent.class);
+        verify(store).persist(captor.capture());
+        var envelope = captor.getValue().envelope();
+        assertEquals(IndexMessageCodec.MATERIAL_ROUTING_KEY, envelope.routingKey());
+        assertEquals(IndexMessageCodec.DESTINATION, envelope.destination());
+        assertEquals(IndexMessageCodec.SCHEMA_VERSION, envelope.schemaVersion());
+        assertEquals("material", envelope.producer());
+        assertEquals(material, envelope.sourceId());
+        assertEquals(version, envelope.eventOrTaskId());
+        assertEquals(new IndexMessageCodec().encode(intent).payloadRef(), envelope.payloadRef());
+        assertEquals(intent, new IndexMessageCodec().decodeIntent(envelope));
+        assertEquals(NOW, captor.getValue().availableAt());
+    }
+
+    @Test
+    void indexCleanupUsesTheCanonicalCodecAndStableTaskIdentity() {
+        UUID material = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "v1")));
+        var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material, version, 2,
+                "fingerprint");
+        var retired = new PublicationPort.RetiredScope(candidate, "scope-a");
+
+        tasks.indexCleanup(retired, NOW);
+        tasks.indexCleanup(retired, NOW);
+
+        ArgumentCaptor<MessageIntent> captor = ArgumentCaptor.forClass(MessageIntent.class);
+        verify(store, times(2)).persist(captor.capture());
+        var first = captor.getAllValues().get(0).envelope();
+        var second = captor.getAllValues().get(1).envelope();
+        assertEquals(IndexMessageCodec.CLEANUP_ROUTING_KEY, first.routingKey());
+        assertEquals(IndexMessageCodec.DESTINATION, first.destination());
+        assertEquals(material, first.sourceId());
+        assertNotEquals(version, first.eventOrTaskId());
+        assertEquals(first.eventOrTaskId(), second.eventOrTaskId());
+        assertEquals(new IndexMessageCodec().encode(retired).payloadRef(), first.payloadRef());
+        assertEquals(retired, new IndexMessageCodec().decodeRetiredScope(first));
     }
 }

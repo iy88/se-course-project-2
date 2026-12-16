@@ -30,6 +30,32 @@ public class MaterialVersionRepository {
                 "MATERIAL_VERSION_NOT_FOUND", "Material version not found."));
     }
 
+    /** Reads the material key without loading a managed version before its lock is taken. */
+    public UUID materialIdOf(UUID versionId) {
+        return em.createQuery("""
+                SELECT v.materialId FROM MaterialVersionEntity v WHERE v.id = :versionId
+                """, UUID.class)
+                .setParameter("versionId", versionId)
+                .getResultList().stream().findFirst()
+                .orElseThrow(() -> MaterialFailure.notFound(
+                        "MATERIAL_VERSION_NOT_FOUND", "Material version not found."));
+    }
+
+    /** Pending approved candidate keys only, so receipt recovery locks fresh managed entities. */
+    public List<UUID> pendingApprovedVersionIds() {
+        return em.createQuery("""
+                SELECT v.id FROM MaterialVersionEntity v
+                WHERE v.versionStatus = :status
+                ORDER BY v.id
+                """, UUID.class)
+                .setParameter("status", MaterialVersionStatus.APPROVED_PENDING_PUBLICATION)
+                .getResultList();
+    }
+
+    public void flush() {
+        em.flush();
+    }
+
     public void persist(MaterialVersionEntity entity) {
         em.persist(entity);
     }

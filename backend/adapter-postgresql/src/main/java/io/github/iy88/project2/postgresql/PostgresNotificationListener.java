@@ -29,13 +29,20 @@ public final class PostgresNotificationListener implements AutoCloseable {
 
     private final DataSource dataSource;
     private final Map<String, Runnable> handlers;
+    private final Runnable onListening;
     private final AtomicBoolean running = new AtomicBoolean();
     private final CountDownLatch ready = new CountDownLatch(1);
     private Thread thread;
 
     public PostgresNotificationListener(DataSource dataSource, Map<String, Runnable> handlers) {
+        this(dataSource, handlers, () -> { });
+    }
+
+    public PostgresNotificationListener(DataSource dataSource, Map<String, Runnable> handlers,
+            Runnable onListening) {
         this.dataSource = Objects.requireNonNull(dataSource);
         this.handlers = Map.copyOf(handlers);
+        this.onListening = Objects.requireNonNull(onListening);
         if (this.handlers.isEmpty() || this.handlers.keySet().stream().anyMatch(channel -> !validChannel(channel))) {
             throw new IllegalArgumentException("PostgreSQL notification channels are invalid");
         }
@@ -63,6 +70,7 @@ public final class PostgresNotificationListener implements AutoCloseable {
                         statement.execute("LISTEN " + channel);
                     }
                 }
+                listening();
                 ready.countDown();
                 PGConnection postgres = connection.unwrap(PGConnection.class);
                 while (running.get()) {
@@ -80,6 +88,14 @@ public final class PostgresNotificationListener implements AutoCloseable {
                     pause();
                 }
             }
+        }
+    }
+
+    private void listening() {
+        try {
+            onListening.run();
+        } catch (RuntimeException failure) {
+            LOGGER.warn("PostgreSQL notification listener callback failed");
         }
     }
 

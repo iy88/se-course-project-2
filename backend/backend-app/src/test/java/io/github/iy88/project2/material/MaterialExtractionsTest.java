@@ -55,7 +55,7 @@ class MaterialExtractionsTest {
     private static final UUID OBJECT = UUID.fromString("00000000-0000-4000-8000-000000000004");
     private static final Instant NOW = Instant.parse("2026-12-11T04:25:00Z");
     private static final byte[] PDF_CONTENT = "%PDF-1.4".getBytes(StandardCharsets.UTF_8);
-    private static final Duration TIMEOUT = Duration.ofSeconds(120);
+    private static final Duration PLANNED_DEADLINE = Duration.ofSeconds(120);
     private static final List<Duration> RETRY_DELAYS = List.of(Duration.ofSeconds(5), Duration.ofSeconds(30),
             Duration.ofSeconds(120));
 
@@ -71,7 +71,7 @@ class MaterialExtractionsTest {
 
     @BeforeEach
     void setup() {
-        service = service(limits(TIMEOUT, RETRY_DELAYS));
+        service = service(limits(PLANNED_DEADLINE, RETRY_DELAYS));
     }
 
     @Test
@@ -289,7 +289,7 @@ class MaterialExtractionsTest {
     }
 
     @Test
-    void readsTheEntireConfirmedOriginalWithTheConfiguredTimeout() throws Exception {
+    void readsTheEntireConfirmedOriginalAndRecordsThePlannedDeadline() throws Exception {
         MaterialFileEntity file = confirmedFile();
         MaterialExtractionEntity attempt = waitingAttempt(file);
         when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
@@ -397,7 +397,7 @@ class MaterialExtractionsTest {
         when(files.active(VERSION, true)).thenReturn(Optional.of(file));
         when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
         doThrow(new IOException("storage down")).when(storage).read(any(), anyLong(), any());
-        MaterialExtractions noRetry = service(limits(TIMEOUT, List.of()));
+        MaterialExtractions noRetry = service(limits(PLANNED_DEADLINE, List.of()));
 
         noRetry.run(VERSION, 0, NOW);
 
@@ -415,26 +415,28 @@ class MaterialExtractionsTest {
         assertThrows(IllegalArgumentException.class,
                 () -> configuration.materialExtractionLimits(100, 100, 99, 120, "5,30,120"));
         assertEquals(100L, configuration.materialExtractionLimits(100, 100, 100, 120, "").zipTotalMaxBytes());
+        assertEquals(Duration.ofSeconds(120),
+                configuration.materialExtractionLimits(100, 100, 100, 120, "").plannedDeadline());
     }
 
     @Test
-    void extractionLimitsRejectInvalidSizesTimeoutsAndDelays() {
+    void extractionLimitsRejectInvalidSizesPlannedDeadlinesAndDelays() {
         assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                0, 64, TIMEOUT, RETRY_DELAYS));
+                0, 64, PLANNED_DEADLINE, RETRY_DELAYS));
         assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                64, 32, TIMEOUT, RETRY_DELAYS));
+                64, 32, PLANNED_DEADLINE, RETRY_DELAYS));
         assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                -1, 64, TIMEOUT, RETRY_DELAYS));
+                -1, 64, PLANNED_DEADLINE, RETRY_DELAYS));
         assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                32, -1, TIMEOUT, RETRY_DELAYS));
+                32, -1, PLANNED_DEADLINE, RETRY_DELAYS));
         assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
                 32, 64, Duration.ZERO, RETRY_DELAYS));
         assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
                 32, 64, Duration.ofSeconds(-1), RETRY_DELAYS));
         assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                10, 64, TIMEOUT, List.of(Duration.ZERO)));
+                10, 64, PLANNED_DEADLINE, List.of(Duration.ZERO)));
         assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                10, 64, TIMEOUT, List.of(Duration.ofSeconds(-5))));
+                10, 64, PLANNED_DEADLINE, List.of(Duration.ofSeconds(-5))));
     }
 
     @Test
@@ -454,8 +456,8 @@ class MaterialExtractionsTest {
                 limits);
     }
 
-    private static MaterialExtractionLimits limits(Duration timeout, List<Duration> retryDelays) {
-        return new MaterialExtractionLimits(32 * 1024, 64 * 1024, timeout, retryDelays);
+    private static MaterialExtractionLimits limits(Duration plannedDeadline, List<Duration> retryDelays) {
+        return new MaterialExtractionLimits(32 * 1024, 64 * 1024, plannedDeadline, retryDelays);
     }
 
     private void readContent() throws Exception {

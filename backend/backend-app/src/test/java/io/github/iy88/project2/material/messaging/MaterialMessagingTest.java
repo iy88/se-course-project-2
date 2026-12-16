@@ -3,6 +3,7 @@ package io.github.iy88.project2.material.messaging;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -14,6 +15,7 @@ import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
+import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
@@ -27,6 +29,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -125,6 +128,23 @@ class MaterialMessagingTest {
         assertEquals(DeliveryDisposition.PROCESSED, disposition);
         verify(cleanups).delete(object);
         verify(cleanups).markDeleted(objectId);
+    }
+
+    @Test
+    void publishesOnlyTheOwnedRoutesIncludingIndexWriteAndCleanup() {
+        when(outbox.nextPendingAt(eq(EPOCH), any(OutboxRoute.class))).thenReturn(Optional.of(NOW));
+        when(outbox.due(eq(EPOCH), any(OutboxRoute.class), anyInt(), eq(NOW))).thenReturn(List.of());
+
+        messaging.publishDue();
+
+        verify(outbox).due(EPOCH, MaterialTasks.EXTRACT_ROUTE, 20, NOW);
+        verify(outbox).due(EPOCH, MaterialTasks.CLEANUP_ROUTE, 20, NOW);
+        verify(outbox).due(EPOCH, MaterialTasks.INDEX_WRITE_ROUTE, 20, NOW);
+        verify(outbox).due(EPOCH, MaterialTasks.INDEX_CLEANUP_ROUTE, 20, NOW);
+        verify(outbox, never()).due(eq(EPOCH), eq(new OutboxRoute(
+                io.github.iy88.project2.contracts.course.IndexMessageCodec.DESTINATION,
+                io.github.iy88.project2.contracts.course.IndexMessageCodec.COURSE_ROUTING_KEY)),
+                anyInt(), eq(NOW));
     }
 
     private ReceivedMessage received(MessageEnvelope envelope) {

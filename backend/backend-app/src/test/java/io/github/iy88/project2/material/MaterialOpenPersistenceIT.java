@@ -343,7 +343,7 @@ class MaterialOpenPersistenceIT {
                 application.getBean(MaterialRepository.class), application.getBean(MaterialVersionRepository.class),
                 application.getBean(MaterialFileRepository.class), application.getBean(MaterialOpenFactRepository.class),
                 application.getBean(MaterialOpenFeedHeadRepository.class), uploads, courses,
-                application.getBean(PlatformTransactionManager.class)));
+                application.getBean(PlatformTransactionManager.class), application));
         application.refresh();
         return application;
     }

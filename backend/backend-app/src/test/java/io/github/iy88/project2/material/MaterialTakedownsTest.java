@@ -1,11 +1,13 @@
 package io.github.iy88.project2.material;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.material.audit.MaterialChangeLogRepository;
 import io.github.iy88.project2.material.kernel.MaterialAccounts;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialTakedownStatus;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
+import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.material.takedown.MaterialTakedownEntity;
 import io.github.iy88.project2.material.takedown.MaterialTakedownRepository;
 import io.github.iy88.project2.material.takedown.MaterialTakedowns;
@@ -50,6 +52,10 @@ class MaterialTakedownsTest {
     @SuppressWarnings("unchecked")
     private final ObjectProvider<CoursePorts> courses = mock(ObjectProvider.class);
     private final CoursePorts ports = mock(CoursePorts.class);
+    private final MaterialTasks tasks = mock(MaterialTasks.class);
+    @SuppressWarnings("unchecked")
+    private final ObjectProvider<PublicationPort> publications = mock(ObjectProvider.class);
+    private final PublicationPort publicationPort = mock(PublicationPort.class);
     private MaterialTakedowns service;
 
     @BeforeEach
@@ -57,8 +63,10 @@ class MaterialTakedownsTest {
         service = new MaterialTakedowns(materials, versions, takedowns, changes, accounts,
                 mock(io.github.iy88.project2.material.version.MaterialFileRepository.class),
                 mock(io.github.iy88.project2.material.upload.MaterialObjectRepository.class),
-                mock(io.github.iy88.project2.material.tasks.MaterialTasks.class), courses);
+                tasks, courses, publications);
         when(courses.getIfAvailable()).thenReturn(ports);
+        when(publications.getIfAvailable()).thenReturn(publicationPort);
+        when(publicationPort.lockLatestReceipt(any())).thenReturn(Optional.empty());
         when(accounts.summary(any())).thenReturn(null);
         when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(), List.of(),
                 List.of(), List.of()));
@@ -138,6 +146,35 @@ class MaterialTakedownsTest {
 
         assertEquals(MaterialTakedownStatus.APPROVED, decided.status());
         assertEquals(MaterialVersionStatus.OFF_SHELF, target.status());
+    }
+
+    @Test
+    void approvalRetiresThePublishedScopeAndAdvancesVisibilityInTheCallersTransaction() {
+        MaterialTakedownEntity request = request(MaterialTakedownStatus.OPEN);
+        request.confirm("fp", "{\"fingerprint\":\"fp\"}", NOW);
+        MaterialVersionEntity target = version();
+        MaterialEntity material = material();
+        material.advanceSourceRevision();
+        var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1,
+                "fingerprint");
+        var execution = new PublicationPort.ExecutionKey(candidate, 1);
+        when(publicationPort.lockLatestReceipt(candidate)).thenReturn(Optional.of(new PublicationPort.Receipt(
+                execution, PublicationPort.Outcome.VERIFIED,
+                new PublicationPort.Verification("gen", 1024, "scope-old", 1, 1, "digest"), null)));
+        when(takedowns.require(REQUEST, false)).thenReturn(request);
+        when(takedowns.require(REQUEST, true)).thenReturn(request);
+        when(materials.require(MATERIAL, true)).thenReturn(material);
+        when(versions.require(VERSION, true)).thenReturn(target);
+        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(target));
+        when(versions.candidate(MATERIAL, true)).thenReturn(Optional.empty());
+        when(ports.recheckAndApplyTakedown(MATERIAL, VERSION, "fp")).thenReturn(
+                new CoursePorts.TakedownImpact(List.of(), "fp"));
+
+        service.decide(ADMIN, "ADMIN", REQUEST, "APPROVE", null, "fp", NOW);
+
+        verify(publicationPort).lockLatestReceipt(candidate);
+        verify(publicationPort).visibilityChanged();
+        verify(tasks).indexCleanup(new PublicationPort.RetiredScope(candidate, "scope-old"), NOW);
     }
 
     @Test
