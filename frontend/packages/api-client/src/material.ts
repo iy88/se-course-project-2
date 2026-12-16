@@ -147,6 +147,8 @@ function materialAuthoringMethods(request: MaterialRequest) {
       request<ConfirmedMaterialUpload>(`/material-files/${resourceId(fileId)}/confirm`, {
         method: "POST",
         body,
+        // Confirming hashes the uploaded original server-side; 10 s is too short for a near-limit file.
+        timeout: 180_000,
       }),
     submitMaterialVersion: (
       versionId: string,

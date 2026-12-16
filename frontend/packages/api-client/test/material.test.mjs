@@ -173,6 +173,7 @@ test("version, file and confirmation calls follow the published paths", async (t
   assert.equal(confirmed.uploadState, "CONFIRMED");
   const confirmRequest = adapter.mock.calls[2].arguments[0];
   assert.equal(confirmRequest.url, `/material-files/${ticket.fileId}/confirm`);
+  assert.equal(confirmRequest.timeout, 180_000);
   assert.deepEqual(JSON.parse(confirmRequest.data), { uploadId: id(25) });
 });
 
