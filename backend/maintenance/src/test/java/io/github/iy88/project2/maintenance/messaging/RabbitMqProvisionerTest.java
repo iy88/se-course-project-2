@@ -49,6 +49,9 @@ class RabbitMqProvisionerTest {
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.qa.index.cleanup",
                 "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
                         + "project2.task.qa.index.cleanup",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.account.avatar-cleanup",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.account.avatar-cleanup",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/publisher",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/consumer"),
                 requests.stream().map(request -> request.method() + " " + request.uri()).toList());
@@ -57,10 +60,10 @@ class RabbitMqProvisionerTest {
         assertEquals("{\"password\":\"publisher-secret\",\"tags\":\"\"}", requests.get(2).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^(project2\\\\.task|project2\\\\.event)$\",\"read\":\"^$\"}",
-                requests.get(17).body());
+                requests.get(19).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^$\",\"read\":\"^project2\\\\.(task|event|dead)\\\\..+$\"}",
-                requests.get(18).body());
+                requests.get(20).body());
         assertRequestBody(requests,
                 "/api/queues/%2Fproject2/project2.task.course.search",
                 "{\"durable\":true,\"auto_delete\":false,\"arguments\":{"
@@ -115,7 +118,7 @@ class RabbitMqProvisionerTest {
         assertEquals("/api/vhosts//project2", requests.getFirst().uri().getPath());
         org.junit.jupiter.api.Assertions.assertTrue(requests.stream()
                 .noneMatch(request -> request.uri().getPath().startsWith("/api/users/")));
-        assertEquals(16, requests.size());
+        assertEquals(18, requests.size());
     }
 
     @Test

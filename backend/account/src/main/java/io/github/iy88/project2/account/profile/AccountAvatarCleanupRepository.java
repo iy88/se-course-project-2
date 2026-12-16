@@ -2,6 +2,7 @@ package io.github.iy88.project2.account.profile;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -23,20 +24,31 @@ public class AccountAvatarCleanupRepository {
     }
 
     /**
-     * Enqueues an object for deletion exactly once per key. PostgreSQL upsert is retained because a
-     * JPQL read-then-persist race would abort the surrounding transaction on the unique key.
+     * Enqueues an object for deletion exactly once per key and pulls an existing record earlier when
+     * needed. PostgreSQL upsert is retained because a JPQL read-then-persist race would abort the
+     * surrounding transaction on the unique key.
      */
     @Transactional
-    public void enqueue(String objectKey, Instant availableAt) {
+    public AccountAvatarCleanupEntity enqueue(String objectKey, Instant availableAt) {
         entities.createNativeQuery("""
                 INSERT INTO public.account_avatar_cleanup (id, object_key, available_at)
                 VALUES (:id, :objectKey, :availableAt)
                 ON CONFLICT (object_key) DO NOTHING
                 """)
-                .setParameter("id", java.util.UUID.randomUUID())
+                .setParameter("id", UUID.randomUUID())
                 .setParameter("objectKey", objectKey)
                 .setParameter("availableAt", availableAt)
                 .executeUpdate();
+        var cleanup = entities.createQuery("""
+                SELECT cleanup FROM AccountAvatarCleanupEntity cleanup
+                WHERE cleanup.objectKey = :objectKey
+                """, AccountAvatarCleanupEntity.class)
+                .setParameter("objectKey", objectKey)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList().stream().findFirst()
+                .orElseThrow(() -> new IllegalStateException("Avatar cleanup row was not persisted"));
+        cleanup.pullForward(availableAt);
+        return cleanup;
     }
 
     /** Keeps the compensation visible even when the caller's transaction later rolls back. */
@@ -49,6 +61,11 @@ public class AccountAvatarCleanupRepository {
         entities.createQuery("""
                 DELETE FROM AccountAvatarCleanupEntity cleanup WHERE cleanup.objectKey = :objectKey
                 """).setParameter("objectKey", objectKey).executeUpdate();
+    }
+
+    @Transactional
+    public Optional<AccountAvatarCleanupEntity> lock(UUID id) {
+        return Optional.ofNullable(entities.find(AccountAvatarCleanupEntity.class, id, LockModeType.PESSIMISTIC_WRITE));
     }
 
     @Transactional

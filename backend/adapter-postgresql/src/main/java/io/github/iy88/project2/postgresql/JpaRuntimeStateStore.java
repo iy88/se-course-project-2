@@ -19,17 +19,21 @@ public class JpaRuntimeStateStore implements RuntimeStateStore {
 
     @Override
     public Optional<AsyncRuntimeState> current() {
-        return state(entities.find(AsyncRuntimeStateEntity.class, Boolean.TRUE));
+        var state = entities.find(AsyncRuntimeStateEntity.class, Boolean.TRUE);
+        return Optional.ofNullable(state).map(JpaRuntimeStateStore::view);
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<AsyncRuntimeState> lockCurrent() {
-        return state(entities.find(AsyncRuntimeStateEntity.class, Boolean.TRUE, LockModeType.PESSIMISTIC_WRITE));
+        var state = entities.find(AsyncRuntimeStateEntity.class, Boolean.TRUE);
+        if (state != null) {
+            entities.refresh(state, LockModeType.PESSIMISTIC_READ);
+        }
+        return Optional.ofNullable(state).map(JpaRuntimeStateStore::view);
     }
 
-    private static Optional<AsyncRuntimeState> state(AsyncRuntimeStateEntity entity) {
-        return Optional.ofNullable(entity).map(value -> new AsyncRuntimeState(value.gateState(),
-                value.recoveryEpoch(), value.topologyVersion()));
+    private static AsyncRuntimeState view(AsyncRuntimeStateEntity entity) {
+        return new AsyncRuntimeState(entity.gateState(), entity.recoveryEpoch(), entity.topologyVersion());
     }
 }
