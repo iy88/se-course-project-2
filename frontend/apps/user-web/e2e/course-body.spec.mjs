@@ -38,14 +38,15 @@ test("代码示例中的 HTML 可保存并按纯文本预览", async ({ page }) 
   const { courses } = await openEditor(page);
   await showSource(page);
   const source = page.getByLabel("Markdown 源码");
+  const example = '<img src="data:image/png;base64,…">';
   const markdown = [
     "## 示例",
     "",
-    "行内示例：`<span>行内</span>`。",
+    "行内示例：`" + example + "`。",
     "",
     "```html",
     "<script>alert(1)</script>",
-    "<span>围栏行内</span>",
+    example,
     "```",
     "",
     '::material{ref="r1"}',
@@ -61,11 +62,9 @@ test("代码示例中的 HTML 可保存并按纯文本预览", async ({ page }) 
   expect(saved.references).toHaveLength(1);
   await page.getByRole("button", { name: "预览" }).click();
   const preview = page.locator(".section-editor .markdown-preview");
-  await expect(preview.locator("script")).toHaveCount(0);
-  await expect(preview.locator("p code")).toHaveText("<span>行内</span>");
-  await expect(preview.locator("pre code")).toHaveText(
-    "<script>alert(1)</script>\n<span>围栏行内</span>",
-  );
+  await expect(preview.locator("script, code img")).toHaveCount(0);
+  await expect(preview.locator("p code")).toHaveText(example);
+  await expect(preview.locator("pre code")).toHaveText("<script>alert(1)</script>\n" + example);
   await expect(preview.locator(".markdown-material-card")).toContainText("图片");
 });
 

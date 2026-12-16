@@ -145,9 +145,12 @@ class CourseAuthoringServiceTest {
                 .isInstanceOfSatisfying(CourseFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("INVALID_REFERENCE"));
 
+        String example = "<img src=\"data:image/png;base64,…\">";
+        String markdown = "`" + example + "`\n\n```html\n" + example + "\n```\n\n::material{ref=\"" + referenceId + "\"}";
         CourseViews.DraftSectionBody saved = service.saveSectionBody(teacher, courseId, sectionId,
-                new CourseAuthoringService.BodyRequest(4, "正文 ::material{ref=\"" + referenceId + "\"}",
+                new CourseAuthoringService.BodyRequest(4, markdown,
                         List.of(new CourseAuthoringService.ReferenceInput(referenceId, logicalFileId, "PDF"))));
+        assertThat(saved.bodyMarkdown()).isEqualTo(markdown);
         assertThat(saved.draftRevision()).isEqualTo(5);
         ArgumentCaptor<MaterialPorts.DraftContext> context = ArgumentCaptor.forClass(MaterialPorts.DraftContext.class);
         verify(materials).resolveForDraft(any(), context.capture(), eq(logicalFileId));

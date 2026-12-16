@@ -160,8 +160,9 @@ class CourseAuthoringValidationTest {
         assertBodyFailure("::material{ref=\"bad\"}", List.of(ref(refId, fileId, "PDF")), "INVALID_REFERENCE");
         assertBodyFailure("::material{ref=\"" + refId + "\"} ::material{ref=\"" + refId + "\"}",
                 List.of(ref(refId, fileId, "PDF")), "INVALID_REFERENCE");
-        for (String unsafe : List.of("<iframe src=x>", "<script>x</script>", "javascript:alert(1)",
-                "vbscript:x", "data:text/html,x", "x".repeat(210), "X-Amz-Signature=abcdefghijklmnopqrstuvwxyz",
+        for (String unsafe : List.of("<iframe src=x>", "<script>x</script>", "[link](javascript:alert(1))",
+                "[link](vbscript:x)", "![image](data:text/html,x)",
+                "x".repeat(210), "X-Amz-Signature=abcdefghijklmnopqrstuvwxyz",
                 "<div>x</div>")) {
             assertBodyFailure(unsafe, List.of(), "INVALID_MARKDOWN");
         }
