@@ -130,35 +130,7 @@ class LearningPersistenceIT {
                 assertThat(object.visitsInPeriod()).isEqualTo(1);
                 assertThat(object.daily()).isNotEmpty();
 
-                var boundaryFrom = Instant.parse("2026-12-01T00:00:00Z");
-                var boundaryTo = Instant.parse("2026-12-03T00:00:00Z");
-                jdbc.update("""
-                        INSERT INTO public.learning_visit
-                            (event_id, account_id, course_id, content_id, section_id, visit_id,
-                             actor_role, counts_as_student, occurred_at)
-                        VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', true, ?)
-                        """, UUID.randomUUID(), UUID.randomUUID(), course, content, section, UUID.randomUUID(),
-                        OffsetDateTime.ofInstant(Instant.parse("2026-12-01T15:59:59Z"), ZoneOffset.UTC));
-                jdbc.update("""
-                        INSERT INTO public.learning_visit
-                            (event_id, account_id, course_id, content_id, section_id, visit_id,
-                             actor_role, counts_as_student, occurred_at)
-                        VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', true, ?)
-                        """, UUID.randomUUID(), UUID.randomUUID(), course, content, null, UUID.randomUUID(),
-                        OffsetDateTime.ofInstant(Instant.parse("2026-12-02T16:00:00Z"), ZoneOffset.UTC));
-                var boundary = statistics.overview(boundaryFrom, boundaryTo);
-                assertThat(boundary.daily()).hasSize(2);
-                assertThat(boundary.daily().getFirst().bucketFrom()).isEqualTo(boundaryFrom);
-                assertThat(boundary.daily().getFirst().bucketTo())
-                        .isEqualTo(Instant.parse("2026-12-01T16:00:00Z"));
-                assertThat(boundary.daily().getFirst().activeStudents()).isOne();
-                assertThat(boundary.daily().getLast().bucketFrom())
-                        .isEqualTo(Instant.parse("2026-12-02T16:00:00Z"));
-                assertThat(boundary.daily().getLast().bucketTo()).isEqualTo(boundaryTo);
-                assertThat(boundary.daily().getLast().activeStudents()).isOne();
-                var boundaryObject = statistics.object("course", course, boundaryFrom, boundaryTo);
-                assertThat(boundaryObject.daily()).hasSize(2);
-                assertThat(boundaryObject.visitsInPeriod()).isEqualTo(2);
+                assertAsiaShanghaiBoundaries(statistics, jdbc, course, content, section);
 
                 var personal = records.read(student, null, null);
                 assertThat(personal.courses()).hasSize(1);
@@ -171,6 +143,36 @@ class LearningPersistenceIT {
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    private static void assertAsiaShanghaiBoundaries(LearningStatistics statistics, JdbcTemplate jdbc,
+            UUID course, UUID content, UUID section) {
+        var from = Instant.parse("2026-12-01T00:00:00Z");
+        var to = Instant.parse("2026-12-03T00:00:00Z");
+        insertVisit(jdbc, course, content, section, Instant.parse("2026-12-01T15:59:59Z"));
+        insertVisit(jdbc, course, content, null, Instant.parse("2026-12-02T16:00:00Z"));
+
+        var overview = statistics.overview(from, to);
+        assertThat(overview.daily()).hasSize(2);
+        assertThat(overview.daily().getFirst().bucketFrom()).isEqualTo(from);
+        assertThat(overview.daily().getFirst().bucketTo()).isEqualTo(Instant.parse("2026-12-01T16:00:00Z"));
+        assertThat(overview.daily().getFirst().activeStudents()).isOne();
+        assertThat(overview.daily().getLast().bucketFrom()).isEqualTo(Instant.parse("2026-12-02T16:00:00Z"));
+        assertThat(overview.daily().getLast().bucketTo()).isEqualTo(to);
+        assertThat(overview.daily().getLast().activeStudents()).isOne();
+        var object = statistics.object("course", course, from, to);
+        assertThat(object.daily()).hasSize(2);
+        assertThat(object.visitsInPeriod()).isEqualTo(2);
+    }
+
+    private static void insertVisit(JdbcTemplate jdbc, UUID course, UUID content, UUID section, Instant occurredAt) {
+        jdbc.update("""
+                INSERT INTO public.learning_visit
+                    (event_id, account_id, course_id, content_id, section_id, visit_id,
+                     actor_role, counts_as_student, occurred_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', true, ?)
+                """, UUID.randomUUID(), UUID.randomUUID(), course, content, section, UUID.randomUUID(),
+                OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC));
     }
 
     /** Two transactions confirm the same visit at once; one row must remain and neither must fail. */

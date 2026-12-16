@@ -143,7 +143,9 @@ test.describe("模型用量明细与筛选", () => {
     await expect(page.getByLabel("用途")).toHaveValue("");
     await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
   });
+});
 
+test.describe("模型用量日趋势", () => {
   test("空响应把缺失日补为 0 并保留汇总空态", async ({ page }) => {
     await openModelUsage(page);
     await page.getByLabel("开始时间").fill("2020-01-01T00:00");
@@ -241,7 +243,9 @@ test.describe("模型用量明细与筛选", () => {
     await expect(page.getByText("日趋势最多查看 31 天，请缩短时间窗后再查看。")).toBeVisible();
     await expect(page.locator("figure.daily-chart")).toHaveCount(0);
   });
+});
 
+test.describe("模型用量明细与筛选", () => {
   test("结束时间不晚于开始时间时拒绝查询", async ({ page }) => {
     await openModelUsage(page);
     await page.getByLabel("开始时间").fill("2026-12-02T00:00");

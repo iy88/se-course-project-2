@@ -116,7 +116,9 @@ test.describe("统计概览趋势", () => {
       "2026-12-03T16:00:00Z",
     ]);
   });
+});
 
+test.describe("统计概览空响应与失败", () => {
   test("成功空响应补为全零，图表失败不补为全零", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
