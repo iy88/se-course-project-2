@@ -1,6 +1,10 @@
 import type { ConfirmedDraftMaterial } from "@project2/api-client";
 import { materialSettings } from "../../../../../material-settings";
-import type { MaterialUploadTicket } from "@project2/api-client/material";
+import {
+  putMaterialObject,
+  uploadAndConfirmMaterial,
+  type MaterialUploadTicket,
+} from "@project2/api-client/material";
 import { api } from "../../api";
 
 export type UploadStage = "queued" | "hashing" | "uploading" | "confirming" | "ready" | "failed";
@@ -44,42 +48,6 @@ export async function fileChecksum(
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function uploadStatus(
-  ticket: MaterialUploadTicket,
-  file: File,
-  onProgress: (percent: number) => void,
-) {
-  return new Promise<number | undefined>((resolve, reject) => {
-    let target: URL;
-    try {
-      target = new URL(ticket.putUrl);
-    } catch {
-      reject(new Error("上传地址不可用，请重新申请上传。"));
-      return;
-    }
-    if (target.protocol !== "https:" || target.username !== "" || target.password !== "") {
-      reject(new Error("上传地址不可用，请重新申请上传。"));
-      return;
-    }
-    const request = new XMLHttpRequest();
-    request.open("PUT", target);
-    request.timeout = materialSettings.uploadTimeoutMs;
-    request.withCredentials = false;
-    for (const [name, value] of Object.entries(ticket.requiredHeaders)) {
-      request.setRequestHeader(name, value);
-    }
-    request.upload.onprogress = (event) => {
-      if (event.lengthComputable && event.total > 0) {
-        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
-      }
-    };
-    request.onload = () => resolve(request.status);
-    request.onerror = () => resolve(undefined);
-    request.ontimeout = () => resolve(undefined);
-    request.send(file);
-  });
-}
-
 /**
  * Sends the file straight to the signed object address without the session cookie. A lost or
  * failed response is not retried here: confirmation decides, because the object may already exist.
@@ -89,10 +57,26 @@ export async function putObject(
   file: File,
   onProgress: (percent: number) => void = () => undefined,
 ): Promise<void> {
-  const status = await uploadStatus(ticket, file, onProgress);
-  if (status !== undefined && status >= 400 && status < 500 && status !== 409 && status !== 412) {
-    throw new Error("存储拒绝了本次上传，请重试。");
-  }
+  await putMaterialObject(ticket, file, {
+    idleTimeoutMs: materialSettings.uploadTimeoutMs,
+    onProgress,
+  });
+}
+
+/** Uploads one file and keeps server confirmation authoritative for lost or stalled responses. */
+export async function uploadAndConfirmObject(
+  ticket: MaterialUploadTicket,
+  file: File,
+  confirm: () => Promise<unknown>,
+  options: {
+    onProgress?: (percent: number) => void;
+    onConfirming?: () => void;
+  } = {},
+): Promise<void> {
+  await uploadAndConfirmMaterial(ticket, file, confirm, {
+    idleTimeoutMs: materialSettings.uploadTimeoutMs,
+    ...options,
+  });
 }
 
 export function materialNameForFile(file: File): string {
@@ -145,11 +129,18 @@ export async function uploadMaterialItem(
     },
     item.key,
   );
-  await putObject(created.upload, item.file, (percent) => patch({ progress: percent }));
-  patch({ stage: "confirming" });
-  await api.materials.confirmMaterialUpload(created.upload.fileId, {
-    uploadId: created.upload.uploadId,
-  });
+  await uploadAndConfirmObject(
+    created.upload,
+    item.file,
+    () =>
+      api.materials.confirmMaterialUpload(created.upload.fileId, {
+        uploadId: created.upload.uploadId,
+      }),
+    {
+      onProgress: (percent) => patch({ progress: percent }),
+      onConfirming: () => patch({ stage: "confirming" }),
+    },
+  );
   return {
     materialId: created.materialId,
     logicalFileId: created.materialId,

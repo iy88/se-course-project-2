@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import axios, { AxiosError } from "axios";
 import { ApiError, createApiClient } from "../src/index.ts";
-import { materialMethods } from "../src/material.ts";
+import { materialMethods, putMaterialObject, uploadAndConfirmMaterial } from "../src/material.ts";
 
 /** The management app composes the material module onto the shared client. */
 function materialClient() {
@@ -65,6 +65,44 @@ function mockTransport(t, responder) {
 function created(fileId = ticket.fileId) {
   return { materialId: id(4), versionId: id(11), upload: { ...ticket, fileId } };
 }
+
+class FakeXMLHttpRequest {
+  constructor() {
+    this.upload = {};
+    this.method = "";
+    this.url = undefined;
+    this.headers = {};
+    this.withCredentials = true;
+    this.timeout = undefined;
+    this.status = 0;
+    this.aborted = 0;
+    this.sentBody = undefined;
+    this.onload = null;
+    this.onerror = null;
+    this.onabort = null;
+    this.ontimeout = null;
+  }
+
+  open(method, url) {
+    this.method = method;
+    this.url = url;
+  }
+
+  setRequestHeader(name, value) {
+    this.headers[name] = value;
+  }
+
+  send(body) {
+    this.sentBody = body;
+  }
+
+  abort() {
+    this.aborted += 1;
+    this.onabort?.();
+  }
+}
+
+const uploadFile = new Blob(["payload"], { type: "application/pdf" });
 
 test("material creation posts one file with a caller idempotency key and returns 201", async (t) => {
   const adapter = mockTransport(t, () => ({ status: 201, data: created() }));
@@ -402,4 +440,289 @@ test("material conflicts surface the published code and status", async (t) => {
     );
   }
   assert.throws(() => materials.getMaterialManagement("not-a-uuid"), TypeError);
+});
+
+test("material object upload validates the HTTPS address and keeps response classification", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let request;
+  const options = {
+    idleTimeoutMs: 100,
+    createRequest: () => (request = new FakeXMLHttpRequest()),
+  };
+
+  await assert.rejects(
+    putMaterialObject(
+      { ...ticket, putUrl: "http://storage.example.test/put" },
+      uploadFile,
+      options,
+    ),
+    (error) => {
+      assert.equal(error.message, "上传地址不可用，请重新申请上传。");
+      return true;
+    },
+  );
+  await assert.rejects(
+    putMaterialObject(
+      { ...ticket, putUrl: "https://user:pass@storage.example.test/put" },
+      uploadFile,
+      options,
+    ),
+    (error) => {
+      assert.equal(error.message, "上传地址不可用，请重新申请上传。");
+      return true;
+    },
+  );
+  assert.equal(request, undefined);
+
+  const rejected = uploadAndConfirmMaterial(
+    ticket,
+    uploadFile,
+    async () => {
+      assert.fail("A definitive storage rejection must not call confirmation.");
+    },
+    options,
+  );
+  assert.equal(request.method, "PUT");
+  assert.equal(String(request.url), ticket.putUrl);
+  assert.equal(request.withCredentials, false);
+  assert.equal(request.timeout, undefined);
+  assert.deepEqual(request.headers, ticket.requiredHeaders);
+  assert.equal(request.sentBody, uploadFile);
+  request.status = 403;
+  request.onload?.();
+  await assert.rejects(rejected, (error) => {
+    assert.equal(error.message, "存储拒绝了本次上传，请重试。");
+    return true;
+  });
+
+  for (const status of [409, 412, 500]) {
+    const pending = putMaterialObject(ticket, uploadFile, options);
+    request.status = status;
+    request.onload?.();
+    const result = await pending;
+    assert.equal(result.status, status);
+    assert.equal(result.timedOut, false);
+  }
+
+  const networkFailure = putMaterialObject(ticket, uploadFile, options);
+  request.onerror?.();
+  const result = await networkFailure;
+  assert.equal(result.status, undefined);
+  assert.equal(result.timedOut, false);
+});
+
+test("upload progress keeps the idle watchdog alive beyond the original total window", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let request;
+  const progress = [];
+  let confirmCalls = 0;
+  let confirming = false;
+  const upload = uploadAndConfirmMaterial(
+    ticket,
+    uploadFile,
+    async () => {
+      confirmCalls += 1;
+    },
+    {
+      idleTimeoutMs: 30,
+      createRequest: () => (request = new FakeXMLHttpRequest()),
+      onProgress: (percent) => progress.push(percent),
+      onConfirming: () => {
+        confirming = true;
+      },
+    },
+  );
+
+  for (let loaded = 1; loaded <= 6; loaded += 1) {
+    t.mock.timers.tick(20);
+    assert.equal(request.aborted, 0);
+    request.upload.onprogress?.({ loaded, total: 6, lengthComputable: true });
+  }
+  assert.equal(request.aborted, 0);
+  assert.equal(progress.at(-1), 100);
+
+  request.upload.onload?.();
+  t.mock.timers.tick(29);
+  assert.equal(request.aborted, 0);
+  request.status = 200;
+  request.onload?.();
+  await upload;
+  assert.equal(confirmCalls, 1);
+  assert.equal(confirming, true);
+
+  t.mock.timers.tick(1000);
+  assert.equal(request.aborted, 0);
+});
+
+test("repeated progress with the same loaded value does not reset the idle watchdog", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let request;
+  let confirmCalls = 0;
+  const upload = uploadAndConfirmMaterial(
+    ticket,
+    uploadFile,
+    async () => {
+      confirmCalls += 1;
+    },
+    {
+      idleTimeoutMs: 50,
+      createRequest: () => (request = new FakeXMLHttpRequest()),
+    },
+  );
+
+  request.upload.onprogress?.({ loaded: 2, total: 8, lengthComputable: true });
+  t.mock.timers.tick(30);
+  request.upload.onprogress?.({ loaded: 2, total: 8, lengthComputable: true });
+  t.mock.timers.tick(19);
+  assert.equal(request.aborted, 0);
+  t.mock.timers.tick(1);
+  assert.equal(request.aborted, 1);
+  await upload;
+  assert.equal(confirmCalls, 1);
+
+  t.mock.timers.tick(1000);
+  assert.equal(request.aborted, 1);
+});
+
+test("a stalled upload aborts on the idle timeout and still confirms once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let request;
+  let confirmCalls = 0;
+  let confirming = false;
+  const upload = uploadAndConfirmMaterial(
+    ticket,
+    uploadFile,
+    async () => {
+      confirmCalls += 1;
+    },
+    {
+      idleTimeoutMs: 25,
+      createRequest: () => (request = new FakeXMLHttpRequest()),
+      onConfirming: () => {
+        confirming = true;
+      },
+    },
+  );
+
+  t.mock.timers.tick(24);
+  assert.equal(request.aborted, 0);
+  t.mock.timers.tick(1);
+  assert.equal(request.aborted, 1);
+  await upload;
+  assert.equal(confirmCalls, 1);
+  assert.equal(confirming, true);
+
+  request.status = 200;
+  request.onload?.();
+  t.mock.timers.tick(1000);
+  assert.equal(request.aborted, 1);
+});
+
+test("putMaterialObject reports the idle timeout and releases its timer after abort", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let request;
+  const pending = putMaterialObject(ticket, uploadFile, {
+    idleTimeoutMs: 15,
+    createRequest: () => (request = new FakeXMLHttpRequest()),
+  });
+  t.mock.timers.tick(15);
+  const result = await pending;
+  assert.equal(result.status, undefined);
+  assert.equal(result.timedOut, true);
+  assert.equal(request.aborted, 1);
+  t.mock.timers.tick(1000);
+  assert.equal(request.aborted, 1);
+});
+
+test("keeps a finite response wait after the final upload frame", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let request;
+  let confirmCalls = 0;
+  const upload = uploadAndConfirmMaterial(
+    ticket,
+    uploadFile,
+    async () => {
+      confirmCalls += 1;
+    },
+    {
+      idleTimeoutMs: 40,
+      createRequest: () => (request = new FakeXMLHttpRequest()),
+    },
+  );
+
+  request.upload.onprogress?.({ loaded: 2, total: 4, lengthComputable: true });
+  t.mock.timers.tick(30);
+  request.upload.onload?.();
+  t.mock.timers.tick(39);
+  assert.equal(request.aborted, 0);
+  t.mock.timers.tick(1);
+  assert.equal(request.aborted, 1);
+  await upload;
+  assert.equal(confirmCalls, 1);
+});
+
+test("confirmation failures stop with clear guidance while server rejections keep their reason", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let request;
+  let confirmCalls = 0;
+
+  const stalled = uploadAndConfirmMaterial(
+    ticket,
+    uploadFile,
+    async () => {
+      confirmCalls += 1;
+      throw new Error("offline");
+    },
+    {
+      idleTimeoutMs: 20,
+      createRequest: () => (request = new FakeXMLHttpRequest()),
+    },
+  );
+  t.mock.timers.tick(20);
+  await assert.rejects(stalled, (error) => {
+    assert.ok(error instanceof Error);
+    assert.equal(error.message, "上传等待超时，已停止推进，请重试。");
+    return true;
+  });
+  assert.equal(confirmCalls, 1);
+  assert.equal(request.aborted, 1);
+
+  const confirmLost = uploadAndConfirmMaterial(
+    ticket,
+    uploadFile,
+    async () => {
+      throw new Error("offline");
+    },
+    {
+      idleTimeoutMs: 20,
+      createRequest: () => (request = new FakeXMLHttpRequest()),
+    },
+  );
+  request.status = 200;
+  request.onload?.();
+  await assert.rejects(confirmLost, (error) => {
+    assert.equal(error.message, "上传未获确认，已停止推进，请重试。");
+    return true;
+  });
+
+  const rejection = new ApiError("UPLOAD_MISMATCH", "上传凭证与所选文件不匹配，请重新上传。", 409);
+  const serverRejected = uploadAndConfirmMaterial(
+    ticket,
+    uploadFile,
+    async () => {
+      throw rejection;
+    },
+    {
+      idleTimeoutMs: 20,
+      createRequest: () => (request = new FakeXMLHttpRequest()),
+    },
+  );
+  t.mock.timers.tick(20);
+  assert.equal(request.aborted, 1);
+  await assert.rejects(serverRejected, (error) => {
+    assert.equal(error, rejection);
+    assert.equal(error.status, 409);
+    assert.equal(error.message, "上传凭证与所选文件不匹配，请重新上传。");
+    return true;
+  });
 });

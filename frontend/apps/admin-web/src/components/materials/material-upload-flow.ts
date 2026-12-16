@@ -1,7 +1,7 @@
 import type { MaterialUploadTicket } from "@project2/api-client/material";
 import { api } from "../../api";
 import { fileStem } from "../../material-labels";
-import { fileChecksum, putObject } from "./material-upload";
+import { fileChecksum, uploadAndConfirmObject } from "./material-upload";
 
 export type UploadMode = "new" | "version";
 
@@ -79,11 +79,18 @@ export async function runUpload(
     materialId: uploaded.materialId,
     fileId: uploaded.ticket.fileId,
   });
-  await putObject(uploaded.ticket, item.file, (percent) => patch(item.id, { progress: percent }));
-  patch(item.id, { stage: "confirming" });
-  await api.materials.confirmMaterialUpload(uploaded.ticket.fileId, {
-    uploadId: uploaded.ticket.uploadId,
-  });
+  await uploadAndConfirmObject(
+    uploaded.ticket,
+    item.file,
+    () =>
+      api.materials.confirmMaterialUpload(uploaded.ticket.fileId, {
+        uploadId: uploaded.ticket.uploadId,
+      }),
+    {
+      onProgress: (percent) => patch(item.id, { progress: percent }),
+      onConfirming: () => patch(item.id, { stage: "confirming" }),
+    },
+  );
   patch(item.id, { stage: "ready" });
 }
 
