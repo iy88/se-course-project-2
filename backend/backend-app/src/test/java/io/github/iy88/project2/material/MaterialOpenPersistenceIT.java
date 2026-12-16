@@ -2,6 +2,7 @@ package io.github.iy88.project2.material;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -10,12 +11,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.material.access.MaterialAccess;
 import io.github.iy88.project2.material.access.MaterialOpenFactRepository;
 import io.github.iy88.project2.material.access.MaterialOpenFeedHeadRepository;
 import io.github.iy88.project2.material.access.MaterialPortsImpl;
+import io.github.iy88.project2.material.access.MaterialRecordTitlesAdapter;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
@@ -167,6 +170,60 @@ class MaterialOpenPersistenceIT {
     }
 
     @Test
+    void recordTitlesAreAssembledAndReturnRenamedTitleForAnIndependentOpenWithoutCourse() {
+        access.open(ACTOR, AccessLevel.STUDENT, MATERIAL, null, null, "DIRECT_LINK", null, null, null, NOW);
+
+        Map<String, Object> fact = jdbc.queryForMap(
+                "SELECT source, course_id FROM public.material_open_fact WHERE material_id = ?", MATERIAL);
+        assertEquals("DIRECT_LINK", fact.get("source"));
+        assertNull(fact.get("course_id"));
+        LearningPorts.MaterialRecordTitles titles = recordTitles();
+        assertEquals(Map.of(MATERIAL, "Persistence notes"),
+                titles.readCurrentTitles(ACTOR, List.of(MATERIAL)));
+
+        assertEquals(1, jdbc.update("UPDATE public.material SET name = ? WHERE id = ?", "Renamed notes", MATERIAL));
+
+        assertEquals(Map.of(MATERIAL, "Renamed notes"),
+                titles.readCurrentTitles(ACTOR, List.of(MATERIAL)));
+    }
+
+    @Test
+    void recordTitlesOmitMissingUnboundAndTakenDownMaterialsIndividually() {
+        UUID otherMaterial = UUID.randomUUID();
+        UUID otherVersion = UUID.randomUUID();
+        UUID otherFile = UUID.randomUUID();
+        UUID unboundMaterial = UUID.randomUUID();
+        UUID unboundVersion = UUID.randomUUID();
+        UUID unboundFile = UUID.randomUUID();
+        seedMaterial(otherMaterial, otherVersion, otherFile);
+        seedMaterial(unboundMaterial, unboundVersion, unboundFile);
+        assertEquals(1, jdbc.update("UPDATE public.material SET name = ? WHERE id = ?", "Other notes", otherMaterial));
+        when(ports.activeProjection(any(), any())).thenAnswer(invocation -> {
+            List<UUID> requested = invocation.getArgument(1);
+            List<CoursePorts.Binding> bindings = new ArrayList<>();
+            if (requested.contains(MATERIAL)) {
+                bindings.add(new CoursePorts.Binding(UUID.randomUUID(),
+                        new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL));
+            }
+            if (requested.contains(otherMaterial)) {
+                bindings.add(new CoursePorts.Binding(UUID.randomUUID(),
+                        new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), otherMaterial));
+            }
+            return new CoursePorts.ActiveProjection(List.of(), bindings, List.of(), List.of());
+        });
+        UUID missing = UUID.randomUUID();
+        List<UUID> requested = List.of(missing, unboundMaterial, MATERIAL, otherMaterial);
+        LearningPorts.MaterialRecordTitles titles = recordTitles();
+
+        assertEquals(Map.of(MATERIAL, "Persistence notes", otherMaterial, "Other notes"),
+                titles.readCurrentTitles(ACTOR, requested));
+
+        assertEquals(1, jdbc.update("UPDATE public.material_version SET version_status = 'OFF_SHELF' WHERE id = ?",
+                VERSION));
+        assertEquals(Map.of(otherMaterial, "Other notes"), titles.readCurrentTitles(ACTOR, requested));
+    }
+
+    @Test
     void configurableAuthoringLengthsAreNotCappedByLegacyColumns() {
         String name = "名".repeat(201);
         String note = "文".repeat(501);
@@ -308,6 +365,10 @@ class MaterialOpenPersistenceIT {
         return context.getBean(MaterialPorts.CourseActivation.class);
     }
 
+    private LearningPorts.MaterialRecordTitles recordTitles() {
+        return context.getBean(LearningPorts.MaterialRecordTitles.class);
+    }
+
     private static List<MaterialPorts.ActivationTarget> targets() {
         return List.of(new MaterialPorts.ActivationTarget(MATERIAL, MATERIAL, CoursePorts.DisplayMode.PDF));
     }
@@ -324,7 +385,8 @@ class MaterialOpenPersistenceIT {
         application.registerBean(PGSimpleDataSource.class, () -> source);
         application.register(JpaConfiguration.class, MaterialRepository.class, MaterialVersionRepository.class,
                 MaterialFileRepository.class, MaterialOpenFactRepository.class, MaterialOpenFeedHeadRepository.class,
-                MaterialExtractionRepository.class, MaterialExtractionBlockRepository.class, MaterialPortsImpl.class);
+                MaterialExtractionRepository.class, MaterialExtractionBlockRepository.class, MaterialPortsImpl.class,
+                MaterialRecordTitlesAdapter.class);
         MaterialUploads uploads = mock(MaterialUploads.class);
         when(uploads.objectKey(any())).thenReturn("object-key");
         when(uploads.signObject(anyString(), any())).thenReturn("https://signed.example/object");
@@ -336,6 +398,7 @@ class MaterialOpenPersistenceIT {
         when(ports.resolveReference(any(), any(), any())).thenReturn(reference);
         when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(),
                 List.of(reference.binding()), List.of(), List.of()));
+        application.registerBean(CoursePorts.class, () -> ports);
         var courses = mock(org.springframework.beans.factory.ObjectProvider.class);
         when(courses.getIfAvailable()).thenReturn(ports);
         application.registerBean(MaterialUploads.class, () -> uploads);
