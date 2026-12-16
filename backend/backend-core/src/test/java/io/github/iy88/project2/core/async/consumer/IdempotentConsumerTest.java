@@ -3,6 +3,7 @@ package io.github.iy88.project2.core.async.consumer;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,7 +25,7 @@ class IdempotentConsumerTest {
         var receipts = new InMemoryReceipts();
         var effects = new int[] {0};
         var consumer = new IdempotentConsumer(
-                () -> Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, epoch, "topology-1")),
+                new OpenRuntime(epoch),
                 receipts, directTransactions());
         var envelope = envelope(epoch);
 
@@ -39,13 +40,25 @@ class IdempotentConsumerTest {
     void acknowledgesRestoreMessagesWithoutRunningTheirEffect() {
         UUID currentEpoch = UUID.randomUUID();
         var consumer = new IdempotentConsumer(
-                () -> Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, currentEpoch, "topology-1")),
+                new OpenRuntime(currentEpoch),
                 new InMemoryReceipts(), directTransactions());
 
         assertEquals(DeliveryDisposition.STALE,
                 consumer.consumeOnce(envelope(UUID.randomUUID()), "fixture", "root", Instant.now(), () -> {
                     throw new AssertionError("stale effect ran");
                 }));
+    }
+
+    private record OpenRuntime(UUID epoch) implements RuntimeStateStore {
+        @Override
+        public Optional<AsyncRuntimeState> current() {
+            return Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, epoch, "topology-1"));
+        }
+
+        @Override
+        public Optional<AsyncRuntimeState> lockCurrent() {
+            return current();
+        }
     }
 
     private static MessageEnvelope envelope(UUID epoch) {

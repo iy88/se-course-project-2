@@ -180,7 +180,7 @@ public final class SessionTestFixture implements AutoCloseable {
                 VALUES (true,'OPEN',?,'account-security-it') ON CONFLICT DO NOTHING
                 """, UUID.randomUUID());
         owner.execute("GRANT USAGE ON SCHEMA public TO " + role);
-        owner.execute("GRANT SELECT ON public.async_runtime_state TO " + role);
+        owner.execute("GRANT SELECT, UPDATE ON public.async_runtime_state TO " + role);
         owner.execute("GRANT SELECT, INSERT, UPDATE ON public.async_outbox TO " + role);
         owner.execute("GRANT SELECT, INSERT, UPDATE ON public.account TO " + role);
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.session_guard, public.session_revocation TO " + role);

@@ -58,10 +58,10 @@ class AccountAvatarMessagingTest {
             verifyNoInteractions(cleanup);
             when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(
                     AsyncRuntimeState.GateState.OPEN, epoch, "test")));
-            when(cleanup.consume(cleanupId, objectKey)).thenReturn(DeliveryDisposition.PROCESSED);
+            when(cleanup.consume(cleanupId, objectKey, epoch)).thenReturn(DeliveryDisposition.PROCESSED);
             assertThat(messaging.process(received)).isEqualTo(DeliveryDisposition.PROCESSED);
-            verify(cleanup).consume(cleanupId, objectKey);
-            when(cleanup.consume(cleanupId, objectKey)).thenThrow(new IllegalStateException("database"));
+            verify(cleanup).consume(cleanupId, objectKey, epoch);
+            when(cleanup.consume(cleanupId, objectKey, epoch)).thenThrow(new IllegalStateException("database"));
             assertThat(messaging.process(received)).isEqualTo(DeliveryDisposition.DEFERRED);
         }
     }

@@ -350,6 +350,7 @@ class AccountPersistenceIT {
 
     private static void assertConcurrentAvatarCleanup(AnnotationConfigApplicationContext context, JdbcTemplate jdbc)
             throws Exception {
+        UUID epoch = runtimeEpoch(jdbc);
         String firstKey = "account/avatar/processed/concurrent-" + UUID.randomUUID() + ".png";
         String secondKey = "account/avatar/processed/concurrent-" + UUID.randomUUID() + ".png";
         var now = Instant.now().minusSeconds(60);
@@ -389,11 +390,11 @@ class AccountPersistenceIT {
         try (var pool = Executors.newFixedThreadPool(2)) {
             var first = pool.submit(() -> {
                 await(claimStart);
-                return cleanup.consume(claimedId, claimedKey);
+                return cleanup.consume(claimedId, claimedKey, epoch);
             });
             var second = pool.submit(() -> {
                 await(claimStart);
-                return cleanup.consume(claimedId, claimedKey);
+                return cleanup.consume(claimedId, claimedKey, epoch);
             });
             claimStart.countDown();
             assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
@@ -444,6 +445,10 @@ class AccountPersistenceIT {
     private static UUID cleanupId(JdbcTemplate jdbc, String objectKey) {
         return jdbc.queryForObject("SELECT id FROM public.account_avatar_cleanup WHERE object_key = ?",
                 UUID.class, objectKey);
+    }
+
+    private static UUID runtimeEpoch(JdbcTemplate jdbc) {
+        return jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state", UUID.class);
     }
 
     private static int cleanupCount(JdbcTemplate jdbc, String objectKey) {
@@ -683,7 +688,8 @@ class AccountPersistenceIT {
         String confirmed = "account/avatar/processed/" + ticket.uploadId() + ".png";
         String staging = "account/avatar/staging/" + ticket.uploadId();
         UUID stagingCleanup = cleanupId(probe.jdbc(), staging);
-        assertThat(probe.cleanup().consume(stagingCleanup, staging)).isEqualTo(DeliveryDisposition.STALE);
+        assertThat(probe.cleanup().consume(stagingCleanup, staging, runtimeEpoch(probe.jdbc())))
+                .isEqualTo(DeliveryDisposition.STALE);
         verify(probe.storage(), never()).delete(staging);
 
         var receipt = probe.avatars().confirm(student, ticket.uploadId());
@@ -778,7 +784,8 @@ class AccountPersistenceIT {
         probe.jdbc().update("""
                 INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)
                 """, cleanupId, currentKey, Timestamp.from(Instant.now().minusSeconds(1)));
-        assertThat(probe.cleanup().consume(cleanupId, currentKey)).isEqualTo(DeliveryDisposition.PROCESSED);
+        assertThat(probe.cleanup().consume(cleanupId, currentKey, runtimeEpoch(probe.jdbc())))
+                .isEqualTo(DeliveryDisposition.PROCESSED);
         verify(probe.storage(), never()).delete(currentKey);
         assertThat(cleanupAttempts(probe.jdbc(), currentKey)).isEqualTo(1);
         probe.jdbc().update("DELETE FROM public.account_avatar_cleanup WHERE id = ?", cleanupId);
@@ -786,10 +793,11 @@ class AccountPersistenceIT {
 
     private static void assertOldAvatarConsumed(AvatarProbe probe, UUID student, UUID cleanupId, String oldKey,
             UUID replacementId) {
-        assertThat(probe.cleanup().consume(cleanupId, oldKey)).isEqualTo(DeliveryDisposition.PROCESSED);
+        UUID epoch = runtimeEpoch(probe.jdbc());
+        assertThat(probe.cleanup().consume(cleanupId, oldKey, epoch)).isEqualTo(DeliveryDisposition.PROCESSED);
         verify(probe.storage()).delete(oldKey);
         assertThat(cleanupCount(probe.jdbc(), oldKey)).isZero();
-        assertThat(probe.cleanup().consume(cleanupId, oldKey)).isEqualTo(DeliveryDisposition.DUPLICATE);
+        assertThat(probe.cleanup().consume(cleanupId, oldKey, epoch)).isEqualTo(DeliveryDisposition.DUPLICATE);
         verify(probe.storage(), times(1)).delete(oldKey);
         assertThat(probe.avatars().read(student).url()).contains(replacementId + ".png");
     }
@@ -802,8 +810,10 @@ class AccountPersistenceIT {
                 error -> assertThat(error.code()).isEqualTo("AVATAR_NOT_FOUND"));
         verify(probe.storage(), never()).delete(objectKey);
         UUID cleanupId = cleanupId(probe.jdbc(), objectKey);
+        UUID epoch = runtimeEpoch(probe.jdbc());
         doThrow(AccountLifecycleFailure.unavailable()).doNothing().when(probe.storage()).delete(objectKey);
-        assertThat(probe.cleanup().consume(cleanupId, objectKey)).isEqualTo(DeliveryDisposition.PROCESSED);
+        assertThat(probe.cleanup().consume(cleanupId, objectKey, epoch))
+                .isEqualTo(DeliveryDisposition.PROCESSED);
         assertThat(cleanupAttempts(probe.jdbc(), objectKey)).isEqualTo(1);
         assertThat(cleanupCount(probe.jdbc(), objectKey)).isEqualTo(1);
         var retry = avatarOutbox(probe.jdbc(), cleanupId, 2);
@@ -812,7 +822,8 @@ class AccountPersistenceIT {
         verify(probe.storage(), times(1)).delete(objectKey);
         probe.jdbc().update("UPDATE public.account_avatar_cleanup SET available_at = ? WHERE id = ?",
                 Timestamp.from(Instant.now().minusSeconds(1)), cleanupId);
-        assertThat(probe.cleanup().consume(cleanupId, objectKey)).isEqualTo(DeliveryDisposition.PROCESSED);
+        assertThat(probe.cleanup().consume(cleanupId, objectKey, epoch))
+                .isEqualTo(DeliveryDisposition.PROCESSED);
         assertThat(cleanupCount(probe.jdbc(), objectKey)).isZero();
         verify(probe.storage(), times(2)).delete(objectKey);
     }

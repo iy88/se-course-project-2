@@ -5,6 +5,7 @@ import io.github.iy88.project2.account.testsupport.SessionTestFixture;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
+import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.outbox.PublishOutcome;
@@ -14,6 +15,7 @@ import io.github.iy88.project2.postgresql.PostgresNotificationListener;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 import java.awt.image.BufferedImage;
@@ -34,12 +36,14 @@ import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
@@ -47,12 +51,13 @@ import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Runs committed avatar changes through PostgreSQL notification, the outbox publisher, and the
- * account messaging consumer with the fallback cleanup scan absent.
+ * account messaging consumer, and verifies recovery-gate and multi-connection cleanup concurrency.
  */
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 @EnabledIfSystemProperty(named = "it.envFile", matches = ".+")
@@ -84,10 +89,201 @@ class AccountAvatarCleanupIT {
         }
     }
 
+    @Test
+    void closedRecoveryGateStopsScanAndRecoveryAllowsTheNewEpochTask() throws Exception {
+        byte[] image = samplePng();
+        var storage = new RecordingStorage(image);
+        try (var fixture = SessionTestFixture.accountLifecycle(storage);
+                var messaging = messaging(fixture)) {
+            var cleanup = fixture.bean(AccountAvatarCleanup.class);
+            UUID oldEpoch = epoch(fixture);
+            UUID cleanupId = UUID.randomUUID();
+            String key = processedKey(UUID.randomUUID());
+            storage.putPng(key, image);
+            fixture.jdbc().update("""
+                    INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)
+                    """, cleanupId, key, Timestamp.from(Instant.now().minusSeconds(1)));
+            fixture.jdbc().update("""
+                    UPDATE public.async_runtime_state SET gate_state = 'FENCED' WHERE singleton
+                    """);
+
+            cleanup.cleanupOne();
+            assertThat(storage.deleteAttempts(key)).isZero();
+            assertThat(storage.hasObject(key)).isTrue();
+            assertThat(cleanupCount(fixture.jdbc(), key)).isEqualTo(1);
+            assertThat(cleanupAttempts(fixture.jdbc(), key)).isZero();
+            assertThat(cleanup.consume(cleanupId, key, oldEpoch)).isEqualTo(DeliveryDisposition.DEFERRED);
+            var blocked = cleanupEnvelope(cleanupId, oldEpoch, key);
+            assertThat(messaging.process(new ReceivedMessage(blocked.messageId(), false,
+                    new MessageEnvelopeCodec().encode(blocked)))).isEqualTo(DeliveryDisposition.DEFERRED);
+            assertThat(storage.deleteAttempts(key)).isZero();
+
+            UUID newEpoch = UUID.randomUUID();
+            fixture.jdbc().update("""
+                    UPDATE public.async_runtime_state
+                    SET gate_state = 'OPEN', recovery_epoch = ?
+                    WHERE singleton
+                    """, newEpoch);
+            assertThat(cleanup.consume(cleanupId, key, oldEpoch)).isEqualTo(DeliveryDisposition.STALE);
+            var stale = cleanupEnvelope(cleanupId, oldEpoch, key);
+            assertThat(messaging.process(new ReceivedMessage(stale.messageId(), false,
+                    new MessageEnvelopeCodec().encode(stale)))).isEqualTo(DeliveryDisposition.STALE);
+            var valid = cleanupEnvelope(cleanupId, newEpoch, key);
+            assertThat(messaging.process(new ReceivedMessage(valid.messageId(), false,
+                    new MessageEnvelopeCodec().encode(valid)))).isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(storage.deleteAttempts(key)).isEqualTo(1);
+            assertThat(cleanupCount(fixture.jdbc(), key)).isZero();
+            assertThat(storage.hasObject(key)).isFalse();
+
+            String scanKey = processedKey(UUID.randomUUID());
+            storage.putPng(scanKey, image);
+            fixture.jdbc().update("""
+                    INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)
+                    """, UUID.randomUUID(), scanKey, Timestamp.from(Instant.now().minusSeconds(1)));
+            cleanup.cleanupOne();
+            assertThat(storage.deleteAttempts(scanKey)).isEqualTo(1);
+            assertThat(cleanupCount(fixture.jdbc(), scanKey)).isZero();
+            assertThat(storage.hasObject(scanKey)).isFalse();
+        }
+    }
+
+    @Test
+    void cachedOldEpochConsumeSeesCommittedRecoveryAndRemainsStale() throws Exception {
+        byte[] image = samplePng();
+        var storage = new RecordingStorage(image);
+        try (var fixture = SessionTestFixture.accountLifecycle(storage)) {
+            var cleanup = fixture.bean(AccountAvatarCleanup.class);
+            UUID cleanupId = UUID.randomUUID();
+            String key = processedKey(UUID.randomUUID());
+            storage.putPng(key, image);
+            fixture.jdbc().update("""
+                    INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)
+                    """, cleanupId, key, Timestamp.from(Instant.now().minusSeconds(1)));
+            var transactions = new TransactionTemplate(fixture.transactions());
+            transactions.executeWithoutResult(status -> {
+                // Warm the first-level cache with the old epoch inside this transaction.
+                UUID oldEpoch = epoch(fixture);
+                // Commit a new epoch from another connection while the old value stays cached here.
+                UUID newEpoch = UUID.randomUUID();
+                CompletableFuture.runAsync(() -> fixture.jdbc().update("""
+                        UPDATE public.async_runtime_state
+                        SET recovery_epoch = ?
+                        WHERE singleton
+                        """, newEpoch)).join();
+
+                assertThat(cleanup.consume(cleanupId, key, oldEpoch)).isEqualTo(DeliveryDisposition.STALE);
+                assertThat(storage.deleteAttempts(key)).isZero();
+                assertThat(storage.hasObject(key)).isTrue();
+                assertThat(cleanupCount(fixture.jdbc(), key)).isEqualTo(1);
+                assertThat(cleanupAttempts(fixture.jdbc(), key)).isZero();
+            });
+        }
+    }
+
+    @Test
+    void oldEpochMessageWaitingForTheCleanupRowLockDoesNotDeleteAfterRecovery() throws Exception {
+        byte[] image = samplePng();
+        var storage = new RecordingStorage(image);
+        try (var fixture = SessionTestFixture.accountLifecycle(storage);
+                var messaging = messaging(fixture)) {
+            UUID oldEpoch = epoch(fixture);
+            UUID cleanupId = UUID.randomUUID();
+            String key = processedKey(UUID.randomUUID());
+            storage.putPng(key, image);
+            fixture.jdbc().update("""
+                    INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)
+                    """, cleanupId, key, Timestamp.from(Instant.now().minusSeconds(1)));
+            var locked = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var envelope = cleanupEnvelope(cleanupId, oldEpoch, key);
+            var received = new ReceivedMessage(envelope.messageId(), false,
+                    new MessageEnvelopeCodec().encode(envelope));
+            try (var pool = Executors.newFixedThreadPool(3)) {
+                var holder = pool.submit(() -> holdCleanupRowLock(fixture.jdbc(), cleanupId, locked, release));
+                try {
+                    assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
+                    var consuming = pool.submit(() -> messaging.process(received));
+                    awaitTrue(Duration.ofSeconds(5),
+                            () -> lockWaiters(fixture.jdbc(), "account_avatar_cleanup") > 0);
+                    UUID newEpoch = UUID.randomUUID();
+                    var recovering = pool.submit(() -> fixture.jdbc().update("""
+                            UPDATE public.async_runtime_state
+                            SET gate_state = 'FENCED', recovery_epoch = ?
+                            WHERE singleton
+                            """, newEpoch));
+                    assertThat(recovering.get(5, TimeUnit.SECONDS)).isEqualTo(1);
+                    release.countDown();
+                    holder.get(5, TimeUnit.SECONDS);
+                    assertThat(consuming.get(5, TimeUnit.SECONDS)).isEqualTo(DeliveryDisposition.STALE);
+                    assertThat(storage.deleteAttempts(key)).isZero();
+                    assertThat(storage.hasObject(key)).isTrue();
+                    assertThat(cleanupCount(fixture.jdbc(), key)).isEqualTo(1);
+                    assertThat(cleanupAttempts(fixture.jdbc(), key)).isZero();
+
+                    fixture.jdbc().update("""
+                            UPDATE public.async_runtime_state SET gate_state = 'OPEN' WHERE singleton
+                            """);
+                    var recovered = cleanupEnvelope(cleanupId, newEpoch, key);
+                    assertThat(messaging.process(new ReceivedMessage(recovered.messageId(), false,
+                            new MessageEnvelopeCodec().encode(recovered))))
+                            .isEqualTo(DeliveryDisposition.PROCESSED);
+                    assertThat(storage.deleteAttempts(key)).isEqualTo(1);
+                    assertThat(cleanupCount(fixture.jdbc(), key)).isZero();
+                    assertThat(storage.hasObject(key)).isFalse();
+                } finally {
+                    release.countDown();
+                    storage.allowAll();
+                }
+            }
+        }
+    }
+
+    @Test
+    void recoveryGateUpdateWaitsForInFlightDeletion() throws Exception {
+        byte[] image = samplePng();
+        var storage = new RecordingStorage(image);
+        try (var fixture = SessionTestFixture.accountLifecycle(storage)) {
+            var cleanup = fixture.bean(AccountAvatarCleanup.class);
+            String objectKey = processedKey(UUID.randomUUID());
+            storage.putPng(objectKey, image);
+            fixture.jdbc().update("""
+                    INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)
+                    """, UUID.randomUUID(), objectKey, Timestamp.from(Instant.now().minusSeconds(1)));
+            storage.blockDelete(objectKey);
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                try {
+                    var scanning = pool.submit(cleanup::cleanupOne);
+                    assertThat(storage.awaitDeleteStarted(objectKey, Duration.ofSeconds(5))).isTrue();
+                    UUID newEpoch = UUID.randomUUID();
+                    var recovering = pool.submit(() -> fixture.jdbc().update("""
+                            UPDATE public.async_runtime_state
+                            SET gate_state = 'FENCED', recovery_epoch = ?
+                            WHERE singleton
+                            """, newEpoch));
+                    awaitTrue(Duration.ofSeconds(5),
+                            () -> lockWaiters(fixture.jdbc(), "async_runtime_state") > 0);
+                    assertThatThrownBy(() -> recovering.get(200, TimeUnit.MILLISECONDS))
+                            .isInstanceOf(TimeoutException.class);
+                    storage.allowDelete(objectKey);
+                    scanning.get(5, TimeUnit.SECONDS);
+                    assertThat(recovering.get(5, TimeUnit.SECONDS)).isEqualTo(1);
+                    assertThat(storage.deleteAttempts(objectKey)).isEqualTo(1);
+                    assertThat(storage.hasObject(objectKey)).isFalse();
+                    assertThat(cleanupCount(fixture.jdbc(), objectKey)).isZero();
+                    assertThat(fixture.jdbc().queryForObject(
+                            "SELECT gate_state FROM public.async_runtime_state", String.class)).isEqualTo("FENCED");
+                } finally {
+                    storage.allowAll();
+                }
+            }
+        }
+    }
+
     private static void assertInitialAvatarAndFutureCleanup(Rig rig, AvatarUploads.Receipt first) {
         String stagingKey = "account/avatar/staging/" + first.uploadReceiptId();
         UUID stagingCleanup = cleanupId(rig.jdbc(), stagingKey);
-        assertThat(rig.cleanup().consume(stagingCleanup, stagingKey)).isEqualTo(DeliveryDisposition.STALE);
+        assertThat(rig.cleanup().consume(stagingCleanup, stagingKey, epoch(rig.fixture())))
+                .isEqualTo(DeliveryDisposition.STALE);
         assertThat(rig.storage().deleteAttempts(stagingKey)).isZero();
         rig.avatars().bind(rig.fixture().id, first.uploadReceiptId(), rig.profiles().get(rig.fixture().id).revision());
         assertThat(rig.avatars().read(rig.fixture().id).url()).contains(first.uploadReceiptId() + ".png");
@@ -144,7 +340,8 @@ class AccountAvatarCleanupIT {
         rig.jdbc().update("""
                 INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)
                 """, currentCleanup, secondKey, Timestamp.from(Instant.now().minusSeconds(1)));
-        assertThat(rig.cleanup().consume(currentCleanup, secondKey)).isEqualTo(DeliveryDisposition.PROCESSED);
+        assertThat(rig.cleanup().consume(currentCleanup, secondKey, epoch(rig.fixture())))
+                .isEqualTo(DeliveryDisposition.PROCESSED);
         assertThat(rig.storage().deleteAttempts(secondKey)).isZero();
         assertThat(cleanupAttempts(rig.jdbc(), secondKey)).isEqualTo(1);
         rig.jdbc().update("DELETE FROM public.account_avatar_cleanup WHERE id = ?", currentCleanup);
@@ -223,6 +420,55 @@ class AccountAvatarCleanupIT {
 
     private static UUID epoch(SessionTestFixture fixture) {
         return fixture.bean(RuntimeStateStore.class).current().orElseThrow().recoveryEpoch();
+    }
+
+    private static MessageEnvelope cleanupEnvelope(UUID cleanupId, UUID epoch, String objectKey) {
+        return new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.TASK, "1",
+                AccountAvatarCleanupTasks.PRODUCER, AccountAvatarCleanupTasks.TASK_TYPE, cleanupId, 1, cleanupId,
+                AccountAvatarCleanupTasks.EXCHANGE, AccountAvatarCleanupTasks.ROUTING_KEY, 1, objectKey, null, null);
+    }
+
+    private static int lockWaiters(JdbcTemplate jdbc, String relation) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE ?
+                """, Integer.class, "%" + relation + "%");
+    }
+
+    private static void holdCleanupRowLock(JdbcTemplate jdbc, UUID cleanupId, CountDownLatch locked,
+            CountDownLatch release) {
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            boolean previousAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                try (var statement = connection.prepareStatement(
+                        "SELECT id FROM public.account_avatar_cleanup WHERE id = ? FOR UPDATE")) {
+                    statement.setObject(1, cleanupId);
+                    try (var rows = statement.executeQuery()) {
+                        if (!rows.next()) {
+                            throw new IllegalStateException("Avatar cleanup row was not found");
+                        }
+                    }
+                }
+                locked.countDown();
+                await(release);
+            } finally {
+                connection.rollback();
+                connection.setAutoCommit(previousAutoCommit);
+            }
+            return null;
+        });
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting for avatar cleanup test latch");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Avatar cleanup test latch wait was interrupted", interrupted);
+        }
     }
 
     private static AvatarUploads.Receipt upload(UUID accountId, AvatarUploads avatars, byte[] image) {

@@ -111,7 +111,7 @@ public class AccountAvatarMessaging implements AutoCloseable {
             return fence.get();
         }
         try {
-            return cleanup.consume(envelope.eventOrTaskId(), envelope.payloadRef());
+            return cleanup.consume(envelope.eventOrTaskId(), envelope.payloadRef(), envelope.recoveryEpoch());
         } catch (RuntimeException failure) {
             LoggerFactory.getLogger(AccountAvatarMessaging.class).warn("Account avatar cleanup will retry", failure);
             return DeliveryDisposition.DEFERRED;
