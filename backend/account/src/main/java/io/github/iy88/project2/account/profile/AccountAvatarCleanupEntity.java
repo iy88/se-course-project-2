@@ -45,6 +45,16 @@ public class AccountAvatarCleanupEntity {
         return attempts;
     }
 
+    public Instant availableAt() {
+        return availableAt;
+    }
+
+    void pullForward(Instant instant) {
+        if (instant.isBefore(availableAt)) {
+            availableAt = instant;
+        }
+    }
+
     public void defer(int delayMinutes, Instant now) {
         attempts++;
         availableAt = now.plusSeconds(delayMinutes * 60L);

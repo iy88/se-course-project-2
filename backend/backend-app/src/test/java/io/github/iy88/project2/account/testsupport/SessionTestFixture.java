@@ -5,6 +5,12 @@ import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
 import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.AccountIdentity;
+import io.github.iy88.project2.account.profile.AccountAvatarCleanup;
+import io.github.iy88.project2.account.profile.AccountAvatarCleanupRepository;
+import io.github.iy88.project2.account.profile.AccountAvatarCleanupTasks;
+import io.github.iy88.project2.account.profile.AccountAvatarStorage;
+import io.github.iy88.project2.account.profile.AvatarUploads;
+import io.github.iy88.project2.account.profile.OwnAccountProfile;
 import io.github.iy88.project2.account.security.AccountLifecycleSecurityController;
 import io.github.iy88.project2.account.security.AccountLifecycleTestConfiguration;
 import io.github.iy88.project2.account.session.AccountIdentityProvider;
@@ -74,14 +80,18 @@ public final class SessionTestFixture implements AutoCloseable {
     public SessionRedis redis;
 
     public SessionTestFixture() throws IOException {
-        this(false);
+        this(false, null);
     }
 
     public static SessionTestFixture accountLifecycle() throws IOException {
-        return new SessionTestFixture(true);
+        return new SessionTestFixture(true, null);
     }
 
-    private SessionTestFixture(boolean accountLifecycle) throws IOException {
+    public static SessionTestFixture accountLifecycle(AccountAvatarStorage avatarStorage) throws IOException {
+        return new SessionTestFixture(true, avatarStorage);
+    }
+
+    private SessionTestFixture(boolean accountLifecycle, AccountAvatarStorage avatarStorage) throws IOException {
         var pg = properties("it.dbInitEnvFile");
         var cache = properties("it.envFile");
         String url = pg.getProperty("DATABASE_URL");
@@ -114,7 +124,7 @@ public final class SessionTestFixture implements AutoCloseable {
             context.register(JpaTestConfiguration.class, SessionGuardStore.class, AccountVerificationRepository.class,
                     JpaRuntimeStateStore.class, PostgresOutboxNotification.class, JpaOutboxStore.class);
             if (accountLifecycle) {
-                registerAccountLifecycle();
+                registerAccountLifecycle(avatarStorage);
             }
             context.refresh();
         } catch (RuntimeException failure) {
@@ -132,7 +142,7 @@ public final class SessionTestFixture implements AutoCloseable {
         }
     }
 
-    private void registerAccountLifecycle() {
+    private void registerAccountLifecycle(AccountAvatarStorage avatarStorage) {
         context.registerBean(SessionRedis.class, () -> redis);
         context.registerBean(SessionSettings.class, () -> settings);
             context.registerBean(AccountRateLimitSettings.class, () -> rateLimits);
@@ -144,7 +154,11 @@ public final class SessionTestFixture implements AutoCloseable {
                 TeacherApplications.class, AccountEnrollment.class, AccountIdentityProvider.class,
                 AccountSessionService.class, AccountSessionRevocation.class, AccountVerificationStore.class,
                 AccountVerificationOutbox.class, AccountLifecycleTestConfiguration.class,
-                AccountLifecycleSecurityController.class);
+                AccountLifecycleSecurityController.class, OwnAccountProfile.class, AvatarUploads.class,
+                AccountAvatarCleanupRepository.class, AccountAvatarCleanupTasks.class, AccountAvatarCleanup.class);
+        if (avatarStorage != null) {
+            context.registerBean(AccountAvatarStorage.class, () -> avatarStorage);
+        }
     }
 
     private void prepareDatabase(PGSimpleDataSource source) {
@@ -174,6 +188,8 @@ public final class SessionTestFixture implements AutoCloseable {
                 + "public.account_security_request, public.account_security_audit TO " + role);
         owner.execute("GRANT SELECT, INSERT, UPDATE ON public.account_invitation, "
                 + "public.teacher_qualification_application, public.identity_change TO " + role);
+        owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_avatar_upload, "
+                + "public.account_avatar_cleanup TO " + role);
     }
 
     public JdbcTemplate jdbc() {
