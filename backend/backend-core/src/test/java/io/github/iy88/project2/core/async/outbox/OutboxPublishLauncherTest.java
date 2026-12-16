@@ -181,7 +181,17 @@ class OutboxPublishLauncherTest {
     }
 
     private static RuntimeStateStore runtimeStore(AtomicReference<AsyncRuntimeState> state) {
-        return () -> Optional.ofNullable(state.get());
+        return new RuntimeStateStore() {
+            @Override
+            public Optional<AsyncRuntimeState> current() {
+                return Optional.ofNullable(state.get());
+            }
+
+            @Override
+            public Optional<AsyncRuntimeState> lockCurrent() {
+                return current();
+            }
+        };
     }
 
     private static AsyncRuntimeState open() {

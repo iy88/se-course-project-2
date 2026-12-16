@@ -18,6 +18,7 @@ class AccountMaintenanceJobs {
 
     @Scheduled(fixedDelay = 10_000)
     void removeUnreferencedAvatar() {
+        // Recovery for notifications lost while the application or broker was unavailable.
         avatarCleanup.cleanupOne();
     }
 

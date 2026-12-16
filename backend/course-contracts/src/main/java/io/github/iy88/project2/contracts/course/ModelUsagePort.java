@@ -28,6 +28,15 @@ public interface ModelUsagePort {
 
     record Summary(Instant asOf, UsageTotals totals, List<ModelTotals> byModel) { }
 
+    record DailyBucket(Instant bucketFrom, Instant bucketTo, UsageTotals totals) { }
+
+    record SummaryWithDaily(Summary summary, List<DailyBucket> daily) { }
+
+    interface DailyAnalytics {
+        // Returns summary and UTC daily buckets from the same filtered fact population.
+        SummaryWithDaily summarizeWithDaily(Filter filter);
+    }
+
     AttemptPage read(Filter filter, String cursor, int limit);
 
     // Aggregates all matching sent attempts from one consistent read, not a page of details.

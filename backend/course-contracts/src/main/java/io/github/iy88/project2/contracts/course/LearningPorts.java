@@ -2,6 +2,7 @@ package io.github.iy88.project2.contracts.course;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public interface LearningPorts {
@@ -29,6 +30,19 @@ public interface LearningPorts {
 
     interface MaterialOpenFacts {
         MaterialOpenPage readCommitted(String cursor, int limit);
+    }
+
+    record SectionKey(UUID courseId, UUID sectionId) { }
+
+    record CourseTitles(Map<UUID, String> courses, Map<SectionKey, String> sections) { }
+
+    interface CourseRecordTitles {
+        // Missing results are omitted; an unavailable dependency must fail the batch.
+        CourseTitles readCurrentTitles(UUID viewerAccountId, List<UUID> courseIds, List<SectionKey> sections);
+    }
+
+    interface MaterialRecordTitles {
+        Map<UUID, String> readCurrentTitles(UUID viewerAccountId, List<UUID> materialIds);
     }
 
     interface CourseCounts {
