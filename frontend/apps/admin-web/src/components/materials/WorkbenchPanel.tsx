@@ -9,7 +9,7 @@ import { materialVersionStatuses, type MaterialSearch } from "../../material-sea
 import { versionStatusLabels } from "../../material-labels";
 import { apiErrorMessage } from "../../messages";
 import { formatDateTime } from "../../labels";
-import { pageSizes } from "../../search";
+import { materialSettings } from "../../../../../material-settings";
 import { api } from "../../api";
 
 export type MaterialFilterValues = {
@@ -181,7 +181,7 @@ function WorkbenchTable({
         size={page.size}
         total={page.total}
         onPage={(next) => onNavigate({ page: next })}
-        sizes={pageSizes}
+        sizes={materialSettings.pageSizes}
         onSize={(next) => onNavigate({ page: 1, size: next })}
       />
     </>

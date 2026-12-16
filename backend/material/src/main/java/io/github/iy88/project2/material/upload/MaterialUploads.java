@@ -47,6 +47,7 @@ public class MaterialUploads {
     private final MaterialObjectStorage storage;
     private final MaterialExtractions extractions;
     private final MaterialTasks tasks;
+    private final int maxFileNameChars;
     private final long maxUploadBytes;
     private final long ticketTtlSeconds;
     private final long readTtlSeconds;
@@ -54,9 +55,15 @@ public class MaterialUploads {
     public MaterialUploads(MaterialObjectRepository objects, MaterialUploadTicketRepository tickets,
             MaterialFileRepository files, MaterialVersionRepository versions, MaterialRepository materials,
             MaterialObjectStorage storage, MaterialExtractions extractions, MaterialTasks tasks,
-            @Value("${MATERIAL_MAX_UPLOAD_BYTES:26214400}") long maxUploadBytes,
+            @Value("${MATERIAL_MAX_UPLOAD_BYTES:104857600}") long maxUploadBytes,
             @Value("${MATERIAL_UPLOAD_TICKET_TTL_SECONDS:900}") long ticketTtlSeconds,
-            @Value("${MATERIAL_READ_URL_TTL_SECONDS:300}") long readTtlSeconds) {
+            @Value("${MATERIAL_READ_URL_TTL_SECONDS:300}") long readTtlSeconds,
+            @Value("${MATERIAL_FILE_NAME_MAX_CHARS:255}") int maxFileNameChars) {
+        if (maxUploadBytes < 1 || maxUploadBytes > Integer.MAX_VALUE || maxFileNameChars < 1
+                || ticketTtlSeconds < 1 || readTtlSeconds < 1) {
+            throw new IllegalArgumentException("Invalid material upload or signing limits.");
+        }
+        this.maxFileNameChars = maxFileNameChars;
         this.objects = objects;
         this.tickets = tickets;
         this.files = files;
@@ -140,6 +147,9 @@ public class MaterialUploads {
         }
         if (request.fileName() == null || request.fileName().isBlank()) {
             throw new MaterialFailure(400, "INVALID_REQUEST", "A file name is required.");
+        }
+        if (request.fileName().codePointCount(0, request.fileName().length()) > maxFileNameChars) {
+            throw new MaterialFailure(400, "INVALID_REQUEST", "The file name is too long.");
         }
         if (!SUPPORTED_MEDIA_TYPES.contains(request.mediaType())) {
             throw MaterialFailure.conflict("UNSUPPORTED_FILE_TYPE", "The file type is not supported.");

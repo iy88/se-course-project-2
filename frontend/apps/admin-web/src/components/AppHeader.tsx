@@ -1,3 +1,4 @@
+import { materialSettings } from "../../../../material-settings";
 import { Link } from "@tanstack/react-router";
 import { AccountMenu } from "@project2/account-ui";
 import { NavigationDrawer, ProductHeader, SiteNavigation } from "@project2/ui/shell";
@@ -29,7 +30,7 @@ function AdminNavigation({ pathname }: { pathname: string }) {
       </Link>
       <Link
         to="/materials"
-        search={{ page: 1, size: 20 }}
+        search={{ page: 1, size: materialSettings.pageSize }}
         className="site-navigation-link"
         aria-current={currentPage(pathname, "/materials")}
       >
@@ -69,7 +70,7 @@ function AdminMobileNavigation({
             </Link>
             <Link
               to="/materials"
-              search={{ page: 1, size: 20 }}
+              search={{ page: 1, size: materialSettings.pageSize }}
               aria-current={currentPage(pathname, "/materials")}
               onClick={close}
             >

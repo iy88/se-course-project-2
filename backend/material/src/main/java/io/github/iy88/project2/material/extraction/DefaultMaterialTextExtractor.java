@@ -33,11 +33,6 @@ public class DefaultMaterialTextExtractor implements MaterialTextExtractor {
     private static final String EXTRACTOR_NAME = "project2-material-text";
     private static final String EXTRACTOR_VERSION = "1";
 
-    /** One ZIP entry may inflate to at most 32 MiB; a tiny bomb must not exhaust the worker heap. */
-    private static final long MAX_ENTRY_BYTES = 32L * 1024L * 1024L;
-    /** All ZIP entries together may inflate to at most 64 MiB per file. */
-    private static final long MAX_TOTAL_BYTES = 64L * 1024L * 1024L;
-
     private static final int BUFFER_BYTES = 8192;
     /** A PDF header may follow leading junk; the specification allows it within the first 1024 bytes. */
     private static final int PDF_HEADER_WINDOW = 1024;
@@ -84,6 +79,12 @@ public class DefaultMaterialTextExtractor implements MaterialTextExtractor {
     private static final byte[] PNG_SIGNATURE = {
         (byte) 0x89, (byte) 0x50, (byte) 0x4E, (byte) 0x47, (byte) 0x0D, (byte) 0x0A, (byte) 0x1A, (byte) 0x0A
     };
+
+    private final MaterialExtractionLimits limits;
+
+    public DefaultMaterialTextExtractor(MaterialExtractionLimits limits) {
+        this.limits = limits;
+    }
 
     @Override
     public Result extract(String fileName, String mediaType, byte[] content) {
@@ -367,18 +368,16 @@ public class DefaultMaterialTextExtractor implements MaterialTextExtractor {
         return values;
     }
 
-    private static Map<String, byte[]> readEntries(byte[] content) {
+    private Map<String, byte[]> readEntries(byte[] content) {
         Map<String, byte[]> entries = new LinkedHashMap<>();
         long total = 0;
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(content),
                 StandardCharsets.UTF_8)) {
             ZipEntry entry = zip.getNextEntry();
             while (entry != null) {
-                byte[] data = readEntry(zip);
+                long remainingTotal = limits.zipTotalMaxBytes() - total;
+                byte[] data = readEntry(zip, Math.min(limits.zipEntryMaxBytes(), remainingTotal));
                 total += data.length;
-                if (total > MAX_TOTAL_BYTES) {
-                    throw new PermanentExtractionException(CORRUPT);
-                }
                 if (!entry.isDirectory()) {
                     entries.put(entry.getName(), data);
                 }
@@ -390,15 +389,15 @@ public class DefaultMaterialTextExtractor implements MaterialTextExtractor {
         return entries;
     }
 
-    private static byte[] readEntry(ZipInputStream zip) throws IOException {
+    private static byte[] readEntry(ZipInputStream zip, long maxBytes) throws IOException {
         ByteArrayOutputStream data = new ByteArrayOutputStream();
         byte[] buffer = new byte[BUFFER_BYTES];
         long size = 0;
         int read = zip.read(buffer);
         while (read != -1) {
             size += read;
-            if (size > MAX_ENTRY_BYTES) {
-                throw new PermanentExtractionException(CORRUPT);
+            if (size > maxBytes) {
+                throw new PermanentExtractionException("Office archive exceeds the configured expansion limit.");
             }
             data.write(buffer, 0, read);
             read = zip.read(buffer);

@@ -18,7 +18,7 @@ import { formatDateTime } from "../../labels";
 import { extractionStateLabels, formatFileSize, versionStatusLabels } from "../../material-labels";
 import type { MaterialSearch } from "../../material-search";
 import { apiErrorMessage } from "../../messages";
-import { pageSizes } from "../../search";
+import { materialSettings } from "../../../../../material-settings";
 import { materialAction } from "./material-action";
 
 function ReviewRejectForm({
@@ -290,7 +290,7 @@ export function ReviewQueuePanel({
             size={query.data.size}
             total={query.data.total}
             onPage={(next) => onNavigate({ queuePage: next })}
-            sizes={pageSizes}
+            sizes={materialSettings.pageSizes}
             onSize={(next) => onNavigate({ queuePage: 1, size: next })}
           />
         </>

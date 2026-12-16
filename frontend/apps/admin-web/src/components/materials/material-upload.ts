@@ -1,3 +1,4 @@
+import { materialSettings } from "../../../../../material-settings";
 import type { MaterialUploadTicket } from "@project2/api-client/material";
 
 function readWithProgress(file: File, onProgress: (percent: number) => void): Promise<ArrayBuffer> {
@@ -53,7 +54,7 @@ function uploadStatus(
     }
     const request = new XMLHttpRequest();
     request.open("PUT", target);
-    request.timeout = 45_000;
+    request.timeout = materialSettings.uploadTimeoutMs;
     request.withCredentials = false;
     for (const [name, value] of Object.entries(ticket.requiredHeaders)) {
       request.setRequestHeader(name, value);

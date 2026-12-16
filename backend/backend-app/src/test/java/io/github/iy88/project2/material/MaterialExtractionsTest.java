@@ -3,6 +3,7 @@ package io.github.iy88.project2.material;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockEntity;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionEntity;
+import io.github.iy88.project2.material.extraction.MaterialExtractionLimits;
 import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.extraction.MaterialTextExtractor;
@@ -34,6 +35,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -50,6 +54,10 @@ class MaterialExtractionsTest {
     private static final UUID FILE = UUID.fromString("00000000-0000-4000-8000-000000000003");
     private static final UUID OBJECT = UUID.fromString("00000000-0000-4000-8000-000000000004");
     private static final Instant NOW = Instant.parse("2026-12-11T04:25:00Z");
+    private static final byte[] PDF_CONTENT = "%PDF-1.4".getBytes(StandardCharsets.UTF_8);
+    private static final Duration TIMEOUT = Duration.ofSeconds(120);
+    private static final List<Duration> RETRY_DELAYS = List.of(Duration.ofSeconds(5), Duration.ofSeconds(30),
+            Duration.ofSeconds(120));
 
     private final MaterialExtractionRepository extractions = mock(MaterialExtractionRepository.class);
     private final MaterialExtractionBlockRepository blocks = mock(MaterialExtractionBlockRepository.class);
@@ -63,8 +71,7 @@ class MaterialExtractionsTest {
 
     @BeforeEach
     void setup() {
-        service = new MaterialExtractions(extractions, blocks, files, versions, objects, storage, extractor, tasks,
-                1024);
+        service = service(limits(TIMEOUT, RETRY_DELAYS));
     }
 
     @Test
@@ -151,7 +158,7 @@ class MaterialExtractionsTest {
         MaterialExtractionEntity attempt = waitingAttempt(file);
         attempt.ready(1, 5, "hash", NOW);
         MaterialFileEntity replacement = new MaterialFileEntity(UUID.randomUUID(), VERSION, UUID.randomUUID(),
-                "notes-v2.pdf", "application/pdf", 12, NOW);
+                "notes-v2.pdf", "application/pdf", PDF_CONTENT.length, NOW);
         when(extractions.latest(VERSION)).thenReturn(Optional.of(attempt));
         when(files.active(VERSION, false)).thenReturn(Optional.of(replacement));
 
@@ -231,9 +238,9 @@ class MaterialExtractionsTest {
     @Test
     void aReplacementOriginalStartsItsOwnFiveThirtyOneTwentyRetryBudget() throws Exception {
         MaterialFileEntity replacement = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "notes-v2.pdf",
-                "application/pdf", 12, NOW);
+                "application/pdf", PDF_CONTENT.length, NOW);
         UUID replacementObject = UUID.randomUUID();
-        replacement.confirm(replacementObject, 12, "checksum-v2");
+        replacement.confirm(replacementObject, PDF_CONTENT.length, "checksum-v2");
         String replacementFingerprint = MaterialExtractions.fingerprint(replacement);
         List<MaterialExtractionEntity> history = new java.util.ArrayList<>();
         for (int oldAttempt = 0; oldAttempt < 4; oldAttempt++) {
@@ -281,10 +288,180 @@ class MaterialExtractionsTest {
         verify(tasks, org.mockito.Mockito.times(3)).extraction(any(), anyInt(), anyInt(), any());
     }
 
+    @Test
+    void readsTheEntireConfirmedOriginalWithTheConfiguredTimeout() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
+        readContent();
+        when(extractor.extract(eq("notes.pdf"), eq("application/pdf"), any())).thenReturn(
+                new MaterialTextExtractor.Result("project2-material-text", "1",
+                        List.of(new MaterialTextExtractor.Unit("PAGE", "p=1", "hello"))));
+        MaterialExtractions bounded = service(limits(Duration.ofSeconds(45), RETRY_DELAYS));
+
+        bounded.run(VERSION, 0, NOW);
+
+        assertEquals(MaterialExtractionState.READY, attempt.status());
+        assertEquals(NOW.plusSeconds(45), attempt.deadlineAt());
+        verify(storage).read(eq("project2/dev/material/original/object"), eq((long) PDF_CONTENT.length), any());
+    }
+
+    @Test
+    void aReadLengthThatDiffersFromTheConfirmedSizeIsRejectedWithoutParsing() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
+        doAnswer(invocation -> {
+            Consumer<byte[]> consumer = invocation.getArgument(2);
+            consumer.accept("%PDF-1.4\n".getBytes(StandardCharsets.UTF_8));
+            return null;
+        }).when(storage).read(any(), anyLong(), any());
+
+        service.run(VERSION, 0, NOW);
+
+        assertEquals(MaterialExtractionState.FAILED, attempt.status());
+        assertEquals("The original object size does not match the confirmed size.", attempt.failureReason());
+        assertEquals(MaterialExtractionState.FAILED, file.extractionState());
+        verify(extractor, never()).extract(any(), any(), any());
+        verify(tasks, never()).extraction(any(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void anObjectSizeMismatchIsPermanentAndIsNeverParsed() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
+        doThrow(new PermanentExtractionException("The original object size does not match the confirmed size."))
+                .when(storage).read(any(), anyLong(), any());
+
+        service.run(VERSION, 0, NOW);
+
+        assertEquals(MaterialExtractionState.FAILED, attempt.status());
+        assertEquals("The original object size does not match the confirmed size.", attempt.failureReason());
+        assertEquals(MaterialExtractionState.FAILED, file.extractionState());
+        verify(extractor, never()).extract(any(), any(), any());
+        verify(tasks, never()).extraction(any(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void customRetryDelaysControlBackoffAndRetryCount() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        List<MaterialExtractionEntity> history = new java.util.ArrayList<>();
+        history.add(attempt);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(extractions.byVersion(VERSION)).thenAnswer(invocation -> List.copyOf(history));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            history.add(invocation.getArgument(0));
+            return null;
+        }).when(extractions).persist(any(MaterialExtractionEntity.class));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
+        doThrow(new IOException("storage hiccup")).when(storage).read(any(), anyLong(), any());
+        MaterialExtractions configured = service(
+                limits(Duration.ofSeconds(45), List.of(Duration.ofSeconds(7))));
+
+        configured.run(VERSION, 0, NOW);
+
+        assertEquals(NOW.plusSeconds(45), attempt.deadlineAt());
+        assertEquals(MaterialExtractionState.WAITING, file.extractionState());
+        verify(tasks).extraction(eq(VERSION), eq(1), eq(2), eq(NOW.plusSeconds(7)));
+        verify(extractor, never()).extract(any(), any(), any());
+        MaterialExtractionEntity retry = history.getLast();
+        when(extractions.attempt(VERSION, 1)).thenReturn(Optional.of(retry));
+
+        configured.run(VERSION, 1, NOW);
+
+        assertEquals(MaterialExtractionState.FAILED, retry.status());
+        assertEquals(MaterialExtractionState.FAILED, file.extractionState());
+        verify(tasks, org.mockito.Mockito.times(1)).extraction(any(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void emptyRetryDelaysDisableAutomaticRetries() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(extractions.byVersion(VERSION)).thenReturn(List.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
+        doThrow(new IOException("storage down")).when(storage).read(any(), anyLong(), any());
+        MaterialExtractions noRetry = service(limits(TIMEOUT, List.of()));
+
+        noRetry.run(VERSION, 0, NOW);
+
+        assertEquals(MaterialExtractionState.FAILED, attempt.status());
+        assertEquals(MaterialExtractionState.FAILED, file.extractionState());
+        verify(extractor, never()).extract(any(), any(), any());
+        verify(tasks, never()).extraction(any(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void expandedOfficeLimitsCannotBeLowerThanTheUploadLimit() {
+        var configuration = new MaterialConfiguration();
+        assertThrows(IllegalArgumentException.class,
+                () -> configuration.materialExtractionLimits(100, 99, 256, 120, "5,30,120"));
+        assertThrows(IllegalArgumentException.class,
+                () -> configuration.materialExtractionLimits(100, 100, 99, 120, "5,30,120"));
+        assertEquals(100L, configuration.materialExtractionLimits(100, 100, 100, 120, "").zipTotalMaxBytes());
+    }
+
+    @Test
+    void extractionLimitsRejectInvalidSizesTimeoutsAndDelays() {
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
+                0, 64, TIMEOUT, RETRY_DELAYS));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
+                64, 32, TIMEOUT, RETRY_DELAYS));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
+                -1, 64, TIMEOUT, RETRY_DELAYS));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
+                32, -1, TIMEOUT, RETRY_DELAYS));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
+                32, 64, Duration.ZERO, RETRY_DELAYS));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
+                32, 64, Duration.ofSeconds(-1), RETRY_DELAYS));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
+                10, 64, TIMEOUT, List.of(Duration.ZERO)));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
+                10, 64, TIMEOUT, List.of(Duration.ofSeconds(-5))));
+    }
+
+    @Test
+    void retryDelayConfigurationParsesSequencesAndAllowsEmpty() {
+        assertEquals(List.<Duration>of(), MaterialExtractionLimits.parseRetryDelays(""));
+        assertEquals(List.<Duration>of(), MaterialExtractionLimits.parseRetryDelays("   "));
+        assertEquals(List.of(Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(120)),
+                MaterialExtractionLimits.parseRetryDelays("5,30,120"));
+        assertEquals(List.of(Duration.ofSeconds(7), Duration.ofSeconds(15)),
+                MaterialExtractionLimits.parseRetryDelays(" 7 , 15 "));
+        assertThrows(IllegalArgumentException.class, () -> MaterialExtractionLimits.parseRetryDelays("5,x"));
+        assertThrows(IllegalArgumentException.class, () -> MaterialExtractionLimits.parseRetryDelays("5,,30"));
+    }
+
+    private MaterialExtractions service(MaterialExtractionLimits limits) {
+        return new MaterialExtractions(extractions, blocks, files, versions, objects, storage, extractor, tasks,
+                limits);
+    }
+
+    private static MaterialExtractionLimits limits(Duration timeout, List<Duration> retryDelays) {
+        return new MaterialExtractionLimits(32 * 1024, 64 * 1024, timeout, retryDelays);
+    }
+
     private void readContent() throws Exception {
         doAnswer(invocation -> {
             Consumer<byte[]> consumer = invocation.getArgument(2);
-            consumer.accept("%PDF-1.4".getBytes());
+            consumer.accept(PDF_CONTENT);
             return null;
         }).when(storage).read(any(), anyLong(), any());
     }
@@ -295,8 +472,13 @@ class MaterialExtractionsTest {
     }
 
     private static MaterialFileEntity confirmedFile() {
-        var file = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "notes.pdf", "application/pdf", 12, NOW);
-        file.confirm(OBJECT, 12, "checksum");
+        return confirmedFile(PDF_CONTENT.length);
+    }
+
+    private static MaterialFileEntity confirmedFile(long sizeBytes) {
+        var file = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "notes.pdf", "application/pdf",
+                sizeBytes, NOW);
+        file.confirm(OBJECT, sizeBytes, "checksum");
         return file;
     }
 

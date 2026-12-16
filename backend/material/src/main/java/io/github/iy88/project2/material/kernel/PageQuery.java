@@ -9,7 +9,7 @@ public record PageQuery(int page, int size) {
     }
 
     public static PageQuery of(Integer page, Integer size, int defaultSize, int maxSize) {
-        int resolvedSize = size == null ? Math.min(20, maxSize) : size;
+        int resolvedSize = size == null ? Math.min(defaultSize, maxSize) : size;
         if (resolvedSize < 1 || resolvedSize > maxSize) {
             throw new MaterialFailure(400, "INVALID_REQUEST", "Invalid page size.");
         }

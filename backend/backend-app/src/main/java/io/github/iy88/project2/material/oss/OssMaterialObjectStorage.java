@@ -1,5 +1,6 @@
 package io.github.iy88.project2.material.oss;
 
+import io.github.iy88.project2.material.extraction.PermanentExtractionException;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.upload.MaterialObjectStorage;
 import io.github.iy88.project2.oss.OssConnection;
@@ -114,10 +115,12 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
     }
 
     @Override
-    public void read(String objectKey, long maxBytes, Consumer<byte[]> consumer) throws IOException {
+    public void read(String objectKey, long confirmedSize, Consumer<byte[]> consumer) throws IOException {
         available();
         try (var result = client.getObject(GetObjectRequest.newBuilder().bucket(bucket).key(objectKey).build())) {
-            consumer.accept(result.body().readNBytes((int) Math.min(Integer.MAX_VALUE, maxBytes)));
+            consumer.accept(readOriginal(result.body(), confirmedSize));
+        } catch (PermanentExtractionException permanent) {
+            throw permanent;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IOException("Material storage read interrupted.");
@@ -126,6 +129,14 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
         } catch (Exception failure) {
             throw new IOException("Material storage read failed.");
         }
+    }
+
+    static byte[] readOriginal(InputStream body, long confirmedSize) throws IOException {
+        byte[] data = new byte[Math.toIntExact(confirmedSize)];
+        if (body.readNBytes(data, 0, data.length) != data.length || body.read() != -1) {
+            throw new PermanentExtractionException("The original object size does not match the confirmed size.");
+        }
+        return data;
     }
 
     @Override

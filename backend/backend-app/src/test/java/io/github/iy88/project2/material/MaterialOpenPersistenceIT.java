@@ -167,6 +167,24 @@ class MaterialOpenPersistenceIT {
     }
 
     @Test
+    void configurableAuthoringLengthsAreNotCappedByLegacyColumns() {
+        String name = "名".repeat(201);
+        String note = "文".repeat(501);
+        String fileName = "a".repeat(256) + ".png";
+        assertEquals(1, jdbc.update("UPDATE public.material SET name = ? WHERE id = ?", name, MATERIAL));
+        assertEquals(1, jdbc.update("UPDATE public.material_version SET version_note = ? WHERE id = ?",
+                note, VERSION));
+        assertEquals(1, jdbc.update("UPDATE public.material_file SET file_name = ? WHERE id = ?", fileName, FILE));
+        assertEquals(6, count("""
+                SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
+                AND (table_name, column_name) IN (('material', 'name'), ('material_version', 'version_note'),
+                  ('material_file', 'file_name'), ('material_upload_ticket', 'file_name'),
+                  ('material_extraction_block', 'unit_ref'), ('material_extraction_image', 'unit_ref'))
+                AND data_type = 'text'
+                """));
+    }
+
+    @Test
     void activationReadsOneAndEightMaterialsWithThreeStatementsEach() {
         List<MaterialPorts.ActivationTarget> batch = new ArrayList<>(targets());
         for (int index = 1; index < 8; index++) {

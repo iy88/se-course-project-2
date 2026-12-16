@@ -1,5 +1,5 @@
 import type { components } from "@project2/api-client";
-import { pageSizes } from "./search";
+import { materialSettings } from "../../../material-settings";
 
 export type MaterialVersionStatus = components["schemas"]["MaterialVersionStatus"];
 
@@ -39,8 +39,8 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | und
 }
 
 function pageSize(value: unknown): number {
-  const size = positiveInteger(value, 20);
-  return (pageSizes as readonly number[]).includes(size) ? size : 20;
+  const size = positiveInteger(value, materialSettings.pageSize);
+  return materialSettings.pageSizes.includes(size) ? size : materialSettings.pageSize;
 }
 
 function text(value: unknown): string | undefined {

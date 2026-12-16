@@ -1,3 +1,4 @@
+import { materialSettings } from "../../../../../material-settings";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, type ConfirmedDraftMaterial } from "@project2/api-client";
@@ -109,7 +110,7 @@ function ExistingMaterials({
   const [keywordDraft, setKeywordDraft] = useState("");
   const [keyword, setKeyword] = useState("");
   const [page, setPage] = useState(1);
-  const size = 20;
+  const size = materialSettings.pageSize;
   const query = useQuery({
     queryKey: ["material-options", courseId, contentId, draftRevision, keyword, page],
     queryFn: () =>

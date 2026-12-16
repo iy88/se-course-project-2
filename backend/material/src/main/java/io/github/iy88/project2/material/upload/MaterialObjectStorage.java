@@ -24,7 +24,7 @@ public interface MaterialObjectStorage {
 
     ObjectStat stat(String objectKey) throws IOException;
 
-    void read(String objectKey, long maxBytes, Consumer<byte[]> consumer) throws IOException;
+    void read(String objectKey, long confirmedSize, Consumer<byte[]> consumer) throws IOException;
 
     void delete(String objectKey) throws IOException;
 }

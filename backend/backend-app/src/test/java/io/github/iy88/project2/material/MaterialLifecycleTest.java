@@ -91,7 +91,7 @@ class MaterialLifecycleTest {
     @BeforeEach
     void setup() {
         service = new MaterialVersions(materials, versions, files, reviews, feedbackRevisions, takedowns,
-                createRequests, uploads, extractions, accounts, feedbackScopes);
+                createRequests, uploads, extractions, accounts, feedbackScopes, 200, 500);
     }
 
     @Test

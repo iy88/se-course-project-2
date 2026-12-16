@@ -59,7 +59,7 @@ class MaterialUploadsTest {
     @BeforeEach
     void setup() {
         uploads = new MaterialUploads(objects, tickets, files, versions, materials, storage, extractions, tasks, 1000,
-                900, 300);
+                900, 300, 255);
         when(materials.require(MATERIAL, false)).thenReturn(new MaterialEntity(MATERIAL, "Notes", ACTOR, NOW));
         when(storage.allocateKey(any())).thenReturn("project2/dev/material/original/object");
         when(storage.signPut(any(), any(), eq(12L), any())).thenReturn(
@@ -76,6 +76,24 @@ class MaterialUploadsTest {
                 new MaterialFileRequest("a.pdf", "application/pdf", 1001, null, null), UUID.randomUUID(), ACTOR, NOW));
         assertEquals("INVALID_REQUEST", tooLarge.code());
         verify(objects, never()).persist(any());
+    }
+
+    @Test
+    void uploadAcceptsExactlyOneHundredMiBAndRejectsOneByteMore() {
+        long bytes = 100L * 1024 * 1024;
+        var configured = new MaterialUploads(objects, tickets, files, versions, materials, storage,
+                extractions, tasks, bytes, 900, 300, 8);
+        when(storage.signPut(any(), any(), eq(bytes), any())).thenReturn(
+                new MaterialObjectStorage.SignedUpload("https://bucket.example/put", Map.of()));
+        configured.issueForVersion(version(), new MaterialFileRequest("file.pdf", "application/pdf",
+                bytes, null, null), UUID.randomUUID(), ACTOR, NOW);
+        verify(storage).signPut(any(), eq("application/pdf"), eq(bytes), any());
+        assertThrows(MaterialFailure.class, () -> configured.issueForVersion(version(),
+                new MaterialFileRequest("file.pdf", "application/pdf", bytes + 1, null, null),
+                UUID.randomUUID(), ACTOR, NOW));
+        assertThrows(MaterialFailure.class, () -> configured.issueForVersion(version(),
+                new MaterialFileRequest("files.pdf", "application/pdf", bytes, null, null),
+                UUID.randomUUID(), ACTOR, NOW));
     }
 
     @Test

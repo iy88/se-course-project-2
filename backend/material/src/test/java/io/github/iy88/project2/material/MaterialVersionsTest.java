@@ -79,7 +79,7 @@ class MaterialVersionsTest {
     @BeforeEach
     void setup() {
         service = new MaterialVersions(materials, versions, files, reviews, feedbackRevisions, takedowns,
-                createRequests, uploads, extractions, accounts, feedbackScope);
+                createRequests, uploads, extractions, accounts, feedbackScope, 200, 500);
         when(materials.require(MATERIAL, false)).thenReturn(material());
         when(materials.require(MATERIAL, true)).thenReturn(material());
         when(versions.require(VERSION, false)).thenReturn(version(MaterialVersionStatus.EDITING));
@@ -97,6 +97,11 @@ class MaterialVersionsTest {
         assertThrows(MaterialFailure.class, () -> service.create(ACTOR, false, " ", "v", file, null, NOW));
         assertThrows(MaterialFailure.class,
                 () -> service.create(ACTOR, false, "x".repeat(201), "v", file, null, NOW));
+
+        assertThrows(MaterialFailure.class,
+                () -> service.create(ACTOR, false, "Notes", "x".repeat(501), file, null, NOW));
+        assertThrows(MaterialFailure.class,
+                () -> service.newVersion(ACTOR, false, MATERIAL, "x".repeat(501), file, NOW));
 
         MaterialViews.Created created = service.create(ACTOR, false, " Notes ", null, file, null, NOW);
         assertTrue(created.materialId() != null && created.versionId() != null);

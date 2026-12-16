@@ -22,11 +22,11 @@ class MaterialExtractionWorkerTest {
         UUID versionId = UUID.randomUUID();
         MaterialExtractionEntity attempt = new MaterialExtractionEntity(UUID.randomUUID(), versionId,
                 UUID.randomUUID(), "fingerprint", 1, NOW);
-        when(repository.waiting(NOW, 4)).thenReturn(List.of(attempt));
+        when(repository.waiting(NOW, 7)).thenReturn(List.of(attempt));
 
-        new MaterialExtractionWorker(extractions, repository, Clock.fixed(NOW, ZoneOffset.UTC)).scan();
+        new MaterialExtractionWorker(extractions, repository, Clock.fixed(NOW, ZoneOffset.UTC), 7).scan();
 
-        verify(repository).waiting(NOW, 4);
+        verify(repository).waiting(NOW, 7);
         verify(extractions).run(versionId, 1, NOW);
     }
 }

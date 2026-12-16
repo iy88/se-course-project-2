@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -16,14 +17,19 @@ import org.springframework.stereotype.Component;
 @Component
 public class MaterialExtractionWorker {
     private static final Logger LOG = LoggerFactory.getLogger(MaterialExtractionWorker.class);
-    private static final int BATCH = 4;
+    private final int batchSize;
 
     private final MaterialExtractions extractions;
     private final MaterialExtractionRepository repository;
     private final Clock clock;
 
     public MaterialExtractionWorker(MaterialExtractions extractions, MaterialExtractionRepository repository,
-            Clock clock) {
+            Clock clock,
+            @Value("${MATERIAL_EXTRACTION_SCAN_BATCH_SIZE:4}") int batchSize) {
+        if (batchSize < 1) {
+            throw new IllegalArgumentException("Scan batch size must be positive.");
+        }
+        this.batchSize = batchSize;
         this.extractions = extractions;
         this.repository = repository;
         this.clock = clock;
@@ -32,7 +38,7 @@ public class MaterialExtractionWorker {
     @Scheduled(fixedDelayString = "${MATERIAL_EXTRACTION_SCAN_INTERVAL_MS:5000}")
     public void scan() {
         Instant now = clock.instant();
-        List<MaterialExtractionEntity> waiting = repository.waiting(now, BATCH);
+        List<MaterialExtractionEntity> waiting = repository.waiting(now, batchSize);
         for (MaterialExtractionEntity extraction : waiting) {
             try {
                 extractions.run(extraction.materialVersionId(), extraction.attempt(), now);

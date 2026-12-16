@@ -39,10 +39,15 @@ class MaterialMessagingConfiguration {
         publish.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
         publish.setPublisherReturns(true);
         var consume = rabbit(environment, "RABBITMQ_CONSUMER");
-        long confirmTimeout = Long.parseLong(
-                environment.getProperty("MATERIAL_MQ_PUBLISH_CONFIRM_TIMEOUT_MS", "3000"));
+        int confirmTimeout = positive(environment, "MATERIAL_MQ_PUBLISH_CONFIRM_TIMEOUT_MS", 3000);
+        var limits = new MaterialMessaging.Limits(
+                environment.getProperty("MATERIAL_OUTBOX_PUBLISH_BATCH_SIZE", Integer.class, 20),
+                environment.getProperty("MATERIAL_MQ_EXTRACTION_CONCURRENCY", Integer.class, 1),
+                environment.getProperty("MATERIAL_MQ_EXTRACTION_PREFETCH", Integer.class, 1),
+                environment.getProperty("MATERIAL_MQ_CLEANUP_CONCURRENCY", Integer.class, 1),
+                environment.getProperty("MATERIAL_MQ_CLEANUP_PREFETCH", Integer.class, 1));
         return new MaterialMessaging(outbox, runtime, receipts, transactions, extractions, cleanups, clock,
-                publish, consume, Duration.ofMillis(confirmTimeout));
+                publish, consume, Duration.ofMillis(confirmTimeout), limits);
     }
 
     private static CachingConnectionFactory rabbit(Environment environment, String role) {
@@ -53,8 +58,16 @@ class MaterialMessagingConfiguration {
         client.setUsername(required(environment, role + "_USERNAME"));
         client.setPassword(required(environment, role + "_PASSWORD"));
         client.setAutomaticRecoveryEnabled(false);
-        client.setConnectionTimeout(3000);
+        client.setConnectionTimeout(positive(environment, "MATERIAL_MQ_CONNECTION_TIMEOUT_MS", 3000));
         return new CachingConnectionFactory(client);
+    }
+
+    private static int positive(Environment environment, String key, int fallback) {
+        int value = environment.getProperty(key, Integer.class, fallback);
+        if (value < 1) {
+            throw new IllegalArgumentException(key + " must be positive.");
+        }
+        return value;
     }
 
     private static String required(Environment environment, String key) {

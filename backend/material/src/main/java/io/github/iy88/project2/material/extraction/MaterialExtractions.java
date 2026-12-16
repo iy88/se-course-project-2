@@ -15,7 +15,6 @@ import io.github.iy88.project2.material.version.MaterialVersionRepository;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -23,7 +22,6 @@ import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,8 +32,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MaterialExtractions {
     private static final Logger LOG = LoggerFactory.getLogger(MaterialExtractions.class);
-    private static final int MAX_AUTOMATIC_RETRIES = 3;
-    private static final Duration SINGLE_FILE_TIMEOUT = Duration.ofSeconds(120);
 
     private final MaterialExtractionRepository extractions;
     private final MaterialExtractionBlockRepository blocks;
@@ -45,12 +41,12 @@ public class MaterialExtractions {
     private final MaterialObjectStorage storage;
     private final MaterialTextExtractor extractor;
     private final MaterialTasks tasks;
-    private final long maxReadBytes;
+    private final MaterialExtractionLimits limits;
 
     public MaterialExtractions(MaterialExtractionRepository extractions, MaterialExtractionBlockRepository blocks,
             MaterialFileRepository files, MaterialVersionRepository versions, MaterialObjectRepository objects,
             MaterialObjectStorage storage, MaterialTextExtractor extractor, MaterialTasks tasks,
-            @Value("${MATERIAL_EXTRACTION_MAX_BYTES:67108864}") long maxReadBytes) {
+            MaterialExtractionLimits limits) {
         this.extractions = extractions;
         this.blocks = blocks;
         this.files = files;
@@ -59,7 +55,7 @@ public class MaterialExtractions {
         this.storage = storage;
         this.extractor = extractor;
         this.tasks = tasks;
-        this.maxReadBytes = maxReadBytes;
+        this.limits = limits;
     }
 
     /** Creates the next extraction attempt for the frozen file set and registers its task. */
@@ -165,13 +161,17 @@ public class MaterialExtractions {
         if (!extraction.sourceFileSetFingerprint().equals(fingerprint(file))) {
             return;
         }
-        extraction.start(now, now.plus(SINGLE_FILE_TIMEOUT), "project2-material-text", "1");
-        byte[] content = read(file);
-        if (content == null) {
-            failOrRetry(extraction, version, file, "The original object could not be read.", now);
-            return;
-        }
+        extraction.start(now, now.plus(limits.timeout()), "project2-material-text", "1");
         try {
+            byte[] content = read(file);
+            if (content == null) {
+                failOrRetry(extraction, version, file, "The original object could not be read.", now);
+                return;
+            }
+            if (content.length != file.sizeBytes()) {
+                throw new PermanentExtractionException(
+                        "The original object size does not match the confirmed size.");
+            }
             MaterialTextExtractor.Result result = extractor.extract(file.fileName(), file.mediaType(), content);
             blocks.deleteByExtraction(extraction.id());
             int ordinal = 1;
@@ -201,26 +201,19 @@ public class MaterialExtractions {
                 .toList();
         int completedAttempts = sourceAttempts.size();
         extraction.failed(reason, now);
-        if (completedAttempts > MAX_AUTOMATIC_RETRIES) {
+        int retryIndex = completedAttempts - 1;
+        if (retryIndex < 0 || retryIndex >= limits.retryDelays().size()) {
             file.extraction(MaterialExtractionState.FAILED);
             return;
         }
         int nextAttempt = sourceAttempts.stream().mapToInt(MaterialExtractionEntity::attempt).max().orElse(-1) + 1;
-        Instant due = now.plus(backoff(completedAttempts - 1));
+        Instant due = now.plus(limits.retryDelays().get(retryIndex));
         var next = new MaterialExtractionEntity(UUID.randomUUID(), version.id(), version.materialId(),
                 extraction.sourceFileSetFingerprint(), nextAttempt, now);
         next.nextAttemptAt(due);
         extractions.persist(next);
         file.extraction(MaterialExtractionState.WAITING);
         tasks.extraction(version.id(), nextAttempt, nextAttempt + 1, due);
-    }
-
-    private static Duration backoff(int attempt) {
-        return switch (attempt) {
-            case 0 -> Duration.ofSeconds(5);
-            case 1 -> Duration.ofSeconds(30);
-            default -> Duration.ofSeconds(120);
-        };
     }
 
     private byte[] read(MaterialFileEntity file) {
@@ -230,7 +223,7 @@ public class MaterialExtractions {
                 return null;
             }
             byte[][] holder = new byte[1][];
-            storage.read(stored.objectKey(), maxReadBytes, content -> holder[0] = content);
+            storage.read(stored.objectKey(), file.sizeBytes(), content -> holder[0] = content);
             return holder[0];
         } catch (IOException unavailable) {
             LOG.warn("Material object read failed ({})", unavailable.getClass().getSimpleName());

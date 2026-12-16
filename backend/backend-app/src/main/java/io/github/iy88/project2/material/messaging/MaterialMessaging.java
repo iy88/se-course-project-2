@@ -39,7 +39,17 @@ import org.springframework.scheduling.annotation.Scheduled;
  */
 public final class MaterialMessaging implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(MaterialMessaging.class);
-    private static final int PUBLISH_BATCH = 20;
+    private final Limits limits;
+
+    record Limits(int publishBatch, int extractionConcurrency, int extractionPrefetch,
+            int cleanupConcurrency, int cleanupPrefetch) {
+        Limits {
+            if (publishBatch < 1 || extractionConcurrency < 1 || extractionPrefetch < 1
+                    || cleanupConcurrency < 1 || cleanupPrefetch < 1) {
+                throw new IllegalArgumentException("Material messaging limits must be positive.");
+            }
+        }
+    }
 
     private final OutboxPublisher publisher;
     private final RabbitPushConsumer pushConsumer;
@@ -57,7 +67,8 @@ public final class MaterialMessaging implements AutoCloseable {
     public MaterialMessaging(OutboxStore outbox, RuntimeStateStore runtime, ConsumerReceiptStore receipts,
             TransactionRunner transactions, MaterialExtractions extractions, MaterialCleanups cleanups, Clock clock,
             CachingConnectionFactory publishConnection, CachingConnectionFactory consumeConnection,
-            Duration confirmTimeout) {
+            Duration confirmTimeout, Limits limits) {
+        this.limits = limits;
         this.runtime = runtime;
         this.extractions = extractions;
         this.cleanups = cleanups;
@@ -83,9 +94,9 @@ public final class MaterialMessaging implements AutoCloseable {
             return;
         }
         try {
-            publisher.publishDue(state.recoveryEpoch(), MaterialTasks.EXTRACT_ROUTE, PUBLISH_BATCH,
+            publisher.publishDue(state.recoveryEpoch(), MaterialTasks.EXTRACT_ROUTE, limits.publishBatch(),
                     clock.instant());
-            publisher.publishDue(state.recoveryEpoch(), MaterialTasks.CLEANUP_ROUTE, PUBLISH_BATCH,
+            publisher.publishDue(state.recoveryEpoch(), MaterialTasks.CLEANUP_ROUTE, limits.publishBatch(),
                     clock.instant());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -98,8 +109,10 @@ public final class MaterialMessaging implements AutoCloseable {
         if (extractionContainer != null) {
             return;
         }
-        extractionContainer = pushConsumer.start(MaterialTasks.EXTRACT_QUEUE, 1, 1, this::processExtraction);
-        cleanupContainer = pushConsumer.start(MaterialTasks.CLEANUP_QUEUE, 1, 1, this::processCleanup);
+        extractionContainer = pushConsumer.start(MaterialTasks.EXTRACT_QUEUE, limits.extractionConcurrency(),
+                limits.extractionPrefetch(), this::processExtraction);
+        cleanupContainer = pushConsumer.start(MaterialTasks.CLEANUP_QUEUE, limits.cleanupConcurrency(),
+                limits.cleanupPrefetch(), this::processCleanup);
     }
 
     DeliveryDisposition processExtraction(ReceivedMessage message) {

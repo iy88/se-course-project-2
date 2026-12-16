@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -14,17 +15,22 @@ import org.springframework.stereotype.Component;
 @Component
 public class MaterialCleanupWorker {
     private static final Logger LOG = LoggerFactory.getLogger(MaterialCleanupWorker.class);
-    private static final int BATCH = 8;
+    private final int batchSize;
 
     private final MaterialCleanups cleanups;
 
-    public MaterialCleanupWorker(MaterialCleanups cleanups) {
+    public MaterialCleanupWorker(MaterialCleanups cleanups,
+            @Value("${MATERIAL_CLEANUP_SCAN_BATCH_SIZE:8}") int batchSize) {
+        if (batchSize < 1) {
+            throw new IllegalArgumentException("Scan batch size must be positive.");
+        }
+        this.batchSize = batchSize;
         this.cleanups = cleanups;
     }
 
     @Scheduled(fixedDelayString = "${MATERIAL_CLEANUP_SCAN_INTERVAL_MS:5000}")
     public void scan() {
-        List<MaterialObjectEntity> pending = cleanups.pending(BATCH);
+        List<MaterialObjectEntity> pending = cleanups.pending(batchSize);
         for (MaterialObjectEntity object : pending) {
             try {
                 cleanups.delete(object);

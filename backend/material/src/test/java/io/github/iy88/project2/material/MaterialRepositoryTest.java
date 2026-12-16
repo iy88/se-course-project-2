@@ -329,7 +329,7 @@ class MaterialRepositoryTest {
         assertEquals(0, new PageQuery(1, 10).offset());
         assertEquals(20, new PageQuery(3, 10).offset());
         assertEquals(1, new PageQuery(1, 10).result(List.of(), 0).page());
-        assertEquals(20, PageQuery.of(null, null, 20, 100).size());
+        assertEquals(7, PageQuery.of(null, null, 7, 100).size());
         assertEquals(7, PageQuery.of(2, 7, 20, 100).size());
         assertThrows(MaterialFailure.class, () -> PageQuery.of(1, 0, 20, 100));
         assertThrows(MaterialFailure.class, () -> PageQuery.of(1, 101, 20, 100));

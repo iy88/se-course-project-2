@@ -60,7 +60,8 @@ class MaterialMessagingTest {
         when(receipts.claim(any(), any())).thenReturn(true);
         messaging = new MaterialMessaging(outbox, runtime, receipts, transactions, extractions, cleanups,
                 Clock.fixed(NOW, ZoneOffset.UTC), mock(CachingConnectionFactory.class),
-                mock(CachingConnectionFactory.class), Duration.ofSeconds(3));
+                mock(CachingConnectionFactory.class), Duration.ofSeconds(3),
+                new MaterialMessaging.Limits(20, 1, 1, 1, 1));
     }
 
     @Test

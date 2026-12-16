@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -21,7 +23,9 @@ import org.junit.jupiter.api.Test;
 /** Format sniffing, XML parsing and archive safety branches of the default extractor. */
 class DefaultMaterialTextExtractorEdgeTest {
     private static final String MISMATCH = "Material content type does not match the declared file type.";
-    private final MaterialTextExtractor extractor = new DefaultMaterialTextExtractor();
+    private static final MaterialExtractionLimits LIMITS = new MaterialExtractionLimits(
+            8192, 16384, Duration.ofSeconds(120), List.of(Duration.ofSeconds(5)));
+    private final MaterialTextExtractor extractor = new DefaultMaterialTextExtractor(LIMITS);
 
     @Test
     void rejectsEmptyAndMalformedContentAndDeclaredFormatMismatches() {

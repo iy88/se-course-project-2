@@ -25,12 +25,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Material and version lifecycle: authoring, submission, withdrawal and management projection. */
 @Service
 public class MaterialVersions {
+    private final int maxNameChars;
+    private final int maxNoteChars;
     private final MaterialRepository materials;
     private final MaterialVersionRepository versions;
     private final MaterialFileRepository files;
@@ -47,7 +50,14 @@ public class MaterialVersions {
             MaterialFileRepository files, MaterialReviewRepository reviews,
             MaterialFeedbackRevisionRepository feedbackRevisions, MaterialTakedownRepository takedowns,
             MaterialCreateRequestRepository createRequests, MaterialUploads uploads, MaterialExtractions extractions,
-            MaterialAccounts accounts, ObjectProvider<FeedbackPorts.FeedbackScope> feedbackScope) {
+            MaterialAccounts accounts, ObjectProvider<FeedbackPorts.FeedbackScope> feedbackScope,
+            @Value("${MATERIAL_NAME_MAX_CHARS:200}") int maxNameChars,
+            @Value("${MATERIAL_VERSION_NOTE_MAX_CHARS:500}") int maxNoteChars) {
+        if (maxNameChars < 1 || maxNoteChars < 1) {
+            throw new IllegalArgumentException("Material text limits must be positive.");
+        }
+        this.maxNameChars = maxNameChars;
+        this.maxNoteChars = maxNoteChars;
         this.materials = materials;
         this.versions = versions;
         this.files = files;
@@ -65,9 +75,10 @@ public class MaterialVersions {
     public MaterialViews.Created create(UUID actorId, boolean admin, String name, String versionNote,
             MaterialFileRequest file, UUID requestId, Instant now) {
         String resolvedName = name == null ? "" : name.trim();
-        if (resolvedName.isEmpty() || resolvedName.length() > 200) {
+        if (resolvedName.isEmpty() || resolvedName.codePointCount(0, resolvedName.length()) > maxNameChars) {
             throw new MaterialFailure(400, "INVALID_REQUEST", "A material name is required.");
         }
+        validateNote(versionNote);
         String digest = MaterialExtractions.sha256(resolvedName + "|" + (versionNote == null ? "" : versionNote)
                 + "|" + file.fileName() + "|" + file.mediaType() + "|" + file.sizeBytes() + "|"
                 + file.checksumAlgorithm() + "|" + file.checksum());
@@ -102,10 +113,17 @@ public class MaterialVersions {
         return new MaterialViews.Created(request.materialId(), request.versionId(), issued.ticket());
     }
 
+    private void validateNote(String note) {
+        if (note != null && note.codePointCount(0, note.length()) > maxNoteChars) {
+            throw new MaterialFailure(400, "INVALID_REQUEST", "The version note is too long.");
+        }
+    }
+
     @Transactional
     public MaterialViews.VersionCreated newVersion(UUID actorId, boolean admin, UUID materialId, String versionNote,
             MaterialFileRequest file, Instant now) {
         MaterialEntity material = requireManage(materialId, actorId, admin);
+        validateNote(versionNote);
         if (versions.editing(materialId).isPresent()) {
             throw MaterialFailure.conflict("CANDIDATE_ALREADY_EXISTS",
                     "An editable candidate already exists for this material.");

@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -27,8 +29,9 @@ public class DefaultMaterialTextExtractorTest {
     private static final String ENCRYPTED = "Encrypted material is not supported.";
     private static final String CORRUPT = "Material content is corrupt.";
     private static final String MISMATCH = "Material content type does not match the declared file type.";
+    private static final MaterialExtractionLimits LIMITS = limits(8192, 16384);
 
-    private final MaterialTextExtractor extractor = new DefaultMaterialTextExtractor();
+    private final MaterialTextExtractor extractor = new DefaultMaterialTextExtractor(LIMITS);
 
     @Test
     void extractsEveryPdfPageWithOneBasedPageReference() throws IOException {
@@ -151,12 +154,54 @@ public class DefaultMaterialTextExtractorTest {
 
     @Test
     void rejectsArchivesThatExceedTheExtractionLimits() throws IOException {
-        byte[] oversized = new byte[32 * 1024 * 1024 + 1];
+        byte[] oversized = new byte[33];
         byte[] archive = zipBytes("word/document.xml", oversized);
+        MaterialTextExtractor bounded = new DefaultMaterialTextExtractor(limits(32, 64));
 
-        assertThatThrownBy(() -> extractor.extract("bomb.docx", null, archive))
+        assertThatThrownBy(() -> bounded.extract("bomb.docx", null, archive))
                 .isInstanceOf(PermanentExtractionException.class)
-                .hasMessage(CORRUPT);
+                .hasMessage("Office archive exceeds the configured expansion limit.");
+    }
+
+    @Test
+    void zipLimitsAreInclusivePerEntryAndTotal() throws IOException {
+        byte[] document = ("<w:document><w:body><w:p><w:r><w:t>Hi</w:t></w:r></w:p></w:body></w:document>")
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] archive = zipBytes("word/document.xml", document);
+
+        MaterialTextExtractor exact = new DefaultMaterialTextExtractor(
+                limits(document.length, document.length));
+        MaterialTextExtractor overEntry = new DefaultMaterialTextExtractor(
+                limits(document.length - 1, document.length));
+
+        assertThat(exact.extract("notes.docx", null, archive).units())
+                .extracting(MaterialTextExtractor.Unit::text)
+                .containsExactly("Hi");
+        assertThatThrownBy(() -> overEntry.extract("notes.docx", null, archive))
+                .isInstanceOf(PermanentExtractionException.class)
+                .hasMessage("Office archive exceeds the configured expansion limit.");
+    }
+
+    @Test
+    void zipTotalLimitCountsEveryEntry() throws IOException {
+        byte[] document = ("<w:document><w:body><w:p><w:r><w:t>Ok</w:t></w:r></w:p></w:body></w:document>")
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] extra = "extra".getBytes(StandardCharsets.UTF_8);
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        entries.put("word/document.xml", document);
+        entries.put("extra.bin", extra);
+        byte[] archive = zipEntries(entries);
+        int total = document.length + extra.length;
+
+        MaterialTextExtractor exact = new DefaultMaterialTextExtractor(limits(total, total));
+        MaterialTextExtractor overTotal = new DefaultMaterialTextExtractor(limits(document.length, total - 1));
+
+        assertThat(exact.extract("notes.docx", null, archive).units())
+                .extracting(MaterialTextExtractor.Unit::text)
+                .containsExactly("Ok");
+        assertThatThrownBy(() -> overTotal.extract("notes.docx", null, archive))
+                .isInstanceOf(PermanentExtractionException.class)
+                .hasMessage("Office archive exceeds the configured expansion limit.");
     }
 
     private static byte[] twoPagePdf() throws IOException {
@@ -300,5 +345,11 @@ public class DefaultMaterialTextExtractorTest {
             }
         }
         return output.toByteArray();
+    }
+
+    private static MaterialExtractionLimits limits(long zipEntryMaxBytes, long zipTotalMaxBytes) {
+        return new MaterialExtractionLimits(zipEntryMaxBytes, zipTotalMaxBytes,
+                Duration.ofSeconds(120), List.of(Duration.ofSeconds(5), Duration.ofSeconds(30),
+                Duration.ofSeconds(120)));
     }
 }
