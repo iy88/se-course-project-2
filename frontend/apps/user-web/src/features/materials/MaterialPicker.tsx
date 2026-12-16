@@ -1,5 +1,5 @@
 import { materialSettings } from "../../../../../material-settings";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, type ConfirmedDraftMaterial } from "@project2/api-client";
 import type { CourseMaterialPickerProps } from "@project2/api-client";
@@ -17,6 +17,13 @@ const stageLabels: Record<UploadStage, string> = {
   ready: "已确认并插入",
   failed: "上传未完成",
 };
+
+type PickerTab = "existing" | "upload";
+
+const pickerTabs: { key: PickerTab; label: string }[] = [
+  { key: "existing", label: "选择已有资料" },
+  { key: "upload", label: "上传新资料" },
+];
 
 function describeError(error: unknown): string {
   if (error instanceof ApiError) return error.message;
@@ -54,25 +61,29 @@ function ExistingMaterialList({
 }) {
   return (
     <>
-      <ul className="material-picker-list">
+      <ul className="material-picker-list" aria-label="可绑定资料">
         {page.items.map((row) => (
           <li key={row.logicalFileId} className="material-picker-row">
-            <span className="material-picker-name">{row.fileName}</span>
-            <span className="material-picker-meta">{mediaTypeLabel(row.mediaType)}</span>
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={() =>
-                onInsert({
-                  materialId: row.materialId,
-                  logicalFileId: row.logicalFileId,
-                  fileName: row.fileName,
-                  mediaType: row.mediaType,
-                })
-              }
-            >
-              插入
-            </button>
+            <div className="material-picker-info">
+              <span className="material-picker-name">{row.fileName}</span>
+              <span className="material-picker-meta">{mediaTypeLabel(row.mediaType)}</span>
+            </div>
+            <div className="material-picker-action">
+              <button
+                type="button"
+                className="button button-secondary button-sm"
+                onClick={() =>
+                  onInsert({
+                    materialId: row.materialId,
+                    logicalFileId: row.logicalFileId,
+                    fileName: row.fileName,
+                    mediaType: row.mediaType,
+                  })
+                }
+              >
+                插入
+              </button>
+            </div>
           </li>
         ))}
       </ul>
@@ -80,7 +91,7 @@ function ExistingMaterialList({
         <div className="material-picker-pages">
           <button
             type="button"
-            className="button"
+            className="button button-secondary button-sm"
             disabled={page.page <= 1}
             onClick={() => onPage(page.page - 1)}
           >
@@ -89,7 +100,7 @@ function ExistingMaterialList({
           <span>第 {page.page} 页</span>
           <button
             type="button"
-            className="button"
+            className="button button-secondary button-sm"
             disabled={page.page * page.size >= page.total}
             onClick={() => onPage(page.page + 1)}
           >
@@ -139,7 +150,7 @@ function ExistingMaterials({
           <span>资料名称</span>
           <input value={keywordDraft} onChange={(event) => setKeywordDraft(event.target.value)} />
         </label>
-        <button type="submit" className="button button-primary">
+        <button type="submit" className="button button-secondary">
           查询
         </button>
       </form>
@@ -183,16 +194,18 @@ function UploadMaterials({
 
   return (
     <div className="material-picker-tab">
-      <p className="material-picker-hint">
-        每个文件单独创建资料并直接上传到存储；确认成功的文件会立即插入当前编辑位置，失败项可单独重试。
-      </p>
+      <p className="material-picker-hint">每个文件单独上传，确认后立即插入；失败项可单独重试。</p>
       <div className="field">
         <span>文件（可多选）</span>
         <div className="material-picker-file">
-          <button type="button" className="button" onClick={() => inputRef.current?.click()}>
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={() => inputRef.current?.click()}
+          >
             选择文件
           </button>
-          <span className="material-picker-hint">可一次选择多个文件，上传成功后会插入当前位置</span>
+          <span className="material-picker-hint">可一次选择多个文件</span>
           <input
             ref={inputRef}
             type="file"
@@ -211,39 +224,88 @@ function UploadMaterials({
         <button type="button" className="button button-primary" onClick={begin}>
           上传并插入
         </button>
-        <button type="button" className="button" onClick={onDismiss}>
+        <button type="button" className="button button-secondary" onClick={onDismiss}>
           完成
         </button>
       </div>
       {items.length > 0 ? (
-        <ul className="material-picker-list">
+        <ul className="material-picker-list" aria-label="待上传文件">
           {items.map((item) => {
             const busy = ["queued", "hashing", "uploading", "confirming"].includes(item.stage);
             return (
               <li key={item.id} className="material-picker-row">
-                <span className="material-picker-name">
-                  {item.file.name} · {formatFileSize(item.file.size)}
-                </span>
-                <span className="material-picker-meta" role="status">
-                  {stageLabels[item.stage]}
-                  {busy && item.progress > 0 ? `（${item.progress}%）` : ""}
-                  {item.stage === "failed" && item.error ? `：${item.error}` : ""}
-                </span>
+                <div className="material-picker-info">
+                  <span className="material-picker-name">{item.file.name}</span>
+                  <span className="material-picker-meta" role="status">
+                    {formatFileSize(item.file.size)} · {stageLabels[item.stage]}
+                    {busy && item.progress > 0 ? `（${item.progress}%）` : ""}
+                    {item.stage === "failed" && item.error ? `：${item.error}` : ""}
+                  </span>
+                </div>
                 {item.stage === "failed" ? (
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={busy}
-                    onClick={() => retry(item.id)}
-                  >
-                    重试此项
-                  </button>
+                  <div className="material-picker-action">
+                    <button
+                      type="button"
+                      className="button button-secondary button-sm"
+                      disabled={busy}
+                      onClick={() => retry(item.id)}
+                    >
+                      重试此项
+                    </button>
+                  </div>
                 ) : null}
               </li>
             );
           })}
         </ul>
       ) : null}
+    </div>
+  );
+}
+
+function nextPickerTab(current: PickerTab, key: string): PickerTab | undefined {
+  const index = pickerTabs.findIndex((item) => item.key === current);
+  if (key === "ArrowRight") return pickerTabs[(index + 1) % pickerTabs.length]?.key;
+  if (key === "ArrowLeft")
+    return pickerTabs[(index - 1 + pickerTabs.length) % pickerTabs.length]?.key;
+  if (key === "Home") return pickerTabs[0]?.key;
+  if (key === "End") return pickerTabs[pickerTabs.length - 1]?.key;
+  return undefined;
+}
+
+function PickerTabs({ tab, onSelect }: { tab: PickerTab; onSelect: (next: PickerTab) => void }) {
+  const refs = useRef<Record<PickerTab, HTMLButtonElement | null>>({
+    existing: null,
+    upload: null,
+  });
+  function moveTab(event: ReactKeyboardEvent<HTMLButtonElement>, current: PickerTab) {
+    const next = nextPickerTab(current, event.key);
+    if (next === undefined) return;
+    event.preventDefault();
+    onSelect(next);
+    refs.current[next]?.focus();
+  }
+  return (
+    <div className="material-picker-tabs" role="tablist" aria-label="资料来源">
+      {pickerTabs.map((item) => (
+        <button
+          key={item.key}
+          id={`material-picker-tab-${item.key}`}
+          ref={(node) => {
+            refs.current[item.key] = node;
+          }}
+          type="button"
+          role="tab"
+          aria-selected={tab === item.key}
+          aria-controls={`material-picker-panel-${item.key}`}
+          tabIndex={tab === item.key ? 0 : -1}
+          className="material-picker-tab-button"
+          onClick={() => onSelect(item.key)}
+          onKeyDown={(event) => moveTab(event, item.key)}
+        >
+          {item.label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -260,7 +322,7 @@ export function MaterialPicker({
   onInsert,
   onDismiss,
 }: CourseMaterialPickerProps) {
-  const [tab, setTab] = useState<"existing" | "upload">("existing");
+  const [tab, setTab] = useState<PickerTab>("existing");
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onDismiss();
@@ -268,6 +330,7 @@ export function MaterialPicker({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onDismiss]);
+
   return (
     <div className="material-picker-backdrop" role="presentation">
       <div
@@ -278,43 +341,39 @@ export function MaterialPicker({
       >
         <div className="material-picker-head">
           <h2 id="material-picker-title">插入资料</h2>
-          <button type="button" className="button" onClick={onDismiss}>
+          <button type="button" className="button button-secondary button-sm" onClick={onDismiss}>
             关闭
           </button>
         </div>
-        <div className="material-picker-tabs" role="tablist" aria-label="资料来源">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "existing"}
-            className={tab === "existing" ? "button button-primary" : "button"}
-            onClick={() => setTab("existing")}
-          >
-            选择已有资料
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "upload"}
-            className={tab === "upload" ? "button button-primary" : "button"}
-            onClick={() => setTab("upload")}
-          >
-            上传新资料
-          </button>
+        <PickerTabs tab={tab} onSelect={setTab} />
+        <div
+          id="material-picker-panel-existing"
+          className="material-picker-panel"
+          role="tabpanel"
+          aria-labelledby="material-picker-tab-existing"
+          hidden={tab !== "existing"}
+        >
+          {tab === "existing" ? (
+            <ExistingMaterials
+              courseId={courseId}
+              contentId={contentId}
+              draftRevision={draftRevision}
+              onInsert={(file) => {
+                onInsert(file);
+                onDismiss();
+              }}
+            />
+          ) : null}
         </div>
-        {tab === "existing" ? (
-          <ExistingMaterials
-            courseId={courseId}
-            contentId={contentId}
-            draftRevision={draftRevision}
-            onInsert={(file) => {
-              onInsert(file);
-              onDismiss();
-            }}
-          />
-        ) : (
-          <UploadMaterials onInsert={onInsert} onDismiss={onDismiss} />
-        )}
+        <div
+          id="material-picker-panel-upload"
+          className="material-picker-panel"
+          role="tabpanel"
+          aria-labelledby="material-picker-tab-upload"
+          hidden={tab !== "upload"}
+        >
+          {tab === "upload" ? <UploadMaterials onInsert={onInsert} onDismiss={onDismiss} /> : null}
+        </div>
       </div>
     </div>
   );

@@ -35,8 +35,10 @@ function PickerHarness() {
           <ul className="material-picker-list" aria-label="已插入资料">
             {inserted.map((file, index) => (
               <li key={`${file.logicalFileId}-${index}`} className="material-picker-row">
-                <span className="material-picker-name">{file.fileName}</span>
-                <span className="material-picker-meta">逻辑文件 {file.logicalFileId}</span>
+                <div className="material-picker-info">
+                  <span className="material-picker-name">{file.fileName}</span>
+                  <span className="material-picker-meta">逻辑文件 {file.logicalFileId}</span>
+                </div>
               </li>
             ))}
           </ul>
