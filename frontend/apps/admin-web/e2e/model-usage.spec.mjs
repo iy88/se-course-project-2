@@ -267,6 +267,39 @@ test.describe("模型用量日趋势", () => {
 });
 
 test.describe("模型用量明细与筛选", () => {
+  test("跨北京午夜的窗口只有未知用量时，汇总为零且明细保留未知", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    const at = (callId, startedAt) => ({
+      ...server.state.modelCalls.find((call) => call.callId === callId),
+      startedAt,
+    });
+    server.state.modelCalls = [
+      at(server.modelCallIds.failed, "2026-12-01T15:59:59Z"),
+      at(server.modelCallIds.unknown, "2026-12-01T16:00:00Z"),
+      // This reported usage is exactly at the exclusive end of the window.
+      at(server.modelCallIds.generate, "2026-12-01T16:01:00Z"),
+    ];
+    await page.goto(USAGE_BASE);
+    await page.getByLabel("开始时间").fill("2026-12-01T23:59");
+    await page.getByLabel("结束时间").fill("2026-12-02T00:01");
+    await page.getByRole("button", { name: "查询" }).click();
+
+    await expect(metric(page, "已发送")).toHaveText("2");
+    await expect(metric(page, "结果不明")).toHaveText("1");
+    await expect(metric(page, "用量未知条数")).toHaveText("2");
+    for (const label of ["输入 Token", "输出 Token", "总 Token"]) {
+      await expect(metric(page, label)).toHaveText("0");
+    }
+    const calls = page.getByRole("table", { name: "模型调用明细" });
+    await expect(calls.locator("tbody tr")).toHaveCount(2);
+    await expect(rowByText(calls, "失败")).toContainText("未知 / 未知 / 未知");
+    await expect(rowByText(calls, "结果不明")).toContainText("未知 / 不适用 / 未知");
+    await expect(page.locator(".daily-chart-tick")).toHaveText(["12-01*", "12-02*"]);
+    expect(await chartSeriesValues(page, "failed")).toEqual(["1", "0"]);
+    expect(await chartSeriesValues(page, "unknown")).toEqual(["0", "1"]);
+  });
+
   test("结束时间不晚于开始时间时拒绝查询", async ({ page }) => {
     await openModelUsage(page);
     await page.getByLabel("开始时间").fill("2026-12-02T00:00");
