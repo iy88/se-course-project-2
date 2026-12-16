@@ -3,6 +3,7 @@ package io.github.iy88.project2.course.publication;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.course.CoursePublicationService;
+import io.github.iy88.project2.course.CourseReceiptRecovery;
 import java.time.Clock;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.context.annotation.Bean;
@@ -39,7 +40,7 @@ class CoursePublicationConfiguration {
     @Bean
     CourseReceiptRecovery courseReceiptRecovery(CoursePublicationService publications,
             CoursePublicationRuntimeSettings settings) {
-        return new CourseReceiptRecovery(publications, settings);
+        return new CourseReceiptRecovery(publications, settings.receiptBatch());
     }
 
     private static CachingConnectionFactory rabbit(Environment environment) {

@@ -116,7 +116,9 @@ public class CoursePublicationService extends CourseSupport {
                 || "PUBLICATION_NOT_PENDING".equals(failureCode)) {
             markSuperseded(publication);
         } else {
-            publication.status = "FAILED";
+            // A business conflict or an unacceptable verification result terminalises the candidate:
+            // only resubmitting an edited draft can publish it, never another retry of this attempt.
+            publication.status = "INVALIDATED";
             publication.failureCode = failureCode;
             publication.updatedAt = now;
             repo.course(publication.courseId, true).ifPresent(course -> {

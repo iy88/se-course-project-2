@@ -289,9 +289,9 @@ class CourseReviewServiceTest {
                 assertThat(precheck.failureCode()).isNull();
             }
         });
-        for (String status : List.of("PENDING", "SUPERSEDED", "FAILED")) {
+        for (String status : List.of("PENDING", "INVALIDATED", "SUPERSEDED", "FAILED")) {
             publication.status = status;
-            if ("FAILED".equals(status)) {
+            if ("FAILED".equals(status) || "INVALIDATED".equals(status)) {
                 publication.failureCode = null;
             }
             List<CourseViews.Precheck> checks = service.detail(requestId).request().precheck();
@@ -301,6 +301,15 @@ class CourseReviewServiceTest {
                 assertThat(precheck.message()).isNotBlank().doesNotContain("INDEX_FAILED", "null");
             });
         }
+        publication.status = "INVALIDATED";
+        publication.failureCode = "BINDING_MATERIAL_NOT_AVAILABLE";
+        List<CourseViews.Precheck> invalidated = service.detail(requestId).request().precheck();
+        assertThat(invalidated).filteredOn(precheck -> "PUBLICATION_INVALIDATED".equals(precheck.code()))
+                .singleElement()
+                .satisfies(precheck -> {
+                    assertThat(precheck.failureCode()).isEqualTo("BINDING_MATERIAL_NOT_AVAILABLE");
+                    assertThat(precheck.message()).isNotBlank().doesNotContain("BINDING_MATERIAL_NOT_AVAILABLE");
+                });
     }
 
     @Test
@@ -322,6 +331,10 @@ class CourseReviewServiceTest {
         assertThatThrownBy(() -> service.retry(admin, contentId, "key"))
                 .isInstanceOfSatisfying(CourseFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("CANDIDATE_NOT_RETRYABLE"));
+        publication.status = "INVALIDATED";
+        assertThatThrownBy(() -> service.retry(admin, contentId, "key"))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("CANDIDATE_INVALIDATED"));
     }
 
     @Test

@@ -1,23 +1,28 @@
-package io.github.iy88.project2.course.publication;
+package io.github.iy88.project2.course;
 
 import io.github.iy88.project2.contracts.course.PublicationPort;
-import io.github.iy88.project2.course.CourseFailure;
-import io.github.iy88.project2.course.CoursePublicationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 
-/** Applies persisted search receipts in bounded per-candidate transactions without in-memory state. */
+/**
+ * Applies persisted search receipts in bounded per-candidate transactions without in-memory state.
+ * A provider post-commit wake drives the normal path; the periodic scan is only the recovery
+ * fallback for missed wakes and restarts.
+ */
 public class CourseReceiptRecovery {
     private static final Logger LOGGER = LoggerFactory.getLogger(CourseReceiptRecovery.class);
 
     private final CoursePublicationService publications;
-    private final CoursePublicationRuntimeSettings settings;
+    private final int batch;
 
-    public CourseReceiptRecovery(CoursePublicationService publications,
-            CoursePublicationRuntimeSettings settings) {
+    public CourseReceiptRecovery(CoursePublicationService publications, int batch) {
+        if (batch < 1 || batch > 1000) {
+            throw new IllegalArgumentException("Receipt scan batch must be between 1 and 1000");
+        }
         this.publications = publications;
-        this.settings = settings;
+        this.batch = batch;
     }
 
     @Scheduled(fixedDelayString = "#{@coursePublicationRuntimeSettings.receiptScanIntervalMs()}",
@@ -27,7 +32,19 @@ public class CourseReceiptRecovery {
     }
 
     public void recoverOnce() {
-        for (PublicationPort.Candidate candidate : publications.pendingReceiptCandidates(settings.receiptBatch())) {
+        for (PublicationPort.Candidate candidate : publications.pendingReceiptCandidates(batch)) {
+            recoverCandidate(candidate);
+        }
+    }
+
+    /**
+     * Applies a durable provider receipt after its post-commit wake. The listener replays the locked
+     * latest receipt inside the course transaction before changing any business state.
+     */
+    @EventListener
+    public void receiptAvailable(PublicationPort.ReceiptAvailable event) {
+        PublicationPort.Candidate candidate = event.candidate();
+        if (candidate.kind() == PublicationPort.Kind.COURSE) {
             recoverCandidate(candidate);
         }
     }

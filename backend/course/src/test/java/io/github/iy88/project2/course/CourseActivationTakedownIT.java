@@ -44,6 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
 class CourseActivationTakedownIT {
     private static final UUID MATERIAL_ID = UUID.fromString("00000000-0000-4000-8000-0000000000c1");
     private static final UUID LOGICAL_FILE_ID = UUID.fromString("00000000-0000-4000-8000-0000000000c2");
+    private static final UUID SECOND_MATERIAL_ID = UUID.fromString("00000000-0000-4000-8000-0000000000c3");
 
     @Test
     void serializesActivationAndMaterialTakedownInBothTransactionOrders() throws Exception {
@@ -104,6 +105,8 @@ class CourseActivationTakedownIT {
             activation.clearHold();
             runTakedownThenActivation(pool, jdbc, monitor, authoring, reviews, publication, activation, harness,
                     teacher, admin);
+            jdbc.update("UPDATE public.test_material SET available = true WHERE material_id = ?", MATERIAL_ID);
+            runInvalidatedUpdateKeepsPublishedVersion(jdbc, authoring, reviews, publication, teacher, admin);
         } finally {
             pool.shutdownNow();
         }
@@ -168,9 +171,85 @@ class CourseActivationTakedownIT {
         assertThat(column(jdbc, "current_published_content_id", pending.courseId())).isNull();
         assertThat(column(jdbc, "publication_status", pending.courseId())).isEqualTo("PENDING_PUBLICATION");
         assertThat(snapshotCount(jdbc, pending.courseId(), "FIRST_PUBLISH")).isZero();
-        assertThat(jdbc.queryForObject(
-                "SELECT status FROM public.course_publication WHERE content_id = ?", String.class,
-                pending.candidateId())).isEqualTo("PENDING");
+        assertThat(publicationStatus(jdbc, pending.candidateId())).isEqualTo("PENDING");
+        // The receipt recovery entry settles the business conflict instead of leaving the candidate pending.
+        var recovery = new CourseReceiptRecovery(publication, 10);
+        recovery.recoverOnce();
+        assertThat(publicationStatus(jdbc, pending.candidateId())).isEqualTo("INVALIDATED");
+        assertThat(publicationFailure(jdbc, pending.candidateId())).isEqualTo("BINDING_MATERIAL_NOT_AVAILABLE");
+        assertThat(column(jdbc, "current_published_content_id", pending.courseId())).isNull();
+        assertThat(column(jdbc, "publication_status", pending.courseId())).isEqualTo("FAILED");
+        assertThat(snapshotCount(jdbc, pending.courseId(), "FIRST_PUBLISH")).isZero();
+        // Replaying the wake and asking for a manual retry cannot publish the invalidated candidate again.
+        recovery.receiptAvailable(new PublicationPort.ReceiptAvailable(pending.execution().candidate()));
+        assertThat(publicationStatus(jdbc, pending.candidateId())).isEqualTo("INVALIDATED");
+        assertThatThrownBy(() -> reviews.retry(admin, pending.candidateId(), "retry-after-takedown"))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("CANDIDATE_INVALIDATED"));
+        assertThat(publicationStatus(jdbc, pending.candidateId())).isEqualTo("INVALIDATED");
+        assertThat(column(jdbc, "current_published_content_id", pending.courseId())).isNull();
+        assertThat(snapshotCount(jdbc, pending.courseId(), "FIRST_PUBLISH")).isZero();
+    }
+
+    private static void runInvalidatedUpdateKeepsPublishedVersion(JdbcTemplate jdbc,
+            CourseAuthoringService authoring, CourseReviewService reviews, CoursePublicationService publication,
+            CourseSupport.Actor teacher, CourseSupport.Actor admin) {
+        var first = prepareCandidate(authoring, reviews, jdbc, teacher, admin, "旧正式版保持");
+        assertThat(publication.applyLatestReceipt(first.execution().candidate())).isTrue();
+        assertThat(column(jdbc, "current_published_content_id", first.courseId())).isEqualTo(first.candidateId());
+        assertThat(column(jdbc, "publication_epoch", first.courseId())).isEqualTo(1L);
+
+        jdbc.update("INSERT INTO public.test_material (material_id, available) VALUES (?, true)", SECOND_MATERIAL_ID);
+        var draft = authoring.getDraft(teacher, first.courseId());
+        UUID sectionId = draft.chapters().getFirst().sections().getFirst().sectionId();
+        long revision = draft.draftRevision();
+        authoring.saveBindings(teacher, first.courseId(), new CourseAuthoringService.BindingsRequest(revision,
+                List.of(new CourseAuthoringService.BindingInput("SECTION", sectionId, MATERIAL_ID),
+                        new CourseAuthoringService.BindingInput("SECTION", sectionId, SECOND_MATERIAL_ID))));
+        var submitted = reviews.submit(teacher, first.courseId(),
+                new CourseReviewService.Submission("UPDATE_PUBLISH", revision + 1, "更新发布"));
+        var approved = reviews.decide(admin, submitted.requestId(),
+                new CourseReviewService.Decision("APPROVE", null, null, false, null));
+        UUID candidateId = approved.publishedContentId();
+        PublicationPort.Candidate candidate = candidate(jdbc, candidateId);
+
+        jdbc.update("UPDATE public.test_material SET available = false WHERE material_id = ?", SECOND_MATERIAL_ID);
+        var recovery = new CourseReceiptRecovery(publication, 10);
+        recovery.recoverOnce();
+
+        assertThat(publicationStatus(jdbc, candidateId)).isEqualTo("INVALIDATED");
+        assertThat(publicationFailure(jdbc, candidateId)).isEqualTo("BINDING_MATERIAL_NOT_AVAILABLE");
+        assertThat(column(jdbc, "current_published_content_id", first.courseId())).isEqualTo(first.candidateId());
+        assertThat(column(jdbc, "publication_epoch", first.courseId())).isEqualTo(1L);
+        assertThat(snapshotCount(jdbc, first.courseId(), "FIRST_PUBLISH")).isEqualTo(1);
+        assertThat(snapshotCount(jdbc, first.courseId(), "UPDATE_PUBLISH")).isZero();
+        recovery.receiptAvailable(new PublicationPort.ReceiptAvailable(candidate));
+        assertThatThrownBy(() -> reviews.retry(admin, candidateId, "retry-update-invalidated"))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("CANDIDATE_INVALIDATED"));
+        assertThat(publicationStatus(jdbc, candidateId)).isEqualTo("INVALIDATED");
+        assertThat(column(jdbc, "current_published_content_id", first.courseId())).isEqualTo(first.candidateId());
+        assertThat(column(jdbc, "publication_epoch", first.courseId())).isEqualTo(1L);
+        assertThat(snapshotCount(jdbc, first.courseId(), "UPDATE_PUBLISH")).isZero();
+    }
+
+    private static PublicationPort.Candidate candidate(JdbcTemplate jdbc, UUID contentId) {
+        Map<String, Object> row = jdbc.queryForMap("""
+                SELECT course_id, publication_epoch, input_digest FROM public.course_publication
+                WHERE content_id = ?
+                """, contentId);
+        return new PublicationPort.Candidate(PublicationPort.Kind.COURSE, (UUID) row.get("course_id"), contentId,
+                ((Number) row.get("publication_epoch")).longValue(), (String) row.get("input_digest"));
+    }
+
+    private static String publicationStatus(JdbcTemplate jdbc, UUID contentId) {
+        return jdbc.queryForObject("SELECT status FROM public.course_publication WHERE content_id = ?",
+                String.class, contentId);
+    }
+
+    private static String publicationFailure(JdbcTemplate jdbc, UUID contentId) {
+        return jdbc.queryForObject("SELECT failure_code FROM public.course_publication WHERE content_id = ?",
+                String.class, contentId);
     }
 
     private record PendingCourse(UUID courseId, UUID candidateId, PublicationPort.ExecutionKey execution) { }

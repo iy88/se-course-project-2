@@ -33,7 +33,7 @@ public class CoursePublicationMessaging implements AutoCloseable {
                         settings.publishConfirmTimeout()), new MessageEnvelopeCodec()), publishConnection);
     }
 
-    CoursePublicationMessaging(RuntimeStateStore runtime, Clock clock,
+    public CoursePublicationMessaging(RuntimeStateStore runtime, Clock clock,
             CoursePublicationRuntimeSettings settings, OutboxPublisher publisher,
             CachingConnectionFactory publishConnection) {
         this.runtime = runtime;

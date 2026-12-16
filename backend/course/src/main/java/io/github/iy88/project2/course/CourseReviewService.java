@@ -217,6 +217,10 @@ public class CourseReviewService extends CourseSupport {
         if ("SUPERSEDED".equals(publication.status)) {
             throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The candidate is superseded.");
         }
+        if ("INVALIDATED".equals(publication.status)) {
+            throw CourseFailure.conflict("CANDIDATE_INVALIDATED",
+                    "The candidate failed a business check and requires resubmission.");
+        }
         CourseEntity course = repo.course(publication.courseId, true).orElseThrow(() ->
                 CourseFailure.notFound("COURSE_NOT_FOUND", "Course not found."));
         if (course.publicationEpoch != publication.publicationEpoch) {
@@ -558,7 +562,10 @@ public class CourseReviewService extends CourseSupport {
         repo.publication(request.publicationContentId).ifPresent(publication -> {
             if ("FAILED".equals(publication.status)) {
                 prechecks.add(new CourseViews.Precheck("PUBLICATION_FAILED",
-                        "发布失败，管理员可重试同一候选。", publication.failureCode));
+                        "索引核验失败，管理员可重试同一候选。", publication.failureCode));
+            } else if ("INVALIDATED".equals(publication.status)) {
+                prechecks.add(new CourseViews.Precheck("PUBLICATION_INVALIDATED",
+                        "发布候选已失效，需要修改草稿后重新送审。", publication.failureCode));
             } else if ("PENDING".equals(publication.status)) {
                 prechecks.add(new CourseViews.Precheck("PUBLICATION_PENDING", "候选已批准，正在等待发布核验。"));
             } else if ("SUPERSEDED".equals(publication.status)) {

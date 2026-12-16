@@ -107,15 +107,25 @@ class CourseReceiptRecoveryIT {
         assertThatThrownBy(() -> publicationService.applyLatestReceipt(blocked))
                 .isInstanceOfSatisfying(CourseFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("BINDING_MATERIAL_NOT_AVAILABLE"));
-        assertThat(publicationService.settleActivationConflict(blocked, "BINDING_MATERIAL_NOT_AVAILABLE"))
-                .isTrue();
+        var recovery = new CourseReceiptRecovery(publicationService, 10);
+        recovery.recoverOnce();
         activation.reject = false;
-        assertThat(publicationStatus(jdbc, candidateB)).isEqualTo("FAILED");
+        assertThat(publicationStatus(jdbc, candidateB)).isEqualTo("INVALIDATED");
         assertThat(publicationFailure(jdbc, candidateB)).isEqualTo("BINDING_MATERIAL_NOT_AVAILABLE");
         assertThat(column(jdbc, "publication_status", courseB)).isEqualTo("FAILED");
+        assertThat(column(jdbc, "current_published_content_id", courseB)).isNull();
         assertThat(publicationService.pendingReceiptCandidates(10))
                 .extracting(PublicationPort.Candidate::candidateId).containsExactly(candidateA);
         assertCleanup(jdbc, b, "scope-b-conflict", 0L);
+        // Replaying the provider wake and retrying the invalidated candidate must not republish it.
+        recovery.receiptAvailable(new PublicationPort.ReceiptAvailable(b));
+        assertThat(publicationStatus(jdbc, candidateB)).isEqualTo("INVALIDATED");
+        assertThat(snapshotCount(jdbc, courseB, "FIRST_PUBLISH")).isZero();
+        assertThatThrownBy(() -> reviews.retry(admin, candidateB, "retry-invalidated"))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("CANDIDATE_INVALIDATED"));
+        assertThat(publicationStatus(jdbc, candidateB)).isEqualTo("INVALIDATED");
+        assertThat(column(jdbc, "current_published_content_id", courseB)).isNull();
 
         port.latest(a, receipt(a, 3, PublicationPort.Outcome.VERIFIED, "scope-a-3"));
         assertThat(publicationService.applyLatestReceipt(a)).isTrue();

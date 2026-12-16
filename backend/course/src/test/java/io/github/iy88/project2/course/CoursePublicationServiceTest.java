@@ -504,14 +504,14 @@ class CoursePublicationServiceTest {
     }
 
     @Test
-    void settleActivationConflictMarksFailedAndRetiresTheUnactivatedVerifiedScope() {
+    void settleActivationConflictInvalidatesTheCandidateAndRetiresTheUnactivatedVerifiedScope() {
         publication.inputDigest = "sha256:input";
         when(publications.lockLatestReceipt(candidate)).thenReturn(
                 publication(PublicationPort.Outcome.VERIFIED, null));
 
         assertThat(service.settleActivationConflict(candidate, "BINDING_MATERIAL_NOT_AVAILABLE")).isTrue();
 
-        assertThat(publication.status).isEqualTo("FAILED");
+        assertThat(publication.status).isEqualTo("INVALIDATED");
         assertThat(publication.failureCode).isEqualTo("BINDING_MATERIAL_NOT_AVAILABLE");
         assertThat(publication.receiptCheckedAt).isNotNull();
         assertThat(course.publicationStatus).isEqualTo("FAILED");
