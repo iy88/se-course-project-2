@@ -106,7 +106,7 @@ public final class SessionTestFixture implements AutoCloseable {
         admin.execute("CREATE ROLE " + role + " LOGIN PASSWORD '" + appPassword + "'");
         settings = new SessionSettings(clock, Duration.ofDays(30), Duration.ofDays(7), Duration.ofSeconds(60),
                 new EntryTokenCodec(randomKey()));
-        rateLimits = AccountRateLimitSettings.defaults();
+        rateLimits = AccountRateLimitSettings.from(RuntimeTestProperties.environment());
         crypto = accountLifecycle ? new AccountVerificationCrypto(randomKey()) : null;
         context = new AnnotationConfigApplicationContext();
         try {

@@ -88,6 +88,8 @@ public final class RabbitMqProvisioner {
         bindQueue("project2.task", "project2.task.material.extract", "material.extract");
         putQueue("project2.task.material.cleanup");
         bindQueue("project2.task", "project2.task.material.cleanup", "material.cleanup");
+        putQueue("project2.task.course.search");
+        bindQueue("project2.task", "project2.task.course.search", "course.search");
         putQueue("project2.task.qa.index.write");
         bindQueue("project2.task", "project2.task.qa.index.write", "qa.index.write");
         putQueue("project2.task.qa.index.cleanup");

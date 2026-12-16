@@ -10,14 +10,18 @@ import {
 } from "../identity";
 import { signOutErrorMessage } from "../messages";
 
+/** Identifies the sign-out mutation so searches can pause until navigation finishes. */
+export const signOutMutationKey = ["account", "sign-out"] as const;
+
 /** Owns the sign-out request and its confirmed/failed states for the shell. */
 export function useSignOut() {
   const router = useRouter();
   const queryClient = useQueryClient();
 
   const mutation = useMutation({
+    mutationKey: signOutMutationKey,
     mutationFn: () => api.account.signOut(),
-    onSuccess: () => {
+    onSuccess: async () => {
       const current = queryClient.getQueryData<Identity | null>(identityQueryKey);
       queryClient.setQueryData(identityQueryKey, null);
       clearProtectedCaches(queryClient);
@@ -25,7 +29,9 @@ export function useSignOut() {
       if (current) {
         publishIdentityEvent({ type: "signed-out", issuedAt: current.session.issuedAt });
       }
-      void router.navigate({ to: "/" });
+      // Stay pending until the public page is on screen, so no search starts for the cleared
+      // identity on the way out.
+      await router.navigate({ to: "/" });
     },
     onError: (failure) => {
       // A failed sign-out is not reported as success: the identity stays until the server answers.

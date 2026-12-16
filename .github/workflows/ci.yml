@@ -65,6 +65,7 @@ jobs:
         image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
         env:
           ELASTIC_PASSWORD: project2-ci-elastic
+          ES_SETTING_CLUSTER_NAME: search-rollover-local
           ES_SETTING_DISCOVERY_TYPE: single-node
           ES_SETTING_XPACK_SECURITY_ENABLED: "true"
           ES_SETTING_XPACK_SECURITY_AUTOCONFIGURATION_ENABLED: "false"
@@ -91,6 +92,14 @@ jobs:
         run: bash quality/prepare_ci_services.sh
       - name: Run unit and integration tests
         env:
+          I02_PG_TEST_URL: jdbc:postgresql://127.0.0.1:5432/issue81_scope_it
+          I02_PG_TEST_USERNAME: postgres
+          I02_PG_TEST_PASSWORD: ci-postgres
+          I02_GENERATION_CLEANUP_TEST_URL: jdbc:postgresql://127.0.0.1:5432/issue81_generation_it
+          I02_GENERATION_CLEANUP_TEST_USERNAME: postgres
+          I02_GENERATION_CLEANUP_TEST_PASSWORD: ci-postgres
+          I02_REDIS_TEST_URL: redis://127.0.0.1:6379/0
+          SEARCH_ROLLOVER_TEST_URL: http://127.0.0.1:9200
           SK07_ES_TEST_URL: http://127.0.0.1:9200
           SK07_ES_TEST_USERNAME: elastic
           SK07_ES_TEST_PASSWORD: project2-ci-elastic

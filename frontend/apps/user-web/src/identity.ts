@@ -165,9 +165,37 @@ export function useIdentity() {
 
 const protectedQueryRoot = "protected";
 
-/** Drops every cached view that was loaded with the signed-in identity. */
+/**
+ * Drops every cached view that was loaded with the signed-in identity, together with the public
+ * course search results. Search results are scoped to the identity and filters that produced them,
+ * so they must not survive a session change in this tab.
+ */
 export function clearProtectedCaches(queryClient: QueryClient) {
   queryClient.removeQueries({ queryKey: [protectedQueryRoot] });
+  queryClient.removeQueries({ queryKey: ["public", "course-search"] });
+  queryClient.removeQueries({ queryKey: ["public", "course-directory"] });
+}
+
+/**
+ * Key of a query whose data belongs to one signed-in session. The account and the issue time of
+ * its session are part of the key, so the data never reaches another session, and
+ * `clearProtectedCaches` removes it.
+ */
+export function protectedQueryKey(identity: Identity, ...key: readonly unknown[]): unknown[] {
+  return [protectedQueryRoot, identity.accountId, identity.session.issuedAt, ...key];
+}
+
+/** True when both identities are the same account of the same session. */
+export function sameSession(
+  left: Identity | null | undefined,
+  right: Identity | null | undefined,
+): boolean {
+  return (
+    left != null &&
+    right != null &&
+    left.accountId === right.accountId &&
+    left.session.issuedAt === right.session.issuedAt
+  );
 }
 
 export type IdentityEvent = { type: "signed-in" | "signed-out"; issuedAt: string };

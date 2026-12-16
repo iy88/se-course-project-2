@@ -2,6 +2,12 @@ import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import {
+  createDiscoveryDouble,
+  cataloguePages,
+  pagedCatalogue,
+  pagedKeyword,
+} from "./support/fake-discovery-api.mjs";
 import { accountMenuTrigger, openAccountMenu } from "./support/session.mjs";
 
 // Review evidence only: the PNG files stay in the git-ignored test-results directory.
@@ -19,6 +25,13 @@ async function capture(page, name, viewport = desktop, fullPage = true) {
   });
 }
 
+function renamedCatalogue(length, suffix) {
+  return cataloguePages(length).map((item, index) => ({
+    ...item,
+    name: `${pagedKeyword}${suffix} ${index + 1}`,
+  }));
+}
+
 async function signIn(page, email) {
   await page.goto("/login");
   await page.getByLabel("邮箱").fill(email);
@@ -28,6 +41,11 @@ async function signIn(page, email) {
 
 test.beforeAll(() => {
   rmSync(outputDirectory, { recursive: true, force: true });
+});
+
+test.beforeEach(async ({ page }) => {
+  const discovery = createDiscoveryDouble();
+  await discovery.attach(page);
 });
 
 test("captures the public entry and the sign-in states", async ({ page }) => {
@@ -190,3 +208,177 @@ test("captures the pending identity and both identity failure surfaces", async (
   await capture(page, "18-protected-identity-unavailable");
   await other.close();
 });
+
+test("captures discovery, explore results and failure states", async ({ page }) => {
+  const account = createAccountDouble();
+  const discovery = createDiscoveryDouble();
+  await account.attach(page);
+  await discovery.attach(page);
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "发现课程" })).toBeVisible();
+  await capture(page, "25-home-discovery");
+  await capture(page, "25-home-discovery-narrow", narrow);
+  await page.setViewportSize(desktop);
+
+  await page.goto("/courses");
+  await page.locator("#course-search-input").fill("图");
+  await page.locator(".course-search-form").getByRole("button", { name: "搜索" }).click();
+  await expect(page.locator(".course-card")).toHaveCount(1);
+  await capture(page, "26-explore-results");
+  await capture(page, "27-explore-results-narrow", narrow);
+
+  await page.locator("#course-search-input").fill("无结果");
+  await page.locator(".course-search-form").getByRole("button", { name: "搜索" }).click();
+  await expect(page.getByText("没有找到符合条件的课程。")).toBeVisible();
+  await page.setViewportSize(desktop);
+  await capture(page, "28-explore-empty");
+
+  discovery.failSearch();
+  await page.locator("#course-search-input").fill("网络");
+  await page.locator(".course-search-form").getByRole("button", { name: "搜索" }).click();
+  await expect(page.getByRole("alert")).toContainText("暂时无法加载课程");
+  await capture(page, "29-explore-failure");
+
+  discovery.clearFailures();
+  account.signInAs("student@example.test");
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "学习空间" })).toBeVisible();
+  await capture(page, "30-dashboard-discovery");
+  await capture(page, "31-dashboard-discovery-narrow", narrow);
+});
+
+test("captures public tag paging, recovery and authorized results", async ({ page }) => {
+  const account = createAccountDouble();
+  const discovery = createDiscoveryDouble();
+  await account.attach(page);
+  await discovery.attach(page);
+  discovery.failTags();
+  await page.goto("/courses");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("暂时无法加载标签");
+  await expect(page.locator(".course-card")).toHaveCount(7);
+  await capture(page, "32-tags-failure");
+  discovery.clearFailures();
+  await alert.getByRole("button", { name: "重试" }).click();
+  await page.getByRole("button", { name: "加载更多标签" }).click();
+  await expect(page.getByRole("button", { name: "编译技术" })).toBeVisible();
+  await capture(page, "33-tags-recovered");
+  await page.getByRole("button", { name: "数据结构与算法" }).click();
+  await expect(page).toHaveURL(/tagIds=/);
+  await expect(page.locator(".course-card")).toHaveCount(2);
+  await capture(page, "34-tags-selected-narrow", narrow);
+  account.signInAs("student@example.test");
+  await page.goto("/courses?keyword=" + encodeURIComponent("资料"));
+  await expect(page.getByText("讲义中的关键段落").first()).toBeVisible();
+  await capture(page, "35-material-results");
+  await capture(page, "36-material-results-narrow", narrow);
+});
+
+test("captures selected Explore category and tags at both widths", async ({ page }) => {
+  await createAccountDouble().attach(page);
+  await createDiscoveryDouble().attach(page);
+  await page.goto("/courses");
+  await page.getByRole("button", { name: "计算机科学", exact: true }).click();
+  await expect(page).toHaveURL(/category=/);
+  await page.getByRole("button", { name: "数据结构与算法", exact: true }).click();
+  await expect(page).toHaveURL(/tagIds=/);
+  await expect(page.locator(".course-card").first()).toBeVisible();
+  await capture(page, "37-explore-selected");
+  await capture(page, "38-explore-selected-narrow", narrow);
+});
+
+test("captures a signed-in search before and after paging and a filter change", async ({
+  page,
+}) => {
+  const account = createAccountDouble();
+  account.signInAs("student@example.test");
+  await account.attach(page);
+  await createDiscoveryDouble({ catalogue: pagedCatalogue }).attach(page);
+
+  await page.goto(`/courses?keyword=${encodeURIComponent(pagedKeyword)}`);
+  await expect(page.locator(".course-card")).toHaveCount(12);
+  await expect(page.locator(".search-summary")).toContainText("可翻 14 门课程");
+  await capture(page, "39-search-signed-in-page-1");
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("2");
+  await capture(page, "40-search-signed-in-page-2");
+
+  // A new filter starts at the first page.
+  await page.locator(".filter-options").getByRole("button", { name: "数学基础" }).click();
+  await expect(page.locator(".course-card")).toHaveCount(9);
+  await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("1");
+  await capture(page, "41-search-filter-changed");
+  await capture(page, "42-search-filter-changed-narrow", narrow);
+});
+
+test("captures five course page shortcuts", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  await createDiscoveryDouble({ catalogue: cataloguePages(65) }).attach(page);
+  await page.goto(`/courses?keyword=${encodeURIComponent(pagedKeyword)}`);
+  await page.getByRole("button", { name: "第 3 页" }).click();
+  await expect(page.getByRole("button", { name: "第 5 页" })).toBeVisible();
+  await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("3");
+  await capture(page, "43-course-pages");
+  await capture(page, "44-course-pages-narrow", narrow);
+});
+
+for (const signedIn of [true, false]) {
+  const visitor = signedIn ? "signed-in" : "anonymous";
+  test(`captures the index version reset and an expired ranking for ${visitor}`, async ({
+    page,
+  }) => {
+    const account = createAccountDouble();
+    if (signedIn) account.signInAs("student@example.test");
+    await account.attach(page);
+    const discovery = createDiscoveryDouble({ catalogue: cataloguePages(65) });
+    await discovery.attach(page);
+
+    await page.goto(`/courses?keyword=${encodeURIComponent(pagedKeyword)}`);
+    const cards = page.locator(".course-card");
+    const currentPage = page.locator('.search-pagination [aria-current="page"]');
+    const firstTitle = page.locator(".course-card-title").first();
+    await expect(cards).toHaveCount(12);
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(currentPage).toHaveText("2");
+
+    // A stale page request returns page 1 of a new same-generation revision that another user
+    // already cached. The page and its range follow that response without a second request.
+    discovery.reindex(renamedCatalogue(30, "新版"), { warm: true });
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(currentPage).toHaveText("1");
+    await expect(page.locator(".search-summary")).toContainText("可翻 30 门课程");
+    await expect(firstTitle).toHaveText("应用统计新版 1");
+    await expect(page.getByText("搜索结果已更新，已返回第 1 页")).toBeVisible();
+    await capture(page, `45-search-reindexed-page-1-${visitor}`);
+    await capture(page, `45-search-reindexed-page-1-${visitor}-narrow`, narrow);
+
+    await page.setViewportSize(desktop);
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(currentPage).toHaveText("2");
+    await expect(firstTitle).toHaveText("应用统计新版 13");
+    await capture(page, `46-search-reindexed-page-2-${visitor}`);
+
+    // An expired cache at the same version keeps the requested page and rebuilds it in one call.
+    discovery.expireSearches(renamedCatalogue(65, "过期后"));
+    await page.getByRole("button", { name: "第 3 页" }).click();
+    await expect(currentPage).toHaveText("3");
+    await expect(firstTitle).toHaveText("应用统计过期后 25");
+    await capture(page, `47-search-expired-page-3-${visitor}`);
+    await capture(page, `47-search-expired-page-3-${visitor}-narrow`, narrow);
+
+    await page.setViewportSize(desktop);
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(currentPage).toHaveText("4");
+    await expect(firstTitle).toHaveText("应用统计过期后 37");
+    await capture(page, `48-search-expired-page-4-${visitor}`);
+
+    discovery.reindex([], { warm: true });
+    await page.getByRole("button", { name: "上一页" }).click();
+    await expect(page.getByText("搜索结果已更新，已返回第 1 页")).toBeVisible();
+    await expect(page.getByText("没有找到符合条件的课程。")).toBeVisible();
+    await capture(page, `49-search-reindexed-empty-${visitor}`);
+    await capture(page, `49-search-reindexed-empty-${visitor}-narrow`, narrow);
+  });
+}

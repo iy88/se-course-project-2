@@ -189,7 +189,7 @@
       ]
     },
     "adminModelDailyUsage": {
-      "bucketFrom": "2026-12-05T12:00:00Z",
+      "bucketFrom": "2026-12-05T16:00:00Z",
       "bucketTo": "2026-12-06T00:00:00Z",
       "prepared": 0,
       "calls": 1,
@@ -198,9 +198,9 @@
       "unknown": 0,
       "retried": 0,
       "unknownUsage": 1,
-      "tokensIn": null,
-      "tokensOut": null,
-      "totalTokens": null
+      "tokensIn": 0,
+      "tokensOut": 0,
+      "totalTokens": 0
     },
     "publicTagRename": {
       "proposedName": "机器学习基础",

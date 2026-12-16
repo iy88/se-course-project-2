@@ -16,8 +16,7 @@ final class ApplicationEnvFile {
 
     private static final List<String> MAINTENANCE_KEYS = List.of(
             "DATABASE_OWNER_USERNAME", "DATABASE_OWNER_PASSWORD",
-            "RABBITMQ_MANAGEMENT_URL", "RABBITMQ_ADMIN_USERNAME", "RABBITMQ_ADMIN_PASSWORD",
-            "ELASTICSEARCH_RESET_INDEX_PREFIX");
+            "RABBITMQ_MANAGEMENT_URL", "RABBITMQ_ADMIN_USERNAME", "RABBITMQ_ADMIN_PASSWORD");
 
     private final Properties settings;
     private final String mode;

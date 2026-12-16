@@ -1,0 +1,199 @@
+package io.github.iy88.project2.search;
+
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
+import io.github.iy88.project2.contracts.course.LearningPorts;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.llm.DashScopeTextEmbeddingModel;
+import io.github.iy88.project2.llm.TextEmbeddingModel;
+import io.github.iy88.project2.search.admission.EmbeddingAdmissionSettings;
+import io.github.iy88.project2.search.admission.RedisEmbeddingAdmission;
+import io.github.iy88.project2.search.embedding.EmbeddingService;
+import io.github.iy88.project2.search.embedding.EmbeddingSettings;
+import io.github.iy88.project2.search.embedding.JpaModelCallRepository;
+import io.github.iy88.project2.search.embedding.ModelCallRepository;
+import io.github.iy88.project2.search.embedding.ModelUsageService;
+import io.github.iy88.project2.search.index.GenerationRollover;
+import io.github.iy88.project2.search.index.GenerationRolloverStore;
+import io.github.iy88.project2.search.index.IndexExecutionStore;
+import io.github.iy88.project2.search.index.IndexExecutor;
+import io.github.iy88.project2.search.index.IndexGenerationStore;
+import io.github.iy88.project2.search.index.IndexWorkScheduler;
+import io.github.iy88.project2.search.index.IndexWorker;
+import io.github.iy88.project2.search.index.ProjectionWriter;
+import io.github.iy88.project2.search.index.SnapshotStore;
+import io.github.iy88.project2.search.query.CourseDiscoveryService;
+import io.github.iy88.project2.search.query.CourseSearchService;
+import io.github.iy88.project2.search.query.RedisSearchSnapshotStore;
+import io.github.iy88.project2.search.query.SearchSnapshotStore;
+import io.lettuce.core.api.StatefulRedisConnection;
+import java.time.Clock;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+
+@Configuration(proxyBeanMethods = false)
+public class SearchInfrastructureConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean(Clock.class)
+    Clock searchClock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ModelCallRepository.class)
+    ModelCallRepository modelCallRepository(jakarta.persistence.EntityManager entities) {
+        return new JpaModelCallRepository(entities);
+    }
+
+    @Bean
+    ModelUsageService modelUsageService(ModelCallRepository repository) {
+        return new ModelUsageService(repository);
+    }
+
+    @Bean
+    IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime,
+            IndexWorkScheduler scheduler, ApplicationEventPublisher events) {
+        return new IndexExecutionStore(jdbc, clock, runtime, scheduler, events);
+    }
+
+    @Bean(destroyMethod = "close")
+    IndexWorkScheduler indexWorkScheduler(Clock clock) {
+        return new IndexWorkScheduler(clock);
+    }
+
+    @Bean
+    IndexGenerationStore indexGenerationStore(JdbcTemplate jdbc) {
+        return new IndexGenerationStore(jdbc);
+    }
+
+    @Bean
+    SnapshotStore snapshotStore(JdbcTemplate jdbc) {
+        return new SnapshotStore(jdbc);
+    }
+
+    @Bean
+    ProjectionWriter projectionWriter(SearchProjection projection) {
+        return new ProjectionWriter(projection);
+    }
+
+    @Bean
+    IndexExecutor indexExecutor(ObjectProvider<CoursePorts> courses, ObjectProvider<MaterialPorts> materials,
+            ObjectProvider<EmbeddingService> embeddings, IndexGenerationStore generations,
+            SnapshotStore snapshots, ProjectionWriter writer, IndexExecutionStore store) {
+        return new IndexExecutor(courses, materials, embeddings, generations, snapshots, writer, store);
+    }
+
+    @Bean
+    ThreadPoolTaskScheduler generationScheduler() {
+        var scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setThreadNamePrefix("search-generation-");
+        return scheduler;
+    }
+
+    @Bean
+    GenerationRolloverStore generationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations,
+            RuntimeStateStore runtime) {
+        return new GenerationRolloverStore(jdbc, generations, runtime);
+    }
+
+    @Bean
+    GenerationRollover generationRollover(JdbcTemplate jdbc, GenerationRolloverStore store,
+            IndexGenerationStore generations, IndexExecutor executor, SearchProjection projection,
+            EmbeddingService embeddings, RuntimeStateStore runtime) {
+        return new GenerationRollover(jdbc, store, generations, executor, projection, embeddings, runtime);
+    }
+
+    @Bean
+    IndexWorker indexWorker(IndexExecutionStore store, IndexExecutor executor,
+            ObjectProvider<SearchProjection> projections, IndexGenerationStore generations,
+            IndexWorkScheduler scheduler, Clock clock) {
+        return new IndexWorker(store, executor, projections, generations, scheduler, clock);
+    }
+
+    @Bean
+    CourseSearchService courseSearchService(ObjectProvider<CoursePorts> courses,
+            ObjectProvider<MaterialPorts> materials, EmbeddingService embeddings,
+            SearchProjection projection, IndexExecutionStore scopes,
+            IndexGenerationStore generations, SearchSnapshotStore snapshots) {
+        return new CourseSearchService(courses.getIfAvailable(), materials.getIfAvailable(),
+                embeddings, projection, scopes, generations, snapshots, scopes::indexRevision);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(SearchSnapshotStore.class)
+    SearchSnapshotStore searchSnapshotStore(StatefulRedisConnection<String, String> connection,
+            Environment environment) {
+        return new RedisSearchSnapshotStore(connection.sync(), required(environment, "REDIS_NAMESPACE"));
+    }
+
+    @Bean
+    CourseDiscoveryService courseDiscoveryService(ObjectProvider<CoursePorts> courses,
+            ObjectProvider<LearningPorts.CourseCounts> counts) {
+        return new CourseDiscoveryService(courses.getIfAvailable(), counts.getIfAvailable());
+    }
+
+    @Bean
+    EmbeddingSettings embeddingSettings(Environment environment) {
+        int dimensions = integer(environment, "EMBEDDING_DIMENSIONS");
+        int timeout = integer(environment, "EMBEDDING_CALL_TIMEOUT_MS");
+        return EmbeddingSettings.derive(required(environment, "DASHSCOPE_EMBEDDING_MODEL"), dimensions, timeout,
+                required(environment, "ELASTICSEARCH_INDEX_PREFIX"));
+    }
+
+    @Bean
+    TextEmbeddingModel textEmbeddingModel(Environment environment, EmbeddingSettings settings) {
+        return new DashScopeTextEmbeddingModel(required(environment, "DASHSCOPE_BASE_URL"),
+                required(environment, "DASHSCOPE_API_KEY"), settings.callTimeoutMillis());
+    }
+
+    @Bean
+    EmbeddingAdmissionPort embeddingAdmission(EmbeddingSettings settings,
+            StatefulRedisConnection<String, String> connection, Environment environment) {
+        String namespace = required(environment, "REDIS_NAMESPACE");
+        var admission = new EmbeddingAdmissionSettings(required(environment, "EMBEDDING_QUOTA_GROUP"),
+                integer(environment, "EMBEDDING_REQUESTS_PER_MINUTE"),
+                longInteger(environment, "EMBEDDING_INPUT_UNITS_PER_MINUTE"),
+                integer(environment, "EMBEDDING_MAX_IN_FLIGHT"), settings.callTimeoutMillis());
+        return new RedisEmbeddingAdmission(connection.sync(), namespace, admission);
+    }
+
+    @Bean
+    EmbeddingService embeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
+            ModelCallRepository calls, EmbeddingSettings settings, Clock clock) {
+        return new EmbeddingService(model, admission, calls, settings, clock);
+    }
+
+    private static String required(Environment environment, String key) {
+        String value = environment.getProperty(key);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(key + " must be configured");
+        }
+        return value;
+    }
+
+    private static int integer(Environment environment, String key) {
+        String value = required(environment, key);
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException failure) {
+            throw new IllegalArgumentException(key + " must be an integer", failure);
+        }
+    }
+
+    private static long longInteger(Environment environment, String key) {
+        String value = required(environment, key);
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException failure) {
+            throw new IllegalArgumentException(key + " must be an integer", failure);
+        }
+    }
+}

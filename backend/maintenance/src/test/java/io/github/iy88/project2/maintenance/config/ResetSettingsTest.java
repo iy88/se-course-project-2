@@ -15,7 +15,7 @@ class ResetSettingsTest {
     private static final String SEARCH = """
             ELASTICSEARCH_URL=http://127.0.0.1:19287
             ELASTICSEARCH_TIMEOUT_MS=3000
-            ELASTICSEARCH_RESET_INDEX_PREFIX=rag-chunks-gdev-
+            ELASTICSEARCH_INDEX_PREFIX=rag-chunks-gdev-
             """;
 
     @TempDir

@@ -1659,7 +1659,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Public course search */
+        /**
+         * Public course search
+         * @description Blank keyword uses cursor/limit and returns items and optional nextCursor. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. PostgreSQL supplies the current index revision and model generation on every request. A matching Redis ranking is sliced directly and its 300-second TTL is renewed. A miss rebuilds a verified ranking of at most 100 distinct courses. Only a matching request version preserves the requested page, even on a cache miss. Otherwise use the returned first page without another request.
+         */
         get: operations["searchPublicCourses"];
         put?: never;
         post?: never;
@@ -1676,7 +1679,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** C-02 session course search */
+        /**
+         * C-02 session course search
+         * @description Blank keyword keeps session page/size browsing. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. PostgreSQL supplies the current index revision and model generation on every request. A matching Redis ranking is sliced directly and its 300-second TTL is renewed. A miss rebuilds a verified ranking of at most 100 distinct courses. Only a matching request version preserves the requested page, even on a cache miss. Otherwise use the returned first page without another request.
+         */
         get: operations["searchCourses"];
         put?: never;
         /** C-01 create course draft */
@@ -2575,9 +2581,9 @@ export interface components {
             failed: number;
             unknown: number;
             retried: number;
-            tokensIn: number | null;
-            tokensOut: number | null;
-            totalTokens: number | null;
+            tokensIn: number;
+            tokensOut: number;
+            totalTokens: number;
             unknownUsage: number;
         };
         ContentAccountSummary: {
@@ -3392,6 +3398,11 @@ export interface components {
                 excerpt: string;
             };
         };
+        /**
+         * @description MISSING_INDEX_VERSION starts at page 1, including first requests. INDEX_VERSION_CHANGED restarts at page 1 and notifies the user. Omitted on matching versions and directory pages.
+         * @enum {string}
+         */
+        CoursePageResetReason: "MISSING_INDEX_VERSION" | "INDEX_VERSION_CHANGED";
         CourseSearchResult: {
             /** Format: uuid */
             courseId: string;
@@ -7242,8 +7253,14 @@ export interface operations {
                 cursor?: string;
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 limit?: components["parameters"]["PageItemLimit"];
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
             };
-            header?: never;
+            header?: {
+                /** @description For a keyword search, repeat the previous indexVersion for the same query and audience to request another page. A missing or stale version always returns page 1 with the requested size, current indexVersion and pageResetReason. Ignored for directory browsing. */
+                "X-Course-Index-Version"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7259,10 +7276,20 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["PublicCourse"][];
                         nextCursor?: string;
+                    } | {
+                        items: components["schemas"]["PublicCourse"][];
+                        page: number;
+                        size: number;
+                        /** @description Number of distinct courses in the pageable Top 100 ranking, not the corpus hit count. */
+                        total: number;
+                        hasNext: boolean;
+                        /** @description Opaque index version for keyword paging. */
+                        indexVersion: string;
+                        pageResetReason?: components["schemas"]["CoursePageResetReason"];
                     };
                 };
             };
-            /** @description Invalid request */
+            /** @description INVALID_REQUEST for incompatible paging modes, malformed parameters, or an out-of-range page with a matching index version. An empty ranking permits page 1 only. */
             400: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7272,7 +7299,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Required search dependency unavailable */
+            /** @description COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking. */
             500: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7295,7 +7322,10 @@ export interface operations {
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
             };
-            header?: never;
+            header?: {
+                /** @description For a keyword search, repeat the previous indexVersion for the same query and audience to request another page. A missing or stale version always returns page 1 with the requested size, current indexVersion and pageResetReason. Ignored for directory browsing. */
+                "X-Course-Index-Version"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7312,12 +7342,16 @@ export interface operations {
                         items: components["schemas"]["CourseSearchResult"][];
                         page: number;
                         size: number;
+                        /** @description Number of directory entries for blank keywords, or the number of ranked courses available for paging (at most 100) for keyword searches. */
                         total: number;
                         hasNext: boolean;
+                        /** @description Opaque index version for keyword paging. Omitted for directory browsing. */
+                        indexVersion?: string;
+                        pageResetReason?: components["schemas"]["CoursePageResetReason"];
                     };
                 };
             };
-            /** @description Invalid request */
+            /** @description INVALID_REQUEST for incompatible paging modes, malformed parameters, or an out-of-range page with a matching index version. An empty ranking permits page 1 only. */
             400: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7328,7 +7362,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Required search dependency unavailable */
+            /** @description COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking. */
             500: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7982,7 +8016,7 @@ export interface operations {
                 model?: string;
                 purpose?: components["schemas"]["ModelCallPurpose"];
                 outcome?: components["schemas"]["ModelCallOutcome"];
-                /** @description Include UTC daily buckets for the same filter. Maximum interval for this option is 31 days. */
+                /** @description Include Asia/Shanghai daily buckets for the same filter. Only days with matching facts are returned and bucket bounds are clipped to the filter. Maximum interval for this option is 31 days. */
                 includeDaily?: boolean;
             };
             header?: never;
@@ -8005,9 +8039,9 @@ export interface operations {
                         failed: number;
                         unknown: number;
                         retried: number;
-                        tokensIn: number | null;
-                        tokensOut: number | null;
-                        totalTokens: number | null;
+                        tokensIn: number;
+                        tokensOut: number;
+                        totalTokens: number;
                         unknownUsage: number;
                         byModel: {
                             provider: string;
@@ -8018,13 +8052,14 @@ export interface operations {
                             failed: number;
                             unknown: number;
                             retried: number;
-                            tokensIn: number | null;
-                            tokensOut: number | null;
-                            totalTokens: number | null;
+                            tokensIn: number;
+                            tokensOut: number;
+                            totalTokens: number;
                             unknownUsage: number;
                         }[];
                         /** Format: date-time */
                         asOf: string;
+                        /** @description Only days with matching facts; bucket bounds are clipped to the filter. */
                         daily?: components["schemas"]["AdminModelDailyUsage"][];
                     };
                 };

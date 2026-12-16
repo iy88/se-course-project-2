@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.13
-Version-Datetime: 2026-12-09T23:21:00+08:00
+Version: 0.1.17
+Version-Datetime: 2026-12-13T16:07:39+08:00
 -->
 
 # 课程模块接口契约
@@ -36,14 +36,26 @@ Version-Datetime: 2026-12-09T23:21:00+08:00
 
 `pendingTransfer` 只显示当前有效待确认请求，字段为 `transferId`、发起人、受邀人和发起时间；资格变化时立即移除接受入口。事项状态冲突返回 `MAINTENANCE_ITEM_CONFLICT`，当前修订不符返回 `MAINTENANCE_REVISION_CONFLICT`，重复键负载冲突返回 `IDEMPOTENCY_CONFLICT`，目标失格沿用 `MAINTAINER_INELIGIBLE`。
 
-C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合检索设计](../key-designs/课程与关联资料混合检索.md)返回当前课程、章／节或关联可用资料的命中；独立匿名端点只召回公开摘要及章／节标题，返回[公开课程信息和公开命中摘要](../key-designs/课程分类与公开发现.md#公开读边界)。匿名端点命名及 OpenAPI 字段定义另行对齐，不放宽 C-02。首页「课程发现」与 Dashboard 卡片批量附带 ST-02 的课程汇总，匿名首页仅投影 `accessSummary.studentCount`（统计不可用则省略），不返回节／资料统计或个人记录，ST-02 本身仍需登录。
+### 关键词分页
+
+匿名 `GET /public/courses` 和登录 `GET /courses` 的非空关键词查询均重传关键词、分类、标签和 `page,size`。响应为 `{items,page,size,total,hasNext,indexVersion,pageResetReason?}`。每次沿用请求的合法 `size`，受全局分页上限约束。`total` 是排名可翻的去重课程数，最多 100，不是全库计数。`indexVersion` 是不透明的当前索引版本，不能代替身份凭据。
+
+| 同一查询的请求头 `X-Course-Index-Version` | 实际响应页及原因 | 客户端 |
+|---|---|---|
+| 缺失或空白 | 始终第 1 页，`MISSING_INDEX_VERSION`，包括首搜已传第 1 页 | 保存当次版本；普通首搜不弹更新提示 |
+| 与 PostgreSQL 当前版本不同 | 始终第 1 页，`INDEX_VERSION_CHANGED`，即使他人已回填新版排名 | 使用同次响应更新列表、页码、高亮和版本，显示「搜索结果已更新，已返回第 1 页」；空结果也提示，不补发请求 |
+| 与当前版本一致 | 返回请求页，不含 `pageResetReason`；缓存未命中或过期时同次重建并切页 | 后续翻页带回上次响应的版本 |
+
+先校验参数，再根据版本决定实际页，最后按排名判断越界。非法参数或同版越界返回 400 `INVALID_REQUEST`；空排名只接受实际第 1 页。Redis 或必要依赖失败、有限重试仍不一致返回 500 `COURSE_SEARCH_UNAVAILABLE`。空关键词忽略版本头，匿名目录用 `cursor/limit`，登录目录用 `page/size`，不返回版本和重置原因。
+
+C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合检索设计](../key-designs/课程与关联资料混合检索.md)返回当前课程、章／节或关联可用资料的命中；独立匿名端点只召回公开摘要及章／节标题，返回[公开课程信息和公开命中摘要](../key-designs/课程分类与公开发现.md#公开读边界)。匿名端点为 `GET /public/courses`。首页「课程发现」与 Dashboard 卡片批量附带 ST-02 的课程汇总，匿名首页仅投影 `accessSummary.studentCount`（统计不可用则省略），不返回节／资料统计或个人记录，ST-02 本身仍需登录。
 
 ## 接口清单
 
 | 编号 | 方法 与路径 | 调用者及权限 | 请求 | 成功响应 | 失败 | 并发与幂等 | 事务 | 测试 |
 |---|---|---|---|---|---|---|---|---|
 | C-01 | `POST /courses` | 获批教师、管理员 | `{name,intro?}` | 201 `{courseId,draftRevision}` | 401、403（待批教师／学生）、409 | 每次创建产生新课程，不支持重放去重 | 插 `course` + `course_maintainer` + `DRAFT` 内容 | TC-01 |
-| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | 分页、`keyword?`、分类／标签筛选 | 200 课程摘要；空关键词按发布时间，关键词按混合排名，附已授权的命中摘要；每课一条 | 401；关键词检索依赖失败返回 500 `COURSE_SEARCH_UNAVAILABLE` | 只读 | 无 | TC-02、TC-28 |
+| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | [分页及可选版本头](#关键词分页)、`keyword?`、分类／标签筛选 | 200 课程摘要；空关键词按发布时间，关键词按混合排名，附已授权的命中摘要；每课一条 | 400 越界或参数错误；401；关键词检索依赖失败返回 500 `COURSE_SEARCH_UNAVAILABLE` | 只读 | 无 | TC-02、TC-28 |
 | C-03 | `GET /courses/{courseId}` | 学生；教师／管理员 | `materialType?`、`page`、`size` | 200 `CourseStudentView`，资料按 `bindingCreatedAt ASC, bindingId ASC` | 401、404（未开放或不存在） | 只读 | 无 | TC-02 |
 | C-04 | `GET /courses/{courseId}/sections/{sectionId}` | 学生；教师／管理员 | 无 | 200 `CourseSectionStudentView`，资料同 C-03 排序 | 401、404 | 只读 | 无 | TC-02 |
 | C-05 | `GET /courses/{courseId}/draft` | 当前维护教师、管理员 | 无 | 200 `CourseDraftView` | 401、403、404 | 只读 | 无 | TC-03 |

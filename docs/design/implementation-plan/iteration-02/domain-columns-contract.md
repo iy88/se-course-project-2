@@ -12,7 +12,7 @@
 
 - `search_index_attempt` 延用登记键 `(kind,subject_id,candidate_id,publication_epoch,attempt)`；全部 UUID 身份中 kind 为 COURSE/MATERIAL，publication_epoch、attempt 为非负 bigint。候选输入摘要 `input_digest text`；`model_generation text?, vector_dimensions int?, index_scope text?, expected_document_count int?, actual_document_count int?, verification_digest text?, failure_code text?`。`started_at timestamptz?, finished_at timestamptz?`；`outcome text?` 为空表示尚无终态回执，有值只允许 PublicationPort.Outcome 已定义值。VERIFIED 要求模型、正维度、scope、校验摘要和两个非负且相等的数量。读当前尝试按候选五元组处理，写回用锁或条件更新拒绝迟到结果；精确 scope 不因归档而可复用。
 - `search_vector_snapshot` 使用登记中的联合键，避免给同一冻结来源在同一代重复存向量。记录 `input_digest text, model_id text, vector_dimensions int, embedding vector, locator jsonb, created_at timestamptz`，CHECK `vector_dimensions > 0 AND vector_dims(embedding)=vector_dimensions`。定位 JSON 必含来源类别、来源版本、块标识，正文来源含节 ID 与范围，资料来源含文件 ID 与单位定位；不存短签 URL。检索只读 ES，PG 不建向量 ANN 索引；核验才允许 01/02 切活动指针。
-- 模型调用扩展既有 `model_attempt`，不另造 I02 调用事实表。公共统计投影列：`call_id uuid UNIQUE, provider text, model text, operation text, purpose text, started_at timestamptz, outcome text, latency_ms bigint?, input_count int?, dimensions int?, tokens_in bigint?, tokens_out bigint?, total_tokens bigint?, provider_request_id text?, error_code text?, retry_of_call_id uuid?`。数值有报才入库，非空值不可负；Embedding／Rerank 的输出为空。逐请求排序索引 `(started_at DESC, call_id DESC)`，模型筛选索引 `(provider,model,started_at DESC,call_id DESC)`。统计聚合按 provider+model，不以单独 model 归并供应商；是否出站由已提交的尝试事实判定，不靠 HTTP 响应号是否存在。适用 ST-06/ST-07 既定口径，未知而非 0；正式的预算与一次性授权仍在同一条模型事实链路。
+- 模型调用扩展既有 `model_attempt`，不另造 I02 调用事实表。公共统计投影列：`call_id uuid UNIQUE, provider text, model text, operation text, purpose text, started_at timestamptz, outcome text, latency_ms bigint?, input_count int?, dimensions int?, tokens_in bigint?, tokens_out bigint?, total_tokens bigint?, provider_request_id text?, error_code text?, retry_of_call_id uuid?`。数值有报才入库，非空值不可负；Embedding／Rerank 的输出为空。逐请求排序索引 `(started_at DESC, call_id DESC)`，模型筛选索引 `(provider,model,started_at DESC,call_id DESC)`。统计聚合按 provider+model，不以单独 model 归并供应商；是否出站由已提交的尝试事实判定，不靠 HTTP 响应号是否存在。适用 ST-06/ST-07 既定口径，未知而非 0；正式的预算与一次性授权仍在同一条模型事实链路。03 另加内部列 `request_key text?`，只用于把重发的调用关联到首次调用，不属于统计投影，04 不读取。
 - #83 的 Java 聚合签名需采用同一供应商＋模型键；若 #83 先合入且结构仍只有 model，不准由 04 自行补供应商或分页拼汇总，先对齐 Java 基线。
 
 ## 04：个人可见学习记录
@@ -25,3 +25,7 @@
 - 固定向量代的维度不匹配直接拒绝写入；旧核验和新尝试并发不能覆盖新 scope。
 - 同名不同供应商的调用应分别生成两组；缺用量不补零；一笔真实重试有独立 callId。
 - 同一访问事实重复回放只产生一个个人活动记录；个人记录读取不改变累计人数。
+
+## 检索排名版本
+
+03 负责 V40 的 `public.search_index_revision`。以 singleton=true 为单行主键，revision bigint 初值为 0。核验、退役、活动代切换及提供方通过 visibilityChanged 登记的资格变化随事务递增。版本只比较相等性，回滚不失效。

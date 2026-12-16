@@ -1,6 +1,9 @@
 package io.github.iy88.project2;
 
+import org.springframework.test.context.TestPropertySource;
+
 import io.github.iy88.project2.account.verification.MockAccountDelivery;
+import io.github.iy88.project2.search.messaging.SearchMessaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -18,7 +21,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.mockito.Answers;
 
+@TestPropertySource("/runtime-test.properties")
 @MockAccountDelivery
 @MockCoursePublication
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -26,6 +31,16 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
         "ELASTICSEARCH_USERNAME=synthetic",
         "ELASTICSEARCH_PASSWORD=synthetic",
         "ELASTICSEARCH_TIMEOUT_MS=500",
+        "ELASTICSEARCH_INDEX_PREFIX=rag-chunks-gtest-",
+        "DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/api/v1",
+        "DASHSCOPE_API_KEY=synthetic",
+        "DASHSCOPE_EMBEDDING_MODEL=synthetic",
+        "EMBEDDING_DIMENSIONS=3",
+        "EMBEDDING_CALL_TIMEOUT_MS=500",
+        "EMBEDDING_QUOTA_GROUP=test",
+        "EMBEDDING_REQUESTS_PER_MINUTE=10",
+        "EMBEDDING_INPUT_UNITS_PER_MINUTE=1000",
+        "EMBEDDING_MAX_IN_FLIGHT=1",
         "DATABASE_URL=jdbc:postgresql://example.invalid/unused",
         "DATABASE_USERNAME=unused",
         "DATABASE_PASSWORD=placeholder",
@@ -39,8 +54,11 @@ class Project2ApplicationTest {
     @MockitoBean
     HikariDataSource dataSource;
 
-    @MockitoBean
+    @MockitoBean(answers = Answers.RETURNS_DEEP_STUBS)
     StatefulRedisConnection<String, String> redisConnection;
+
+    @MockitoBean(enforceOverride = true)
+    SearchMessaging searchMessaging;
 
     @Test
     void servesHealthWithStorageTestDoubles() throws Exception {

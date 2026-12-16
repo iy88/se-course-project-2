@@ -1,7 +1,6 @@
 package io.github.iy88.project2.account.profile;
 
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
-import io.github.iy88.project2.account.profile.AccountAvatarStorage;
 import io.github.iy88.project2.oss.OssConnection;
 
 import java.io.FileNotFoundException;
@@ -27,29 +26,36 @@ public final class OssAccountAvatarStorage implements AccountAvatarStorage, Auto
     private final String prefix;
 
     public OssAccountAvatarStorage(Environment environment) {
-        String region = environment.getProperty("OSS_REGION");
-        String endpoint = environment.getProperty("OSS_ENDPOINT");
-        String id = environment.getProperty("OSS_ACCESS_KEY_ID");
-        String secret = environment.getProperty("OSS_ACCESS_KEY_SECRET");
-        bucket = environment.getProperty("OSS_MATERIAL_BUCKET");
-        prefix = environment.getProperty("OSS_PREFIX");
-        if (region == null || endpoint == null || empty(id) || empty(secret) || empty(bucket) || empty(prefix)) {
-            client = null;
-            signer = null;
-        } else {
+        String region = required(environment, "OSS_REGION");
+        String endpoint = required(environment, "OSS_ENDPOINT");
+        String id = required(environment, "OSS_ACCESS_KEY_ID");
+        String secret = required(environment, "OSS_ACCESS_KEY_SECRET");
+        bucket = required(environment, "OSS_MATERIAL_BUCKET");
+        prefix = required(environment, "OSS_PREFIX");
+        String browserEndpoint = "https://oss-" + region + ".aliyuncs.com";
+        signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"));
+        try {
             client = OssConnection.open(region, endpoint, id, secret);
-            String browserEndpoint = "https://oss-" + region + ".aliyuncs.com";
-            signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"));
+        } catch (RuntimeException failure) {
+            try {
+                signer.close();
+            } catch (Exception closeFailure) {
+                failure.addSuppressed(closeFailure);
+            }
+            throw failure;
         }
     }
 
-    private static boolean empty(String value) {
-        return value == null || value.isBlank();
+    private static String required(Environment environment, String key) {
+        String value = environment.getProperty(key);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(key + " must be configured");
+        }
+        return value;
     }
 
     @Override
     public SignedUpload signUpload(String object, String mediaType, int sizeBytes, Instant expiresAt) {
-        available();
         try {
             var request = PutObjectRequest.newBuilder().bucket(bucket).key(key(object)).contentType(mediaType)
                     .contentLength(sizeBytes).header("Content-Length", Integer.toString(sizeBytes)).forbidOverwrite(true)
@@ -72,7 +78,6 @@ public final class OssAccountAvatarStorage implements AccountAvatarStorage, Auto
 
     @Override
     public String signRead(String object, Instant expiresAt) {
-        available();
         try {
             return signer.presign(download(object), expiry(expiresAt)).url();
         } catch (RuntimeException unavailable) {
@@ -82,7 +87,6 @@ public final class OssAccountAvatarStorage implements AccountAvatarStorage, Auto
 
     @Override
     public byte[] readBounded(String object, int limit) throws IOException {
-        available();
         try (var result = client.getObject(download(object))) {
             return result.body().readNBytes(limit);
         } catch (InterruptedException interrupted) {
@@ -99,7 +103,6 @@ public final class OssAccountAvatarStorage implements AccountAvatarStorage, Auto
 
     @Override
     public void putPng(String object, byte[] content) {
-        available();
         try {
             client.putObject(PutObjectRequest.newBuilder().bucket(bucket).key(key(object)).contentType("image/png")
                     .cacheControl("private, no-store").body(BinaryData.fromBytes(content)).build());
@@ -110,7 +113,6 @@ public final class OssAccountAvatarStorage implements AccountAvatarStorage, Auto
 
     @Override
     public void delete(String object) {
-        available();
         try {
             client.deleteObject(DeleteObjectRequest.newBuilder().bucket(bucket).key(key(object)).build());
         } catch (RuntimeException unavailable) {
@@ -130,22 +132,12 @@ public final class OssAccountAvatarStorage implements AccountAvatarStorage, Auto
         return prefix + "/" + object;
     }
 
-    private void available() {
-        if (client == null) {
-            throw AccountLifecycleFailure.unavailable();
-        }
-    }
-
     @Override
     public void close() throws Exception {
-        if (client != null) {
-            try {
-                client.close();
-            } finally {
-                if (signer != client) {
-                    signer.close();
-                }
-            }
+        try {
+            client.close();
+        } finally {
+            signer.close();
         }
     }
 }

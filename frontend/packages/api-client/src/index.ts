@@ -48,7 +48,11 @@ export type Options = {
   csrf?: { entryToken: string } | "origin-only";
   signal?: AbortSignal;
   handleUnauthorized?: boolean;
-  headers?: { "Idempotency-Key"?: string; "If-Match"?: string };
+  headers?: {
+    "Idempotency-Key"?: string;
+    "If-Match"?: string;
+    "X-Course-Index-Version"?: string;
+  };
 };
 
 const prefix = "/api/v1";
@@ -107,6 +111,8 @@ export function createApiClient(onUnauthorized?: () => void) {
     xsrfCookieName: "__Host-p2_csrf",
     xsrfHeaderName: csrfHeader,
     timeout: 10_000,
+    // Spring binds repeated query parameters, not a bracketed array name.
+    paramsSerializer: { indexes: null },
   });
 
   async function request<T>(path: string, options: Options = {}): Promise<T> {
@@ -140,6 +146,7 @@ export function createApiClient(onUnauthorized?: () => void) {
   return {
     request,
     adminAccounts: adminAccountMethods(request),
+    courses: courseMethods(request),
     account: {
       ...accountLifecycleMethods(request),
       entryContext: () => request<components["schemas"]["EntryContext"]>("/account/entry-context"),
@@ -161,6 +168,35 @@ export function createApiClient(onUnauthorized?: () => void) {
 
 type AccountRequest = <T>(path: string, options?: Options) => Promise<T>;
 type Schemas = components["schemas"];
+export type CourseFilterQuery = { categoryId?: string; tagIds?: readonly string[] };
+export type KeywordCourseSearchQuery = CourseFilterQuery & {
+  keyword: string;
+  page?: number;
+  size?: number;
+};
+export type PublicCourseDirectoryQuery = CourseFilterQuery & { cursor?: string; limit?: number };
+export type CourseDirectoryQuery = CourseFilterQuery & { page?: number; size?: number };
+export type CourseSearchPage<T> = {
+  items: T[];
+  page: number;
+  size: number;
+  total: number;
+  hasNext: boolean;
+  /** Present for keyword pages; a directory envelope has no index version. */
+  indexVersion?: string;
+  pageResetReason?: Schemas["CoursePageResetReason"];
+};
+/** A keyword response always carries the version its ranking was built from. */
+export type KeywordCourseSearchPage<T> = CourseSearchPage<T> & { indexVersion: string };
+export type PublicCourseDirectoryPage = {
+  items: Schemas["PublicCourse"][];
+  nextCursor?: string;
+};
+export type CourseDirectoryPage = Omit<
+  CourseSearchPage<Schemas["CourseSearchResult"]>,
+  "indexVersion" | "pageResetReason"
+>;
+type RequestOptions = { signal?: AbortSignal; indexVersion?: string };
 type PageQuery = { page?: number; size?: number; sort?: string };
 type AccountListQuery = PageQuery & {
   query?: string;
@@ -188,6 +224,46 @@ function segment(id: string): string {
     throw new TypeError("Expected a UUID resource identifier.");
   }
   return encodeURIComponent(id);
+}
+
+/** The server trims and collapses whitespace without changing letter case. */
+export function normalizeCourseKeyword(keyword: string): string {
+  return keyword.trim().replace(/\s+/gu, " ");
+}
+
+/** Course tag filters are unordered and repeated IDs have one meaning. */
+export function normalizeCourseTagIds(tagIds: readonly string[]): string[] {
+  return [...new Set(tagIds)].sort();
+}
+
+function courseFilterParams(query: CourseFilterQuery) {
+  return {
+    ...(query.categoryId === undefined ? {} : { categoryId: segment(query.categoryId) }),
+    ...(query.tagIds === undefined
+      ? {}
+      : { tagIds: normalizeCourseTagIds(query.tagIds).map(segment) }),
+  };
+}
+
+function keywordParam(keyword: string): string {
+  const normalized = normalizeCourseKeyword(keyword);
+  if (normalized.length === 0) throw new TypeError("Expected a non-empty course keyword.");
+  return normalized;
+}
+
+/** `undefined` keeps a first search free of the paging header; the value itself is opaque. */
+function indexVersionHeader(indexVersion: string | undefined) {
+  if (indexVersion === undefined) return undefined;
+  if (indexVersion.length === 0 || /[\r\n]/u.test(indexVersion)) {
+    throw new TypeError("Expected a non-empty single-line index version.");
+  }
+  return { "X-Course-Index-Version": indexVersion };
+}
+
+function isKeywordQuery(
+  query: KeywordCourseSearchQuery | PublicCourseDirectoryQuery | CourseDirectoryQuery,
+): query is KeywordCourseSearchQuery {
+  return "keyword" in query;
 }
 
 function revisionTag(revision: number): string {
@@ -316,4 +392,118 @@ function adminAccountMethods(request: AccountRequest) {
         body,
       }),
   };
+}
+
+function courseMethods(request: AccountRequest) {
+  return {
+    categories: () => request<{ items: Schemas["CourseCategory"][] }>("/public/course-categories"),
+    tags: (query: { categoryId?: string; cursor?: string; limit?: number }) =>
+      request<Schemas["PublicCourseTagPage"]>("/public/course-tags", {
+        query: {
+          ...query,
+          categoryId: query.categoryId === undefined ? undefined : segment(query.categoryId),
+        },
+      }),
+    discovery: (categoryId: string, limit: number) =>
+      request<{ items: Schemas["CourseDiscoveryItem"][] }>("/public/course-discovery", {
+        query: { categoryId: segment(categoryId), limit },
+      }),
+    searchPublic: publicCourseSearch(request),
+    search: sessionCourseSearch(request),
+  };
+}
+
+/**
+ * TanStack Query can abort a superseded mount signal in the same tick. Deferring one
+ * microtask keeps a synchronously cancelled search from reaching the network.
+ */
+function requestUnlessAborted<T>(
+  signal: AbortSignal | undefined,
+  send: () => Promise<T>,
+): Promise<T> {
+  if (signal === undefined) return send();
+  return Promise.resolve().then(() => {
+    signal.throwIfAborted();
+    return send();
+  });
+}
+
+function publicCourseSearch(request: AccountRequest) {
+  function searchPublic(
+    query: KeywordCourseSearchQuery,
+    options?: RequestOptions,
+  ): Promise<KeywordCourseSearchPage<Schemas["PublicCourse"]>>;
+  function searchPublic(
+    query: PublicCourseDirectoryQuery,
+    options?: RequestOptions,
+  ): Promise<PublicCourseDirectoryPage>;
+  function searchPublic(
+    query: KeywordCourseSearchQuery | PublicCourseDirectoryQuery,
+    options?: RequestOptions,
+  ): Promise<KeywordCourseSearchPage<Schemas["PublicCourse"]> | PublicCourseDirectoryPage> {
+    const filters = courseFilterParams(query);
+    if (isKeywordQuery(query)) {
+      const params = {
+        ...filters,
+        keyword: keywordParam(query.keyword),
+        page: query.page,
+        size: query.size,
+      };
+      const headers = indexVersionHeader(options?.indexVersion);
+      return requestUnlessAborted(options?.signal, () =>
+        request<KeywordCourseSearchPage<Schemas["PublicCourse"]>>("/public/courses", {
+          query: params,
+          signal: options?.signal,
+          ...(headers === undefined ? {} : { headers }),
+        }),
+      );
+    }
+    return requestUnlessAborted(options?.signal, () =>
+      request<PublicCourseDirectoryPage>("/public/courses", {
+        query: { ...filters, cursor: query.cursor, limit: query.limit },
+        signal: options?.signal,
+      }),
+    );
+  }
+  return searchPublic;
+}
+
+function sessionCourseSearch(request: AccountRequest) {
+  function search(
+    query: KeywordCourseSearchQuery,
+    options?: RequestOptions,
+  ): Promise<KeywordCourseSearchPage<Schemas["CourseSearchResult"]>>;
+  function search(
+    query: CourseDirectoryQuery,
+    options?: RequestOptions,
+  ): Promise<CourseDirectoryPage>;
+  function search(
+    query: KeywordCourseSearchQuery | CourseDirectoryQuery,
+    options?: RequestOptions,
+  ): Promise<KeywordCourseSearchPage<Schemas["CourseSearchResult"]> | CourseDirectoryPage> {
+    const filters = courseFilterParams(query);
+    if (isKeywordQuery(query)) {
+      const params = {
+        ...filters,
+        keyword: keywordParam(query.keyword),
+        page: query.page,
+        size: query.size,
+      };
+      const headers = indexVersionHeader(options?.indexVersion);
+      return requestUnlessAborted(options?.signal, () =>
+        request<KeywordCourseSearchPage<Schemas["CourseSearchResult"]>>("/courses", {
+          query: params,
+          signal: options?.signal,
+          ...(headers === undefined ? {} : { headers }),
+        }),
+      );
+    }
+    return requestUnlessAborted(options?.signal, () =>
+      request<CourseDirectoryPage>("/courses", {
+        query: { ...filters, page: query.page, size: query.size },
+        signal: options?.signal,
+      }),
+    );
+  }
+  return search;
 }

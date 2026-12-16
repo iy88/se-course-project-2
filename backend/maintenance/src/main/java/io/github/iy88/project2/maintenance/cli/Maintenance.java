@@ -52,7 +52,15 @@ public final class Maintenance {
             return withAdministrator("RabbitMQ", configured, (admin, password) ->
                     provisionMessaging(file, environment, admin, new String(password)));
         }
-        if (args.length >= 2 && "es".equals(args[0]) && "init".equals(args[1])) {
+        if (args.length >= 2 && "es".equals(args[0])) {
+            return runSearch(args, environment);
+        }
+        return runDatabase(args, environment);
+    }
+
+    private static String runSearch(String[] args, Map<String, String> environment)
+            throws IOException, SQLException {
+        if ("init".equals(args[1])) {
             String configured = initAdministrator(args);
             var settings = ElasticsearchProvisioner.Settings.load(envPath(args[2]), environment);
             return withAdministrator("Elasticsearch", configured, (admin, password) -> {
@@ -60,7 +68,7 @@ public final class Maintenance {
                 return "Initialized Elasticsearch runtime account";
             });
         }
-        return runDatabase(args, environment);
+        throw new IllegalArgumentException(USAGE);
     }
 
     private static String initAdministrator(String[] args) {

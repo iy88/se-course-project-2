@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 import { signOut } from "./support/session.mjs";
 
 test("a sign-out in one tab re-verifies and clears the other tab", async ({ context }) => {
@@ -83,6 +84,7 @@ test("a mobile public 503 is retryable in the body while navigation stays usable
     session: { status: 503, code: "AUTHENTICATION_UNAVAILABLE", message: "身份服务暂不可用。" },
   });
   await account.attach(page);
+  await createDiscoveryDouble().attach(page);
 
   await page.goto("/");
   const header = page.locator(".app-header");

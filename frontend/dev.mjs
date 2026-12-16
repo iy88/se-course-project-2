@@ -19,7 +19,7 @@ const host = process.env.PROJECT2_DEV_HOST ?? "127.0.0.1";
 const port = process.env.PROJECT2_DEV_PORT
   ? integerPort("PROJECT2_DEV_PORT", process.env.PROJECT2_DEV_PORT)
   : defaultPorts[app];
-const backendPort = integerPort("APP_BACKEND_PORT", process.env.APP_BACKEND_PORT ?? "8080");
+const backendPort = integerPort("APP_BACKEND_PORT", process.env.APP_BACKEND_PORT);
 
 if (!port) {
   throw new Error(`No default development port is configured for ${app}`);

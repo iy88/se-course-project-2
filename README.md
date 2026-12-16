@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.29
-Version-Datetime: 2026-12-07T10:50:00+08:00
+Version: 0.1.30
+Version-Datetime: 2026-12-13T13:19:41+08:00
 -->
 
 # 课笺（Kejian）
@@ -26,14 +26,14 @@ pnpm --dir frontend build
 
 ### 启动与停止
 
-启动开发环境前，复制 [`backend/.env.dev.example`](backend/.env.dev.example) 为 `backend/.env.dev`，按[后端配置说明](#填写环境文件)替换示例值。启动前须按说明配置并启动 PostgreSQL 和 Redis。启动时显式传入 `--env-file`，本地启动脚本默认让后端监听 `8080`。
+启动开发环境前，复制 [`backend/.env.dev.example`](backend/.env.dev.example) 为 `backend/.env.dev`，按[后端配置说明](#填写环境文件)替换示例值。启动前须按说明配置并启动 PostgreSQL 和 Redis。启动时显式传入 `--env-file`。使用本地启动脚本时，通过进程环境明确指定后端端口。
 
 完成上面的构建后，从仓库根目录按需执行以下后台命令。
 
 **macOS**
 
 ```sh
-./scripts/daemon.sh start --env-file=backend/.env.dev
+APP_BACKEND_PORT=8080 ./scripts/daemon.sh start --env-file=backend/.env.dev
 ./scripts/daemon.sh status  # 查看状态
 ./scripts/daemon.sh stop    # 停止
 ```
@@ -50,7 +50,7 @@ pnpm --dir frontend build
 
 后台启动在后端和两个 SPA 均能响应后返回，日志写入 `.project2/dev.log`。退出码 `0` 表示成功，`1` 表示失败，状态查询返回 `3` 表示已停止。若进程管理器被强制终止后遗留 `.project2/control-token`，确认该工作区的服务进程均已退出，再删除该文件并重启。
 
-前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列默认地址。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理默认转发到 `127.0.0.1:8080`。使用其他端口时，通过进程环境变量 `APP_BACKEND_PORT` 指定。整套启动时，`scripts/dev/supervisor.mjs` 通过 `PROJECT2_DEV_HOST`、`PROJECT2_DEV_PORT` 和 `APP_BACKEND_PORT` 向各应用下发端口参数；应用代码不导入 `scripts/`。
+前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列默认地址。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `APP_BACKEND_PORT=8080 pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理通过进程环境变量 `APP_BACKEND_PORT` 获取后端端口。整套启动时，`scripts/dev/supervisor.mjs` 通过 `PROJECT2_DEV_HOST`、`PROJECT2_DEV_PORT` 和 `APP_BACKEND_PORT` 向各应用下发端口参数；应用代码不导入 `scripts/`。
 
 ```sh
 APP_BACKEND_PORT=8081 ./scripts/daemon.sh start --env-file=backend/.env.dev
@@ -83,19 +83,25 @@ APP_BACKEND_PORT=8081 pnpm --dir frontend --filter user-web dev
 
 | 配置项 | 何时填写 |
 | --- | --- |
-| `APP_BACKEND_PORT` | 默认 `8080`。直接运行后端时可在指定的环境文件中填写。使用开发脚本或独立启动 SPA 时，通过进程环境覆盖。 |
+| `APP_BACKEND_PORT` | 必填，样例使用 `8080`。直接运行后端时可在指定的环境文件中填写。使用开发脚本或独立启动 SPA 时，通过进程环境指定。 |
 | `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 后端启动必填。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
 | `DATABASE_OWNER_USERNAME`、`DATABASE_OWNER_PASSWORD` | 使用 `db init` 或 `db migrate` 时填写。此账号与应用运行账号不同。 |
 | `REDIS_URL`、`REDIS_NAMESPACE` | 后端启动必填。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |
-| `ELASTICSEARCH_URL`、`ELASTICSEARCH_USERNAME`、`ELASTICSEARCH_PASSWORD`、`ELASTICSEARCH_TIMEOUT_MS` | 后端启动必填。启动时校验配置，执行检索操作时连接 Elasticsearch。同机回环允许认证 HTTP，跨主机使用 HTTPS。见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md)。 |
-| `RABBITMQ_HOST`、`RABBITMQ_PORT`、`RABBITMQ_VHOST` | RabbitMQ 运行连接。开发和测试使用隔离 vhost；生产使用 `/project2`。 |
+| `ELASTICSEARCH_URL`、`ELASTICSEARCH_USERNAME`、`ELASTICSEARCH_PASSWORD`、`ELASTICSEARCH_TIMEOUT_MS`、`ELASTICSEARCH_INDEX_PREFIX` | 后端启动必填。启动时校验配置，执行检索操作时连接 Elasticsearch。索引前缀是该部署的统一 namespace，运行时代次索引和维护删除范围必须共同使用它。同机回环允许认证 HTTP，跨主机使用 HTTPS。见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md)。 |
+| `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS`、`EMBEDDING_CALL_TIMEOUT_MS` | 后端启动必填。填写模型端点、凭据、模型名、维度和整次出站截止时间。 |
+| `EMBEDDING_QUOTA_GROUP`、`EMBEDDING_REQUESTS_PER_MINUTE`、`EMBEDDING_INPUT_UNITS_PER_MINUTE`、`EMBEDDING_MAX_IN_FLIGHT` | 后端启动必填。由环境负责人填写实际共享配额组及已批准的请求、输入量和并发上限。输入量单位为 UTF-8 字节。 |
+| `RABBITMQ_HOST`、`RABBITMQ_PORT`、`RABBITMQ_VHOST` | 后端启动必填。开发和测试使用隔离 vhost；生产使用 `/project2`。 |
 | `RABBITMQ_PUBLISHER_USERNAME`、`RABBITMQ_PUBLISHER_PASSWORD` | 只向登记交换机发布的运行账号。 |
 | `RABBITMQ_CONSUMER_USERNAME`、`RABBITMQ_CONSUMER_PASSWORD` | 只读取登记工作队列的运行账号。 |
 | `RABBITMQ_MANAGEMENT_URL` | 仅供维护入口连接 RabbitMQ Management API；管理员通过命令和终端输入。 |
 | `RABBITMQ_TOPOLOGY_VERSION` | 供维护入口的 `db init` 和统一 `reset` 使用。数据库 `async_runtime_state` 是应用核对版本的事实源，生产应用文件不重复保存。 |
-| `ACCOUNT_INVITATION_TTL`、`ACCOUNT_EMAIL_VERIFICATION_TTL` | ISO-8601 时长。前者同时决定邀请记录和邀请链接，默认 `P1D`；后者统一决定注册、找回密码和换邮箱验证码，默认 `PT10M`。维护入口只需 `ACCOUNT_INVITATION_TTL`。 |
-| `ACCOUNT_VERIFICATION_RETENTION` | 过期验证记录保留和邀请补发窗口，默认 `P1D`。 |
-| `ACCOUNT_MQ_PUBLISH_CONFIRM_TIMEOUT_MS`、`ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS`、`ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS` | 邮件发布确认超时、待发扫描间隔和过期凭证清理间隔，单位均为毫秒；默认 `3000`、`1000`、`60000`。 |
+| `ACCOUNT_INVITATION_TTL`、`ACCOUNT_EMAIL_VERIFICATION_TTL` | ISO-8601 时长。前者同时决定邀请记录和邀请链接；后者统一决定注册、找回密码和换邮箱验证码。维护入口只需 `ACCOUNT_INVITATION_TTL`。 |
+| `ACCOUNT_VERIFICATION_RETENTION` | 过期验证记录保留和邀请补发窗口。 |
+| `ACCOUNT_MQ_PUBLISH_CONFIRM_TIMEOUT_MS`、`ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS`、`ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS` | 邮件发布确认超时、待发扫描间隔和过期凭证清理间隔，单位均为毫秒；均须显式配置。 |
+| `SESSION_ENTRY_SIGNING_KEY`、`ACCOUNT_VERIFICATION_KEY`、`SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` | 后端启动必填。使用独立生成的密钥及有效的会话时间。 |
+| `OSS_REGION`、`OSS_ENDPOINT`、`OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`、`OSS_MATERIAL_BUCKET`、`OSS_PREFIX` | 后端启动必填。头像存储使用配置的存储桶与路径前缀。 |
+| `SMTP_CONNECTION_TIMEOUT_MS`、`SMTP_READ_TIMEOUT_MS`、`SMTP_WRITE_TIMEOUT_MS` | 后端启动必填。分别限制 SMTP 建连、读取和写入时间。 |
+| `SEARCH_INDEX_SCAN_INTERVAL_MS`、`PAGINATION_MAX_ITEMS` | 后端启动必填。分别控制索引任务兜底扫描间隔（毫秒）和单页结果上限。新索引任务由消息唤醒，自动重试按到期时间调度。 |
 | `COURSE_MQ_PUBLISH_BATCH`、`COURSE_MQ_PUBLISH_CONFIRM_TIMEOUT_MS`、`COURSE_MQ_PUBLISH_SCAN_INTERVAL_MS` | 课程索引发布器每批条数、发布确认超时和待发扫描间隔，单位均为毫秒；默认 `10`、`3000`、`1000`。 |
 | `COURSE_RECEIPT_BATCH`、`COURSE_RECEIPT_SCAN_INTERVAL_MS` | 课程索引回执恢复每批候选数和扫描间隔（毫秒）；默认 `20`、`1000`。 |
 | `APP_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
@@ -167,11 +173,13 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar mq init --en
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.maintenance --interactive
 ```
 
-`es init` 为指定索引前缀创建缺失的运行账号及角色。运行账号可创建索引、批写、刷新和查询。重跑会验证现有角色及配置中的密码。 [Elasticsearch 初始化配置](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#账号初始化)
+`es init` 为指定索引前缀创建缺失的运行账号及角色。运行账号可在部署专属前缀内创建索引、批写、刷新、查询、删除退役模型代的索引和清理指定 scope。重跑验证当前权限和配置中的密码，已有角色授权不匹配时停止。 [Elasticsearch 初始化配置](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#账号初始化)
+
+变更 `DASHSCOPE_EMBEDDING_MODEL` 或 `EMBEDDING_DIMENSIONS` 后重启应用。构建期间保留旧模型访问权限。应用核验新索引后自动切换，失败时继续使用旧代。切换后等待两分钟，再由应用定期清理旧索引。整个活动索引丢失时，应用从 PostgreSQL 向量快照恢复并核验，恢复不调用模型。详见[模型换代与旧索引清理](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#模型换代与旧索引清理)。
 
 ### 统一重置 PostgreSQL、RabbitMQ、Redis、OSS 和 Elasticsearch
 
-`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个 OSS 桶的私有 ACL、版本状态和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。任一 OSS 桶已开启或挂起版本控制，或返回未知状态时，预检会在清空任何组件前停止。省略确认参数只预演。使用 `--interactive` 时在同一次命令内预演并输入完整确认值。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。使用 `--interactive` 可在终端依次输入 PostgreSQL、RabbitMQ 和 Elasticsearch 各自的管理员账号与密码。工具先验证上一项凭据，再询问下一项。也可用对应的 `--*-admin-user` 参数显式传入用户名。PostgreSQL 管理员用于验证目标和活动会话，迁移和清理仍用配置中的数据库所有者。开发和生产均须显式传入 `--oss-mode=prefix` 或 `--oss-mode=bucket`。前者只清理两个目标桶中以 `OSS_PREFIX/` 开头的对象，后者清理两个目标桶中的全部对象。模式和前缀都写入预演并绑定确认值。
+`reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个 OSS 桶的私有 ACL、版本状态和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。任一 OSS 桶已开启或挂起版本控制，或返回未知状态时，预检会在清空任何组件前停止。省略确认参数只预演。使用 `--interactive` 时在同一次命令内预演并输入完整确认值。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。使用 `--interactive` 可在终端依次输入 PostgreSQL、RabbitMQ 和 Elasticsearch 各自的管理员账号与密码。工具先验证上一项凭据，再询问下一项。也可用对应的 `--*-admin-user` 参数显式传入用户名。PostgreSQL 超级用户通过 postgres 库核对集群和目标库标识、所有者与活动连接。确认后删除并重建整个专用库，保留集群登录角色，安装 vector，由所有者从头执行 Flyway 并重新授权。旧迁移历史和所有自定义 schema 都会清除。有连接时停止，不强制断开。删库后中断可重新预演。ES 管理员须有 manage_security，确认后按 es init 规则配置运行角色。所有组件清理完成后生成新 recovery_epoch 并写入初始化标记。跨组件操作不能整体回滚。开发和生产均须显式传入 `--oss-mode=prefix` 或 `--oss-mode=bucket`。前者只清理两个目标桶中以 `OSS_PREFIX/` 开头的对象，后者清理两个目标桶中的全部对象。模式和前缀都写入预演并绑定确认值。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-file=backend/.env.dev --oss-mode=prefix --interactive
@@ -181,11 +189,11 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar reset --env-
 
 RabbitMQ 维护管理员须能连接 AMQP 默认 vhost `/`。预检通过 Management API 核对临时 AMQP 连接的随机名称。如果接口只返回轻量连接记录，则核对该连接的本地与对端 IP、端口，并逐账号查询目标 vhost 的连接。两种校验方式都无法识别临时连接时，重置在写入前停止。默认 vhost 保留。预演和确认执行均在写入前验证发布者和消费者能登录实际目标 vhost，重建后复验。若重建中断导致 vhost 或权限缺失，先用同一环境文件运行 `mq init` 补齐拓扑，再重试 reset。 [RabbitMQ 客户端连接名](https://www.rabbitmq.com/client-libraries/java-api-guide#client-provided-names)
 
-为 Elasticsearch 设置该部署独占的 `ELASTICSEARCH_RESET_INDEX_PREFIX`，预演会列出匹配的具体索引，并将集群 UUID 与前缀纳入确认值。配置和权限见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#统一重置)。
+Elasticsearch 的运行时和维护文件必须使用同一个部署独占 `ELASTICSEARCH_INDEX_PREFIX`。reset 预演会列出由该前缀派生的具体索引，并将集群 UUID 与前缀纳入确认值。配置和权限见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#统一重置)。
 
-执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令清空 PostgreSQL 公共业务表并保留 Flyway 历史，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，按所选范围分页批量删除两个 OSS 桶中的对象并保留桶配置，每批最多 1,000 个，逐项核对成功结果，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
+执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令删除并重建 PostgreSQL 专用库，从头执行迁移，旧 Flyway 历史和自定义 schema 均会丢失，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，按所选范围分页批量删除两个 OSS 桶中的对象并保留桶配置，每批最多 1,000 个，逐项核对成功结果，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
-切换到顺序编号的 Flyway 基线时，旧专用开发库不保留。停应用后删除该库，沿用原 `DATABASE_URL` 运行 `db init` 重建空库；需要演示账号时才执行 `db seed`。不要只清表、修改 Flyway 历史，或运行会清理其他依赖的统一 `reset`。
+开发环境如与当前结构不匹配，先停服务，核对专属目标并确认可丢弃范围后再按需执行 init 或 reset。保留 Flyway 增量迁移。统一 reset 会重建整个专用数据库和 vhost，删除自建 schema、迁移历史、消息、Redis 命名空间数据、指定前缀的 ES 索引以及两个 OSS 目标选中范围的对象。仅需重建单项时避免扩大清理范围。参见[下一次 Demo 更新清单](scripts/deploy/README.md#下一次-demo-更新清单)。
 
 真实集成验证需要一份独立环境文件，设置 `APP_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。运行整个后端的真实集成测试时，把下文的 RabbitMQ 测试配置也放在同一份环境文件中。各适配器可单独运行。
 
@@ -292,7 +300,7 @@ python3 quality/check_metrics.py
 ## 会话与邮件验证配置
 
 - 运行环境设置 `SESSION_ENTRY_SIGNING_KEY`：至少 32 字节随机值的 Base64URL 编码，同一部署的实例使用同一密钥。不要把真实值提交仓库或放到前端环境。未设置时应用可以启动，但入口签发和登录按依赖故障拒绝。改密钥会使旧入口上下文失效。
-- 会话绝对有效期、空闲有效期和续期间隔默认为 30 天、7 天和 60 秒；可分别用 ISO-8601 时长 `SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` 配置。新库由维护工具 `db init` 初始化，已有库用 `db migrate` 应用 V4～V7。
+- 会话绝对有效期、空闲有效期和续期间隔分别用 ISO-8601 时长 `SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` 配置。新库由维护工具 `db init` 初始化，已有库用 `db migrate` 应用 V4～V7。
 - 邮件验证与投递是后端的必备能力。启动前设置 `ACCOUNT_VERIFICATION_KEY`（32 个随机字节的 Base64URL 编码），运行 `mq init` 建立邮箱验证队列，并按环境样例配置 RabbitMQ 发布／消费账号及 `SMTP_*`。`ACCOUNT_INVITATION_TTL` 同时决定邀请记录与邀请链接期限；`ACCOUNT_EMAIL_VERIFICATION_TTL` 统一决定注册、找回和换绑验证码期限；`ACCOUNT_VERIFICATION_RETENTION` 决定过期凭证保留和邀请补发窗口。均使用 ISO-8601 时长。`ACCOUNT_TEACHER_ACTIVATION_ORIGIN` 和 `ACCOUNT_ADMIN_ACTIVATION_ORIGIN` 对应两端站点；生产用 HTTPS，独立开发环境可用样例中的 HTTP 回环地址。首次邀请及通过 A-19B 补发时，系统把最新一轮链接发送至受邀邮箱；注册、找回和换绑继续发送验证码。
 - 入口、登录、邀请、邮件申请和提交限流按 IP、邮箱、账号及签名入口分别配置。开发与生产模板列出每个维度的 `*_LIMIT`、`*_WINDOW` 和冷却值；SMTP 连接／读取／写入超时及邮件发布批次、消费并发、预取、发布确认超时、扫描间隔和凭证清理间隔也由同一环境文件配置。提高共享出口 IP 额度时不应等比例放大用户、邮箱和签名维度。
 - 独立安全集成测试使用正式迁移、隔离 PostgreSQL 和 Redis、账号接口与 SMTP 收件箱替身。启动与网关测试显式替换邮件传输 Bean：

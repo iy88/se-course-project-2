@@ -22,6 +22,6 @@ function portValue(name, value) {
 }
 
 export function readBackendPort() {
-  const value = process.env.APP_BACKEND_PORT ?? "8080";
+  const value = process.env.APP_BACKEND_PORT;
   return portValue("APP_BACKEND_PORT", value);
 }

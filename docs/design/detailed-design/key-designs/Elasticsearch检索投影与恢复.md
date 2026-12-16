@@ -17,7 +17,7 @@ Lucene 本地索引、`IndexWriter`、`SearcherManager`、本地索引卷和 pgv
 
 当前可复现基线为 Java 27、Spring Boot 4.1.2、Elasticsearch 9.5.7 和官方 `co.elastic.clients:elasticsearch-rest5-client:9.5.0`，依赖与启动方式见 [Elasticsearch MVP 实验台](../../../../experiments/rag-mvp-elasticsearch/README.md)。这组版本已在 MVP 中跑通索引创建、Bulk、BM25 与 kNN。升级任一组件前必须重新验证官方兼容矩阵、mapping、客户端 API 和恢复流程，不能只按主版本号替换依赖。
 
-每个全库 `embeddingGeneration` 使用独立索引，例如 `rag-chunks-g<generation-key>`。索引映射设置 `dynamic: strict`，首版可使用 1 primary shard、0 replica；副本和分片数按容量验证决定。
+每个全库 `embeddingGeneration` 使用独立索引，名称为 `ELASTICSEARCH_INDEX_PREFIX + embeddingGeneration`，例如部署前缀 `rag-chunks-gdev-` 与代次键 `g<generation-key>` 组成 `rag-chunks-gdev-g<generation-key>`。索引映射设置 `dynamic: strict`，首版可使用 1 primary shard、0 replica；副本和分片数按容量验证决定。
 
 | 字段 | 类型或配置 | 用途 |
 |---|---|---|

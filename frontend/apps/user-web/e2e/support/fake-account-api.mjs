@@ -111,6 +111,7 @@ export function createAccountDouble() {
   const state = {
     signedInEmail: null,
     issuedAt: null,
+    sessionGate: null,
     failure: { entry: null, session: null, signIn: null, signOut: null },
   };
 
@@ -125,17 +126,7 @@ export function createAccountDouble() {
   }
 
   async function attach(page) {
-    await page.route("**/api/v1/account/entry-context", (route) => {
-      if (state.failure.entry) return fail(route, state.failure.entry);
-      return route.fulfill({
-        json: {
-          csrfToken,
-          expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-          limits: { passwordMinLength: 12, passwordMaxLength: 256, displayNameMaxLength: 64 },
-        },
-      });
-    });
-
+    await attachEntryContext(page, state);
     await attachProfileRoutes(page, state);
     await page.route("**/api/v1/account/session", async (route) => {
       const request = route.request();
@@ -173,6 +164,7 @@ export function createAccountDouble() {
           return route.fulfill({ status: 204 });
         }
         default: {
+          if (state.sessionGate) await state.sessionGate.promise;
           if (state.failure.session) return fail(route, state.failure.session);
           const email = state.signedInEmail;
           if (!email) {
@@ -201,7 +193,32 @@ export function createAccountDouble() {
     clearFailures() {
       state.failure = { entry: null, session: null, signIn: null, signOut: null };
     },
+    /** Holds the next session check until the returned function is called. */
+    holdSession() {
+      let release;
+      const promise = new Promise((resolve) => {
+        release = resolve;
+      });
+      state.sessionGate = { promise };
+      return () => {
+        state.sessionGate = null;
+        release();
+      };
+    },
   };
+}
+
+async function attachEntryContext(page, state) {
+  await page.route("**/api/v1/account/entry-context", (route) => {
+    if (state.failure.entry) return fail(route, state.failure.entry);
+    return route.fulfill({
+      json: {
+        csrfToken,
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        limits: { passwordMinLength: 12, passwordMaxLength: 256, displayNameMaxLength: 64 },
+      },
+    });
+  });
 }
 
 async function fail(route, failure) {

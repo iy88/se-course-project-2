@@ -1,0 +1,256 @@
+package io.github.iy88.project2.search.embedding;
+
+import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.transaction.annotation.Transactional;
+
+/** JPA owns normal model-call persistence; only ordering and the one-time insert are explicit. */
+public class JpaModelCallRepository implements ModelCallRepository {
+    private static final String ORDER = " ORDER BY call.startedAt DESC, call.callId DESC";
+
+    // Aggregation stays in PostgreSQL so large windows never materialize in the application; JPQL
+    // cannot express the Asia/Shanghai timezone conversion used for daily buckets.
+    private static final String AGGREGATES = """
+            count(*) FILTER (WHERE outcome = 'PREPARED') AS prepared_count,
+            count(*) FILTER (WHERE outcome <> 'PREPARED') AS sent_count,
+            count(*) FILTER (WHERE outcome = 'SUCCEEDED') AS succeeded_count,
+            count(*) FILTER (WHERE outcome = 'FAILED') AS failed_count,
+            count(*) FILTER (WHERE outcome = 'UNKNOWN') AS unknown_outcome_count,
+            count(*) FILTER (WHERE outcome <> 'PREPARED' AND retry_of_call_id IS NOT NULL) AS retry_count,
+            COALESCE(SUM(COALESCE(tokens_in, 0))
+                FILTER (WHERE outcome <> 'PREPARED'), 0)::bigint AS tokens_in,
+            COALESCE(SUM(COALESCE(tokens_out, 0))
+                FILTER (WHERE outcome <> 'PREPARED'), 0)::bigint AS tokens_out,
+            COALESCE(SUM(COALESCE(total_tokens, 0))
+                FILTER (WHERE outcome <> 'PREPARED'), 0)::bigint AS total_tokens,
+            count(*) FILTER (WHERE outcome <> 'PREPARED' AND total_tokens IS NULL) AS unknown_usage_count
+            """;
+
+    private final EntityManager entities;
+
+    public JpaModelCallRepository(EntityManager entities) {
+        this.entities = entities;
+    }
+
+    @Override
+    @Transactional
+    public void prepare(ModelCall call) {
+        entities.persist(ModelCallEntity.prepared(call));
+        // Flush makes a duplicate one-time call ID fail before the transport is contacted.
+        entities.flush();
+    }
+
+    @Override
+    @Transactional
+    public void finish(UUID callId, ModelUsagePort.Outcome outcome, Instant finishedAt, Long latencyMs,
+            Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
+            String errorCode) {
+        entities.createQuery("""
+                UPDATE ModelCallEntity call
+                SET call.outcome = :outcome, call.latencyMs = :latency, call.dimensions = :dimensions,
+                    call.tokensIn = :tokensIn, call.tokensOut = :tokensOut, call.totalTokens = :totalTokens,
+                    call.providerRequestId = :requestId, call.errorCode = :errorCode
+                WHERE call.callId = :callId AND call.outcome = :prepared
+                """).setParameter("outcome", outcome).setParameter("latency", latencyMs)
+                .setParameter("dimensions", dimensions).setParameter("tokensIn", tokensIn)
+                .setParameter("tokensOut", tokensOut).setParameter("totalTokens", totalTokens)
+                .setParameter("requestId", providerRequestId).setParameter("errorCode", errorCode)
+                .setParameter("callId", callId).setParameter("prepared", ModelUsagePort.Outcome.PREPARED)
+                .executeUpdate();
+    }
+
+    @Override
+    @Transactional
+    public void notSent(UUID callId, Long latencyMs, String errorCode) {
+        entities.createQuery("""
+                UPDATE ModelCallEntity call
+                SET call.latencyMs = :latency, call.errorCode = :errorCode
+                WHERE call.callId = :callId AND call.outcome = :prepared
+                """).setParameter("latency", latencyMs).setParameter("errorCode", errorCode)
+                .setParameter("callId", callId).setParameter("prepared", ModelUsagePort.Outcome.PREPARED)
+                .executeUpdate();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ModelCall> find(ModelUsagePort.Filter filter, int offset, int limit) {
+        var query = entities.createQuery(select(filter) + ORDER, ModelCallEntity.class);
+        bindJpql(query, filter);
+        return query.setFirstResult(offset).setMaxResults(limit).getResultList().stream()
+                .map(ModelCallEntity::toCall).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long count(ModelUsagePort.Filter filter) {
+        StringBuilder jpql = new StringBuilder("SELECT count(call) FROM ModelCallEntity call WHERE "
+                + "call.startedAt >= :from AND call.startedAt < :to");
+        appendFilters(jpql, "call.", filter);
+        var query = entities.createQuery(jpql.toString(), Long.class);
+        bindJpql(query, filter);
+        return query.getSingleResult();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter) {
+        Query query = entities.createNativeQuery(
+                "SELECT " + AGGREGATES + " FROM public.model_attempt WHERE " + where(filter));
+        bindNative(query, filter);
+        return usageTotals((Object[]) query.getSingleResult(), 0);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ModelUsagePort.ModelTotals> byModel(ModelUsagePort.Filter filter) {
+        Query query = entities.createNativeQuery("SELECT provider, model, " + AGGREGATES
+                + " FROM public.model_attempt WHERE " + where(filter)
+                + " GROUP BY provider, model ORDER BY provider, model");
+        bindNative(query, filter);
+        List<ModelUsagePort.ModelTotals> groups = new ArrayList<>();
+        List<?> rows = query.getResultList();
+        for (Object row : rows) {
+            Object[] columns = (Object[]) row;
+            groups.add(new ModelUsagePort.ModelTotals((String) columns[0], (String) columns[1],
+                    usageTotals(columns, 2)));
+        }
+        return List.copyOf(groups);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ModelUsagePort.DailyBucket> daily(ModelUsagePort.Filter filter) {
+        String sql = """
+                WITH filtered AS (
+                    SELECT
+                        date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AS local_day,
+                        outcome, retry_of_call_id, tokens_in, tokens_out, total_tokens
+                    FROM public.model_attempt
+                    WHERE %s
+                )
+                SELECT
+                    GREATEST(local_day AT TIME ZONE 'Asia/Shanghai', :from) AS bucket_from,
+                    LEAST((local_day + interval '1 day') AT TIME ZONE 'Asia/Shanghai', :to) AS bucket_to,
+                    %s
+                FROM filtered
+                GROUP BY local_day
+                ORDER BY local_day
+                """.formatted(where(filter), AGGREGATES);
+        Query query = entities.createNativeQuery(sql);
+        bindNative(query, filter);
+        List<ModelUsagePort.DailyBucket> buckets = new ArrayList<>();
+        List<?> rows = query.getResultList();
+        for (Object row : rows) {
+            Object[] columns = (Object[]) row;
+            buckets.add(new ModelUsagePort.DailyBucket(instant(columns[0]), instant(columns[1]),
+                    usageTotals(columns, 2)));
+        }
+        return List.copyOf(buckets);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ModelCall> lastSentCall(String requestKey) {
+        return entities.createQuery("""
+                SELECT call FROM ModelCallEntity call
+                WHERE call.requestKey = :requestKey AND call.outcome <> :prepared
+                ORDER BY call.startedAt DESC, call.callId DESC
+                """, ModelCallEntity.class).setParameter("requestKey", requestKey)
+                .setParameter("prepared", ModelUsagePort.Outcome.PREPARED).setMaxResults(1).getResultList()
+                .stream().findFirst().map(ModelCallEntity::toCall);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Instant asOf() {
+        Object value = entities.createQuery("SELECT CURRENT_TIMESTAMP").getSingleResult();
+        return value instanceof Instant instant ? instant
+                : value instanceof Timestamp timestamp ? timestamp.toInstant() : Instant.now();
+    }
+
+    private static String select(ModelUsagePort.Filter filter) {
+        StringBuilder jpql = new StringBuilder("SELECT call FROM ModelCallEntity call WHERE "
+                + "call.startedAt >= :from AND call.startedAt < :to");
+        appendFilters(jpql, "call.", filter);
+        return jpql.toString();
+    }
+
+    private static String where(ModelUsagePort.Filter filter) {
+        StringBuilder sql = new StringBuilder("started_at >= :from AND started_at < :to");
+        appendFilters(sql, "", filter);
+        return sql.toString();
+    }
+
+    private static void appendFilters(StringBuilder sql, String alias, ModelUsagePort.Filter filter) {
+        if (filter.model() != null && !filter.model().isBlank()) {
+            sql.append(" AND ").append(alias).append("model = :model");
+        }
+        if (filter.purpose() != null) {
+            sql.append(" AND ").append(alias).append("purpose = :purpose");
+        }
+        if (filter.outcome() != null) {
+            sql.append(" AND ").append(alias).append("outcome = :outcome");
+        }
+    }
+
+    private static void bindJpql(jakarta.persistence.TypedQuery<?> query, ModelUsagePort.Filter filter) {
+        query.setParameter("from", filter.from()).setParameter("to", filter.to());
+        if (filter.model() != null && !filter.model().isBlank()) {
+            query.setParameter("model", filter.model());
+        }
+        if (filter.purpose() != null) {
+            query.setParameter("purpose", filter.purpose());
+        }
+        if (filter.outcome() != null) {
+            query.setParameter("outcome", filter.outcome());
+        }
+    }
+
+    private static void bindNative(Query query, ModelUsagePort.Filter filter) {
+        query.setParameter("from", filter.from()).setParameter("to", filter.to());
+        if (filter.model() != null && !filter.model().isBlank()) {
+            query.setParameter("model", filter.model());
+        }
+        if (filter.purpose() != null) {
+            query.setParameter("purpose", filter.purpose().name());
+        }
+        if (filter.outcome() != null) {
+            query.setParameter("outcome", filter.outcome().name());
+        }
+    }
+
+    private static ModelUsagePort.UsageTotals usageTotals(Object[] columns, int offset) {
+        return new ModelUsagePort.UsageTotals(number(columns[offset]), number(columns[offset + 1]),
+                number(columns[offset + 2]), number(columns[offset + 3]), number(columns[offset + 4]),
+                number(columns[offset + 5]), number(columns[offset + 6]), number(columns[offset + 7]),
+                number(columns[offset + 8]), number(columns[offset + 9]));
+    }
+
+    private static long number(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        throw new IllegalStateException("Expected numeric model usage aggregate");
+    }
+
+    private static Instant instant(Object value) {
+        if (value instanceof Instant instant) {
+            return instant;
+        }
+        if (value instanceof OffsetDateTime offsetDateTime) {
+            return offsetDateTime.toInstant();
+        }
+        if (value instanceof Timestamp timestamp) {
+            return timestamp.toInstant();
+        }
+        throw new IllegalStateException("Expected timestamp bucket boundary");
+    }
+}

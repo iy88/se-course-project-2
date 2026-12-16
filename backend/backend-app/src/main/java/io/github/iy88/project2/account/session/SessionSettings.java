@@ -17,10 +17,10 @@ public record SessionSettings(Clock clock, Duration absolute, Duration idle, Dur
 @Configuration(proxyBeanMethods = false)
 class SessionConfiguration {
     @Bean
-    SessionSettings sessionSettings(@Value("${SESSION_ENTRY_SIGNING_KEY:}") String key,
-            @Value("${SESSION_ABSOLUTE_TTL:P30D}") String absolute,
-            @Value("${SESSION_IDLE_TTL:P7D}") String idle,
-            @Value("${SESSION_RENEW_INTERVAL:PT60S}") String renew) {
+    SessionSettings sessionSettings(@Value("${SESSION_ENTRY_SIGNING_KEY}") String key,
+            @Value("${SESSION_ABSOLUTE_TTL}") String absolute,
+            @Value("${SESSION_IDLE_TTL}") String idle,
+            @Value("${SESSION_RENEW_INTERVAL}") String renew) {
         return new SessionSettings(Clock.systemUTC(), Duration.parse(absolute), Duration.parse(idle),
                 Duration.parse(renew), new EntryTokenCodec(key));
     }

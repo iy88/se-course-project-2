@@ -5,9 +5,10 @@ import io.github.iy88.project2.maintenance.config.DatabaseSettings;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import org.flywaydb.core.Flyway;
 import org.postgresql.PGConnection;
@@ -19,6 +20,8 @@ public final class PostgresMaintenance {
     private final DatabaseSettings settings;
     private final PGSimpleDataSource ownerSource;
     private final String database;
+    private PGSimpleDataSource resetAdmin;
+    private String resetIdentity;
 
     public PostgresMaintenance(DatabaseSettings settings) {
         this.settings = settings;
@@ -71,6 +74,10 @@ public final class PostgresMaintenance {
         }
 
         var adminSource = settings.dataSource(admin, new String(password));
+        return provision(adminSource, false);
+    }
+
+    private int provision(PGSimpleDataSource adminSource, boolean reset) throws SQLException {
         adminSource.setDatabaseName("postgres");
         try (Connection connection = connect(adminSource)) {
             // Roles are cluster-wide, so two initializations must not create the same role concurrently.
@@ -79,11 +86,14 @@ public final class PostgresMaintenance {
                     """, "project2.db.init"))) {
                 throw new IllegalStateException("Another Project2 database initialization is in progress");
             }
+            if (reset) {
+                requireSameTarget(connection);
+            }
             String currentOwner = databaseOwner(connection);
             if (currentOwner != null && !settings.owner().equals(currentOwner)) {
                 throw new IllegalStateException("The configured owner does not own the existing database");
             }
-            if (currentOwner != null && isInitialized()) {
+            if (!reset && currentOwner != null && isInitialized()) {
                 return 0;
             }
             String topologyVersion = settings.requiredTopologyVersion();
@@ -95,16 +105,20 @@ public final class PostgresMaintenance {
             connection.commit();
             connection.setAutoCommit(true);
 
-            if (currentOwner == null) {
+            if (reset && currentOwner != null) {
+                requireIdleDatabase(connection);
+                execute(connection, "DROP DATABASE " + identifier(connection, database));
+            }
+            if (reset || currentOwner == null) {
                 execute(connection, "CREATE DATABASE " + identifier(connection, database)
                         + " OWNER " + identifier(connection, settings.owner()));
             }
             adminSource.setDatabaseName(database);
-            return initializeDatabase(adminSource, topologyVersion);
+            return initializeDatabase(adminSource, topologyVersion, reset);
         }
     }
 
-    private int initializeDatabase(PGSimpleDataSource adminSource, String topologyVersion) throws SQLException {
+    private int initializeDatabase(PGSimpleDataSource adminSource, String topologyVersion, boolean reset) throws SQLException {
         try (Connection owner = connect(ownerSource)) {
             requireOwner(owner);
             String app = identifier(owner, settings.username());
@@ -121,8 +135,10 @@ public final class PostgresMaintenance {
                 }
                 int applied = applyMigrations(owner);
                 configureAccess(owner);
-                AsyncRuntimeInitializer.initialize(settings, topologyVersion);
-                markInitialized(owner);
+                if (!reset) {
+                    AsyncRuntimeInitializer.initialize(settings, topologyVersion);
+                    markInitialized(owner);
+                }
                 return applied;
             } catch (SQLException | RuntimeException failure) {
                 if (needsConnect) {
@@ -138,7 +154,6 @@ public final class PostgresMaintenance {
     }
 
     private void markInitialized(Connection owner) throws SQLException {
-        // The operations marker lives outside public so a business-data reset cannot remove it.
         owner.setAutoCommit(false);
         execute(owner, "CREATE SCHEMA IF NOT EXISTS project2_maintenance");
         execute(owner, "REVOKE ALL ON SCHEMA project2_maintenance FROM PUBLIC");
@@ -166,19 +181,26 @@ public final class PostgresMaintenance {
     }
 
     public void checkResetTarget() throws SQLException {
-        requireApplicationConnection();
-        try (Connection owner = connect(ownerSource)) {
-            requireOwner(owner);
-            requireUnprivilegedLogin(owner, settings.username());
-            requireNoOtherApplicationSessions(owner);
+        if (resetAdmin == null) {
+            throw new IllegalStateException("PostgreSQL reset administrator required");
         }
+        validateReset(resetAdmin);
     }
 
     public void checkResetAdministrator(String administrator, char[] password) throws SQLException {
+        resetAdmin = null;
+        resetIdentity = null;
         if (settings.username().equals(administrator) || settings.owner().equals(administrator)) {
             throw new IllegalArgumentException("PostgreSQL reset administrator, owner and application login must differ");
         }
         var source = settings.dataSource(administrator, new String(password));
+        source.setDatabaseName("postgres");
+        validateReset(source);
+        resetAdmin = source;
+    }
+
+    private void validateReset(PGSimpleDataSource source) throws SQLException {
+        settings.requiredTopologyVersion();
         try (Connection connection = connect(source)) {
             if (!"true".equals(readFirstColumn(connection, """
                     SELECT EXISTS (
@@ -187,46 +209,65 @@ public final class PostgresMaintenance {
                     """))) {
                 throw new IllegalStateException("PostgreSQL reset requires a superuser on the target database");
             }
-            requireNoOtherApplicationSessions(connection);
+            requireSameTarget(connection);
+            requireUnprivilegedLogin(connection, settings.owner());
+            requireUnprivilegedLogin(connection, settings.username());
+            String currentOwner = databaseOwner(connection);
+            if (currentOwner == null) {
+                return; // Retry after an interrupted DROP DATABASE.
+            }
+            if (!settings.owner().equals(currentOwner)) {
+                throw new IllegalStateException("The configured owner does not own the existing database");
+            }
+            int ownerPid;
+            int appPid;
+            try (Connection owner = connect(ownerSource)) {
+                requireOwner(owner);
+                ownerPid = owner.unwrap(PGConnection.class).getBackendPID();
+                appPid = requireApplicationConnection();
+            }
+            awaitProbeDisconnect(connection, ownerPid, appPid);
+            requireIdleDatabase(connection);
         }
+    }
+
+    public String resetIdentity() {
+        return resetIdentity;
+    }
+
+    private void requireSameTarget(Connection connection) throws SQLException {
+        String identity = lookup(connection, """
+                SELECT system_identifier::text || '/' ||
+                    COALESCE((SELECT oid::text FROM pg_catalog.pg_database WHERE datname = ?), 'missing')
+                FROM pg_catalog.pg_control_system()
+                """, database);
+        if (resetIdentity != null && !resetIdentity.equals(identity)) {
+            throw new IllegalStateException("PostgreSQL database changed after preview");
+        }
+        resetIdentity = identity;
     }
 
     public int resetData() throws SQLException {
         checkResetTarget();
-        int applied = migrate();
-        try (Connection owner = connect(ownerSource)) {
-            requireOwner(owner);
-            var tables = new ArrayList<String>();
-            try (var statement = owner.prepareStatement("""
-                    SELECT format('%I.%I', schemaname, tablename)
-                    FROM pg_catalog.pg_tables
-                    WHERE schemaname = 'public' AND tablename <> 'flyway_schema_history'
-                    ORDER BY tablename
-                    """); var rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    tables.add(rows.getString(1));
-                }
-            }
-            if (!tables.isEmpty()) {
-                try (var statement = owner.createStatement()) {
-                    statement.executeUpdate("TRUNCATE TABLE " + String.join(", ", tables)
-                            + " RESTART IDENTITY CASCADE");
-                }
-            }
+        try {
+            return provision(resetAdmin, true);
+        } finally {
+            resetAdmin.setDatabaseName("postgres");
         }
-        return applied;
     }
 
-    private void requireNoOtherApplicationSessions(Connection owner) throws SQLException {
-        try (var statement = owner.prepareStatement("""
-                SELECT count(*)
-                FROM pg_catalog.pg_stat_activity
-                WHERE datname = current_database()
-                  AND pid <> pg_backend_pid()
-                  AND usename IN (?, ?)
+    public void completeReset() throws SQLException {
+        try (Connection owner = connect(ownerSource)) {
+            requireOwner(owner);
+            markInitialized(owner);
+        }
+    }
+
+    private void requireIdleDatabase(Connection admin) throws SQLException {
+        try (var statement = admin.prepareStatement("""
+                SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = ?
                 """)) {
-            statement.setString(1, settings.username());
-            statement.setString(2, settings.owner());
+            statement.setString(1, database);
             try (var rows = statement.executeQuery()) {
                 rows.next();
                 int sessions = rows.getInt(1);
@@ -238,11 +279,36 @@ public final class PostgresMaintenance {
         }
     }
 
-    private void requireApplicationConnection() throws SQLException {
+    // JDBC close can return before PostgreSQL removes the two probes from pg_stat_activity.
+    // Never filter them out of the subsequent all-session check.
+    private void awaitProbeDisconnect(Connection admin, int ownerPid, int appPid) throws SQLException {
+        long start = System.nanoTime();
+        try (var statement = admin.prepareStatement("""
+                SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname = ? AND pid IN (?, ?)
+                """)) {
+            statement.setString(1, database);
+            statement.setInt(2, ownerPid);
+            statement.setInt(3, appPid);
+            while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(1)) {
+                try (var rows = statement.executeQuery()) {
+                    if (!rows.next()) {
+                        return;
+                    }
+                }
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new SQLException("Interrupted while waiting for PostgreSQL validation sessions");
+                }
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+            }
+        }
+    }
+
+    private int requireApplicationConnection() throws SQLException {
         try (Connection app = connect(settings.dataSource())) {
             if (!app.isValid(5)) {
                 throw new IllegalStateException("PostgreSQL application connection validation failed");
             }
+            return app.unwrap(PGConnection.class).getBackendPID();
         }
     }
 

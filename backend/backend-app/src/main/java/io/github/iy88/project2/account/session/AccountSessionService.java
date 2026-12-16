@@ -43,7 +43,6 @@ public class AccountSessionService {
     }
 
     public EntryTokenCodec.Entry entry(String ip, String cookie) {
-        requireEntryKey();
         try {
             rateLimited(redis.verificationLimit(List.of(timed(AccountRateLimitSettings.Bucket.ENTRY_IP, ip))));
         } catch (SessionAccess.Unavailable failure) {
@@ -153,14 +152,7 @@ public class AccountSessionService {
     public record Actor(UUID accountId, String email, long credentialVersion) { }
 
     private Optional<String> verifiedEntry(String token, String csrf) {
-        requireEntryKey();
         return settings.entry().verifiedNonce(token, csrf, now());
-    }
-
-    private void requireEntryKey() {
-        if (!settings.entry().configured()) {
-            throw dependencyUnavailable();
-        }
     }
 
     private Optional<Authenticated> authenticate(String token, boolean renew) {

@@ -12,15 +12,17 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 class SearchConfigurationTest {
     private static final String[] SETTINGS = {
         "ELASTICSEARCH_URL=http://127.0.0.1:1", "ELASTICSEARCH_USERNAME=synthetic",
-        "ELASTICSEARCH_PASSWORD=synthetic", "ELASTICSEARCH_TIMEOUT_MS=500"
+        "ELASTICSEARCH_PASSWORD=synthetic", "ELASTICSEARCH_TIMEOUT_MS=500",
+        "ELASTICSEARCH_INDEX_PREFIX=rag-chunks-gtest-"
     };
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withUserConfiguration(SearchConfiguration.class);
+            .withUserConfiguration(SearchConfiguration.class)
+            .withBean(javax.sql.DataSource.class, () -> org.mockito.Mockito.mock(javax.sql.DataSource.class));
 
     @ParameterizedTest
     @ValueSource(strings = {"ELASTICSEARCH_URL", "ELASTICSEARCH_USERNAME", "ELASTICSEARCH_PASSWORD",
-        "ELASTICSEARCH_TIMEOUT_MS"})
+        "ELASTICSEARCH_TIMEOUT_MS", "ELASTICSEARCH_INDEX_PREFIX"})
     void failsWhenRequiredSettingIsMissing(String key) {
         String[] settings = Arrays.stream(SETTINGS).filter(entry -> !entry.startsWith(key + "="))
                 .toArray(String[]::new);

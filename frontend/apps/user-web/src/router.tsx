@@ -1,4 +1,9 @@
-import { courseDetailRoute, courseSectionRoute } from "@project2/api-client";
+import {
+  courseDetailRoute,
+  courseHref,
+  courseSectionRoute,
+  parseCourseReadingPath,
+} from "@project2/api-client";
 import type { ComponentType } from "react";
 import { NotFoundPage } from "@project2/ui/not-found-page";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -19,6 +24,7 @@ import { AccountEntryPage } from "./pages/AccountEntryPage";
 import { QualificationPage } from "./pages/QualificationPage";
 import { AccountPage } from "./pages/AccountPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { Discovery } from "./components/Discovery";
 import { CoursesPage } from "./pages/CoursesPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { HomePage, QuestionsPage } from "./pages/HomePage";
@@ -35,6 +41,7 @@ import {
   SectionWorkspaceLayout,
   SectionWorkspaceSection,
 } from "./features/course-authoring/SectionWorkspace";
+import { useSessionState } from "./session";
 
 type RouterContext = { queryClient: QueryClient };
 
@@ -101,15 +108,30 @@ const homeRoute = createRoute({
 const coursesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/courses",
-  validateSearch: (search: Record<string, unknown>): { category?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { category?: string; keyword?: string; tagIds?: string[] } => ({
     category: typeof search.category === "string" ? search.category : undefined,
+    keyword:
+      typeof search.keyword === "string" && search.keyword !== "" ? search.keyword : undefined,
+    tagIds: Array.isArray(search.tagIds)
+      ? search.tagIds.filter((value): value is string => typeof value === "string")
+      : typeof search.tagIds === "string"
+        ? [search.tagIds]
+        : undefined,
   }),
   component: CourseResults,
 });
 
 function CourseResults() {
   const search = coursesRoute.useSearch();
-  return <CoursesPage category={search.category} />;
+  return (
+    <CoursesPage
+      category={search.category}
+      keyword={search.keyword ?? ""}
+      tagIds={search.tagIds ?? []}
+    />
+  );
 }
 
 const questionsRoute = createRoute({
@@ -194,7 +216,7 @@ const dashboardRoute = createRoute({
   beforeLoad: async ({ context, location }) => {
     await requireEntry(context.queryClient, location.pathname, "/dashboard");
   },
-  component: DashboardPage,
+  component: () => <DashboardPage discovery={<Discovery />} />,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
@@ -318,13 +340,7 @@ const forbiddenRoute = createRoute({
 const fallbackRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$",
-  component: () => (
-    <NotFoundPage>
-      <Link to="/" className="not-found-link">
-        返回
-      </Link>
-    </NotFoundPage>
-  ),
+  component: UserNotFound,
 });
 
 type CourseReading = {
@@ -332,18 +348,77 @@ type CourseReading = {
   SectionPage: ComponentType<{ courseId: string; sectionId: string }>;
 };
 
-function courseReadingRoutes({ CoursePage, SectionPage }: CourseReading) {
+function UserNotFound() {
+  return (
+    <NotFoundPage>
+      <Link to="/" className="not-found-link">
+        返回
+      </Link>
+    </NotFoundPage>
+  );
+}
+
+function CourseDetailView({
+  courseId,
+  CoursePage,
+}: {
+  courseId: string;
+  CoursePage: CourseReading["CoursePage"] | undefined;
+}) {
+  const session = useSessionState();
+  if (parseCourseReadingPath(`/courses/${courseId}`)?.courseId !== courseId) {
+    return <UserNotFound />;
+  }
+  // AppShell owns the loading and retry states for the protected route.
+  if (session.status !== "ready") {
+    return null;
+  }
+  if (session.identity === null) {
+    return (
+      <ForbiddenPage
+        variant="course"
+        loginRedirect={CoursePage ? courseHref(courseId) : undefined}
+      />
+    );
+  }
+  if (!CoursePage) {
+    return <UserNotFound />;
+  }
+  return <CoursePage courseId={courseId} />;
+}
+
+function createCourseDetailRoute(CoursePage?: CourseReading["CoursePage"]) {
   const details = createRoute({
     getParentRoute: () => rootRoute,
     path: courseDetailRoute,
-    beforeLoad: ({ context, location }) =>
-      requireEntry(context.queryClient, location.pathname, "/dashboard"),
-    component: () => <CoursePage {...details.useParams()} />,
+    staticData: { courseReadingMounted: Boolean(CoursePage) },
+    beforeLoad: async ({ context, location }) => {
+      if (!parseCourseReadingPath(location.pathname)) {
+        return;
+      }
+      const identity = await context.queryClient.ensureQueryData(identityQuery);
+      if (identity && !canEnter(identity, "/dashboard")) {
+        throw redirect({ to: "/forbidden" });
+      }
+    },
+    component: () => (
+      <CourseDetailView courseId={details.useParams().courseId} CoursePage={CoursePage} />
+    ),
     errorComponent: ({ error }) => <RouteFailure error={error} />,
   });
+  return details;
+}
+
+function courseReadingRoutes(courseReading?: CourseReading) {
+  const details = createCourseDetailRoute(courseReading?.CoursePage);
+  if (!courseReading) {
+    return [details] as const;
+  }
+  const { SectionPage } = courseReading;
   const section = createRoute({
     getParentRoute: () => rootRoute,
     path: courseSectionRoute,
+    staticData: { courseReadingMounted: true },
     beforeLoad: ({ context, location }) =>
       requireEntry(context.queryClient, location.pathname, "/dashboard"),
     component: () => <SectionPage {...section.useParams()} />,
@@ -356,7 +431,7 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
   const routeTree = rootRoute.addChildren([
     homeRoute,
     coursesRoute,
-    ...(courseReading ? courseReadingRoutes(courseReading) : []),
+    ...courseReadingRoutes(courseReading),
     questionsRoute,
     loginRoute,
     registrationRoute,

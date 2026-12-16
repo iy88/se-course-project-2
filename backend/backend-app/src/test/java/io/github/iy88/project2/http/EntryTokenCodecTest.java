@@ -20,7 +20,8 @@ class EntryTokenCodecTest {
         assertThat(codec.verifiedNonce(entry.cookie(), entry.csrf(), now)).isPresent();
         assertThat(codec.verifiedNonce(entry.cookie(), other.csrf(), now)).isEmpty();
         assertThat(codec.verifiedNonce(entry.cookie(), entry.csrf(), entry.expiresAt())).isEmpty();
-        assertThat(new EntryTokenCodec("").configured()).isFalse();
+        assertThatThrownBy(() -> new EntryTokenCodec("")).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("SESSION_ENTRY_SIGNING_KEY");
         assertThatThrownBy(() -> new EntryTokenCodec("YWJj")).isInstanceOf(IllegalArgumentException.class);
     }
 }

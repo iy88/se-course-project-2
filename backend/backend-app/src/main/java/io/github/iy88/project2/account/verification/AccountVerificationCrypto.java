@@ -1,7 +1,5 @@
 package io.github.iy88.project2.account.verification;
 
-import io.github.iy88.project2.account.support.AccountSecurityFailures;
-
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -23,19 +21,14 @@ public final class AccountVerificationCrypto {
     private static final int NONCE_BYTES = 12;
     private final byte[] key;
 
-    public AccountVerificationCrypto(@Value("${ACCOUNT_VERIFICATION_KEY:}") String base64Key) {
-        key = base64Key.isBlank() ? null : Base64.getUrlDecoder().decode(base64Key);
-        if (key != null && key.length != 32) {
+    public AccountVerificationCrypto(@Value("${ACCOUNT_VERIFICATION_KEY}") String base64Key) {
+        key = Base64.getUrlDecoder().decode(base64Key);
+        if (key.length != 32) {
             throw new IllegalArgumentException("ACCOUNT_VERIFICATION_KEY must contain 32 random bytes");
         }
     }
 
-    public boolean configured() {
-        return key != null;
-    }
-
     public String digest(String domain, String... parts) {
-        requireConfigured();
         try {
             var mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(key, "HmacSHA256"));
@@ -100,9 +93,4 @@ public final class AccountVerificationCrypto {
         }
     }
 
-    private void requireConfigured() {
-        if (key == null) {
-            throw AccountSecurityFailures.unavailable();
-        }
-    }
 }
