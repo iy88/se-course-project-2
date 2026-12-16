@@ -93,6 +93,45 @@ async function waitForStatisticsChart(page, { period = "7d", series } = {}) {
   }
 }
 
+async function sparseLearning(page) {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.route(/\/api\/v1\/admin\/statistics\?/u, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        activeStudents: 2,
+        courseVisits: 7,
+        sectionVisits: 9,
+        materialVisits: 11,
+        from: "2026-12-01T00:00:00Z",
+        to: "2026-12-04T00:00:00Z",
+        asOf: "2026-12-04T00:00:00Z",
+        daily: [
+          {
+            bucketFrom: "2026-12-01T00:00:00Z",
+            bucketTo: "2026-12-01T16:00:00Z",
+            activeStudents: 1,
+            courseVisits: 2,
+            sectionVisits: 3,
+            materialVisits: 4,
+          },
+          {
+            bucketFrom: "2026-12-02T16:00:00Z",
+            bucketTo: "2026-12-03T16:00:00Z",
+            activeStudents: 1,
+            courseVisits: 5,
+            sectionVisits: 6,
+            materialVisits: 7,
+          },
+        ],
+      }),
+    }),
+  );
+  return server;
+}
+
 test("登录与错误状态", async ({ page }) => {
   await mockAdminApi(page);
   await page.goto("/sign-in");
@@ -352,6 +391,16 @@ test("管理端统计", async ({ page }) => {
   await shot(page, "42-statistics-objects");
 });
 
+test("统计缺日补齐证据", async ({ page }) => {
+  await sparseLearning(page);
+  await page.goto("/statistics");
+  await expect(page.getByRole("heading", { name: "统计概览" })).toBeVisible();
+  const chart = page.locator("figure.daily-chart").first();
+  await expect(chart).toHaveAttribute("data-bucket-count", "4");
+  await expect(chart.locator(".daily-chart-tick.is-partial")).toHaveCount(2);
+  await shot(page, "45-statistics-gaps-desktop");
+});
+
 async function invitationCancellation(page) {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
@@ -401,6 +450,17 @@ test.describe("移动端管理界面", () => {
       .getByRole("region", { name: "教师邀请记录" })
       .evaluate((region) => region.scrollTo({ left: 0 }));
     await shot(page, "33-invitation-cancel-result-mobile");
+  });
+
+  test("统计缺日补齐（移动）", async ({ page }) => {
+    await sparseLearning(page);
+    await page.goto("/statistics");
+    await expect(page.getByRole("heading", { name: "统计概览" })).toBeVisible();
+    const chart = page.locator("figure.daily-chart").first();
+    await expect(chart).toHaveAttribute("data-bucket-count", "4");
+    await expect(chart.locator(".daily-chart-tick.is-partial")).toHaveCount(2);
+    await expectStatisticsLayout(page, { mobile: true });
+    await shot(page, "46-statistics-gaps-mobile");
   });
 
   test("管理端模型用量（移动）", async ({ page }) => {
