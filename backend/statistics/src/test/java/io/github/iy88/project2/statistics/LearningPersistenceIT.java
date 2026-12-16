@@ -66,12 +66,13 @@ class LearningPersistenceIT {
                     List.of(new CoursePorts.ActiveCourse(course, content, 3L, Instant.now(), null, List.of())),
                     List.of(), List.of(), List.of()));
             var facts = mock(LearningPorts.MaterialOpenFacts.class);
-            when(facts.readCommitted(any(), any(Integer.class))).thenReturn(new LearningPorts.MaterialOpenPage(
-                    List.of(new LearningPorts.MaterialOpen(UUID.randomUUID(), UUID.randomUUID(), student,
-                            LearningPorts.ActorRole.STUDENT, true, Instant.now(), material,
-                            UUID.randomUUID(), UUID.randomUUID(),
-                            LearningPorts.MaterialSource.COURSE_PAGE, course, content, section)),
-                    null));
+            var materialOpen = new LearningPorts.MaterialOpen(UUID.randomUUID(), UUID.randomUUID(), student,
+                    LearningPorts.ActorRole.STUDENT, true, Instant.now(), material,
+                    UUID.randomUUID(), UUID.randomUUID(),
+                    LearningPorts.MaterialSource.COURSE_PAGE, course, content, section);
+            when(facts.readCommitted(null, 200)).thenReturn(new LearningPorts.MaterialOpenPage(
+                    List.of(materialOpen), "feed-1"));
+            when(facts.readCommitted("feed-1", 200)).thenReturn(new LearningPorts.MaterialOpenPage(List.of(), null));
             var titles = mock(LearningPorts.CourseRecordTitles.class);
             when(titles.readCurrentTitles(any(), anyList(), anyList())).thenReturn(new LearningPorts.CourseTitles(
                     Map.of(course, "数据结构"),
@@ -112,8 +113,8 @@ class LearningPersistenceIT {
                 assertThat(counts.sectionCounts(List.of(section)).items().getFirst().studentCount()).isEqualTo(1);
                 assertThat(counts.getCourseCounts(List.of(course)).items().getFirst().studentCount()).isEqualTo(1);
 
-                assertThat(projector.projectPending()).isEqualTo(1);
-                assertThat(projector.projectPending()).isZero();
+                assertThat(projector.projectNextBatch()).isEqualTo(new MaterialOpenProjector.BatchResult(true, 1));
+                assertThat(projector.projectNextBatch()).isEqualTo(new MaterialOpenProjector.BatchResult(false, 0));
 
                 Instant to = Instant.now().plusSeconds(60);
                 var overview = statistics.overview(to.minusSeconds(3600), to);

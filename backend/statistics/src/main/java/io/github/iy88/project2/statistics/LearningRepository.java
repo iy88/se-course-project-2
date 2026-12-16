@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.springframework.stereotype.Repository;
 
 /** JPQL reads and writes for the learning aggregate tables. */
@@ -97,12 +98,31 @@ class LearningRepository {
 
     void insertMaterialOpen(MaterialOpenEntity fact) {
         em.persist(fact);
-        em.flush();
     }
 
-    boolean materialOpenExists(UUID eventId) {
-        return em.createQuery("SELECT COUNT(m) FROM MaterialOpenEntity m WHERE m.eventId = :eventId", Long.class)
-                .setParameter("eventId", eventId).getSingleResult() > 0;
+    List<UUID> materialOpenEventIds(Collection<UUID> eventIds) {
+        return em.createQuery("SELECT m.eventId FROM MaterialOpenEntity m WHERE m.eventId IN :eventIds",
+                UUID.class).setParameter("eventIds", eventIds).getResultList();
+    }
+
+    MaterialOpenCheckpointEntity lockMaterialOpenCheckpoint() {
+        var existing = em.createQuery("FROM MaterialOpenCheckpointEntity c WHERE c.checkpointId = :id",
+                MaterialOpenCheckpointEntity.class).setParameter("id", MaterialOpenCheckpointEntity.SINGLETON_ID)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList().stream().findFirst();
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        // Maintenance resets truncate all public tables, including this singleton; create it lazily
+        // with a null cursor so the projection restarts together with the reset feed.
+        em.createNativeQuery("""
+                INSERT INTO public.material_open_projection_checkpoint
+                    (checkpoint_id, material_open_feed_cursor, updated_at)
+                VALUES (1, NULL, clock_timestamp())
+                ON CONFLICT (checkpoint_id) DO NOTHING
+                """).executeUpdate();
+        return em.createQuery("FROM MaterialOpenCheckpointEntity c WHERE c.checkpointId = :id",
+                MaterialOpenCheckpointEntity.class).setParameter("id", MaterialOpenCheckpointEntity.SINGLETON_ID)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE).getSingleResult();
     }
 
     long materialVisitsInPeriod(Instant from, Instant to) {

@@ -1,8 +1,6 @@
 package io.github.iy88.project2.statistics.web;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -120,8 +118,8 @@ class LearningHttpTest {
     @Test
     void modelUsageAttemptsArePagedForAdministrators() throws Exception {
         ModelUsagePort port = mock(ModelUsagePort.class);
-        when(port.read(any(), anyLong(), anyInt())).thenReturn(new ModelUsagePort.AttemptPage(
-                java.util.List.of(), 0, java.time.Instant.now()));
+        when(port.read(any(), any(), any(Integer.class))).thenReturn(new ModelUsagePort.AttemptPage(
+                java.util.List.of(), 0, null, java.time.Instant.now()));
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         var custom = MockMvcBuilders
@@ -140,11 +138,6 @@ class LearningHttpTest {
         custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
                         .param("from", "2026-12-08T00:00:00Z").param("to", "2026-12-01T00:00:00Z"))
                 .andExpect(status().isBadRequest());
-
-        custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
-                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z")
-                        .param("page", "2147483647").param("size", "20"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.hasNext").value(false));
     }
 
     @Test
