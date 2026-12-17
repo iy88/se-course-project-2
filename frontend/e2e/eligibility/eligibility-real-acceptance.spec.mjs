@@ -58,18 +58,25 @@ function validateManifest(manifest) {
   return manifest;
 }
 
+const pendingObservedWrites = new Set();
+
 function observeWrites(page) {
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (request.method() === "GET" || !url.pathname.startsWith("/api/v1/")) return;
-    const headers = request.headers();
-    state.observedWrites.push({
-      method: request.method(),
-      path: url.pathname,
-      origin: headers.origin,
-      requestOrigin: url.origin,
-      hasCsrfHeader: Boolean(headers["x-csrf-token"]),
-    });
+    const task = request
+      .allHeaders()
+      .then((headers) => {
+        state.observedWrites.push({
+          method: request.method(),
+          path: url.pathname,
+          origin: headers.origin,
+          requestOrigin: url.origin,
+          hasCsrfHeader: Boolean(headers["x-csrf-token"]),
+        });
+      })
+      .finally(() => pendingObservedWrites.delete(task));
+    pendingObservedWrites.add(task);
   });
 }
 
@@ -651,6 +658,7 @@ async function verifyRoleGuardsAndCaptureMobile() {
   await admin.goto(`${state.adminWebUrl}/feedback/${feedbackId}`);
   await expect(admin.getByRole("heading", { name: "反馈详情", level: 2 })).toBeVisible();
   await screenshot(admin, state.screenshotDir, "admin-web-feedback-mobile-390.png");
+  await Promise.allSettled(pendingObservedWrites);
   const userWrites = state.observedWrites.filter(
     (entry) => entry.requestOrigin === state.userWebUrl && entry.origin === state.userWebUrl,
   );
