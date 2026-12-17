@@ -12,15 +12,8 @@ public final class SmtpDelivery implements MailDelivery {
 
     public enum Security { STARTTLS, SMTPS, PLAINTEXT }
 
-    public static final Timeouts DEFAULT_TIMEOUTS = new Timeouts(
-            Duration.ofSeconds(10), Duration.ofSeconds(10), Duration.ofSeconds(10));
-
     private final JavaMailSender sender;
     private final String from;
-
-    public SmtpDelivery(String host, int port, Security security, String username, String password, String from) {
-        this(host, port, security, username, password, from, DEFAULT_TIMEOUTS);
-    }
 
     public SmtpDelivery(String host, int port, Security security, String username, String password, String from,
             Timeouts timeouts) {

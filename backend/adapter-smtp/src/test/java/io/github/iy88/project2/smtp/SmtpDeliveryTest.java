@@ -21,6 +21,9 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 
 class SmtpDeliveryTest {
+    private static final SmtpDelivery.Timeouts TIMEOUTS = new SmtpDelivery.Timeouts(
+            Duration.ofSeconds(10), Duration.ofSeconds(10), Duration.ofSeconds(10));
+
     @Test
     void configuresEachTlsModeWithoutOpeningAnSmtpConnection() {
         assertTransportSecurity(SmtpDelivery.Security.STARTTLS, 587, true);
@@ -33,7 +36,7 @@ class SmtpDeliveryTest {
         try (var senders = mockConstruction(JavaMailSenderImpl.class,
                 (sender, context) -> when(sender.getJavaMailProperties()).thenReturn(properties))) {
             new SmtpDelivery("127.0.0.1", 1025, SmtpDelivery.Security.PLAINTEXT,
-                    "unused", "unused", "from@example.org");
+                    "unused", "unused", "from@example.org", TIMEOUTS);
 
             var sender = senders.constructed().getFirst();
             verify(sender).setHost("127.0.0.1");
@@ -44,7 +47,7 @@ class SmtpDeliveryTest {
         assertEquals("false", properties.getProperty("mail.smtp.starttls.enable"));
         assertEquals("false", properties.getProperty("mail.smtp.starttls.required"));
         assertThrows(IllegalArgumentException.class, () -> new SmtpDelivery("mail.example.org", 25,
-                SmtpDelivery.Security.PLAINTEXT, "unused", "unused", "from@example.org"));
+                SmtpDelivery.Security.PLAINTEXT, "unused", "unused", "from@example.org", TIMEOUTS));
     }
 
     @Test
@@ -67,7 +70,7 @@ class SmtpDeliveryTest {
         var properties = new Properties();
         try (var senders = mockConstruction(JavaMailSenderImpl.class,
                 (sender, context) -> when(sender.getJavaMailProperties()).thenReturn(properties))) {
-            new SmtpDelivery("mail.example.org", port, mode, "fixture", "fixture-key", "from@example.org");
+            new SmtpDelivery("mail.example.org", port, mode, "fixture", "fixture-key", "from@example.org", TIMEOUTS);
 
             var sender = senders.constructed().getFirst();
             verify(sender).setHost("mail.example.org");

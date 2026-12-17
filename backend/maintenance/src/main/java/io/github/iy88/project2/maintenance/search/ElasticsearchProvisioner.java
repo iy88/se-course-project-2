@@ -83,8 +83,6 @@ public final class ElasticsearchProvisioner {
         }
         Set<String> privileges = strings(indices.path(0).path("privileges"));
         if (!privileges.equals(account.indexPrivileges())) {
-            // Older privilege sets belonged to intermediate development builds. A clean environment
-            // recreates the role; silently rewriting it could weaken an operator-managed grant.
             throw new IllegalStateException(
                     "Existing Elasticsearch role privileges do not match the configured Project2 privileges");
         }
@@ -104,7 +102,6 @@ public final class ElasticsearchProvisioner {
         }
         if (plan.createUser()) {
             put(admin, account.userPath(), Map.of("password", account.password(), "roles", List.of(account.roleName())));
-            verifyLogin(account);
         }
     }
 

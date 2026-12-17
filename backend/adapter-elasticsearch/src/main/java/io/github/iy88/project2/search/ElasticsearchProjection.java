@@ -43,16 +43,7 @@ public final class ElasticsearchProjection implements SearchProjection, AutoClos
 
     @Override
     public boolean exists(String index) {
-        try {
-            return rest.find(new Request("GET", path(index) + "/_mapping")).isPresent();
-        } catch (SearchFailure failure) {
-            if (failure.kind() != SearchFailure.Kind.AUTHORIZATION) {
-                throw failure;
-            }
-            var count = new Request("POST", path(index) + "/_count");
-            count.setJsonEntity("{\"query\":{\"match_all\":{}}}");
-            return rest.find(count).isPresent();
-        }
+        return rest.find(new Request("GET", path(index) + "/_mapping")).isPresent();
     }
 
     private void create(String index, int dimensions) {

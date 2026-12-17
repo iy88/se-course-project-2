@@ -9,8 +9,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServletServerHttpRequest;
@@ -22,10 +24,16 @@ import org.springframework.web.servlet.HandlerInterceptor;
 public class ApiSecurity implements HandlerInterceptor {
 
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
-    private final ObjectProvider<SessionAccess> access;
+    private final SessionAccess access;
 
+    @Autowired
+    public ApiSecurity(SessionAccess access) {
+        this.access = Objects.requireNonNull(access, "SessionAccess is required");
+    }
+
+    /** Standalone test seam; production wiring uses the required constructor above. */
     public ApiSecurity(ObjectProvider<SessionAccess> access) {
-        this.access = access;
+        this.access = access == null ? null : access.getIfAvailable();
     }
 
     @Override
@@ -81,11 +89,10 @@ public class ApiSecurity implements HandlerInterceptor {
     }
 
     private SessionAccess sessions() {
-        SessionAccess sessions = access.getIfAvailable();
-        if (sessions == null) {
-            throw new SessionAccess.Unavailable(null);
+        if (access == null) {
+            throw new IllegalStateException("SessionAccess is required");
         }
-        return sessions;
+        return access;
     }
 
     public static void checkOrigin(HttpServletRequest request) {

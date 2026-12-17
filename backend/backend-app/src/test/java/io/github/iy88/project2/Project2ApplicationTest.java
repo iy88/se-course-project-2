@@ -1,7 +1,9 @@
 package io.github.iy88.project2;
 
-import org.springframework.test.context.TestPropertySource;
-
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.core.security.session.SessionAccess;
+import io.github.iy88.project2.course.CourseReceiptRecovery;
+import io.github.iy88.project2.course.publication.CoursePublicationMessaging;
 import io.github.iy88.project2.account.verification.MockAccountDelivery;
 import io.github.iy88.project2.search.messaging.SearchMessaging;
 
@@ -15,17 +17,24 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.util.Optional;
+import java.util.UUID;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lettuce.core.api.StatefulRedisConnection;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Answers;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.mockito.Answers;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 @TestPropertySource("/runtime-test.properties")
 @MockAccountDelivery
-@MockCoursePublication
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ELASTICSEARCH_URL=http://127.0.0.1:1",
         "ELASTICSEARCH_USERNAME=synthetic",
@@ -47,7 +56,12 @@ import org.mockito.Answers;
         "REDIS_URL=redis://example.invalid:6379",
         "REDIS_NAMESPACE=project2:test"
 })
+@ActiveProfiles({"prod", "sk05-gateway-test"})
+@Import(Project2ApplicationTest.GatewayWriteController.class)
 class Project2ApplicationTest {
+    private static final String USER_HOST = "user.example.test";
+    private static final String ADMIN_HOST = "admin.example.test";
+
     @LocalServerPort
     int port;
 
@@ -59,6 +73,22 @@ class Project2ApplicationTest {
 
     @MockitoBean(enforceOverride = true)
     SearchMessaging searchMessaging;
+
+    @MockitoBean(enforceOverride = true)
+    CoursePublicationMessaging coursePublicationMessaging;
+
+    @MockitoBean(enforceOverride = true)
+    CourseReceiptRecovery courseReceiptRecovery;
+
+    @MockitoBean
+    SessionAccess sessions;
+
+    @BeforeEach
+    void setUpSession() {
+        when(sessions.resolve("session")).thenReturn(Optional.of(
+                new SessionAccess.Identity(UUID.randomUUID(), AccessLevel.ADMIN)));
+        when(sessions.matchesSessionCsrf("session", "csrf")).thenReturn(true);
+    }
 
     @Test
     void servesHealthWithStorageTestDoubles() throws Exception {
@@ -78,6 +108,29 @@ class Project2ApplicationTest {
             var response = client.send(request, HttpResponse.BodyHandlers.ofString());
             assertThat(response.statusCode()).isEqualTo(503);
             assertThat(response.body()).contains("\"status\":\"DOWN\"");
+        }
+    }
+
+    @Test
+    void acceptsEachHttpsOriginOverTheHttpUpstreamAndRejectsTheOtherSite() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            assertThat(write(client, USER_HOST, USER_HOST).statusCode()).isEqualTo(200);
+            assertThat(write(client, ADMIN_HOST, ADMIN_HOST).statusCode()).isEqualTo(200);
+            assertCsrfRejected(write(client, USER_HOST, ADMIN_HOST));
+            assertCsrfRejected(write(client, ADMIN_HOST, USER_HOST));
+        }
+    }
+
+    @Test
+    void ignoresForwardedHeaderWhenItConflictsWithTheGatewayMetadata() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            var spoofed = gatewayRequest(ADMIN_HOST).header("Forwarded", "proto=https;host=" + ADMIN_HOST)
+                    .header("X-Forwarded-Host", USER_HOST)
+                    .header("X-Forwarded-Proto", "https")
+                    .header("X-Forwarded-Port", "443")
+                    .build();
+            assertCsrfRejected(client.send(spoofed, HttpResponse.BodyHandlers.ofString()));
+            assertCsrfRejected(client.send(gatewayRequest(ADMIN_HOST).build(), HttpResponse.BodyHandlers.ofString()));
         }
     }
 
@@ -105,5 +158,33 @@ class Project2ApplicationTest {
             assertThat(missing.body()).contains("NOT_FOUND", "traceId",
                     missing.headers().firstValue("X-Request-Id").orElseThrow());
         }
+    }
+
+    private HttpResponse<String> write(HttpClient client, String targetHost, String originHost)
+            throws java.io.IOException, InterruptedException {
+        var upstream = gatewayRequest(originHost).header("X-Forwarded-Host", targetHost)
+                .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Port", "443")
+                .build();
+        return client.send(upstream, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest.Builder gatewayRequest(String originHost) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/skeleton/gateway-write"))
+                .header("Origin", "https://" + originHost)
+                .header("Cookie", SessionAccess.SESSION_COOKIE + "=session")
+                .header("X-CSRF-Token", "csrf")
+                .POST(HttpRequest.BodyPublishers.noBody());
+    }
+
+    private static void assertCsrfRejected(HttpResponse<String> response) {
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(response.body()).contains("CSRF_INVALID");
+    }
+
+    @RestController
+    static class GatewayWriteController {
+        @PostMapping("/api/v1/skeleton/gateway-write")
+        void write() { }
     }
 }

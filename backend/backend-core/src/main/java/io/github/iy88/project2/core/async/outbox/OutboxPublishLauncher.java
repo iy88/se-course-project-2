@@ -122,8 +122,9 @@ public final class OutboxPublishLauncher implements AutoCloseable {
                 return;
             }
             long observed = signals.get();
-            AsyncRuntimeState state = runtime.current().orElse(null);
-            if (state == null || state.gateState() != AsyncRuntimeState.GateState.OPEN) {
+            AsyncRuntimeState state = runtime.current()
+                    .orElseThrow(() -> new IllegalStateException("Async runtime state is not initialized"));
+            if (state.gateState() != AsyncRuntimeState.GateState.OPEN) {
                 finishCycle(null, observed);
                 return;
             }

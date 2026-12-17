@@ -43,7 +43,7 @@ public final class RabbitPushConsumer {
         container.setConcurrentConsumers(concurrency);
         container.setMaxConcurrentConsumers(concurrency);
         container.setPrefetchCount(prefetch);
-        container.setMissingQueuesFatal(false);
+        container.setMissingQueuesFatal(true);
         container.setMessageListener((ChannelAwareMessageListener) (message, channel) -> {
             long deliveryTag = message.getMessageProperties().getDeliveryTag();
             switch (process(message, work)) {

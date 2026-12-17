@@ -22,8 +22,11 @@ import org.springframework.test.context.ContextConfiguration;
 class AcceptanceServerManual {
     @Test
     void servesUntilStopFileAppears() throws Exception {
-        Path stop = Path.of(System.getProperty("i0203.stopFile",
-                "/Users/iy88/Work/SE/issue-81-search-acceptance/STOP"));
+        String configured = System.getProperty("i0203.stopFile");
+        if (configured == null || configured.isBlank()) {
+            throw new IllegalStateException("Set -Di0203.stopFile to the acceptance stop file");
+        }
+        Path stop = Path.of(configured);
         Files.deleteIfExists(stop);
         while (!Files.exists(stop)) {
             Thread.sleep(1000);

@@ -27,7 +27,7 @@ public record DatabaseSettings(String url, String username, String password, Str
         }
         environment.forEach(properties::setProperty);
         return new DatabaseSettings(required(properties, "DATABASE_URL"),
-                required(properties, "DATABASE_USERNAME"), properties.getProperty("DATABASE_PASSWORD"),
+                required(properties, "DATABASE_USERNAME"), required(properties, "DATABASE_PASSWORD"),
                 mode, properties.getProperty("DATABASE_OWNER_USERNAME"),
                 properties.getProperty("DATABASE_OWNER_PASSWORD"), properties.getProperty("RABBITMQ_TOPOLOGY_VERSION"),
                 invitationTtl(properties));

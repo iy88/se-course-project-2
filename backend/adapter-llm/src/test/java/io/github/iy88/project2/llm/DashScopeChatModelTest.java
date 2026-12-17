@@ -28,13 +28,15 @@ class DashScopeChatModelTest {
     private static final String ENDPOINT = "https://dashscope.aliyuncs.com/api/v1";
 
     @Test
-    void validatesEndpointBeforeOpeningAnSdkClient() {
+    void validatesEndpointAndCredentialsBeforeOpeningAnSdkClient() {
         for (String invalid : List.of("http://dashscope.aliyuncs.com/api/v1", "/api/v1",
                 "https://example.org/api/v1", "https://dashscope.aliyuncs.com/other",
                 "https://user@dashscope.aliyuncs.com/api/v1", "https://dashscope.aliyuncs.com:443/api/v1",
                 ENDPOINT + "?mode=test", ENDPOINT + "#fragment")) {
             assertThrows(IllegalArgumentException.class, () -> new DashScopeChatModel(invalid, "fixture", "test"));
         }
+        assertThrows(IllegalArgumentException.class, () -> new DashScopeChatModel(ENDPOINT, " ", "test"));
+        assertThrows(IllegalArgumentException.class, () -> new DashScopeChatModel(ENDPOINT, "fixture", " "));
     }
 
     @Test
