@@ -9,6 +9,8 @@ from unittest.mock import patch
 DEPLOY = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
 DIGEST = "b" * 64
+OLD_SHA = "c" * 40
+OLD_DIGEST = "d" * 16
 
 
 def load(name):
@@ -55,68 +57,84 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(command[-1], "--env-file=/etc/project2/maintenance.env")
 
     def test_migration_precedes_candidate_and_proxy_switch(self):
-        events, active, previous, route = self.activation_case()
-        self.assertEqual(events[:7], [
+        case = self.activation_case()
+        self.assertEqual(case["events"][:7], [
             ("stop", "18181"), "maintenance", ("stop", "18180"), ("db", "migrate"),
             ("start", "18181"), ("health", "18181"), ("route", "18181"),
         ])
-        self.assertEqual(active, "18181")
-        self.assertIn("127.0.0.1:18181", route)
-        self.assertIn(f"/releases/{SHA}-{DIGEST[:16]}", route)
-        self.assertEqual(release.active_port(previous), "18180")
+        self.assertEqual(case["active"], "18181")
+        self.assertIn("127.0.0.1:18181", case["route"])
+        self.assertIn(f"/releases/{SHA}-{DIGEST[:16]}", case["route"])
+        self.assertEqual(release.active_port(case["previous"]), "18180")
+        self.assertFalse(case["recovery_exists"])
 
     def test_nginx_reload_failure_keeps_maintenance_without_auto_restore(self):
-        events, active, previous, _ = self.activation_case(failure="reload")
-        self.assertIn(("route", "18181"), events)
-        self.assertEqual(events[-3:], ["maintenance", ("stop", "18181"), ("disable", "18181")])
-        self.assertNotIn(("start", "18180"), events)
-        self.assertNotIn(("health", "18180"), events)
-        self.assertNotIn(("route", "18180"), events)
-        self.assertIsNone(active)
-        self.assertEqual(release.active_port(previous), "18180")
+        case = self.activation_case(failure="reload")
+        self.assertIn(("route", "18181"), case["events"])
+        self.assertEqual(case["events"][-3:], ["maintenance", ("stop", "18181"), ("disable", "18181")])
+        self.assertNotIn(("start", "18180"), case["events"])
+        self.assertNotIn(("health", "18180"), case["events"])
+        self.assertNotIn(("route", "18180"), case["events"])
+        self.assertIsNone(case["active"])
+        self.assertEqual(release.active_port(case["recovery_route"]), "18180")
 
     def test_failed_candidate_health_keeps_maintenance(self):
-        events, active, previous, _ = self.activation_case(failure="candidate")
-        self.assertIn(("health", "18181"), events)
-        self.assertNotIn(("route", "18181"), events)
-        self.assertNotIn(("start", "18180"), events)
-        self.assertIsNone(active)
-        self.assertEqual(release.active_port(previous), "18180")
+        case = self.activation_case(failure="candidate")
+        self.assertIn(("health", "18181"), case["events"])
+        self.assertNotIn(("route", "18181"), case["events"])
+        self.assertNotIn(("start", "18180"), case["events"])
+        self.assertIsNone(case["active"])
+        self.assertEqual(release.active_port(case["recovery_route"]), "18180")
 
     def test_missing_java_preserves_previous_route(self):
-        events, active, _, _ = self.activation_case(failure="java")
-        self.assertEqual(events, [])
-        self.assertEqual(active, "18180")
+        case = self.activation_case(failure="java")
+        self.assertEqual(case["events"], [])
+        self.assertEqual(case["active"], "18180")
+        self.assertFalse(case["recovery_exists"])
 
     def test_occupied_port_does_not_enter_maintenance(self):
-        events, active, _, _ = self.activation_case(failure="port")
-        self.assertEqual(events, [("stop", "18181")])
-        self.assertEqual(active, "18180")
+        case = self.activation_case(failure="port")
+        self.assertEqual(case["events"], [("stop", "18181")])
+        self.assertEqual(case["active"], "18180")
 
     def test_failed_migration_never_starts_candidate_and_keeps_maintenance(self):
-        events, active, previous, _ = self.activation_case(failure="db")
-        self.assertNotIn(("start", "18181"), events)
-        self.assertNotIn(("route", "18181"), events)
-        self.assertNotIn(("start", "18180"), events)
-        self.assertIsNone(active)
-        self.assertEqual(release.active_port(previous), "18180")
+        case = self.activation_case(failure="db")
+        self.assertNotIn(("start", "18181"), case["events"])
+        self.assertNotIn(("route", "18181"), case["events"])
+        self.assertNotIn(("start", "18180"), case["events"])
+        self.assertIsNone(case["active"])
+        self.assertEqual(release.active_port(case["recovery_route"]), "18180")
+
+    def test_maintenance_retry_refused_and_preserves_recovery_slot(self):
+        case = self.activation_case(failure="candidate", retry=True)
+        self.assertIsNone(case["active"])
+        self.assertEqual(case["retry_events"], [])
+        self.assertEqual(case["slots"]["18180"], case["old_release"])
+        self.assertTrue(case["recovery_exists"])
+        self.assertEqual(release.active_port(case["recovery_route"]), "18180")
 
     def test_manual_restore_after_failed_activation_switches_back(self):
-        events, active, _, _ = self.activation_case(failure="candidate", recover=True)
-        self.assertEqual(active, "18180")
-        self.assertEqual(events[-4:], [
+        case = self.activation_case(failure="candidate", retry=True, recover=True)
+        self.assertEqual(case["active"], "18180")
+        self.assertEqual(case["events"][-4:], [
             ("start", "18180"), ("health", "18180"), ("route", "18180"), ("enable", "18180"),
         ])
 
-    def activation_case(self, failure=None, recover=False):
+    def activation_case(self, failure=None, retry=False, recover=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "slots").mkdir()
+            (root / "releases").mkdir()
+            old_release = root / "releases" / (OLD_SHA + "-" + OLD_DIGEST)
+            old_release.mkdir()
+            (root / "slots" / "18180").symlink_to(old_release, target_is_directory=True)
             maintenance = (DEPLOY / "nginx/bootstrap.conf").read_text()
             (root / "maintenance-nginx.conf").write_text(maintenance)
             route = root / "active.conf"
-            route.write_text(release.nginx_route("c" * 40 + "-" + "d" * 16, "18180"))
+            route.write_text(release.nginx_route(old_release.name, "18180"))
             events = []
+            retry_events = []
+            recovery_route = None
 
             def apply_route():
                 port = release.active_port(route.read_text())
@@ -142,7 +160,8 @@ class ReleaseTest(unittest.TestCase):
                 if failure == "candidate" and port == "18181":
                     raise RuntimeError("health")
 
-            candidate = root / f"{SHA}-{DIGEST[:16]}"
+            candidate = root / "releases" / f"{SHA}-{DIGEST[:16]}"
+            candidate.mkdir()
             with (patch.object(release, "ROOT", root), patch.object(release, "CONFIG", root),
                   patch.object(release, "ROUTE", route),
                   patch.object(release, "ensure_port_available", side_effect=ensure_port_available),
@@ -155,9 +174,16 @@ class ReleaseTest(unittest.TestCase):
                 if failure:
                     with self.assertRaises(RuntimeError):
                         release.activate(SHA, DIGEST, Path("unused"))
+                    recovery = root / "recovery.conf"
+                    recovery_route = recovery.read_text() if recovery.exists() else None
+                    if retry:
+                        before = len(events)
+                        with self.assertRaisesRegex(RuntimeError, "Maintenance mode"):
+                            release.activate(SHA, DIGEST, Path("unused"))
+                        retry_events = events[before:]
                     if recover:
                         self.assertIsNone(release.active_port(route.read_text()))
-                        saved = (root / "previous.conf").read_text()
+                        saved = recovery.read_text()
                         release.unit("start", "18180")
                         release.health("18180")
                         route.write_text(saved)
@@ -165,10 +191,23 @@ class ReleaseTest(unittest.TestCase):
                         release.unit("enable", "18180")
                 else:
                     release.activate(SHA, DIGEST, Path("unused"))
+            slots = {
+                entry.name: str(entry.resolve())
+                for entry in (root / "slots").iterdir()
+                if entry.is_symlink()
+            }
             previous = root / "previous.conf"
-            return events, release.active_port(route.read_text()), (
-                previous.read_text() if previous.exists() else None
-            ), route.read_text()
+            return {
+                "events": events,
+                "retry_events": retry_events,
+                "active": release.active_port(route.read_text()),
+                "recovery_route": recovery_route,
+                "recovery_exists": (root / "recovery.conf").exists(),
+                "previous": previous.read_text() if previous.exists() else None,
+                "slots": slots,
+                "old_release": str(old_release.resolve()),
+                "route": route.read_text(),
+            }
 
 
 if __name__ == "__main__":

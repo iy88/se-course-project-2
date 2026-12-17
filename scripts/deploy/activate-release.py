@@ -147,6 +147,12 @@ def migrate(release):
 def activate(sha, digest, upload):
     previous = ROUTE.read_text()
     old = active_port(previous)
+    recovery = ROOT / "recovery.conf"
+    if old is None and recovery.exists():
+        raise RuntimeError(
+            "Maintenance mode follows a failed activation; restore matching data "
+            "and the saved route in recovery.conf before releasing again"
+        )
     if old and previous.splitlines()[0].split()[3].startswith(sha + "-"):
         print(f"{sha} is already active")
         return
@@ -160,8 +166,6 @@ def activate(sha, digest, upload):
     next_slot.unlink(missing_ok=True)
     next_slot.symlink_to(release, target_is_directory=True)
     os.replace(next_slot, slot)
-    if old:
-        atomic_write(ROOT / "previous.conf", previous)
     try:
         atomic_write(ROUTE, (CONFIG / "maintenance-nginx.conf").read_text())
         reload_nginx()
@@ -175,16 +179,20 @@ def activate(sha, digest, upload):
         unit("enable", candidate)
         if old:
             unit("disable", old)
+        atomic_write(ROOT / "previous.conf", previous)
+        recovery.unlink(missing_ok=True)
     except BaseException:
-        # Failed rebuilds leave the database changed; keep maintenance in front until
-        # matching data and the previous release have been restored and verified.
+        # Failed rebuilds leave the database changed; keep maintenance in front and
+        # preserve the previous route so an ordinary retry cannot overwrite its slot.
+        if old:
+            atomic_write(recovery, previous)
         atomic_write(ROUTE, (CONFIG / "maintenance-nginx.conf").read_text())
         reload_nginx()
         unit("stop", candidate)
         unit("disable", candidate)
         print(
             "Kept maintenance mode after failed activation; restore matching data and "
-            "the previous release, then switch traffic back",
+            "the saved route in recovery.conf before releasing again",
             file=sys.stderr,
         )
         raise
