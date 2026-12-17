@@ -160,6 +160,8 @@ def activate(sha, digest, upload):
     next_slot.unlink(missing_ok=True)
     next_slot.symlink_to(release, target_is_directory=True)
     os.replace(next_slot, slot)
+    if old:
+        atomic_write(ROOT / "previous.conf", previous)
     try:
         atomic_write(ROUTE, (CONFIG / "maintenance-nginx.conf").read_text())
         reload_nginx()
@@ -173,20 +175,18 @@ def activate(sha, digest, upload):
         unit("enable", candidate)
         if old:
             unit("disable", old)
-        atomic_write(ROOT / "previous.conf", previous)
     except BaseException:
-        # A failed recovery leaves the maintenance response in front of the database.
+        # Failed rebuilds leave the database changed; keep maintenance in front until
+        # matching data and the previous release have been restored and verified.
         atomic_write(ROUTE, (CONFIG / "maintenance-nginx.conf").read_text())
         reload_nginx()
         unit("stop", candidate)
         unit("disable", candidate)
-        if old:
-            unit("start", old)
-            health(old)
-            unit("enable", old)
-        atomic_write(ROUTE, previous)
-        reload_nginx()
-        print("Restored previous route; database migrations were not rolled back", file=sys.stderr)
+        print(
+            "Kept maintenance mode after failed activation; restore matching data and "
+            "the previous release, then switch traffic back",
+            file=sys.stderr,
+        )
         raise
     print(f"Activated {sha} on port {candidate}. Previous release files retained.")
 

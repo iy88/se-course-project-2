@@ -74,21 +74,29 @@ java -jar maintenance.jar mq init --env-file=/etc/project2/maintenance.env --int
 java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --interactive
 ```
 
-3. 在 RabbitMQ Management 核对项目专属 vhost 下的 direct 交换机 `project2.task`，确认以下 quorum 队列、绑定及原发布和消费账号权限。队列、绑定与消费者使用当前候选，不复用旧格式任务。
+3. 在 RabbitMQ Management 按候选 `mq init` 核对项目专属 vhost、交换机、下表 quorum 队列、绑定与运行账号权限：发布账号只能写 `project2.task`（direct）和 `project2.event`（topic），消费账号只能读 `project2.(task|event|dead).*` 队列。逐项确认消费者在线且无积压；对资料提取／清理、头像清理、站内通知与资格变化等本轮新增或变更链路，至少各做一次真实投递并核对结果。
 
-| 队列 | Routing key |
-| --- | --- |
-| `project2.task.course.search` | `course.search` |
-| `project2.task.qa.index.write` | `qa.index.write` |
-| `project2.task.qa.index.cleanup` | `qa.index.cleanup` |
+| 交换机 | 队列 | Routing key |
+| --- | --- | --- |
+| `project2.task` | `project2.task.account.email-verification` | `account.email-verification` |
+| `project2.task` | `project2.task.material.extract` | `material.extract` |
+| `project2.task` | `project2.task.material.cleanup` | `material.cleanup` |
+| `project2.task` | `project2.task.course.search` | `course.search` |
+| `project2.task` | `project2.task.qa.index.write` | `qa.index.write` |
+| `project2.task` | `project2.task.qa.index.cleanup` | `qa.index.cleanup` |
+| `project2.task` | `project2.task.account.avatar-cleanup` | `account.avatar-cleanup` |
+| `project2.task` | `project2.task.notification.inbox` | `notification.inbox` |
+| `project2.event` | `project2.event.identity.changed.course.0` | `identity.changed.course.0` |
+| `project2.event` | `project2.event.identity.changed.feedback.0` | `identity.changed.feedback.0` |
+| — | `project2.dead.quarantine` | 隔离队列（`mq init` 创建，无绑定） |
 
 4. 用 ES 运行账号确认仅部署前缀内具备 `create_index`、`index`、`read`、`maintenance`、`view_index_metadata`、`delete`、`delete_index`。按需执行 db seed、恢复演示账号和素材，核对 OSS 对象与业务引用。需重建的投影在启动后由当前候选重新索引并核验。
-5. 由发布负责人手动触发候选 Jenkins 发布，确认迁移校验、新槽位健康和双站可用。检查三条队列的消费者和积压。用受控课程与资料走审核、自动投递、核验、上线、检索与退役，核对只移除退役范围。匿名与登录分别搜同一词并跳页，验证同版复用、同代更新后重搜、回填并返回第 1 页、过期后自动重建并继续翻页。失败时停止放量，保持维护态，按 [I02 发布前重建与恢复](#i02-发布前重建与恢复)使用同一恢复点恢复。
+5. 由发布负责人手动触发候选 Jenkins 发布，确认迁移校验、新槽位健康和双站可用。检查上表全部队列的消费者和积压。用受控课程与资料走审核、自动投递、核验、上线、检索与退役，核对只移除退役范围。匿名与登录分别搜同一词并跳页，验证同版复用、同代更新后重搜、回填并返回第 1 页、过期后自动重建并继续翻页。失败时停止放量，保持维护态，按 [I02 发布前重建与恢复](#i02-发布前重建与恢复)使用同一恢复点恢复。
 
 ## 切换与回退
 
 推送前由发布负责人确认维护窗口、可用备份与恢复点。I02 只使用空环境重建后的数据库，不做旧版兼容或原地升级；Jenkins 的 `db migrate` 仅校验由 `db init` 建立的完整迁移链。发布脚本先确认两个服务账号都能运行 Java 且候选端口空闲，再让源站进入维护态，旧进程退出，使用维护账号运行 `db migrate`，再启动新槽位。**应用发布只检查新槽位的 `/actuator/health` 是否为 `UP`**，通过后 Nginx 一并切换双站目录和 API 上游。
 
-候选健康或 Nginx 加载失败时保持维护态，按恢复步骤使用上一个发布包和对应备份恢复独立目标，确认健康后再切回原路由。Flyway 不倒退。成功后，仅启用新槽位开机启动，保留旧包和 `/srv/project2/previous.conf` 供运维参考。硬中断后先核对 Nginx 指向、两个 unit 与迁移记录。
+候选健康或 Nginx 加载失败时保持维护态，不自动启动旧槽或恢复公网路由；`/srv/project2/previous.conf` 保留切流前路由，待按恢复步骤还原匹配的数据与发布包、核验健康后再切回。Flyway 不倒退。成功后，仅启用新槽位开机启动，保留旧包和 `/srv/project2/previous.conf` 供运维参考。硬中断后先核对 Nginx 指向、两个 unit 与迁移记录。
 
 上线前的独立运维验证：在非生产 Jenkins 证实 webhook 分支过滤、首次手动初始化、`db migrate` 校验和恢复流程；在实际 ESA 链路用两个公网来源核对真实 IP 及账户限流，确认客户端自填头不会改变计数来源。这些验证不属于 Jenkins 发布步骤。

@@ -65,19 +65,23 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(f"/releases/{SHA}-{DIGEST[:16]}", route)
         self.assertEqual(release.active_port(previous), "18180")
 
-    def test_nginx_reload_failure_restores_health_checked_previous_slot(self):
-        events, active, _, _ = self.activation_case(failure="reload")
-        self.assertEqual(events[-7:], [
-            "maintenance", ("stop", "18181"), ("disable", "18181"), ("start", "18180"),
-            ("health", "18180"), ("enable", "18180"), ("route", "18180"),
-        ])
-        self.assertEqual(active, "18180")
+    def test_nginx_reload_failure_keeps_maintenance_without_auto_restore(self):
+        events, active, previous, _ = self.activation_case(failure="reload")
+        self.assertIn(("route", "18181"), events)
+        self.assertEqual(events[-3:], ["maintenance", ("stop", "18181"), ("disable", "18181")])
+        self.assertNotIn(("start", "18180"), events)
+        self.assertNotIn(("health", "18180"), events)
+        self.assertNotIn(("route", "18180"), events)
+        self.assertIsNone(active)
+        self.assertEqual(release.active_port(previous), "18180")
 
-    def test_failed_candidate_health_does_not_cut_traffic(self):
-        events, active, _, _ = self.activation_case(failure="candidate")
+    def test_failed_candidate_health_keeps_maintenance(self):
+        events, active, previous, _ = self.activation_case(failure="candidate")
         self.assertIn(("health", "18181"), events)
         self.assertNotIn(("route", "18181"), events)
-        self.assertEqual(active, "18180")
+        self.assertNotIn(("start", "18180"), events)
+        self.assertIsNone(active)
+        self.assertEqual(release.active_port(previous), "18180")
 
     def test_missing_java_preserves_previous_route(self):
         events, active, _, _ = self.activation_case(failure="java")
@@ -89,17 +93,22 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(events, [("stop", "18181")])
         self.assertEqual(active, "18180")
 
-    def test_failed_migration_never_starts_candidate(self):
-        events, active, _, _ = self.activation_case(failure="db")
+    def test_failed_migration_never_starts_candidate_and_keeps_maintenance(self):
+        events, active, previous, _ = self.activation_case(failure="db")
         self.assertNotIn(("start", "18181"), events)
         self.assertNotIn(("route", "18181"), events)
-        self.assertEqual(active, "18180")
-
-    def test_failed_previous_health_keeps_maintenance(self):
-        _, active, _, _ = self.activation_case(failure="both")
+        self.assertNotIn(("start", "18180"), events)
         self.assertIsNone(active)
+        self.assertEqual(release.active_port(previous), "18180")
 
-    def activation_case(self, failure=None):
+    def test_manual_restore_after_failed_activation_switches_back(self):
+        events, active, _, _ = self.activation_case(failure="candidate", recover=True)
+        self.assertEqual(active, "18180")
+        self.assertEqual(events[-4:], [
+            ("start", "18180"), ("health", "18180"), ("route", "18180"), ("enable", "18180"),
+        ])
+
+    def activation_case(self, failure=None, recover=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "slots").mkdir()
@@ -130,7 +139,7 @@ class ReleaseTest(unittest.TestCase):
 
             def health(port):
                 events.append(("health", port))
-                if failure == "both" or (failure == "candidate" and port == "18181"):
+                if failure == "candidate" and port == "18181":
                     raise RuntimeError("health")
 
             candidate = root / f"{SHA}-{DIGEST[:16]}"
@@ -146,6 +155,14 @@ class ReleaseTest(unittest.TestCase):
                 if failure:
                     with self.assertRaises(RuntimeError):
                         release.activate(SHA, DIGEST, Path("unused"))
+                    if recover:
+                        self.assertIsNone(release.active_port(route.read_text()))
+                        saved = (root / "previous.conf").read_text()
+                        release.unit("start", "18180")
+                        release.health("18180")
+                        route.write_text(saved)
+                        release.reload_nginx()
+                        release.unit("enable", "18180")
                 else:
                     release.activate(SHA, DIGEST, Path("unused"))
             previous = root / "previous.conf"
