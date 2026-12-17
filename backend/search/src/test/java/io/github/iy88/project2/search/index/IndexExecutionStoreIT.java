@@ -619,6 +619,8 @@ class IndexExecutionStoreIT {
         assertThat(attempts(candidate)).isEqualTo(2);
         assertThat(store.requestRetry(candidate, "replay-key").attempt()).isEqualTo(2);
 
+        // The replay above leaves an unclaimed retry attempt; start the digest scenario from a clean table.
+        cleanTables();
         var digestCandidate = failed(store, "sha256:key-digest");
         assertThat(store.requestRetry(digestCandidate, "digest-key").attempt()).isEqualTo(2);
         var rehashed = new Candidate(PublicationPort.Kind.COURSE, digestCandidate.subjectId(),
