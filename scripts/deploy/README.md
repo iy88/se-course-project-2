@@ -50,12 +50,20 @@
 
    Jenkins 的数据库步骤固定为 `db migrate`。演示 seed 与正式管理员另由运维准备，凭据 manifest 只交给授权人员。
 
+## I02 发布前重建与恢复
+
+1. 记录候选提交、当前槽位、迁移版本及 Project2 专属资源的实际标识。数据库按库名和专用角色，RabbitMQ 按 vhost，Redis 按命名空间，ES 按索引前缀，OSS 按桶内项目专属前缀确认边界。共享实例、整桶及其他项目的资源继续独立管理。
+2. 在隔离空库用候选维护 JAR 的 `db init` 应用完整 Flyway 链。迁移 SQL 随 JAR 一次执行和记录，后续 Jenkins 的 `db migrate` 使用同一链校验版本与校验和。记录成功条数及最高版本，并检查应用角色只拥有业务读写权限。I02 的发布路径是空环境重建。
+3. 在非生产目标用候选维护 JAR 执行 `mq init` 和 `es init`，核对项目 vhost、队列、索引前缀和运行账号权限。配置独立 Redis 命名空间及 OSS 专属前缀。逐项复验真实 OSS 正式打开的 302、浏览器 GET 和撤下后的拒绝，以及审核经 Embedding、ES 到可检索。
+4. 使用非生产 Jenkins Job 验证分支过滤、构建、迁移和槽位健康。记录 GitHub 候选提交、Gitea 提交、Jenkins 运行链接、实际槽位及业务验收环境。停写并备份上一个发布的数据库、配置、发布包和应保留的对象，再由发布负责人切换。
+5. 恢复演练使用隔离目标。先进入维护态，暂停写入和消费者，核对数据库备份、对象版本或备份、配置和发布包来自同一恢复点。恢复至独立数据库和 OSS 前缀，按恢复后的业务事实重建 ES 投影和缓存，核对 MQ 未完成任务后恢复投递。使用上一发布包验证健康、双端登录与候选相关业务，再切回路由。记录恢复点、操作结果和仍待处理的任务。涉及删除的操作须单独确认实际目标与授权。
+
 ## 下一次 Demo 更新清单
 
 由 #77 发布负责人在维护窗口手动执行。先记录候选提交、当前槽位、库版本、未完成任务和资源边界。停止写入并保持维护页，等待在途上传及签名过期，停止旧服务、发布器与消费者。备份数据库、Demo 素材、配置和发布包，核实可恢复性。保留域名证书、签名密钥、账号、凭据、资源名称、其他部署的数据和备份。
 
-1. 对照候选版本的 `backend/.env.prod.example` 和 `backend/.env.maintenance.example` 补齐必填项。运行文件新增 `SEARCH_INDEX_SCAN_INTERVAL_MS` 和 `ELASTICSEARCH_INDEX_PREFIX`。将索引兜底扫描间隔设为 `60000` 毫秒，正常任务由消息唤醒，自动重试按到期时间调度。核对 `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS`、`EMBEDDING_QUOTA_GROUP`、`EMBEDDING_REQUESTS_PER_MINUTE`、`EMBEDDING_INPUT_UNITS_PER_MINUTE`、`EMBEDDING_MAX_IN_FLIGHT` 和 `EMBEDDING_CALL_TIMEOUT_MS`。两份配置的 ES 地址、索引前缀、运行账号和密码须对应现有部署，并填写 `ELASTICSEARCH_TIMEOUT_MS`。保留已有签名密钥、数据库和 MQ 账号以及 Redis 命名空间。
-2. 选择数据处理路径并记录实际目标。结构兼容时由激活步骤执行 db migrate，保留现有业务数据和兼容的任务。开发中间结构不兼容时，先列出需要重建的专属资源，逐项确认授权。空库用 db init。旧角色与下列权限不符时暂停，由管理员核实归属并重建专用角色，init 只补缺和校验。
+1. 对照候选版本的 `backend/.env.prod.example` 和 `backend/.env.maintenance.example` 补齐必填项。运行文件新增 `SEARCH_INDEX_SCAN_INTERVAL_MS` 和 `ELASTICSEARCH_INDEX_PREFIX`。将索引兜底扫描间隔设为 `60000` 毫秒，正常任务由消息唤醒，自动重试按到期时间调度。核对 `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS`、`EMBEDDING_QUOTA_GROUP`、`EMBEDDING_REQUESTS_PER_MINUTE`、`EMBEDDING_INPUT_UNITS_PER_MINUTE`、`EMBEDDING_MAX_IN_FLIGHT` 和 `EMBEDDING_CALL_TIMEOUT_MS`。两份配置的 ES 地址、索引前缀、运行账号和密码须对应现有部署，并填写 `ELASTICSEARCH_TIMEOUT_MS`。保留已有配置和凭据（签名密钥、数据库与 MQ 运行账号、Redis 命名空间）以及域名证书；本轮不复用旧业务数据。
+2. 确认本次只重建已核对的 Project2 专属资源：数据库按库名与专用角色，RabbitMQ 按 vhost，Redis 按命名空间，ES 按索引前缀，OSS 按已确认的 Demo 前缀。I02 采用空环境重建，不做旧版兼容或原地升级；在隔离空库用候选维护 JAR 执行 `db init` 应用完整 Flyway 链，旧角色与所需权限不符时暂停，由管理员核实归属并重建专用角色。
 
    **统一 reset 会清数据。** 仅在全部目标均已明确获准丢弃时使用交互预演并逐项核对。它删除整个专属数据库（包括自建 schema 和迁移历史）、重建专属 vhost（含消息）、清除 Redis 命名空间和指定前缀的 ES 索引。两个 OSS 目标均限已确认的 Demo 专用前缀，选择 `--oss-mode=prefix`。整桶模式会删除桶内所有对象，Demo 不使用。任一边界不清立即停止。单项不兼容时只处理该项，重建数据库或索引后同步使旧排名失效。
 
@@ -66,7 +74,7 @@ java -jar maintenance.jar mq init --env-file=/etc/project2/maintenance.env --int
 java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --interactive
 ```
 
-3. 在 RabbitMQ Management 核对原 vhost 下的 direct 交换机 `project2.task`，确认以下 quorum 队列、绑定及原发布和消费账号权限。逐项核对绑定，不向新消费者回放旧格式任务。
+3. 在 RabbitMQ Management 核对项目专属 vhost 下的 direct 交换机 `project2.task`，确认以下 quorum 队列、绑定及原发布和消费账号权限。队列、绑定与消费者使用当前候选，不复用旧格式任务。
 
 | 队列 | Routing key |
 | --- | --- |
@@ -75,12 +83,12 @@ java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --int
 | `project2.task.qa.index.cleanup` | `qa.index.cleanup` |
 
 4. 用 ES 运行账号确认仅部署前缀内具备 `create_index`、`index`、`read`、`maintenance`、`view_index_metadata`、`delete`、`delete_index`。按需执行 db seed、恢复演示账号和素材，核对 OSS 对象与业务引用。需重建的投影在启动后由当前候选重新索引并核验。
-5. 由发布负责人手动触发候选 Jenkins 发布，确认迁移成功、新槽位健康和双站可用。检查三条队列的消费者和积压。用受控课程与资料走审核、自动投递、核验、上线、检索与退役，核对只移除退役范围。匿名与登录分别搜同一词并跳页，验证同版复用、同代更新后重搜、回填并返回第 1 页、过期后自动重建并继续翻页。失败时停止放量，按下节核对旧槽位与数据库兼容性，必要时保持维护态并从备份恢复。
+5. 由发布负责人手动触发候选 Jenkins 发布，确认迁移校验、新槽位健康和双站可用。检查三条队列的消费者和积压。用受控课程与资料走审核、自动投递、核验、上线、检索与退役，核对只移除退役范围。匿名与登录分别搜同一词并跳页，验证同版复用、同代更新后重搜、回填并返回第 1 页、过期后自动重建并继续翻页。失败时停止放量，保持维护态，按 [I02 发布前重建与恢复](#i02-发布前重建与恢复)使用同一恢复点恢复。
 
 ## 切换与回退
 
-推送前由发布负责人确认维护窗口、可用备份与迁移兼容性。发布脚本先确认两个服务账号都能运行 Java 且候选端口空闲，再让源站进入维护态，旧进程退出，使用维护账号运行 `db migrate`，再启动新槽位。**应用发布只检查新槽位的 `/actuator/health` 是否为 `UP`**，通过后 Nginx 一并切换双站目录和 API 上游。
+推送前由发布负责人确认维护窗口、可用备份与恢复点。I02 只使用空环境重建后的数据库，不做旧版兼容或原地升级；Jenkins 的 `db migrate` 仅校验由 `db init` 建立的完整迁移链。发布脚本先确认两个服务账号都能运行 Java 且候选端口空闲，再让源站进入维护态，旧进程退出，使用维护账号运行 `db migrate`，再启动新槽位。**应用发布只检查新槽位的 `/actuator/health` 是否为 `UP`**，通过后 Nginx 一并切换双站目录和 API 上游。
 
-候选健康或 Nginx 加载失败时，恢复旧槽位并检查其健康后恢复原路由；旧版不健康则维持 503。Flyway 不倒退。成功后，仅启用新槽位开机启动，保留旧包和 `/srv/project2/previous.conf` 供运维回退。不兼容的发布安排受控恢复或前向修复。硬中断后先核对 Nginx 指向、两个 unit 与迁移记录。
+候选健康或 Nginx 加载失败时保持维护态，按恢复步骤使用上一个发布包和对应备份恢复独立目标，确认健康后再切回原路由。Flyway 不倒退。成功后，仅启用新槽位开机启动，保留旧包和 `/srv/project2/previous.conf` 供运维参考。硬中断后先核对 Nginx 指向、两个 unit 与迁移记录。
 
-上线前的独立运维验证：在非生产 Jenkins 证实 webhook 分支过滤、首次手动初始化、自动迁移和回退；在实际 ESA 链路用两个公网来源核对真实 IP 及账户限流，确认客户端自填头不会改变计数来源。这些验证不属于 Jenkins 发布步骤。
+上线前的独立运维验证：在非生产 Jenkins 证实 webhook 分支过滤、首次手动初始化、`db migrate` 校验和恢复流程；在实际 ESA 链路用两个公网来源核对真实 IP 及账户限流，确认客户端自填头不会改变计数来源。这些验证不属于 Jenkins 发布步骤。
