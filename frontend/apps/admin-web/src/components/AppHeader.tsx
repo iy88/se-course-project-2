@@ -4,6 +4,7 @@ import { AccountMenu } from "@project2/account-ui";
 import { NavigationDrawer, ProductHeader, SiteNavigation } from "@project2/ui/shell";
 import { api } from "../api";
 import type { Identity } from "../identity";
+import { NotificationEntry } from "./NotificationEntry";
 
 function currentPage(pathname: string, target: string) {
   return pathname.startsWith(target) ? "page" : undefined;
@@ -157,6 +158,7 @@ export function AppHeader({
       actions={
         administrator && identity ? (
           <div className="app-identity">
+            <NotificationEntry identity={identity} />
             <AccountMenu
               identity={identity}
               accountApi={api.account}

@@ -1,5 +1,6 @@
 import axios, { AxiosHeaders, type AxiosError } from "axios";
 import type { components } from "@project2/contracts";
+import { notificationMethods } from "./notifications";
 
 export type { components, paths } from "@project2/contracts";
 export {
@@ -149,6 +150,7 @@ export function createApiClient(onUnauthorized?: () => void) {
     request,
     adminAccounts: adminAccountMethods(request),
     courses: courseMethods(request),
+    notifications: notificationMethods(request),
     account: {
       ...accountLifecycleMethods(request),
       entryContext: () => request<components["schemas"]["EntryContext"]>("/account/entry-context"),

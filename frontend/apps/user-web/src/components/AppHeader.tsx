@@ -7,6 +7,7 @@ import { accessLevelLabel } from "../messages";
 import { sessionIdentity, type SessionState } from "../session";
 import { CourseNavigation } from "./CourseNavigation";
 import { MobileNavigation } from "./MobileNavigation";
+import { NotificationEntry } from "./NotificationEntry";
 import { Brand } from "./SiteFrame";
 
 type Props = {
@@ -28,23 +29,26 @@ export function AppHeader({ session, signOut }: Props) {
       navigation={<CourseNavigation teacher={teacher} />}
       actions={
         identity ? (
-          <AccountMenu
-            identity={identity}
-            accountApi={api.account}
-            accountTag={accessLevelLabel(identity.accessLevel)}
-            accountSettings={(close) => (
-              <Link
-                to="/account"
-                className="account-link"
-                activeOptions={{ exact: true }}
-                onClick={close}
-              >
-                账号设置
-              </Link>
-            )}
-            signingOut={signOut.isPending}
-            onSignOut={signOut.start}
-          />
+          <>
+            <NotificationEntry identity={identity} />
+            <AccountMenu
+              identity={identity}
+              accountApi={api.account}
+              accountTag={accessLevelLabel(identity.accessLevel)}
+              accountSettings={(close) => (
+                <Link
+                  to="/account"
+                  className="account-link"
+                  activeOptions={{ exact: true }}
+                  onClick={close}
+                >
+                  账号设置
+                </Link>
+              )}
+              signingOut={signOut.isPending}
+              onSignOut={signOut.start}
+            />
+          </>
         ) : session.status === "ready" ? (
           <Link to="/login" search={{}} className="header-link">
             登录

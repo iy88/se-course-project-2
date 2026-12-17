@@ -21,6 +21,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { HomePage, QuestionsPage } from "./pages/HomePage";
 import { LoginPage, loginNoticeOf } from "./pages/LoginPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
 import { QualificationPage } from "./pages/QualificationPage";
 import { TeacherActivationPage } from "./pages/TeacherActivationPage";
 import { TeacherPage } from "./pages/TeacherPage";
@@ -146,6 +147,16 @@ const dashboardRoute = createRoute({
     await requireEntry(context.queryClient, location.pathname, "/dashboard");
   },
   component: () => <DashboardPage discovery={<Discovery />} />,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const notificationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/notifications",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(context.queryClient, location.pathname, "/notifications");
+  },
+  component: NotificationsPage,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
@@ -284,6 +295,7 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     invitationRoute,
     qualificationRoute,
     dashboardRoute,
+    notificationsRoute,
     accountRoute,
     teacherRoute,
     teacherCourseRoute,

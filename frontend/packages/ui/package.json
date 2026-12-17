@@ -6,6 +6,8 @@
   "exports": {
     "./not-found-page": "./src/not-found-page.tsx",
     "./notifications": "./src/notifications.tsx",
+    "./notification-badge": "./src/notification-badge.tsx",
+    "./notification-inbox": "./src/notification-inbox.tsx",
     "./shell": "./src/shell.tsx",
     "./shell.css": "./src/shell.css",
     "./site-footer": "./src/site-footer.tsx",

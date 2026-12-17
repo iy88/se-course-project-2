@@ -12,6 +12,7 @@ export type AppPath =
   | "/forbidden"
   | "/dashboard"
   | "/account"
+  | "/notifications"
   | "/teacher"
   | "/teacher-qualification-applications"
   | `/teacher/courses/${string}`
@@ -78,6 +79,7 @@ export const protectedPaths: readonly AppPath[] = [
   "/forbidden",
   "/dashboard",
   "/account",
+  "/notifications",
   "/teacher",
   "/teacher-qualification-applications",
 ];
@@ -115,6 +117,7 @@ export function canEnter(identity: Identity, path: string): boolean {
     case "/teacher":
       return canUse(identity, "teacher");
     case "/account":
+    case "/notifications":
     case "/forbidden":
       return true;
     default:
@@ -172,6 +175,7 @@ const protectedQueryRoot = "protected";
  */
 export function clearProtectedCaches(queryClient: QueryClient) {
   queryClient.removeQueries({ queryKey: [protectedQueryRoot] });
+  queryClient.removeQueries({ queryKey: ["notifications"] });
   queryClient.removeQueries({ queryKey: ["public", "course-search"] });
   queryClient.removeQueries({ queryKey: ["public", "course-directory"] });
 }

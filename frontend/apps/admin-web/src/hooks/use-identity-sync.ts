@@ -8,6 +8,7 @@ import {
   identityQueryKey,
   isPublicPath,
   isStaleSignOut,
+  sameSession,
   subscribeIdentityEvents,
   type Identity,
 } from "../identity";
@@ -48,6 +49,7 @@ export function useIdentitySync() {
     const run = latestCheck.current + 1;
     latestCheck.current = run;
     setCheck({ status: "checking" });
+    const previous = queryClient.getQueryData<Identity | null>(identityQueryKey);
 
     let next: Identity | null;
     try {
@@ -66,7 +68,7 @@ export function useIdentitySync() {
       return;
     }
 
-    if (next === null) {
+    if (!sameSession(previous, next)) {
       clearProtectedCaches(queryClient);
     }
     // A changed access level may change the allowed entry, and a 401 must reach the sign-in page.

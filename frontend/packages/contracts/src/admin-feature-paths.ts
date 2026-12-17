@@ -1,4 +1,5 @@
 export const adminFeaturePaths = [
+  "/notifications",
   "/courses",
   "/materials",
   "/feedback",
