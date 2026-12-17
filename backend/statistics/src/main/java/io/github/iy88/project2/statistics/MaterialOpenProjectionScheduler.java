@@ -1,8 +1,5 @@
 package io.github.iy88.project2.statistics;
 
-import io.github.iy88.project2.contracts.course.LearningPorts;
-
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -14,19 +11,13 @@ import org.springframework.stereotype.Component;
 @Component
 class MaterialOpenProjectionScheduler {
     private final MaterialOpenProjectionWorker worker;
-    private final ObjectProvider<LearningPorts.MaterialOpenFacts> facts;
 
-    MaterialOpenProjectionScheduler(MaterialOpenProjectionWorker worker,
-            ObjectProvider<LearningPorts.MaterialOpenFacts> facts) {
+    MaterialOpenProjectionScheduler(MaterialOpenProjectionWorker worker) {
         this.worker = worker;
-        this.facts = facts;
     }
 
     @Scheduled(fixedDelayString = "${MATERIAL_OPEN_PROJECTION_RECOVERY_INTERVAL_MS:30000}")
     void poll() {
-        if (facts.getIfAvailable() == null) {
-            return;
-        }
         worker.wake();
     }
 }

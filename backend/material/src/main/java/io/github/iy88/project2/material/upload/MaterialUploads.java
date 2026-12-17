@@ -4,7 +4,6 @@ import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialUploadState;
-import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 import io.github.iy88.project2.material.kernel.MaterialViews;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.material.version.MaterialEntity;
@@ -14,10 +13,7 @@ import io.github.iy88.project2.material.version.MaterialRepository;
 import io.github.iy88.project2.material.version.MaterialVersionEntity;
 import io.github.iy88.project2.material.version.MaterialVersionRepository;
 
-import java.io.IOException;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -170,7 +166,7 @@ public class MaterialUploads {
         if (ticket.expired(now)) {
             throw MaterialFailure.conflict("UPLOAD_MISMATCH", "The upload ticket has expired.");
         }
-        if (!file.uploadId().equals(ticket.id()) || !file.versionId().equals(ticket.scopeId())) {
+        if (!file.uploadId().equals(ticket.id()) || !file.versionId().equals(ticket.versionId())) {
             throw MaterialFailure.conflict("UPLOAD_MISMATCH", "The upload does not belong to this file.");
         }
         MaterialObjectEntity object = objects.find(ticket.objectId(), false)

@@ -41,13 +41,9 @@ class CourseSearchControllerTest {
         search = mock(CourseSearchService.class);
         discovery = mock(CourseDiscoveryService.class);
         sessions = mock(SessionAccess.class);
-        ObjectProvider<CourseSearchService> searchProvider = mock(ObjectProvider.class);
-        ObjectProvider<CourseDiscoveryService> discoveryProvider = mock(ObjectProvider.class);
         ObjectProvider<SessionAccess> sessionProvider = mock(ObjectProvider.class);
-        when(searchProvider.getIfAvailable()).thenReturn(search);
-        when(discoveryProvider.getIfAvailable()).thenReturn(discovery);
         when(sessionProvider.getIfAvailable()).thenReturn(sessions);
-        var controller = new CourseSearchController(searchProvider, discoveryProvider, new PaginationLimits(50));
+        var controller = new CourseSearchController(search, discovery, new PaginationLimits(50));
         mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ApiErrorAdvice())
                 .addFilters(new RequestCorrelation()).addInterceptors(new ApiSecurity(sessionProvider)).build();
     }
@@ -124,24 +120,16 @@ class CourseSearchControllerTest {
     }
 
     @Test
-    void keywordSearchRejectsCursorAndLimit() throws Exception {
+    void publicSearchRejectsInvalidCursorLimitPageAndOutOfRangeSnapshotRequests() throws Exception {
         mvc.perform(get("/api/v1/public/courses").param("keyword", "图").param("cursor", "abc"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(get("/api/v1/public/courses").param("keyword", "图").param("limit", "10"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-    }
-
-    @Test
-    void emptyKeywordDirectoryRejectsPageParameters() throws Exception {
         mvc.perform(get("/api/v1/public/courses").param("keyword", " ").param("page", "1"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-    }
-
-    @Test
-    void anOutOfRangeSnapshotPageIsAnInvalidRequest() throws Exception {
         when(search.publicSearch(any(), any(), any(), anyInt(), anyInt(), any()))
                 .thenThrow(new SearchExceptions.InvalidSearchRequest(
                         "The requested search page is outside the result."));
@@ -149,7 +137,6 @@ class CourseSearchControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
     }
-
     @Test
     void aRequiredSearchDependencyFailureIsA500WithoutPartialItems() throws Exception {
         when(search.publicSearch(any(), any(), any(), anyInt(), anyInt(), any()))

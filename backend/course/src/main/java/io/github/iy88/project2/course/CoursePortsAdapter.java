@@ -16,19 +16,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.function.Function;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,12 +31,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class CoursePortsAdapter extends CourseSupport
         implements CoursePorts, PublicCourseTagPort, LearningPorts.CourseRecordTitles, FeedbackPorts.TargetEvidence {
-    private final ObjectProvider<PublicationPort> publications;
+    private final PublicationPort publications;
     private final CourseIndexOutbox indexOutbox;
 
-    public CoursePortsAdapter(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications,
-            CourseIndexOutbox indexOutbox) {
+    public CoursePortsAdapter(CourseRepository repo, CourseAccountNames accountNames, MaterialPorts materials,
+            PublicationPort publications, CourseIndexOutbox indexOutbox) {
         super(repo, accountNames, materials);
         this.publications = publications;
         this.indexOutbox = indexOutbox;
@@ -55,8 +49,9 @@ public class CoursePortsAdapter extends CourseSupport
                 CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
         CourseEntity course = repo.course(content.courseId, false).orElseThrow(() ->
                 CourseFailure.notFound("COURSE_NOT_FOUND", "Course not found."));
-        UUID expected = repo.publication(content.id)
-                .map(value -> value.expectedPublishedContentId).orElse(course.currentPublishedContentId);
+        CoursePublicationEntity publication = repo.publication(content.id).orElseThrow(() ->
+                CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
+        UUID expected = publication.expectedPublishedContentId;
         List<IndexSection> sections = new ArrayList<>();
         for (CourseChapterEntity chapter : repo.chapters(content.id)) {
             for (CourseSectionEntity section : repo.sections(content.id)) {
@@ -242,7 +237,6 @@ public class CoursePortsAdapter extends CourseSupport
                 row.materialId = binding.materialId;
                 row.materialNameSnapshot = binding.materialId.toString();
                 row.materialVersionLabelSnapshot = null;
-                row.materialVersionIdSnapshot = null;
                 repo.persist(row);
             }
             supersedePublications(course.id, null, now)
@@ -254,11 +248,8 @@ public class CoursePortsAdapter extends CourseSupport
             course.updatedAt = now;
         }
         repo.flush();
-        if (changed && publications != null) {
-            PublicationPort port = publications.getIfAvailable();
-            if (port != null) {
-                port.visibilityChanged();
-            }
+        if (changed) {
+            publications.visibilityChanged();
         }
         return current;
     }
@@ -352,10 +343,9 @@ public class CoursePortsAdapter extends CourseSupport
         Set<UUID> authorized = new HashSet<>();
         String label = resolveTargetLabel(content, target, related, authorized);
         List<RelatedMaterial> materials = requestedMaterials(requestedMaterials, authorized);
-        boolean namesAvailable = accountNamesAvailable();
         List<UUID> maintainers = repo.maintainers(course.id).stream()
                 .map(value -> value.accountId)
-                .filter(accountId -> !namesAvailable || eligibleMaintainer(accountId))
+                .filter(accountId -> eligibleMaintainer(accountId))
                 .toList();
         return new Evidence(target, label, null, materials, maintainers);
     }

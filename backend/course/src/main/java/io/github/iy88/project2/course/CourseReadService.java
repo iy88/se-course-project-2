@@ -7,7 +7,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,25 +14,20 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CourseReadService extends CourseSupport {
 
-    public CourseReadService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials) {
+    public CourseReadService(CourseRepository repo, CourseAccountNames accountNames, MaterialPorts materials) {
         super(repo, accountNames, materials);
     }
 
     @Transactional(readOnly = true)
-    public CourseViews.CourseDetail getCourse(UUID courseId, String materialType, int page, int size) {
+    public CourseViews.CourseDetail getCourse(UUID courseId, int page, int size) {
         CourseEntity course = requireCourse(courseId);
         CourseContentEntity content = published(course);
         List<CourseViews.CourseMaterial> materials = new ArrayList<>();
         Map<UUID, String> names = materialNames(repo.bindings(content.id).stream()
                 .map(value -> value.materialId).distinct().toList());
         for (CourseBindingEntity binding : repo.bindings(content.id)) {
-            String type = "UNKNOWN";
-            if (materialType != null && !materialType.isBlank() && !materialType.equals(type)) {
-                continue;
-            }
             materials.add(new CourseViews.CourseMaterial(binding.materialId,
-                    names.getOrDefault(binding.materialId, binding.materialId.toString()), type,
+                    names.getOrDefault(binding.materialId, binding.materialId.toString()),
                     binding.targetType, binding.targetId));
         }
         int from = Math.toIntExact(Math.min(pageOffset(page, size), materials.size()));

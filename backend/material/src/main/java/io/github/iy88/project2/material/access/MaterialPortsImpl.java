@@ -247,15 +247,16 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
 
     private static ActiveMaterial active(MaterialEntity material, MaterialVersionEntity version,
             MaterialFileEntity file) {
-        return new ActiveMaterial(material.id(), version.id(), material.sourceRevision(),
-                material.sourceRevision(), fingerprint(version, file), material.name());
-    }
-
-    private static String fingerprint(MaterialVersionEntity version, MaterialFileEntity file) {
-        if (version.fileSetFingerprint() != null) {
-            return version.fileSetFingerprint();
+        String fingerprint = version.fileSetFingerprint();
+        if (fingerprint == null) {
+            if (version.status() != MaterialVersionStatus.EDITING) {
+                throw MaterialFailure.conflict("MATERIAL_VERSION_UNFROZEN",
+                        "The material version has no frozen source fingerprint.");
+            }
+            fingerprint = MaterialExtractions.fingerprint(file);
         }
-        return io.github.iy88.project2.material.extraction.MaterialExtractions.fingerprint(file);
+        return new ActiveMaterial(material.id(), version.id(), material.sourceRevision(),
+                material.sourceRevision(), fingerprint, material.name());
     }
 
     private static boolean compatible(CoursePorts.DisplayMode mode, String mediaType) {

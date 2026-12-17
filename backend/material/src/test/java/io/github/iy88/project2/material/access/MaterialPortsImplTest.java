@@ -19,9 +19,7 @@ import io.github.iy88.project2.material.extraction.MaterialExtractionBlockReposi
 import io.github.iy88.project2.material.extraction.MaterialExtractionEntity;
 import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
-import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
-import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 import io.github.iy88.project2.material.version.MaterialActivationFact;
 import io.github.iy88.project2.material.version.MaterialEntity;
@@ -104,7 +102,7 @@ class MaterialPortsImplTest {
     }
 
     @Test
-    void publishedResolutionRequiresAvailableConfirmedFileAndFallsBackFingerprint() {
+    void publishedResolutionRequiresAvailableConfirmedFileAndFrozenFingerprint() {
         when(materials.find(MATERIAL, false)).thenReturn(Optional.empty());
         assertEquals("MATERIAL_NOT_FOUND", failure(() -> ports.resolvePublished(new CoursePorts.Subject(ACTOR),
                 reference(CoursePorts.DisplayMode.PDF))).code());
@@ -115,10 +113,17 @@ class MaterialPortsImplTest {
         when(versions.available(MATERIAL, false)).thenReturn(Optional.empty());
         assertEquals("MATERIAL_NOT_PUBLIC", failure(() -> ports.resolvePublished(new CoursePorts.Subject(ACTOR),
                 reference(CoursePorts.DisplayMode.PDF))).code());
-        MaterialVersionEntity available = version(MaterialVersionStatus.AVAILABLE);
-        available.refreeze(null);
-        when(versions.available(MATERIAL, false)).thenReturn(Optional.of(available));
+        MaterialVersionEntity unfrozen = new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", ACTOR, NOW);
+        unfrozen.submit(null, NOW);
+        unfrozen.approve();
+        unfrozen.activate(NOW);
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.of(unfrozen));
         when(files.active(VERSION, false)).thenReturn(Optional.of(file()));
+        assertEquals("MATERIAL_VERSION_UNFROZEN", failure(() -> ports.resolvePublished(
+                new CoursePorts.Subject(ACTOR), reference(CoursePorts.DisplayMode.PDF))).code());
+
+        MaterialVersionEntity available = version(MaterialVersionStatus.AVAILABLE);
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.of(available));
         MaterialPorts.ConfirmedOriginal original = ports.resolvePublished(new CoursePorts.Subject(ACTOR),
                 reference(CoursePorts.DisplayMode.PDF));
         assertEquals(MATERIAL, original.logicalFileId());
@@ -158,8 +163,9 @@ class MaterialPortsImplTest {
         assertEquals("EXTRACTION_SOURCE_MISMATCH", failure(() -> ports.frozenForIndex(key)).code());
 
         String fingerprint = MaterialExtractions.fingerprint(file());
-        MaterialVersionEntity frozen = version(MaterialVersionStatus.APPROVED_PENDING_PUBLICATION);
-        frozen.refreeze(fingerprint);
+        MaterialVersionEntity frozen = new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", ACTOR, NOW);
+        frozen.submit(fingerprint, NOW);
+        frozen.approve();
         when(versions.require(VERSION, false)).thenReturn(frozen);
         when(files.active(VERSION, false)).thenReturn(Optional.of(file()));
         when(extractions.latest(VERSION)).thenReturn(Optional.empty());
@@ -362,8 +368,10 @@ class MaterialPortsImplTest {
                 .thenReturn(List.of(fact(material(MATERIAL, "Notes", null, false), available, file)));
         assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
 
-        MaterialVersionEntity noFingerprint = version(MaterialVersionStatus.AVAILABLE);
-        noFingerprint.refreeze(null);
+        MaterialVersionEntity noFingerprint = new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", ACTOR, NOW);
+        noFingerprint.submit(null, NOW);
+        noFingerprint.approve();
+        noFingerprint.activate(NOW);
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(noFingerprint));
         when(files.activationFacts(List.of(VERSION)))
                 .thenReturn(List.of(fact(material(false), noFingerprint, file)));
@@ -395,8 +403,10 @@ class MaterialPortsImplTest {
                         VERSION, fingerprint, FILE, OBJECT, "application/pdf")));
         assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
 
-        MaterialVersionEntity stale = version(MaterialVersionStatus.AVAILABLE);
-        stale.refreeze("stale");
+        MaterialVersionEntity stale = new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", ACTOR, NOW);
+        stale.submit("stale", NOW);
+        stale.approve();
+        stale.activate(NOW);
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(stale));
         when(files.activationFacts(List.of(VERSION)))
                 .thenReturn(List.of(fact(material(false), stale, file)));
@@ -544,7 +554,6 @@ class MaterialPortsImplTest {
     private static MaterialVersionEntity availableVersion(UUID id, UUID materialId, String fingerprint) {
         MaterialVersionEntity version = new MaterialVersionEntity(id, materialId, 1, "v1", ACTOR, NOW);
         version.submit(fingerprint, NOW);
-        version.refreeze(fingerprint);
         version.approve();
         version.activate(NOW);
         return version;
@@ -553,11 +562,13 @@ class MaterialPortsImplTest {
     private static MaterialVersionEntity version(MaterialVersionStatus status) {
         MaterialVersionEntity version = new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", ACTOR, NOW);
         if (status != MaterialVersionStatus.EDITING) {
-            version.submit("fp", NOW);
+            String fingerprint = List.of(MaterialVersionStatus.AVAILABLE, MaterialVersionStatus.SUPERSEDED,
+                    MaterialVersionStatus.OFF_SHELF, MaterialVersionStatus.APPROVED_PENDING_PUBLICATION)
+                    .contains(status) ? MaterialExtractions.fingerprint(file()) : "fp";
+            version.submit(fingerprint, NOW);
         }
         if (List.of(MaterialVersionStatus.AVAILABLE, MaterialVersionStatus.SUPERSEDED,
                 MaterialVersionStatus.OFF_SHELF, MaterialVersionStatus.APPROVED_PENDING_PUBLICATION).contains(status)) {
-            version.refreeze(MaterialExtractions.fingerprint(file()));
             version.approve();
         }
         if (status == MaterialVersionStatus.AVAILABLE || status == MaterialVersionStatus.SUPERSEDED

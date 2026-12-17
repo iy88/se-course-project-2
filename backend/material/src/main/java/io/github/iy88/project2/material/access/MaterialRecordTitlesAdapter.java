@@ -2,7 +2,6 @@ package io.github.iy88.project2.material.access;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.LearningPorts;
-import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.version.MaterialEntity;
 import io.github.iy88.project2.material.version.MaterialRepository;
 
@@ -15,7 +14,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,9 +25,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class MaterialRecordTitlesAdapter implements LearningPorts.MaterialRecordTitles {
     private final MaterialRepository materials;
-    private final ObjectProvider<CoursePorts> courses;
+    private final CoursePorts courses;
 
-    public MaterialRecordTitlesAdapter(MaterialRepository materials, ObjectProvider<CoursePorts> courses) {
+    public MaterialRecordTitlesAdapter(MaterialRepository materials, CoursePorts courses) {
         this.materials = materials;
         this.courses = courses;
     }
@@ -44,15 +42,11 @@ public class MaterialRecordTitlesAdapter implements LearningPorts.MaterialRecord
         if (ids.isEmpty()) {
             return Map.of();
         }
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw MaterialFailure.unavailable("Course bindings are temporarily unavailable.");
-        }
         Map<UUID, String> openable = new HashMap<>();
         for (MaterialEntity material : materials.openableByIds(ids)) {
             openable.put(material.id(), material.name());
         }
-        CoursePorts.ActiveProjection projection = ports.activeProjection(List.of(), ids);
+        CoursePorts.ActiveProjection projection = courses.activeProjection(List.of(), ids);
         Set<UUID> bound = new HashSet<>();
         for (CoursePorts.Binding binding : projection.sectionBindings()) {
             if (binding != null && binding.materialId() != null) {

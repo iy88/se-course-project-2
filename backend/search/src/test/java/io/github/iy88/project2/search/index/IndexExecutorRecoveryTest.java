@@ -10,13 +10,13 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 class IndexExecutorRecoveryTest {
     private static final UUID RECOVERY = UUID.randomUUID();
@@ -51,18 +51,14 @@ class IndexExecutorRecoveryTest {
         when(courses.frozenForIndex(any())).thenReturn(new CoursePorts.FrozenCourse(
                 new CoursePorts.ActiveCourseIdentity(attempt.subjectId(), attempt.candidateId(), 1), "课程", "简介",
                 1, attempt.inputDigest(), null, List.of()));
-        ObjectProvider<CoursePorts> courseProvider = mock(ObjectProvider.class);
-        when(courseProvider.getIfAvailable()).thenReturn(courses);
         var settings = new EmbeddingSettings("dashscope", "model", 3, 1000, "rag-chunks-gtest-", "gtest",
                 "rag-chunks-gtest-gtest");
         when(embedding.settings()).thenReturn(settings);
         when(embedding.forActiveGeneration(any())).thenReturn(embedding);
-        ObjectProvider<EmbeddingService> embeddingProvider = mock(ObjectProvider.class);
-        when(embeddingProvider.getIfAvailable()).thenReturn(embedding);
         IndexGenerationStore generations = mock(IndexGenerationStore.class);
         when(generations.ensure(any())).thenReturn(new IndexGeneration("gtest", "model", 3,
                 "rag-chunks-gtest-gtest", "ACTIVE"));
-        return new IndexExecutor(courseProvider, mock(ObjectProvider.class), embeddingProvider, generations,
+        return new IndexExecutor(courses, mock(MaterialPorts.class), embedding, generations,
                 snapshots, writer, store);
     }
 }

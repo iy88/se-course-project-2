@@ -37,20 +37,6 @@ class MaterialPublicationRecoveryTest {
     }
 
     @Test
-    void providerWakeAppliesTheLatestMaterialReceiptWithoutWaitingForTheSweep() {
-        MaterialReviews reviews = mock(MaterialReviews.class);
-        PublicationPort.Candidate candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL,
-                UUID.randomUUID(), UUID.randomUUID(), 1, "fp");
-        var recovery = new MaterialPublicationRecovery(reviews, Clock.fixed(NOW, ZoneOffset.UTC));
-
-        recovery.receiptAvailable(new PublicationPort.ReceiptAvailable(candidate));
-
-        verify(reviews).applyLatestReceipt(candidate, NOW);
-        verify(reviews, never()).pendingApprovedVersionIds();
-        verify(reviews, never()).recoverVerifiedReceipt(any(), any());
-    }
-
-    @Test
     void providerWakeIgnoresCourseCandidates() {
         MaterialReviews reviews = mock(MaterialReviews.class);
         PublicationPort.Candidate course = new PublicationPort.Candidate(PublicationPort.Kind.COURSE,

@@ -38,7 +38,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.env.MockEnvironment;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -56,7 +55,7 @@ class SearchMessagingTest {
     @Test
     void transportAndRecoveryGuardsRejectOrDeferBeforeRegistration() {
         var config = new SearchMessagingConfiguration();
-        try (var consumer = config.searchMessaging(publications, runtime, env)) {
+        try (var consumer = config.searchMessaging(publications, runtime, () -> { }, env)) {
             var delivery = message("course.search", payload("COURSE"));
             assertThat(consumer.process(new ReceivedMessage(UUID.randomUUID(), false, new byte[] {1})))
                     .isEqualTo(DeliveryDisposition.STALE);
@@ -74,14 +73,14 @@ class SearchMessagingTest {
             assertThat(consumer.process(delivery)).isEqualTo(DeliveryDisposition.DEFERRED);
         }
         env.setProperty("RABBITMQ_CONSUMER_PASSWORD", " ");
-        assertThatThrownBy(() -> config.searchMessaging(publications, runtime, env))
+        assertThatThrownBy(() -> config.searchMessaging(publications, runtime, () -> { }, env))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void roundTripsProductionEncodedMessagesThroughTheTaskEnvelope() {
         state(AsyncRuntimeState.GateState.OPEN, epoch);
-        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, env)) {
+        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, () -> { }, env)) {
             var courseCandidate = new PublicationPort.Candidate(
                     PublicationPort.Kind.COURSE, subject, version, 2, "input");
             var course = new PublicationPort.Intent(courseCandidate, version, null, null);
@@ -112,7 +111,7 @@ class SearchMessagingTest {
     @Test
     void checksSourceIdentityAndRetiresOnlyTheSuppliedScope() {
         state(AsyncRuntimeState.GateState.OPEN, epoch);
-        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, env)) {
+        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, () -> { }, env)) {
             var material = payload("MATERIAL");
             assertThat(consumer.process(message("course.search", material))).isEqualTo(DeliveryDisposition.STALE);
             assertThat(consumer.process(message("qa.index.write", material))).isEqualTo(DeliveryDisposition.STALE);
@@ -145,7 +144,7 @@ class SearchMessagingTest {
     @Test
     void rejectsUnexpectedFieldsDuplicateKeysTrailingJsonAndForeignEnvelopes() {
         state(AsyncRuntimeState.GateState.OPEN, epoch);
-        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, env)) {
+        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, () -> { }, env)) {
             var material = payload("MATERIAL");
             material.put("sourceRevision", 4);
             material.put("fileSetFingerprint", "files");
@@ -180,7 +179,7 @@ class SearchMessagingTest {
     @Test
     void aPayloadThatIsNotJsonIsDroppedInsteadOfBeingRetriedForever() {
         state(AsyncRuntimeState.GateState.OPEN, epoch);
-        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, env)) {
+        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, () -> { }, env)) {
             for (String payloadRef : new String[] {"not json", "[]", "\"text\"", "{}"}) {
                 assertThat(consumer.process(raw("course.search", payloadRef))).isEqualTo(DeliveryDisposition.STALE);
                 assertThat(consumer.process(raw("qa.index.cleanup", payloadRef))).isEqualTo(DeliveryDisposition.STALE);
@@ -233,8 +232,7 @@ class SearchMessagingTest {
         var store = mock(IndexExecutionStore.class);
         var executor = mock(IndexExecutor.class);
         var generations = mock(IndexGenerationStore.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<SearchProjection> projections = mock(ObjectProvider.class);
+        var projections = mock(SearchProjection.class);
         var attempt = new IndexAttempt(PublicationPort.Kind.COURSE, subject, version, 2, 1, "input",
                 null, null, null, "RUNNING", null, null, null, null, null, null, null, null, null);
         var claim = new IndexExecutionStore.Claim(attempt, epoch);
@@ -271,7 +269,7 @@ class SearchMessagingTest {
     @Test
     void namesTheFormatProblemOfADroppedDeliveryAndReportsNothingForAnExpiredOne() {
         state(AsyncRuntimeState.GateState.OPEN, epoch);
-        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, env)) {
+        try (var consumer = new SearchMessagingConfiguration().searchMessaging(publications, runtime, () -> { }, env)) {
             assertThat(consumer.settle(new ReceivedMessage(UUID.randomUUID(), false, new byte[] {1})).problem())
                     .isEqualTo("the task envelope cannot be decoded");
             var delivery = message("course.search", payload("COURSE"));

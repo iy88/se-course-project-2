@@ -11,16 +11,17 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Component;
 
 /** Shared maintenance history, queue notification, and C-15 convergence rules. */
+@Component
 final class CourseMaintenanceWorkflow {
     private final CourseRepository repo;
-    private final ObjectProvider<CourseAccountNames> accountNames;
+    private final CourseAccountNames accountNames;
     private final NotificationRegistration notifications;
     private final ActiveAdministratorReader administrators;
 
-    CourseMaintenanceWorkflow(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
+    CourseMaintenanceWorkflow(CourseRepository repo, CourseAccountNames accountNames,
             NotificationRegistration notifications, ActiveAdministratorReader administrators) {
         this.repo = repo;
         this.accountNames = accountNames;
@@ -51,30 +52,16 @@ final class CourseMaintenanceWorkflow {
     }
 
     Set<UUID> qualifiedMaintainerIds(UUID courseId) {
-        CourseAccountNames names = accountNames.getIfAvailable();
-        TreeSet<UUID> qualified = new TreeSet<>();
-        if (names == null) {
-            return qualified;
-        }
-        for (CourseMaintainerEntity maintainer : repo.maintainers(courseId)) {
-            if (names.eligibleMaintainer(maintainer.accountId)) {
-                qualified.add(maintainer.accountId);
-            }
-        }
-        return qualified;
+        return qualifiedMaintainerIds(courseId, false);
     }
 
     private Set<UUID> qualifiedMaintainerIds(UUID courseId, boolean strict) {
-        if (!strict) {
-            return qualifiedMaintainerIds(courseId);
-        }
-        CourseAccountNames names = accountNames.getIfAvailable();
         TreeSet<UUID> qualified = new TreeSet<>();
-        if (names == null) {
-            return qualified;
-        }
         for (CourseMaintainerEntity maintainer : repo.maintainers(courseId)) {
-            if (eligibleMaintainer(names, maintainer.accountId, true)) {
+            boolean eligible = strict && accountNames instanceof CourseAccountEligibility accounts
+                    ? accounts.eligibleMaintainerOrUnavailable(maintainer.accountId)
+                    : accountNames.eligibleMaintainer(maintainer.accountId);
+            if (eligible) {
                 qualified.add(maintainer.accountId);
             }
         }
@@ -82,21 +69,15 @@ final class CourseMaintenanceWorkflow {
     }
 
     boolean isQualifiedMaintainer(UUID courseId, UUID accountId) {
-        CourseAccountNames names = accountNames.getIfAvailable();
-        if (names == null) {
-            return true;
-        }
-        return repo.isMaintainer(courseId, accountId) && names.eligibleMaintainer(accountId);
+        return repo.isMaintainer(courseId, accountId) && accountNames.eligibleMaintainer(accountId);
     }
 
     boolean isEligibleAccount(UUID accountId) {
-        CourseAccountNames names = accountNames.getIfAvailable();
-        return names == null || names.eligibleMaintainer(accountId);
+        return accountNames.eligibleMaintainer(accountId);
     }
 
     boolean requireEligibleAccount(UUID accountId) {
-        CourseAccountNames names = accountNames.getIfAvailable();
-        return names == null || eligibleMaintainer(names, accountId, true);
+        return eligibleMaintainer(accountNames, accountId, true);
     }
 
     /** Adds the maintainer relation only when it is missing and records the C-15 event. */
@@ -130,9 +111,6 @@ final class CourseMaintenanceWorkflow {
 
     void notifyQueue(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
             String disposition, Set<UUID> recipientOverride) {
-        if (notifications == null) {
-            return;
-        }
         String eventType;
         Set<UUID> recipients;
         if ("SHARED_POOL".equals(disposition)) {
@@ -153,7 +131,7 @@ final class CourseMaintenanceWorkflow {
     }
 
     void notifyAssigned(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event, UUID targetId) {
-        if (notifications == null || targetId == null) {
+        if (targetId == null) {
             return;
         }
         notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
@@ -163,7 +141,7 @@ final class CourseMaintenanceWorkflow {
 
     void notifyTransferRequested(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
             UUID transferId, UUID targetId) {
-        if (notifications == null || targetId == null) {
+        if (targetId == null) {
             return;
         }
         notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
@@ -173,7 +151,7 @@ final class CourseMaintenanceWorkflow {
 
     void notifyPoolRecipientAdded(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
             Set<UUID> newRecipients) {
-        if (notifications == null || newRecipients == null || newRecipients.isEmpty()) {
+        if (newRecipients == null || newRecipients.isEmpty()) {
             return;
         }
         notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
@@ -182,12 +160,6 @@ final class CourseMaintenanceWorkflow {
     }
 
     private Set<UUID> activeAdministrators() {
-        if (notifications == null) {
-            return Set.of();
-        }
-        if (administrators == null) {
-            throw CourseFailure.unavailable();
-        }
         Set<UUID> ids;
         try {
             ids = administrators.listActiveAdministratorIds();
@@ -300,12 +272,8 @@ final class CourseMaintenanceWorkflow {
     }
 
     private boolean assigneeStillQualified(UUID assigneeId, Set<UUID> qualified, boolean strict) {
-        CourseAccountNames names = accountNames.getIfAvailable();
-        if (names == null) {
-            return true;
-        }
         boolean administrator = strict
-                ? administrator(names, assigneeId, true) : names.administrator(assigneeId);
+                ? administrator(accountNames, assigneeId, true) : accountNames.administrator(assigneeId);
         return administrator || qualified.contains(assigneeId);
     }
 

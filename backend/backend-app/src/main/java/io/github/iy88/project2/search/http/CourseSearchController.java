@@ -13,7 +13,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -24,12 +23,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1")
 public class CourseSearchController {
-    private final ObjectProvider<CourseSearchService> search;
-    private final ObjectProvider<CourseDiscoveryService> discovery;
+    private final CourseSearchService search;
+    private final CourseDiscoveryService discovery;
     private final PaginationLimits limits;
 
-    public CourseSearchController(ObjectProvider<CourseSearchService> search,
-            ObjectProvider<CourseDiscoveryService> discovery, PaginationLimits limits) {
+    public CourseSearchController(CourseSearchService search, CourseDiscoveryService discovery,
+            PaginationLimits limits) {
         this.search = search;
         this.discovery = discovery;
         this.limits = limits;
@@ -39,7 +38,7 @@ public class CourseSearchController {
     @ApiAccess(ApiAccess.Mode.PUBLIC_READ)
     public SearchDtos.CategoryList categories() {
         try {
-            return requireDiscovery().categories();
+            return discovery.categories();
         } catch (SearchExceptions.DiscoveryUnavailable unavailable) {
             throw discoveryUnavailable();
         }
@@ -50,7 +49,7 @@ public class CourseSearchController {
     public SearchDtos.DiscoveryPage discover(@RequestParam UUID categoryId,
             @RequestParam(required = false) Integer limit) {
         try {
-            return requireDiscovery().discover(categoryId, limits.resolve(limit));
+            return discovery.discover(categoryId, limits.resolve(limit));
         } catch (SearchExceptions.DiscoveryUnavailable unavailable) {
             throw discoveryUnavailable();
         }
@@ -73,7 +72,7 @@ public class CourseSearchController {
             throw invalid("Directory browsing uses cursor and limit.");
         }
         try {
-            return requireSearch().publicBrowse(categoryId, tagIds, cursor, limits.resolve(limit));
+            return search.publicBrowse(categoryId, tagIds, cursor, limits.resolve(limit));
         } catch (SearchExceptions.InvalidSearchRequest invalid) {
             throw invalidRequest(invalid);
         } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
@@ -86,8 +85,6 @@ public class CourseSearchController {
     public SearchDtos.SessionPage sessionSearch(@RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) List<UUID> tagIds,
             @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) String cursor,
-            @RequestParam(required = false) Integer limit,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
             @RequestHeader(name = "X-Course-Index-Version", required = false) String indexVersion,
@@ -97,11 +94,8 @@ public class CourseSearchController {
             throw new ApiFailure(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_REQUIRED", "Sign in to continue.");
         }
         if (keyword != null && !keyword.isBlank()) {
-            if (cursor != null || limit != null) {
-                throw invalid("Keyword search uses page and size.");
-            }
             try {
-                return requireSearch().sessionSearch(categoryId, tagIds, keyword, paging.page(), paging.size(),
+                return search.sessionSearch(categoryId, tagIds, keyword, paging.page(), paging.size(),
                         indexVersion);
             } catch (SearchExceptions.InvalidSearchRequest invalid) {
                 throw invalidRequest(invalid);
@@ -109,11 +103,8 @@ public class CourseSearchController {
                 throw searchUnavailable();
             }
         }
-        if (cursor != null || limit != null) {
-            throw invalid("Directory browsing uses page and size.");
-        }
         try {
-            return requireSearch().sessionBrowse(categoryId, tagIds, paging.page(), paging.size());
+            return search.sessionBrowse(categoryId, tagIds, paging.page(), paging.size());
         } catch (SearchExceptions.InvalidSearchRequest invalid) {
             throw invalidRequest(invalid);
         } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
@@ -128,29 +119,13 @@ public class CourseSearchController {
         }
         PageRequest paging = PageRequest.parse(page, size, null, Set.of("courseId"), "courseId", limits);
         try {
-            return requireSearch().publicSearch(categoryId, tagIds, keyword, paging.page(), paging.size(),
+            return search.publicSearch(categoryId, tagIds, keyword, paging.page(), paging.size(),
                     indexVersion);
         } catch (SearchExceptions.InvalidSearchRequest invalid) {
             throw invalidRequest(invalid);
         } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
             throw searchUnavailable();
         }
-    }
-
-    private CourseSearchService requireSearch() {
-        CourseSearchService service = search.getIfAvailable();
-        if (service == null) {
-            throw searchUnavailable();
-        }
-        return service;
-    }
-
-    private CourseDiscoveryService requireDiscovery() {
-        CourseDiscoveryService service = discovery.getIfAvailable();
-        if (service == null) {
-            throw discoveryUnavailable();
-        }
-        return service;
     }
 
     private static ApiFailure invalid(String message) {

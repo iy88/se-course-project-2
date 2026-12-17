@@ -17,11 +17,6 @@ class SearchMessagingConfiguration {
     }
 
     SearchMessaging searchMessaging(PublicationPort publications, RuntimeStateStore runtime,
-            Environment environment) {
-        return searchMessaging(publications, runtime, () -> { }, environment);
-    }
-
-    SearchMessaging searchMessaging(PublicationPort publications, RuntimeStateStore runtime,
             Runnable wake, Environment environment) {
         var client = new com.rabbitmq.client.ConnectionFactory();
         client.setHost(required(environment, "RABBITMQ_HOST"));

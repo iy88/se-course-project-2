@@ -21,7 +21,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -41,14 +40,14 @@ public class MaterialAccess {
     private final MaterialOpenFactRepository facts;
     private final MaterialOpenFeedHeadRepository feedHead;
     private final MaterialUploads uploads;
-    private final ObjectProvider<CoursePorts> courses;
+    private final CoursePorts courses;
     private final TransactionTemplate transactions;
     private final ApplicationEventPublisher events;
 
     public MaterialAccess(MaterialRepository materials, MaterialVersionRepository versions,
             MaterialFileRepository files, MaterialOpenFactRepository facts,
             MaterialOpenFeedHeadRepository feedHead, MaterialUploads uploads,
-            ObjectProvider<CoursePorts> courses, PlatformTransactionManager transactionManager,
+            CoursePorts courses, PlatformTransactionManager transactionManager,
             ApplicationEventPublisher events) {
         this.materials = materials;
         this.versions = versions;
@@ -99,11 +98,7 @@ public class MaterialAccess {
     @Transactional(readOnly = true)
     public String previewDraftReference(UUID actorId, boolean admin, UUID courseId, UUID contentId,
             long draftRevision, UUID sectionId, UUID referenceId, Instant now) {
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw MaterialFailure.unavailable("Course references are temporarily unavailable.");
-        }
-        CoursePorts.SectionReference reference = ports.resolveDraftReference(new CoursePorts.Subject(actorId),
+        CoursePorts.SectionReference reference = courses.resolveDraftReference(new CoursePorts.Subject(actorId),
                 new CoursePorts.DraftAccessContext(courseId, contentId, draftRevision), sectionId, referenceId);
         MaterialEntity material = materials.find(reference.binding().materialId(), false)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
@@ -137,11 +132,7 @@ public class MaterialAccess {
 
     private Selection readReference(UUID actorId, UUID courseId, UUID contentId, UUID sectionId, UUID referenceId,
             boolean lock) {
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw MaterialFailure.unavailable("Course references are temporarily unavailable.");
-        }
-        CoursePorts.SectionReference reference = ports.resolveReference(new CoursePorts.Subject(actorId),
+        CoursePorts.SectionReference reference = courses.resolveReference(new CoursePorts.Subject(actorId),
                 new CoursePorts.SectionContext(courseId, contentId, sectionId), referenceId);
         MaterialEntity material = materials.find(reference.binding().materialId(), lock)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
@@ -222,11 +213,7 @@ public class MaterialAccess {
     }
 
     private CoursePorts.ActiveProjection requirePubliclyBound(UUID materialId) {
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw MaterialFailure.unavailable("Course bindings are temporarily unavailable.");
-        }
-        CoursePorts.ActiveProjection projection = ports.activeProjection(List.of(), List.of(materialId));
+        CoursePorts.ActiveProjection projection = courses.activeProjection(List.of(), List.of(materialId));
         if (projection.sectionBindings().isEmpty()) {
             throw MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "The material is not public.");
         }

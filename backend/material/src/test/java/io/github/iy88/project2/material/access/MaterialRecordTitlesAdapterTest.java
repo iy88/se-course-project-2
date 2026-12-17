@@ -13,7 +13,6 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.LearningPorts;
-import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.version.MaterialEntity;
 import io.github.iy88.project2.material.version.MaterialRepository;
 
@@ -25,7 +24,6 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 /** Current material titles for learning records through the production port bean. */
@@ -41,15 +39,12 @@ class MaterialRecordTitlesAdapterTest {
     private static final Instant NOW = Instant.parse("2026-12-11T04:25:00Z");
 
     private final MaterialRepository materials = mock(MaterialRepository.class);
-    @SuppressWarnings("unchecked")
-    private final ObjectProvider<CoursePorts> courses = mock(ObjectProvider.class);
     private final CoursePorts ports = mock(CoursePorts.class);
     private MaterialRecordTitlesAdapter adapter;
 
     @BeforeEach
     void setup() {
-        adapter = new MaterialRecordTitlesAdapter(materials, courses);
-        when(courses.getIfAvailable()).thenReturn(ports);
+        adapter = new MaterialRecordTitlesAdapter(materials, ports);
     }
 
     @Test
@@ -103,18 +98,6 @@ class MaterialRecordTitlesAdapterTest {
 
         assertSame(failure, assertThrows(IllegalStateException.class,
                 () -> adapter.readCurrentTitles(ACTOR, List.of(MATERIAL))));
-    }
-
-    @Test
-    void failsTheBatchWhenCourseBindingsProviderIsUnavailable() {
-        when(courses.getIfAvailable()).thenReturn(null);
-
-        MaterialFailure failure = assertThrows(MaterialFailure.class,
-                () -> adapter.readCurrentTitles(ACTOR, List.of(MATERIAL)));
-
-        assertEquals(503, failure.statusCode());
-        assertEquals("DEPENDENCY_UNAVAILABLE", failure.code());
-        verifyNoInteractions(materials, ports);
     }
 
     @Test

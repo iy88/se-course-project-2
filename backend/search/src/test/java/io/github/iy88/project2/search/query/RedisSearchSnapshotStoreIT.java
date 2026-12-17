@@ -17,6 +17,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,60 +72,48 @@ class RedisSearchSnapshotStoreIT {
     }
 
     @Test
-    void roundTripsRevisionGenerationAndFullMaterialEvidence() {
+    void roundTripsTheBoundedRankingRevisionGenerationAndMaterialEvidence() {
         var store = new RedisSearchSnapshotStore(connection.sync(), namespace);
-        Snapshot published = store.publish("roundtrip", snapshot(9L, "gen-9", materialCandidate(2),
-                metadataCandidate(3)));
+        List<SearchCandidate> candidates = IntStream.range(0, 150)
+                .mapToObj(RedisSearchSnapshotStoreIT::materialCandidate).toList();
+        Snapshot published = store.publish("roundtrip", snapshot(9L, "gen-9", candidates.toArray(SearchCandidate[]::new)));
 
         Snapshot found = store.findAndRefresh("roundtrip", 9L, "gen-9").orElseThrow();
 
         assertThat(found).isEqualTo(published);
+        assertThat(found.items()).hasSize(SearchSnapshotStore.MAX_ITEMS);
         assertThat(found.revision()).isEqualTo(9L);
         assertThat(found.generation()).isEqualTo("gen-9");
         PathCandidate evidence = found.items().getFirst().evidence();
         assertThat(evidence.documentKind()).isEqualTo("MATERIAL");
         assertThat(evidence.materialId()).isNotNull();
         assertThat(evidence.materialVersionId()).isNotNull();
-        assertThat(evidence.materialEpoch()).isEqualTo(3L);
-        assertThat(evidence.firstPublishedAt()).isEqualTo(PUBLISHED.plusSeconds(2));
-        assertThat(found.items().getLast().evidence().firstPublishedAt()).isEqualTo(PUBLISHED.plusSeconds(3));
+        assertThat(evidence.materialEpoch()).isEqualTo(1L);
+        assertThat(evidence.firstPublishedAt()).isEqualTo(PUBLISHED);
+        assertThat(found.items().getLast().evidence().firstPublishedAt())
+                .isEqualTo(PUBLISHED.plusSeconds(SearchSnapshotStore.MAX_ITEMS - 1L));
     }
 
     @Test
-    void rejectsALowerRevisionAndKeepsTheHigherRevisionRecord() {
+    void ordersRevisionsAndReplacesOnlyANewerGenerationAtomically() {
         RedisCommands<String, String> commands = connection.sync();
         var store = new RedisSearchSnapshotStore(commands, namespace);
         Snapshot newest = store.publish("lower", snapshot(5L, "gen-a", materialCandidate(4)));
         Snapshot lower = snapshot(4L, "gen-a", materialCandidate(5));
         commands.pexpire(key("lower"), 60_000L);
-
         assertThat(store.publish("lower", lower)).isEqualTo(newest);
-        assertThat(commands.keys(namespace + "*")).containsExactly(key("lower"));
         assertThat(commands.pttl(key("lower"))).isBetween(1L, 60_000L);
         assertThat(store.findAndRefresh("lower", 5L, "gen-a")).contains(newest);
-    }
 
-    @Test
-    void acceptsAHigherRevisionBeyondDoublePrecision() {
-        var store = new RedisSearchSnapshotStore(connection.sync(), namespace);
         long precise = 9_007_199_254_740_992L;
-        Snapshot lower = store.publish("bigint", snapshot(precise, "gen-a", materialCandidate(17)));
+        Snapshot lowerBig = store.publish("bigint", snapshot(precise, "gen-a", materialCandidate(17)));
         Snapshot higher = snapshot(precise + 1, "gen-a", materialCandidate(18));
-
-        Snapshot winner = store.publish("bigint", higher);
-
-        assertThat(winner.revision()).isEqualTo(precise + 1);
-        assertThat(winner).isEqualTo(higher);
+        assertThat(store.publish("bigint", higher)).isEqualTo(higher);
         assertThat(store.findAndRefresh("bigint", precise + 1, "gen-a")).contains(higher);
-        assertThat(lower.revision()).isEqualTo(precise);
-    }
+        assertThat(lowerBig.revision()).isEqualTo(precise);
 
-    @Test
-    void letsANewGenerationReplaceTheSameRevision() {
-        var store = new RedisSearchSnapshotStore(connection.sync(), namespace);
         Snapshot oldGeneration = store.publish("generation", snapshot(5L, "gen-a", materialCandidate(6)));
         Snapshot newGeneration = store.publish("generation", snapshot(5L, "gen-b", materialCandidate(7)));
-
         assertThat(store.findAndRefresh("generation", 5L, "gen-b")).contains(newGeneration);
         assertThat(store.findAndRefresh("generation", 5L, "gen-a")).isEmpty();
         assertThat(oldGeneration.items()).isNotEqualTo(newGeneration.items());

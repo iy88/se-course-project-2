@@ -14,7 +14,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,13 +23,13 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class CoursePublicationService extends CourseSupport {
-    private final ObjectProvider<PublicationPort> publications;
-    private final ObjectProvider<MaterialPorts.CourseActivation> activations;
+    private final PublicationPort publications;
+    private final MaterialPorts.CourseActivation activations;
     private final CourseIndexOutbox indexOutbox;
 
-    public CoursePublicationService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications,
-            ObjectProvider<MaterialPorts.CourseActivation> activations, CourseIndexOutbox indexOutbox) {
+    public CoursePublicationService(CourseRepository repo, CourseAccountNames accountNames, MaterialPorts materials,
+            PublicationPort publications, MaterialPorts.CourseActivation activations,
+            CourseIndexOutbox indexOutbox) {
         super(repo, accountNames, materials);
         this.publications = publications;
         this.activations = activations;
@@ -43,10 +42,9 @@ public class CoursePublicationService extends CourseSupport {
         if (candidate.kind() != PublicationPort.Kind.COURSE) {
             return;
         }
-        PublicationPort port = requirePublicationPort();
-        Optional<PublicationPort.Receipt> receipt = port.lockCurrentReceipt(execution);
+        Optional<PublicationPort.Receipt> receipt = publications.lockCurrentReceipt(execution);
         if (receipt.isEmpty()) {
-            receipt = port.lockLatestReceipt(candidate);
+            receipt = publications.lockLatestReceipt(candidate);
         }
         if (receipt.isEmpty()) {
             return;
@@ -74,13 +72,8 @@ public class CoursePublicationService extends CourseSupport {
         if (publication == null || !"PENDING".equals(publication.status)) {
             return false;
         }
-        CourseContentEntity content = repo.content(contentId).orElse(null);
-        if (content == null) {
-            return false;
-        }
         publication.receiptCheckedAt = Instant.now();
-        var candidate = candidateFor(publication, content);
-        return applyLatestLocked(candidate);
+        return applyLatestLocked(candidateFor(publication));
     }
 
     @Transactional(readOnly = true)
@@ -90,10 +83,7 @@ public class CoursePublicationService extends CourseSupport {
         }
         List<PublicationPort.Candidate> candidates = new ArrayList<>();
         for (CoursePublicationEntity publication : repo.pendingPublicationsForReceipt(limit)) {
-            CourseContentEntity content = repo.content(publication.contentId).orElse(null);
-            if (content != null) {
-                candidates.add(candidateFor(publication, content));
-            }
+            candidates.add(candidateFor(publication));
         }
         return candidates;
     }
@@ -138,8 +128,7 @@ public class CoursePublicationService extends CourseSupport {
     }
 
     private boolean applyLatestLocked(PublicationPort.Candidate candidate) {
-        PublicationPort port = requirePublicationPort();
-        Optional<PublicationPort.Receipt> receipt = port.lockLatestReceipt(candidate);
+        Optional<PublicationPort.Receipt> receipt = publications.lockLatestReceipt(candidate);
         if (receipt.isEmpty()) {
             return false;
         }
@@ -153,24 +142,16 @@ public class CoursePublicationService extends CourseSupport {
                 || publication.publicationEpoch != candidate.publicationEpoch()) {
             return false;
         }
-        return publication.inputDigest == null || publication.inputDigest.isBlank()
-                || publication.inputDigest.equals(candidate.inputDigest());
+        return publication.inputDigest.equals(candidate.inputDigest());
     }
 
-    private PublicationPort.Candidate candidateFor(CoursePublicationEntity publication,
-            CourseContentEntity content) {
-        String digest = publication.inputDigest == null || publication.inputDigest.isBlank()
-                ? freezeDigest(content) : publication.inputDigest;
+    private PublicationPort.Candidate candidateFor(CoursePublicationEntity publication) {
         return new PublicationPort.Candidate(PublicationPort.Kind.COURSE, publication.courseId,
-                publication.contentId, publication.publicationEpoch, digest);
+                publication.contentId, publication.publicationEpoch, publication.inputDigest);
     }
 
     private String verifiedScopeFor(PublicationPort.Candidate candidate) {
-        PublicationPort port = publications.getIfAvailable();
-        if (port == null) {
-            return null;
-        }
-        Optional<PublicationPort.Receipt> receipt = port.lockLatestReceipt(candidate);
+        Optional<PublicationPort.Receipt> receipt = publications.lockLatestReceipt(candidate);
         if (receipt.isEmpty()
                 || receipt.get().outcome() != PublicationPort.Outcome.VERIFIED
                 || receipt.get().execution() == null
@@ -278,8 +259,7 @@ public class CoursePublicationService extends CourseSupport {
     @Transactional
     public Activation activateVerified(PublicationPort.ExecutionKey execution) {
         CourseContentEntity content = requireCandidateContent(execution);
-        PublicationPort port = requirePublicationPort();
-        PublicationPort.Receipt receipt = requireVerifiedReceipt(port, execution);
+        PublicationPort.Receipt receipt = requireVerifiedReceipt(publications, execution);
         return activateLocked(content, execution, receipt.verification());
     }
 
@@ -292,7 +272,7 @@ public class CoursePublicationService extends CourseSupport {
         CourseEntity course = requireLockedCourse(content.courseId);
         CoursePublicationEntity publication = requireLockedPublication(content, course, candidate, execution);
         Activation activation = completeActivation(course, content, publication, execution, indexScope);
-        requirePublicationPort().visibilityChanged();
+        publications.visibilityChanged();
         return activation;
     }
 
@@ -312,8 +292,7 @@ public class CoursePublicationService extends CourseSupport {
                 || publication.publicationEpoch != candidate.publicationEpoch()) {
             throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The candidate is no longer current.");
         }
-        if (publication.inputDigest != null && !publication.inputDigest.isBlank()
-                && !publication.inputDigest.equals(candidate.inputDigest())) {
+        if (!publication.inputDigest.equals(candidate.inputDigest())) {
             throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The publication input digest changed.");
         }
         if (execution.attempt() < publication.attempt) {
@@ -327,14 +306,6 @@ public class CoursePublicationService extends CourseSupport {
             throw CourseFailure.conflict("PUBLICATION_NOT_PENDING", "The candidate is not pending publication.");
         }
         return content;
-    }
-
-    private PublicationPort requirePublicationPort() {
-        PublicationPort port = publications.getIfAvailable();
-        if (port == null) {
-            throw CourseFailure.unavailable();
-        }
-        return port;
     }
 
     private static PublicationPort.Receipt requireVerifiedReceipt(PublicationPort port,
@@ -357,12 +328,8 @@ public class CoursePublicationService extends CourseSupport {
     }
 
     private void requireActivationEvidence(CourseContentEntity content) {
-        MaterialPorts.CourseActivation activation = activations.getIfAvailable();
-        if (activation == null) {
-            throw CourseFailure.unavailable();
-        }
         Optional<List<MaterialPorts.ActivationEvidence>> evidence =
-                activation.lockAndValidate(activationTargets(content.id));
+                activations.lockAndValidate(activationTargets(content.id));
         if (evidence.isEmpty()) {
             throw CourseFailure.conflict("BINDING_MATERIAL_NOT_AVAILABLE",
                     "A bound material is not eligible for publication.");
@@ -420,9 +387,6 @@ public class CoursePublicationService extends CourseSupport {
         course.lastPublicationError = null;
         course.updatedAt = now;
         publication.status = "VERIFIED";
-        if (publication.inputDigest == null || publication.inputDigest.isBlank()) {
-            publication.inputDigest = execution.candidate().inputDigest();
-        }
         publication.indexScope = indexScope;
         publication.updatedAt = now;
         if (request != null) {
@@ -480,7 +444,6 @@ public class CoursePublicationService extends CourseSupport {
             row.materialNameSnapshot = materialNames(List.of(binding.materialId))
                     .getOrDefault(binding.materialId, binding.materialId.toString());
             row.materialVersionLabelSnapshot = null;
-            row.materialVersionIdSnapshot = null;
             repo.persist(row);
         }
     }

@@ -25,7 +25,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,13 +42,13 @@ public class MaterialTakedowns {
     private final MaterialFileRepository files;
     private final MaterialObjectRepository objects;
     private final MaterialTasks tasks;
-    private final ObjectProvider<CoursePorts> courses;
-    private final ObjectProvider<PublicationPort> publications;
+    private final CoursePorts courses;
+    private final PublicationPort publications;
 
     public MaterialTakedowns(MaterialRepository materials, MaterialVersionRepository versions,
             MaterialTakedownRepository takedowns, MaterialChangeLogRepository changes, MaterialAccounts accounts,
             MaterialFileRepository files, MaterialObjectRepository objects, MaterialTasks tasks,
-            ObjectProvider<CoursePorts> courses, ObjectProvider<PublicationPort> publications) {
+            CoursePorts courses, PublicationPort publications) {
         this.materials = materials;
         this.versions = versions;
         this.takedowns = takedowns;
@@ -163,18 +162,13 @@ public class MaterialTakedowns {
         if (request.impactFingerprint() == null || !request.impactFingerprint().equals(fingerprint)) {
             throw MaterialFailure.conflict("IMPACT_CHANGED", "The takedown impact changed.");
         }
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw MaterialFailure.unavailable("Course takedown is temporarily unavailable.");
-        }
-        List<MaterialViews.AffectedCourse> affected = updateCourses(ports, material.id(), target.id(),
+        List<MaterialViews.AffectedCourse> affected = updateCourses(courses, material.id(), target.id(),
                 request.impactFingerprint());
         long publishedEpoch = material.sourceRevision();
-        PublicationPort publicationPort = publications.getIfAvailable();
-        enqueueIndexCleanupIfVerified(publicationPort, material, target, publishedEpoch, now);
+        enqueueIndexCleanupIfVerified(publications, material, target, publishedEpoch, now);
         MaterialVersionEntity candidate = versions.candidate(material.id(), true).orElse(null);
         if (candidate != null && candidate.status() == MaterialVersionStatus.APPROVED_PENDING_PUBLICATION) {
-            enqueueIndexCleanupIfVerified(publicationPort, material, candidate, publishedEpoch + 1, now);
+            enqueueIndexCleanupIfVerified(publications, material, candidate, publishedEpoch + 1, now);
         }
         target.offShelf(now);
         cleanupVersion(target.id(), now);
@@ -186,19 +180,16 @@ public class MaterialTakedowns {
         }
         request.approve(reviewerId, reviewerRole, reason, target.id(), withdrawn, now);
         material.advanceSourceRevision();
-        visibilityChanged(publicationPort);
+        publications.visibilityChanged();
         return affected;
     }
 
     private void enqueueIndexCleanupIfVerified(PublicationPort port, MaterialEntity material,
             MaterialVersionEntity version, long publicationEpoch, Instant now) {
-        // Without the search provider no verified index scope exists to retire.
-        if (port == null) {
-            return;
-        }
         String fingerprint = version.fileSetFingerprint();
         if (fingerprint == null || fingerprint.isBlank()) {
-            return;
+            throw MaterialFailure.conflict("MATERIAL_VERSION_UNFROZEN",
+                    "The material version has no frozen source fingerprint.");
         }
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(), version.id(),
                 publicationEpoch, fingerprint);
@@ -218,13 +209,6 @@ public class MaterialTakedowns {
         tasks.indexCleanup(new PublicationPort.RetiredScope(candidate, scope), now);
     }
 
-    private static void visibilityChanged(PublicationPort port) {
-        // Optional only when the search slice is not deployed; when present it advances in this transaction.
-        if (port != null) {
-            port.visibilityChanged();
-        }
-    }
-
     private void cleanupVersion(UUID versionId, Instant now) {
         files.active(versionId, true).ifPresent(file -> {
             if (file.objectId() == null) {
@@ -241,10 +225,8 @@ public class MaterialTakedowns {
             String fingerprint) {
         CoursePorts.TakedownImpact applied = ports.recheckAndApplyTakedown(materialId, versionId, fingerprint);
         List<MaterialViews.AffectedCourse> affected = new ArrayList<>();
-        if (applied != null) {
-            for (CoursePorts.ActiveCourseIdentity course : applied.courses()) {
-                affected.add(new MaterialViews.AffectedCourse(course.courseId(), ""));
-            }
+        for (CoursePorts.ActiveCourseIdentity course : applied.courses()) {
+            affected.add(new MaterialViews.AffectedCourse(course.courseId(), ""));
         }
         return affected;
     }
@@ -277,12 +259,8 @@ public class MaterialTakedowns {
     }
 
     private MaterialViews.TakedownImpact impact(UUID materialId, MaterialVersionEntity target) {
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw MaterialFailure.unavailable("Course impact is temporarily unavailable.");
-        }
-        CoursePorts.TakedownImpact raw = ports.takedownImpact(materialId, target.id());
-        CoursePorts.ActiveProjection projection = ports.activeProjection(List.of(), List.of(materialId));
+        CoursePorts.TakedownImpact raw = courses.takedownImpact(materialId, target.id());
+        CoursePorts.ActiveProjection projection = courses.activeProjection(List.of(), List.of(materialId));
         Map<UUID, List<MaterialViews.TakedownBinding>> bindings = new HashMap<>();
         for (CoursePorts.Binding binding : projection.sectionBindings()) {
             if (!binding.materialId().equals(materialId)) {

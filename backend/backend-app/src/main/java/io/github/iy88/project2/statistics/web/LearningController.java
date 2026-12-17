@@ -61,24 +61,21 @@ public class LearningController {
 
     @GetMapping("/courses/{courseId}/visit-count")
     @ApiAccess(ApiAccess.Mode.SESSION)
-    CourseVisitCount courseVisitCount(@PathVariable UUID courseId) {
+    VisitCount courseVisitCount(@PathVariable UUID courseId) {
         LearningViews.CourseCounts snapshot = counts.courseCount(courseId);
-        return new CourseVisitCount("course", courseId, snapshot.items().getFirst().studentCount(), snapshot.asOf());
+        return new VisitCount("course", courseId, snapshot.items().getFirst().studentCount(), snapshot.asOf());
     }
 
     @GetMapping("/sections/{sectionId}/visit-count")
     @ApiAccess(ApiAccess.Mode.SESSION)
-    SectionVisitCount sectionVisitCount(@PathVariable UUID sectionId) {
+    VisitCount sectionVisitCount(@PathVariable UUID sectionId) {
         LearningViews.SectionStudentCounts snapshot = counts.sectionCounts(List.of(sectionId));
-        return new SectionVisitCount("section", sectionId, snapshot.items().getFirst().studentCount(), snapshot.asOf());
+        return new VisitCount("section", sectionId, snapshot.items().getFirst().studentCount(), snapshot.asOf());
     }
 
     record VisitInput(UUID visitId, UUID courseId, UUID contentId, UUID sectionId) {
     }
 
-    record CourseVisitCount(String objectType, UUID objectId, long studentVisits, Instant asOf) {
-    }
-
-    record SectionVisitCount(String objectType, UUID objectId, long studentVisits, Instant asOf) {
+    record VisitCount(String objectType, UUID objectId, long studentVisits, Instant asOf) {
     }
 }

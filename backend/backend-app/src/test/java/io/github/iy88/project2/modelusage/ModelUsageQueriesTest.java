@@ -20,13 +20,11 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 class ModelUsageQueriesTest {
     private final ModelUsagePort port = mock(ModelUsagePort.class);
     private final ModelUsagePort.DailyAnalytics analytics = mock(ModelUsagePort.DailyAnalytics.class);
-    private final ModelUsageQueries queries = new ModelUsageQueries(provider(port), provider(analytics),
-            new PaginationLimits(100));
+    private final ModelUsageQueries queries = new ModelUsageQueries(port, analytics, new PaginationLimits(100));
     private final Instant from = Instant.parse("2026-12-01T00:00:00Z");
     private final Instant to = Instant.parse("2026-12-08T00:00:00Z");
     private final ModelUsagePort.Filter filter = new ModelUsagePort.Filter(from, to, null, null, null);
@@ -56,7 +54,7 @@ class ModelUsageQueriesTest {
     }
 
     @Test
-    void dailyAnalyticsAcceptsExactlyThirtyOneDays() {
+    void dailyAnalyticsEnforcesThirtyOneDayWindow() {
         var start = Instant.parse("2026-11-01T00:00:00Z");
         var end = start.plus(Duration.ofDays(31));
         var window = ModelUsageQueries.Window.of(start, end, null, null, null);
@@ -66,30 +64,18 @@ class ModelUsageQueriesTest {
         when(analytics.summarizeWithDaily(window.filter()))
                 .thenReturn(new ModelUsagePort.SummaryWithDaily(summary, List.of(bucket)));
 
-        var result = queries.summaryWithDaily(window);
-
-        assertThat(result.daily()).containsExactly(bucket);
+        assertThat(queries.summaryWithDaily(window).daily()).containsExactly(bucket);
         verify(analytics).summarizeWithDaily(window.filter());
-    }
+        org.mockito.Mockito.reset(analytics);
 
-    @Test
-    void dailyAnalyticsRejectsWindowsLongerThanThirtyOneDaysBeforeQueryingProvider() {
-        var start = Instant.parse("2026-11-01T00:00:00Z");
-        var end = start.plus(Duration.ofDays(31)).plusNanos(1);
-        var oversized = ModelUsageQueries.Window.of(start, end, null, null, null);
-
+        var oversized = ModelUsageQueries.Window.of(start, end.plusNanos(1), null, null, null);
         assertThatThrownBy(() -> queries.summaryWithDaily(oversized))
                 .isInstanceOfSatisfying(ApiFailure.class, failure -> {
                     assertThat(failure.status().value()).isEqualTo(400);
                     assertThat(failure.code()).isEqualTo("INVALID_REQUEST");
                 });
         verifyNoInteractions(analytics);
-        var withoutDaily = new ModelUsageQueries(provider(port), provider(null), new PaginationLimits(100));
-        assertThatThrownBy(() -> withoutDaily.summaryWithDaily(oversized))
-                .isInstanceOfSatisfying(ApiFailure.class, failure ->
-                        assertThat(failure.status().value()).isEqualTo(400));
     }
-
     @Test
     void summaryAndAttemptsKeepLongWindowsWithoutChartRestriction() {
         var start = Instant.parse("2026-01-01T00:00:00Z");
@@ -109,21 +95,14 @@ class ModelUsageQueriesTest {
     }
 
     @Test
-    void missingDailyAnalyticsIsUnavailable() {
-        var withoutDaily = new ModelUsageQueries(provider(port), provider(null), new PaginationLimits(100));
-
-        assertThatThrownBy(() -> withoutDaily.summaryWithDaily(window()))
-                .isInstanceOfSatisfying(ApiFailure.class, failure ->
-                        assertThat(failure.status().value()).isEqualTo(503));
-    }
-
-    @Test
-    void attemptsDelegateRequestedPageToBoundedProvider() {
+    void attemptsDelegateRequestedPageAndReturnAnEmptyPageBeyondTheEnd() {
         var first = attempt();
         var second = attempt();
         var asOf = Instant.parse("2026-12-08T00:05:00Z");
         when(port.read(filter, 2, 2)).thenReturn(new ModelUsagePort.AttemptPage(
                 List.of(first, second), 7, true, asOf));
+        when(port.read(filter, 5, 20)).thenReturn(new ModelUsagePort.AttemptPage(
+                List.of(), 1, false, asOf));
 
         ModelUsageQueries.Attempts page = queries.attempts(window(), 2, 2);
 
@@ -134,23 +113,14 @@ class ModelUsageQueriesTest {
         assertThat(page.hasNext()).isTrue();
         assertThat(page.asOf()).isEqualTo(asOf);
         verify(port).read(filter, 2, 2);
-    }
 
-    @Test
-    void pageBeyondTotalReturnsEmptyAfterOneRead() {
-        var asOf = Instant.parse("2026-12-08T00:05:00Z");
-        when(port.read(filter, 5, 20)).thenReturn(new ModelUsagePort.AttemptPage(
-                List.of(), 1, false, asOf));
-
-        ModelUsageQueries.Attempts page = queries.attempts(window(), 5, 20);
-
-        assertThat(page.items()).isEmpty();
-        assertThat(page.total()).isOne();
-        assertThat(page.hasNext()).isFalse();
-        assertThat(page.asOf()).isEqualTo(asOf);
+        ModelUsageQueries.Attempts beyond = queries.attempts(window(), 5, 20);
+        assertThat(beyond.items()).isEmpty();
+        assertThat(beyond.total()).isOne();
+        assertThat(beyond.hasNext()).isFalse();
+        assertThat(beyond.asOf()).isEqualTo(asOf);
         verify(port).read(filter, 5, 20);
     }
-
     @Test
     void lastAllowedOffsetIsReadAndProviderHasNextIsPreserved() {
         var asOf = Instant.parse("2026-12-08T00:05:00Z");
@@ -191,34 +161,18 @@ class ModelUsageQueriesTest {
     }
 
     @Test
-    void unavailablePortReportsServiceUnavailable() {
-        var unavailable = new ModelUsageQueries(provider(null), provider(null), new PaginationLimits(100));
-
-        assertThatThrownBy(() -> unavailable.summary(window())).isInstanceOfSatisfying(ApiFailure.class, failure ->
-                assertThat(failure.status().value()).isEqualTo(503));
-    }
-
-    @Test
-    void invalidWindowIsRejected() {
-        assertThatThrownBy(() -> ModelUsageQueries.Window.of(to, from, null, null, null))
-                .isInstanceOfSatisfying(ApiFailure.class, failure ->
-                        assertThat(failure.status().value()).isEqualTo(400));
-    }
-
-    @Test
-    void unknownPurposeIsRejected() {
-        assertThatThrownBy(() -> ModelUsageQueries.Window.of(from, to, null, "asking", null))
-                .isInstanceOfSatisfying(ApiFailure.class, failure ->
-                        assertThat(failure.status().value()).isEqualTo(400));
-    }
-
-    @Test
-    void filtersAreNormalized() {
+    void windowValidationNormalizesFiltersAndRejectsInvalidValues() {
         var window = ModelUsageQueries.Window.of(from, to, " model-a ", "search_query", "succeeded");
 
         assertThat(window.filter().model()).isEqualTo("model-a");
         assertThat(window.filter().purpose()).isEqualTo(ModelUsagePort.Purpose.SEARCH_QUERY);
         assertThat(window.filter().outcome()).isEqualTo(ModelUsagePort.Outcome.SUCCEEDED);
+        assertThatThrownBy(() -> ModelUsageQueries.Window.of(to, from, null, null, null))
+                .isInstanceOfSatisfying(ApiFailure.class, failure ->
+                        assertThat(failure.status().value()).isEqualTo(400));
+        assertThatThrownBy(() -> ModelUsageQueries.Window.of(from, to, null, "asking", null))
+                .isInstanceOfSatisfying(ApiFailure.class, failure ->
+                        assertThat(failure.status().value()).isEqualTo(400));
     }
 
     private ModelUsageQueries.Window window() {
@@ -233,12 +187,5 @@ class ModelUsageQueriesTest {
         return new ModelUsagePort.Attempt(UUID.randomUUID(), "dashscope", "qwen3.7-text-embedding-flash",
                 ModelUsagePort.Operation.EMBEDDING, ModelUsagePort.Purpose.SEARCH_QUERY, Instant.now(),
                 ModelUsagePort.Outcome.SUCCEEDED, 120L, 3, 1024, 27L, null, 27L, "provider-123", null, null);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
     }
 }

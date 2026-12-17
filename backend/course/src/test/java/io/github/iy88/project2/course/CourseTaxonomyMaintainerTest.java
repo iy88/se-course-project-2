@@ -21,27 +21,18 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 
 class CourseTaxonomyMaintainerTest {
     private final CourseRepository repo = mock(CourseRepository.class);
     private final CourseAccountNames names = mock(CourseAccountNames.class);
     private final MaterialPorts materials = mock(MaterialPorts.class);
-    private final CourseAuthoringService service =
-            new CourseAuthoringService(repo, provider(names), provider(materials));
+    private final CourseAuthoringService service = CourseTestSupport.authoring(repo, names, materials);
     private final CourseSupport.Actor teacher = new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false);
     private final CourseSupport.Actor admin = new CourseSupport.Actor(UUID.randomUUID(), "ADMIN", true);
     private final UUID courseId = UUID.randomUUID();
     private final CourseContentEntity draft = new CourseContentEntity();
     private final CourseEntity course = new CourseEntity();
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
 
     @BeforeEach
     void setUp() {
@@ -329,12 +320,6 @@ class CourseTaxonomyMaintainerTest {
         assertFailure(() -> service.changeMaintainers(admin, courseId,
                 new CourseAuthoringService.MaintainerRequest(List.of(candidate), List.of())),
                 "MAINTAINER_NOT_ELIGIBLE");
-        var unavailable = new CourseAuthoringService(repo, provider(null), provider(null));
-        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
-        when(repo.isMaintainer(courseId, admin.accountId())).thenReturn(true);
-        assertFailure(() -> unavailable.changeMaintainers(admin, courseId,
-                new CourseAuthoringService.MaintainerRequest(List.of(candidate), List.of())),
-                "DEPENDENCY_UNAVAILABLE");
         when(names.eligibleMaintainer(candidate)).thenReturn(true);
         when(repo.maintainers(courseId)).thenReturn(List.of(), List.of(maintainer(candidate), maintainer(teacher.accountId())));
         var added = service.changeMaintainers(admin, courseId,
@@ -347,8 +332,8 @@ class CourseTaxonomyMaintainerTest {
     @Test
     void changeMaintainersPublishesTypedFactForFeedbackRecheck() {
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-        CourseAuthoringService publishing = new CourseAuthoringService(repo, provider(names), provider(materials),
-                null, null, events);
+        CourseAuthoringService publishing = new CourseAuthoringService(repo, names, materials,
+                CourseTestSupport.workflow(repo, names), events);
         CourseMaintainerEntity own = maintainer(teacher.accountId());
         when(repo.maintainers(courseId)).thenReturn(List.of(own), List.of());
         when(repo.openMaintenanceItemsForCourse(courseId)).thenReturn(List.of());

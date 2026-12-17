@@ -9,10 +9,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Records the explicit access confirmation a client sends after a section body is rendered.
@@ -21,11 +19,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class LearningVisits {
     private final LearningVisitStore store;
-    private final ObjectProvider<CoursePorts> courses;
-    private final ObjectProvider<LearningPorts.CourseRecordTitles> titles;
+    private final CoursePorts courses;
+    private final LearningPorts.CourseRecordTitles titles;
 
-    public LearningVisits(LearningVisitStore store, ObjectProvider<CoursePorts> courses,
-            ObjectProvider<LearningPorts.CourseRecordTitles> titles) {
+    public LearningVisits(LearningVisitStore store, CoursePorts courses,
+            LearningPorts.CourseRecordTitles titles) {
         this.store = store;
         this.courses = courses;
         this.titles = titles;
@@ -61,11 +59,7 @@ public class LearningVisits {
     }
 
     private void requirePublishedVersion(UUID accountId, LearningViews.VisitRequest request) {
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw new LearningFailure(503, "LEARNING_UNAVAILABLE", "Learning records are temporarily unavailable.");
-        }
-        var active = ports.activeProjection(List.of(request.courseId()), List.of()).courses().stream()
+        var active = courses.activeProjection(List.of(request.courseId()), List.of()).courses().stream()
                 .filter(course -> Objects.equals(course.courseId(), request.courseId())).findFirst();
         if (active.isEmpty()) {
             throw new LearningFailure(404, "COURSE_NOT_FOUND", "Course not found.");
@@ -81,12 +75,8 @@ public class LearningVisits {
         if (request.sectionId() == null) {
             return;
         }
-        LearningPorts.CourseRecordTitles port = titles.getIfAvailable();
-        if (port == null) {
-            throw new LearningFailure(503, "LEARNING_UNAVAILABLE", "Learning records are temporarily unavailable.");
-        }
         var key = new LearningPorts.SectionKey(request.courseId(), request.sectionId());
-        var resolved = port.readCurrentTitles(accountId, List.of(request.courseId()), List.of(key));
+        var resolved = titles.readCurrentTitles(accountId, List.of(request.courseId()), List.of(key));
         if (!resolved.sections().containsKey(key)) {
             throw new LearningFailure(404, "SECTION_NOT_FOUND", "Section not found in this course.");
         }

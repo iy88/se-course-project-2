@@ -478,17 +478,10 @@ class CourseRepository {
     }
 
     List<CoursePublicationEntity> pendingPublicationsForReceipt(int limit) {
-        List<CoursePublicationEntity> pending = new java.util.ArrayList<>(em.createQuery("""
-                FROM CoursePublicationEntity p WHERE p.status = 'PENDING' AND p.receiptCheckedAt IS NULL
-                ORDER BY p.createdAt ASC, p.contentId ASC
-                """, CoursePublicationEntity.class).setMaxResults(limit).getResultList());
-        if (pending.size() < limit) {
-            pending.addAll(em.createQuery("""
-                    FROM CoursePublicationEntity p WHERE p.status = 'PENDING' AND p.receiptCheckedAt IS NOT NULL
-                    ORDER BY p.receiptCheckedAt ASC, p.createdAt ASC, p.contentId ASC
-                    """, CoursePublicationEntity.class).setMaxResults(limit - pending.size()).getResultList());
-        }
-        return pending;
+        return em.createQuery("""
+                FROM CoursePublicationEntity p WHERE p.status = 'PENDING'
+                ORDER BY p.receiptCheckedAt ASC NULLS FIRST, p.createdAt ASC, p.contentId ASC
+                """, CoursePublicationEntity.class).setMaxResults(limit).getResultList();
     }
 
     Optional<CoursePublicationEntity> latestPublication(UUID courseId) {

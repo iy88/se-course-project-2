@@ -49,13 +49,6 @@ class ElasticsearchGenerationCleanupIT {
     }
 
     @Test
-    void onlyRetiredGenerationsReachElasticsearch() throws Exception {
-        var cleanup = new ElasticsearchGenerationCleanup(source, elasticsearch, PREFIX);
-        assertThat(cleanup.clearRetired()).isZero();
-        org.mockito.Mockito.verifyNoInteractions(elasticsearch);
-    }
-
-    @Test
     void anActiveScopePreventsDeletingTheRetiredIndex() {
         jdbc.update("UPDATE public.search_embedding_generation SET generation_status = 'RETIRED' "
                 + "WHERE generation = 'old'");
@@ -72,9 +65,11 @@ class ElasticsearchGenerationCleanupIT {
 
     @Test
     void scheduledSweepRetriesAndRecordsCompletion() throws Exception {
+        var cleanup = new ElasticsearchGenerationCleanup(source, elasticsearch, PREFIX);
+        assertThat(cleanup.clearRetired()).isZero();
+        org.mockito.Mockito.verifyNoInteractions(elasticsearch);
         jdbc.update("UPDATE public.search_embedding_generation SET generation_status = 'RETIRED' "
                 + "WHERE generation = 'old'");
-        var cleanup = new ElasticsearchGenerationCleanup(source, elasticsearch, PREFIX);
         when(elasticsearch.find(any(Request.class))).thenThrow(new IllegalStateException("unavailable"))
                 .thenAnswer(call -> {
                     Request request = call.getArgument(0);

@@ -18,13 +18,12 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 class CourseMaintenanceServiceTest {
     private final CourseRepository repo = mock(CourseRepository.class);
     private final CourseAccountNames names = mock(CourseAccountNames.class);
-    private final CourseMaintenanceService service =
-            new CourseMaintenanceService(repo, provider(names), provider(null));
+    private final CourseMaintenanceService service = CourseTestSupport.maintenance(repo, names,
+            mock(io.github.iy88.project2.contracts.course.MaterialPorts.class));
     private final UUID courseId = UUID.randomUUID();
     private final UUID actorId = UUID.randomUUID();
     private final CourseSupport.Actor maintainer =
@@ -32,13 +31,6 @@ class CourseMaintenanceServiceTest {
     private final CourseSupport.Actor admin =
             new CourseSupport.Actor(UUID.randomUUID(), "ADMIN", true);
     private final UUID itemId = UUID.randomUUID();
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
 
     @BeforeEach
     void setUp() {
@@ -152,12 +144,6 @@ class CourseMaintenanceServiceTest {
                 input("ASSIGN_FALLBACK", 1, target, null, null)))
                 .isInstanceOfSatisfying(CourseFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("ASSIGNEE_NOT_ELIGIBLE"));
-        var unavailable = new CourseMaintenanceService(repo, provider(null), provider(null));
-        when(repo.maintenanceItem(itemId, true)).thenReturn(Optional.of(item));
-        assertThatThrownBy(() -> unavailable.act(admin, itemId,
-                input("ASSIGN_FALLBACK", 1, target, null, null)))
-                .isInstanceOfSatisfying(CourseFailure.class,
-                        failure -> assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));
         when(names.eligibleMaintainer(target)).thenReturn(true);
         var view = service.act(admin, itemId, input("ASSIGN_FALLBACK", 1, target, null, null));
         assertThat(view.assignee().accountId()).isEqualTo(target);

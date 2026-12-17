@@ -15,20 +15,13 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class CourseAuthoringServiceTest {
     private final CourseRepository repo = mock(CourseRepository.class);
     private final MaterialPorts materials = mock(MaterialPorts.class);
-    private final CourseAuthoringService service = new CourseAuthoringService(repo, provider(null), provider(materials));
+    private final CourseAuthoringService service = CourseTestSupport.authoring(repo,
+            CourseTestSupport.accountNames(), materials);
     private final CourseSupport.Actor teacher = new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false);
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
 
     private CourseEntity editableCourse(UUID courseId, long revision) {
         CourseEntity course = new CourseEntity();
@@ -180,38 +173,6 @@ class CourseAuthoringServiceTest {
         assertThat(view.publication().failureCode()).isEqualTo("INDEX_FAILED");
         failed.status = "VERIFIED";
         assertThat(service.getDraft(teacher, courseId).publication()).isNull();
-    }
-
-    @Test
-    void referencesFailClosedWithoutMaterialPort() {
-        CourseAuthoringService withoutMaterials = new CourseAuthoringService(repo, provider(null), provider(null));
-        UUID courseId = UUID.randomUUID();
-        editableCourse(courseId, 1);
-        CourseContentEntity draft = new CourseContentEntity();
-        draft.id = UUID.randomUUID();
-        draft.courseId = courseId;
-        UUID sectionId = UUID.randomUUID();
-        CourseSectionEntity section = new CourseSectionEntity();
-        section.id = UUID.randomUUID();
-        section.sectionId = sectionId;
-        section.contentId = draft.id;
-        CourseBindingEntity binding = new CourseBindingEntity();
-        binding.id = UUID.randomUUID();
-        binding.contentId = draft.id;
-        binding.targetType = "SECTION";
-        binding.targetId = sectionId;
-        binding.materialId = UUID.randomUUID();
-        when(repo.bumpDraftRevision(eq(courseId), eq(1L), any())).thenReturn(1);
-        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
-        when(repo.section(draft.id, sectionId)).thenReturn(Optional.of(section));
-        when(repo.bindings(draft.id, "SECTION", sectionId)).thenReturn(List.of(binding));
-        UUID referenceId = UUID.randomUUID();
-        UUID logicalFileId = UUID.randomUUID();
-        assertThatThrownBy(() -> withoutMaterials.saveSectionBody(teacher, courseId, sectionId,
-                new CourseAuthoringService.BodyRequest(1, "::material{ref=\"" + referenceId + "\"}",
-                        List.of(new CourseAuthoringService.ReferenceInput(referenceId, logicalFileId, "PDF")))))
-                .isInstanceOfSatisfying(CourseFailure.class,
-                        failure -> assertThat(failure.status()).isEqualTo(503));
     }
 
 }

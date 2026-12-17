@@ -235,7 +235,7 @@ class MaterialHttpTest {
                 new io.github.iy88.project2.material.extraction.MaterialExtractionEntity(UUID.randomUUID(), VERSION,
                         MATERIAL, "fingerprint", 2, NOW));
         when(extractions.view(VERSION)).thenReturn(new MaterialViews.Extraction(VERSION,
-                MaterialExtractionState.WAITING, "fingerprint", 2, null, null, 0, 0, List.of(), List.of()));
+                MaterialExtractionState.WAITING, "fingerprint", 2, null, null, 0, 0, List.of()));
         mvc.perform(write(post(API + "/material-versions/" + VERSION + "/extraction/retry"), "teacher", "{}"))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("WAITING"))

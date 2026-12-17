@@ -43,7 +43,8 @@ import java.util.UUID;
 import jakarta.persistence.EntityManagerFactory;
 import org.flywaydb.core.Flyway;
 import org.hibernate.SessionFactory;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -73,17 +74,18 @@ class MaterialOpenPersistenceIT {
     private static final UUID SECTION = UUID.fromString("00000000-0000-4000-8000-000000000008");
     private static final UUID REFERENCE = UUID.fromString("00000000-0000-4000-8000-000000000009");
 
-    private final String database = "material_it_" + UUID.randomUUID().toString().replace("-", "");
-    private PGSimpleDataSource adminSource;
-    private PGSimpleDataSource appSource;
-    private JdbcTemplate jdbc;
-    private AnnotationConfigApplicationContext context;
-    private MaterialAccess access;
-    private TransactionTemplate transactions;
-    private CoursePorts ports;
+    private static String database;
+    private static PGSimpleDataSource adminSource;
+    private static PGSimpleDataSource appSource;
+    private static JdbcTemplate jdbc;
+    private static AnnotationConfigApplicationContext context;
+    private static MaterialAccess access;
+    private static TransactionTemplate transactions;
+    private static CoursePorts ports;
 
-    @BeforeEach
-    void createIsolatedDatabase() throws IOException {
+    @BeforeAll
+    static void createIsolatedDatabase() throws IOException {
+        database = "material_it_" + UUID.randomUUID().toString().replace("-", "");
         Properties settings = properties("it.dbInitEnvFile");
         String adminUrl = settings.getProperty("DATABASE_URL");
         if (!adminUrl.endsWith("/postgres")) {
@@ -96,14 +98,39 @@ class MaterialOpenPersistenceIT {
                 settings.getProperty("DATABASE_USERNAME"), settings.getProperty("DATABASE_PASSWORD"));
         Flyway.configure().dataSource(appSource).defaultSchema("public").load().migrate();
         jdbc = new JdbcTemplate(appSource);
-        seedMaterial(MATERIAL, VERSION, FILE);
         context = materialContext(appSource);
         access = context.getBean(MaterialAccess.class);
         transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
     }
 
-    @AfterEach
-    void dropIsolatedDatabase() {
+    @BeforeEach
+    void resetData() {
+        jdbc.execute("""
+                TRUNCATE public.material_open_fact, public.material_open_feed_head,
+                    public.material_extraction_block, public.material_extraction,
+                    public.material_feedback_revision, public.material_review, public.material_create_request,
+                    public.material_change_log, public.material_takedown_request, public.material_upload_ticket,
+                    public.material_file, public.material_version, public.material_object, public.material CASCADE
+                """);
+        jdbc.update("INSERT INTO public.material_open_feed_head (id, last_seq) VALUES (1, 0)");
+        seedMaterial(MATERIAL, VERSION, FILE);
+        var uploads = context.getBean(MaterialUploads.class);
+        org.mockito.Mockito.reset(uploads);
+        when(uploads.objectKey(any())).thenReturn("object-key");
+        when(uploads.signObject(anyString(), any())).thenReturn("https://signed.example/object");
+        ports = context.getBean(CoursePorts.class);
+        org.mockito.Mockito.reset(ports);
+        CoursePorts.SectionReference reference = new CoursePorts.SectionReference(
+                new CoursePorts.Binding(UUID.randomUUID(),
+                        new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL),
+                MATERIAL, CoursePorts.DisplayMode.PDF);
+        when(ports.resolveReference(any(), any(), any())).thenReturn(reference);
+        when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(),
+                List.of(reference.binding()), List.of(), List.of()));
+    }
+
+    @AfterAll
+    static void dropIsolatedDatabase() {
         if (context != null) {
             context.close();
             context = null;
@@ -224,7 +251,7 @@ class MaterialOpenPersistenceIT {
     }
 
     @Test
-    void configurableAuthoringLengthsAreNotCappedByLegacyColumns() {
+    void configurableAuthoringLengthsAcceptTextBeyondFormerColumnLimits() {
         String name = "名".repeat(201);
         String note = "文".repeat(501);
         String fileName = "a".repeat(256) + ".png";
@@ -232,11 +259,11 @@ class MaterialOpenPersistenceIT {
         assertEquals(1, jdbc.update("UPDATE public.material_version SET version_note = ? WHERE id = ?",
                 note, VERSION));
         assertEquals(1, jdbc.update("UPDATE public.material_file SET file_name = ? WHERE id = ?", fileName, FILE));
-        assertEquals(6, count("""
+        assertEquals(5, count("""
                 SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
                 AND (table_name, column_name) IN (('material', 'name'), ('material_version', 'version_note'),
                   ('material_file', 'file_name'), ('material_upload_ticket', 'file_name'),
-                  ('material_extraction_block', 'unit_ref'), ('material_extraction_image', 'unit_ref'))
+                  ('material_extraction_block', 'unit_ref'))
                 AND data_type = 'text'
                 """));
     }
@@ -377,8 +404,7 @@ class MaterialOpenPersistenceIT {
         return context.getBean(MaterialUploads.class);
     }
 
-    @SuppressWarnings("unchecked")
-    private AnnotationConfigApplicationContext materialContext(PGSimpleDataSource source) {
+    private static AnnotationConfigApplicationContext materialContext(PGSimpleDataSource source) {
         var application = new AnnotationConfigApplicationContext();
         application.getEnvironment().getPropertySources().addFirst(new MapPropertySource("material-it", Map.of(
                 "spring.flyway.enabled", "false", "spring.jpa.hibernate.ddl-auto", "none")));
@@ -388,30 +414,19 @@ class MaterialOpenPersistenceIT {
                 MaterialExtractionRepository.class, MaterialExtractionBlockRepository.class, MaterialPortsImpl.class,
                 MaterialRecordTitlesAdapter.class);
         MaterialUploads uploads = mock(MaterialUploads.class);
-        when(uploads.objectKey(any())).thenReturn("object-key");
-        when(uploads.signObject(anyString(), any())).thenReturn("https://signed.example/object");
-        ports = mock(CoursePorts.class);
-        CoursePorts.SectionReference reference = new CoursePorts.SectionReference(
-                new CoursePorts.Binding(UUID.randomUUID(),
-                        new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL),
-                MATERIAL, CoursePorts.DisplayMode.PDF);
-        when(ports.resolveReference(any(), any(), any())).thenReturn(reference);
-        when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(),
-                List.of(reference.binding()), List.of(), List.of()));
+        CoursePorts ports = mock(CoursePorts.class);
         application.registerBean(CoursePorts.class, () -> ports);
-        var courses = mock(org.springframework.beans.factory.ObjectProvider.class);
-        when(courses.getIfAvailable()).thenReturn(ports);
         application.registerBean(MaterialUploads.class, () -> uploads);
         application.registerBean(MaterialAccess.class, () -> new MaterialAccess(
                 application.getBean(MaterialRepository.class), application.getBean(MaterialVersionRepository.class),
                 application.getBean(MaterialFileRepository.class), application.getBean(MaterialOpenFactRepository.class),
-                application.getBean(MaterialOpenFeedHeadRepository.class), uploads, courses,
+                application.getBean(MaterialOpenFeedHeadRepository.class), uploads, ports,
                 application.getBean(PlatformTransactionManager.class), application));
         application.refresh();
         return application;
     }
 
-    private void seedMaterial(UUID materialId, UUID versionId, UUID fileId) {
+    private static void seedMaterial(UUID materialId, UUID versionId, UUID fileId) {
         Timestamp timestamp = Timestamp.from(NOW);
         jdbc.update("""
                 INSERT INTO public.material
@@ -421,37 +436,42 @@ class MaterialOpenPersistenceIT {
         insertVersion(materialId, versionId, fileId, 1, "AVAILABLE", "notes.pdf");
     }
 
-    private void insertVersion(UUID materialId, UUID versionId, UUID fileId, int versionNo, String versionStatus,
-            String fileName) {
+    private static void insertVersion(UUID materialId, UUID versionId, UUID fileId, int versionNo,
+            String versionStatus, String fileName) {
         Timestamp timestamp = Timestamp.from(NOW);
         if (versionId == null) {
             return;
         }
-        jdbc.update("""
-                INSERT INTO public.material_version
-                (id, material_id, version_no, version_status, version_note, created_by, created_at, row_version)
-                VALUES (?, ?, ?, ?, 'v', ?, ?, 0)
-                """, versionId, materialId, versionNo, versionStatus, ACTOR, timestamp);
         if (fileId == null || fileName == null) {
+            jdbc.update("""
+                    INSERT INTO public.material_version
+                    (id, material_id, version_no, version_status, version_note, created_by, created_at, row_version)
+                    VALUES (?, ?, ?, ?, 'v', ?, ?, 0)
+                    """, versionId, materialId, versionNo, versionStatus, ACTOR, timestamp);
             return;
         }
         UUID objectId = UUID.randomUUID();
+        String fingerprint = MaterialExtractions.sha256(fileId + ":" + objectId);
+        jdbc.update("""
+                INSERT INTO public.material_version
+                (id, material_id, version_no, version_status, version_note, file_set_fingerprint,
+                 created_by, created_at, row_version)
+                VALUES (?, ?, ?, ?, 'v', ?, ?, ?, 0)
+                """, versionId, materialId, versionNo, versionStatus, fingerprint, ACTOR, timestamp);
         jdbc.update("""
                 INSERT INTO public.material_file
                 (id, version_id, upload_id, object_id, file_name, media_type, size_bytes, checksum,
                  upload_status, extraction_status, created_at)
                 VALUES (?, ?, ?, ?, ?, 'application/pdf', 12, 'checksum', 'CONFIRMED', 'READY', ?)
                 """, fileId, versionId, UUID.randomUUID(), objectId, fileName, timestamp);
-        jdbc.update("UPDATE public.material_version SET file_set_fingerprint = ? WHERE id = ?",
-                MaterialExtractions.sha256(fileId + ":" + objectId), versionId);
     }
 
-    private void replaceAvailableWith(UUID versionId, UUID fileId, String fileName) {
+    private static void replaceAvailableWith(UUID versionId, UUID fileId, String fileName) {
         jdbc.update("UPDATE public.material_version SET version_status = 'SUPERSEDED' WHERE id = ?", VERSION);
         insertVersion(MATERIAL, versionId, fileId, 2, "AVAILABLE", fileName);
     }
 
-    private int count(String sql) {
+    private static int count(String sql) {
         Number value = jdbc.queryForObject(sql, Number.class);
         return value == null ? 0 : value.intValue();
     }

@@ -40,7 +40,6 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 /** Takedown impact, confirmation, decision and cleanup branches. */
 class MaterialTakedownBranchesTest {
@@ -62,10 +61,6 @@ class MaterialTakedownBranchesTest {
     private final MaterialFileRepository files = mock(MaterialFileRepository.class);
     private final MaterialObjectRepository objects = mock(MaterialObjectRepository.class);
     private final MaterialTasks tasks = mock(MaterialTasks.class);
-    @SuppressWarnings("unchecked")
-    private final ObjectProvider<CoursePorts> courses = mock(ObjectProvider.class);
-    @SuppressWarnings("unchecked")
-    private final ObjectProvider<PublicationPort> publications = mock(ObjectProvider.class);
     private final PublicationPort publicationPort = mock(PublicationPort.class);
     private final CoursePorts ports = mock(CoursePorts.class);
     private MaterialTakedowns service;
@@ -73,9 +68,7 @@ class MaterialTakedownBranchesTest {
     @BeforeEach
     void setup() {
         service = new MaterialTakedowns(materials, versions, takedowns, changes, accounts, files, objects, tasks,
-                courses, publications);
-        when(courses.getIfAvailable()).thenReturn(ports);
-        when(publications.getIfAvailable()).thenReturn(publicationPort);
+                ports, publicationPort);
         when(publicationPort.lockLatestReceipt(any())).thenReturn(Optional.empty());
         when(accounts.summary(any())).thenReturn(new MaterialViews.AccountSummary(ACTOR, "Teacher"));
         when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(), List.of(),
@@ -127,15 +120,11 @@ class MaterialTakedownBranchesTest {
     }
 
     @Test
-    void impactValidatesOwnershipAndMissingCoursePort() {
+    void impactValidatesOwnership() {
         MaterialTakedownEntity foreign = new MaterialTakedownEntity(REQUEST, UUID.randomUUID(), VERSION, ACTOR,
                 "reason", NOW);
         when(takedowns.require(REQUEST, false)).thenReturn(foreign);
         assertEquals("TAKEDOWN_REQUEST_NOT_FOUND",
-                failure(() -> service.impact(ACTOR, false, MATERIAL, REQUEST)).code());
-        when(takedowns.require(REQUEST, false)).thenReturn(request(MaterialTakedownStatus.OPEN));
-        when(courses.getIfAvailable()).thenReturn(null);
-        assertEquals("DEPENDENCY_UNAVAILABLE",
                 failure(() -> service.impact(ACTOR, false, MATERIAL, REQUEST)).code());
     }
 
@@ -201,10 +190,6 @@ class MaterialTakedownBranchesTest {
         stubRequest(confirmed);
         assertEquals("IMPACT_CHANGED",
                 failure(() -> service.decide(ADMIN, "ADMIN", REQUEST, "APPROVE", "r", "other", NOW)).code());
-        when(ports.recheckAndApplyTakedown(any(), any(), any())).thenReturn(null);
-        when(courses.getIfAvailable()).thenReturn(null);
-        assertEquals("DEPENDENCY_UNAVAILABLE",
-                failure(() -> service.decide(ADMIN, "ADMIN", REQUEST, "APPROVE", "r", "fp", NOW)).code());
     }
 
     @Test

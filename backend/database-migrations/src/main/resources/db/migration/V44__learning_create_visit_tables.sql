@@ -12,10 +12,14 @@ CREATE TABLE public.learning_visit (
 );
 
 CREATE INDEX learning_visit_course_students
-    ON public.learning_visit (course_id) WHERE counts_as_student;
+    ON public.learning_visit (course_id, occurred_at, account_id) WHERE counts_as_student;
 
 CREATE INDEX learning_visit_section_students
-    ON public.learning_visit (section_id) WHERE counts_as_student AND section_id IS NOT NULL;
+    ON public.learning_visit (section_id, occurred_at, account_id)
+    WHERE counts_as_student AND section_id IS NOT NULL;
+
+CREATE INDEX learning_visit_activity
+    ON public.learning_visit (occurred_at, account_id, section_id) WHERE counts_as_student;
 
 CREATE INDEX learning_visit_account_recent
     ON public.learning_visit (account_id, occurred_at DESC);
@@ -24,22 +28,20 @@ CREATE INDEX learning_visit_account_recent
 -- remains the only writer of the fact; this table is the learning aggregate's read model.
 CREATE TABLE public.material_open_projection (
     event_id uuid PRIMARY KEY,
-    visit_id uuid NOT NULL,
     account_id uuid NOT NULL,
-    actor_role varchar(16) NOT NULL CHECK (actor_role IN ('STUDENT', 'TEACHER', 'ADMIN')),
     counts_as_student boolean NOT NULL,
     occurred_at timestamptz NOT NULL,
     material_id uuid NOT NULL,
-    material_version_id uuid NOT NULL,
     course_id uuid,
-    content_id uuid,
     section_id uuid,
-    source varchar(16) NOT NULL,
-    CONSTRAINT material_open_projection_actor_visit_key UNIQUE (account_id, visit_id, material_id)
+    source varchar(16) NOT NULL
 );
 
 CREATE INDEX material_open_projection_account_recent
     ON public.material_open_projection (account_id, occurred_at DESC);
 
 CREATE INDEX material_open_projection_material_students
-    ON public.material_open_projection (material_id) WHERE counts_as_student;
+    ON public.material_open_projection (material_id, occurred_at, account_id) WHERE counts_as_student;
+
+CREATE INDEX material_open_projection_students_activity
+    ON public.material_open_projection (occurred_at, account_id) WHERE counts_as_student;

@@ -24,7 +24,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class CourseIdentityChangeTest {
     private static final Instant NOW = Instant.parse("2026-12-16T09:00:00Z");
@@ -33,17 +32,11 @@ class CourseIdentityChangeTest {
     private final CourseAccountNames names = mock(CourseAccountNames.class);
     private final NotificationRegistration registration = mock(NotificationRegistration.class);
     private final ActiveAdministratorReader administrators = mock(ActiveAdministratorReader.class);
-    private final CourseMaintenanceService service = new CourseMaintenanceService(repo, provider(names),
-            provider(null), provider(registration), provider(administrators));
+    private final CourseMaintenanceService service = new CourseMaintenanceService(repo, names,
+            mock(io.github.iy88.project2.contracts.course.MaterialPorts.class),
+            CourseTestSupport.workflow(repo, names, registration, administrators));
     private final UUID courseId = UUID.randomUUID();
     private final UUID accountId = UUID.randomUUID();
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
 
     @BeforeEach
     void setUp() {

@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,9 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CourseStudentCounts implements LearningPorts.CourseCounts {
     private final LearningRepository repository;
-    private final ObjectProvider<CoursePorts> courses;
+    private final CoursePorts courses;
 
-    public CourseStudentCounts(LearningRepository repository, ObjectProvider<CoursePorts> courses) {
+    public CourseStudentCounts(LearningRepository repository, CoursePorts courses) {
         this.repository = repository;
         this.courses = courses;
     }
@@ -40,11 +39,7 @@ public class CourseStudentCounts implements LearningPorts.CourseCounts {
     /** ST-02. The requested course must still be published. */
     @Transactional(readOnly = true)
     public LearningViews.CourseCounts courseCount(UUID courseId) {
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw new LearningFailure(503, "STATISTICS_UNAVAILABLE", "Statistics are temporarily unavailable.");
-        }
-        boolean published = ports.activeProjection(List.of(courseId), List.of()).courses().stream()
+        boolean published = courses.activeProjection(List.of(courseId), List.of()).courses().stream()
                 .anyMatch(course -> Objects.equals(course.courseId(), courseId));
         if (!published) {
             throw new LearningFailure(404, "COURSE_NOT_FOUND", "Course not found.");

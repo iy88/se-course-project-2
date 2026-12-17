@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -203,8 +204,10 @@ public class MaterialVersions {
     }
 
     private void bindFeedback(UUID feedbackId, UUID materialId, UUID versionId) {
-        FeedbackPorts.FeedbackScope scope = feedbackScope.getIfAvailable();
-        if (scope == null) {
+        FeedbackPorts.FeedbackScope scope;
+        try {
+            scope = feedbackScope.getObject();
+        } catch (NoSuchBeanDefinitionException missing) {
             throw MaterialFailure.unavailable("Feedback verification is temporarily unavailable.");
         }
         if (!scope.allowsMaterial(feedbackId, materialId)) {

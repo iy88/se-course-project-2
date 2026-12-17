@@ -56,15 +56,6 @@ public class MaterialExtractionEntity {
     @Column(name = "failure_reason")
     private String failureReason;
 
-    @Column(name = "dispatch_no")
-    private int dispatchNo;
-
-    @Column(name = "execution_epoch")
-    private int executionEpoch;
-
-    @Column(name = "deadline_at")
-    private Instant deadlineAt;
-
     @Column(name = "created_at")
     private Instant createdAt;
 
@@ -141,18 +132,6 @@ public class MaterialExtractionEntity {
         return failureReason;
     }
 
-    public int dispatchNo() {
-        return dispatchNo;
-    }
-
-    public int executionEpoch() {
-        return executionEpoch;
-    }
-
-    public Instant deadlineAt() {
-        return deadlineAt;
-    }
-
     public Instant nextAttemptAt() {
         return nextAttemptAt;
     }
@@ -161,13 +140,11 @@ public class MaterialExtractionEntity {
         this.nextAttemptAt = at;
     }
 
-    public void start(Instant now, Instant deadline, String name, String version) {
+    public void start(Instant now, String name, String version) {
         extractionStatus = MaterialExtractionState.RUNNING;
         startedAt = now;
-        deadlineAt = deadline;
         extractorName = name;
         extractorVersion = version;
-        executionEpoch++;
     }
 
     public void ready(int blocks, int chars, String hash, Instant now) {
@@ -190,7 +167,5 @@ public class MaterialExtractionEntity {
         startedAt = null;
         finishedAt = null;
         failureReason = null;
-        deadlineAt = null;
-        dispatchNo++;
     }
 }

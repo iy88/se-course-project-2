@@ -15,7 +15,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess;
-import io.github.iy88.project2.course.CourseAccountNames;
 import io.github.iy88.project2.course.CourseAuthoringService;
 import io.github.iy88.project2.course.CourseFailure;
 import io.github.iy88.project2.course.CourseMaintenanceService;
@@ -27,13 +26,10 @@ import io.github.iy88.project2.http.ApiErrorAdvice;
 import io.github.iy88.project2.http.ApiFailure;
 import io.github.iy88.project2.http.PaginationLimits;
 import io.github.iy88.project2.http.RequestCorrelation;
-import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -176,8 +172,8 @@ class CourseControllersTest {
     @Test
     void readControllerHandlesNormalAndValidateOnlyResponses() {
         var controller = new CourseReadController(reads, limits);
-        when(reads.getCourse(eq(courseId), eq(null), eq(1), eq(20))).thenReturn(null);
-        assertThat(controller.getCourse(courseId, null, null, null)).isNull();
+        when(reads.getCourse(eq(courseId), eq(1), eq(20))).thenReturn(null);
+        assertThat(controller.getCourse(courseId, null, null)).isNull();
         when(reads.getToc(courseId)).thenReturn(null);
         assertThat(controller.getToc(courseId)).isNull();
         UUID sectionId = UUID.randomUUID();
@@ -211,8 +207,7 @@ class CourseControllersTest {
     @Test
     void accountNamesAdapterMapsDisplayNamesEligibilityAndFailures() {
         AccountSessionIdentity identityPort = mock(AccountSessionIdentity.class);
-        ObjectProvider<AccountSessionIdentity> provider = provider(identityPort);
-        var adapter = new CourseAccountNamesAdapter(provider);
+        var adapter = new CourseAccountNamesAdapter(identityPort);
         UUID id = UUID.randomUUID();
         AccountSessionIdentity.AccountIdentity teacher = new AccountSessionIdentity.AccountIdentity(id,
                 "teacher@example.test", "教师", AccountSessionIdentity.Role.TEACHER,
@@ -237,12 +232,12 @@ class CourseControllersTest {
         assertThatThrownBy(() -> adapter.displayNames(List.of(id)))
                 .isInstanceOfSatisfying(CourseFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));
-        assertThat(adapter.eligibleMaintainer(id)).isFalse();
-        assertThat(adapter.administrator(id)).isFalse();
-        var empty = new CourseAccountNamesAdapter(provider(null));
-        assertThat(empty.displayNames(List.of(id))).isEmpty();
-        assertThat(empty.eligibleMaintainer(id)).isFalse();
-        assertThat(empty.administrator(id)).isFalse();
+        assertThatThrownBy(() -> adapter.eligibleMaintainer(id))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));
+        assertThatThrownBy(() -> adapter.administrator(id))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));
     }
 
     @Test
@@ -262,11 +257,5 @@ class CourseControllersTest {
         assertThat(data.getBody().code()).isEqualTo("DEPENDENCY_UNAVAILABLE");
     }
 
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
 
 }

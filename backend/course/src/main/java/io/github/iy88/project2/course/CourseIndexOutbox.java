@@ -56,8 +56,7 @@ public class CourseIndexOutbox {
     }
 
     boolean recordPublishedCleanup(CoursePublicationEntity publication, Instant when) {
-        if (publication == null || publication.indexScope == null || publication.indexScope.isBlank()
-                || publication.inputDigest == null || publication.inputDigest.isBlank()) {
+        if (publication == null || publication.indexScope == null || publication.indexScope.isBlank()) {
             return false;
         }
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE, publication.courseId,

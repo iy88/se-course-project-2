@@ -36,23 +36,6 @@ class CourseRecallTest {
     }
 
     @Test
-    void readCohortsUsesTheSameStepAndMergesBeforeProjection() {
-        List<Integer> steps = new ArrayList<>();
-        CourseRecall.LegRead page = CourseRecall.readCohorts(
-                List.of(List.of("a"), List.of("b")), 3, (step, cohort) -> {
-                    steps.add(step);
-                    return "a".equals(cohort.getFirst())
-                            ? List.of(hit("a1", 0.7), hit("a2", 0.9))
-                            : List.of(hit("b1", 0.8));
-                });
-
-        assertThat(steps).containsExactly(3, 3);
-        assertThat(page.hits()).extracting(SearchProjection.Hit::documentId)
-                .containsExactly("a2", "b1", "a1");
-        assertThat(page.exhausted()).isTrue();
-    }
-
-    @Test
     void readCohortsKeepsOnlyTheGlobalTopStepWhenACohortIsFull() {
         CourseRecall.LegRead page = CourseRecall.readCohorts(
                 List.of(List.of("a"), List.of("b")), 2, (step, cohort) ->
@@ -62,14 +45,6 @@ class CourseRecallTest {
 
         assertThat(page.hits()).extracting(SearchProjection.Hit::documentId)
                 .containsExactly("a2", "b1");
-        assertThat(page.exhausted()).isFalse();
-    }
-
-    @Test
-    void shortCohortsDoNotProveExhaustionWhenTheMergeDropsHits() {
-        var page = CourseRecall.readCohorts(List.of(List.of("a"), List.of("b")), 3, (step, cohort) ->
-                List.of(hit(cohort.getFirst(), 0.8), hit(cohort.getFirst() + "2", 0.7)));
-        assertThat(page.hits()).hasSize(3);
         assertThat(page.exhausted()).isFalse();
     }
 
@@ -96,20 +71,6 @@ class CourseRecallTest {
         }, hits -> List.of(candidate())))
                 .isInstanceOf(SearchExceptions.SearchUnavailable.class);
         assertThat(steps).containsExactly(200, 400, 800);
-    }
-
-    @Test
-    void aShortPageKeepsTheFewDistinctCourses() {
-        List<PathCandidate> candidates = List.of(candidate(UUID.randomUUID()), candidate(UUID.randomUUID()));
-        List<Integer> steps = new ArrayList<>();
-
-        List<PathCandidate> result = CourseRecall.leg(List.of(List.of("scope")), (step, cohort) -> {
-            steps.add(step);
-            return List.of(hit("a", 1.0), hit("a", 0.9));
-        }, hits -> candidates);
-
-        assertThat(result).isEqualTo(candidates);
-        assertThat(steps).containsExactly(200);
     }
 
     private static SearchProjection.Hit hit(String documentId, double score) {

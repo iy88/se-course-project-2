@@ -35,24 +35,23 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
     private final String prefix;
 
     public OssMaterialObjectStorage(Environment environment) {
-        String region = environment.getProperty("OSS_REGION");
-        String endpoint = environment.getProperty("OSS_ENDPOINT");
-        String id = environment.getProperty("OSS_ACCESS_KEY_ID");
-        String secret = environment.getProperty("OSS_ACCESS_KEY_SECRET");
-        bucket = environment.getProperty("OSS_MATERIAL_BUCKET");
-        prefix = environment.getProperty("OSS_PREFIX");
-        if (region == null || endpoint == null || blank(id) || blank(secret) || blank(bucket) || blank(prefix)) {
-            client = null;
-            signer = null;
-        } else {
-            client = OssConnection.open(region, endpoint, id, secret);
-            String browserEndpoint = "https://oss-" + region + ".aliyuncs.com";
-            signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"));
-        }
+        String region = required(environment, "OSS_REGION");
+        String endpoint = required(environment, "OSS_ENDPOINT");
+        String id = required(environment, "OSS_ACCESS_KEY_ID");
+        String secret = required(environment, "OSS_ACCESS_KEY_SECRET");
+        bucket = required(environment, "OSS_MATERIAL_BUCKET");
+        prefix = required(environment, "OSS_PREFIX");
+        client = OssConnection.open(region, endpoint, id, secret);
+        String browserEndpoint = "https://oss-" + region + ".aliyuncs.com";
+        signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"));
     }
 
-    private static boolean blank(String value) {
-        return value == null || value.isBlank();
+    private static String required(Environment environment, String key) {
+        String value = environment.getRequiredProperty(key);
+        if (value.isBlank()) {
+            throw new IllegalArgumentException(key + " must be configured");
+        }
+        return value;
     }
 
     @Override
@@ -62,7 +61,6 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
 
     @Override
     public SignedUpload signPut(String objectKey, String mediaType, long sizeBytes, Instant expiresAt) {
-        available();
         try {
             var request = PutObjectRequest.newBuilder().bucket(bucket).key(objectKey).contentType(mediaType)
                     .contentLength((int) sizeBytes).header("Content-Length", Long.toString(sizeBytes))
@@ -85,7 +83,6 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
 
     @Override
     public String signGet(String objectKey, Instant expiresAt) {
-        available();
         try {
             var request = GetObjectRequest.newBuilder().bucket(bucket).key(objectKey).build();
             return signer.presign(request, PresignOptions.newBuilder().expiration(expiresAt).build()).url();
@@ -96,7 +93,6 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
 
     @Override
     public ObjectStat stat(String objectKey) throws IOException {
-        available();
         try (var result = client.getObject(GetObjectRequest.newBuilder().bucket(bucket).key(objectKey).build())) {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             copy(result.body(), digest);
@@ -116,7 +112,6 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
 
     @Override
     public void read(String objectKey, long confirmedSize, Consumer<byte[]> consumer) throws IOException {
-        available();
         try (var result = client.getObject(GetObjectRequest.newBuilder().bucket(bucket).key(objectKey).build())) {
             consumer.accept(readOriginal(result.body(), confirmedSize));
         } catch (PermanentExtractionException permanent) {
@@ -141,7 +136,6 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
 
     @Override
     public void delete(String objectKey) throws IOException {
-        available();
         try {
             client.deleteObject(DeleteObjectRequest.newBuilder().bucket(bucket).key(objectKey).build());
         } catch (RuntimeException unavailable) {
@@ -159,21 +153,13 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
         }
     }
 
-    private void available() {
-        if (client == null) {
-            throw MaterialFailure.unavailable("Material storage is temporarily unavailable.");
-        }
-    }
-
     @Override
     public void close() throws Exception {
-        if (client != null) {
-            try {
-                client.close();
-            } finally {
-                if (signer != client) {
-                    signer.close();
-                }
+        try {
+            client.close();
+        } finally {
+            if (signer != client) {
+                signer.close();
             }
         }
     }

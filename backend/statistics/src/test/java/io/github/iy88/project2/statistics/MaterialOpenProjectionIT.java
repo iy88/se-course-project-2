@@ -19,6 +19,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.postgresql.ds.PGSimpleDataSource;
@@ -39,146 +42,154 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class MaterialOpenProjectionIT {
+    private static String database;
+    private static JdbcTemplate adminJdbc;
+    private static PGSimpleDataSource source;
+    private static JdbcTemplate jdbc;
 
-    @Test
-    void scheduledPollingPersistsCursorRetriesRollbackReplaysAndResumesAfterRestart() throws Exception {
+    @BeforeAll
+    static void createDatabase() throws IOException {
         var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
-        String suffix = UUID.randomUUID().toString().replace("-", "");
-        String database = "sk_p98_material_" + suffix;
-        var adminJdbc = new JdbcTemplate(admin.source(admin.database()));
-        try {
-            adminJdbc.execute("CREATE DATABASE " + database);
-            var source = admin.source(database);
-            assertThat(migrate(source)).isPositive();
-            var jdbc = new JdbcTemplate(source);
-            assertThat(cursor(jdbc)).isNull();
+        database = "sk_p98_material_" + UUID.randomUUID().toString().replace("-", "");
+        adminJdbc = new JdbcTemplate(admin.source(admin.database()));
+        adminJdbc.execute("CREATE DATABASE " + database);
+        source = admin.source(database);
+        assertThat(migrate(source)).isPositive();
+        jdbc = new JdbcTemplate(source);
+    }
 
-            var feed = new CommittedFeedFixture();
-            UUID student = UUID.randomUUID();
-            var first = materialOpen(student);
-            var second = materialOpen(student);
-            feed.commit(first);
-            feed.commit(second);
+    @BeforeEach
+    void resetProjection() {
+        jdbc.execute("TRUNCATE TABLE public.material_open_projection, public.material_open_projection_checkpoint");
+        jdbc.update("""
+                INSERT INTO public.material_open_projection_checkpoint
+                    (checkpoint_id, material_open_feed_cursor, updated_at)
+                VALUES (1, NULL, clock_timestamp())
+                """);
+    }
 
-            try (var context = scheduledContext(source, feed)) {
-                await("initial committed page projected", () ->
-                        materialOpenCount(jdbc) == 2 && "seq-2".equals(cursor(jdbc)));
-                assertThat(feed.readCursors().getFirst()).isNull();
-
-                await("empty page polled without resetting cursor", () -> feed.readCursors().size() >= 3);
-                assertThat(feed.readCursors().get(1)).isEqualTo("seq-2");
-                var statistics = context.getBean(LearningStatistics.class);
-                assertThat(materialVisits(statistics)).isEqualTo(2);
-                assertThat(cursor(jdbc)).isEqualTo("seq-2");
-                assertThat(materialOpenCount(jdbc)).isEqualTo(2);
-
-                var third = materialOpen(student);
-                feed.commit(third);
-                feed.commit(first);
-                await("replayed event ignored and cursor advanced", () ->
-                        materialOpenCount(jdbc) == 3 && "seq-4".equals(cursor(jdbc)));
-                assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
-                assertThat(eventCount(jdbc, third.eventId())).isEqualTo(1);
-                assertThat(materialVisits(statistics)).isEqualTo(3);
-
-                installTransientCheckpointFault(jdbc);
-                var fourth = materialOpen(student);
-                feed.commit(fourth);
-                await("faulted checkpoint update attempted", () -> faultAttempts(jdbc) >= 1);
-                assertThat(cursor(jdbc)).isEqualTo("seq-4");
-                assertThat(materialOpenCount(jdbc)).isEqualTo(3);
-                assertThat(eventCount(jdbc, fourth.eventId())).isZero();
-
-                jdbc.update("UPDATE public.test_projection_fault SET fail = false");
-                await("rolled back batch retried from persisted cursor", () ->
-                        materialOpenCount(jdbc) == 4 && "seq-5".equals(cursor(jdbc)));
-                assertThat(eventCount(jdbc, fourth.eventId())).isEqualTo(1);
-                removeTransientCheckpointFault(jdbc);
-            }
-
-            var sixth = materialOpen(student);
-            feed.clearReadCursors();
-            feed.commit(sixth);
-            try (var restarted = scheduledContext(source, feed)) {
-                await("restart resumes from persisted cursor", () ->
-                        materialOpenCount(jdbc) == 5 && "seq-6".equals(cursor(jdbc)));
-                assertThat(feed.readCursors().getFirst()).isEqualTo("seq-5");
-                assertThat(eventCount(jdbc, sixth.eventId())).isEqualTo(1);
-                assertThat(materialVisits(restarted.getBean(LearningStatistics.class))).isEqualTo(5);
-            }
-
-            jdbc.execute("TRUNCATE TABLE public.material_open_projection, public.material_open_projection_checkpoint");
-            feed.reset();
-            var afterReset = materialOpen(student);
-            feed.commit(afterReset);
-            try (var afterResetContext = scheduledContext(source, feed)) {
-                await("reset recreates null checkpoint and reprocesses new feed", () ->
-                        materialOpenCount(jdbc) == 1 && "seq-1".equals(cursor(jdbc)));
-                assertThat(feed.readCursors().getFirst()).isNull();
-                assertThat(eventCount(jdbc, afterReset.eventId())).isEqualTo(1);
-                assertThat(materialVisits(afterResetContext.getBean(LearningStatistics.class))).isEqualTo(1);
-            }
-        } finally {
+    @AfterAll
+    static void dropDatabase() {
+        if (adminJdbc != null) {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
     }
 
     @Test
+    void scheduledPollingPersistsCursorRetriesRollbackReplaysAndResumesAfterRestart() throws Exception {
+        assertThat(cursor(jdbc)).isNull();
+
+        var feed = new CommittedFeedFixture();
+        UUID student = UUID.randomUUID();
+        var first = materialOpen(student);
+        var second = materialOpen(student);
+        feed.commit(first);
+        feed.commit(second);
+
+        try (var context = scheduledContext(source, feed)) {
+            await("initial committed page projected", () ->
+                    materialOpenCount(jdbc) == 2 && "seq-2".equals(cursor(jdbc)));
+            assertThat(feed.readCursors().getFirst()).isNull();
+
+            await("empty page polled without resetting cursor", () -> feed.readCursors().size() >= 3);
+            assertThat(feed.readCursors().get(1)).isEqualTo("seq-2");
+            var statistics = context.getBean(LearningStatistics.class);
+            assertThat(materialVisits(statistics)).isEqualTo(2);
+            assertThat(cursor(jdbc)).isEqualTo("seq-2");
+            assertThat(materialOpenCount(jdbc)).isEqualTo(2);
+
+            var third = materialOpen(student);
+            feed.commit(third);
+            feed.commit(first);
+            await("replayed event ignored and cursor advanced", () ->
+                    materialOpenCount(jdbc) == 3 && "seq-4".equals(cursor(jdbc)));
+            assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
+            assertThat(eventCount(jdbc, third.eventId())).isEqualTo(1);
+            assertThat(materialVisits(statistics)).isEqualTo(3);
+
+            installTransientCheckpointFault(jdbc);
+            var fourth = materialOpen(student);
+            feed.commit(fourth);
+            await("faulted checkpoint update attempted", () -> faultAttempts(jdbc) >= 1);
+            assertThat(cursor(jdbc)).isEqualTo("seq-4");
+            assertThat(materialOpenCount(jdbc)).isEqualTo(3);
+            assertThat(eventCount(jdbc, fourth.eventId())).isZero();
+
+            jdbc.update("UPDATE public.test_projection_fault SET fail = false");
+            await("rolled back batch retried from persisted cursor", () ->
+                    materialOpenCount(jdbc) == 4 && "seq-5".equals(cursor(jdbc)));
+            assertThat(eventCount(jdbc, fourth.eventId())).isEqualTo(1);
+            removeTransientCheckpointFault(jdbc);
+        }
+
+        var sixth = materialOpen(student);
+        feed.clearReadCursors();
+        feed.commit(sixth);
+        try (var restarted = scheduledContext(source, feed)) {
+            await("restart resumes from persisted cursor", () ->
+                    materialOpenCount(jdbc) == 5 && "seq-6".equals(cursor(jdbc)));
+            assertThat(feed.readCursors().getFirst()).isEqualTo("seq-5");
+            assertThat(eventCount(jdbc, sixth.eventId())).isEqualTo(1);
+            assertThat(materialVisits(restarted.getBean(LearningStatistics.class))).isEqualTo(5);
+        }
+
+        jdbc.execute("TRUNCATE TABLE public.material_open_projection, public.material_open_projection_checkpoint");
+        feed.reset();
+        var afterReset = materialOpen(student);
+        feed.commit(afterReset);
+        try (var afterResetContext = scheduledContext(source, feed)) {
+            await("reset recreates null checkpoint and reprocesses new feed", () ->
+                    materialOpenCount(jdbc) == 1 && "seq-1".equals(cursor(jdbc)));
+            assertThat(feed.readCursors().getFirst()).isNull();
+            assertThat(eventCount(jdbc, afterReset.eventId())).isEqualTo(1);
+            assertThat(materialVisits(afterResetContext.getBean(LearningStatistics.class))).isEqualTo(1);
+        }
+    }
+
+    @Test
     void committedWriteEventProjectsAsynchronouslyAndRollbackDoesNotWake() throws Exception {
-        var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
-        String suffix = UUID.randomUUID().toString().replace("-", "");
-        String database = "sk_p98_material_event_" + suffix;
-        var adminJdbc = new JdbcTemplate(admin.source(admin.database()));
-        try {
-            adminJdbc.execute("CREATE DATABASE " + database);
-            var source = admin.source(database);
-            assertThat(migrate(source)).isPositive();
-            var jdbc = new JdbcTemplate(source);
-            var feed = new CommittedFeedFixture();
-            UUID student = UUID.randomUUID();
+        var feed = new CommittedFeedFixture();
+        UUID student = UUID.randomUUID();
 
-            try (var context = eventContext(source, feed)) {
-                var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        try (var context = eventContext(source, feed)) {
+            var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
 
-                assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
-                    context.publishEvent(new LearningPorts.MaterialOpenWritten());
-                    throw new IllegalStateException("rollback event");
-                })).isInstanceOf(IllegalStateException.class);
-                Thread.sleep(250);
+            assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
+                context.publishEvent(new LearningPorts.MaterialOpenWritten());
+                throw new IllegalStateException("rollback event");
+            })).isInstanceOf(IllegalStateException.class);
+            Thread.sleep(250);
+            assertThat(feed.readInvocationCount())
+                    .as("rolled-back transaction must not invoke projection reads").isZero();
+            assertThat(feed.readThreads()).isEmpty();
+            assertThat(materialOpenCount(jdbc)).isZero();
+            assertThat(cursor(jdbc)).isNull();
+
+            var first = materialOpen(student);
+            transactions.executeWithoutResult(status -> {
+                feed.commit(first);
+                context.publishEvent(new LearningPorts.MaterialOpenWritten());
                 assertThat(feed.readInvocationCount())
-                        .as("rolled-back transaction must not invoke projection reads").isZero();
-                assertThat(feed.readThreads()).isEmpty();
-                assertThat(materialOpenCount(jdbc)).isZero();
-                assertThat(cursor(jdbc)).isNull();
+                        .as("listener must wait for the committing transaction").isZero();
+            });
+            await("committed write event projects asynchronously", () ->
+                    materialOpenCount(jdbc) == 1 && "seq-1".equals(cursor(jdbc))
+                            && feed.readInvocationCount() >= 2);
+            assertThat(feed.readThreads()).isNotEmpty()
+                    .allMatch(thread -> thread.startsWith("material-open-projection-"));
+            assertThat(feed.readThreads()).doesNotContain(Thread.currentThread().getName());
+            assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
 
-                var first = materialOpen(student);
-                transactions.executeWithoutResult(status -> {
-                    feed.commit(first);
-                    context.publishEvent(new LearningPorts.MaterialOpenWritten());
-                    assertThat(feed.readInvocationCount())
-                            .as("listener must wait for the committing transaction").isZero();
-                });
-                await("committed write event projects asynchronously", () ->
-                        materialOpenCount(jdbc) == 1 && "seq-1".equals(cursor(jdbc))
-                                && feed.readInvocationCount() >= 2);
-                assertThat(feed.readThreads()).isNotEmpty()
-                        .allMatch(thread -> thread.startsWith("material-open-projection-"));
-                assertThat(feed.readThreads()).doesNotContain(Thread.currentThread().getName());
-                assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
-
-                int readsAfterFirst = feed.readInvocationCount();
-                transactions.executeWithoutResult(status -> {
-                    feed.commit(first);
-                    context.publishEvent(new LearningPorts.MaterialOpenWritten());
-                });
-                await("replayed committed event adds no duplicate", () ->
-                        materialOpenCount(jdbc) == 1 && "seq-2".equals(cursor(jdbc))
-                                && feed.readInvocationCount() > readsAfterFirst);
-                assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
-                assertThat(materialVisits(context.getBean(LearningStatistics.class))).isEqualTo(1);
-            }
-        } finally {
-            adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
+            int readsAfterFirst = feed.readInvocationCount();
+            transactions.executeWithoutResult(status -> {
+                feed.commit(first);
+                context.publishEvent(new LearningPorts.MaterialOpenWritten());
+            });
+            await("replayed committed event adds no duplicate", () ->
+                    materialOpenCount(jdbc) == 1 && "seq-2".equals(cursor(jdbc))
+                            && feed.readInvocationCount() > readsAfterFirst);
+            assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
+            assertThat(materialVisits(context.getBean(LearningStatistics.class))).isEqualTo(1);
         }
     }
 

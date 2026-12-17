@@ -49,7 +49,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -618,17 +617,15 @@ class SearchRabbitWakeIT {
         }
 
         @Bean
-        IndexExecutor indexExecutor(ObjectProvider<CoursePorts> courses,
-                ObjectProvider<MaterialPorts> materials, ObjectProvider<EmbeddingService> embeddings,
+        IndexExecutor indexExecutor(CoursePorts courses, MaterialPorts materials, EmbeddingService embeddings,
                 IndexGenerationStore generations, SnapshotStore snapshots, ProjectionWriter writer,
                 IndexExecutionStore store) {
             return new IndexExecutor(courses, materials, embeddings, generations, snapshots, writer, store);
         }
 
         @Bean
-        IndexWorker indexWorker(IndexExecutionStore store, IndexExecutor executor,
-                ObjectProvider<SearchProjection> projections, IndexGenerationStore generations,
-                IndexWorkScheduler scheduler, Clock clock) {
+        IndexWorker indexWorker(IndexExecutionStore store, IndexExecutor executor, SearchProjection projections,
+                IndexGenerationStore generations, IndexWorkScheduler scheduler, Clock clock) {
             return new IndexWorker(store, executor, projections, generations, scheduler, clock);
         }
 

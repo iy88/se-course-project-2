@@ -29,10 +29,9 @@ public class CourseReadController {
     @GetMapping("/courses/{courseId}")
     @ApiAccess(minimum = AccessLevel.PENDING_TEACHER)
     CourseViews.CourseDetail getCourse(@PathVariable UUID courseId,
-            @RequestParam(required = false) String materialType, @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
-        return reads.getCourse(courseId, materialType, CourseWebSupport.page(page),
-                CourseWebSupport.size(limits, size));
+        return reads.getCourse(courseId, CourseWebSupport.page(page), CourseWebSupport.size(limits, size));
     }
 
     @GetMapping("/courses/{courseId}/toc")

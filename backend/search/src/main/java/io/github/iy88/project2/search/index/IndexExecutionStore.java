@@ -34,17 +34,13 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     private final IndexWakeSignal scheduler;
     private final ApplicationEventPublisher events;
 
-    public IndexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime) {
-        this(jdbc, clock, runtime, IndexWakeSignal.NONE, null);
-    }
-
     public IndexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime,
             IndexWakeSignal scheduler, ApplicationEventPublisher events) {
         this.jdbc = Objects.requireNonNull(jdbc);
         this.clock = Objects.requireNonNull(clock);
         this.runtime = Objects.requireNonNull(runtime);
-        this.scheduler = scheduler == null ? IndexWakeSignal.NONE : scheduler;
-        this.events = events;
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+        this.events = Objects.requireNonNull(events, "events");
     }
 
     @Override
@@ -645,8 +641,7 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
         if (running != null && running > 0) {
             return false;
         }
-        // The legacy active-scope snapshot is only diagnostic. The exact verified attempt and a
-        // trusted retirement decide whether an old scope may still be recalled.
+        // The latest verified attempt and an exact retirement decide whether an old scope is recallable.
         Integer active = jdbc.queryForObject("""
                 SELECT count(*) FROM search_index_attempt attempt
                 WHERE attempt.index_scope = ? AND attempt.status = 'VERIFIED'
@@ -737,9 +732,6 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
     }
 
     private void publishReceiptAfterCommit(Candidate candidate) {
-        if (events == null) {
-            return;
-        }
         var event = new PublicationPort.ReceiptAvailable(candidate);
         IndexPostCommit.run("receipt event", () -> events.publishEvent(event));
     }

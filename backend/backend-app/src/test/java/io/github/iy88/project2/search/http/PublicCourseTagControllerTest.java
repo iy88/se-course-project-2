@@ -28,17 +28,14 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class PublicCourseTagControllerTest {
     private PublicCourseTagPort tags;
-    private ObjectProvider<PublicCourseTagPort> provider;
     private MockMvc mvc;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
         tags = mock(PublicCourseTagPort.class);
-        provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(tags);
         ObjectProvider<SessionAccess> sessions = mock(ObjectProvider.class);
-        var controller = new PublicCourseTagController(provider, new PaginationLimits(50));
+        var controller = new PublicCourseTagController(tags, new PaginationLimits(50));
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new ApiErrorAdvice())
                 .addFilters(new RequestCorrelation())
@@ -76,15 +73,6 @@ class PublicCourseTagControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty())
                 .andExpect(jsonPath("$.nextCursor").doesNotExist());
-    }
-
-    @Test
-    void aMissingProviderIsUnavailableInsteadOfAnEmptySuccess() throws Exception {
-        when(provider.getIfAvailable()).thenReturn(null);
-        mvc.perform(get("/api/v1/public/course-tags"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("COURSE_DISCOVERY_UNAVAILABLE"))
-                .andExpect(jsonPath("$.items").doesNotExist());
     }
 
     @Test

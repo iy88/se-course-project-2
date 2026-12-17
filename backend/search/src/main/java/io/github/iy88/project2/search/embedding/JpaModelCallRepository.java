@@ -172,8 +172,7 @@ public class JpaModelCallRepository implements ModelCallRepository {
     @Transactional(readOnly = true)
     public Instant asOf() {
         Object value = entities.createQuery("SELECT CURRENT_TIMESTAMP").getSingleResult();
-        return value instanceof Instant instant ? instant
-                : value instanceof Timestamp timestamp ? timestamp.toInstant() : Instant.now();
+        return instant(value);
     }
 
     private static String select(ModelUsagePort.Filter filter) {

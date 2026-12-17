@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.notification.ActiveAdministratorReader;
 import io.github.iy88.project2.notification.NotificationEvents;
@@ -24,17 +25,9 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class CourseMaintenanceNotificationsTest {
     private final Instant now = Instant.parse("2026-12-04T12:00:00Z");
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
 
     @Test
     void reviewRejectionRemindsQualifiedMaintainersOrAdministrators() {
@@ -61,9 +54,9 @@ class CourseMaintenanceNotificationsTest {
         }).when(repo).persist(any());
         when(repo.maintenanceItemByRequest(request.id)).thenAnswer(call ->
                 items.stream().filter(item -> item.sourceReviewRequestId.equals(request.id)).findFirst());
-        CourseReviewService service = new CourseReviewService(repo, provider(names), provider(null),
-                provider((PublicationPort) null), mock(CourseIndexOutbox.class), provider(registration),
-                provider(readers));
+        CourseReviewService service = new CourseReviewService(repo, names, mock(MaterialPorts.class),
+                mock(PublicationPort.class), mock(CourseIndexOutbox.class),
+                CourseTestSupport.workflow(repo, names, registration, readers));
 
         service.decide(admin(), request.id, new CourseReviewService.Decision("REJECT", null, "需修改",
                 true, "补充资料"));
@@ -85,9 +78,9 @@ class CourseMaintenanceNotificationsTest {
         when(repo.maintainers(courseId)).thenReturn(List.of());
         when(readers.listActiveAdministratorIds()).thenReturn(Set.of(administrator));
         NotificationRegistration fallbackRegistration = mock(NotificationRegistration.class);
-        CourseReviewService fallback = new CourseReviewService(repo, provider(names), provider(null),
-                provider((PublicationPort) null), mock(CourseIndexOutbox.class), provider(fallbackRegistration),
-                provider(readers));
+        CourseReviewService fallback = new CourseReviewService(repo, names, mock(MaterialPorts.class),
+                mock(PublicationPort.class), mock(CourseIndexOutbox.class),
+                CourseTestSupport.workflow(repo, names, fallbackRegistration, readers));
 
         fallback.decide(admin(), fallbackRequest.id, new CourseReviewService.Decision("REJECT", null, "需修改",
                 true, "补充资料"));
@@ -115,8 +108,8 @@ class CourseMaintenanceNotificationsTest {
         UUID assigneeId = UUID.randomUUID();
         when(names.eligibleMaintainer(assigneeId)).thenReturn(true);
         when(repo.maintenanceItem(item.id, true)).thenReturn(Optional.of(item));
-        CourseMaintenanceService service = new CourseMaintenanceService(repo, provider(names), provider(null),
-                provider(registration), provider(readers));
+        CourseMaintenanceService service = new CourseMaintenanceService(repo, names, mock(MaterialPorts.class),
+                CourseTestSupport.workflow(repo, names, registration, readers));
         when(repo.pendingTransfer(item.id)).thenReturn(Optional.empty());
         item.assigneeId = assigneeId;
         item.disposition = "ASSIGNED";
@@ -156,8 +149,8 @@ class CourseMaintenanceNotificationsTest {
         when(names.eligibleMaintainer(any())).thenReturn(true);
         when(repo.course(courseId, false)).thenReturn(Optional.of(course(courseId)));
         when(repo.maintainers(courseId)).thenReturn(List.of(maintainer(courseId, actorId), maintainer(courseId, target)));
-        CourseMaintenanceService service = new CourseMaintenanceService(repo, provider(names), provider(null),
-                provider(registration), provider(readers));
+        CourseMaintenanceService service = new CourseMaintenanceService(repo, names, mock(MaterialPorts.class),
+                CourseTestSupport.workflow(repo, names, registration, readers));
 
         CourseMaintenanceItemEntity assigned = item(courseId, "ASSIGNED", actorId);
         when(repo.maintenanceItem(assigned.id, true)).thenReturn(Optional.of(assigned));
@@ -190,8 +183,8 @@ class CourseMaintenanceNotificationsTest {
         when(repo.nextMaintenanceSeq(fallback.id)).thenReturn(3);
         when(repo.openMaintenanceItemsForCourse(courseId)).thenReturn(List.of());
         NotificationRegistration fallbackRegistration = mock(NotificationRegistration.class);
-        CourseMaintenanceService fallbackService = new CourseMaintenanceService(repo, provider(names), provider(null),
-                provider(fallbackRegistration), provider(readers));
+        CourseMaintenanceService fallbackService = new CourseMaintenanceService(repo, names,
+                mock(MaterialPorts.class), CourseTestSupport.workflow(repo, names, fallbackRegistration, readers));
 
         fallbackService.act(admin(), fallback.id, new CourseMaintenanceService.ActionInput("ASSIGN_FALLBACK", 1,
                 fallbackTarget, null, null, null));
@@ -207,8 +200,8 @@ class CourseMaintenanceNotificationsTest {
         when(repo.pendingTransfer(poolItem.id)).thenReturn(Optional.empty());
         when(repo.nextMaintenanceSeq(poolItem.id)).thenReturn(4);
         NotificationRegistration poolRegistration = mock(NotificationRegistration.class);
-        CourseMaintenanceService poolService = new CourseMaintenanceService(repo, provider(names), provider(null),
-                provider(poolRegistration), provider(readers));
+        CourseMaintenanceService poolService = new CourseMaintenanceService(repo, names, mock(MaterialPorts.class),
+                CourseTestSupport.workflow(repo, names, poolRegistration, readers));
 
         poolService.act(new CourseSupport.Actor(actorId, "TEACHER", false), poolItem.id,
                 new CourseMaintenanceService.ActionInput("RETURN_TO_POOL", 1, null, null, null, null));

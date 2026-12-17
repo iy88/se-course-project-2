@@ -3,7 +3,6 @@ package io.github.iy88.project2.course;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.IndexMessageCodec;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
@@ -165,19 +164,6 @@ class CourseReceiptRecoveryIT {
         assertCleanup(jdbc, c, "scope-c-1", 1L);
         assertThat(cleanupFor(jdbc, candidateD)).isEmpty();
 
-        UUID legacyCourse = createCourse(authoring, teacher, "旧发布记录课程");
-        UUID legacyCandidate = approve(authoring, reviews, teacher, admin, legacyCourse, "FIRST_PUBLISH");
-        PublicationPort.Candidate legacy = candidate(jdbc, legacyCandidate);
-        port.latest(legacy, receipt(legacy, 1, PublicationPort.Outcome.VERIFIED, "scope-legacy"));
-        assertThat(publicationService.applyLatestReceipt(legacy)).isTrue();
-        jdbc.update("UPDATE public.course_publication SET input_digest = NULL, index_scope = NULL WHERE content_id = ?",
-                legacyCandidate);
-        var legacyOffline = reviews.submitOffline(teacher, legacyCourse,
-                new CourseReviewService.OfflineSubmission("旧记录下线"));
-        reviews.decide(admin, legacyOffline.requestId(),
-                new CourseReviewService.Decision("APPROVE", null, null, false, null));
-        assertThat(column(jdbc, "current_published_content_id", legacyCourse)).isNull();
-        assertThat(cleanupFor(jdbc, legacyCandidate)).isEmpty();
     }
 
     private static UUID createCourse(CourseAuthoringService authoring, CourseSupport.Actor teacher, String name) {

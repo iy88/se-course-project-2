@@ -23,14 +23,12 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class LearningVisitsTest {
     private final LearningRepository repository = mock(LearningRepository.class);
     private final CoursePorts courses = mock(CoursePorts.class);
     private final LearningPorts.CourseRecordTitles titles = mock(LearningPorts.CourseRecordTitles.class);
-    private final LearningVisits visits = new LearningVisits(new LearningVisitStore(repository), provider(courses),
-            provider(titles));
+    private final LearningVisits visits = new LearningVisits(new LearningVisitStore(repository), courses, titles);
 
     private static final UUID COURSE = UUID.randomUUID();
     private static final UUID CONTENT = UUID.randomUUID();
@@ -139,27 +137,6 @@ class LearningVisitsTest {
     }
 
     @Test
-    void missingCourseProviderIsUnavailable() {
-        var unavailable = new LearningVisits(new LearningVisitStore(repository), provider(null), provider(null));
-        when(repository.findVisit(ACCOUNT, VISIT)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> unavailable.confirm(ACCOUNT, AccessLevel.STUDENT,
-                new LearningViews.VisitRequest(VISIT, COURSE, CONTENT, null)))
-                .isInstanceOfSatisfying(LearningFailure.class, failure -> assertThat(failure.status()).isEqualTo(503));
-    }
-
-    @Test
-    void missingTitleProviderIsUnavailableForSections() {
-        var unavailable = new LearningVisits(new LearningVisitStore(repository), provider(courses), provider(null));
-        when(repository.findVisit(ACCOUNT, VISIT)).thenReturn(Optional.empty());
-        when(courses.activeProjection(List.of(COURSE), List.of())).thenReturn(active(COURSE, CONTENT));
-
-        assertThatThrownBy(() -> unavailable.confirm(ACCOUNT, AccessLevel.STUDENT,
-                new LearningViews.VisitRequest(VISIT, COURSE, CONTENT, SECTION)))
-                .isInstanceOfSatisfying(LearningFailure.class, failure -> assertThat(failure.status()).isEqualTo(503));
-    }
-
-    @Test
     void teacherRoleDoesNotCountAsStudent() {
         when(repository.findVisit(ACCOUNT, VISIT)).thenReturn(Optional.empty());
         when(courses.activeProjection(List.of(COURSE), List.of())).thenReturn(active(COURSE, CONTENT));
@@ -171,13 +148,6 @@ class LearningVisitsTest {
         verify(repository).insertVisit(captor.capture());
         assertThat(captor.getValue().countsAsStudent()).isFalse();
         assertThat(captor.getValue().actorRole()).isEqualTo(LearningPorts.ActorRole.TEACHER);
-    }
-
-    @SuppressWarnings("unchecked")
-    static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
     }
 
     private static LearningPorts.CourseTitles visibleSection() {

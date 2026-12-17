@@ -13,7 +13,6 @@ import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.material.kernel.MaterialAccounts;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialReviewDecision;
-import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 import io.github.iy88.project2.material.version.MaterialEntity;
 import io.github.iy88.project2.material.version.MaterialFileEntity;
 import io.github.iy88.project2.material.version.MaterialFileRepository;
@@ -28,7 +27,6 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 /** Material evidence for feedback targets and the student-visible revision receipts. */
 class MaterialFeedbackPortsTest {
@@ -46,15 +44,12 @@ class MaterialFeedbackPortsTest {
     private final MaterialReviewRepository reviews = mock(MaterialReviewRepository.class);
     private final MaterialFeedbackRevisionRepository feedbackRevisions = mock(MaterialFeedbackRevisionRepository.class);
     private final MaterialAccounts accounts = mock(MaterialAccounts.class);
-    @SuppressWarnings("unchecked")
-    private final ObjectProvider<CoursePorts> courses = mock(ObjectProvider.class);
     private final CoursePorts ports = mock(CoursePorts.class);
     private MaterialFeedbackPorts service;
 
     @BeforeEach
     void setup() {
-        service = new MaterialFeedbackPorts(materials, versions, files, reviews, feedbackRevisions, accounts, courses);
-        when(courses.getIfAvailable()).thenReturn(ports);
+        service = new MaterialFeedbackPorts(materials, versions, files, reviews, feedbackRevisions, accounts, ports);
     }
 
     @Test

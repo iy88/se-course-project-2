@@ -38,11 +38,6 @@ public final class SearchMessaging implements AutoCloseable {
     private boolean started;
 
     public SearchMessaging(PublicationPort publications, RuntimeStateStore runtime,
-            CachingConnectionFactory connection) {
-        this(publications, runtime, connection, () -> { });
-    }
-
-    public SearchMessaging(PublicationPort publications, RuntimeStateStore runtime,
             CachingConnectionFactory connection, Runnable wake) {
         this.publications = publications;
         this.runtime = runtime;

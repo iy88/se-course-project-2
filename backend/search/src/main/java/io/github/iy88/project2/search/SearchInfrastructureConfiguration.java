@@ -29,8 +29,6 @@ import io.github.iy88.project2.search.query.RedisSearchSnapshotStore;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Clock;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -42,13 +40,11 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 public class SearchInfrastructureConfiguration {
 
     @Bean
-    @ConditionalOnMissingBean(Clock.class)
     Clock searchClock() {
         return Clock.systemUTC();
     }
 
     @Bean
-    @ConditionalOnMissingBean(ModelCallRepository.class)
     ModelCallRepository modelCallRepository(jakarta.persistence.EntityManager entities) {
         return new JpaModelCallRepository(entities);
     }
@@ -85,8 +81,8 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
-    IndexExecutor indexExecutor(ObjectProvider<CoursePorts> courses, ObjectProvider<MaterialPorts> materials,
-            ObjectProvider<EmbeddingService> embeddings, IndexGenerationStore generations,
+    IndexExecutor indexExecutor(CoursePorts courses, MaterialPorts materials, EmbeddingService embeddings,
+            IndexGenerationStore generations,
             SnapshotStore snapshots, ProjectionWriter writer, IndexExecutionStore store) {
         return new IndexExecutor(courses, materials, embeddings, generations, snapshots, writer, store);
     }
@@ -113,31 +109,29 @@ public class SearchInfrastructureConfiguration {
 
     @Bean
     IndexWorker indexWorker(IndexExecutionStore store, IndexExecutor executor,
-            ObjectProvider<SearchProjection> projections, IndexGenerationStore generations,
+            SearchProjection projections, IndexGenerationStore generations,
             IndexWorkScheduler scheduler, Clock clock) {
         return new IndexWorker(store, executor, projections, generations, scheduler, clock);
     }
 
     @Bean
-    CourseSearchService courseSearchService(ObjectProvider<CoursePorts> courses,
-            ObjectProvider<MaterialPorts> materials, EmbeddingService embeddings,
+    CourseSearchService courseSearchService(CoursePorts courses, MaterialPorts materials,
+            EmbeddingService embeddings,
             SearchProjection projection, IndexExecutionStore scopes,
             IndexGenerationStore generations, SearchSnapshotStore snapshots) {
-        return new CourseSearchService(courses.getIfAvailable(), materials.getIfAvailable(),
-                embeddings, projection, scopes, generations, snapshots, scopes::indexRevision);
+        return new CourseSearchService(courses, materials, embeddings, projection, scopes, generations, snapshots,
+                scopes::indexRevision);
     }
 
     @Bean
-    @ConditionalOnMissingBean(SearchSnapshotStore.class)
     SearchSnapshotStore searchSnapshotStore(StatefulRedisConnection<String, String> connection,
             Environment environment) {
         return new RedisSearchSnapshotStore(connection.sync(), required(environment, "REDIS_NAMESPACE"));
     }
 
     @Bean
-    CourseDiscoveryService courseDiscoveryService(ObjectProvider<CoursePorts> courses,
-            ObjectProvider<LearningPorts.CourseCounts> counts) {
-        return new CourseDiscoveryService(courses.getIfAvailable(), counts.getIfAvailable());
+    CourseDiscoveryService courseDiscoveryService(CoursePorts courses, LearningPorts.CourseCounts counts) {
+        return new CourseDiscoveryService(courses, counts);
     }
 
     @Bean

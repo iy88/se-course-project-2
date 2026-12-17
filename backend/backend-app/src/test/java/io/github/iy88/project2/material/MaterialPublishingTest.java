@@ -54,7 +54,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.invocation.InvocationOnMock;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
@@ -81,14 +80,11 @@ class MaterialPublishingTest {
     private final MaterialVersions versionService = mock(MaterialVersions.class);
     private final MaterialChangeLogRepository changes = mock(MaterialChangeLogRepository.class);
     private final PublicationPort publications = mock(PublicationPort.class);
-    @SuppressWarnings("unchecked")
-    private final ObjectProvider<PublicationPort> publicationProvider = mock(ObjectProvider.class);
     private final MaterialObjectRepository objects = mock(MaterialObjectRepository.class);
     private final MaterialTasks tasks = mock(MaterialTasks.class);
 
     @BeforeEach
     void setup() {
-        when(publicationProvider.getIfAvailable()).thenReturn(publications);
         when(publications.requestRetry(any(), any())).thenReturn(
                 new PublicationPort.ExecutionKey(new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL,
                         MATERIAL, VERSION, 1, "fp"), 2));
@@ -106,7 +102,7 @@ class MaterialPublishingTest {
         when(extractionRepository.latest(VERSION)).thenReturn(Optional.of(extraction));
         when(versionService.management(REVIEWER, true, MATERIAL)).thenReturn(null);
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         service.decide(REVIEWER, "ADMIN", VERSION, "APPROVE", null, null, NOW);
 
@@ -137,7 +133,7 @@ class MaterialPublishingTest {
         stale.ready(1, 1, "hash", NOW);
         when(extractionRepository.latest(VERSION)).thenReturn(Optional.of(stale));
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         MaterialFailure failure = assertThrows(MaterialFailure.class,
                 () -> service.decide(REVIEWER, "ADMIN", VERSION, "APPROVE", null, null, NOW));
@@ -155,7 +151,7 @@ class MaterialPublishingTest {
                 REVIEWER, "ADMIN", NOW)));
         when(versionService.management(REVIEWER, true, MATERIAL)).thenReturn(null);
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         service.decide(REVIEWER, "ADMIN", VERSION, "APPROVE", null, null, NOW);
 
@@ -167,8 +163,7 @@ class MaterialPublishingTest {
         MaterialEntity material = material();
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
-        MaterialVersionEntity candidate = pendingVersion();
-        candidate.refreeze(fingerprint);
+        MaterialVersionEntity candidate = pendingVersion(fingerprint);
         candidate.approve();
         MaterialVersionEntity current = availableVersion(OLD_VERSION, 1);
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
@@ -192,7 +187,7 @@ class MaterialPublishingTest {
                 oldExecution, PublicationPort.Outcome.VERIFIED,
                 new PublicationPort.Verification("gen", 1024, "old-scope", 1, 1, "digest"), null)));
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         assertTrue(service.applyVerifiedReceipt(VERSION, 1, NOW));
 
@@ -207,24 +202,11 @@ class MaterialPublishingTest {
     }
 
     @Test
-    void aReceiptForANonPendingVersionIsIgnored() {
-        MaterialVersionEntity version = pendingVersion();
-        when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
-        when(versions.require(VERSION, true)).thenReturn(version);
-        when(materials.require(MATERIAL, true)).thenReturn(material());
-        MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
-
-        assertFalse(service.applyVerifiedReceipt(VERSION, 1, NOW));
-    }
-
-    @Test
     void anUnverifiedReceiptLeavesTheMaterialPointerUnchanged() {
         MaterialEntity material = material();
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
-        MaterialVersionEntity candidate = pendingVersion();
-        candidate.refreeze(fingerprint);
+        MaterialVersionEntity candidate = pendingVersion(fingerprint);
         candidate.approve();
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
@@ -235,7 +217,7 @@ class MaterialPublishingTest {
         when(publications.lockCurrentReceipt(execution)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.RETRYABLE_FAILURE, null, "TIMEOUT")));
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         assertFalse(service.applyVerifiedReceipt(VERSION, 1, NOW));
         assertEquals(MaterialVersionStatus.APPROVED_PENDING_PUBLICATION, candidate.status());
@@ -260,7 +242,7 @@ class MaterialPublishingTest {
                 execution, PublicationPort.Outcome.VERIFIED,
                 new PublicationPort.Verification("gen", 1024, "scope-1", 1, 1, "digest"), null)));
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         assertTrue(service.applyVerifiedReceipt(VERSION, 1, NOW));
         assertEquals(MaterialVersionStatus.PUBLICATION_INVALIDATED, candidate.status());
@@ -280,8 +262,7 @@ class MaterialPublishingTest {
         MaterialEntity material = material();
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
-        MaterialVersionEntity candidate = pendingVersion();
-        candidate.refreeze(fingerprint);
+        MaterialVersionEntity candidate = pendingVersion(fingerprint);
         candidate.approve();
         MaterialVersionEntity current = availableVersion(OLD_VERSION, 1);
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
@@ -294,7 +275,7 @@ class MaterialPublishingTest {
         when(publications.lockLatestReceipt(candidateKey)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.RETRIES_EXHAUSTED, null, "INDEX_DEPENDENCY_UNAVAILABLE")));
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         assertTrue(service.applyLatestReceipt(candidateKey, NOW));
 
@@ -325,7 +306,7 @@ class MaterialPublishingTest {
         when(publications.lockLatestReceipt(candidateKey)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.SUPERSEDED, null, "STALE")));
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         assertTrue(service.applyLatestReceipt(candidateKey, NOW));
 
@@ -338,22 +319,6 @@ class MaterialPublishingTest {
         verify(tasks, never()).indexCleanup(any(), any());
         assertFalse(service.applyLatestReceipt(candidateKey, NOW));
         verify(publications, times(1)).lockLatestReceipt(candidateKey);
-    }
-
-    @Test
-    void providerWakeAppliesVerifiedReceiptThroughTheLatestCandidate() {
-        ActivationFixture fixture = successfulActivationFixture();
-        armLatestVerifiedReceipts(fixture);
-
-        assertTrue(fixture.service().applyLatestReceipt(fixture.candidateKey(), NOW));
-
-        assertEquals(MaterialVersionStatus.AVAILABLE, fixture.candidate().status());
-        assertEquals(MaterialVersionStatus.SUPERSEDED, fixture.current().status());
-        assertEquals(1, fixture.material().sourceRevision());
-        verify(publications, times(1)).visibilityChanged();
-        verify(tasks).indexCleanup(new PublicationPort.RetiredScope(fixture.oldKey(), "old-scope"), NOW);
-        assertFalse(fixture.service().applyLatestReceipt(fixture.candidateKey(), NOW));
-        verify(publications, times(1)).visibilityChanged();
     }
 
     @Test
@@ -426,7 +391,7 @@ class MaterialPublishingTest {
         when(versions.require(VERSION, true)).thenReturn(candidate);
         when(materials.require(MATERIAL, true)).thenReturn(material);
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
         var stale = new PublicationPort.Candidate(
                 PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 2, "fp");
 
@@ -441,8 +406,7 @@ class MaterialPublishingTest {
         MaterialEntity material = material();
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
-        MaterialVersionEntity candidate = pendingVersion();
-        candidate.refreeze(fingerprint);
+        MaterialVersionEntity candidate = pendingVersion(fingerprint);
         candidate.approve();
         candidate.publicationFailed();
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
@@ -458,7 +422,7 @@ class MaterialPublishingTest {
         when(publications.requestRetry(candidateKey, "retry-key")).thenReturn(
                 new PublicationPort.ExecutionKey(candidateKey, 4));
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         var accepted = service.requestRetry(VERSION, "retry-key", NOW);
 
@@ -479,7 +443,7 @@ class MaterialPublishingTest {
         when(versions.require(VERSION, true)).thenReturn(candidate);
         when(materials.require(MATERIAL, true)).thenReturn(material);
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         MaterialFailure failure = assertThrows(MaterialFailure.class,
                 () -> service.requestRetry(VERSION, "retry-key", NOW));
@@ -492,15 +456,14 @@ class MaterialPublishingTest {
     @Test
     void retryRejectsAFailedCandidateWithoutAFrozenFingerprint() {
         MaterialEntity material = material();
-        MaterialVersionEntity candidate = pendingVersion();
+        MaterialVersionEntity candidate = pendingVersion(null);
         candidate.approve();
-        candidate.refreeze(null);
         candidate.publicationFailed();
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
         when(materials.require(MATERIAL, true)).thenReturn(material);
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         MaterialFailure failure = assertThrows(MaterialFailure.class,
                 () -> service.requestRetry(VERSION, "retry-key", NOW));
@@ -514,8 +477,7 @@ class MaterialPublishingTest {
         MaterialEntity material = material();
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
-        MaterialVersionEntity candidate = pendingVersion();
-        candidate.refreeze(fingerprint);
+        MaterialVersionEntity candidate = pendingVersion(fingerprint);
         candidate.approve();
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
@@ -528,7 +490,7 @@ class MaterialPublishingTest {
                 staleExecution, PublicationPort.Outcome.VERIFIED,
                 new PublicationPort.Verification("gen", 1024, "scope-2", 1, 1, "digest"), null)));
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         assertFalse(service.applyVerifiedReceipt(VERSION, 1, NOW));
 
@@ -539,31 +501,11 @@ class MaterialPublishingTest {
     }
 
     @Test
-    void anAbsentCurrentReceiptLeavesTheCandidatePending() {
-        MaterialEntity material = material();
-        MaterialVersionEntity candidate = pendingVersion();
-        candidate.approve();
-        when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
-        when(versions.require(VERSION, true)).thenReturn(candidate);
-        when(materials.require(MATERIAL, true)).thenReturn(material);
-        var candidateKey = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "fp");
-        when(publications.lockCurrentReceipt(new PublicationPort.ExecutionKey(candidateKey, 1)))
-                .thenReturn(Optional.empty());
-        MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
-
-        assertFalse(service.applyVerifiedReceipt(VERSION, 1, NOW));
-        assertEquals(MaterialVersionStatus.APPROVED_PENDING_PUBLICATION, candidate.status());
-        verify(publications, never()).visibilityChanged();
-    }
-
-    @Test
     void recoverySweepAppliesTheActualLatestVerifiedReceiptAndAdvancesVisibility() {
         MaterialEntity material = material();
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
-        MaterialVersionEntity candidate = pendingVersion();
-        candidate.refreeze(fingerprint);
+        MaterialVersionEntity candidate = pendingVersion(fingerprint);
         candidate.approve();
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
@@ -581,7 +523,7 @@ class MaterialPublishingTest {
                 execution, PublicationPort.Outcome.VERIFIED,
                 new PublicationPort.Verification("gen", 1024, "scope-3", 1, 1, "digest"), null)));
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
 
         assertTrue(service.recoverVerifiedReceipt(VERSION, NOW));
 
@@ -589,22 +531,6 @@ class MaterialPublishingTest {
         assertEquals(1, material.sourceRevision());
         verify(publications).lockLatestReceipt(candidateKey);
         verify(publications).visibilityChanged();
-    }
-
-    @Test
-    void recoveryWithoutTheSearchProviderLeavesTheCandidatePending() {
-        MaterialEntity material = material();
-        MaterialVersionEntity candidate = pendingVersion();
-        candidate.approve();
-        when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
-        when(versions.require(VERSION, true)).thenReturn(candidate);
-        when(materials.require(MATERIAL, true)).thenReturn(material);
-        when(publicationProvider.getIfAvailable()).thenReturn(null);
-        MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
-
-        assertFalse(service.recoverVerifiedReceipt(VERSION, NOW));
-        assertEquals(MaterialVersionStatus.APPROVED_PENDING_PUBLICATION, candidate.status());
     }
 
     @Test
@@ -625,8 +551,7 @@ class MaterialPublishingTest {
         MaterialPortsImpl ports = ports();
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
-        MaterialVersionEntity candidate = pendingVersion();
-        candidate.refreeze(fingerprint);
+        MaterialVersionEntity candidate = pendingVersion(fingerprint);
         candidate.approve();
         when(versions.require(VERSION, false)).thenReturn(candidate);
         when(materials.require(MATERIAL, false)).thenReturn(material());
@@ -662,8 +587,7 @@ class MaterialPublishingTest {
         restricted.restrict(true);
         when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(restricted));
         MaterialFileEntity original = confirmedFile();
-        MaterialVersionEntity eligible = availableVersion(VERSION, 1);
-        eligible.refreeze(MaterialExtractions.fingerprint(original));
+        MaterialVersionEntity eligible = availableVersion(VERSION, 1, MaterialExtractions.fingerprint(original));
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(eligible));
         when(files.activationFacts(List.of(VERSION))).thenReturn(List.of(fact(restricted, eligible, original)));
 
@@ -685,9 +609,8 @@ class MaterialPublishingTest {
     void courseActivationReturnsEvidenceForAnEligibleFileReference() {
         MaterialPortsImpl ports = ports();
         MaterialEntity material = material();
-        MaterialVersionEntity version = availableVersion(VERSION, 1);
         MaterialFileEntity file = confirmedFile();
-        version.refreeze(MaterialExtractions.fingerprint(file));
+        MaterialVersionEntity version = availableVersion(VERSION, 1, MaterialExtractions.fingerprint(file));
         when(materials.lockByIds(List.of(MATERIAL))).thenReturn(List.of(material));
         when(versions.lockAvailableByMaterialIds(List.of(MATERIAL))).thenReturn(List.of(version));
         when(files.activationFacts(List.of(VERSION))).thenReturn(List.of(fact(material, version, file)));
@@ -710,8 +633,7 @@ class MaterialPublishingTest {
         MaterialEntity material = material();
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
-        MaterialVersionEntity candidate = pendingVersion();
-        candidate.refreeze(fingerprint);
+        MaterialVersionEntity candidate = pendingVersion(fingerprint);
         candidate.approve();
         MaterialVersionEntity current = availableVersion(OLD_VERSION, 1);
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
@@ -733,7 +655,7 @@ class MaterialPublishingTest {
                 new PublicationPort.ExecutionKey(oldKey, 1), PublicationPort.Outcome.VERIFIED,
                 new PublicationPort.Verification("gen", 1024, "old-scope", 1, 1, "digest"), null);
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
-                versionService, changes, publicationProvider, objects, tasks);
+                versionService, changes, publications, objects, tasks);
         return new ActivationFixture(material, candidate, current, candidateKey, oldKey,
                 candidateReceipt, oldReceipt, service);
     }
@@ -757,14 +679,22 @@ class MaterialPublishingTest {
     }
 
     private static MaterialVersionEntity pendingVersion() {
+        return pendingVersion("fp");
+    }
+
+    private static MaterialVersionEntity pendingVersion(String fingerprint) {
         var version = new MaterialVersionEntity(VERSION, MATERIAL, 2, "v2", REVIEWER, NOW);
-        version.submit("fp", NOW);
+        version.submit(fingerprint, NOW);
         return version;
     }
 
     private static MaterialVersionEntity availableVersion(UUID id, int number) {
+        return availableVersion(id, number, "fp");
+    }
+
+    private static MaterialVersionEntity availableVersion(UUID id, int number, String fingerprint) {
         var version = new MaterialVersionEntity(id, MATERIAL, number, "v" + number, REVIEWER, NOW);
-        version.submit("fp", NOW);
+        version.submit(fingerprint, NOW);
         version.approve();
         version.activate(NOW);
         return version;

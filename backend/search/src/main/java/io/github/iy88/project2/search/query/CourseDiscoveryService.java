@@ -10,10 +10,10 @@ import io.github.iy88.project2.search.query.SearchDtos.DiscoveryPage;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 public final class CourseDiscoveryService {
@@ -22,8 +22,8 @@ public final class CourseDiscoveryService {
     private final LearningPorts.CourseCounts counts;
 
     public CourseDiscoveryService(CoursePorts courses, LearningPorts.CourseCounts counts) {
-        this.courses = courses;
-        this.counts = counts;
+        this.courses = Objects.requireNonNull(courses, "courses");
+        this.counts = Objects.requireNonNull(counts, "counts");
     }
 
     public CategoryList categories() {
@@ -94,9 +94,6 @@ public final class CourseDiscoveryService {
     }
 
     private CoursePorts.BrowsePage page(UUID categoryId, int limit, String cursor) {
-        if (courses == null) {
-            throw new SearchExceptions.DiscoveryUnavailable();
-        }
         try {
             return courses.browse(new CoursePorts.BrowseFilter(categoryId, null, cursor, limit));
         } catch (RuntimeException failure) {
@@ -122,7 +119,7 @@ public final class CourseDiscoveryService {
     }
 
     private Map<UUID, Long> readCounts(List<CoursePorts.BrowseCourse> active) {
-        if (counts == null || active.isEmpty()) {
+        if (active.isEmpty()) {
             return Map.of();
         }
         try {
@@ -136,8 +133,7 @@ public final class CourseDiscoveryService {
             }
             return values;
         } catch (RuntimeException unavailable) {
-            // A missing statistic hides the number; it never becomes a zero.
-            return Map.of();
+            throw new SearchExceptions.DiscoveryUnavailable(unavailable);
         }
     }
 

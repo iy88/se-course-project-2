@@ -8,17 +8,41 @@ import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.contracts.course.ModelUsagePort.Outcome;
 import io.github.iy88.project2.contracts.course.ModelUsagePort.Purpose;
 import java.time.Instant;
-import java.util.List;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.hibernate.Session;
 import org.hibernate.cfg.Configuration;
+import org.hibernate.SessionFactory;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 
 class JpaModelCallRepositoryIT {
     private static final Instant FROM = Instant.parse("2026-12-01T15:00:00Z");
     private static final Instant TO = Instant.parse("2026-12-04T17:00:00Z");
+    private static SessionFactory factory;
+
+    @BeforeAll
+    static void startDatabase() {
+        String url = System.getenv("I02_PG_TEST_URL");
+        assumeTrue(url != null && url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/issue81_scope_it"));
+        var source = new PGSimpleDataSource();
+        source.setURL(url);
+        source.setUser(System.getenv("I02_PG_TEST_USERNAME"));
+        source.setPassword(System.getenv("I02_PG_TEST_PASSWORD"));
+        Flyway.configure().dataSource(source).load().migrate();
+        var config = new Configuration().addAnnotatedClass(ModelCallEntity.class);
+        config.getProperties().put("hibernate.connection.datasource", source);
+        factory = config.buildSessionFactory();
+    }
+
+    @AfterAll
+    static void stopDatabase() {
+        if (factory != null) {
+            factory.close();
+        }
+    }
 
     @Test
     void queriesStablePagesAndSeparatesUnsentFromFailedBillableCalls() {
@@ -190,16 +214,7 @@ class JpaModelCallRepositoryIT {
     }
 
     private static void withSession(SessionAction action) {
-        String url = System.getenv("I02_PG_TEST_URL");
-        assumeTrue(url != null && url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/issue81_scope_it"));
-        var source = new PGSimpleDataSource();
-        source.setURL(url);
-        source.setUser(System.getenv("I02_PG_TEST_USERNAME"));
-        source.setPassword(System.getenv("I02_PG_TEST_PASSWORD"));
-        Flyway.configure().dataSource(source).load().migrate();
-        var config = new Configuration().addAnnotatedClass(ModelCallEntity.class);
-        config.getProperties().put("hibernate.connection.datasource", source);
-        try (var factory = config.buildSessionFactory(); var session = factory.openSession()) {
+        try (var session = factory.openSession()) {
             var tx = session.beginTransaction();
             try {
                 action.run(session);
