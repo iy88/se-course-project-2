@@ -162,7 +162,7 @@ export function FeedbackPage({ feedbackId }: { feedbackId?: string } = {}) {
           key={feedbackId}
           feedbackId={feedbackId}
           targetLabel={selectedItem?.targetLabel}
-          pendingTransferRequest={selectedItem?.pendingTransferRequest ?? null}
+          pendingTransferRequest={selectedItem?.pendingTransferRequest}
         />
       ) : (
         <section className="panel">

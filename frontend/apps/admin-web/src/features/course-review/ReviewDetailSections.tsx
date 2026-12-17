@@ -4,8 +4,8 @@ import type { CourseReviewRequestView, FrozenCourseReviewDetails } from "./api";
 import { reviewStatusLabels, reviewTypeLabels, taxonomyStatusLabels } from "./labels";
 import { formatDateTime } from "../../labels";
 
-export function ReviewBackLink({ onBack }: { onBack?: () => void }) {
-  return onBack ? (
+export function ReviewBackLink({ onBack }: { onBack: () => void }) {
+  return (
     <button
       type="button"
       className="navigation-icon-link link-button"
@@ -15,15 +15,6 @@ export function ReviewBackLink({ onBack }: { onBack?: () => void }) {
     >
       <NavigationIcon name="back" />
     </button>
-  ) : (
-    <a
-      href="/course-review-requests"
-      className="navigation-icon-link link-button"
-      aria-label="返回"
-      title="返回"
-    >
-      <NavigationIcon name="back" />
-    </a>
   );
 }
 
@@ -189,7 +180,9 @@ export function PreviousSnapshotSection({
               >
                 {binding.targetType === "COURSE"
                   ? "课程级绑定"
-                  : `小节绑定（${binding.targetId ?? "未知"}）`}
+                  : binding.targetId === null
+                    ? "小节绑定（目标小节缺失）"
+                    : `小节绑定（${binding.targetId}）`}
                 ：{binding.materialName}
                 {binding.versionLabel ? `（${binding.versionLabel}）` : ""}
               </li>

@@ -112,8 +112,11 @@ export function useMaintenanceAction(identity: Identity | null) {
     onSuccess: (updated: CourseMaintenanceItem) => {
       if (identity) {
         queryClient.setQueryData(maintenanceDetailKey(identity, updated.itemId), updated);
+        void queryClient.invalidateQueries({ queryKey: maintenanceKey(identity, "list") });
+        void queryClient.invalidateQueries({
+          queryKey: maintenanceKey(identity, "history", updated.itemId),
+        });
       }
-      void queryClient.invalidateQueries({ queryKey: root });
     },
     onError: (failure) => {
       if (isConflict(failure)) {
@@ -156,11 +159,13 @@ export function useMaintenanceTargets(
     })),
     teachersLoading: needsTeachers && teachers.isPending,
     teachersError: teachers.isError,
+    teachersRetry: () => void teachers.refetch(),
     maintainers: (maintainers.data?.maintainers ?? []).map((entry) => ({
       accountId: entry.accountId,
       displayName: entry.displayName,
     })),
     maintainersLoading: needsMaintainers && maintainers.isPending,
     maintainersError: maintainers.isError,
+    maintainersRetry: () => void maintainers.refetch(),
   };
 }

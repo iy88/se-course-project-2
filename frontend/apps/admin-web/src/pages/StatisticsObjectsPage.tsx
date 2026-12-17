@@ -22,7 +22,6 @@ export function StatisticsObjectsPage() {
     selection.type,
     selection.selected,
     selection.courseContextId,
-    selection.setCourseContextId,
   );
   const view = useMemo(
     () =>

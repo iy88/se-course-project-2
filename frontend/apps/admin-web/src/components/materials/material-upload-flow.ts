@@ -118,11 +118,9 @@ async function uploadTicket(
       ...file,
       ...(item.fileId === undefined ? {} : { replaceFileId: item.fileId }),
     });
-    return {
-      ticket,
-      versionId: item.versionId,
-      materialId: context.materialId ?? item.materialId ?? "",
-    };
+    const materialId = context.materialId ?? item.materialId;
+    if (materialId === undefined) throw new Error("请先选择要上传新版本的资料。");
+    return { ticket, versionId: item.versionId, materialId };
   }
   if (context.materialId === undefined) throw new Error("请先选择要上传新版本的资料。");
   const created = await api.materials.createMaterialVersion(context.materialId, {

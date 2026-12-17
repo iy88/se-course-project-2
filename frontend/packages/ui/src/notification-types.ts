@@ -4,11 +4,8 @@ export type NotificationInboxItem = {
   subjectId: string;
   eventType: string;
   transferId?: string;
-  feedbackId?: string;
   summary: string;
-  reason: string;
   createdAt: string;
-  read: boolean;
   readAt: string | null;
 };
 

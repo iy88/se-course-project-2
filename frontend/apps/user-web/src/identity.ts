@@ -176,8 +176,9 @@ export function resolvePostLoginPath(identity: Identity, requested: string | und
     if (!canEnter(identity, target)) return "/forbidden";
     if (parseMaintenanceDetailPath(target) && queryIndex >= 0) {
       const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
-      if (params.has("transferId")) {
-        return `${target}?transferId=${encodeURIComponent(params.get("transferId") ?? "")}`;
+      const transferId = params.get("transferId");
+      if (transferId && resourceId.test(transferId)) {
+        return `${target}?transferId=${encodeURIComponent(transferId)}`;
       }
     }
     return target;

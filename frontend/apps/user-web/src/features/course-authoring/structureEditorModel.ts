@@ -243,6 +243,7 @@ export function useStructurePersistence({
       });
       onSaved(result.draftRevision);
       setChapters(fromView(result));
+      await onRefresh();
       setStatus("目录结构已保存。");
     } catch (failure) {
       if (isDraftConflict(failure)) {

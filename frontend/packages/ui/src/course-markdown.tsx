@@ -15,7 +15,7 @@ export interface CourseMarkdownProps {
   className?: string;
 }
 
-const materialPattern = /^::material\s*\{\s*ref\s*=\s*"([^"]+)"\s*\}$/u;
+const materialPattern = /^::material\{ref="([^"]+)"\}$/u;
 
 const displayModeLabels: Record<CourseDisplayMode, string> = {
   IMAGE: "图片",

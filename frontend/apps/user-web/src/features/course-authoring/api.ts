@@ -1,14 +1,12 @@
 import type { components } from "@project2/api-client";
 import { api } from "../../api";
 
-export type CourseAuthoringRow = components["schemas"]["CourseAuthoringRow"];
 export type CourseAuthoringPage = components["schemas"]["CourseAuthoringPage"];
 export type CourseDraftView = components["schemas"]["CourseDraftView"];
 export type CourseDraftRevision = components["schemas"]["CourseDraftRevision"];
 export type CourseDraftStructureView = components["schemas"]["CourseDraftStructureView"];
 export type CourseDraftStructureUpdate = components["schemas"]["CourseDraftStructureUpdate"];
 export type CourseDraftChapterInput = components["schemas"]["CourseDraftChapterInput"];
-export type CourseDraftSectionInput = components["schemas"]["CourseDraftSectionInput"];
 export type CourseDraftBindingView = components["schemas"]["CourseDraftBindingView"];
 export type CourseDraftBindingsUpdate = components["schemas"]["CourseDraftBindingsUpdate"];
 export type CourseDraftSectionBody = components["schemas"]["CourseDraftSectionBody"];
@@ -17,8 +15,6 @@ export type CourseDraftTaxonomyUpdate = components["schemas"]["CourseDraftTaxono
 export type CourseTaxonomyEntry = components["schemas"]["CourseTaxonomyEntry"];
 export type CourseTaxonomyEntryPage = components["schemas"]["CourseTaxonomyEntryPage"];
 export type CourseTaxonomyTarget = components["schemas"]["CourseTaxonomyTarget"];
-export type CourseTaxonomyCreateInput = components["schemas"]["CourseTaxonomyCreateInput"];
-export type CourseTaxonomyRenameInput = components["schemas"]["CourseTaxonomyRenameInput"];
 export type CourseReviewRequestView = components["schemas"]["CourseReviewRequestView"];
 export type CourseReviewSubmission = components["schemas"]["CourseReviewSubmission"];
 export type CourseOfflineSubmission = components["schemas"]["CourseOfflineSubmission"];

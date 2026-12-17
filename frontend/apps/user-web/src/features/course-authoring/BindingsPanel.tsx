@@ -23,7 +23,9 @@ function BindingRow({
         <p className="muted">
           {binding.targetType === "COURSE"
             ? "课程级绑定"
-            : `小节绑定：${sectionTitles.get(binding.targetId ?? "") ?? binding.targetId ?? "未知小节"}`}
+            : binding.targetId === null
+              ? "小节绑定：目标小节缺失"
+              : `小节绑定：${sectionTitles.get(binding.targetId) ?? binding.targetId}`}
           {" · "}
           {binding.materialOpenable ? "资料可打开" : "资料当前不可用"}
         </p>

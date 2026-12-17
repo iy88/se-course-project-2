@@ -3,6 +3,17 @@ export type MaintenanceAccount = {
   displayName: string;
 };
 
+export type MaintenanceActionName =
+  | "CLAIM"
+  | "ASSIGN_FALLBACK"
+  | "REQUEST_TRANSFER"
+  | "ACCEPT_TRANSFER"
+  | "REJECT_TRANSFER"
+  | "WITHDRAW_TRANSFER"
+  | "RETURN_TO_POOL"
+  | "UPDATE_PROGRESS"
+  | "COMPLETE";
+
 export type MaintenanceTransfer = {
   transferId: string;
   targetAccountId: string;
@@ -15,14 +26,14 @@ export type MaintenanceItem = {
   courseName: string;
   sourceReviewRequestId: string;
   requirement: string;
-  disposition?: "SHARED_POOL" | "ADMIN_PENDING" | "ASSIGNED" | null;
+  disposition: "SHARED_POOL" | "ADMIN_PENDING" | "ASSIGNED";
   status: "OPEN" | "CLOSED";
   assignee?: MaintenanceAccount | null;
   revision: number;
   progress?: string | null;
   conclusion?: string | null;
   pendingTransfer?: MaintenanceTransfer | null;
-  allowedActions: readonly string[];
+  allowedActions: readonly MaintenanceActionName[];
   createdAt: string;
   updatedAt: string;
   closedAt?: string | null;
@@ -31,7 +42,7 @@ export type MaintenanceItem = {
 export type MaintenanceEvent = {
   seq: number;
   occurredAt: string;
-  actorType: string;
+  actorType: "USER" | "SYSTEM";
   actor?: MaintenanceAccount | null;
   action: string;
   fromAssignee?: MaintenanceAccount | null;

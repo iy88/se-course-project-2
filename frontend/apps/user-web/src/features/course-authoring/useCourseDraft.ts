@@ -2,11 +2,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { courseAuthoringApi } from "./api";
 
+function draftQueryKey(courseId: string) {
+  return ["protected", "course-authoring", "draft", courseId] as const;
+}
+
 /** Loads one course draft and keeps the displayed revision aligned with saves and refreshes. */
 export function useCourseDraft(courseId: string) {
   const queryClient = useQueryClient();
   const draftQuery = useQuery({
-    queryKey: ["protected", "course-authoring", "draft", courseId],
+    queryKey: draftQueryKey(courseId),
     queryFn: () => courseAuthoringApi.getDraft(courseId),
     retry: false,
   });
@@ -32,7 +36,9 @@ export function useCourseDraft(courseId: string) {
 
   function saved(nextRevision: number) {
     setRevisionState({ courseId, revision: nextRevision });
-    void queryClient.invalidateQueries({ queryKey: ["protected", "course-authoring"] });
+    // Callers that need the refreshed draft await refreshDraft; other callers leave it stale so the
+    // next mount fetches it once instead of refetching unrelated course-authoring queries now.
+    void queryClient.invalidateQueries({ queryKey: draftQueryKey(courseId), refetchType: "none" });
   }
 
   return { draftQuery, revision, refreshDraft, saved };

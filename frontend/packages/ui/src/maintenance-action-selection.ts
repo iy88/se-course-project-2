@@ -26,8 +26,11 @@ function matchesOriginalTransfer(
 ): boolean {
   if (!transferScoped) return true;
   const pending = item.pendingTransfer ?? null;
-  const original = typeof originalTransferId === "string" ? originalTransferId : undefined;
-  return original !== undefined && uuidPattern.test(original) && pending?.transferId === original;
+  return (
+    originalTransferId !== undefined &&
+    uuidPattern.test(originalTransferId) &&
+    pending?.transferId === originalTransferId
+  );
 }
 
 export function selectMaintenanceActions(
@@ -35,19 +38,16 @@ export function selectMaintenanceActions(
   transferScoped: boolean,
   originalTransferId: string | undefined,
 ): MaintenanceActionSelection {
-  const allowed = (action: string) => item.allowedActions.includes(action);
+  const allowed = (action: MaintenanceItem["allowedActions"][number]) =>
+    item.allowedActions.includes(action);
   const pending = item.pendingTransfer ?? null;
   const matchesOriginal = matchesOriginalTransfer(item, transferScoped, originalTransferId);
   const respondsToTransfer = pending !== null && matchesOriginal;
   const showAccept = allowed("ACCEPT_TRANSFER") && respondsToTransfer;
   const showReject = allowed("REJECT_TRANSFER") && respondsToTransfer;
-  const original = typeof originalTransferId === "string" ? originalTransferId : undefined;
-  const currentTransferId = transferScoped ? original : pending?.transferId;
+  const currentTransferId = transferScoped ? originalTransferId : pending?.transferId;
   const showWithdraw =
-    allowed("WITHDRAW_TRANSFER") &&
-    respondsToTransfer &&
-    typeof currentTransferId === "string" &&
-    currentTransferId !== "";
+    allowed("WITHDRAW_TRANSFER") && respondsToTransfer && currentTransferId !== undefined;
   const showRequest = allowed("REQUEST_TRANSFER");
   const showClaim = allowed("CLAIM");
   const showAssign = allowed("ASSIGN_FALLBACK");

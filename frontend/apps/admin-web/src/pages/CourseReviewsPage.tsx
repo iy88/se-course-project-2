@@ -27,7 +27,7 @@ function selectFilter<T extends string>(
     : undefined;
 }
 
-export type CourseReviewSearch = {
+type CourseReviewSearch = {
   page: number;
   size: number;
   type?: CourseReviewType;
@@ -74,31 +74,19 @@ function ReviewFilters({
   );
 }
 
-function CourseNameCell({ request }: { request: CourseReviewRequestView }) {
-  const detail = useQuery({
-    queryKey: protectedQueryKey("course-review-requests", "detail", request.requestId),
-    queryFn: () => courseReviewApi.detail(request.requestId),
-    retry: false,
-  });
-  if (detail.isPending) return <span className="muted">正在加载课程名称…</span>;
-  if (detail.isError) return <span title={request.courseId}>课程信息不可用</span>;
-  const name = detail.data.candidate?.content.name ?? detail.data.previous?.content.name;
-  return <span>{name ?? "课程名称不可用"}</span>;
-}
-
 function ReviewTable({
   items,
   onOpenRequest,
 }: {
   items: CourseReviewRequestView[];
-  onOpenRequest?: (requestId: string) => void;
+  onOpenRequest: (requestId: string) => void;
 }) {
   return (
     <div className="table-scroll" role="region" aria-label="课程审核申请列表" tabIndex={0}>
       <table className="table">
         <thead>
           <tr>
-            <th scope="col">课程</th>
+            <th scope="col">课程 ID</th>
             <th scope="col">类型</th>
             <th scope="col">状态</th>
             <th scope="col">申请人</th>
@@ -111,7 +99,7 @@ function ReviewTable({
           {items.map((request) => (
             <tr key={request.requestId}>
               <td>
-                <CourseNameCell request={request} />
+                <span title={request.courseId}>{request.courseId}</span>
               </td>
               <td>{reviewTypeLabels[request.type]}</td>
               <td>{reviewStatusLabels[request.status]}</td>
@@ -119,19 +107,13 @@ function ReviewTable({
               <td>{request.targetRevision ?? "—"}</td>
               <td>{formatDateTime(request.submittedAt)}</td>
               <td>
-                {onOpenRequest ? (
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() => onOpenRequest(request.requestId)}
-                  >
-                    详情
-                  </button>
-                ) : (
-                  <a className="link-button" href={`/course-review-requests/${request.requestId}`}>
-                    详情
-                  </a>
-                )}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => onOpenRequest(request.requestId)}
+                >
+                  详情
+                </button>
               </td>
             </tr>
           ))}
@@ -148,7 +130,7 @@ function ReviewResults({
   onSize,
 }: {
   data: CourseReviewQueuePage;
-  onOpenRequest?: (requestId: string) => void;
+  onOpenRequest: (requestId: string) => void;
   onPage: (page: number) => void;
   onSize: (size: number) => void;
 }) {
@@ -168,18 +150,11 @@ function ReviewResults({
 }
 
 export function CourseReviewsPage({
-  initialSearch,
   onOpenRequest,
 }: {
-  initialSearch?: Partial<CourseReviewSearch>;
-  onOpenRequest?: (requestId: string) => void;
-} = {}) {
-  const [search, setSearch] = useState<CourseReviewSearch>({
-    page: initialSearch?.page ?? 1,
-    size: initialSearch?.size ?? 20,
-    ...(initialSearch?.type ? { type: initialSearch.type } : {}),
-    ...(initialSearch?.status ? { status: initialSearch.status } : {}),
-  });
+  onOpenRequest: (requestId: string) => void;
+}) {
+  const [search, setSearch] = useState<CourseReviewSearch>({ page: 1, size: 20 });
   const reviews = useQuery({
     queryKey: protectedQueryKey("course-review-requests", "list", search),
     queryFn: () =>

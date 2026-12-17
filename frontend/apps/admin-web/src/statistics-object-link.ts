@@ -1,11 +1,8 @@
-import type { StatisticsObjectType } from "./api";
-
-export type StatisticsObjectTarget = {
-  objectType: StatisticsObjectType;
-  objectId: string;
-  /** Required to resolve a section's course detail; optional context for a material. */
-  courseId?: string;
-};
+export type StatisticsObjectTarget =
+  | { objectType: "course"; objectId: string }
+  | { objectType: "section"; objectId: string; courseId: string }
+  /** Optional course context for a material. */
+  | { objectType: "material"; objectId: string; courseId?: string };
 
 /** Entry link from a real course, section or material detail into the object statistics page. */
 export function objectStatisticsHref(target: StatisticsObjectTarget): string {
@@ -13,7 +10,7 @@ export function objectStatisticsHref(target: StatisticsObjectTarget): string {
     objectType: target.objectType,
     objectId: target.objectId,
   });
-  if (target.courseId !== undefined && target.objectType !== "course") {
+  if (target.objectType !== "course" && target.courseId !== undefined) {
     params.set("courseId", target.courseId);
   }
   return `/statistics/objects?${params.toString()}`;

@@ -76,16 +76,18 @@ export function MaterialsPage() {
     keyword: search.keyword,
     versionStatus: search.versionStatus,
   };
-  const workbench = useManagedMaterials(filters, revision);
-  const management = useMaterialManagement(search.material);
+  const needsRows = search.section !== "review";
+  const workbench = useManagedMaterials(filters, revision, needsRows);
+  const management = useMaterialManagement(search.material, search.section === "workbench");
   const rows = workbench.data?.items ?? [];
 
   const go = (next: Partial<MaterialSearch>) =>
     void navigate({ to: "/materials", search: toSearch({ ...search, ...next }) });
   const refresh = () => {
     setRevision((current) => current + 1);
-    void workbench.refetch();
-    if (search.material !== undefined) void management.refetch();
+    if (search.section === "workbench" && search.material !== undefined) {
+      void management.refetch();
+    }
   };
 
   return (

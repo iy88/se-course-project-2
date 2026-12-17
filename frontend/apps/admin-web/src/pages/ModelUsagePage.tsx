@@ -20,8 +20,8 @@ function ModelUsageDailySection({
   filters: ModelUsageFilters;
   requestRevision: number;
 }) {
-  const daily = useModelUsageDaily(filters, requestRevision);
   const widthDays = (Date.parse(filters.to) - Date.parse(filters.from)) / 86_400_000;
+  const daily = useModelUsageDaily(filters, requestRevision, widthDays <= chartWindowDays);
   if (widthDays > chartWindowDays) {
     return (
       <section className="panel">

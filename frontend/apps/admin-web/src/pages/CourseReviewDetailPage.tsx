@@ -22,7 +22,7 @@ export function CourseReviewDetailPage({
   onBack,
 }: {
   requestId: string;
-  onBack?: () => void;
+  onBack: () => void;
 }) {
   const detail = useQuery({
     queryKey: protectedQueryKey("course-review-requests", "detail", requestId),
@@ -54,8 +54,7 @@ export function CourseReviewDetailPage({
   const value = detail.data;
   const request = value.request;
   const diff = computeReviewDiff(value);
-  const courseName =
-    value.candidate?.content.name ?? value.previous?.content.name ?? "课程名称不可用";
+  const courseName = value.candidate?.content.name ?? value.previous?.content.name;
   return (
     <section className="panel">
       <div className="panel-heading">
@@ -71,7 +70,6 @@ export function CourseReviewDetailPage({
       <DecisionForm
         key={`${request.requestId}-${request.status}-${request.targetRevision ?? ""}`}
         request={request}
-        onDecided={() => undefined}
       />
     </section>
   );

@@ -37,7 +37,7 @@ function formatDateTime(value: string): string {
 }
 
 function isRead(notification: NotificationInboxItem): boolean {
-  return notification.readAt !== null || notification.read;
+  return notification.readAt !== null;
 }
 
 export function NotificationEmpty({
@@ -128,7 +128,7 @@ function NotificationRow({
         <input
           type="checkbox"
           className="notification-select"
-          aria-label={`选择通知：${notification.summary || notification.reason}`}
+          aria-label={`选择通知：${notification.summary}`}
           checked={selection.checked}
           disabled={selection.disabled}
           onChange={selection.toggle}
@@ -156,7 +156,7 @@ function NotificationRow({
             </button>
           )}
         </div>
-        <p className="notification-summary">{notification.summary || notification.reason}</p>
+        <p className="notification-summary">{notification.summary}</p>
         {sourceLabel ? (
           <div className="notification-actions">
             <button

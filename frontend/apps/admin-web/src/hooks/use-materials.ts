@@ -1,10 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type {
-  MaterialManagementView,
-  MaterialVersionStatus,
-  MaterialWorkbenchPage,
-  MaterialTakedownImpact,
-} from "@project2/api-client/material";
+import type { MaterialManagementView, MaterialVersionStatus } from "@project2/api-client/material";
 import { api } from "../api";
 import { protectedQueryKey } from "../identity";
 
@@ -21,12 +16,14 @@ export const materialKeys = {
   reviewQueue: (filters: MaterialListFilters) =>
     protectedQueryKey("materials", "review-queue", filters),
   management: (materialId: string) => protectedQueryKey("materials", "management", materialId),
-  impact: (materialId: string, requestId: string) =>
-    protectedQueryKey("materials", "impact", materialId, requestId),
 };
 
 /** The workbench only lists what the caller maintains, or everything for an administrator. */
-export function useManagedMaterials(filters: MaterialListFilters, requestRevision = 0) {
+export function useManagedMaterials(
+  filters: MaterialListFilters,
+  requestRevision = 0,
+  enabled = true,
+) {
   return useQuery({
     queryKey: [...materialKeys.workbench(filters), requestRevision],
     queryFn: () =>
@@ -36,6 +33,7 @@ export function useManagedMaterials(filters: MaterialListFilters, requestRevisio
         filters.keyword,
         filters.versionStatus,
       ),
+    enabled,
     placeholderData: (previousData) => previousData,
     retry: false,
   });
@@ -64,27 +62,11 @@ export function useMaterialReviewQueue(filters: MaterialListFilters, requestRevi
  * The management view is the only source of the maintainer, the versions and the open takedown
  * request; the workbench row cannot answer them.
  */
-export function useMaterialManagement(materialId: string | undefined) {
+export function useMaterialManagement(materialId: string | undefined, enabled = true) {
   return useQuery<MaterialManagementView>({
     queryKey: materialKeys.management(materialId ?? ""),
     queryFn: () => api.materials.getMaterialManagement(materialId ?? ""),
-    enabled: materialId !== undefined,
+    enabled: enabled && materialId !== undefined,
     retry: false,
   });
 }
-
-/** Impact is recalculated per read and never cached by the server, so the key includes both IDs. */
-export function useMaterialTakedownImpact(
-  materialId: string | undefined,
-  requestId: string | undefined,
-) {
-  return useQuery<MaterialTakedownImpact>({
-    queryKey: materialKeys.impact(materialId ?? "", requestId ?? ""),
-    queryFn: () => api.materials.getMaterialTakedownImpact(materialId ?? "", requestId ?? ""),
-    enabled: materialId !== undefined && requestId !== undefined,
-    staleTime: 0,
-    retry: false,
-  });
-}
-
-export type MaterialPage = MaterialWorkbenchPage;

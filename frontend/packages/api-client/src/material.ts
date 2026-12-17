@@ -7,10 +7,8 @@ export type MaterialVersionStatus = Schemas["MaterialVersionStatus"];
 export type MaterialWorkbenchRow = Schemas["MaterialWorkbenchRow"];
 export type MaterialWorkbenchPage = Schemas["MaterialWorkbenchPage"];
 export type PickerMaterialRow = Schemas["PickerMaterialRow"];
-export type PickerMaterialPage = Schemas["PickerMaterialPage"];
 export type MaterialManagementVersion = Schemas["MaterialManagementVersion"];
 export type MaterialManagementView = Schemas["MaterialManagementView"];
-export type MaterialFileView = Schemas["MaterialFileView"];
 export type MaterialVersionView = Schemas["MaterialVersionView"];
 export type MaterialVersionCreated = Schemas["MaterialVersionCreated"];
 export type MaterialCreated = Schemas["MaterialCreated"];
@@ -26,13 +24,11 @@ export type MaterialTakedownDecided = Schemas["MaterialTakedownDecided"];
 export type PublicationRetryAccepted = Schemas["PublicationRetryAccepted"];
 export type MaterialOpenTakedown = Schemas["MaterialOpenTakedown"];
 
-export type MaterialFileInput = Schemas["MaterialFileInput"];
 export type MaterialCreateBody = Schemas["MaterialCreateRequest"];
 export type MaterialVersionCreateBody = Schemas["MaterialVersionCreateRequest"];
 export type MaterialFileReplacementBody = Schemas["MaterialFileReplacement"];
 export type ConfirmMaterialUploadBody = Schemas["ConfirmMaterialUploadRequest"];
 export type MaterialSubmitBody = Schemas["MaterialSubmitRequest"];
-export type MaterialWithdrawalBody = Schemas["MaterialWithdrawalRequest"];
 export type MaterialReviewDecisionBody = Schemas["MaterialReviewDecision"];
 export type MaterialMaintainerChangeBody = Schemas["MaterialMaintainerChange"];
 export type MaterialRestrictionBody = Schemas["MaterialRestrictionUpdate"];
@@ -90,36 +86,6 @@ function materialQueryMethods(request: MaterialRequest) {
       }),
     getMaterialManagement: (materialId: string) =>
       request<MaterialManagementView>(`${materials}/${resourceId(materialId)}/management`),
-    /**
-     * Confirmed logical files a course draft may bind. The course slice verifies the current editor
-     * and draft revision before this projection is returned, and no physical version or signature
-     * is exposed.
-     */
-    listBindableDraftMaterials: (
-      courseId: string,
-      contentId: string,
-      draftRevision: number,
-      keyword?: string,
-      page?: number,
-      size?: number,
-    ) => {
-      if (!Number.isSafeInteger(draftRevision) || draftRevision < 0) {
-        throw new TypeError("Expected a non-negative draft revision.");
-      }
-      const trimmed = keyword?.trim();
-      return request<PickerMaterialPage>(
-        `/courses/${resourceId(courseId)}/draft/material-options`,
-        {
-          query: {
-            contentId: resourceId(contentId),
-            draftRevision,
-            ...(trimmed === undefined || trimmed === "" ? {} : { keyword: trimmed }),
-            ...(page === undefined ? {} : { page }),
-            ...(size === undefined ? {} : { size }),
-          },
-        },
-      );
-    },
   };
 }
 
@@ -160,11 +126,6 @@ function materialAuthoringMethods(request: MaterialRequest) {
         ...(body === undefined ? {} : { body }),
         ...idempotencyHeader(idempotencyKey),
       }),
-    withdrawMaterialVersion: (versionId: string, body?: MaterialWithdrawalBody) =>
-      request<MaterialVersionView>(`${versions}/${resourceId(versionId)}/withdraw`, {
-        method: "POST",
-        ...(body === undefined ? {} : { body }),
-      }),
   };
 }
 
@@ -186,10 +147,6 @@ function materialReviewMethods(request: MaterialRequest) {
       request<MaterialRestrictionView>(`${materials}/${resourceId(materialId)}/restriction`, {
         method: "PUT",
         body,
-      }),
-    getMaterialExtraction: (materialId: string, versionId: string) =>
-      request<MaterialExtractionView>(`${materials}/${resourceId(materialId)}/extraction`, {
-        query: { versionId: resourceId(versionId) },
       }),
     /**
      * A retry answers 202 with a fresh attempt, or 200 with the current extraction when it is
@@ -261,8 +218,6 @@ export function materialMethods(request: MaterialRequest) {
     ...materialTakedownMethods(request),
   };
 }
-
-export type MaterialMethods = ReturnType<typeof materialMethods>;
 
 export type MaterialObjectUploadResult = {
   /** Storage response status when one arrived; absent for network errors and idle aborts. */

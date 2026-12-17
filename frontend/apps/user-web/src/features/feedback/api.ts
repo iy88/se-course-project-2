@@ -1,15 +1,14 @@
-import type { components } from "@project2/api-client";
+import type { components, FeedbackDetail } from "@project2/api-client";
 import { api } from "../../api";
 
 type Schemas = components["schemas"];
 
 export type FeedbackListItem = Schemas["FeedbackListItem"];
-export type FeedbackUserPage = Schemas["FeedbackUserPage"];
-export type FeedbackDetail = Schemas["FeedbackDetail"];
+type FeedbackUserPage = Schemas["FeedbackUserPage"];
+export type { FeedbackDetail, FeedbackDispute } from "@project2/api-client";
 export type FeedbackDisputeRequest = Schemas["FeedbackDisputeRequest"];
-export type FeedbackDisputed = Schemas["FeedbackDisputed"];
+type FeedbackDisputed = Schemas["FeedbackDisputed"];
 export type FeedbackStage = FeedbackListItem["stage"];
-export type FeedbackTargetType = FeedbackListItem["targetType"];
 
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 

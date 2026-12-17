@@ -49,7 +49,8 @@ export function useTakedownImpact(
       if (changedImpact(error)) {
         setStale(true);
         setConfirmed(false);
-        await refresh().catch(() => undefined);
+        setImpact(undefined);
+        await refresh();
       }
       throw new FormProblem(describe(error));
     }

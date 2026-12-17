@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { MaintenanceActionRunner } from "./maintenance-action-controller";
 import {
-  accountIdFromInput,
   assignFallbackActionBody,
   completeActionBody,
   requestTransferActionBody,
@@ -16,26 +15,28 @@ export type MaintenanceTargetOptions = {
   teachers?: readonly MaintenanceAccountOption[];
   teachersLoading?: boolean;
   teachersError?: boolean;
+  teachersRetry?: () => void;
   maintainers?: readonly MaintenanceAccountOption[];
   maintainersLoading?: boolean;
   maintainersError?: boolean;
+  maintainersRetry?: () => void;
 };
 
 function TargetPicker({
   selectLabel,
-  inputLabel,
   options,
   loading,
   loadFailed,
+  retry,
   value,
   onChange,
   disabled,
 }: {
   selectLabel: string;
-  inputLabel: string;
   options: readonly MaintenanceAccountOption[];
   loading?: boolean;
   loadFailed?: boolean;
+  retry?: () => void;
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
@@ -47,37 +48,32 @@ function TargetPicker({
       </p>
     );
   }
-  if (options.length > 0) {
+  if (loadFailed) {
     return (
-      <label className="field">
-        <span>{selectLabel}</span>
-        <select
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          disabled={disabled}
-        >
-          <option value="">请选择</option>
-          {options.map((option) => (
-            <option key={option.accountId} value={option.accountId}>
-              {option.displayName}（{option.accountId}）
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="notice notice-error" role="alert">
+        <span>可选账号列表加载失败。</span>
+        {retry ? (
+          <button type="button" className="link-button" onClick={retry}>
+            重试
+          </button>
+        ) : null}
+      </div>
     );
+  }
+  if (options.length === 0) {
+    return <p className="panel-hint">暂无可选账号。</p>;
   }
   return (
     <label className="field">
-      <span>{inputLabel}</span>
-      <input
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        disabled={disabled}
-        placeholder="输入账号 UUID"
-      />
-      {loadFailed ? (
-        <span className="panel-hint">可选账号列表暂不可用，请填写账号 ID。</span>
-      ) : null}
+      <span>{selectLabel}</span>
+      <select value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled}>
+        <option value="">请选择</option>
+        {options.map((option) => (
+          <option key={option.accountId} value={option.accountId}>
+            {option.displayName}（{option.accountId}）
+          </option>
+        ))}
+      </select>
     </label>
   );
 }
@@ -85,10 +81,10 @@ function TargetPicker({
 function TargetActionForm({
   heading,
   selectLabel,
-  inputLabel,
   options,
   loading,
   loadFailed,
+  retry,
   value,
   onChange,
   disabled,
@@ -99,10 +95,10 @@ function TargetActionForm({
 }: {
   heading: string;
   selectLabel: string;
-  inputLabel: string;
   options: readonly MaintenanceAccountOption[];
   loading?: boolean;
   loadFailed?: boolean;
+  retry?: () => void;
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
@@ -111,8 +107,11 @@ function TargetActionForm({
   busyLabel: string;
   onSubmit: () => void;
 }) {
+  const unavailable = disabled || loading === true || loadFailed === true || options.length === 0;
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (unavailable) return;
     onSubmit();
   }
   return (
@@ -120,16 +119,16 @@ function TargetActionForm({
       <h4>{heading}</h4>
       <TargetPicker
         selectLabel={selectLabel}
-        inputLabel={inputLabel}
         options={options}
         loading={loading}
         loadFailed={loadFailed}
+        retry={retry}
         value={value}
         onChange={onChange}
         disabled={disabled}
       />
       <div className="actions">
-        <button type="submit" className="button" disabled={disabled}>
+        <button type="submit" className="button" disabled={unavailable}>
           {submitting ? busyLabel : idleLabel}
         </button>
       </div>
@@ -198,15 +197,12 @@ export function AssignActionForm({
   const options = targets?.teachers ?? [];
 
   function submit() {
-    const accountId = accountIdFromInput(target);
-    if (!accountId) {
-      runner.setError("请选择或填写有效的教师账号 ID。");
+    if (target === "") {
+      runner.setError("请选择指派教师。");
       return;
     }
-    void runner.runAction(
-      "ASSIGN_FALLBACK",
-      assignFallbackActionBody(item.revision, accountId),
-      () => setTarget(""),
+    void runner.runAction("ASSIGN_FALLBACK", assignFallbackActionBody(item.revision, target), () =>
+      setTarget(""),
     );
   }
 
@@ -214,10 +210,10 @@ export function AssignActionForm({
     <TargetActionForm
       heading="管理员指派"
       selectLabel="指派教师"
-      inputLabel="目标教师账号 ID"
       options={options}
       loading={targets?.teachersLoading}
       loadFailed={targets?.teachersError}
+      retry={targets?.teachersRetry}
       value={target}
       onChange={setTarget}
       disabled={runner.disabled}
@@ -316,14 +312,13 @@ export function TransferRequestForm({
   );
 
   function submit() {
-    const accountId = accountIdFromInput(target);
-    if (!accountId) {
-      runner.setError("请选择或填写有效的维护人账号 ID。");
+    if (target === "") {
+      runner.setError("请选择目标维护人。");
       return;
     }
     void runner.runAction(
       "REQUEST_TRANSFER",
-      requestTransferActionBody(item.revision, accountId),
+      requestTransferActionBody(item.revision, target),
       () => setTarget(""),
     );
   }
@@ -332,10 +327,10 @@ export function TransferRequestForm({
     <TargetActionForm
       heading="指定移交"
       selectLabel="目标维护人"
-      inputLabel="目标维护人账号 ID"
       options={maintainers}
       loading={targets?.maintainersLoading}
       loadFailed={targets?.maintainersError}
+      retry={targets?.maintainersRetry}
       value={target}
       onChange={setTarget}
       disabled={runner.disabled}

@@ -77,6 +77,7 @@ export function MetadataEditor({
         draftRevision: revision,
       });
       onSaved(result.draftRevision);
+      await onRefresh();
       setStatus("课程信息已保存。");
     } catch (failure) {
       if (isDraftConflict(failure)) {

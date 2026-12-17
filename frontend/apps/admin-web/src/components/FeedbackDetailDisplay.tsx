@@ -1,5 +1,5 @@
 import { NavigationIcon } from "@project2/ui/shell";
-import { ApiError } from "@project2/api-client";
+import { ApiError, type FeedbackDispute } from "@project2/api-client";
 import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import type { FeedbackDetail, FeedbackInboxItem } from "../api";
@@ -24,8 +24,8 @@ function row(label: string, value: ReactNode) {
   );
 }
 
-function disputesOf(detail: FeedbackDetail): unknown[] {
-  return "disputes" in detail ? detail.disputes : [];
+function disputesOf(detail: FeedbackDetail): readonly FeedbackDispute[] | undefined {
+  return "disputes" in detail ? detail.disputes : undefined;
 }
 
 function targetVersionOf(detail: FeedbackDetail): string | undefined {
@@ -45,17 +45,10 @@ function versionText(version: { versionId: string; versionNote?: string } | null
   return version.versionNote ? `${version.versionId}（${version.versionNote}）` : version.versionId;
 }
 
-function disputeFacts(entry: unknown, index: number): { title: string; details: string[] } {
-  const title = `异议 ${index + 1}`;
-  if (typeof entry !== "object" || entry === null) return { title, details: [] };
-  const record = entry as Record<string, unknown>;
-  const text = (key: string) => (typeof record[key] === "string" ? record[key] : undefined);
-  const reason = text("reason");
-  const recordedAt =
-    text("recordedAt") ?? text("createdAt") ?? text("submittedAt") ?? text("disputedAt");
+function disputeFacts(entry: FeedbackDispute): { title: string; details: string[] } {
   return {
-    title: reason ?? title,
-    details: recordedAt ? [`记录时间 ${formatDateTime(recordedAt)}`] : [],
+    title: entry.reason,
+    details: [`记录时间 ${formatDateTime(entry.disputedAt)}`],
   };
 }
 
@@ -137,7 +130,7 @@ export function FeedbackFacts({
     <dl className="detail">
       {row("反馈编号", detail.feedbackId)}
       {row("目标", targetLabel ?? "未知")}
-      {row("目标类型", detail.targetType ? feedbackTargetLabel(detail.targetType) : "未知")}
+      {row("目标类型", feedbackTargetLabel(detail.targetType))}
       {row("反馈类型", feedbackTypeLabel(detail.type))}
       {row("阶段", feedbackStageLabel(detail.stage))}
       {row(
@@ -153,11 +146,13 @@ export function FeedbackFacts({
       {row("转派原因", detail.transferReason ?? "无")}
       {row(
         "待处理转派申请",
-        pendingTransferRequest
-          ? `${pendingTransferRequest.requestedBy.name} 于 ${formatDateTime(
-              pendingTransferRequest.requestedAt,
-            )} 申请：${pendingTransferRequest.reason}`
-          : "无",
+        pendingTransferRequest === undefined
+          ? "未知（请从反馈列表打开该反馈）"
+          : pendingTransferRequest === null
+            ? "无"
+            : `${pendingTransferRequest.requestedBy.name} 于 ${formatDateTime(
+                pendingTransferRequest.requestedAt,
+              )} 申请：${pendingTransferRequest.reason}`,
       )}
     </dl>
   );
@@ -165,10 +160,11 @@ export function FeedbackFacts({
 
 export function FeedbackHistorySection({ detail }: { detail: FeedbackDetail }) {
   const disputes = disputesOf(detail);
+  const hasHistory = detail.conclusion !== null || (disputes?.length ?? 0) > 0;
   return (
     <section className="feedback-section">
       <h3>处理历史</h3>
-      {detail.conclusion || disputes.length ? (
+      {hasHistory ? (
         <ol className="history-timeline" role="list">
           {detail.conclusion ? (
             <li className="history-timeline-entry">
@@ -185,7 +181,7 @@ export function FeedbackHistorySection({ detail }: { detail: FeedbackDetail }) {
               </dl>
             </li>
           ) : null}
-          {disputes.length > 0 ? (
+          {disputes !== undefined && disputes.length > 0 ? (
             <li className="history-timeline-entry">
               <strong>异议记录</strong>
               <p>已有 {disputes.length} 条异议记录。</p>
@@ -193,7 +189,9 @@ export function FeedbackHistorySection({ detail }: { detail: FeedbackDetail }) {
           ) : null}
         </ol>
       ) : (
-        <p className="panel-hint">暂无处理记录。</p>
+        <p className="panel-hint">
+          {disputes === undefined ? "当前详情未提供异议记录。" : "暂无处理记录。"}
+        </p>
       )}
     </section>
   );
@@ -254,17 +252,23 @@ export function DisputeSection({ detail }: { detail: FeedbackDetail }) {
           aria-expanded={open}
           onClick={() => setOpen((current) => !current)}
         >
-          {open ? "收起异议" : `查看异议（${disputes.length}）`}
+          {open
+            ? "收起异议"
+            : disputes === undefined
+              ? "查看异议"
+              : `查看异议（${disputes.length}）`}
         </button>
       </div>
       {open ? (
-        disputes.length === 0 ? (
+        disputes === undefined ? (
+          <p className="panel-hint">当前详情未提供异议记录。</p>
+        ) : disputes.length === 0 ? (
           <p className="panel-hint">该反馈暂无异议。</p>
         ) : (
           <>
             <ul className="history-list">
               {disputes.map((entry, index) => {
-                const facts = disputeFacts(entry, index);
+                const facts = disputeFacts(entry);
                 return (
                   <li key={index}>
                     <strong>{facts.title}</strong>

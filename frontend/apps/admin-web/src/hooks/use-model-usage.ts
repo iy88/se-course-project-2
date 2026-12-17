@@ -34,10 +34,6 @@ export function modelCallPageQueryKey(query: ModelCallQuery, requestRevision: nu
   );
 }
 
-export function modelUsageModelsQueryKey(filters: ModelUsageFilters, requestRevision: number) {
-  return protectedQueryKey("model-usage", "models", filters.from, filters.to, requestRevision);
-}
-
 /**
  * The summary always covers the whole filtered window; the page of attempts never stands in for it.
  */
@@ -68,9 +64,10 @@ export function useModelCalls(query: ModelCallQuery, requestRevision: number) {
  * model keeps every model that actually ran. `byModel` is grouped by provider and model.
  */
 export function useModelOptions(filters: ModelUsageFilters, requestRevision: number) {
+  const window = { from: filters.from, to: filters.to };
   return useQuery<ModelUsageSummary>({
-    queryKey: modelUsageModelsQueryKey(filters, requestRevision),
-    queryFn: () => api.adminModelUsage.summary({ from: filters.from, to: filters.to }),
+    queryKey: modelUsageSummaryQueryKey(window, requestRevision),
+    queryFn: () => api.adminModelUsage.summary(window),
     retry: false,
   });
 }

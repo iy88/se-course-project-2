@@ -126,7 +126,7 @@ export function FeedbackDetailPanel({
       <FeedbackHistorySection detail={value} />
       <MaterialRevisions detail={value} />
       <FeedbackHandlingSection
-        feedbackId={value.feedbackId ?? feedbackId}
+        feedbackId={value.feedbackId}
         revision={value.revision}
         stage={value.stage}
         assignee={value.assignee}

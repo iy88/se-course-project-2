@@ -34,23 +34,6 @@ export function periodWindow(period: StatisticsPeriod, now: number): { from: str
   };
 }
 
-/** Keeps the last `chartWindowDays` days of a window; the summary keeps the whole window. */
-export function chartWindow(
-  from: string,
-  to: string,
-): { from: string; to: string; truncated: boolean } {
-  const fromMs = Date.parse(from);
-  const toMs = Date.parse(to);
-  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs >= toMs) {
-    return { from, to, truncated: false };
-  }
-  const longest = chartWindowDays * dayMs;
-  if (toMs - fromMs <= longest) {
-    return { from, to, truncated: false };
-  }
-  return { from: new Date(toMs - longest).toISOString(), to, truncated: true };
-}
-
 const dayLabelFormat = new Intl.DateTimeFormat("en-CA", {
   timeZone: businessZone,
   month: "2-digit",
