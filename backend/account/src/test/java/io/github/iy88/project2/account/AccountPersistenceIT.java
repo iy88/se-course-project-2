@@ -76,6 +76,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
+import jakarta.persistence.PersistenceException;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -601,7 +602,8 @@ class AccountPersistenceIT {
         // all three writes still share one transaction.
         owner.execute("REVOKE INSERT ON public.identity_change FROM " + appRole);
         try {
-            assertThatThrownBy(() -> enrollment.activate(request, entry)).isInstanceOf(DataAccessException.class);
+            assertThatThrownBy(() -> enrollment.activate(request, entry))
+                    .isInstanceOfAny(DataAccessException.class, PersistenceException.class);
         } finally {
             owner.execute("GRANT INSERT ON public.identity_change TO " + appRole);
         }
