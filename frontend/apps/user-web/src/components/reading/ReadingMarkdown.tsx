@@ -51,7 +51,6 @@ function closesFence(fence: Fence, match: RegExpExecArray | null): boolean {
 
 function splitMarkdown(markdown: string, references: readonly SectionMaterialReference[]) {
   const referencesById = new Map(references.map((reference) => [reference.referenceId, reference]));
-  const used = new Set<string>();
   const segments: Segment[] = [];
   let buffer: string[] = [];
   let fence: Fence | undefined;
@@ -67,7 +66,6 @@ function splitMarkdown(markdown: string, references: readonly SectionMaterialRef
     flushMarkdown();
     const reference = referencesById.get(referenceId);
     if (reference) {
-      used.add(reference.referenceId);
       segments.push({ kind: "reference", reference });
     } else {
       segments.push({ kind: "missing", referenceId });
@@ -95,9 +93,7 @@ function splitMarkdown(markdown: string, references: readonly SectionMaterialRef
     buffer.push(line);
   }
   flushMarkdown();
-
-  const unused = references.filter((reference) => !used.has(reference.referenceId));
-  return { segments, unused };
+  return segments;
 }
 
 /**
@@ -110,10 +106,7 @@ export function ReadingMarkdown({
   references,
   renderReference,
 }: MarkdownDisplayProps<ReactNode>) {
-  const { segments, unused } = useMemo(
-    () => splitMarkdown(markdown, references),
-    [markdown, references],
-  );
+  const segments = useMemo(() => splitMarkdown(markdown, references), [markdown, references]);
 
   return (
     <div className="reading-markdown">
@@ -152,15 +145,6 @@ export function ReadingMarkdown({
           </div>
         );
       })}
-      {unused.length > 0 ? (
-        <ul className="reading-references" aria-label="本节资料">
-          {unused.map((reference) => (
-            <li key={reference.referenceId} className="reading-reference-slot">
-              {renderReference(reference)}
-            </li>
-          ))}
-        </ul>
-      ) : null}
     </div>
   );
 }

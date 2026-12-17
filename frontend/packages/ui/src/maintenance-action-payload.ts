@@ -1,12 +1,5 @@
 import type { MaintenanceActionBody } from "./maintenance-types";
 
-const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
-
-export function accountIdFromInput(value: string): string | undefined {
-  const trimmed = value.trim();
-  return uuidPattern.test(trimmed) ? trimmed : undefined;
-}
-
 export function trimmedNote(value: string): string | undefined {
   const trimmed = value.trim();
   return trimmed === "" ? undefined : trimmed;

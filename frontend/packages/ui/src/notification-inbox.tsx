@@ -10,11 +10,6 @@ import {
 } from "./notification-inbox-parts";
 import type { NotificationInboxProps } from "./notification-types";
 
-export type {
-  NotificationInboxItem,
-  NotificationInboxProps,
-  NotificationMarkError,
-} from "./notification-types";
 export {
   useNotificationPageActions,
   useNotificationPageState,
@@ -29,7 +24,7 @@ function useNotificationSelection(
   const [busy, setBusy] = useState(false);
   const [failedCount, setFailedCount] = useState(0);
   const visibleSelection = items.filter(
-    (item) => selected?.has(item.notificationId) && !item.read && item.readAt === null,
+    (item) => selected?.has(item.notificationId) && item.readAt === null,
   );
 
   function resetSelection() {
@@ -68,7 +63,7 @@ function useNotificationSelection(
     toggle,
     submitSelection,
     count: visibleSelection.length,
-    canSelect: items.some((item) => !item.read && item.readAt === null),
+    canSelect: items.some((item) => item.readAt === null),
     begin: () => setSelected(new Set<string>()),
   };
 }
@@ -116,7 +111,7 @@ function NotificationBatchActions({
   );
 }
 
-export function NotificationInbox({
+function NotificationInbox({
   items,
   total,
   page,

@@ -5,19 +5,33 @@ import { initialLocation, type Selection } from "../statistics-object-selection"
 
 export function useStatisticsObjectSelection() {
   const [query] = useState(initialLocation);
-  const [type, setType] = useState<StatisticsObjectType>(query.selection?.objectType ?? "course");
+  const [type, setType] = useState<StatisticsObjectType>(
+    query.type ?? query.selection?.objectType ?? "course",
+  );
   const [selected, setSelected] = useState<Selection | undefined>(query.selection);
   const [courseContextId, setCourseContextId] = useState<string | undefined>(query.courseId);
 
   const syncLocation = (next: Selection | undefined, nextCourseId = courseContextId) => {
-    const href =
-      next === undefined
-        ? "/statistics/objects"
-        : objectStatisticsHref({
-            objectType: next.objectType,
+    let href = "/statistics/objects";
+    if (next !== undefined) {
+      if (next.objectType === "course") {
+        href = objectStatisticsHref({ objectType: "course", objectId: next.objectId });
+      } else if (next.objectType === "section") {
+        if (nextCourseId !== undefined) {
+          href = objectStatisticsHref({
+            objectType: "section",
             objectId: next.objectId,
-            ...(nextCourseId === undefined ? {} : { courseId: nextCourseId }),
+            courseId: nextCourseId,
           });
+        }
+      } else {
+        href = objectStatisticsHref({
+          objectType: "material",
+          objectId: next.objectId,
+          ...(nextCourseId === undefined ? {} : { courseId: nextCourseId }),
+        });
+      }
+    }
     window.history.replaceState(window.history.state, "", href);
   };
 
@@ -70,7 +84,6 @@ export function useStatisticsObjectSelection() {
     type,
     selected,
     courseContextId,
-    setCourseContextId,
     changeType,
     chooseObject,
     changeSectionCourse,

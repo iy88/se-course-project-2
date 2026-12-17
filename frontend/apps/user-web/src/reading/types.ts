@@ -1,12 +1,9 @@
 import type { ComponentType, ReactNode } from "react";
-import type { SectionMaterialReference } from "./api";
+import type { MarkdownDisplayProps as SharedMarkdownDisplayProps } from "@project2/api-client";
 
-/** Mirrors `@project2/contracts` course-composition `MarkdownDisplayProps` for the reading host. */
-export interface MarkdownDisplayProps<RenderResult = ReactNode> {
-  markdown: string;
-  references: readonly SectionMaterialReference[];
-  renderReference: (reference: SectionMaterialReference) => RenderResult;
-}
+/** Shared markdown host contract; the reading slice mirrors the same reference shape. */
+export type MarkdownDisplayProps<RenderResult = ReactNode> =
+  SharedMarkdownDisplayProps<RenderResult>;
 
 export type MarkdownRenderer = ComponentType<MarkdownDisplayProps<ReactNode>>;
 

@@ -173,10 +173,11 @@ export function buildTaxonomyUpdate({
   };
 }
 
-export function useTaxonomyQueries(courseId: string) {
+export function useTaxonomyQueries(courseId: string, enabled = true) {
   const viewQuery = useQuery({
     queryKey: ["protected", "course-authoring", "taxonomy", courseId],
     queryFn: () => courseAuthoringApi.getDraftTaxonomy(courseId),
+    enabled,
     retry: false,
   });
   const optionsQuery = useQuery({
@@ -188,6 +189,7 @@ export function useTaxonomyQueries(courseId: string) {
       ]);
       return { categories: categories.items, tags: tags.items };
     },
+    enabled,
     retry: false,
   });
   return { viewQuery, optionsQuery };

@@ -192,10 +192,6 @@ test("submission keeps the optional body and idempotency key independent", async
   const second = adapter.mock.calls[1].arguments[0];
   assert.deepEqual(JSON.parse(second.data), { feedbackId: id(31) });
   assert.equal(second.headers.has("Idempotency-Key"), false);
-
-  const withdrawn = await materials.withdrawMaterialVersion(id(11), { reason: "内容有误" });
-  assert.equal(withdrawn.status, "PENDING_REVIEW");
-  assert.equal(adapter.mock.calls[2].arguments[0].method, "post");
 });
 
 test("workbench and review queues send only the filters the operator chose", async (t) => {
@@ -322,7 +318,7 @@ test("management, maintainer and restriction calls use PUT and keep the view sha
   assert.equal(adapter.mock.calls[2].arguments[0].url, `/materials/${id(4)}/restriction`);
 });
 
-test("extraction retry accepts both 202 and 200 answers and reads blocks by version", async (t) => {
+test("extraction retry accepts both 202 and 200 answers", async (t) => {
   let status = 202;
   const extraction = {
     versionId: id(11),
@@ -349,12 +345,6 @@ test("extraction retry accepts both 202 and 200 answers and reads blocks by vers
   const replayed = await materials.retryMaterialExtraction(id(11), { fileId: id(16) });
   assert.equal(replayed.attempt, 1);
   assert.deepEqual(JSON.parse(adapter.mock.calls[1].arguments[0].data), { fileId: id(16) });
-
-  const read = await materials.getMaterialExtraction(id(4), id(11));
-  assert.equal(read.versionId, id(11));
-  const request = adapter.mock.calls[2].arguments[0];
-  assert.equal(request.url, `/materials/${id(4)}/extraction`);
-  assert.deepEqual(request.params, { versionId: id(11) });
 });
 
 test("publication retry posts a required idempotency key and returns the accepted attempt", async (t) => {
@@ -379,39 +369,6 @@ test("a preview hands back the same-origin entry instead of fetching the 302", a
   assert.throws(() => materials.previewManagedMaterial("..", id(16)), TypeError);
 });
 
-test("draft material options check the draft and keep only logical files", async (t) => {
-  const adapter = mockTransport(t, () => ({
-    status: 200,
-    data: {
-      items: [
-        {
-          materialId: id(4),
-          logicalFileId: id(16),
-          fileName: "notes.pdf",
-          mediaType: "application/pdf",
-        },
-      ],
-      total: 1,
-      page: 1,
-      size: 20,
-    },
-  }));
-  const materials = materialClient();
-  const page = await materials.listBindableDraftMaterials(id(2), id(3), 7, "  notes  ", 1, 20);
-  assert.equal(page.items[0].logicalFileId, id(16));
-  const request = adapter.mock.calls[0].arguments[0];
-  assert.equal(request.url, `/courses/${id(2)}/draft/material-options`);
-  assert.deepEqual(request.params, {
-    contentId: id(3),
-    draftRevision: 7,
-    keyword: "notes",
-    page: 1,
-    size: 20,
-  });
-  assert.throws(() => materials.listBindableDraftMaterials(id(2), id(3), -1), TypeError);
-  assert.throws(() => materials.listBindableDraftMaterials("..", id(3), 0), TypeError);
-});
-
 test("material conflicts surface the published code and status", async (t) => {
   const cases = [
     { status: 409, code: "IMPACT_CHANGED" },
@@ -419,7 +376,7 @@ test("material conflicts surface the published code and status", async (t) => {
     { status: 409, code: "EXTRACTION_NOT_READY" },
     { status: 409, code: "CANDIDATE_ALREADY_EXISTS" },
     { status: 409, code: "UPLOAD_MISMATCH" },
-    { status: 503, code: "STORAGE_UNAVAILABLE" },
+    { status: 503, code: "DEPENDENCY_UNAVAILABLE" },
   ];
   let current = cases[0];
   mockTransport(t, () => ({

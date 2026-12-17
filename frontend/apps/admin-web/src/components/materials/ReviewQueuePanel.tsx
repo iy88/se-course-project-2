@@ -79,16 +79,13 @@ function DecisionPanel({
   const [rejecting, setRejecting] = useState(false);
   const extraction = version.file?.extractionState;
 
-  function decide(decision: "APPROVE" | "REJECT", reason?: string) {
+  function decide(input: { decision: "APPROVE" } | { decision: "REJECT"; reason: string }) {
     void action.run(() =>
       materialAction(async () => {
-        await api.materials.decideMaterialReview(row.versionId, {
-          decision,
-          ...(decision === "REJECT" ? { reason: reason ?? "" } : {}),
-        });
-        await client.invalidateQueries({ queryKey: materialKeys.all });
+        await api.materials.decideMaterialReview(row.versionId, input);
+        void client.invalidateQueries({ queryKey: materialKeys.all, refetchType: "none" });
         onDecided();
-        return decision === "APPROVE" ? "已通过该版本。" : "已驳回该版本。";
+        return input.decision === "APPROVE" ? "已通过该版本。" : "已驳回该版本。";
       }),
     );
   }
@@ -122,7 +119,7 @@ function DecisionPanel({
       {rejecting ? (
         <ReviewRejectForm
           busy={action.busy}
-          onSubmit={(reason) => decide("REJECT", reason)}
+          onSubmit={(reason) => decide({ decision: "REJECT", reason })}
           onCancel={() => setRejecting(false)}
         />
       ) : (
@@ -132,7 +129,7 @@ function DecisionPanel({
             className="button button-primary"
             // Extraction must be READY; approving earlier would freeze a file without text.
             disabled={action.busy || extraction !== "READY"}
-            onClick={() => decide("APPROVE")}
+            onClick={() => decide({ decision: "APPROVE" })}
           >
             通过
           </button>

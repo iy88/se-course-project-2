@@ -9,21 +9,17 @@ export type SiteNotificationUnread = Schemas["SiteNotificationUnread"];
 export type SiteNotificationRead = Schemas["SiteNotificationRead"];
 
 export type NotificationListQuery = { page: number; size: number; unreadOnly: boolean };
-export type NotificationListRequest = {
-  page?: number;
-  size?: number;
-  unreadOnly?: boolean;
-};
+
+export type NotificationSourceFields = Pick<
+  SiteNotification,
+  "subjectType" | "subjectId" | "eventType" | "transferId"
+>;
 
 type NotificationRequest = <T>(path: string, options?: Options) => Promise<T>;
 
 export const DEFAULT_NOTIFICATION_PAGE_SIZE = 20;
 
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
-
-export function isNotificationUuid(value: string): boolean {
-  return uuidPattern.test(value);
-}
 
 function resourceId(value: string): string {
   if (!uuidPattern.test(value)) {
@@ -34,13 +30,9 @@ function resourceId(value: string): string {
 
 export function notificationMethods(request: NotificationRequest) {
   return {
-    list: (query: NotificationListRequest = {}, options?: { signal?: AbortSignal }) =>
+    list: (query: NotificationListQuery, options?: { signal?: AbortSignal }) =>
       request<SiteNotificationPage>("/notifications", {
-        query: {
-          page: query.page,
-          size: query.size,
-          ...(query.unreadOnly === undefined ? {} : { unreadOnly: query.unreadOnly }),
-        },
+        query,
         signal: options?.signal,
       }),
     unreadCount: (options?: { signal?: AbortSignal }) =>
@@ -81,11 +73,11 @@ export function notificationSessionKey(accountId: string, sessionIssuedAt: strin
   return [...notificationCacheRoot, accountId, sessionIssuedAt] as const;
 }
 
-export function isNotificationRead(notification: SiteNotification): boolean {
-  return notification.readAt !== null || notification.read;
+export function isNotificationRead(notification: Pick<SiteNotification, "readAt">): boolean {
+  return notification.readAt !== null;
 }
 
-/** Keeps the first server-provided read time when a repeated mark response is applied. */
+/** Applies the server-provided read time to the cached page. */
 export function applyNotificationRead(
   page: SiteNotificationPage,
   notificationId: string,
@@ -94,48 +86,37 @@ export function applyNotificationRead(
   return {
     ...page,
     items: page.items.map((item) =>
-      item.notificationId === notificationId
-        ? { ...item, read: true, readAt: item.readAt ?? readAt }
-        : item,
+      item.notificationId === notificationId ? { ...item, readAt } : item,
     ),
   };
 }
 
 export type NotificationSource =
-  | {
-      kind: "maintenance";
-      itemId: string;
-      transferScoped: boolean;
-      transferId?: string;
-    }
+  | { kind: "maintenance"; itemId: string; transferScoped: false }
+  | { kind: "maintenance"; itemId: string; transferScoped: true; transferId: string }
   | { kind: "feedback"; feedbackId: string }
   | { kind: "unknown" };
-
-type SourceFields = Pick<
-  SiteNotification,
-  "subjectType" | "subjectId" | "eventType" | "transferId"
->;
 
 /**
  * Resolves the local source route from the notification's opaque business IDs. The server never
  * supplies a URL, and unknown subject types or malformed IDs keep only summary and read state.
  */
-export function resolveNotificationSource(notification: SourceFields): NotificationSource {
+export function resolveNotificationSource(
+  notification: NotificationSourceFields,
+): NotificationSource {
   if (notification.subjectType === "COURSE_MAINTENANCE_ITEM") {
     if (!uuidPattern.test(notification.subjectId)) return { kind: "unknown" };
-    const transferScoped = notification.eventType === "COURSE_TRANSFER_REQUESTED";
-    if (!transferScoped) {
+    if (notification.eventType !== "COURSE_TRANSFER_REQUESTED") {
       return { kind: "maintenance", itemId: notification.subjectId, transferScoped: false };
     }
-    const transferId =
-      typeof notification.transferId === "string" && uuidPattern.test(notification.transferId)
-        ? notification.transferId
-        : "";
+    if (typeof notification.transferId !== "string" || !uuidPattern.test(notification.transferId)) {
+      return { kind: "unknown" };
+    }
     return {
       kind: "maintenance",
       itemId: notification.subjectId,
       transferScoped: true,
-      transferId,
+      transferId: notification.transferId,
     };
   }
   if (notification.subjectType === "FEEDBACK") {

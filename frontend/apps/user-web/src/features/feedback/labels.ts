@@ -1,10 +1,14 @@
+import type { FeedbackListItem } from "./api";
+
+type FeedbackTargetType = FeedbackListItem["targetType"];
+
 export const userFeedbackStageLabels: Record<string, string> = {
   pending: "待处理",
   in_progress: "处理中",
   replied: "已回复",
 };
 
-export const userFeedbackTargetLabels: Record<string, string> = {
+const userFeedbackTargetLabels: Record<FeedbackTargetType, string> = {
   course: "课程",
   chapter: "章",
   section: "节",
@@ -19,9 +23,9 @@ const feedbackTypeLabels: Record<string, string> = {
 };
 
 const handlerRoleLabels: Record<string, string> = {
-  ADMIN: "管理员",
-  TEACHER: "教师",
-  STUDENT: "学生",
+  admin: "管理员",
+  teacher: "教师",
+  student: "学生",
 };
 
 export function feedbackStageLabel(stage: string): string {
@@ -32,13 +36,12 @@ export function feedbackTypeLabel(type: string): string {
   return feedbackTypeLabels[type] ?? "其他反馈";
 }
 
-export function feedbackTargetLabel(targetType: string | undefined): string {
-  if (!targetType) return "未知";
-  return userFeedbackTargetLabels[targetType] ?? "目标待确认";
+export function feedbackTargetLabel(targetType: FeedbackTargetType): string {
+  return userFeedbackTargetLabels[targetType];
 }
 
 export function feedbackHandlerRoleLabel(role: string): string {
-  return handlerRoleLabels[role] ?? "处理人";
+  return handlerRoleLabels[role.toLowerCase()] ?? "处理人";
 }
 
 const dateTimeFormat = new Intl.DateTimeFormat("zh-CN", {

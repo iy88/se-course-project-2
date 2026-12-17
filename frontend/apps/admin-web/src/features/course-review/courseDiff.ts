@@ -213,8 +213,9 @@ function bindingKey(binding: SnapshotBinding): string {
 
 function bindingTargetLabel(binding: SnapshotBinding, sections: Map<string, string>): string {
   if (binding.targetType === "COURSE") return "课程级";
-  const title = binding.targetId ? sections.get(binding.targetId) : undefined;
-  return `小节「${title ?? binding.targetId ?? "未知"}」`;
+  if (binding.targetId === null) return "小节「目标小节缺失」";
+  const title = sections.get(binding.targetId);
+  return `小节「${title ?? binding.targetId}」`;
 }
 
 function compareBinding(

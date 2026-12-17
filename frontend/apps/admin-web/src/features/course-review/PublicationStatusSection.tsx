@@ -42,9 +42,10 @@ function RetryControls({
   const queryClient = useQueryClient();
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const [accepted, setAccepted] = useState<PublicationRetryAccepted | null>(null);
+  const contentId = request.publishedContentId;
   const mutation = useMutation({
-    mutationFn: () =>
-      courseReviewApi.retryPublication(request.publishedContentId ?? "", idempotencyKey),
+    mutationFn: (targetContentId: string) =>
+      courseReviewApi.retryPublication(targetContentId, idempotencyKey),
     onSuccess: (result) => {
       setAccepted(result);
       void queryClient.invalidateQueries({
@@ -52,7 +53,7 @@ function RetryControls({
       });
     },
   });
-  const canRetry = precheck.code === "PUBLICATION_FAILED" && Boolean(request.publishedContentId);
+  const canRetry = precheck.code === "PUBLICATION_FAILED" && Boolean(contentId);
   return (
     <section className="review-section" aria-label="发布状态">
       <h3>发布状态</h3>
@@ -65,7 +66,9 @@ function RetryControls({
             type="button"
             className="button button-primary"
             disabled={mutation.isPending}
-            onClick={() => mutation.mutate()}
+            onClick={() => {
+              if (contentId) mutation.mutate(contentId);
+            }}
           >
             {mutation.isPending ? "正在提交重试…" : "重试发布"}
           </button>

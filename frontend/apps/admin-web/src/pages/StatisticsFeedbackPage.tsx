@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import type { FeedbackDailyBucket, StatisticsPeriod } from "../api";
 import { DailyTrendChart, type TrendSeries } from "../components/DailyTrendChart";
@@ -96,9 +97,9 @@ export function StatisticsFeedbackPage() {
           </section>
           <p className="panel-hint">
             需要分派或记录结论时，前往
-            <a className="link-button" href="/feedback">
+            <Link className="link-button" to="/feedback">
               反馈处理
-            </a>
+            </Link>
             。
           </p>
           <StatisticsWindowNote from={data.from} to={data.to} asOf={data.asOf} />

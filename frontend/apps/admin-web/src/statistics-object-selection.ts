@@ -4,7 +4,11 @@ export const objectTypes: readonly StatisticsObjectType[] = ["course", "section"
 
 export type Selection = { objectType: StatisticsObjectType; objectId: string };
 
-export type InitialLocation = { selection?: Selection; courseId?: string };
+export type InitialLocation = {
+  type?: StatisticsObjectType;
+  selection?: Selection;
+  courseId?: string;
+};
 
 export type SelectOption = { value: string; label: string };
 
@@ -14,16 +18,22 @@ export type CatalogMaterial = { materialId: string; name: string };
 
 export function initialLocation(): InitialLocation {
   const search = new URLSearchParams(window.location.search);
-  const type = search.get("objectType");
-  const id = search.get("objectId") ?? "";
-  const courseId = search.get("courseId") ?? "";
+  const rawType = search.get("objectType");
+  const type =
+    rawType !== null && (objectTypes as readonly string[]).includes(rawType)
+      ? (rawType as StatisticsObjectType)
+      : undefined;
+  const objectId = search.get("objectId") ?? "";
+  const rawCourseId = search.get("courseId") ?? "";
+  const courseId = isUuid(rawCourseId) ? rawCourseId : undefined;
   const selection =
-    type !== null && (objectTypes as readonly string[]).includes(type) && isUuid(id)
-      ? { objectType: type as StatisticsObjectType, objectId: id }
+    type !== undefined && isUuid(objectId) && (type !== "section" || courseId !== undefined)
+      ? { objectType: type, objectId }
       : undefined;
   return {
+    ...(type === undefined ? {} : { type }),
     ...(selection === undefined ? {} : { selection }),
-    ...(isUuid(courseId) ? { courseId } : {}),
+    ...(courseId === undefined ? {} : { courseId }),
   };
 }
 

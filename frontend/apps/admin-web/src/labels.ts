@@ -4,8 +4,8 @@ import type { StatisticsObjectType, StatisticsPeriod } from "./api";
 type AccountRole = components["schemas"]["AccountRole"];
 type AccountStatus = components["schemas"]["AccountStatus"];
 type TeacherQualificationStatus = components["schemas"]["TeacherQualificationStatus"];
+type TeacherInvitationStatus = components["schemas"]["TeacherInvitationStatus"];
 type ApplicationStatus = components["schemas"]["TeacherApplicationStatus"];
-type AccessLevel = components["schemas"]["AdminAccountView"]["accessLevel"];
 type ModelCallOutcome = components["schemas"]["ModelCallOutcome"];
 type ModelCallPurpose = components["schemas"]["ModelCallPurpose"];
 type ModelCallOperation = components["schemas"]["ModelCallAttempt"]["operation"];
@@ -58,15 +58,7 @@ export const applicationStatusLabels: Record<ApplicationStatus, string> = {
   REJECTED: "已驳回",
 };
 
-export const accessLevelLabels: Record<AccessLevel, string> = {
-  STUDENT: "学生",
-  PENDING_TEACHER: "教师资格审核中",
-  TEACHER: "教师",
-  ADMIN: "管理员",
-  DISABLED: "已停用",
-};
-
-const invitationStatusLabels: Record<string, string> = {
+const invitationStatusLabels: Record<TeacherInvitationStatus, string> = {
   PENDING: "待激活",
   ACCEPTED: "已激活",
   CANCELLED: "已取消",
@@ -99,8 +91,8 @@ export function formatDateTime(value: string): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
-export function invitationStatusLabel(status: string): string {
-  return invitationStatusLabels[status] ?? "状态待确认";
+export function invitationStatusLabel(status: TeacherInvitationStatus): string {
+  return invitationStatusLabels[status];
 }
 
 export const modelCallOutcomeLabels: Record<ModelCallOutcome, string> = {
@@ -143,9 +135,9 @@ const feedbackTypeLabels: Record<string, string> = {
 };
 
 const handlerRoleLabels: Record<string, string> = {
-  ADMIN: "管理员",
-  TEACHER: "教师",
-  STUDENT: "学生",
+  admin: "管理员",
+  teacher: "教师",
+  student: "学生",
 };
 
 export function feedbackTypeLabel(type: string): string {
@@ -156,12 +148,12 @@ export function feedbackStageLabel(stage: string): string {
   return (feedbackStageLabels as Record<string, string>)[stage] ?? "状态待确认";
 }
 
-export function feedbackTargetLabel(targetType: string): string {
-  return (feedbackTargetLabels as Record<string, string>)[targetType] ?? "目标待确认";
+export function feedbackTargetLabel(targetType: FeedbackTargetType): string {
+  return feedbackTargetLabels[targetType];
 }
 
 export function handlerRoleLabel(role: string): string {
-  return handlerRoleLabels[role] ?? "处理人";
+  return handlerRoleLabels[role.toLowerCase()] ?? "处理人";
 }
 
 /**

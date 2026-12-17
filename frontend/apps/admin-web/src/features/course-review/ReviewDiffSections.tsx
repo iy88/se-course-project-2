@@ -181,7 +181,9 @@ export function ReviewCandidateContent({
             >
               {binding.targetType === "COURSE"
                 ? "课程级绑定"
-                : `小节绑定（${binding.targetId ?? "未知"}）`}
+                : binding.targetId === null
+                  ? "小节绑定（目标小节缺失）"
+                  : `小节绑定（${binding.targetId}）`}
               ：{binding.materialName}
               {binding.versionLabel ? `（${binding.versionLabel}）` : ""}
               {" · "}

@@ -67,11 +67,11 @@ export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
             </Link>
           </div>
         </div>
-        <FeedbackFacts feedbackId={feedbackId} detail={value} />
+        <FeedbackFacts detail={value} />
         <FeedbackHistoryPanel detail={value} />
         <MaterialRevisions revisions={revisions} />
         <FeedbackDisputeSection
-          feedbackId={value.feedbackId ?? feedbackId}
+          feedbackId={value.feedbackId}
           identity={identity}
           canDispute={canDispute}
         />

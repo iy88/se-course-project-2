@@ -1,13 +1,13 @@
 import {
   resolveNotificationSource,
-  type SiteNotification,
+  type NotificationSourceFields,
 } from "@project2/api-client/notifications";
 
-export function notificationSourceHref(notification: SiteNotification): string | undefined {
+export function notificationSourceHref(notification: NotificationSourceFields): string | undefined {
   const source = resolveNotificationSource(notification);
   if (source.kind === "maintenance") {
     const suffix = source.transferScoped
-      ? `?transferId=${encodeURIComponent(source.transferId ?? "")}`
+      ? `?transferId=${encodeURIComponent(source.transferId)}`
       : "";
     return `/maintenance/${encodeURIComponent(source.itemId)}${suffix}`;
   }

@@ -1,4 +1,3 @@
-import { useEffect, useMemo } from "react";
 import type { MaterialManagement, StatisticsObjectType } from "../api";
 import type { Selection } from "../statistics-object-selection";
 import {
@@ -6,7 +5,6 @@ import {
   useCourseDetail,
   useMaterialCatalog,
   useMaterialDetail,
-  useSectionCourseLookup,
 } from "./use-admin-statistics";
 
 function materialDetailNameOf(
@@ -21,10 +19,8 @@ function useStatisticsCourseCatalog(
   type: StatisticsObjectType,
   selected: Selection | undefined,
   courseContextId: string | undefined,
-  setCourseContextId: (courseId: string) => void,
 ) {
   const courses = useCourseCatalog();
-  const courseIds = useMemo(() => courses.items.map((course) => course.courseId), [courses.items]);
   const selectedCourseInCatalog =
     selected?.objectType === "course" &&
     courses.items.some((course) => course.courseId === selected.objectId);
@@ -35,22 +31,7 @@ function useStatisticsCourseCatalog(
         : undefined
       : courseContextId;
   const courseDetail = useCourseDetail(detailCourseId);
-  const sectionLookup = useSectionCourseLookup(
-    selected?.objectType === "section" ? selected.objectId : undefined,
-    courseContextId,
-    courseIds,
-  );
-  useEffect(() => {
-    if (courseContextId === undefined && sectionLookup.data !== undefined) {
-      setCourseContextId(sectionLookup.data.courseId);
-    }
-  }, [courseContextId, sectionLookup.data, setCourseContextId]);
-  const displayedCourseDetail =
-    courseDetail.data ??
-    (sectionLookup.data !== undefined && sectionLookup.data.courseId === courseContextId
-      ? sectionLookup.data
-      : undefined);
-  return { courses, courseDetail, displayedCourseDetail };
+  return { courses, courseDetail, displayedCourseDetail: courseDetail.data };
 }
 
 function useStatisticsMaterialCatalog(type: StatisticsObjectType, selected: Selection | undefined) {
@@ -73,14 +54,8 @@ export function useStatisticsObjectCatalogs(
   type: StatisticsObjectType,
   selected: Selection | undefined,
   courseContextId: string | undefined,
-  setCourseContextId: (courseId: string) => void,
 ) {
-  const courseCatalog = useStatisticsCourseCatalog(
-    type,
-    selected,
-    courseContextId,
-    setCourseContextId,
-  );
+  const courseCatalog = useStatisticsCourseCatalog(type, selected, courseContextId);
   const materialCatalog = useStatisticsMaterialCatalog(type, selected);
   return { ...courseCatalog, ...materialCatalog };
 }

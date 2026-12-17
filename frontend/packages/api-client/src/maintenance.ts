@@ -5,13 +5,10 @@ type Schemas = components["schemas"];
 
 export type CourseMaintenanceItem = Schemas["CourseMaintenanceItem"];
 export type CourseMaintenanceAction = Schemas["CourseMaintenanceAction"];
-export type CourseMaintenanceEvent = Schemas["CourseMaintenanceEvent"];
 export type CourseMaintenancePage = Schemas["CourseMaintenancePage"];
 export type CourseMaintenanceHistoryPage = Schemas["CourseMaintenanceHistoryPage"];
 export type CourseMaintenanceStatus = "OPEN" | "CLOSED";
 export type CourseMaintenanceDisposition = "SHARED_POOL" | "ADMIN_PENDING" | "ASSIGNED";
-export type CourseMaintenanceActionType = CourseMaintenanceAction["action"];
-
 export type CourseMaintenanceListQuery = {
   status?: CourseMaintenanceStatus;
   disposition?: CourseMaintenanceDisposition;
@@ -67,13 +64,11 @@ function errorFacts(error: unknown): { status?: number; code?: string } {
 const maintenanceCodeMessages = new Map<string, string>([
   ["MAINTENANCE_ITEM_NOT_FOUND", "该事项已失效或你暂无访问权限。"],
   ["REVISION_CONFLICT", "事项已更新，请刷新后重试。"],
-  ["MAINTENANCE_REVISION_CONFLICT", "事项已更新，请刷新后重试。"],
   ["ITEM_CLOSED", "该事项已办结，不能继续操作。"],
   ["ITEM_ASSIGNED", "该事项已有负责人，请刷新后重试。"],
   ["TRANSFER_EXISTS", "该事项已有待确认的移交请求。"],
   ["TRANSFER_NOT_PENDING", "该移交邀请已失效，请刷新后重试。"],
   ["ASSIGNEE_NOT_ELIGIBLE", "目标教师不是当前合格维护人。"],
-  ["MAINTAINER_INELIGIBLE", "目标教师不是当前合格维护人。"],
   ["TARGET_NOT_MAINTAINER", "目标教师不是该课程的当前维护人。"],
   ["INVALID_ACTION", "填写内容不符合要求，请检查后重试。"],
 ]);

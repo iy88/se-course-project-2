@@ -70,16 +70,10 @@ async function requestNeighbour(
         usedBytes: 0,
       };
     }
-    const bytes = body.prefetchBytes ?? 0;
+    const bytes = body.prefetchBytes;
     storeCachedSection(body, options.windowKeys);
     return { result: { sectionId: entry.sectionId, outcome: "stored", bytes }, usedBytes: bytes };
   } catch {
-    if (options.signal.aborted)
-      return {
-        result: { sectionId: entry.sectionId, outcome: "failed" },
-        usedBytes: 0,
-        stop: true,
-      };
     // A refused or unavailable neighbour ends the pass; the current section stays readable.
     return {
       result: { sectionId: entry.sectionId, outcome: "failed" },

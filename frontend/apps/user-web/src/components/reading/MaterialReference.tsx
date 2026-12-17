@@ -10,7 +10,7 @@ const denialMessages: Record<string, string> = {
   MATERIAL_NOT_PUBLIC: "资料暂不可访问。",
   MATERIAL_OFF_SHELF: "资料已撤下，无法打开。",
   MATERIAL_VERSION_SUPERSEDED: "资料版本已更新，请刷新页面后重试。",
-  STORAGE_UNAVAILABLE: "资料存储暂不可用，请稍后重试。",
+  DEPENDENCY_UNAVAILABLE: "资料存储暂不可用，请稍后重试。",
 };
 
 function denialMessage(code: string | undefined): string {

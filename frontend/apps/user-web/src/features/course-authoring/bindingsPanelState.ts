@@ -9,23 +9,34 @@ import { courseErrorMessage, isDraftConflict } from "./messages";
 
 type Binding = CourseDraftView["bindings"][number];
 
-export function bindingInputs(draft: CourseDraftView): CourseDraftBindingsUpdate["bindings"] {
-  return draft.bindings.map((binding) =>
-    binding.targetType === "COURSE"
-      ? { targetType: "COURSE", materialId: binding.materialId }
-      : {
-          targetType: "SECTION",
-          targetId: binding.targetId ?? "",
-          materialId: binding.materialId,
-        },
-  );
+function bindingInput(binding: Binding): CourseDraftBindingsUpdate["bindings"][number] {
+  if (binding.targetType === "COURSE") {
+    return { targetType: "COURSE", materialId: binding.materialId };
+  }
+  if (!binding.targetId) {
+    throw new Error("小节绑定缺少目标小节。");
+  }
+  return { targetType: "SECTION", targetId: binding.targetId, materialId: binding.materialId };
 }
 
-function parseTarget(target: string): Pick<Binding, "targetType" | "targetId"> {
+export function bindingInputs(draft: CourseDraftView): CourseDraftBindingsUpdate["bindings"] {
+  return bindingInputsOf(draft.bindings);
+}
+
+export function bindingInputsOf(
+  bindings: readonly Binding[],
+): CourseDraftBindingsUpdate["bindings"] {
+  return bindings.map(bindingInput);
+}
+
+type BindingScope = { targetType: "COURSE" } | { targetType: "SECTION"; targetId: string };
+
+function parseTarget(target: string): BindingScope | undefined {
   if (!target.startsWith("SECTION:")) {
-    return { targetType: "COURSE", targetId: null };
+    return { targetType: "COURSE" };
   }
-  return { targetType: "SECTION", targetId: target.slice("SECTION:".length) };
+  const targetId = target.slice("SECTION:".length);
+  return targetId === "" ? undefined : { targetType: "SECTION", targetId };
 }
 
 type BindingsInput = {
@@ -83,10 +94,15 @@ export function useBindingsPanelActions(
   async function addBinding(material: PickerMaterialRow) {
     if (busyId) return;
     const scope = parseTarget(target);
+    if (!scope) {
+      setError("请选择绑定的小节。");
+      return;
+    }
+    const targetId = scope.targetType === "SECTION" ? scope.targetId : null;
     const duplicate = draft.bindings.some(
       (binding) =>
         binding.targetType === scope.targetType &&
-        binding.targetId === scope.targetId &&
+        binding.targetId === targetId &&
         binding.materialId === material.materialId,
     );
     if (duplicate) {
@@ -98,7 +114,7 @@ export function useBindingsPanelActions(
         ? { targetType: "COURSE", materialId: material.materialId }
         : {
             targetType: "SECTION",
-            targetId: scope.targetId ?? "",
+            targetId: scope.targetId,
             materialId: material.materialId,
           };
     await commit([...bindingInputs(draft), added], "add", `已绑定资料：${material.fileName}。`);

@@ -16,14 +16,6 @@ export function sectionCacheKey(courseId: string, contentId: string, sectionId: 
   return keyOf(courseId, contentId, sectionId);
 }
 
-function estimateBytes(body: CourseSectionBody): number {
-  const payload = JSON.stringify({
-    bodyMarkdown: body.bodyMarkdown,
-    references: body.references,
-  });
-  return new TextEncoder().encode(payload).length;
-}
-
 /** Drops the oldest entries until the tab is back inside the shared byte budget. */
 function evictBeyondBudget(protectedKeys: readonly string[]): void {
   while (cachedBytes > PREFETCH_BUDGET_BYTES && entries.size > 1) {
@@ -63,7 +55,7 @@ export function storeCachedSection(
   windowKeys: readonly string[] = [],
 ): CachedSection {
   const key = keyOf(body.courseId, body.contentId, body.sectionId);
-  const bytes = body.prefetchBytes ?? estimateBytes(body);
+  const bytes = body.prefetchBytes;
   const existing = entries.get(key);
   if (existing) {
     entries.delete(key);

@@ -79,7 +79,7 @@ function buildDecisionBody(input: DecisionInput): {
 }
 
 function DecisionResult({ submitted }: { submitted: CourseReviewRequestView }) {
-  const maintenanceItemId = submitted.maintenanceItemId ?? submitted.handoff?.itemId;
+  const maintenanceItemId = submitted.maintenanceItemId;
   return (
     <section className="review-section" aria-label="审核结果">
       <h3>审核结果</h3>
@@ -234,13 +234,7 @@ function DecisionFields(props: DecisionFieldsProps) {
   );
 }
 
-export function DecisionForm({
-  request,
-  onDecided,
-}: {
-  request: CourseReviewRequestView;
-  onDecided: (result: CourseReviewRequestView) => void;
-}) {
+export function DecisionForm({ request }: { request: CourseReviewRequestView }) {
   const queryClient = useQueryClient();
   const [decision, setDecision] = useState<DecisionKind>("APPROVE");
   const [targetRevision, setTargetRevision] = useState(
@@ -261,7 +255,6 @@ export function DecisionForm({
       void queryClient.invalidateQueries({
         queryKey: protectedQueryKey("course-review-requests"),
       });
-      onDecided(result);
     },
     onError: (failure) => {
       setError(courseReviewErrorMessage(failure, "审核决定提交失败，请重试。"));

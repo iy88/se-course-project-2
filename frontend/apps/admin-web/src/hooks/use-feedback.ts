@@ -33,11 +33,10 @@ export function useFeedbackInbox(query: FeedbackInboxQuery, requestRevision: num
   });
 }
 
-export function useFeedbackDetail(feedbackId: string | undefined) {
+export function useFeedbackDetail(feedbackId: string) {
   return useQuery({
-    queryKey: feedbackDetailQueryKey(feedbackId ?? "none"),
-    queryFn: () => api.adminFeedback.detail(feedbackId ?? ""),
-    enabled: feedbackId !== undefined,
+    queryKey: feedbackDetailQueryKey(feedbackId),
+    queryFn: () => api.adminFeedback.detail(feedbackId),
     retry: false,
   });
 }

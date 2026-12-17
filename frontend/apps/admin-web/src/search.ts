@@ -167,7 +167,10 @@ function detailRestoreTarget(
   if (feedbackId) return { kind: "feedback-detail", feedbackId };
   const itemId = detailId(path, "/maintenance/");
   if (itemId) {
-    const transferId = typeof query.transferId === "string" ? query.transferId : undefined;
+    const transferId =
+      typeof query.transferId === "string" && uuidPattern.test(query.transferId)
+        ? query.transferId
+        : undefined;
     return {
       kind: "maintenance-detail",
       itemId,

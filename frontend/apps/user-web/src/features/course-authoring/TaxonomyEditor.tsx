@@ -15,15 +15,17 @@ import {
 export function TaxonomyEditor({
   courseId,
   revision,
+  active = true,
   onSaved,
   onRefresh,
 }: {
   courseId: string;
   revision: number;
+  active?: boolean;
   onSaved: (revision: number) => void;
   onRefresh: () => Promise<unknown>;
 }) {
-  const { viewQuery, optionsQuery } = useTaxonomyQueries(courseId);
+  const { viewQuery, optionsQuery } = useTaxonomyQueries(courseId, active);
   const selections = useTaxonomySelections(viewQuery);
   const { categoryChoices, tagChoices, entryMap } = useTaxonomyChoices(
     optionsQuery.data,

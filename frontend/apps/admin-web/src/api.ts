@@ -1,4 +1,9 @@
-import { createApiClient, type components, type paths } from "@project2/api-client";
+import {
+  createApiClient,
+  type components,
+  type FeedbackDetail,
+  type paths,
+} from "@project2/api-client";
 import { maintenanceMethods } from "@project2/api-client/maintenance";
 import { materialMethods } from "@project2/api-client/material";
 
@@ -13,7 +18,6 @@ const client = createApiClient(() => {
 type Schemas = components["schemas"];
 
 export type ModelCallAttempt = Schemas["ModelCallAttempt"];
-export type ModelCallOperation = ModelCallAttempt["operation"];
 export type ModelCallOutcome = Schemas["ModelCallOutcome"];
 export type ModelCallPurpose = Schemas["ModelCallPurpose"];
 
@@ -33,7 +37,6 @@ export type ModelUsageSummaryQuery = ModelUsageFilters & { includeDaily?: boolea
 
 export type ModelUsageSummary =
   paths["/admin/llm-calls/summary"]["get"]["responses"][200]["content"]["application/json"];
-export type ModelUsageByModel = ModelUsageSummary["byModel"][number];
 export type ModelDailyUsage = NonNullable<ModelUsageSummary["daily"]>[number];
 export type ModelCallPage =
   paths["/admin/llm-calls"]["get"]["responses"][200]["content"]["application/json"];
@@ -42,7 +45,7 @@ export type FeedbackStage = "pending" | "in_progress" | "replied";
 export type FeedbackInboxStage = "pending" | "in_progress";
 export type FeedbackInboxItem = Schemas["FeedbackInboxItem"];
 export type FeedbackInboxPage = Schemas["FeedbackInboxPage"];
-export type FeedbackDetail = Schemas["FeedbackDetail"];
+export type { FeedbackDetail };
 export type FeedbackAssignmentRequest = Schemas["FeedbackAssignmentRequest"];
 export type FeedbackAssignmentResult = Schemas["FeedbackAssignmentResult"];
 export type FeedbackConclusionRequest = Schemas["FeedbackConclusionRequest"];
@@ -70,13 +73,9 @@ export type ObjectDailyBucket = ObjectStatistics["daily"][number];
 
 export type CourseCatalogPage =
   paths["/courses"]["get"]["responses"][200]["content"]["application/json"];
-export type CourseCatalogItem = CourseCatalogPage["items"][number];
-export type CourseAuthoringPage =
-  paths["/me/courses"]["get"]["responses"][200]["content"]["application/json"];
 export type CourseDetail = Schemas["CourseDetail"];
 export type MaterialCatalogPage =
   paths["/materials/management"]["get"]["responses"][200]["content"]["application/json"];
-export type MaterialCatalogItem = MaterialCatalogPage["items"][number];
 export type MaterialManagement = Schemas["MaterialManagementView"];
 
 /** The object dimension is one pair: a type alone or an identifier alone is not a query. */
@@ -164,8 +163,6 @@ function catalogMethods(request: ApiRequest) {
   return {
     courses: (query: { page?: number; size?: number } = {}) =>
       request<CourseCatalogPage>("/courses", { query }),
-    myCourses: (query: { page?: number; size?: number } = {}) =>
-      request<CourseAuthoringPage>("/me/courses", { query }),
     course: (courseId: string) => request<CourseDetail>(`/courses/${resourceId(courseId)}`),
     draft: (courseId: string) => request<CourseDraftView>(`/courses/${resourceId(courseId)}/draft`),
     materials: (query: { page?: number; size?: number } = {}) =>

@@ -146,6 +146,7 @@ function DraftPanels({
         <TaxonomyEditor
           courseId={courseId}
           revision={currentRevision}
+          active={tab === "taxonomy"}
           onSaved={onSaved}
           onRefresh={onRefresh}
         />

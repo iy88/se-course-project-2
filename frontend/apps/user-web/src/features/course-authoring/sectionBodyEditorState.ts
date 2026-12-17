@@ -3,11 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   courseAuthoringApi,
   type CourseDraftBindingView,
-  type CourseDraftBindingsUpdate,
   type CourseDraftView,
   type PickerMaterialRow,
   type SectionMaterialReference,
 } from "./api";
+import { bindingInputsOf } from "./bindingsPanelState";
 import { courseErrorMessage, isDraftConflict } from "./messages";
 import { checkWysiwygMarkdown, type WysiwygSafety } from "./sectionWysiwygSafety";
 
@@ -42,18 +42,6 @@ export function defaultDisplayMode(mediaType: string): SectionMaterialReference[
   return "DOWNLOAD";
 }
 
-function toBindingInput(
-  binding: CourseDraftBindingView,
-): CourseDraftBindingsUpdate["bindings"][number] {
-  return binding.targetType === "COURSE"
-    ? { targetType: "COURSE", materialId: binding.materialId }
-    : {
-        targetType: "SECTION",
-        targetId: binding.targetId ?? "",
-        materialId: binding.materialId,
-      };
-}
-
 function hasSectionBinding(
   bindings: CourseDraftBindingView[],
   sectionId: string,
@@ -84,7 +72,7 @@ type EditorInput = {
   onRefresh: () => Promise<unknown>;
 };
 
-type EditingInput = Pick<EditorInput, "courseId" | "sectionId" | "onSaved"> & {
+type EditingInput = Pick<EditorInput, "courseId" | "sectionId" | "onSaved" | "onRefresh"> & {
   wysiwygSafety: WysiwygSafety;
 };
 
@@ -381,12 +369,13 @@ async function ensureSectionBinding(
   material: PickerMaterialRow,
   state: BodyState,
   onSaved: (revision: number) => void,
+  onRefresh: () => Promise<unknown>,
 ): Promise<number | null> {
   const revision = state.loadedRevision;
   if (revision === null) return null;
   if (hasSectionBinding(state.localBindings, sectionId, material.materialId)) return revision;
   const bindings = [
-    ...state.localBindings.map(toBindingInput),
+    ...bindingInputsOf(state.localBindings),
     { targetType: "SECTION" as const, targetId: sectionId, materialId: material.materialId },
   ];
   const result = await courseAuthoringApi.saveDraftBindings(courseId, {
@@ -406,6 +395,7 @@ async function ensureSectionBinding(
     },
   ]);
   onSaved(result.draftRevision);
+  await onRefresh();
   return result.draftRevision;
 }
 
@@ -430,7 +420,7 @@ function insertNewReference(
 }
 
 function useBodyEditing(
-  { courseId, sectionId, onSaved, wysiwygSafety }: EditingInput,
+  { courseId, sectionId, onSaved, onRefresh, wysiwygSafety }: EditingInput,
   state: BodyState,
   conflictApi: ConflictApi,
   notices: BodyNotices,
@@ -477,7 +467,14 @@ function useBodyEditing(
     notices.setError("");
     notices.setStatus("");
     try {
-      const revision = await ensureSectionBinding(courseId, sectionId, material, state, onSaved);
+      const revision = await ensureSectionBinding(
+        courseId,
+        sectionId,
+        material,
+        state,
+        onSaved,
+        onRefresh,
+      );
       if (revision === null) return;
       insertNewReference(state, material, insertNode);
       setPickerOpen(false);

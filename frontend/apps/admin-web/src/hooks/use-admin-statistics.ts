@@ -1,23 +1,10 @@
-import { ApiError } from "@project2/api-client";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import {
-  api,
-  isUuid,
-  type CourseDetail,
-  type ObjectStatisticsQuery,
-  type StatisticsObjectType,
-  type StatisticsPeriod,
-} from "../api";
+import { api, isUuid, type ObjectStatisticsQuery, type StatisticsPeriod } from "../api";
 import { protectedQueryKey } from "../identity";
 import type { CatalogCourse, CatalogMaterial } from "../statistics-object-selection";
 
 export const statisticsPeriods: readonly StatisticsPeriod[] = ["7d", "30d"];
-export const statisticsObjectTypes: readonly StatisticsObjectType[] = [
-  "course",
-  "section",
-  "material",
-];
 
 const statisticsRoot = "statistics";
 
@@ -49,25 +36,12 @@ const catalogPageSize = 100;
 type CatalogPage<T> = { items: T[]; page: number; hasNext: boolean };
 
 async function loadCoursePage(page: number): Promise<CatalogPage<CatalogCourse>> {
-  try {
-    const result = await api.adminCatalog.courses({ page, size: catalogPageSize });
-    return {
-      items: result.items.map(({ courseId, name }) => ({ courseId, name })),
-      page,
-      hasNext: result.hasNext && result.items.length > 0,
-    };
-  } catch (error) {
-    // Older deployments expose only the maintainer-scoped course list; use it when C-02 is absent.
-    if (error instanceof ApiError && error.status === 404) {
-      const result = await api.adminCatalog.myCourses({ page, size: catalogPageSize });
-      return {
-        items: result.items.map(({ courseId, name }) => ({ courseId, name })),
-        page,
-        hasNext: result.items.length > 0 && result.page * result.size < result.total,
-      };
-    }
-    throw error;
-  }
+  const result = await api.adminCatalog.courses({ page, size: catalogPageSize });
+  return {
+    items: result.items.map(({ courseId, name }) => ({ courseId, name })),
+    page,
+    hasNext: result.hasNext && result.items.length > 0,
+  };
 }
 
 async function loadMaterialPage(page: number): Promise<CatalogPage<CatalogMaterial>> {
@@ -142,51 +116,6 @@ export function useMaterialDetail(materialId: string | undefined) {
     queryKey: materialDetailQueryKey(materialId ?? "none"),
     queryFn: () => api.adminCatalog.material(materialId ?? ""),
     enabled: materialId !== undefined && isUuid(materialId),
-    retry: false,
-  });
-}
-
-/**
- * Resolves the owning course of a section entry link that omitted `courseId`. A link that names
- * its course reads that detail directly and never scans other courses; only an unqualified entry
- * link walks the loaded catalog pages until it finds the owning section.
- */
-export function useSectionCourseLookup(
-  sectionId: string | undefined,
-  courseId: string | undefined,
-  courseIds: readonly string[],
-) {
-  return useQuery<CourseDetail | undefined>({
-    queryKey: protectedQueryKey(
-      statisticsRoot,
-      "catalog",
-      "section-course",
-      sectionId ?? "",
-      courseId ?? "",
-      courseIds,
-    ),
-    queryFn: async () => {
-      for (const candidateCourseId of courseIds) {
-        try {
-          const detail = await api.adminCatalog.course(candidateCourseId);
-          if (
-            detail.chapters.some((chapter) =>
-              chapter.sections.some((section) => section.sectionId === sectionId),
-            )
-          ) {
-            return detail;
-          }
-        } catch {
-          // A course the caller cannot read is skipped while resolving a section entry link.
-        }
-      }
-      return undefined;
-    },
-    enabled:
-      sectionId !== undefined &&
-      courseId === undefined &&
-      isUuid(sectionId) &&
-      courseIds.length > 0,
     retry: false,
   });
 }

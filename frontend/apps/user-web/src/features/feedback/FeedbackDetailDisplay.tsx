@@ -1,7 +1,7 @@
 import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import type { FeedbackDetail } from "./api";
+import type { FeedbackDetail, FeedbackDispute } from "./api";
 import {
   feedbackHandlerRoleLabel,
   feedbackStageLabel,
@@ -119,31 +119,17 @@ export function FeedbackDetailLoadError({
   );
 }
 
-function disputeFacts(entry: unknown) {
-  const record =
-    typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
-  const recordedAt = [
-    record.recordedAt,
-    record.createdAt,
-    record.submittedAt,
-    record.disputedAt,
-  ].find((value): value is string => typeof value === "string");
-  return { recordedAt, reason: typeof record.reason === "string" ? record.reason : undefined };
+function disputeFacts(entry: FeedbackDispute) {
+  return { recordedAt: entry.disputedAt, reason: entry.reason };
 }
 
-export function FeedbackFacts({
-  feedbackId,
-  detail,
-}: {
-  feedbackId: string;
-  detail: FeedbackDetail;
-}) {
+export function FeedbackFacts({ detail }: { detail: FeedbackDetail }) {
   const description = "description" in detail ? detail.description : undefined;
   const targetVersion = "targetVersion" in detail ? detail.targetVersion : undefined;
   const assignee = detail.assignee;
   return (
     <dl className="detail">
-      <DetailRow label="反馈编号">{detail.feedbackId ?? feedbackId}</DetailRow>
+      <DetailRow label="反馈编号">{detail.feedbackId}</DetailRow>
       <DetailRow label="目标类型">{feedbackTargetLabel(detail.targetType)}</DetailRow>
       <DetailRow label="反馈类型">{feedbackTypeLabel(detail.type)}</DetailRow>
       <DetailRow label="阶段">{feedbackStageLabel(detail.stage)}</DetailRow>
@@ -162,9 +148,9 @@ export function FeedbackFacts({
 }
 
 export function FeedbackHistoryPanel({ detail }: { detail: FeedbackDetail }) {
-  const disputes = "disputes" in detail ? detail.disputes : [];
+  const disputes = "disputes" in detail ? detail.disputes : undefined;
   const conclusion = detail.conclusion;
-  const events = disputes.map((entry, index) => {
+  const events = (disputes ?? []).map((entry, index) => {
     const { reason, recordedAt } = disputeFacts(entry);
     return {
       key: `dispute-${index}`,
@@ -191,11 +177,7 @@ export function FeedbackHistoryPanel({ detail }: { detail: FeedbackDetail }) {
         ]
       : []),
     ...events,
-  ].sort(
-    (left, right) =>
-      (Date.parse(left.recordedAt ?? "") || Infinity) -
-      (Date.parse(right.recordedAt ?? "") || Infinity),
-  );
+  ].sort((left, right) => Date.parse(left.recordedAt) - Date.parse(right.recordedAt));
   return (
     <section className="feedback-section">
       <h3>处理历史</h3>
@@ -216,7 +198,9 @@ export function FeedbackHistoryPanel({ detail }: { detail: FeedbackDetail }) {
           ))}
         </ol>
       ) : (
-        <p className="panel-hint">暂无处理记录。</p>
+        <p className="panel-hint">
+          {disputes === undefined ? "当前详情未提供异议记录。" : "暂无处理记录。"}
+        </p>
       )}
     </section>
   );

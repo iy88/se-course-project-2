@@ -1,7 +1,6 @@
 import type { components } from "@project2/api-client";
 
 type MaterialVersionStatus = components["schemas"]["MaterialVersionStatus"];
-type MaterialUploadState = components["schemas"]["MaterialUploadState"];
 type MaterialExtractionState = components["schemas"]["MaterialExtractionState"];
 type TakedownStatus = components["schemas"]["MaterialTakedownView"]["status"];
 
@@ -20,14 +19,6 @@ export const versionStatusLabels: Record<MaterialVersionStatus, string> = {
   WITHDRAWN: "已撤回",
   SUPERSEDED: "已被后续版本替代",
   OFF_SHELF: "已撤下",
-};
-
-export const uploadStateLabels: Record<MaterialUploadState, string> = {
-  ISSUED: "待确认",
-  CONFIRMED: "已确认",
-  REPLACED: "已替换",
-  REMOVED: "已移除",
-  FAILED: "上传失败",
 };
 
 export const extractionStateLabels: Record<MaterialExtractionState, string> = {
