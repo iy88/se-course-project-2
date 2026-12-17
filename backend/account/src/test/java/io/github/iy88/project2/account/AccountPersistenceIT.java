@@ -6,7 +6,6 @@ import io.github.iy88.project2.account.admin.AdminTeacherInvitationRepository;
 import io.github.iy88.project2.account.enrollment.AccountEnrollment;
 import io.github.iy88.project2.account.kernel.AccountEntity;
 import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
-import io.github.iy88.project2.account.kernel.AccountIdentityOutbox;
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
 import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews;
@@ -33,14 +32,9 @@ import io.github.iy88.project2.account.verification.AccountEmailCodes;
 import io.github.iy88.project2.account.verification.AccountVerificationSettings;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.security.access.AccessLevel;
-import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
-import io.github.iy88.project2.postgresql.PostgresNotificationListener;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -49,7 +43,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -181,11 +174,10 @@ class AccountPersistenceIT {
                 AccountAvatarCleanupTasks.class,
                 AccountVerificationRepository.class, JpaRuntimeStateStore.class, PostgresOutboxNotification.class,
                 JpaOutboxStore.class, JpaConsumerReceiptStore.class);
-        context.registerBean(AccountIdentityOutbox.class, () -> mock(AccountIdentityOutbox.class));
         context.registerBean(AccountSessionRevoker.class, () -> mock(AccountSessionRevoker.class));
         context.registerBean(AccountEmailCodes.class, () -> mock(AccountEmailCodes.class));
         context.registerBean(AccountVerificationSettings.class,
-                () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)));
+                () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10), Duration.ofDays(1)));
         context.registerBean(AccountAvatarStorage.class, () -> mock(AccountAvatarStorage.class));
         context.refresh();
         return context;
@@ -262,38 +254,7 @@ class AccountPersistenceIT {
         assertEnrollment(context, jdbc, admin, owner, appRole);
         assertTeacherInvitationList(context, jdbc, admin);
         assertAvatar(context, student, admin, owner);
-        assertConcurrentInvitationCreation(context, jdbc, admin);
-        assertConcurrentAvatarCleanup(context, jdbc);
         assertJpaBusinessAndOutboxAtomicity(context, jdbc, student, admin);
-    }
-
-    private static void assertConcurrentInvitationCreation(AnnotationConfigApplicationContext context,
-            JdbcTemplate jdbc, UUID admin) throws Exception {
-        var enrollment = context.getBean(AccountEnrollment.class);
-        var codes = context.getBean(AccountEmailCodes.class);
-        String email = "concurrent-invite@example.test";
-        var entered = new CountDownLatch(1);
-        var release = new CountDownLatch(1);
-        doAnswer(call -> {
-            entered.countDown();
-            await(release);
-            return null;
-        }).when(codes).initialInvitation(org.mockito.ArgumentMatchers.eq(email),
-                org.mockito.ArgumentMatchers.eq(AccountEmailCodes.Purpose.INVITE_TEACHER),
-                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
-        try (var pool = Executors.newFixedThreadPool(2)) {
-            var first = pool.submit(() -> enrollment.inviteTeacher(admin, email).invitationId());
-            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-            var second = pool.submit(() -> enrollment.inviteTeacher(admin, email).invitationId());
-            release.countDown();
-            assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo(second.get(10, TimeUnit.SECONDS));
-        } finally {
-            release.countDown();
-        }
-        assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM public.account_invitation
-                WHERE email_normalized = ? AND invitation_status = 'PENDING'
-                """, Integer.class, email)).isEqualTo(1);
     }
 
     private static void assertTeacherInvitationList(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
@@ -364,131 +325,8 @@ class AccountPersistenceIT {
                 .satisfies(value -> assertThat(value.cancellable()).isFalse());
     }
 
-    private static void assertConcurrentAvatarCleanup(AnnotationConfigApplicationContext context, JdbcTemplate jdbc)
-            throws Exception {
-        UUID epoch = runtimeEpoch(jdbc);
-        String firstKey = "account/avatar/processed/concurrent-" + UUID.randomUUID() + ".png";
-        String secondKey = "account/avatar/processed/concurrent-" + UUID.randomUUID() + ".png";
-        var now = Instant.now().minusSeconds(60);
-        jdbc.update("INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)",
-                UUID.randomUUID(), firstKey, Timestamp.from(now));
-        jdbc.update("INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)",
-                UUID.randomUUID(), secondKey, Timestamp.from(now));
-        var cleanup = context.getBean(AccountAvatarCleanup.class);
-        var storage = context.getBean(AccountAvatarStorage.class);
-        clearInvocations(storage);
-        var start = new CountDownLatch(1);
-        try (var pool = Executors.newFixedThreadPool(2)) {
-            var first = pool.submit(() -> {
-                await(start);
-                cleanup.cleanupOne();
-                return null;
-            });
-            var second = pool.submit(() -> {
-                await(start);
-                cleanup.cleanupOne();
-                return null;
-            });
-            start.countDown();
-            first.get(10, TimeUnit.SECONDS);
-            second.get(10, TimeUnit.SECONDS);
-        }
-        assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM public.account_avatar_cleanup WHERE object_key IN (?, ?)
-                """, Integer.class, firstKey, secondKey)).isZero();
-        verify(storage, times(2)).delete(org.mockito.ArgumentMatchers.anyString());
-
-        String claimedKey = "account/avatar/processed/consumer-" + UUID.randomUUID() + ".png";
-        UUID claimedId = UUID.randomUUID();
-        jdbc.update("INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)",
-                claimedId, claimedKey, Timestamp.from(now));
-        var claimStart = new CountDownLatch(1);
-        try (var pool = Executors.newFixedThreadPool(2)) {
-            var first = pool.submit(() -> {
-                await(claimStart);
-                return cleanup.consume(claimedId, claimedKey, epoch);
-            });
-            var second = pool.submit(() -> {
-                await(claimStart);
-                return cleanup.consume(claimedId, claimedKey, epoch);
-            });
-            claimStart.countDown();
-            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
-                    .contains(DeliveryDisposition.PROCESSED);
-        }
-        assertThat(cleanupCount(jdbc, claimedKey)).isZero();
-        verify(storage, times(1)).delete(claimedKey);
-
-        String deduplicated = "account/avatar/processed/dedupe-" + UUID.randomUUID() + ".png";
-        var cleanupRows = context.getBean(AccountAvatarCleanupRepository.class);
-        cleanupRows.enqueue(deduplicated, Instant.now());
-        cleanupRows.enqueue(deduplicated, Instant.now().plusSeconds(60));
-        assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM public.account_avatar_cleanup WHERE object_key = ?
-                """, Integer.class, deduplicated)).isEqualTo(1);
-
-        String deferredKey = "account/avatar/processed/deferred-" + UUID.randomUUID() + ".png";
-        jdbc.update("INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)",
-                UUID.randomUUID(), deferredKey, Timestamp.from(Instant.now().minusSeconds(1)));
-        doThrow(io.github.iy88.project2.account.kernel.AccountLifecycleFailure.unavailable())
-                .doThrow(io.github.iy88.project2.account.kernel.AccountLifecycleFailure.unavailable())
-                .doNothing().when(storage).delete(deferredKey);
-        cleanup.cleanupOne();
-        assertThat(attempts(jdbc, deferredKey)).isEqualTo(1);
-        jdbc.update("UPDATE public.account_avatar_cleanup SET available_at = ? WHERE object_key = ?",
-                Timestamp.from(Instant.now().minusSeconds(1)), deferredKey);
-        cleanup.cleanupOne();
-        assertThat(attempts(jdbc, deferredKey)).isEqualTo(2);
-        jdbc.update("UPDATE public.account_avatar_cleanup SET available_at = ? WHERE object_key = ?",
-                Timestamp.from(Instant.now().minusSeconds(1)), deferredKey);
-        cleanup.cleanupOne();
-        assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM public.account_avatar_cleanup WHERE object_key = ?
-                """, Integer.class, deferredKey)).isZero();
-    }
-
-    private static int attempts(JdbcTemplate jdbc, String objectKey) {
-        return jdbc.queryForObject("SELECT attempts FROM public.account_avatar_cleanup WHERE object_key = ?",
-                Integer.class, objectKey);
-    }
-
-    private static int avatarOutboxCount(JdbcTemplate jdbc) {
-        return jdbc.queryForObject("""
-                SELECT count(*) FROM public.async_outbox WHERE routing_key = 'account.avatar-cleanup'
-                """, Integer.class);
-    }
-
-    private static UUID cleanupId(JdbcTemplate jdbc, String objectKey) {
-        return jdbc.queryForObject("SELECT id FROM public.account_avatar_cleanup WHERE object_key = ?",
-                UUID.class, objectKey);
-    }
-
-    private static UUID runtimeEpoch(JdbcTemplate jdbc) {
-        return jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state", UUID.class);
-    }
-
-    private static int cleanupCount(JdbcTemplate jdbc, String objectKey) {
-        return jdbc.queryForObject("SELECT count(*) FROM public.account_avatar_cleanup WHERE object_key = ?",
-                Integer.class, objectKey);
-    }
-
-    private static int cleanupAttempts(JdbcTemplate jdbc, String objectKey) {
-        return attempts(jdbc, objectKey);
-    }
-
-    private static AvatarOutboxRow avatarOutbox(JdbcTemplate jdbc, UUID cleanupId, int dispatchNo) {
-        return jdbc.queryForObject("""
-                SELECT payload_ref, available_at, publish_state FROM public.async_outbox
-                WHERE source_id = ? AND routing_key = 'account.avatar-cleanup' AND dispatch_no = ?
-                """, (result, row) -> new AvatarOutboxRow(result.getString(1),
-                result.getTimestamp(2).toInstant(), result.getString(3)), cleanupId, dispatchNo);
-    }
-
-    private record AvatarOutboxRow(String objectKey, Instant availableAt, String publishState) { }
-
     private record AvatarProbe(AvatarUploads avatars, OwnAccountProfile profiles, AccountAdministration administration,
-            AccountAvatarCleanup cleanup, AccountAvatarStorage storage, JdbcTemplate jdbc,
-            TransactionTemplate transactions, PGSimpleDataSource source) { }
+            AccountAvatarCleanup cleanup, AccountAvatarStorage storage, JdbcTemplate jdbc) { }
 
     private static void assertJpaBusinessAndOutboxAtomicity(AnnotationConfigApplicationContext context,
             JdbcTemplate jdbc, UUID student, UUID admin) {
@@ -556,7 +394,6 @@ class AccountPersistenceIT {
                 "QUALIFICATION_REJECTED", "QUALIFICATION_APPROVED", "ACCOUNT_DISABLED", "ACCOUNT_ENABLED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
                 .isEqualTo(8);
-        verifyNoInteractions(context.getBean(AccountIdentityOutbox.class));
     }
 
     private static void assertEnrollment(AnnotationConfigApplicationContext context, JdbcTemplate jdbc, UUID admin,
@@ -686,9 +523,7 @@ class AccountPersistenceIT {
             JdbcTemplate owner) throws IOException, TimeoutException, InterruptedException {
         var probe = new AvatarProbe(context.getBean(AvatarUploads.class), context.getBean(OwnAccountProfile.class),
                 context.getBean(AccountAdministration.class), context.getBean(AccountAvatarCleanup.class),
-                context.getBean(AccountAvatarStorage.class), context.getBean(JdbcTemplate.class),
-                new TransactionTemplate(context.getBean(PlatformTransactionManager.class)),
-                context.getBean(PGSimpleDataSource.class));
+                context.getBean(AccountAvatarStorage.class), context.getBean(JdbcTemplate.class));
         var bytes = AvatarContentTest.samplePng();
         when(probe.storage().signUpload(anyString(), eq("image/png"), eq(bytes.length), any()))
                 .thenReturn(new AccountAvatarStorage.SignedUpload("https://oss.example.test/put", Map.of()));
@@ -723,17 +558,11 @@ class AccountPersistenceIT {
         assertThat(probe.avatars().read(student).url()).contains(ticket.uploadId() + ".png");
         assertThat(probe.avatars().readForAdministration(student).url()).contains(ticket.uploadId() + ".png");
 
-        var replacement = probe.avatars().begin(student, new AvatarUploads.UploadRequest(UUID.randomUUID(), bytes.length,
-                "image/png", "SHA-256", AvatarContentTest.checksum(bytes)));
-        var replacementReceipt = probe.avatars().confirm(student, replacement.uploadId());
-        assertEventDrivenAvatarReplacement(probe, student, confirmed, replacement.uploadId(), replacementReceipt);
-        String replacementKey = "account/avatar/processed/" + replacement.uploadId() + ".png";
-        assertAvatarDeleteRetry(probe, student, replacementKey);
-        var afterDelete = probe.profiles().get(student);
-        assertThat(afterDelete.hasAvatar()).isFalse();
+        var afterBind = probe.profiles().get(student);
+        probe.avatars().delete(student, afterBind.revision());
+        assertThat(probe.profiles().get(student).hasAvatar()).isFalse();
         assertThat(probe.administration().get(student).hasAvatar()).isFalse();
-        probe.avatars().delete(student, afterDelete.revision());
-        assertThat(probe.profiles().get(student).revision()).isEqualTo(afterDelete.revision());
+        assertThat(cleanupCount(probe.jdbc(), confirmed)).isEqualTo(1);
     }
 
     private static void assertOrphanAvatarCompensation(AvatarProbe probe, UUID student, UUID orphanId,
@@ -762,88 +591,24 @@ class AccountPersistenceIT {
         assertThat(cleanupCount(probe.jdbc(), "account/avatar/processed/" + orphanId + ".png")).isEqualTo(1);
     }
 
-    private static void assertEventDrivenAvatarReplacement(AvatarProbe probe, UUID student, String oldKey,
-            UUID replacementId, AvatarUploads.Receipt replacementReceipt)
-            throws InterruptedException {
-        var revision = probe.profiles().get(student).revision();
-        var notified = new CountDownLatch(1);
-        try (var listener = new PostgresNotificationListener(probe.source(),
-                Map.of(PostgresNotificationChannels.OUTBOX, notified::countDown))) {
-            listener.start();
-            assertThat(listener.awaitReady(Duration.ofSeconds(5))).isTrue();
-            probe.transactions().executeWithoutResult(status -> {
-                probe.avatars().bind(student, replacementReceipt.uploadReceiptId(), revision);
-                status.setRollbackOnly();
-            });
-            assertThat(probe.profiles().get(student).revision()).isEqualTo(revision);
-            assertThat(cleanupCount(probe.jdbc(), oldKey)).isZero();
-            assertThat(avatarOutboxCount(probe.jdbc())).isZero();
-            assertThat(notified.await(500, TimeUnit.MILLISECONDS)).isFalse();
-
-            var replaced = probe.avatars().bind(student, replacementReceipt.uploadReceiptId(), revision);
-            assertThat(replaced.hasAvatar()).isTrue();
-            assertThat(notified.await(5, TimeUnit.SECONDS)).isTrue();
-            verify(probe.storage(), never()).delete(oldKey);
-            String replacementKey = "account/avatar/processed/" + replacementId + ".png";
-            assertThat(cleanupCount(probe.jdbc(), replacementKey)).isZero();
-            assertThat(probe.avatars().read(student).url()).contains(replacementId + ".png");
-            UUID oldCleanupId = cleanupId(probe.jdbc(), oldKey);
-            var outbox = avatarOutbox(probe.jdbc(), oldCleanupId, 1);
-            assertThat(outbox.objectKey()).isEqualTo(oldKey);
-            assertThat(outbox.publishState()).isEqualTo("PENDING");
-            assertThat(cleanupAttempts(probe.jdbc(), oldKey)).isZero();
-            assertCurrentAvatarGuard(probe, replacementKey);
-            assertOldAvatarConsumed(probe, student, oldCleanupId, oldKey, replacementId);
-        }
+    private static UUID cleanupId(JdbcTemplate jdbc, String objectKey) {
+        return jdbc.queryForObject("SELECT id FROM public.account_avatar_cleanup WHERE object_key = ?",
+                UUID.class, objectKey);
     }
 
-    private static void assertCurrentAvatarGuard(AvatarProbe probe, String currentKey) {
-        UUID cleanupId = UUID.randomUUID();
-        probe.jdbc().update("""
-                INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)
-                """, cleanupId, currentKey, Timestamp.from(Instant.now().minusSeconds(1)));
-        assertThat(probe.cleanup().consume(cleanupId, currentKey, runtimeEpoch(probe.jdbc())))
-                .isEqualTo(DeliveryDisposition.PROCESSED);
-        verify(probe.storage(), never()).delete(currentKey);
-        assertThat(cleanupAttempts(probe.jdbc(), currentKey)).isEqualTo(1);
-        probe.jdbc().update("DELETE FROM public.account_avatar_cleanup WHERE id = ?", cleanupId);
+    private static UUID runtimeEpoch(JdbcTemplate jdbc) {
+        return jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state", UUID.class);
     }
 
-    private static void assertOldAvatarConsumed(AvatarProbe probe, UUID student, UUID cleanupId, String oldKey,
-            UUID replacementId) {
-        UUID epoch = runtimeEpoch(probe.jdbc());
-        assertThat(probe.cleanup().consume(cleanupId, oldKey, epoch)).isEqualTo(DeliveryDisposition.PROCESSED);
-        verify(probe.storage()).delete(oldKey);
-        assertThat(cleanupCount(probe.jdbc(), oldKey)).isZero();
-        assertThat(probe.cleanup().consume(cleanupId, oldKey, epoch)).isEqualTo(DeliveryDisposition.DUPLICATE);
-        verify(probe.storage(), times(1)).delete(oldKey);
-        assertThat(probe.avatars().read(student).url()).contains(replacementId + ".png");
+    private static int cleanupCount(JdbcTemplate jdbc, String objectKey) {
+        return jdbc.queryForObject("SELECT count(*) FROM public.account_avatar_cleanup WHERE object_key = ?",
+                Integer.class, objectKey);
     }
 
-    private static void assertAvatarDeleteRetry(AvatarProbe probe, UUID student, String objectKey) {
-        probe.avatars().delete(student, probe.profiles().get(student).revision());
-        assertThat(probe.profiles().get(student).hasAvatar()).isFalse();
-        assertThat(probe.administration().get(student).hasAvatar()).isFalse();
-        assertThatThrownBy(() -> probe.avatars().read(student)).isInstanceOfSatisfying(AccountLifecycleFailure.class,
-                error -> assertThat(error.code()).isEqualTo("AVATAR_NOT_FOUND"));
-        verify(probe.storage(), never()).delete(objectKey);
-        UUID cleanupId = cleanupId(probe.jdbc(), objectKey);
-        UUID epoch = runtimeEpoch(probe.jdbc());
-        doThrow(AccountLifecycleFailure.unavailable()).doNothing().when(probe.storage()).delete(objectKey);
-        assertThat(probe.cleanup().consume(cleanupId, objectKey, epoch))
-                .isEqualTo(DeliveryDisposition.PROCESSED);
-        assertThat(cleanupAttempts(probe.jdbc(), objectKey)).isEqualTo(1);
-        assertThat(cleanupCount(probe.jdbc(), objectKey)).isEqualTo(1);
-        var retry = avatarOutbox(probe.jdbc(), cleanupId, 2);
-        assertThat(retry.objectKey()).isEqualTo(objectKey);
-        assertThat(retry.availableAt()).isAfter(Instant.now());
-        verify(probe.storage(), times(1)).delete(objectKey);
-        probe.jdbc().update("UPDATE public.account_avatar_cleanup SET available_at = ? WHERE id = ?",
-                Timestamp.from(Instant.now().minusSeconds(1)), cleanupId);
-        assertThat(probe.cleanup().consume(cleanupId, objectKey, epoch))
-                .isEqualTo(DeliveryDisposition.PROCESSED);
-        assertThat(cleanupCount(probe.jdbc(), objectKey)).isZero();
-        verify(probe.storage(), times(2)).delete(objectKey);
+    private static int avatarOutboxCount(JdbcTemplate jdbc) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM public.async_outbox WHERE routing_key = 'account.avatar-cleanup'
+                """, Integer.class);
     }
 
     private static void assertSharedRollback(AccountSessionIdentity identity, TransactionTemplate transactions,

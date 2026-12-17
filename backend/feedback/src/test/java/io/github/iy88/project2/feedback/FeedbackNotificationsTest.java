@@ -23,7 +23,6 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class FeedbackNotificationsTest {
     private static final UUID SUBMITTER = UUID.randomUUID();
@@ -39,13 +38,6 @@ class FeedbackNotificationsTest {
             new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL, MATERIAL, COURSE, CONTENT),
             "课程资料", UUID.randomUUID(), List.of(), List.of());
 
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
-
     @Test
     void fallbackSubmissionNotifiesAdministratorsOnlyWhenNoMaintainerExists() {
         FeedbackRepository repo = mock(FeedbackRepository.class);
@@ -58,8 +50,7 @@ class FeedbackNotificationsTest {
         when(targets.actor(any(), any())).thenReturn(
                 new FeedbackViews.FeedbackAssignee(SUBMITTER, "学生", "student"));
         when(repo.findByBusinessKey(any(), any(), any())).thenReturn(Optional.empty());
-        FeedbackSubmissionWriter writer = new FeedbackSubmissionWriter(repo, targets, provider(registration),
-                provider(admins));
+        FeedbackSubmissionWriter writer = new FeedbackSubmissionWriter(repo, targets, registration, admins);
         FeedbackDraft draft = new FeedbackDraft(FeedbackType.MATERIAL_CONTENT, MATERIAL, "内容不一致",
                 COURSE, CONTENT);
 
@@ -80,8 +71,7 @@ class FeedbackNotificationsTest {
         when(targets.maintainer(evidence)).thenReturn(
                 new FeedbackViews.FeedbackAssignee(MAINTAINER, "教师", "teacher"));
         NotificationRegistration normalRegistration = mock(NotificationRegistration.class);
-        FeedbackSubmissionWriter normal = new FeedbackSubmissionWriter(repo, targets, provider(normalRegistration),
-                provider(admins));
+        FeedbackSubmissionWriter normal = new FeedbackSubmissionWriter(repo, targets, normalRegistration, admins);
         when(repo.findByBusinessKey(any(), any(), any())).thenReturn(Optional.empty());
         normal.create(SUBMITTER, AccessLevel.STUDENT, "key-2", "hash2", draft, evidence, "fingerprint2",
                 List.of());
@@ -109,8 +99,7 @@ class FeedbackNotificationsTest {
         when(targets.actor(any(), any())).thenReturn(
                 new FeedbackViews.FeedbackAssignee(SUBMITTER, "学生", "student"));
         when(repo.findByBusinessKey(any(), any(), any())).thenReturn(Optional.empty());
-        FeedbackSubmissionWriter writer = new FeedbackSubmissionWriter(repo, targets, provider(registration),
-                provider(admins));
+        FeedbackSubmissionWriter writer = new FeedbackSubmissionWriter(repo, targets, registration, admins);
         writer.create(SUBMITTER, AccessLevel.STUDENT, "key", "hash",
                 new FeedbackDraft(FeedbackType.MATERIAL_CONTENT, MATERIAL, "说明", COURSE, CONTENT),
                 evidence, "fingerprint", List.of());
@@ -124,7 +113,9 @@ class FeedbackNotificationsTest {
         NotificationRegistration registration = mock(NotificationRegistration.class);
         ActiveAdministratorReader admins = mock(ActiveAdministratorReader.class);
         when(admins.listActiveAdministratorIds()).thenReturn(Set.of(ADMIN));
-        FeedbackHandling handling = new FeedbackHandling(repo, targets, provider(registration), provider(admins));
+        var eligibility = mock(FeedbackEligibility.class);
+        when(eligibility.eligibleHandler(MAINTAINER)).thenReturn(true);
+        FeedbackHandling handling = new FeedbackHandling(repo, targets, registration, admins, eligibility);
         FeedbackEntity feedback = feedback(new FeedbackViews.FeedbackAssignee(MAINTAINER, "教师", "teacher"));
         when(repo.findForUpdate(feedback.id())).thenReturn(Optional.of(feedback));
         when(repo.relatedMaterials(feedback.id())).thenReturn(List.of());
@@ -161,7 +152,9 @@ class FeedbackNotificationsTest {
         when(admins.listActiveAdministratorIds()).thenReturn(Set.of(ADMIN));
         when(targets.administrator(ADMIN)).thenReturn(
                 new FeedbackViews.FeedbackAssignee(ADMIN, "管理员", "admin"));
-        FeedbackHandling handling = new FeedbackHandling(repo, targets, provider(registration), provider(admins));
+        var eligibility = mock(FeedbackEligibility.class);
+        when(eligibility.eligibleHandler(MAINTAINER)).thenReturn(true);
+        FeedbackHandling handling = new FeedbackHandling(repo, targets, registration, admins, eligibility);
         FeedbackEntity feedback = feedback(new FeedbackViews.FeedbackAssignee(MAINTAINER, "教师", "teacher"));
         when(repo.findForUpdate(feedback.id())).thenReturn(Optional.of(feedback));
         when(repo.relatedMaterials(feedback.id())).thenReturn(List.of());
@@ -189,7 +182,7 @@ class FeedbackNotificationsTest {
         when(repo.openTransferRequests(sameHandler.id())).thenReturn(List.of());
         sameHandler.accept(Instant.now());
         NotificationRegistration sameRegistration = mock(NotificationRegistration.class);
-        FeedbackHandling unchanged = new FeedbackHandling(repo, targets, provider(sameRegistration), provider(admins));
+        FeedbackHandling unchanged = new FeedbackHandling(repo, targets, sameRegistration, admins, eligibility);
         unchanged.assign(ADMIN, AccessLevel.ADMIN, sameHandler.id(),
                 new FeedbackCommands.Assignment("take_over", "继续处理", 2L, null));
         verify(sameRegistration, never()).register(any());

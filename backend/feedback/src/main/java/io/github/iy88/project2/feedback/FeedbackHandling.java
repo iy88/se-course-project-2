@@ -12,8 +12,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,27 +26,13 @@ public class FeedbackHandling {
     private final FeedbackNotifications notifications;
     private final FeedbackEligibility eligibility;
 
-    FeedbackHandling(FeedbackRepository feedbacks, FeedbackTargets targets) {
-        this(feedbacks, targets, null, null, null);
-    }
-
     FeedbackHandling(FeedbackRepository feedbacks, FeedbackTargets targets,
-            ObjectProvider<NotificationRegistration> registration,
-            ObjectProvider<ActiveAdministratorReader> administrators) {
-        this(feedbacks, targets, registration, administrators, null);
-    }
-
-    @Autowired
-    FeedbackHandling(FeedbackRepository feedbacks, FeedbackTargets targets,
-            ObjectProvider<NotificationRegistration> registration,
-            ObjectProvider<ActiveAdministratorReader> administrators,
-            ObjectProvider<FeedbackEligibility> eligibility) {
+            NotificationRegistration registration, ActiveAdministratorReader administrators,
+            FeedbackEligibility eligibility) {
         this.feedbacks = feedbacks;
         this.targets = targets;
-        this.notifications = new FeedbackNotifications(
-                registration == null ? null : registration.getIfAvailable(),
-                administrators == null ? null : administrators.getIfAvailable());
-        this.eligibility = eligibility == null ? null : eligibility.getIfAvailable();
+        this.notifications = new FeedbackNotifications(registration, administrators);
+        this.eligibility = eligibility;
     }
 
     @Transactional
@@ -227,16 +211,14 @@ public class FeedbackHandling {
     }
 
     private boolean assigneeStillEligible(FeedbackEntity feedback, UUID accountId) {
-        if (eligibility != null) {
-            boolean active;
-            try {
-                active = eligibility.eligibleHandler(accountId);
-            } catch (RuntimeException failure) {
-                throw FeedbackFailure.unavailable();
-            }
-            if (!active) {
-                return false;
-            }
+        boolean active;
+        try {
+            active = eligibility.eligibleHandler(accountId);
+        } catch (RuntimeException failure) {
+            throw FeedbackFailure.unavailable();
+        }
+        if (!active) {
+            return false;
         }
         FeedbackViews.FeedbackAssignee assignee = feedback.assignee();
         if (assignee != null && "admin".equalsIgnoreCase(assignee.role())) {
@@ -330,9 +312,6 @@ public class FeedbackHandling {
 
     private void requireActiveAssignee(FeedbackEntity feedback, UUID actorId) {
         requireAssignee(feedback, actorId);
-        if (eligibility == null) {
-            return;
-        }
         boolean active;
         try {
             active = eligibility.eligibleHandler(actorId);

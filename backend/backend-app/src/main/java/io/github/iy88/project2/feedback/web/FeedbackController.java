@@ -127,12 +127,6 @@ public class FeedbackController {
                 Boolean.TRUE.equals(fallback), paging.page(), paging.size());
     }
 
-    @GetMapping(FEEDBACK + "/assignee/avatar")
-    FeedbackViews.AvatarUrl assigneeAvatar(@RequestAttribute(ApiAccess.IDENTITY) Identity identity,
-            @PathVariable UUID feedbackId) {
-        return queries.assigneeAvatar(identity.accountId(), identity.accessLevel(), feedbackId);
-    }
-
     private PageRequest paging(Integer page, Integer size) {
         return PageRequest.parse(page, size, "updatedAt,desc", Set.of("updatedAt"), "updatedAt", paginationLimits);
     }

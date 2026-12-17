@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 /**
@@ -20,24 +19,20 @@ class FeedbackTargets {
     private static final String FALLBACK_ROLE = "teacher";
     private static final String ADMIN_ROLE = "admin";
 
-    private final ObjectProvider<FeedbackPorts.TargetEvidence> evidence;
+    private final FeedbackPorts.TargetEvidence evidence;
     private final FeedbackActors actors;
 
-    FeedbackTargets(ObjectProvider<FeedbackPorts.TargetEvidence> evidence, FeedbackActors actors) {
+    FeedbackTargets(FeedbackPorts.TargetEvidence evidence, FeedbackActors actors) {
         this.evidence = evidence;
         this.actors = actors;
     }
 
     FeedbackPorts.Evidence resolve(UUID actorId, FeedbackType type, UUID targetId, UUID courseId, UUID contentId,
             List<FeedbackPorts.RelatedMaterial> requestedMaterials) {
-        FeedbackPorts.TargetEvidence port = evidence.getIfAvailable();
-        if (port == null) {
-            throw FeedbackFailure.unavailable();
-        }
         var requested = new FeedbackPorts.Target(type.targetType(), targetId, courseId, contentId);
         FeedbackPorts.Evidence resolved;
         try {
-            resolved = port.resolve(new CoursePorts.Subject(actorId), requested,
+            resolved = evidence.resolve(new CoursePorts.Subject(actorId), requested,
                     requestedMaterials == null ? List.of() : requestedMaterials);
         } catch (RuntimeException failure) {
             throw FeedbackFailure.unavailable();

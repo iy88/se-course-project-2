@@ -3,12 +3,10 @@ package io.github.iy88.project2.account.maintenance;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.course.CourseMaintainersChanged;
-import io.github.iy88.project2.course.CourseMaintenanceService;
 import io.github.iy88.project2.feedback.FeedbackFailure;
 import io.github.iy88.project2.feedback.FeedbackHandling;
 
@@ -18,21 +16,12 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
-import org.springframework.beans.factory.ObjectProvider;
 
 class AccountEligibilityBridgeTest {
     private static final Instant NOW = Instant.parse("2026-12-16T10:00:00Z");
 
-    private final CourseMaintenanceService courses = mock(CourseMaintenanceService.class);
     private final FeedbackHandling feedback = mock(FeedbackHandling.class);
-    private final AccountEligibilityBridge bridge = new AccountEligibilityBridge(provider(courses), provider(feedback));
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
+    private final AccountEligibilityBridge bridge = new AccountEligibilityBridge(feedback);
 
     @Test
     void courseMaintainerChangeReevaluatesFeedbackForRemovedAccountsInSortedOrder() {
@@ -60,13 +49,4 @@ class AccountEligibilityBridgeTest {
         verify(feedback).reevaluateAssigneeEligibility(accountId, NOW);
     }
 
-    @Test
-    void excludedConsumerIsSkippedForC15() {
-        AccountEligibilityBridge isolated = new AccountEligibilityBridge(provider(courses), provider(null));
-        isolated.courseMaintainersChanged(new CourseMaintainersChanged(UUID.randomUUID(), UUID.randomUUID(),
-                Set.of(), Set.of(UUID.randomUUID()), NOW));
-
-        verify(courses, never()).reevaluateAccountEligibility(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any());
-    }
 }

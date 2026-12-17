@@ -4,7 +4,6 @@ import io.github.iy88.project2.account.enrollment.AccountEnrollment;
 import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
 import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity;
-import io.github.iy88.project2.account.kernel.AccountSessionIdentity.AccountIdentity;
 import io.github.iy88.project2.account.profile.AccountAvatarCleanup;
 import io.github.iy88.project2.account.profile.AccountAvatarCleanupRepository;
 import io.github.iy88.project2.account.profile.AccountAvatarCleanupTasks;
@@ -13,11 +12,9 @@ import io.github.iy88.project2.account.profile.AvatarUploads;
 import io.github.iy88.project2.account.profile.OwnAccountProfile;
 import io.github.iy88.project2.account.security.AccountLifecycleSecurityController;
 import io.github.iy88.project2.account.security.AccountLifecycleTestConfiguration;
-import io.github.iy88.project2.account.session.AccountIdentityProvider;
 import io.github.iy88.project2.account.session.AccountSessionRevocation;
 import io.github.iy88.project2.account.session.AccountSessionService;
 import io.github.iy88.project2.account.session.EntryTokenCodec;
-import io.github.iy88.project2.account.session.SessionGuardEntity;
 import io.github.iy88.project2.account.session.SessionGuardStore;
 import io.github.iy88.project2.account.session.SessionRedis;
 import io.github.iy88.project2.account.session.AccountRateLimitSettings;
@@ -53,7 +50,6 @@ import java.util.Properties;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.postgresql.ds.PGSimpleDataSource;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -147,17 +143,43 @@ public final class SessionTestFixture implements AutoCloseable {
         context.registerBean(SessionSettings.class, () -> settings);
             context.registerBean(AccountRateLimitSettings.class, () -> rateLimits);
         context.registerBean(AccountVerificationSettings.class,
-                () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)));
+                () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10), Duration.ofDays(1)));
         context.registerBean(AccountVerificationCrypto.class, () -> crypto);
         context.register(LifecycleAccountIdentity.class, SessionAccessAdapter.class, ApiSecurity.class,
                 AccountLifecycleRepository.class, AccountIdentityEvents.class, TeacherApplicationRepository.class,
-                TeacherApplications.class, AccountEnrollment.class, AccountIdentityProvider.class,
+                TeacherApplications.class, AccountEnrollment.class,
                 AccountSessionService.class, AccountSessionRevocation.class, AccountVerificationStore.class,
                 AccountVerificationOutbox.class, AccountLifecycleTestConfiguration.class,
                 AccountLifecycleSecurityController.class, OwnAccountProfile.class, AvatarUploads.class,
                 AccountAvatarCleanupRepository.class, AccountAvatarCleanupTasks.class, AccountAvatarCleanup.class);
-        if (avatarStorage != null) {
-            context.registerBean(AccountAvatarStorage.class, () -> avatarStorage);
+        context.registerBean(AccountAvatarStorage.class,
+                () -> avatarStorage != null ? avatarStorage : new UnusedAvatarStorage());
+    }
+
+    private static final class UnusedAvatarStorage implements AccountAvatarStorage {
+        @Override
+        public SignedUpload signUpload(String objectKey, String mediaType, int sizeBytes, Instant expiresAt) {
+            throw new AssertionError("Avatar storage is not configured for this fixture");
+        }
+
+        @Override
+        public String signRead(String objectKey, Instant expiresAt) {
+            throw new AssertionError("Avatar storage is not configured for this fixture");
+        }
+
+        @Override
+        public byte[] readBounded(String objectKey, int readLimit) {
+            throw new AssertionError("Avatar storage is not configured for this fixture");
+        }
+
+        @Override
+        public void putPng(String objectKey, byte[] content) {
+            throw new AssertionError("Avatar storage is not configured for this fixture");
+        }
+
+        @Override
+        public void delete(String objectKey) {
+            throw new AssertionError("Avatar storage is not configured for this fixture");
         }
     }
 
@@ -222,14 +244,8 @@ public final class SessionTestFixture implements AutoCloseable {
     }
 
     public AccountSessionService service(SessionRedis cache, AccountSessionIdentity account) {
-        var settings = settings();
-        var beans = new StaticListableBeanFactory();
-        if (account != null) {
-            beans.addBean("account", account);
-        }
-        return new AccountSessionService(new AccountIdentityProvider(beans.getBeanProvider(AccountSessionIdentity.class)),
-                context.getBean(SessionGuardStore.class), cache, settings, rateLimits,
-                context.getBean(PlatformTransactionManager.class));
+        return new AccountSessionService(account, context.getBean(SessionGuardStore.class), cache, settings(),
+                rateLimits, context.getBean(PlatformTransactionManager.class));
     }
 
     public int count(String table) {

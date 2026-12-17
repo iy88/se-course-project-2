@@ -1,14 +1,12 @@
 package io.github.iy88.project2.account.maintenance;
 
 import io.github.iy88.project2.course.CourseMaintainersChanged;
-import io.github.iy88.project2.course.CourseMaintenanceService;
 import io.github.iy88.project2.feedback.FeedbackHandling;
 
 import java.time.Instant;
 import java.util.UUID;
 import java.util.TreeSet;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -18,22 +16,17 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class AccountEligibilityBridge {
-    private final ObjectProvider<FeedbackHandling> feedbackHandling;
+    private final FeedbackHandling feedbackHandling;
 
-    public AccountEligibilityBridge(ObjectProvider<CourseMaintenanceService> courseMaintenance,
-            ObjectProvider<FeedbackHandling> feedbackHandling) {
+    public AccountEligibilityBridge(FeedbackHandling feedbackHandling) {
         this.feedbackHandling = feedbackHandling;
     }
 
     @EventListener
     public void courseMaintainersChanged(CourseMaintainersChanged event) {
-        FeedbackHandling feedback = feedbackHandling.getIfAvailable();
-        if (feedback == null) {
-            return;
-        }
         Instant occurredAt = event.occurredAt() == null ? Instant.now() : event.occurredAt();
         for (UUID accountId : new TreeSet<>(event.removed())) {
-            feedback.reevaluateAssigneeEligibility(accountId, occurredAt);
+            feedbackHandling.reevaluateAssigneeEligibility(accountId, occurredAt);
         }
     }
 }

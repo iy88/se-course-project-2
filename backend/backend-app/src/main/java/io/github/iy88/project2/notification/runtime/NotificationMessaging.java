@@ -82,26 +82,16 @@ public final class NotificationMessaging implements AutoCloseable {
                 new OutboxRabbitTransport(new RabbitPublisher(publishConnection), confirmTimeout), codec);
         this.launcher = new OutboxPublishLauncher(outbox, publisher, runtime, clock, List.of(INBOX_ROUTE),
                 limits.publishBatch());
-        this.listener = dataSource == null ? null : new PostgresNotificationListener(dataSource,
+        this.listener = new PostgresNotificationListener(dataSource,
                 Map.of(PostgresNotificationChannels.OUTBOX, launcher::signalChanged), launcher::signalChanged);
         this.pushConsumer = new RabbitPushConsumer(consumeConnection);
-    }
-
-    public NotificationMessaging(OutboxStore outbox, RuntimeStateStore runtime, ConsumerReceiptStore receipts,
-            TransactionRunner transactions, NotificationInboxService inbox, Clock clock,
-            CachingConnectionFactory publishConnection, CachingConnectionFactory consumeConnection,
-            Duration confirmTimeout, Limits limits) {
-        this(outbox, runtime, receipts, transactions, inbox, clock, publishConnection, consumeConnection,
-                confirmTimeout, limits, null);
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
         startConsumer();
         launcher.start();
-        if (listener != null) {
-            listener.start();
-        }
+        listener.start();
         launcher.recoverNow();
     }
 
@@ -192,9 +182,7 @@ public final class NotificationMessaging implements AutoCloseable {
 
     @Override
     public synchronized void close() {
-        if (listener != null) {
-            listener.close();
-        }
+        listener.close();
         launcher.close();
         if (container != null) {
             container.stop();

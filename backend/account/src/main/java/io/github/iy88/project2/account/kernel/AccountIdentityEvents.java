@@ -15,7 +15,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -25,15 +24,6 @@ public class AccountIdentityEvents {
     private final RuntimeStateStore runtime;
     private final AccountIdentityChangeService handoff;
 
-    public AccountIdentityEvents(EntityManager entities) {
-        this(entities, null, null);
-    }
-
-    public AccountIdentityEvents(EntityManager entities, Object ignoredPublisher) {
-        this(entities, null, null);
-    }
-
-    @Autowired
     public AccountIdentityEvents(EntityManager entities, OutboxStore outbox, RuntimeStateStore runtime) {
         this.entities = entities;
         this.outbox = outbox;
@@ -62,18 +52,12 @@ public class AccountIdentityEvents {
         for (IdentityChangeContract.Consumer consumer : IdentityChangeContract.CONSUMERS) {
             entities.persist(new IdentityChangeDeliveryEntity(changeId, consumer.code()));
         }
-        if (outbox != null) {
-            recordOutbox(changeId, account, changeType, normalizedReason, occurredAt);
-        }
+        recordOutbox(changeId, account, changeType, normalizedReason, occurredAt);
     }
 
     private void recordOutbox(UUID changeId, AccountEntity account, String changeType, String reason,
             Instant occurredAt) {
-        RuntimeStateStore state = runtime;
-        if (state == null) {
-            throw AccountLifecycleFailure.unavailable();
-        }
-        UUID epoch = state.current()
+        UUID epoch = runtime.current()
                 .filter(current -> current.gateState() == AsyncRuntimeState.GateState.OPEN)
                 .map(AsyncRuntimeState::recoveryEpoch)
                 .orElseThrow(AccountLifecycleFailure::unavailable);

@@ -18,7 +18,6 @@ import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -88,7 +87,8 @@ class AccountIdentityEventsTest {
     @Test
     void rejectsInvalidChangeFactsWithoutPersistingPartialWork() {
         EntityManager entities = mock(EntityManager.class);
-        AccountIdentityEvents events = new AccountIdentityEvents(entities);
+        AccountIdentityEvents events = new AccountIdentityEvents(entities, mock(OutboxStore.class),
+                mock(RuntimeStateStore.class));
         AccountEntity target = account(Role.STUDENT, TeacherQualificationStatus.NONE);
 
         assertThatThrownBy(() -> events.identityChange(target, "UNKNOWN", "reason", NOW))
@@ -96,17 +96,6 @@ class AccountIdentityEventsTest {
         assertThatThrownBy(() -> events.identityChange(target, "QUALIFICATION_APPROVED", "  ", NOW))
                 .isInstanceOf(IllegalArgumentException.class);
         verify(entities, times(0)).persist(any());
-    }
-
-    @Test
-    void directConstructorStillPersistsIdentityTrackingAndSkipsOutboxOnlyWithoutStore() {
-        EntityManager entities = mock(EntityManager.class);
-        AccountIdentityEvents events = new AccountIdentityEvents(entities);
-        AccountEntity target = account(Role.STUDENT, TeacherQualificationStatus.NONE);
-
-        events.identityChange(target, "QUALIFICATION_REJECTED", "材料不足", NOW);
-
-        verify(entities, times(3)).persist(any());
     }
 
     private static AccountEntity account(Role role, TeacherQualificationStatus qualification) {

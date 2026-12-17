@@ -627,7 +627,7 @@ class IdentityChangeHandoffIT {
         }
     }
 
-    static final class TestEvidence implements FeedbackPorts.TargetEvidence {
+    static final class TestEvidence implements FeedbackPorts.TargetEvidence, FeedbackPorts.MaterialRevisions {
         private final Map<UUID, List<UUID>> maintainers = new HashMap<>();
 
         void maintainers(UUID targetId, List<UUID> ids) {
@@ -639,6 +639,12 @@ class IdentityChangeHandoffIT {
                 List<FeedbackPorts.RelatedMaterial> requestedMaterials) {
             return new FeedbackPorts.Evidence(target, "测试目标", null, List.of(),
                     maintainers.getOrDefault(target.targetId(), List.of()));
+        }
+
+        @Override
+        public List<FeedbackPorts.MaterialRevision> studentVisibleRevisions(UUID feedbackId,
+                List<UUID> materialIds) {
+            return List.of();
         }
     }
 

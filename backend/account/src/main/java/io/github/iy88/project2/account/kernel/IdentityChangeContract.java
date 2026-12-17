@@ -16,7 +16,6 @@ public final class IdentityChangeContract {
     public static final String SOURCE_TYPE = "identity_change";
     public static final String SCHEMA_VERSION = "1";
     public static final int INITIAL_DISPATCH = 1;
-    public static final int SHARDS = 1;
     public static final String CONSUMER_COURSE = "COURSE";
     public static final String CONSUMER_FEEDBACK = "FEEDBACK";
     public static final String ROOT_SCOPE = "root";
@@ -72,13 +71,9 @@ public final class IdentityChangeContract {
             return destination;
         }
 
-        public OutboxRoute route() {
-            return new OutboxRoute(destination, routingKey);
-        }
-
         public static Consumer require(String value) {
             for (Consumer candidate : values()) {
-                if (candidate.code.equals(value) || candidate.destination.equals(value)) {
+                if (candidate.code.equals(value)) {
                     return candidate;
                 }
             }
@@ -92,7 +87,7 @@ public final class IdentityChangeContract {
 
     public static String dedupeDigest(UUID changeId, UUID accountId, String changeType, String reason,
             java.time.Instant occurredAt, Consumer consumer) {
-        String normalized = destination(consumer) + "\n" + changeId + "\n" + accountId + "\n" + changeType
+        String normalized = consumer.destination() + "\n" + changeId + "\n" + accountId + "\n" + changeType
                 + "\n" + reason + "\n" + occurredAt;
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256")
@@ -101,9 +96,5 @@ public final class IdentityChangeContract {
         } catch (NoSuchAlgorithmException missing) {
             throw new IllegalStateException("SHA-256 is unavailable", missing);
         }
-    }
-
-    public static String destination(Consumer consumer) {
-        return consumer.destination();
     }
 }

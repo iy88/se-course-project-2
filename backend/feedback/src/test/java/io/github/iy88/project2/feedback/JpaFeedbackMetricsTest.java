@@ -2,6 +2,7 @@ package io.github.iy88.project2.feedback;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -17,7 +18,7 @@ class JpaFeedbackMetricsTest {
     private final JpaFeedbackMetrics metrics = new JpaFeedbackMetrics(feedbacks);
 
     @Test
-    void reportsStageCountsAndTheAverageReplySecondsOfTheWindow() {
+    void reportsStageCountsReplyAverageAndUnknownAverage() {
         when(feedbacks.countSubmitted(FROM, TO)).thenReturn(5L);
         when(feedbacks.countByStage(FROM, TO, FeedbackStage.PENDING)).thenReturn(1L);
         when(feedbacks.countByStage(FROM, TO, FeedbackStage.IN_PROGRESS)).thenReturn(2L);
@@ -37,15 +38,11 @@ class JpaFeedbackMetricsTest {
         assertThat(snapshot.avgReplySeconds()).isEqualTo(150);
         assertThat(snapshot.disputeCount()).isEqualTo(1);
         assertThat(snapshot.fallbackCount()).isEqualTo(2);
-    }
 
-    @Test
-    void reportsAnUnknownAverageWhenNoReplyWasRecordedInTheWindow() {
+        reset(feedbacks);
         when(feedbacks.replyDurations(FROM, TO)).thenReturn(List.of());
-
-        var snapshot = metrics.snapshot(FROM, TO);
-
-        assertThat(snapshot.total()).isZero();
-        assertThat(snapshot.avgReplySeconds()).isNull();
+        var empty = metrics.snapshot(FROM, TO);
+        assertThat(empty.total()).isZero();
+        assertThat(empty.avgReplySeconds()).isNull();
     }
 }

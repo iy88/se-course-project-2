@@ -25,14 +25,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class AccountSessionService {
-    private final AccountIdentityProvider accounts;
+    private final AccountSessionIdentity accounts;
     private final SessionGuardStore guards;
     private final SessionRedis redis;
     private final SessionSettings settings;
     private final AccountRateLimitSettings rateLimits;
     private final TransactionTemplate transactions;
 
-    public AccountSessionService(AccountIdentityProvider accounts, SessionGuardStore guards, SessionRedis redis,
+    public AccountSessionService(AccountSessionIdentity accounts, SessionGuardStore guards, SessionRedis redis,
             SessionSettings settings, AccountRateLimitSettings rateLimits, PlatformTransactionManager tx) {
         this.accounts = accounts;
         this.guards = guards;
@@ -54,8 +54,7 @@ public class AccountSessionService {
 
     public Login signIn(String email, String password, String ip, String entry, String csrf) {
         String nonce = verifiedEntry(entry, csrf).orElseThrow(AccountSessionService::csrfFailure);
-        var identityProvider = accounts.requireAvailable();
-        String normalized = identityProvider.normalizeEmail(email);
+        String normalized = accounts.normalizeEmail(email);
         rateLimited(redis.verificationLimit(List.of(
                 timed(AccountRateLimitSettings.Bucket.LOGIN_IP, ip),
                 timed(AccountRateLimitSettings.Bucket.LOGIN_EMAIL, normalized),
@@ -64,7 +63,7 @@ public class AccountSessionService {
         requireIndependentCommit();
         var session = new Credentials(EntryTokenCodec.randomToken(), EntryTokenCodec.randomToken());
         var issued = store(() -> transactions.execute(status -> {
-            var identity = verifyCredentials(identityProvider, normalized, password);
+            var identity = verifyCredentials(accounts, normalized, password);
             var now = now();
             var guard = new SessionGuardEntity(UUID.randomUUID(), identity.accountId(), session.digest(),
                     EntryTokenCodec.digest(session.csrf()), identity.credentialVersion(), now,
@@ -178,7 +177,7 @@ public class AccountSessionService {
         if (!idle.isAfter(now())) {
             return Optional.empty();
         }
-        return accounts.requireAvailable().findIdentity(guard.accountId).filter(identity ->
+        return accounts.findIdentity(guard.accountId).filter(identity ->
                 identity.accountStatus() == AccountSessionIdentity.AccountStatus.ENABLED
                 && identity.credentialVersion() == guard.credentialVersion)
                 .map(identity -> new Authenticated(identity, guard, idle));

@@ -11,8 +11,6 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -25,19 +23,11 @@ public class FeedbackSubmissionWriter {
     private final FeedbackTargets targets;
     private final FeedbackNotifications notifications;
 
-    FeedbackSubmissionWriter(FeedbackRepository feedbacks, FeedbackTargets targets) {
-        this(feedbacks, targets, null, null);
-    }
-
-    @Autowired
     FeedbackSubmissionWriter(FeedbackRepository feedbacks, FeedbackTargets targets,
-            ObjectProvider<NotificationRegistration> registration,
-            ObjectProvider<ActiveAdministratorReader> administrators) {
+            NotificationRegistration registration, ActiveAdministratorReader administrators) {
         this.feedbacks = feedbacks;
         this.targets = targets;
-        this.notifications = new FeedbackNotifications(
-                registration == null ? null : registration.getIfAvailable(),
-                administrators == null ? null : administrators.getIfAvailable());
+        this.notifications = new FeedbackNotifications(registration, administrators);
     }
 
     @Transactional

@@ -1,6 +1,7 @@
 package io.github.iy88.project2.account.maintenance;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -35,7 +36,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -44,8 +44,10 @@ import java.util.function.Supplier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
+import javax.sql.DataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.transaction.PlatformTransactionManager;
 
 class IdentityChangeMessagingTest {
     private static final Instant NOW = Instant.parse("2026-12-16T09:00:00Z");
@@ -71,7 +73,8 @@ class IdentityChangeMessagingTest {
                     return work.get();
                 }
             }, changes, courses, feedback, Clock.fixed(NOW, ZoneOffset.UTC), mock(CachingConnectionFactory.class),
-            mock(CachingConnectionFactory.class), Duration.ofSeconds(3), IdentityChangeMessaging.Limits.defaults());
+            mock(CachingConnectionFactory.class), Duration.ofSeconds(3), IdentityChangeMessaging.Limits.defaults(),
+            mock(DataSource.class));
 
     @BeforeEach
     void setUp() {
@@ -205,6 +208,18 @@ class IdentityChangeMessagingTest {
                 .isEqualTo(DeliveryDisposition.DEFERRED);
         verify(changes).recordIdentityFailure(CHANGE, "FEEDBACK", context, "FEEDBACK_UNAVAILABLE");
         verify(changes, never()).completeIdentityChange(any(), any(), any(), any());
+    }
+
+    @Test
+    void messagingConfigurationRequiresRabbitBrokerConfiguration() {
+        var config = new IdentityChangeMessagingConfiguration();
+        assertThatThrownBy(() -> config.identityChangeMessaging(mock(OutboxStore.class),
+                mock(RuntimeStateStore.class), mock(ConsumerReceiptStore.class),
+                mock(PlatformTransactionManager.class), mock(AccountIdentityChangeService.class),
+                mock(CourseMaintenanceService.class), mock(FeedbackHandling.class), new MockEnvironment(),
+                mock(DataSource.class)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("RABBITMQ_HOST");
     }
 
     private static DeliveryExecutionContext context(String consumer, int epoch) {

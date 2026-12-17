@@ -21,16 +21,10 @@ final class FeedbackNotifications {
     }
 
     void toAdministrators(UUID feedbackId, String eventKey, String eventType, Instant occurredAt) {
-        if (registration == null) {
-            return;
-        }
         register(feedbackId, eventKey, eventType, occurredAt, activeAdministratorIds());
     }
 
     Set<UUID> activeAdministratorIds() {
-        if (administrators == null) {
-            throw FeedbackFailure.unavailable();
-        }
         Set<UUID> recipientIds;
         try {
             recipientIds = administrators.listActiveAdministratorIds();
@@ -44,8 +38,8 @@ final class FeedbackNotifications {
     }
 
     void toAccount(UUID feedbackId, String eventKey, String eventType, Instant occurredAt, UUID recipientId) {
-        if (registration == null || recipientId == null) {
-            return;
+        if (recipientId == null) {
+            throw new IllegalArgumentException("Notification recipient is required");
         }
         register(feedbackId, eventKey, eventType, occurredAt, Set.of(recipientId));
     }

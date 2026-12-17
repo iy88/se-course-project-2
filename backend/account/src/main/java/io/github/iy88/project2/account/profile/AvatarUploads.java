@@ -15,7 +15,6 @@ import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,10 +28,10 @@ public class AvatarUploads {
     private final EntityManager em;
     private final AccountAvatarCleanupRepository cleanupRows;
     private final AccountAvatarCleanupTasks cleanupTasks;
-    private final ObjectProvider<AccountAvatarStorage> storage;
+    private final AccountAvatarStorage storage;
 
     AvatarUploads(OwnAccountProfile profiles, EntityManager em, AccountAvatarCleanupRepository cleanupRows,
-            AccountAvatarCleanupTasks cleanupTasks, ObjectProvider<AccountAvatarStorage> storage) {
+            AccountAvatarCleanupTasks cleanupTasks, AccountAvatarStorage storage) {
         this.profiles = profiles;
         this.em = em;
         this.cleanupRows = cleanupRows;
@@ -55,7 +54,7 @@ public class AvatarUploads {
         if (!upload.expiresAt().isAfter(now) || upload.receiptId() != null) {
             throw AccountLifecycleRules.conflict("AVATAR_UPLOAD_EXPIRED", "Start a new upload.");
         }
-        var signed = storage().signUpload(AvatarObjectKeys.staging(upload.id()), upload.mediaType(),
+        var signed = storage.signUpload(AvatarObjectKeys.staging(upload.id()), upload.mediaType(),
                 upload.size(), upload.expiresAt());
         return new Ticket(upload.id(), signed.url(), signed.headers(), upload.expiresAt());
     }
@@ -81,12 +80,11 @@ public class AvatarUploads {
         if (!upload.expiresAt().isAfter(now)) {
             throw AccountLifecycleRules.conflict("AVATAR_UPLOAD_EXPIRED", "Start a new upload.");
         }
-        AccountAvatarStorage avatarStorage = storage();
-        byte[] bytes = read(avatarStorage, upload);
+        byte[] bytes = read(storage, upload);
         byte[] clean = AvatarContent.normalize(bytes, upload.mediaType(), upload.size(), upload.sha256());
         cleanupRows.enqueueIndependently(AvatarObjectKeys.processed(upload.id()),
                 upload.expiresAt().plusSeconds(30));
-        avatarStorage.putPng(AvatarObjectKeys.processed(upload.id()), clean);
+        storage.putPng(AvatarObjectKeys.processed(upload.id()), clean);
         upload.confirm(now);
         return new Receipt(upload.id());
     }
@@ -145,7 +143,7 @@ public class AvatarUploads {
             throw notFound();
         }
         Instant expiresAt = Instant.now().plus(READ_LIFE);
-        return new ReadUrl(storage().signRead(AvatarObjectKeys.processed(account.avatarObjectId()), expiresAt),
+        return new ReadUrl(storage.signRead(AvatarObjectKeys.processed(account.avatarObjectId()), expiresAt),
                 expiresAt);
     }
 
@@ -172,14 +170,6 @@ public class AvatarUploads {
         String objectKey = AvatarObjectKeys.processed(avatarObjectId);
         var cleanup = cleanupRows.enqueue(objectKey, now);
         cleanupTasks.schedule(cleanup.id(), objectKey, cleanup.attempts() + 1, cleanup.availableAt());
-    }
-
-    private AccountAvatarStorage storage() {
-        var adapter = storage.getIfAvailable();
-        if (adapter == null) {
-            throw AccountLifecycleFailure.unavailable();
-        }
-        return adapter;
     }
 
     private static String validate(UploadRequest request) {

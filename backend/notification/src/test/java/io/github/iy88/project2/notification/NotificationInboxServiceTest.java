@@ -86,38 +86,30 @@ class NotificationInboxServiceTest {
     }
 
     @Test
-    void failureSchedulesNextDurableRoundAtOneFiveAndFifteenMinutes() {
+    void failureBackoffSchedulesOneFiveAndFifteenMinutes() {
         service.recordFailure(INTENT_ID, 1, "NOTIFICATION_DB_UNAVAILABLE", UUID.randomUUID());
-
-        verify(repository).markFailureScheduled(INTENT_ID, 1, 1, 2, "NOTIFICATION_DB_UNAVAILABLE");
-        ArgumentCaptor<MessageIntent> captor = ArgumentCaptor.forClass(MessageIntent.class);
-        verify(outbox).persist(captor.capture());
-        assertThat(captor.getValue().envelope().eventOrTaskId()).isEqualTo(INTENT_ID);
-        assertThat(captor.getValue().envelope().sourceId()).isEqualTo(INTENT_ID);
-        assertThat(captor.getValue().envelope().payloadRef()).isEqualTo(INTENT_ID.toString());
-        assertThat(captor.getValue().envelope().dispatchNo()).isEqualTo(2);
-        assertThat(captor.getValue().availableAt()).isEqualTo(NOW.plusSeconds(60));
-        verify(repository, never()).markFailed(any(), anyInt(), anyInt(), any());
-        verify(repository, never()).insertDeadLetter(any(), any(), any(), any(), any(), any());
-    }
-
-    @Test
-    void laterFailuresUseFiveThenFifteenMinuteBackoffAndKeepIntentIdReference() {
         currentIntent("PENDING", 1, 2);
         service.recordFailure(INTENT_ID, 2, "E", UUID.randomUUID());
         currentIntent("PENDING", 2, 3);
         service.recordFailure(INTENT_ID, 3, "E", UUID.randomUUID());
 
         ArgumentCaptor<MessageIntent> captor = ArgumentCaptor.forClass(MessageIntent.class);
-        verify(outbox, times(2)).persist(captor.capture());
-        assertThat(captor.getAllValues()).extracting(message -> message.envelope().dispatchNo())
-                .containsExactly(3, 4);
-        assertThat(captor.getAllValues()).extracting(MessageIntent::availableAt)
-                .containsExactly(NOW.plusSeconds(300), NOW.plusSeconds(900));
+        verify(outbox, times(3)).persist(captor.capture());
+        assertThat(captor.getAllValues()).extracting(message -> message.envelope().eventOrTaskId())
+                .containsOnly(INTENT_ID);
         assertThat(captor.getAllValues()).extracting(message -> message.envelope().sourceId())
                 .containsOnly(INTENT_ID);
+        assertThat(captor.getAllValues()).extracting(message -> message.envelope().payloadRef())
+                .containsOnly(INTENT_ID.toString());
+        assertThat(captor.getAllValues()).extracting(message -> message.envelope().dispatchNo())
+                .containsExactly(2, 3, 4);
+        assertThat(captor.getAllValues()).extracting(MessageIntent::availableAt)
+                .containsExactly(NOW.plusSeconds(60), NOW.plusSeconds(300), NOW.plusSeconds(900));
+        verify(repository).markFailureScheduled(INTENT_ID, 1, 1, 2, "NOTIFICATION_DB_UNAVAILABLE");
         verify(repository).markFailureScheduled(INTENT_ID, 2, 2, 3, "E");
         verify(repository).markFailureScheduled(INTENT_ID, 3, 3, 4, "E");
+        verify(repository, never()).markFailed(any(), anyInt(), anyInt(), any());
+        verify(repository, never()).insertDeadLetter(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -156,12 +148,14 @@ class NotificationInboxServiceTest {
     }
 
     @Test
-    void failedIntentReplayIsTerminalAndDoesNotClearDiagnostic() {
+    void failedAndSentReplaysAreTerminalAndDoNotAdvanceDelivery() {
         currentIntent("FAILED", 4, 4);
-
         assertThatThrownBy(() -> service.deliver(INTENT_ID, 4))
                 .isInstanceOf(NotificationInboxService.FailedIntentException.class);
         assertThat(service.recordFailure(INTENT_ID, 4, "X", UUID.randomUUID())).isFalse();
+
+        currentIntent("SENT", 0, 1);
+        assertThat(service.recordFailure(INTENT_ID, 1, "X", UUID.randomUUID())).isFalse();
 
         verify(repository, never()).insertNotification(any(), any(), any(), any(), any());
         verify(repository, never()).markSent(any(), anyInt(), any());
@@ -169,16 +163,6 @@ class NotificationInboxServiceTest {
         verify(repository, never()).markFailureScheduled(any(), anyInt(), anyInt(), anyInt(), any());
         verify(repository, never()).insertDeadLetter(any(), any(), any(), any(), any(), any());
         verify(outbox, never()).persist(any());
-    }
-
-    @Test
-    void sentOrAlreadyFailedIntentIsNotCountedAgain() {
-        currentIntent("SENT", 0, 1);
-        assertThat(service.recordFailure(INTENT_ID, 1, "X", UUID.randomUUID())).isFalse();
-        currentIntent("FAILED", 4, 4);
-        assertThat(service.recordFailure(INTENT_ID, 4, "X", UUID.randomUUID())).isFalse();
-        verify(repository, never()).markFailed(any(), anyInt(), anyInt(), any());
-        verify(repository, never()).markFailureScheduled(any(), anyInt(), anyInt(), anyInt(), any());
         assertThat(NotificationInboxService.sanitizeErrorCode(null)).isEqualTo("NOTIFICATION_DELIVERY_FAILED");
         assertThat(NotificationInboxService.sanitizeErrorCode("  X  ")).isEqualTo("X");
     }

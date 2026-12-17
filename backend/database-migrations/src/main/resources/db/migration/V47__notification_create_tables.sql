@@ -37,10 +37,6 @@ CREATE TABLE public.notification_outbox (
         (delivery_state = 'SENT') = (delivered_at IS NOT NULL))
 );
 
-CREATE INDEX notification_outbox_pending
-    ON public.notification_outbox (delivery_state, dispatch_no, id)
-    WHERE delivery_state = 'PENDING';
-
 CREATE TABLE public.notification (
     id uuid PRIMARY KEY,
     outbox_id uuid NOT NULL REFERENCES public.notification_outbox (id),

@@ -43,7 +43,7 @@ class FeedbackStatisticsTest {
     }
 
     @Test
-    void mergesBothMeasuresWhenTheyOccurOnTheSameFactDay() {
+    void mergesSameDayMeasuresAndDoesNotSynthesizeEmptyDays() {
         when(metrics.snapshot(from, to)).thenReturn(new FeedbackMetrics.Snapshot(3, 0, 1, 2, null, 1, 0));
         when(repository.dailySubmitted(from, to)).thenReturn(List.<Object[]>of(new Object[] {
                 java.sql.Date.valueOf(LocalDate.of(2026, 12, 2)), 3L}));
@@ -58,14 +58,9 @@ class FeedbackStatisticsTest {
             assertThat(bucket.submitted()).isEqualTo(3);
             assertThat(bucket.replied()).isEqualTo(1);
         });
-    }
 
-    @Test
-    void emptyDailyFactsStayEmptyWithoutSynthesizingZeroDays() {
-        when(metrics.snapshot(from, to)).thenReturn(new FeedbackMetrics.Snapshot(0, 0, 0, 0, null, 0, 0));
         when(repository.dailySubmitted(from, to)).thenReturn(List.of());
         when(repository.dailyReplied(from, to)).thenReturn(List.of());
-
         assertThat(statistics.read(from, to).daily()).isEmpty();
     }
 }

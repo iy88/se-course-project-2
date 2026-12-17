@@ -2,6 +2,8 @@ package io.github.iy88.project2.feedback;
 
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationRegistration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -21,8 +23,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 
 class FeedbackSubmissionsTest {
@@ -39,13 +39,15 @@ class FeedbackSubmissionsTest {
     private final FeedbackRepository feedbacks = mock(FeedbackRepository.class);
     private final FeedbackActors actors = mock(FeedbackActors.class);
     private final FeedbackPorts.TargetEvidence evidence = mock(FeedbackPorts.TargetEvidence.class);
+    private final NotificationRegistration registration = mock(NotificationRegistration.class);
+    private final ActiveAdministratorReader administrators = mock(ActiveAdministratorReader.class);
     private FeedbackSubmissions submissions;
 
     @BeforeEach
     void setUp() {
-        var targets = new FeedbackTargets(evidencePorts(evidence), actors);
+        var targets = new FeedbackTargets(evidence, actors);
         submissions = new FeedbackSubmissions(new FeedbackSubmissionStore(feedbacks),
-                new FeedbackSubmissionWriter(feedbacks, targets), targets);
+                new FeedbackSubmissionWriter(feedbacks, targets, registration, administrators), targets);
         when(actors.find(any())).thenReturn(Optional.empty());
         when(actors.find(MAINTAINER)).thenReturn(Optional.of(
                 new FeedbackActors.Actor(MAINTAINER, "李老师", "teacher")));
@@ -86,23 +88,8 @@ class FeedbackSubmissionsTest {
     }
 
     @Test
-    void reportsUnavailableWhenTheEvidencePortIsMissing() {
-        var targets = new FeedbackTargets(emptyEvidencePorts(), actors);
-        var withoutEvidence = new FeedbackSubmissions(new FeedbackSubmissionStore(feedbacks),
-                new FeedbackSubmissionWriter(feedbacks, targets), targets);
-
-        assertThatThrownBy(() -> withoutEvidence.submit(ACTOR, AccessLevel.STUDENT, IDEMPOTENCY_KEY,
-                sectionFeedback())).isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
-                    assertThat(failure.status()).isEqualTo(503);
-                    assertThat(failure.code()).isEqualTo("FEEDBACK_UNAVAILABLE");
-                    assertThat(failure.getMessage()).isEqualTo("暂时无法提交反馈，请稍后重试。");
-                });
-        verify(feedbacks, never()).add(any());
-    }
-
-    @Test
     void replaysTheStoredReceiptForTheSameIdempotencyKeyAndPayload() {
-        String payloadHash = new FeedbackTargets(emptyEvidencePorts(), actors).payloadHash(
+        String payloadHash = new FeedbackTargets(evidence, actors).payloadHash(
                 FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT, List.of());
         var stored = FeedbackEntity.create(UUID.randomUUID(),
                 new FeedbackEntity.Draft(ACTOR, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT, DESCRIPTION,
@@ -139,7 +126,7 @@ class FeedbackSubmissionsTest {
 
     @Test
     void returnsTheCommittedWinnerWhenTheWriterFindsTheSameSubmission() {
-        var targets = new FeedbackTargets(evidencePorts(evidence), actors);
+        var targets = new FeedbackTargets(evidence, actors);
         var resolved = evidence(List.of(MAINTAINER));
         when(evidence.resolve(any(), any(), any())).thenReturn(resolved);
         String payloadHash = targets.payloadHash(FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT,
@@ -161,7 +148,7 @@ class FeedbackSubmissionsTest {
 
     @Test
     void rejectsAReusedIdempotencyKeyWhenTheWriterFindsAnotherPayload() {
-        var targets = new FeedbackTargets(evidencePorts(evidence), actors);
+        var targets = new FeedbackTargets(evidence, actors);
         var resolved = evidence(List.of(MAINTAINER));
         when(evidence.resolve(any(), any(), any())).thenReturn(resolved);
         String fingerprint = targets.evidenceFingerprint(FeedbackType.SECTION_CONTENT, resolved, List.of());
@@ -181,7 +168,7 @@ class FeedbackSubmissionsTest {
 
     @Test
     void reportsTheCommittedBusinessConflictWhenTheWriterFindsAnotherKey() {
-        var targets = new FeedbackTargets(evidencePorts(evidence), actors);
+        var targets = new FeedbackTargets(evidence, actors);
         var resolved = evidence(List.of(MAINTAINER));
         when(evidence.resolve(any(), any(), any())).thenReturn(resolved);
         String payloadHash = targets.payloadHash(FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT,
@@ -204,7 +191,7 @@ class FeedbackSubmissionsTest {
 
     @Test
     void recoversTheCommittedWinnerAfterAUniqueViolation() {
-        var targets = new FeedbackTargets(evidencePorts(evidence), actors);
+        var targets = new FeedbackTargets(evidence, actors);
         var resolved = evidence(List.of(MAINTAINER));
         when(evidence.resolve(any(), any(), any())).thenReturn(resolved);
         String payloadHash = targets.payloadHash(FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT,
@@ -240,14 +227,4 @@ class FeedbackSubmissionsTest {
                 COURSE, List.of());
     }
 
-    private static ObjectProvider<FeedbackPorts.TargetEvidence> evidencePorts(
-            FeedbackPorts.TargetEvidence port) {
-        var beans = new StaticListableBeanFactory();
-        beans.addBean("evidence", port);
-        return beans.getBeanProvider(FeedbackPorts.TargetEvidence.class);
-    }
-
-    private static ObjectProvider<FeedbackPorts.TargetEvidence> emptyEvidencePorts() {
-        return new StaticListableBeanFactory().getBeanProvider(FeedbackPorts.TargetEvidence.class);
-    }
 }

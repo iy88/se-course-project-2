@@ -92,33 +92,21 @@ class NotificationRegistrationServiceTest {
     }
 
     @Test
-    void duplicateRegistrationWithSamePayloadReturnsWithoutChangingDelivery() {
+    void duplicateRegistrationReturnsForSamePayloadAndRejectsDifferentPayload() {
         when(repository.insertIntent(any(), any(), any())).thenReturn(false);
         NotificationOutboxEntity existing = existing(NotificationEvents.FEEDBACK_REPLIED,
                 NOW.truncatedTo(java.time.temporal.ChronoUnit.MICROS), null);
         when(repository.findBySourceKey(NotificationEvents.FEEDBACK, SUBJECT, "conclusion:3"))
                 .thenReturn(Optional.of(existing));
         when(repository.recipientIds(existing.id())).thenReturn(List.of(RECIPIENT_A, RECIPIENT_B));
-        NotificationIntent intent = new NotificationIntent(NotificationEvents.FEEDBACK, SUBJECT, "conclusion:3",
-                NotificationEvents.FEEDBACK_REPLIED, NOW, Set.of(RECIPIENT_B, RECIPIENT_A), null);
-
-        runInTransaction(() -> service.register(intent));
-
+        runInTransaction(() -> service.register(new NotificationIntent(NotificationEvents.FEEDBACK, SUBJECT,
+                "conclusion:3", NotificationEvents.FEEDBACK_REPLIED, NOW, Set.of(RECIPIENT_B, RECIPIENT_A), null)));
         verify(outbox, never()).persist(any());
-    }
 
-    @Test
-    void duplicateRegistrationWithDifferentPayloadRollsBack() {
-        when(repository.insertIntent(any(), any(), any())).thenReturn(false);
-        NotificationOutboxEntity existing = existing(NotificationEvents.FEEDBACK_REPLIED,
-                NOW.truncatedTo(java.time.temporal.ChronoUnit.MICROS), null);
-        when(repository.findBySourceKey(NotificationEvents.FEEDBACK, SUBJECT, "conclusion:3"))
-                .thenReturn(Optional.of(existing));
         when(repository.recipientIds(existing.id())).thenReturn(List.of(RECIPIENT_B));
-        NotificationIntent intent = new NotificationIntent(NotificationEvents.FEEDBACK, SUBJECT, "conclusion:3",
-                NotificationEvents.FEEDBACK_REPLIED, NOW, Set.of(RECIPIENT_A), null);
-
-        assertThatThrownBy(() -> runInTransaction(() -> service.register(intent)))
+        assertThatThrownBy(() -> runInTransaction(() -> service.register(new NotificationIntent(
+                NotificationEvents.FEEDBACK, SUBJECT, "conclusion:3", NotificationEvents.FEEDBACK_REPLIED, NOW,
+                Set.of(RECIPIENT_A), null))))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("different payload");
         verify(outbox, never()).persist(any());

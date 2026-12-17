@@ -799,6 +799,7 @@ class NotificationRabbitDeliveryIT {
         context.registerBean(DataSource.class, () -> source);
         context.registerBean(NotificationAccountFixture.class, () -> accounts);
         context.registerBean(FeedbackPorts.TargetEvidence.class, () -> evidence);
+        context.registerBean(FeedbackPorts.MaterialRevisions.class, () -> evidence);
         context.register(NotificationItConfiguration.class, BusinessItConfiguration.class);
         context.refresh();
         return context;

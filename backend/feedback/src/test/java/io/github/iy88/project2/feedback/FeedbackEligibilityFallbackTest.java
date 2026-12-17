@@ -25,7 +25,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class FeedbackEligibilityFallbackTest {
     private static final UUID SUBMITTER = UUID.randomUUID();
@@ -44,15 +43,8 @@ class FeedbackEligibilityFallbackTest {
     private final NotificationRegistration registration = mock(NotificationRegistration.class);
     private final ActiveAdministratorReader administrators = mock(ActiveAdministratorReader.class);
     private final FeedbackEligibility eligibility = mock(FeedbackEligibility.class);
-    private final FeedbackHandling handling = new FeedbackHandling(repo, targets, provider(registration),
-            provider(administrators), provider(eligibility));
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
+    private final FeedbackHandling handling = new FeedbackHandling(repo, targets, registration, administrators,
+            eligibility);
 
     @BeforeEach
     void setUp() {
@@ -157,8 +149,8 @@ class FeedbackEligibilityFallbackTest {
         when(targets.resolve(any(), any(), any(), any(), any(), any())).thenReturn(withMaintainer);
         when(targets.isCurrentMaintainer(withMaintainer, MAINTAINER)).thenReturn(true);
         NotificationRegistration retainedRegistration = mock(NotificationRegistration.class);
-        FeedbackHandling retained = new FeedbackHandling(repo, targets, provider(retainedRegistration),
-                provider(administrators), provider(eligibility));
+        FeedbackHandling retained = new FeedbackHandling(repo, targets, retainedRegistration, administrators,
+                eligibility);
 
         assertThat(retained.reevaluateAssigneeEligibility(MAINTAINER, NOW)).isZero();
         assertThat(stillEligible.assigneeId()).isEqualTo(MAINTAINER);
