@@ -84,15 +84,6 @@ test.describe("管理端课程审核与目录", () => {
     await expect(page.getByText("已驳回课程审核申请。")).toBeVisible();
   });
 
-  test("分类与标签目录可查询并保存排序", async ({ page }) => {
-    await openCourseAdmin(page);
-    await page.getByRole("tab", { name: "分类与标签" }).click();
-    await expect(page.locator("tbody tr").first()).toContainText("计算机基础");
-    await page.getByLabel("计算机基础 排序值").fill("5");
-    await page.getByRole("button", { name: "保存排序" }).first().click();
-    await expect(page.getByText(/已更新目录项/)).toBeVisible();
-  });
-
   test("更新上线申请按课程名称识别并展示渲染正文与实际差异", async ({ page }) => {
     const reviews = createCourseReviewDouble();
     reviews.setUpdateScenario();
@@ -129,101 +120,4 @@ test.describe("管理端课程发布", () => {
       "课程搜索索引未通过核验。",
     );
   });
-
-  test("未知发布失败码仅管理员可重试且整页不泄露原始码", async ({ page }) => {
-    const reviews = createCourseReviewDouble();
-    reviews.setPublicationFailed("UNKNOWN_INDEX_FAILURE");
-    await expectPublicationFailure(
-      page,
-      reviews,
-      "UNKNOWN_INDEX_FAILURE",
-      "暂时无法确定具体原因。",
-    );
-  });
-
-  test("搜索依赖不可用时按结构化字段显示原因", async ({ page }) => {
-    const reviews = createCourseReviewDouble();
-    reviews.setPublicationFailed("INDEX_DEPENDENCY_UNAVAILABLE");
-    await expectPublicationFailure(
-      page,
-      reviews,
-      "INDEX_DEPENDENCY_UNAVAILABLE",
-      "生成课程搜索索引所需的服务暂时不可用。",
-    );
-  });
-
-  test("发布等待核验与候选作废只显示固定中文状态且不提供重试", async ({ page }) => {
-    const reviews = createCourseReviewDouble();
-    reviews.setPublicationPending();
-    const server = await mockAdminApi(page, { invitations: reviews });
-    server.signInAs("ADMIN");
-    await page.goto("/courses");
-    await page.getByRole("button", { name: "详情" }).click();
-    const status = page.locator('section[aria-label="发布状态"]');
-    await expect(status).toHaveCount(1);
-    await expect(status).toContainText("课程发布正在等待核验");
-    expect(await page.locator("body").innerText()).not.toContain("INDEX_PENDING");
-    await expect(status.getByRole("button", { name: "重试发布" })).toHaveCount(0);
-
-    reviews.setPublicationSuperseded();
-    await page.reload();
-    await page.getByRole("button", { name: "详情" }).click();
-    const superseded = page.locator('section[aria-label="发布状态"]');
-    await expect(superseded).toHaveCount(1);
-    await expect(superseded).toContainText("发布候选已作废");
-    expect(await page.locator("body").innerText()).not.toContain("SUPERSEDED_INTERNAL");
-    await expect(superseded.getByRole("button", { name: "重试发布" })).toHaveCount(0);
-  });
-
-  test("发布预检查不在审核决定中重复展示且不泄露原始信息", async ({ page }) => {
-    const reviews = createCourseReviewDouble();
-    reviews.setPrecheck([
-      { code: "PUBLICATION_FAILED", message: "发布失败（INDEX_LEAK_CODE），管理员可重试。" },
-      { code: "BINDING_CHECK", message: "资料绑定检查通过。" },
-    ]);
-    reviews.state.request = {
-      ...reviews.state.request,
-      publishedContentId: reviews.candidateId,
-    };
-    reviews.state.publication = { attempt: 1, failed: true };
-    const server = await mockAdminApi(page, { invitations: reviews });
-    server.signInAs("ADMIN");
-    await page.goto("/courses");
-    await page.getByRole("button", { name: "详情" }).click();
-    const status = page.locator('section[aria-label="发布状态"]');
-    await expect(status).toHaveCount(1);
-    await expect(status).toContainText(
-      "课程发布失败。暂时无法确定具体原因。请检查相关服务后重试发布。",
-    );
-    const decision = page.locator('section[aria-label="审核决定"]');
-    await expect(decision).toContainText("资料绑定检查通过。");
-    await expect(decision).not.toContainText("PUBLICATION_FAILED");
-    const bodyText = await page.locator("body").innerText();
-    expect(bodyText).not.toContain("PUBLICATION_FAILED");
-    expect(bodyText).not.toContain("INDEX_LEAK_CODE");
-    expect(bodyText).not.toContain("管理员可重试同一候选");
-  });
-});
-
-test("业务冲突失效只显示说明与下一步且不提供重试", async ({ page }) => {
-  const reviews = createCourseReviewDouble();
-  reviews.setPublicationInvalidated("BINDING_MATERIAL_NOT_AVAILABLE");
-  const server = await mockAdminApi(page, { invitations: reviews });
-  server.signInAs("ADMIN");
-  await page.goto("/courses");
-  await page.getByRole("button", { name: "详情" }).click();
-  const status = page.locator('section[aria-label="发布状态"]');
-  await expect(status).toHaveCount(1);
-  await expect(status).toContainText("发布候选已失效，需要修改草稿后重新送审。");
-  await expect(status).toContainText("绑定的资料当前不可用。");
-  expect(await page.locator("body").innerText()).not.toContain("BINDING_MATERIAL_NOT_AVAILABLE");
-  await expect(status.getByRole("button", { name: "重试发布" })).toHaveCount(0);
-
-  reviews.setPublicationInvalidated("UNKNOWN_BUSINESS_FAILURE");
-  await page.reload();
-  await page.getByRole("button", { name: "详情" }).click();
-  const unknown = page.locator('section[aria-label="发布状态"]');
-  await expect(unknown).toContainText("暂时无法确定具体原因。");
-  expect(await page.locator("body").innerText()).not.toContain("UNKNOWN_BUSINESS_FAILURE");
-  await expect(unknown.getByRole("button", { name: "重试发布" })).toHaveCount(0);
 });

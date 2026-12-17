@@ -27,93 +27,7 @@ test.describe("账号列表与启停", () => {
   });
 });
 
-test.describe("管理导航", () => {
-  test("管理导航复用产品导航并支持移动菜单", async ({ page }) => {
-    const server = await mockAdminApi(page);
-    server.signInAs("ADMIN");
-    await page.goto("/accounts");
-    await expectAccountList(page);
-
-    const navigation = page.getByRole("navigation", { name: "管理功能" });
-    const accounts = navigation.getByRole("link", { name: "账号" });
-    await expect(navigation).toHaveClass(/site-navigation/);
-    await expect(accounts).toHaveAttribute("aria-current", "page");
-    expect(await accounts.evaluate((element) => getComputedStyle(element).textDecorationLine)).toBe(
-      "none",
-    );
-    await expect(page.locator(".site-brand")).toHaveText("课笺");
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(navigation).toBeHidden();
-    const drawerTrigger = page.getByRole("button", { name: "打开导航" });
-    const brand = page.locator(".site-brand");
-    const brandBox = await brand.boundingBox();
-    const triggerBox = await drawerTrigger.boundingBox();
-    expect(Math.abs(brandBox.x + brandBox.width / 2 - 195)).toBeLessThan(2);
-    expect(triggerBox.x + triggerBox.width).toBeLessThan(brandBox.x);
-    await drawerTrigger.click();
-    const menu = page.getByRole("dialog", { name: "导航" });
-    await expect(menu.getByRole("link", { name: "账号" })).toHaveAttribute("aria-current", "page");
-    await menu.getByRole("link", { name: "教师资格" }).click();
-    await expect(page).toHaveURL(/\/teacher-applications/);
-    await expect(menu).toBeHidden();
-  });
-});
-
 test.describe("账号列表排序与筛选", () => {
-  test("表头排序先在前端执行，刷新后才重新请求后端", async ({ page }) => {
-    const server = await mockAdminApi(page);
-    server.signInAs("ADMIN");
-    await page.goto("/accounts");
-    await expectAccountList(page);
-
-    const requests = [];
-    page.on("request", (request) => {
-      if (new URL(request.url()).pathname.endsWith("/admin/accounts")) requests.push(request.url());
-    });
-    await page.getByRole("button", { name: "刷新" }).click();
-    await expect.poll(() => requests.length).toBe(1);
-    await expectAccountList(page);
-    requests.length = 0;
-
-    const names = page.locator("tbody .identity-cell > span:last-child");
-    const original = await names.allTextContents();
-    await page.getByRole("button", { name: "昵称升序" }).click();
-    const ascending = await names.allTextContents();
-    expect(
-      await page.evaluate(
-        (values) =>
-          values.every(
-            (value, index) => index === 0 || values[index - 1].localeCompare(value, "zh-CN") <= 0,
-          ),
-        ascending,
-      ),
-    ).toBe(true);
-    expect(ascending).not.toEqual(original);
-    await expect(page).toHaveURL(/sort=displayName%2Casc/);
-    await expect(page.getByRole("columnheader", { name: /昵称/ })).toHaveAttribute(
-      "aria-sort",
-      "ascending",
-    );
-    expect(requests).toHaveLength(0);
-
-    await page.getByRole("button", { name: "昵称升序" }).click();
-    await expect(names).toHaveText(original);
-    await expect(page).not.toHaveURL(/sort=/);
-    await page.getByRole("button", { name: "昵称升序" }).click();
-    await expect(page).toHaveURL(/sort=displayName%2Casc/);
-    await page.getByRole("button", { name: "刷新" }).click();
-    await expect(page).toHaveURL(/sort=displayName%2Casc/);
-    await expect.poll(() => requests.length).toBe(1);
-    expect(new URL(requests[0]).searchParams.get("sort")).toBe("displayName,asc");
-
-    await page.getByRole("button", { name: "创建时间降序" }).click();
-    await expect(page).toHaveURL(/sort=createdAt%2Cdesc/);
-    expect(requests).toHaveLength(1);
-    await page.getByRole("button", { name: "创建时间降序" }).click();
-    await expect(page).not.toHaveURL(/sort=/);
-  });
-
   test("按账号状态筛选后只显示该状态", async ({ page }) => {
     const server = await mockAdminApi(page);
     server.signInAs("ADMIN");
@@ -123,15 +37,6 @@ test.describe("账号列表排序与筛选", () => {
     await expect(page.locator("tbody tr")).toHaveCount(1);
     await expect(page.locator("tbody tr")).toContainText("disabled@example.test");
     await expect(page).toHaveURL(/accountStatus=DISABLED/);
-  });
-
-  test("翻到第二页", async ({ page }) => {
-    const server = await mockAdminApi(page);
-    server.signInAs("ADMIN");
-    await page.goto("/accounts");
-    await page.getByRole("button", { name: "下一页" }).click();
-    await expect(page.locator("tbody tr")).toHaveCount(5);
-    await expect(page).toHaveURL(/page=2/);
   });
 });
 

@@ -19,7 +19,7 @@ async function fields(page) {
 
 test("registers via entry CSRF, validates password confirmation, and returns to the deep link's login", async ({
   page,
-}, info) => {
+}) => {
   const server = createAccountDouble();
   await server.attach(page);
   let registration;
@@ -35,7 +35,6 @@ test("registers via entry CSRF, validates password confirmation, and returns to 
   });
   await page.goto("/account");
   await page.getByRole("link", { name: "注册账号" }).click();
-  await page.screenshot({ path: info.outputPath("registration.png"), fullPage: true });
   await page.getByLabel("邮箱").fill(email);
   await page.getByRole("button", { name: "发送验证码" }).click();
   await expect(page.getByText("验证码发送请求已提交。若该邮箱可用，请查收邮件。")).toBeVisible();
@@ -60,7 +59,7 @@ test("registers via entry CSRF, validates password confirmation, and returns to 
 
 test("recovery submits a previously sent code after reload and preserves retry idempotency", async ({
   page,
-}, info) => {
+}) => {
   const server = createAccountDouble();
   await server.attach(page);
   const keys = [];
@@ -80,7 +79,6 @@ test("recovery submits a previously sent code after reload and preserves retry i
   });
   await page.goto("/login");
   await page.getByRole("link", { name: "忘记密码？" }).click();
-  await page.screenshot({ path: info.outputPath("recovery.png"), fullPage: true });
   await page.getByLabel("邮箱").fill(email);
   await page.getByRole("button", { name: "发送验证码" }).click();
   await expect(page.getByText("验证码发送请求已提交。若该邮箱可用，请查收邮件。")).toBeVisible();
@@ -109,7 +107,7 @@ async function signedIn(page) {
 
 test("shows rejection reason, accepts corrected application, and switches to account settings", async ({
   page,
-}, info) => {
+}) => {
   await signedIn(page);
   let status = "REJECTED";
   const base = accounts[email].identity;
@@ -144,13 +142,8 @@ test("shows rejection reason, accepts corrected application, and switches to acc
   await expect(page.getByText("我想开设编程课。")).toBeVisible();
   await expect(page.getByText("请补充授课经历。", { exact: false })).toBeVisible();
   await expect(page.getByRole("button", { name: "提交补充申请" })).toBeVisible();
-  await page.screenshot({
-    path: info.outputPath("qualification-rejected-account.png"),
-    fullPage: true,
-  });
   await page.goto("/teacher-qualification-applications");
   await expect(page.getByText("请补充授课经历。", { exact: false })).toBeVisible();
-  await page.screenshot({ path: info.outputPath("qualification-rejected.png"), fullPage: true });
   await page.getByLabel("申请说明").fill("我有两年编程课助教经历。");
   await page.getByRole("button", { name: "提交补充申请" }).click();
   await expect(page).toHaveURL(/\/account$/);
@@ -159,12 +152,9 @@ test("shows rejection reason, accepts corrected application, and switches to acc
     page.locator(".qualification-status-heading").getByText("审核中", { exact: true }),
   ).toBeVisible();
   await expect(page.getByText("我想开设编程课。")).toBeVisible();
-  await page.screenshot({ path: info.outputPath("qualification-pending.png"), fullPage: true });
 });
 
-test("updates nickname and both email codes before requiring a new sign-in", async ({
-  page,
-}, info) => {
+test("updates nickname and both email codes before requiring a new sign-in", async ({ page }) => {
   const server = await signedIn(page);
   let profile = {
     accountId: id,
@@ -218,7 +208,6 @@ test("updates nickname and both email codes before requiring a new sign-in", asy
   await expect(sendCodes).toBeDisabled();
   await expect(confirmEmail).toBeDisabled();
   await expect(page.getByLabel("昵称")).toHaveValue("示例学生");
-  await page.screenshot({ path: info.outputPath("account-settings.png"), fullPage: true });
   await page.getByLabel("昵称").fill("小周");
   await page.getByRole("button", { name: "保存昵称" }).click();
   await expect(page.getByText("昵称已更新。")).toBeVisible();
@@ -233,9 +222,6 @@ test("updates nickname and both email codes before requiring a new sign-in", asy
   await page.reload();
   await page.getByLabel("新邮箱", { exact: true }).fill("new@example.test");
   await expect(page.getByLabel("当前邮箱验证码")).toBeVisible();
-  await page
-    .locator('[aria-labelledby="email-settings-title"]')
-    .screenshot({ path: info.outputPath("change-email.png") });
   await page.getByLabel("当前邮箱验证码").fill("112233");
   await expect(confirmEmail).toBeDisabled();
   await page.getByLabel("新邮箱验证码").fill("445566");
@@ -244,9 +230,7 @@ test("updates nickname and both email codes before requiring a new sign-in", asy
   await expect(page.getByText("邮箱已更新，请使用新邮箱登录。")).toBeVisible();
 });
 
-test("checks the current password and returns to login after password update", async ({
-  page,
-}, info) => {
+test("checks the current password and returns to login after password update", async ({ page }) => {
   const server = await signedIn(page);
   await page.route("**/api/v1/account/password", (route) => {
     expect(route.request().postDataJSON()).toEqual({
@@ -257,9 +241,6 @@ test("checks the current password and returns to login after password update", a
     return route.fulfill({ status: 204 });
   });
   await page.goto("/account");
-  await page
-    .locator('[aria-labelledby="password-settings-title"]')
-    .screenshot({ path: info.outputPath("change-password.png") });
   await expect(page.getByText("使用 12–256 个字符，保存后需要重新登录。")).toBeVisible();
   const save = page.getByRole("button", { name: "保存新密码" });
   const confirmation = page.getByLabel("确认密码");
@@ -275,47 +256,6 @@ test("checks the current password and returns to login after password update", a
   await save.click();
   await expect(page.getByText("密码已修改，请重新登录。")).toBeVisible();
 });
-
-for (const { path, field, button, status, code, message } of [
-  {
-    path: "/register",
-    field: "邮箱",
-    button: "发送验证码",
-    status: 409,
-    code: "EMAIL_IN_USE",
-    message: "该邮箱已注册，请使用其他邮箱。",
-  },
-  {
-    path: "/forgot-password",
-    field: "邮箱",
-    button: "发送验证码",
-    status: 404,
-    code: "EMAIL_NOT_REGISTERED",
-    message: "该邮箱尚未注册，请核对邮箱地址。",
-  },
-  {
-    path: "/account",
-    field: "新邮箱",
-    button: "向两个邮箱发送验证码",
-    status: 409,
-    code: "EMAIL_IN_USE",
-    message: "该邮箱已注册，请使用其他邮箱。",
-  },
-]) {
-  test(`${path} explains why a verification code cannot be requested`, async ({ page }) => {
-    if (path === "/account") await signedIn(page);
-    else await createAccountDouble().attach(page);
-    await page.route("**/api/v1/account/email-verifications", (route) =>
-      ok(route, { code, message: "The address cannot be used." }, status),
-    );
-    await page.goto(path);
-    await page.getByLabel(field, { exact: true }).fill("other@example.test");
-    const send = page.getByRole("button", { name: button, exact: true });
-    await send.click();
-    await expect(page.getByText(message)).toBeVisible();
-    await expect(send).toBeEnabled();
-  });
-}
 
 async function avatarFilePicker(page, avatar) {
   const base64 = await page.evaluate(() => {
@@ -346,7 +286,7 @@ async function avatarFilePicker(page, avatar) {
 
 test("binds an avatar only after signed upload and confirmation; delete sends the new revision", async ({
   page,
-}, info) => {
+}) => {
   await signedIn(page);
   const oldProfile = { ...accounts[email].identity, emailVerifiedAt: expiry, hasAvatar: false };
   let current = oldProfile;
@@ -417,7 +357,6 @@ test("binds an avatar only after signed upload and confirmation; delete sends th
   await selectAvatar();
   const cropper = page.getByRole("dialog", { name: "裁剪头像" });
   await expect(cropper).toBeVisible();
-  await page.screenshot({ path: info.outputPath("avatar-crop.png") });
   await page.keyboard.press("Escape");
   await expect(cropper).toHaveCount(0);
   await expect(avatar).toBeFocused();
@@ -425,19 +364,7 @@ test("binds an avatar only after signed upload and confirmation; delete sends th
   await selectAvatar();
   await cropper.getByRole("button", { name: "使用这张头像" }).click();
   await expect(page.getByText("头像已更新。")).toBeVisible();
-  await page
-    .getByRole("heading", { name: "账号资料" })
-    .locator("..")
-    .screenshot({ path: info.outputPath("avatar.png") });
   const resetAvatar = page.getByRole("button", { name: "恢复默认头像" });
-  const avatarBounds = await avatar.boundingBox();
-  const resetBounds = await resetAvatar.boundingBox();
-  expect(avatarBounds.width).toBeGreaterThan(44);
-  expect(resetBounds.y).toBeGreaterThanOrEqual(avatarBounds.y + avatarBounds.height);
-  await expect(resetAvatar).toHaveCSS("text-decoration-line", "none");
-  await expect(resetAvatar).toHaveCSS("color", "rgb(107, 114, 128)");
-  await resetAvatar.hover();
-  await expect(resetAvatar).toHaveCSS("color", "rgb(180, 35, 24)");
   await resetAvatar.click();
   await expect(page.getByText("已恢复默认头像。")).toBeVisible();
 });

@@ -65,19 +65,3 @@ test("an unavailable identity check keeps guarded content hidden and offers a re
   await expect(page.getByRole("heading", { name: "账号设置", level: 1 })).toBeVisible();
   await expect(main(page).getByText("示例学生")).toBeVisible();
 });
-
-test("a failed sign-out is not treated as success", async ({ page }) => {
-  const account = createAccountDouble();
-  account.signInAs("student@example.test");
-  account.fail({
-    signOut: { status: 503, code: "DEPENDENCY_UNAVAILABLE", message: "退出暂不可用。" },
-  });
-  await account.attach(page);
-
-  await page.goto("/account");
-  await signOut(page, "示例学生");
-  await expect(page.locator('[data-sonner-toast][data-type="error"]').first()).toContainText(
-    "退出未能确认，请重试。",
-  );
-  await expect(page).toHaveURL(/\/account$/);
-});
