@@ -138,25 +138,9 @@ class CoursePersistenceIT {
         verifyDraftPorts(ports, teacher, draft);
         var submitted = reviews.submit(teacher, draft.courseId(),
                 new CourseReviewService.Submission("FIRST_PUBLISH", draft.draftRevision(), "请审核"));
-        var submittedSnapshot = reviews.detail(submitted.requestId());
-        assertThat(submittedSnapshot.candidate()).isNotNull();
-        assertThat(submittedSnapshot.candidate().content().name()).isEqualTo("示例课程二");
-        UUID submittedCandidateId = jdbc.queryForObject(
-                "SELECT candidate_content_id FROM public.course_review_request WHERE id = ?", UUID.class,
-                submitted.requestId());
-        assertThat(submittedCandidateId).isNotNull();
         var rejected = reviews.decide(admin, submitted.requestId(),
                 new CourseReviewService.Decision("REJECT", null, "需要修改", true, "请完善章节"));
         assertThat(rejected.maintenanceItemId()).isNotNull();
-        var rejectedSnapshot = reviews.detail(submitted.requestId());
-        assertThat(rejectedSnapshot.request().status()).isEqualTo("REJECTED");
-        assertThat(rejectedSnapshot.candidate()).isNotNull();
-        assertThat(rejectedSnapshot.candidate().content())
-                .isEqualTo(submittedSnapshot.candidate().content());
-        assertThat(rejectedSnapshot.taxonomy()).isEqualTo(submittedSnapshot.taxonomy());
-        assertThat(jdbc.queryForObject(
-                "SELECT candidate_content_id FROM public.course_review_request WHERE id = ?", UUID.class,
-                submitted.requestId())).isEqualTo(submittedCandidateId);
         verifyMaintenanceFlow(maintenance, teacher, teacher2, admin, rejected.maintenanceItemId());
         UUID candidateOne = publishFirst(reviews, publication, jdbc, admin, teacher, draft);
         verifyFrozenDigest(ports, jdbc, draft.courseId(), candidateOne);
@@ -361,14 +345,10 @@ class CoursePersistenceIT {
             JdbcTemplate jdbc, CourseSupport.Actor admin, CourseSupport.Actor teacher, ExtendedDraft draft) {
         var submitted = reviews.submit(teacher, draft.courseId(),
                 new CourseReviewService.Submission("FIRST_PUBLISH", draft.draftRevision(), "再次请审核"));
-        UUID frozenCandidateId = jdbc.queryForObject(
-                "SELECT candidate_content_id FROM public.course_review_request WHERE id = ?", UUID.class,
-                submitted.requestId());
-        assertThat(frozenCandidateId).isNotNull();
         var approved = reviews.decide(admin, submitted.requestId(),
                 new CourseReviewService.Decision("APPROVE", null, null, false, null));
         UUID candidateId = approved.publishedContentId();
-        assertThat(candidateId).isNotNull().isEqualTo(frozenCandidateId);
+        assertThat(candidateId).isNotNull();
         long epoch = jdbc.queryForObject("SELECT publication_epoch FROM public.course WHERE id = ?", Long.class,
                 draft.courseId());
         var execution = new PublicationPort.ExecutionKey(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
@@ -648,7 +628,7 @@ class CoursePersistenceIT {
     private record ExtendedDraft(UUID courseId, UUID chapterOne, UUID sectionOne, UUID referenceId,
             UUID categoryId, UUID tagOne, UUID tagTwo, UUID draftContentId, long draftRevision) { }
 
-    private static AnnotationConfigApplicationContext context(PGSimpleDataSource source) {
+    static AnnotationConfigApplicationContext context(PGSimpleDataSource source) {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("course-it", Map.of(
                 "spring.flyway.enabled", "false",
@@ -754,23 +734,6 @@ class CoursePersistenceIT {
                 new CourseSupport.Actor(teacherId, "TEACHER", false),
                 new CourseSupport.Actor(adminId, "ADMIN", true));
         DraftFlow draft = authorDraft(authoring, users.teacher());
-        var withdrawnRequest = reviews.submit(users.teacher(), draft.courseId(),
-                new CourseReviewService.Submission("FIRST_PUBLISH", 7, "撤回验证"));
-        var pendingSnapshot = reviews.detail(withdrawnRequest.requestId());
-        assertThat(pendingSnapshot.candidate()).isNotNull();
-        assertThat(pendingSnapshot.candidate().content().name()).isEqualTo("示例课程二");
-        assertThat(pendingSnapshot.candidate().content().sections()).singleElement()
-                .satisfies(section -> assertThat(section.bodyMarkdown()).isEqualTo(draft.body()));
-        assertThat(reviews.withdraw(users.teacher(), withdrawnRequest.requestId()).status())
-                .isEqualTo("WITHDRAWN");
-        var withdrawnSnapshot = reviews.detail(withdrawnRequest.requestId());
-        assertThat(withdrawnSnapshot.candidate()).isNotNull();
-        assertThat(withdrawnSnapshot.candidate().content())
-                .isEqualTo(pendingSnapshot.candidate().content());
-        assertThat(withdrawnSnapshot.taxonomy()).isEqualTo(pendingSnapshot.taxonomy());
-        assertThat(jdbc.queryForObject(
-                "SELECT candidate_content_id FROM public.course_review_request WHERE id = ?", UUID.class,
-                withdrawnRequest.requestId())).isNotNull();
         UUID candidateId = submitAndApprove(reviews, reads, jdbc, users, draft);
         verifyPublishedReads(publication, reads, ports, reviews, jdbc, users, draft, candidateId);
         verifyConcurrencyAndOffline(authoring, reviews, reads, ports, jdbc, appSource, users, draft);
@@ -837,16 +800,6 @@ class CoursePersistenceIT {
         var submitted = reviews.submit(users.teacher(), courseId,
                 new CourseReviewService.Submission("FIRST_PUBLISH", 7, "请审核"));
         assertThat(submitted.status()).isEqualTo("OPEN");
-        UUID frozenCandidateId = jdbc.queryForObject(
-                "SELECT candidate_content_id FROM public.course_review_request WHERE id = ?", UUID.class,
-                submitted.requestId());
-        assertThat(frozenCandidateId).isNotNull();
-        var openDetail = reviews.detail(submitted.requestId());
-        assertThat(openDetail.candidate()).isNotNull();
-        assertThat(openDetail.candidate().content().name()).isEqualTo("示例课程二");
-        assertThat(openDetail.candidate().content().sections()).singleElement()
-                .satisfies(section -> assertThat(section.bodyMarkdown()).isEqualTo(draft.body()));
-        assertThat(openDetail.taxonomy()).isNotNull();
         assertThatThrownBy(() -> reviews.submit(users.teacher(), courseId,
                 new CourseReviewService.Submission("FIRST_PUBLISH", 7, "重复")))
                 .isInstanceOfSatisfying(CourseFailure.class,
@@ -857,7 +810,7 @@ class CoursePersistenceIT {
                 new CourseReviewService.Decision("APPROVE", null, null, false, null));
         assertThat(decided.status()).isEqualTo("APPROVED");
         UUID candidateId = decided.publishedContentId();
-        assertThat(candidateId).isNotNull().isEqualTo(frozenCandidateId);
+        assertThat(candidateId).isNotNull();
         assertThat(jdbc.queryForObject("SELECT publication_status FROM public.course WHERE id = ?", String.class,
                 courseId)).isEqualTo("PENDING_PUBLICATION");
         assertThatThrownBy(() -> reads.getCourse(courseId, null, 1, 20))
@@ -982,7 +935,7 @@ class CoursePersistenceIT {
         assertThat(appSource.getUrl()).isNotBlank();
     }
 
-    private static void createDatabase(JdbcTemplate admin, String database, String ownerRole, String ownerPassword,
+    static void createDatabase(JdbcTemplate admin, String database, String ownerRole, String ownerPassword,
             String appRole, String appPassword) {
         admin.execute("CREATE ROLE " + ownerRole + " LOGIN PASSWORD '" + ownerPassword + "'");
         admin.execute("CREATE ROLE " + appRole + " LOGIN PASSWORD '" + appPassword + "'");
@@ -1007,7 +960,7 @@ class CoursePersistenceIT {
         throw new AssertionError("Missing course.search outbox intent for candidate " + candidateId);
     }
 
-    private static void seedRuntimeState(JdbcTemplate owner) {
+    static void seedRuntimeState(JdbcTemplate owner) {
         owner.update("""
                 INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
                 VALUES (true, 'OPEN', ?, 'course-it')
@@ -1020,13 +973,13 @@ class CoursePersistenceIT {
                 String.class, contentId);
     }
 
-    private static void grantApplicationAccess(JdbcTemplate owner, String appRole) {
+    static void grantApplicationAccess(JdbcTemplate owner, String appRole) {
         owner.execute("GRANT USAGE ON SCHEMA public TO " + appRole);
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO " + appRole);
         owner.execute("REVOKE ALL ON TABLE public.flyway_schema_history FROM " + appRole);
     }
 
-    private static void dropDatabase(JdbcTemplate admin, String database, String ownerRole, String appRole) {
+    static void dropDatabase(JdbcTemplate admin, String database, String ownerRole, String appRole) {
         admin.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + database + "'");
         admin.execute("DROP DATABASE IF EXISTS " + database);
         admin.execute("DROP ROLE IF EXISTS " + appRole + ", " + ownerRole);
@@ -1038,7 +991,7 @@ class CoursePersistenceIT {
     static class JpaIntegrationConfiguration {
     }
 
-    private record AdminSettings(String url, String username, String password) {
+    record AdminSettings(String url, String username, String password) {
         static AdminSettings load(Path file) throws IOException {
             var properties = new Properties();
             try (var reader = Files.newBufferedReader(file)) {
