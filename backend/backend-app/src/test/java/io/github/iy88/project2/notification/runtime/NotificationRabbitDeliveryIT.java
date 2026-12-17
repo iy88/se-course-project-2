@@ -1,5 +1,6 @@
 package io.github.iy88.project2.notification.runtime;
 
+import static io.github.iy88.project2.notification.runtime.NotificationDatabaseFixture.withIsolatedDatabase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -41,8 +42,6 @@ import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -52,12 +51,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import javax.sql.DataSource;
-import org.flywaydb.core.Flyway;
 import org.hibernate.jpa.HibernatePersistenceProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -492,30 +489,6 @@ class NotificationRabbitDeliveryIT {
         assertThat(envelope.recoveryEpoch()).isEqualTo(epoch);
         assertThat(envelope.destination()).isEqualTo(NotificationRoutes.EXCHANGE);
         assertThat(envelope.routingKey()).isEqualTo(NotificationRoutes.INBOX_ROUTING_KEY);
-    }
-
-    private static void withIsolatedDatabase(String prefix, IsolatedScenario scenario) throws Exception {
-        var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
-        String database = prefix + UUID.randomUUID().toString().replace("-", "");
-        var adminJdbc = new JdbcTemplate(admin.source(admin.database()));
-        adminJdbc.execute("CREATE DATABASE " + database);
-        try {
-            var source = admin.source(database);
-            Flyway.configure().dataSource(source).defaultSchema("public").load().migrate();
-            UUID epoch = UUID.randomUUID();
-            new JdbcTemplate(source).update("""
-                    INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
-                    VALUES (true, 'OPEN', ?, 'notification-outbox-it')
-                    """, epoch);
-            scenario.run(source, epoch);
-        } finally {
-            adminJdbc.execute("DROP DATABASE " + database + " WITH (FORCE)");
-        }
-    }
-
-    @FunctionalInterface
-    private interface IsolatedScenario {
-        void run(PGSimpleDataSource source, UUID epoch) throws Exception;
     }
 
     private static void runScenario(PGSimpleDataSource source, UUID epoch) throws Exception {
@@ -1075,26 +1048,4 @@ class NotificationRabbitDeliveryIT {
     private record NotificationRow(UUID id, UUID outboxId, UUID recipientId, String summary, Instant createdAt,
             Instant readAt) { }
 
-    private record AdminSettings(String url, String username, String password) {
-        static AdminSettings load(Path file) throws IOException {
-            var properties = new Properties();
-            try (var reader = Files.newBufferedReader(file)) {
-                properties.load(reader);
-            }
-            return new AdminSettings(properties.getProperty("DATABASE_URL"),
-                    properties.getProperty("DATABASE_USERNAME"), properties.getProperty("DATABASE_PASSWORD"));
-        }
-
-        String database() {
-            return url.substring(url.lastIndexOf('/') + 1);
-        }
-
-        PGSimpleDataSource source(String targetDatabase) {
-            var source = new PGSimpleDataSource();
-            source.setUrl(url.substring(0, url.lastIndexOf('/') + 1) + targetDatabase);
-            source.setUser(username);
-            source.setPassword(password);
-            return source;
-        }
-    }
 }
