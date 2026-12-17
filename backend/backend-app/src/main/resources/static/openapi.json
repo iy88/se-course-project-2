@@ -1349,124 +1349,6 @@
         "x-iteration": "I02"
       }
     },
-    "/maintenance-items/{itemId}/assignee/avatar": {
-      "get": {
-        "operationId": "getMaintenanceAssigneeAvatar",
-        "summary": "C-16 read authorized assignee avatar",
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "x-implementation-status": "planned",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "itemId",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Authorized avatar signed URL",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AvatarUrl"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          }
-        },
-        "x-iteration": "I02"
-      }
-    },
-    "/feedbacks/{feedbackId}/assignee/avatar": {
-      "get": {
-        "operationId": "getFeedbackAssigneeAvatar",
-        "summary": "FB-03 read authorized feedback-handler avatar",
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "x-implementation-status": "planned",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "feedbackId",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Authorized avatar signed URL",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AvatarUrl"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          }
-        },
-        "x-iteration": "I02"
-      }
-    },
     "/courses/{courseId}/draft/taxonomy": {
       "get": {
         "operationId": "getCourseDraftTaxonomy",
@@ -7296,13 +7178,6 @@
             }
           },
           {
-            "in": "query",
-            "name": "materialType",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "$ref": "#/components/parameters/Page"
           },
           {
@@ -9213,22 +9088,12 @@
             "type": "string",
             "format": "uuid"
           },
-          "feedbackId": {
-            "type": "string",
-            "format": "uuid"
-          },
           "summary": {
-            "type": "string"
-          },
-          "reason": {
             "type": "string"
           },
           "createdAt": {
             "type": "string",
             "format": "date-time"
-          },
-          "read": {
-            "type": "boolean"
           },
           "readAt": {
             "anyOf": [
@@ -9248,9 +9113,7 @@
           "subjectId",
           "eventType",
           "summary",
-          "reason",
           "createdAt",
-          "read",
           "readAt"
         ],
         "additionalProperties": false
@@ -9597,9 +9460,6 @@
                 "type": "null"
               }
             ]
-          },
-          "assigneeAvatarPath": {
-            "type": "string"
           },
           "revision": {
             "type": "integer",
@@ -10638,31 +10498,6 @@
         ],
         "additionalProperties": false
       },
-      "MaterialExtractionImageRef": {
-        "type": "object",
-        "properties": {
-          "fileId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "unitRef": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "relationType": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "fileId",
-          "unitRef",
-          "kind",
-          "relationType"
-        ],
-        "additionalProperties": false
-      },
       "MaterialExtractionBlock": {
         "type": "object",
         "properties": {
@@ -10693,12 +10528,6 @@
           },
           "text": {
             "type": "string"
-          },
-          "imageRefs": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MaterialExtractionImageRef"
-            }
           }
         },
         "required": [
@@ -10709,8 +10538,7 @@
           "ordinal",
           "unitType",
           "unitRef",
-          "text",
-          "imageRefs"
+          "text"
         ],
         "additionalProperties": false
       },
@@ -10771,12 +10599,6 @@
             "items": {
               "$ref": "#/components/schemas/MaterialExtractionBlock"
             }
-          },
-          "warnings": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           }
         },
         "required": [
@@ -10788,8 +10610,7 @@
           "extractorVersion",
           "blockCount",
           "charCount",
-          "blocks",
-          "warnings"
+          "blocks"
         ],
         "additionalProperties": false
       },
@@ -11402,11 +11223,6 @@
             "items": {
               "$ref": "#/components/schemas/PersonalMaterialVisit"
             }
-          },
-          "questions": {
-            "type": "array",
-            "items": false,
-            "maxItems": 0
           }
         },
         "required": [
@@ -11414,8 +11230,7 @@
           "title",
           "visitedAt",
           "sections",
-          "materials",
-          "questions"
+          "materials"
         ],
         "additionalProperties": false
       },
@@ -11433,17 +11248,11 @@
             "items": {
               "$ref": "#/components/schemas/PersonalUncategorizedMaterialVisit"
             }
-          },
-          "uncategorizedQuestions": {
-            "type": "array",
-            "items": false,
-            "maxItems": 0
           }
         },
         "required": [
           "courses",
-          "uncategorizedMaterials",
-          "uncategorizedQuestions"
+          "uncategorizedMaterials"
         ],
         "additionalProperties": false
       },
@@ -11797,32 +11606,6 @@
           "OFFLINE"
         ]
       },
-      "CourseReviewHandoff": {
-        "type": "object",
-        "required": [
-          "itemId"
-        ],
-        "properties": {
-          "itemId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "assignee": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ContentAccountSummary"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "requirement": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
       "CourseReviewPrecheck": {
         "type": "object",
         "required": [
@@ -11855,6 +11638,7 @@
         "required": [
           "requestId",
           "courseId",
+          "courseName",
           "type",
           "status",
           "targetRevision",
@@ -11869,6 +11653,9 @@
           "courseId": {
             "type": "string",
             "format": "uuid"
+          },
+          "courseName": {
+            "type": "string"
           },
           "type": {
             "$ref": "#/components/schemas/CourseReviewType"
@@ -11932,9 +11719,6 @@
           "maintenanceItemId": {
             "type": "string",
             "format": "uuid"
-          },
-          "handoff": {
-            "$ref": "#/components/schemas/CourseReviewHandoff"
           },
           "submittedAt": {
             "type": "string",
@@ -14834,7 +14618,7 @@
       },
       "CourseSectionBody": {
         "type": "object",
-        "required": ["courseId", "contentId", "sectionId", "title", "bodyMarkdown", "references"],
+        "required": ["courseId", "contentId", "sectionId", "title", "bodyMarkdown", "references", "prefetchBytes"],
         "properties": {
           "courseId": {
             "type": "string",
@@ -15015,16 +14799,13 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["materialId", "materialName", "materialType", "targetType"],
+              "required": ["materialId", "materialName", "targetType"],
               "properties": {
                 "materialId": {
                   "type": "string",
                   "format": "uuid"
                 },
                 "materialName": {
-                  "type": "string"
-                },
-                "materialType": {
                   "type": "string"
                 },
                 "targetType": {
@@ -15604,8 +15385,7 @@
           "disputes": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": true
+              "$ref": "#/components/schemas/FeedbackDispute"
             }
           },
           "canDispute": {
@@ -15784,8 +15564,7 @@
           "disputes": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": true
+              "$ref": "#/components/schemas/FeedbackDispute"
             }
           },
           "canDispute": {
@@ -15794,8 +15573,7 @@
           "evidence": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": true
+              "$ref": "#/components/schemas/FeedbackEvidence"
             }
           }
         },
@@ -15812,8 +15590,11 @@
           {
             "type": "object",
             "required": [
+              "feedbackId",
               "type",
               "stage",
+              "revision",
+              "targetType",
               "assignee",
               "transferReason",
               "conclusion",
@@ -15904,6 +15685,68 @@
             "additionalProperties": false
           }
         ]
+      },
+      "FeedbackDispute": {
+        "type": "object",
+        "required": [
+          "reason",
+          "disputedAt"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "disputedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FeedbackEvidence": {
+        "type": "object",
+        "required": [
+          "versionId",
+          "targetType",
+          "targetId",
+          "label",
+          "fileId",
+          "relatedMaterials"
+        ],
+        "properties": {
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "targetType": {
+            "type": "string"
+          },
+          "targetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "fileId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relatedMaterials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeedbackRelatedMaterial"
+            }
+          }
+        },
+        "additionalProperties": false
       }
     },
     "responses": {

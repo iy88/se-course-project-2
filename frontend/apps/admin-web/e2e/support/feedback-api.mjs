@@ -52,7 +52,7 @@ function sampleFeedback(handler) {
       },
       assignee: handler,
       conclusion: null,
-      disputes: [{ reason: "证据与正文不一致", recordedAt: "2026-12-04T02:00:00Z" }],
+      disputes: [{ reason: "证据与正文不一致", disputedAt: "2026-12-04T02:00:00Z" }],
     },
     {
       feedbackId: FEEDBACK_IDS.conclusion,

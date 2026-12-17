@@ -163,9 +163,14 @@ public class CourseReviewService extends CourseSupport {
         List<CourseReviewRequestEntity> rows = repo.reviewQueue(type, status, Math.toIntExact(pageOffset(page, size)),
                 size);
         long total = repo.reviewQueueCount(type, status);
+        java.util.Set<UUID> courseIds = new java.util.HashSet<>();
+        for (CourseReviewRequestEntity row : rows) {
+            courseIds.add(row.courseId);
+        }
+        java.util.Map<UUID, String> names = repo.courseNames(courseIds);
         List<CourseViews.ReviewRequestView> items = new ArrayList<>();
         for (CourseReviewRequestEntity row : rows) {
-            items.add(view(row, List.of()));
+            items.add(view(row, List.of(), names.getOrDefault(row.courseId, "")));
         }
         return new CourseViews.ReviewQueuePage(items, page, size, total);
     }
@@ -535,18 +540,17 @@ public class CourseReviewService extends CourseSupport {
     }
 
     private CourseViews.ReviewRequestView view(CourseReviewRequestEntity request, List<CourseViews.Precheck> prechecks) {
-        CourseViews.ReviewHandoff handoff = null;
-        UUID maintenanceItemId = null;
-        CourseMaintenanceItemEntity item = repo.maintenanceItemByRequest(request.id).orElse(null);
-        if (item != null) {
-            maintenanceItemId = item.id;
-            handoff = new CourseViews.ReviewHandoff(item.id,
-                    item.assigneeId == null ? null : account(item.assigneeId), item.requirement);
-        }
-        return new CourseViews.ReviewRequestView(request.id, request.courseId, request.type, request.status,
+        String courseName = repo.course(request.courseId, false).map(course -> course.name).orElse("");
+        return view(request, prechecks, courseName);
+    }
+
+    private CourseViews.ReviewRequestView view(CourseReviewRequestEntity request, List<CourseViews.Precheck> prechecks,
+            String courseName) {
+        UUID maintenanceItemId = repo.maintenanceItemByRequest(request.id).map(item -> item.id).orElse(null);
+        return new CourseViews.ReviewRequestView(request.id, request.courseId, courseName, request.type, request.status,
                 request.targetRevision, account(request.applicantId), account(request.reviewerId), request.reason,
-                request.requireModification, request.modificationRequirement, maintenanceItemId, handoff,
-                request.submittedAt, request.decidedAt, request.publicationContentId, request.snapshotId, prechecks);
+                request.requireModification, request.modificationRequirement, maintenanceItemId, request.submittedAt,
+                request.decidedAt, request.publicationContentId, request.snapshotId, prechecks);
     }
 
     private CourseViews.SnapshotDetails snapshotDetails(UUID snapshotId, UUID courseId) {

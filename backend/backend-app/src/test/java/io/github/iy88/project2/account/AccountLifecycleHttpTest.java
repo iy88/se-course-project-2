@@ -102,7 +102,7 @@ class AccountLifecycleHttpTest {
                 new AdminAccountLifecycleController(accounts, enrollment, avatars, new PaginationLimits(100)),
                 new TeacherApplicationController(applications, new PaginationLimits(100)),
                 new OwnAccountProfileController(profiles, avatars)).addFilters(new RequestCorrelation())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .setControllerAdvice(new AccountLifecycleErrorAdvice(), new ApiErrorAdvice()).build();
         when(sessions.resolve("student")).thenReturn(Optional.of(new SessionAccess.Identity(STUDENT, AccessLevel.STUDENT)));
         when(sessions.resolve("admin")).thenReturn(Optional.of(new SessionAccess.Identity(ADMIN, AccessLevel.ADMIN)));

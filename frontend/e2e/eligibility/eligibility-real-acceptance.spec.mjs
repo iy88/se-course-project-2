@@ -133,7 +133,7 @@ async function createReviewMaintenance() {
       item.eventType === "COURSE_POOL_AVAILABLE",
     { label: "teacher A shared pool notice" },
   );
-  expect(initialA.read).toBe(false);
+  expect(initialA.readAt).toBeNull();
   await waitForNotification(
     teacherB,
     (item) =>
@@ -220,8 +220,8 @@ async function requestOldAndNewTransfers() {
       entry.transferId === newTransferId,
     { label: "new transfer notice" },
   );
-  expect(oldNotice.read).toBe(false);
-  expect(newNotice.read).toBe(false);
+  expect(oldNotice.readAt).toBeNull();
+  expect(newNotice.readAt).toBeNull();
   state.ids.oldTransferId = oldTransferId;
   state.ids.newTransferId = newTransferId;
   state.ids.oldNotice = oldNotice;
@@ -397,8 +397,8 @@ async function disableAssignedTeacherThroughUi() {
   );
   state.ids.courseFallbackId = courseFallback.notificationId;
   state.ids.feedbackFallbackId = feedbackFallback.notificationId;
-  expect(courseFallback.read).toBe(false);
-  expect(feedbackFallback.read).toBe(false);
+  expect(courseFallback.readAt).toBeNull();
+  expect(feedbackFallback.readAt).toBeNull();
 }
 
 async function verifyAdminNotificationMarkingAndFallback() {
@@ -422,7 +422,7 @@ async function verifyAdminNotificationMarkingAndFallback() {
   const listed = await notifications(admin);
   const index = listed.items.findIndex((entry) => entry.notificationId === feedbackFallbackId);
   expect(index).toBeGreaterThanOrEqual(0);
-  expect(listed.items[index].read).toBe(false);
+  expect(listed.items[index].readAt).toBeNull();
   const row = admin.locator(".notification-item").nth(index);
   await row.getByRole("button", { name: "标为已读" }).click();
   await expect(row).toHaveAttribute("data-read", "true");
@@ -469,7 +469,7 @@ async function verifyAdminNotificationMarkingAndFallback() {
       entry.eventType === "COURSE_ASSIGNED",
     { label: "teacher B fallback assignment" },
   );
-  expect(assignmentNotice.read).toBe(false);
+  expect(assignmentNotice.readAt).toBeNull();
   const bUnread = await unreadCount(teacherB);
   await openNotificationsPage(teacherB, state.userWebUrl);
   await expectNotificationBadge(teacherB, bUnread);
@@ -524,7 +524,7 @@ async function studentOpensFirstReplyAndDisputes(firstResult, disputeReason) {
       entry.eventType === "FEEDBACK_REPLIED",
     { label: "student first reply" },
   );
-  expect(firstReply.read).toBe(false);
+  expect(firstReply.readAt).toBeNull();
   const unread = await unreadCount(student);
   expect(unread).toBeGreaterThanOrEqual(1);
   await openNotificationsPage(student, state.userWebUrl);
@@ -607,7 +607,7 @@ async function studentOpensFinalReply(finalResult, disputeReason) {
       entry.eventType === "FEEDBACK_REPLIED",
     { excludeIds: [state.ids.firstReplyId], label: "student final reply" },
   );
-  expect(finalReply.read).toBe(false);
+  expect(finalReply.readAt).toBeNull();
   const unread = await unreadCount(student);
   expect(unread).toBeGreaterThanOrEqual(1);
   await openNotificationsPage(student, state.userWebUrl);

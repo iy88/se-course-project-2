@@ -91,7 +91,7 @@ class MaterialHttpTest {
                 new MaterialTakedownController(takedowns, clock),
                 new MaterialOpenController(access, versions, clock))
                 .addFilters(new RequestCorrelation())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .setControllerAdvice(new MaterialErrorAdvice(), new ApiErrorAdvice()).build();
         when(sessions.resolve("student")).thenReturn(Optional.of(new SessionAccess.Identity(STUDENT,
                 AccessLevel.STUDENT)));

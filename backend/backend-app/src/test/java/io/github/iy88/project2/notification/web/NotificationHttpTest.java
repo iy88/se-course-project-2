@@ -54,7 +54,7 @@ class NotificationHttpTest {
         beans.addBean("sessions", sessions);
         mvc = MockMvcBuilders.standaloneSetup(new NotificationController(queries, new PaginationLimits(100)))
                 .setControllerAdvice(new NotificationErrorAdvice(), new ApiErrorAdvice())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation())
                 .build();
         when(sessions.resolve("session")).thenReturn(Optional.of(
@@ -92,25 +92,23 @@ class NotificationHttpTest {
     void serializesNotificationFieldsAndHidesInapplicableOptionalFields() throws Exception {
         Instant createdAt = Instant.parse("2026-12-04T12:00:00Z");
         var transferItem = new NotificationViews.SiteNotification(NOTIFICATION,
-                "COURSE_MAINTENANCE_ITEM", COURSE_ITEM, "COURSE_TRANSFER_REQUESTED", TRANSFER, null,
-                "收到课程维护事项移交请求", "收到课程维护事项移交请求", createdAt, false, null);
+                "COURSE_MAINTENANCE_ITEM", COURSE_ITEM, "COURSE_TRANSFER_REQUESTED", TRANSFER,
+                "收到课程维护事项移交请求", createdAt, null);
         var feedbackItem = new NotificationViews.SiteNotification(UUID.randomUUID(),
-                "FEEDBACK", FEEDBACK, "FEEDBACK_REPLIED", null, FEEDBACK,
-                "你的反馈已回复", "你的反馈已回复", createdAt, true, createdAt.plusSeconds(60));
+                "FEEDBACK", FEEDBACK, "FEEDBACK_REPLIED", null,
+                "你的反馈已回复", createdAt, createdAt.plusSeconds(60));
         when(queries.list(ACCOUNT, true, 2, 10)).thenReturn(new NotificationViews.SiteNotificationPage(
                 List.of(transferItem, feedbackItem), 2, 2, 10));
 
         mvc.perform(get("/api/v1/notifications").cookie(session("session"))
                         .param("page", "2").param("size", "10").param("unreadOnly", "true"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].subjectId").value(COURSE_ITEM.toString()))
                 .andExpect(jsonPath("$.items[0].transferId").value(TRANSFER.toString()))
-                .andExpect(jsonPath("$.items[0].feedbackId").doesNotExist())
-                .andExpect(jsonPath("$.items[0].reason").value("收到课程维护事项移交请求"))
-                .andExpect(jsonPath("$.items[0].read").value(false))
                 .andExpect(jsonPath("$.items[0].readAt").value((Object) null))
-                .andExpect(jsonPath("$.items[1].feedbackId").value(FEEDBACK.toString()))
+                .andExpect(jsonPath("$.items[1].subjectId").value(FEEDBACK.toString()))
                 .andExpect(jsonPath("$.items[1].transferId").doesNotExist())
-                .andExpect(jsonPath("$.items[1].read").value(true));
+                .andExpect(jsonPath("$.items[1].readAt").isNotEmpty());
     }
 
     @Test

@@ -24,8 +24,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.beans.factory.NoSuchBeanDefinitionException;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,13 +43,13 @@ public class MaterialVersions {
     private final MaterialUploads uploads;
     private final MaterialExtractions extractions;
     private final MaterialAccounts accounts;
-    private final ObjectProvider<FeedbackPorts.FeedbackScope> feedbackScope;
+    private final FeedbackPorts.FeedbackScope feedbackScope;
 
     public MaterialVersions(MaterialRepository materials, MaterialVersionRepository versions,
             MaterialFileRepository files, MaterialReviewRepository reviews,
             MaterialFeedbackRevisionRepository feedbackRevisions, MaterialTakedownRepository takedowns,
             MaterialCreateRequestRepository createRequests, MaterialUploads uploads, MaterialExtractions extractions,
-            MaterialAccounts accounts, ObjectProvider<FeedbackPorts.FeedbackScope> feedbackScope,
+            MaterialAccounts accounts, FeedbackPorts.FeedbackScope feedbackScope,
             @Value("${MATERIAL_NAME_MAX_CHARS:200}") int maxNameChars,
             @Value("${MATERIAL_VERSION_NOTE_MAX_CHARS:500}") int maxNoteChars) {
         if (maxNameChars < 1 || maxNoteChars < 1) {
@@ -204,13 +202,7 @@ public class MaterialVersions {
     }
 
     private void bindFeedback(UUID feedbackId, UUID materialId, UUID versionId) {
-        FeedbackPorts.FeedbackScope scope;
-        try {
-            scope = feedbackScope.getObject();
-        } catch (NoSuchBeanDefinitionException missing) {
-            throw MaterialFailure.unavailable("Feedback verification is temporarily unavailable.");
-        }
-        if (!scope.allowsMaterial(feedbackId, materialId)) {
+        if (!feedbackScope.allowsMaterial(feedbackId, materialId)) {
             throw MaterialFailure.unprocessable("FEEDBACK_MATERIAL_NOT_ASSOCIATED",
                     "The feedback does not cover this material.");
         }

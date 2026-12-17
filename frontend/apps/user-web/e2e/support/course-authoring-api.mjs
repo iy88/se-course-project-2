@@ -743,7 +743,7 @@ export function createCourseAuthoringDouble() {
     sectionTwoId: SECTION_TWO_ID,
     materials: clone(MATERIALS),
     /** Marks the published course's latest candidate publication as failed. */
-    setPublicationFailed(failureCode = "INDEX_VERIFICATION_FAILED") {
+    setPublicationFailed(failureCode = "INDEX_EXECUTION_FAILED") {
       const draft = state.drafts.get(PUBLISHED_COURSE_ID);
       draft.publication = {
         candidateContentId: "99999999-9999-4999-8999-999999999992",

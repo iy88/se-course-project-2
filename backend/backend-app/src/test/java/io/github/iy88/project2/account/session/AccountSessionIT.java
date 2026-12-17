@@ -254,7 +254,7 @@ class AccountSessionIT {
         beans.addBean("sessionAccess", new AccountSessionAccess(service));
         return MockMvcBuilders.standaloneSetup(new AccountSessionController(service), new GuardedController())
                 .addFilters(new RequestCorrelation())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .setControllerAdvice(new ApiErrorAdvice()).build();
     }
 

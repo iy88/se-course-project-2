@@ -119,10 +119,9 @@ public class NotificationQueryService {
         String summary = (String) row[5];
         Instant createdAt = (Instant) row[6];
         Instant readAt = (Instant) row[7];
-        UUID feedbackId = NotificationEvents.FEEDBACK.equals(subjectType) ? subjectId : null;
         UUID effectiveTransferId = NotificationEvents.COURSE_TRANSFER_REQUESTED.equals(eventType)
                 ? transferId : null;
-        return new SiteNotification(id, subjectType, subjectId, eventType, effectiveTransferId, feedbackId,
-                summary, summary, createdAt, readAt != null, readAt);
+        return new SiteNotification(id, subjectType, subjectId, eventType, effectiveTransferId, summary, createdAt,
+                readAt);
     }
 }

@@ -363,40 +363,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/maintenance-items/{itemId}/assignee/avatar": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** C-16 read authorized assignee avatar */
-        get: operations["getMaintenanceAssigneeAvatar"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/feedbacks/{feedbackId}/assignee/avatar": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** FB-03 read authorized feedback-handler avatar */
-        get: operations["getFeedbackAssigneeAvatar"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/courses/{courseId}/draft/taxonomy": {
         parameters: {
             query?: never;
@@ -1995,13 +1961,9 @@ export interface components {
             eventType: string;
             /** Format: uuid */
             transferId?: string;
-            /** Format: uuid */
-            feedbackId?: string;
             summary: string;
-            reason: string;
             /** Format: date-time */
             createdAt: string;
-            read: boolean;
             readAt: string | null;
         };
         SiteNotificationPage: {
@@ -2090,7 +2052,6 @@ export interface components {
             /** @enum {string} */
             status: "OPEN" | "CLOSED";
             assignee?: components["schemas"]["ContentAccountSummary"] | null;
-            assigneeAvatarPath?: string;
             revision: number;
             progress?: string | null;
             conclusion?: string | null;
@@ -2317,13 +2278,6 @@ export interface components {
         CourseMaintainersView: {
             maintainers: components["schemas"]["ContentAccountSummary"][];
         };
-        MaterialExtractionImageRef: {
-            /** Format: uuid */
-            fileId: string;
-            unitRef: string;
-            kind: string;
-            relationType: string;
-        };
         MaterialExtractionBlock: {
             /** Format: uuid */
             blockId: string;
@@ -2336,7 +2290,6 @@ export interface components {
             unitType: string;
             unitRef: string;
             text: string;
-            imageRefs: components["schemas"]["MaterialExtractionImageRef"][];
         };
         MaterialExtractionView: {
             /** Format: uuid */
@@ -2349,7 +2302,6 @@ export interface components {
             blockCount: number;
             charCount: number;
             blocks: components["schemas"]["MaterialExtractionBlock"][];
-            warnings: string[];
         };
         MaterialExtractionRetry: {
             /** Format: uuid */
@@ -2497,12 +2449,10 @@ export interface components {
             visitedAt: string;
             sections: components["schemas"]["PersonalSectionVisit"][];
             materials: components["schemas"]["PersonalMaterialVisit"][];
-            questions: unknown[];
         };
         PersonalLearningRecords: {
             courses: components["schemas"]["PersonalCourseVisit"][];
             uncategorizedMaterials: components["schemas"]["PersonalUncategorizedMaterialVisit"][];
-            uncategorizedQuestions: unknown[];
         };
         AdminLearningStatistics: {
             activeStudents: number;
@@ -2593,12 +2543,6 @@ export interface components {
         };
         /** @enum {string} */
         CourseReviewType: "FIRST_PUBLISH" | "UPDATE_PUBLISH" | "REPUBLISH" | "OFFLINE";
-        CourseReviewHandoff: {
-            /** Format: uuid */
-            itemId: string;
-            assignee?: components["schemas"]["ContentAccountSummary"] | null;
-            requirement?: string;
-        };
         CourseReviewPrecheck: {
             code: string;
             message: string;
@@ -2610,6 +2554,7 @@ export interface components {
             requestId: string;
             /** Format: uuid */
             courseId: string;
+            courseName: string;
             type: components["schemas"]["CourseReviewType"];
             /** @enum {string} */
             status: "OPEN" | "APPROVED" | "REJECTED" | "WITHDRAWN";
@@ -2621,7 +2566,6 @@ export interface components {
             modificationRequirement?: string | null;
             /** Format: uuid */
             maintenanceItemId?: string;
-            handoff?: components["schemas"]["CourseReviewHandoff"];
             /** Format: date-time */
             submittedAt: string;
             decidedAt?: string | null;
@@ -3452,7 +3396,7 @@ export interface components {
             chapterTitle?: string;
             bodyMarkdown: string;
             references: components["schemas"]["SectionMaterialReference"][];
-            prefetchBytes?: number;
+            prefetchBytes: number;
             prev?: {
                 /** Format: uuid */
                 sectionId: string;
@@ -3503,7 +3447,6 @@ export interface components {
                 /** Format: uuid */
                 materialId: string;
                 materialName: string;
-                materialType: string;
                 /** @enum {string} */
                 targetType: "COURSE" | "SECTION";
                 /** Format: uuid */
@@ -3661,9 +3604,7 @@ export interface components {
             /** Format: uuid */
             targetVersion: string;
             description: string;
-            disputes: {
-                [key: string]: unknown;
-            }[];
+            disputes: components["schemas"]["FeedbackDispute"][];
             canDispute: boolean;
             materialRevisions: {
                 /** Format: uuid */
@@ -3707,22 +3648,18 @@ export interface components {
             /** Format: uuid */
             targetVersion: string;
             description: string;
-            disputes: {
-                [key: string]: unknown;
-            }[];
+            disputes: components["schemas"]["FeedbackDispute"][];
             canDispute: boolean;
-            evidence: {
-                [key: string]: unknown;
-            }[];
+            evidence: components["schemas"]["FeedbackEvidence"][];
         };
         FeedbackDetail: components["schemas"]["StudentFeedbackDetail"] | components["schemas"]["HandlerFeedbackDetail"] | {
             /** Format: uuid */
-            feedbackId?: string;
+            feedbackId: string;
             type: string;
             stage: string;
-            revision?: number;
+            revision: number;
             /** @enum {string} */
-            targetType?: "course" | "chapter" | "section" | "material";
+            targetType: "course" | "chapter" | "section" | "material";
             assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
@@ -3737,6 +3674,21 @@ export interface components {
                 /** Format: uuid */
                 versionId?: string;
             };
+        };
+        FeedbackDispute: {
+            reason: string;
+            /** Format: date-time */
+            disputedAt: string;
+        };
+        FeedbackEvidence: {
+            /** Format: uuid */
+            versionId: string;
+            targetType: string;
+            /** Format: uuid */
+            targetId: string;
+            label: string;
+            fileId: string | null;
+            relatedMaterials: components["schemas"]["FeedbackRelatedMaterial"][];
         };
     };
     responses: {
@@ -4455,62 +4407,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CourseSnapshotDetails"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            503: components["responses"]["Unavailable"];
-        };
-    };
-    getMaintenanceAssigneeAvatar: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                itemId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Authorized avatar signed URL */
-            200: {
-                headers: {
-                    "Cache-Control"?: "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AvatarUrl"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            503: components["responses"]["Unavailable"];
-        };
-    };
-    getFeedbackAssigneeAvatar: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                feedbackId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Authorized avatar signed URL */
-            200: {
-                headers: {
-                    "Cache-Control"?: "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AvatarUrl"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -7412,7 +7308,6 @@ export interface operations {
     getCourse: {
         parameters: {
             query?: {
-                materialType?: string;
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];

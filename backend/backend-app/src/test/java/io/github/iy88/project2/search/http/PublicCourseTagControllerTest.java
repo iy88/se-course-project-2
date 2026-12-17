@@ -22,7 +22,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -34,7 +33,7 @@ class PublicCourseTagControllerTest {
     @SuppressWarnings("unchecked")
     void setUp() {
         tags = mock(PublicCourseTagPort.class);
-        ObjectProvider<SessionAccess> sessions = mock(ObjectProvider.class);
+        SessionAccess sessions = mock(SessionAccess.class);
         var controller = new PublicCourseTagController(tags, new PaginationLimits(50));
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new ApiErrorAdvice())

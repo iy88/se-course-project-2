@@ -4,7 +4,10 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
@@ -34,6 +37,18 @@ class CourseRepository {
     Optional<CourseEntity> course(UUID id, boolean lock) {
         return Optional.ofNullable(em.find(CourseEntity.class, id,
                 lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
+    }
+
+    Map<UUID, String> courseNames(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, String> names = new HashMap<>();
+        for (Object[] row : em.createQuery("SELECT c.id, c.name FROM CourseEntity c WHERE c.id IN :ids",
+                Object[].class).setParameter("ids", ids).getResultList()) {
+            names.put((UUID) row[0], (String) row[1]);
+        }
+        return names;
     }
 
     Optional<CourseContentEntity> content(UUID id) {

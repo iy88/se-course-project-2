@@ -415,6 +415,7 @@
         "response": {
           "requestId": "00000000-0000-4000-8000-000000000011",
           "courseId": "00000000-0000-4000-8000-000000000011",
+          "courseName": "示例课程",
           "type": "FIRST_PUBLISH",
           "status": "OPEN",
           "targetRevision": 0,
@@ -435,6 +436,7 @@
         "response": {
           "requestId": "00000000-0000-4000-8000-000000000011",
           "courseId": "00000000-0000-4000-8000-000000000011",
+          "courseName": "示例课程",
           "type": "FIRST_PUBLISH",
           "status": "OPEN",
           "targetRevision": 0,
@@ -455,6 +457,7 @@
         "response": {
           "requestId": "00000000-0000-4000-8000-000000000011",
           "courseId": "00000000-0000-4000-8000-000000000011",
+          "courseName": "示例课程",
           "type": "FIRST_PUBLISH",
           "status": "OPEN",
           "targetRevision": 0,
@@ -472,6 +475,7 @@
         "response": {
           "requestId": "00000000-0000-4000-8000-000000000011",
           "courseId": "00000000-0000-4000-8000-000000000011",
+          "courseName": "示例课程",
           "type": "FIRST_PUBLISH",
           "status": "OPEN",
           "targetRevision": 0,
@@ -813,8 +817,7 @@
           "extractorVersion": "示例",
           "blockCount": 0,
           "charCount": 0,
-          "blocks": [],
-          "warnings": []
+          "blocks": []
         }
       },
       {
@@ -831,8 +834,7 @@
           "extractorVersion": "示例",
           "blockCount": 0,
           "charCount": 0,
-          "blocks": [],
-          "warnings": []
+          "blocks": []
         }
       },
       {
@@ -950,8 +952,7 @@
         "status": 200,
         "response": {
           "courses": [],
-          "uncategorizedMaterials": [],
-          "uncategorizedQuestions": []
+          "uncategorizedMaterials": []
         }
       },
       {
@@ -1251,24 +1252,6 @@
       },
       {
         "method": "GET",
-        "path": "/maintenance-items/{itemId}/assignee/avatar",
-        "status": 200,
-        "response": {
-          "url": "https://example.invalid/object",
-          "expiresAt": "2026-12-11T04:00:00Z"
-        }
-      },
-      {
-        "method": "GET",
-        "path": "/feedbacks/{feedbackId}/assignee/avatar",
-        "status": 200,
-        "response": {
-          "url": "https://example.invalid/object",
-          "expiresAt": "2026-12-11T04:00:00Z"
-        }
-      },
-      {
-        "method": "GET",
         "path": "/courses/{courseId}/draft/taxonomy",
         "status": 200,
         "response": {
@@ -1448,7 +1431,8 @@
           "sectionId": "00000000-0000-4000-8000-000000000011",
           "title": "示例",
           "bodyMarkdown": "示例",
-          "references": []
+          "references": [],
+          "prefetchBytes": 220
         }
       },
       {
@@ -1703,6 +1687,7 @@
           "request": {
             "requestId": "00000000-0000-4000-8000-000000000045",
             "courseId": "00000000-0000-4000-8000-000000000046",
+            "courseName": "示例课程",
             "type": "FIRST_PUBLISH",
             "status": "OPEN",
             "targetRevision": 1,

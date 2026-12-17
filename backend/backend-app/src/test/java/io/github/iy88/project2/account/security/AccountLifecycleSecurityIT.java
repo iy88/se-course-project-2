@@ -78,11 +78,16 @@ class AccountLifecycleSecurityIT {
             assertThat(rig.security.reset(NONCE, IP, "valid", null, EMAIL, code, PASSWORD).error()).isNull();
             assertThat(rig.port.currentPasswordMatches(fixture.id, PASSWORD)).isTrue();
             assertThat(rig.audits()).isEqualTo(1);
+            assertPasswordResetLimitsAndExpiry(fixture, rig);
+            assertSecurityCleanup(fixture, rig);
+        }
+    }
 
+    private static void assertPasswordResetLimitsAndExpiry(SessionTestFixture fixture, Rig rig) {
+        var tx = new TransactionTemplate(fixture.transactions());
             String failedEmail = "failures@example.test";
             insertAccount(fixture, failedEmail);
             var failures = rig.security.requestEntry(failedEmail, Purpose.PASSWORD_RESET, "failure-entry", IP, "failures");
-            var tx = new TransactionTemplate(fixture.transactions());
             for (int attempt = 0; attempt < 5; attempt++) {
                 tx.executeWithoutResult(status -> rig.store.incrementFailures(failures.first(),
                         fixture.clock.instant()));
@@ -107,7 +112,10 @@ class AccountLifecycleSecurityIT {
                     .isEqualTo(AccountSecurityFailures.BAD_CODE);
             assertThat(rig.port.currentPasswordMatches(expiredAccount, "not-used")).isTrue();
             assertThat(rig.audits()).isEqualTo(1);
+    }
 
+    private static void assertSecurityCleanup(SessionTestFixture fixture, Rig rig) {
+        var tx = new TransactionTemplate(fixture.transactions());
             Instant now = fixture.clock.instant();
             tx.executeWithoutResult(status -> rig.store.remember("IDEMPOTENCY-IT", "OP", "expired",
                     "fingerprint-expired", AccountVerificationStore.Outcome.failure("SYNTHETIC"),
@@ -156,7 +164,6 @@ class AccountLifecycleSecurityIT {
             assertThat(fixture.jdbc().queryForObject("""
                     SELECT count(*) FROM public.account_security_request WHERE request_scope = 'IDEMPOTENCY-IT'
                     """, Integer.class)).isEqualTo(1);
-        }
     }
 
     @Test
@@ -289,8 +296,13 @@ class AccountLifecycleSecurityIT {
     void invitationConsumptionAndResendHonorRoleRetentionAndConcurrency() throws Exception {
         try (var fixture = new SessionTestFixture()) {
             var rig = new Rig(fixture);
-            var tx = new TransactionTemplate(fixture.transactions());
+            assertInvitationRoleAndConcurrency(fixture, rig);
+            assertExpiredInvitationResend(fixture, rig);
+        }
+    }
 
+    private static void assertInvitationRoleAndConcurrency(SessionTestFixture fixture, Rig rig) throws Exception {
+        var tx = new TransactionTemplate(fixture.transactions());
             String roleEmail = "teacher-role@example.test";
             UUID roleInvitation = UUID.randomUUID();
             tx.executeWithoutResult(t -> rig.security.initialInvitation(roleEmail, Purpose.INVITE_TEACHER,
@@ -337,7 +349,10 @@ class AccountLifecycleSecurityIT {
                         .containsExactlyInAnyOrder(true, false);
             }
             assertThat(rig.security.findInvitation(concurrentToken)).isEmpty();
+    }
 
+    private static void assertExpiredInvitationResend(SessionTestFixture fixture, Rig rig) {
+        var tx = new TransactionTemplate(fixture.transactions());
             String retainedEmail = "retained@example.test";
             UUID retainedInvitation = UUID.randomUUID();
             Instant retainedExpiry = fixture.clock.instant().plus(Duration.ofMinutes(10));
@@ -417,7 +432,6 @@ class AccountLifecycleSecurityIT {
             int beforeRegisteredResend = rig.verifications();
             assertThat(rig.security.resendExpiredInvitation(registeredToken, registeredEmail, NONCE, IP)).isZero();
             assertThat(rig.verifications()).isEqualTo(beforeRegisteredResend);
-        }
     }
 
     private static UUID insertAccount(SessionTestFixture fixture, String email) {

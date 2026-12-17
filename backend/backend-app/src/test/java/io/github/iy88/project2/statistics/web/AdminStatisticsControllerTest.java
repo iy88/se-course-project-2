@@ -44,7 +44,7 @@ class AdminStatisticsControllerTest {
         beans.addBean("sessions", sessions);
         mvc = MockMvcBuilders.standaloneSetup(new AdminStatisticsController(overview, learning, feedback))
                 .setControllerAdvice(new LearningErrorAdvice(), new ApiErrorAdvice())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
         when(sessions.resolve("admin")).thenReturn(Optional.of(identity(AccessLevel.ADMIN)));
         when(sessions.resolve("student")).thenReturn(Optional.of(identity(AccessLevel.STUDENT)));

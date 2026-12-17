@@ -63,12 +63,10 @@ public final class CourseViews {
 
     public record TaxonomyPage(List<TaxonomyEntry> items, int page, int size, long total) { }
 
-    public record ReviewRequestView(UUID requestId, UUID courseId, String type, String status, Long targetRevision,
-            AccountSummary applicant, AccountSummary reviewer, String reason, boolean requireModification,
-            String modificationRequirement, UUID maintenanceItemId, ReviewHandoff handoff, Instant submittedAt,
+    public record ReviewRequestView(UUID requestId, UUID courseId, String courseName, String type, String status,
+            Long targetRevision, AccountSummary applicant, AccountSummary reviewer, String reason,
+            boolean requireModification, String modificationRequirement, UUID maintenanceItemId, Instant submittedAt,
             Instant decidedAt, UUID publishedContentId, UUID snapshotId, List<Precheck> precheck) { }
-
-    public record ReviewHandoff(UUID itemId, AccountSummary assignee, String requirement) { }
 
     public record Precheck(String code, String message, String failureCode) {
         public Precheck(String code, String message) {
@@ -125,9 +123,9 @@ public final class CourseViews {
     public record MaintainersView(List<AccountSummary> maintainers) { }
 
     public record MaintenanceItem(UUID itemId, UUID courseId, String courseName, UUID sourceReviewRequestId,
-            String requirement, String disposition, String status, AccountSummary assignee, String assigneeAvatarPath,
-            long revision, String progress, String conclusion, MaintenanceTransfer pendingTransfer,
-            List<String> allowedActions, Instant createdAt, Instant updatedAt, Instant closedAt) { }
+            String requirement, String disposition, String status, AccountSummary assignee, long revision,
+            String progress, String conclusion, MaintenanceTransfer pendingTransfer, List<String> allowedActions,
+            Instant createdAt, Instant updatedAt, Instant closedAt) { }
 
     public record MaintenanceTransfer(UUID transferId, UUID targetAccountId, Instant requestedAt) { }
 

@@ -16,11 +16,8 @@ public final class NotificationViews {
             UUID subjectId,
             String eventType,
             @JsonInclude(JsonInclude.Include.NON_NULL) UUID transferId,
-            @JsonInclude(JsonInclude.Include.NON_NULL) UUID feedbackId,
             String summary,
-            String reason,
             Instant createdAt,
-            boolean read,
             Instant readAt) { }
 
     public record SiteNotificationPage(List<SiteNotification> items, long total, int page, int size) { }

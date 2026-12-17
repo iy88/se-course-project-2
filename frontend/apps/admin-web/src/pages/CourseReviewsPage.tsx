@@ -86,7 +86,7 @@ function ReviewTable({
       <table className="table">
         <thead>
           <tr>
-            <th scope="col">课程 ID</th>
+            <th scope="col">课程</th>
             <th scope="col">类型</th>
             <th scope="col">状态</th>
             <th scope="col">申请人</th>
@@ -99,7 +99,7 @@ function ReviewTable({
           {items.map((request) => (
             <tr key={request.requestId}>
               <td>
-                <span title={request.courseId}>{request.courseId}</span>
+                <span title={request.courseId}>{request.courseName || request.courseId}</span>
               </td>
               <td>{reviewTypeLabels[request.type]}</td>
               <td>{reviewStatusLabels[request.status]}</td>

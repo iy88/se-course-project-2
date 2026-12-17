@@ -25,7 +25,6 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -41,11 +40,9 @@ class CourseSearchControllerTest {
         search = mock(CourseSearchService.class);
         discovery = mock(CourseDiscoveryService.class);
         sessions = mock(SessionAccess.class);
-        ObjectProvider<SessionAccess> sessionProvider = mock(ObjectProvider.class);
-        when(sessionProvider.getIfAvailable()).thenReturn(sessions);
         var controller = new CourseSearchController(search, discovery, new PaginationLimits(50));
         mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ApiErrorAdvice())
-                .addFilters(new RequestCorrelation()).addInterceptors(new ApiSecurity(sessionProvider)).build();
+                .addFilters(new RequestCorrelation()).addInterceptors(new ApiSecurity(sessions)).build();
     }
 
     @Test

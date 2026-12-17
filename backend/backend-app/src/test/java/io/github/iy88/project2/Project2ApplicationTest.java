@@ -2,8 +2,6 @@ package io.github.iy88.project2;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess;
-import io.github.iy88.project2.course.CourseReceiptRecovery;
-import io.github.iy88.project2.course.publication.CoursePublicationMessaging;
 import io.github.iy88.project2.account.verification.MockAccountDelivery;
 import io.github.iy88.project2.search.messaging.SearchMessaging;
 
@@ -35,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @TestPropertySource("/runtime-test.properties")
 @MockAccountDelivery
+@MockCoursePublication
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ELASTICSEARCH_URL=http://127.0.0.1:1",
         "ELASTICSEARCH_USERNAME=synthetic",
@@ -73,12 +72,6 @@ class Project2ApplicationTest {
 
     @MockitoBean(enforceOverride = true)
     SearchMessaging searchMessaging;
-
-    @MockitoBean(enforceOverride = true)
-    CoursePublicationMessaging coursePublicationMessaging;
-
-    @MockitoBean(enforceOverride = true)
-    CourseReceiptRecovery courseReceiptRecovery;
 
     @MockitoBean
     SessionAccess sessions;

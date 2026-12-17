@@ -307,7 +307,7 @@ test("已上线课程可提交并撤回下线申请", async ({ page }) => {
 });
 
 for (const [code, reason] of [
-  ["INDEX_VERIFICATION_FAILED", "课程搜索索引未通过核验。"],
+  ["INDEX_EXECUTION_FAILED", "课程搜索索引构建失败。"],
   ["UNKNOWN_INDEX_FAILURE", "暂时无法确定具体原因。"],
 ]) {
   test(`教师端发布失败显示中文原因且没有重试入口：${code ?? "无失败码"}`, async ({ page }) => {

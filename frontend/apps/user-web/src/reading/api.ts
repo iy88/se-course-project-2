@@ -3,9 +3,7 @@ import { api } from "../api";
 
 export type CourseDetail = components["schemas"]["CourseDetail"];
 export type CourseOutline = components["schemas"]["CourseOutline"];
-export type CourseSectionBody = components["schemas"]["CourseSectionBody"] & {
-  prefetchBytes: number;
-};
+export type CourseSectionBody = components["schemas"]["CourseSectionBody"];
 export type SectionPrefetchTooLarge = components["schemas"]["SectionPrefetchTooLarge"];
 export type SectionMaterialReference = components["schemas"]["SectionMaterialReference"];
 export type LearningVisitRequest = components["schemas"]["LearningVisitRequest"];

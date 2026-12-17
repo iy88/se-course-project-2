@@ -11,8 +11,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServletServerHttpRequest;
@@ -26,14 +24,8 @@ public class ApiSecurity implements HandlerInterceptor {
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
     private final SessionAccess access;
 
-    @Autowired
     public ApiSecurity(SessionAccess access) {
         this.access = Objects.requireNonNull(access, "SessionAccess is required");
-    }
-
-    /** Standalone test seam; production wiring uses the required constructor above. */
-    public ApiSecurity(ObjectProvider<SessionAccess> access) {
-        this.access = access == null ? null : access.getIfAvailable();
     }
 
     @Override
@@ -58,7 +50,7 @@ public class ApiSecurity implements HandlerInterceptor {
                 checkOrigin(request);
                 String entry = cookie(request, SessionAccess.ENTRY_COOKIE);
                 String csrf = header(request, "X-CSRF-Token");
-                if (entry == null || csrf == null || !sessions().matchesEntryCsrf(entry, csrf)) {
+                if (entry == null || csrf == null || !access.matchesEntryCsrf(entry, csrf)) {
                     throw csrfFailure();
                 }
             }
@@ -73,26 +65,18 @@ public class ApiSecurity implements HandlerInterceptor {
         if (token == null) {
             throw unauthenticated();
         }
-        SessionAccess sessions = sessions();
-        var identity = sessions.resolve(token).orElseThrow(ApiSecurity::unauthenticated);
+        var identity = access.resolve(token).orElseThrow(ApiSecurity::unauthenticated);
         if (!identity.accessLevel().grants(minimum)) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "FORBIDDEN", "Permission denied.");
         }
         if (write) {
             checkOrigin(request);
             String csrf = header(request, "X-CSRF-Token");
-            if (csrf == null || !sessions.matchesSessionCsrf(token, csrf)) {
+            if (csrf == null || !access.matchesSessionCsrf(token, csrf)) {
                 throw csrfFailure();
             }
         }
         request.setAttribute(ApiAccess.IDENTITY, identity);
-    }
-
-    private SessionAccess sessions() {
-        if (access == null) {
-            throw new IllegalStateException("SessionAccess is required");
-        }
-        return access;
     }
 
     public static void checkOrigin(HttpServletRequest request) {

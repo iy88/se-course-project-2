@@ -55,7 +55,7 @@ class FeedbackHttpTest {
         mvc = MockMvcBuilders.standaloneSetup(new FeedbackController(submissions, handling, queries,
                         new PaginationLimits(100)))
                 .setControllerAdvice(new FeedbackErrorAdvice(), new ApiErrorAdvice())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
         when(sessions.resolve("student")).thenReturn(Optional.of(identity(AccessLevel.STUDENT)));
         when(sessions.resolve("admin")).thenReturn(Optional.of(identity(AccessLevel.ADMIN)));

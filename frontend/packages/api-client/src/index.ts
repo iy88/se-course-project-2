@@ -17,21 +17,8 @@ export type {
 } from "@project2/contracts/course-composition";
 type ErrorBody = components["schemas"]["ApiError"];
 
-/** Current wire shape for a feedback dispute; OpenAPI currently leaves entries untyped. */
-export type FeedbackDispute = { reason: string; disputedAt: string };
-
-type StudentFeedbackDetail = Omit<components["schemas"]["StudentFeedbackDetail"], "disputes"> & {
-  disputes: FeedbackDispute[];
-};
-type HandlerFeedbackDetail = Omit<components["schemas"]["HandlerFeedbackDetail"], "disputes"> & {
-  disputes: FeedbackDispute[];
-};
-/** Restores the fields the backend always sends on the administrator detail variant. */
-type AdminFeedbackDetail = Omit<
-  StudentFeedbackDetail,
-  "targetVersion" | "description" | "disputes" | "canDispute" | "materialRevisions"
->;
-export type FeedbackDetail = StudentFeedbackDetail | HandlerFeedbackDetail | AdminFeedbackDetail;
+export type FeedbackDispute = components["schemas"]["FeedbackDispute"];
+export type FeedbackDetail = components["schemas"]["FeedbackDetail"];
 
 export class ApiError extends Error {
   readonly code: string;

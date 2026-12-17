@@ -112,12 +112,12 @@ test.describe("管理端课程审核与目录", () => {
 test.describe("管理端课程发布", () => {
   test("已知发布失败码仅管理员可重试且整页不泄露原始码", async ({ page }) => {
     const reviews = createCourseReviewDouble();
-    reviews.setPublicationFailed("INDEX_VERIFICATION_FAILED");
+    reviews.setPublicationFailed("INDEX_EXECUTION_FAILED");
     await expectPublicationFailure(
       page,
       reviews,
-      "INDEX_VERIFICATION_FAILED",
-      "课程搜索索引未通过核验。",
+      "INDEX_EXECUTION_FAILED",
+      "课程搜索索引构建失败。",
     );
   });
 });

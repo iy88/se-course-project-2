@@ -699,7 +699,6 @@ class NotificationRabbitDeliveryIT {
         assertThat(pageB.items()).singleElement().satisfies(item -> {
             assertThat(item.subjectId()).isEqualTo(transferSubject);
             assertThat(item.transferId()).isEqualTo(transferId);
-            assertThat(item.feedbackId()).isNull();
         });
         assertThat(queries.list(UUID.randomUUID(), false, 1, 20).total()).isZero();
         assertThat(queries.unreadCount(recipientA).unreadCount()).isEqualTo(2);
@@ -709,12 +708,10 @@ class NotificationRabbitDeliveryIT {
         assertThat(transferViewA.eventType()).isEqualTo(NotificationEvents.COURSE_TRANSFER_REQUESTED);
         assertThat(transferViewA.transferId()).isEqualTo(transferId);
         assertThat(transferViewA.summary()).isEqualTo("收到课程维护事项移交请求");
-        assertThat(transferViewA.reason()).isEqualTo(transferViewA.summary());
-        assertThat(transferViewA.read()).isFalse();
         assertThat(transferViewA.readAt()).isNull();
         var feedbackViewA = pageA.items().stream()
                 .filter(item -> item.subjectId().equals(feedbackSubject)).findFirst().orElseThrow();
-        assertThat(feedbackViewA.feedbackId()).isEqualTo(feedbackSubject);
+        assertThat(feedbackViewA.subjectId()).isEqualTo(feedbackSubject);
         assertThat(feedbackViewA.transferId()).isNull();
         assertThat(feedbackViewA.summary()).isEqualTo("你的反馈已回复");
 
@@ -783,7 +780,6 @@ class NotificationRabbitDeliveryIT {
         var item = page.items().stream()
                 .filter(candidate -> candidate.notificationId().equals(notificationId))
                 .findFirst().orElseThrow();
-        assertThat(item.read()).isTrue();
         assertThat(item.readAt()).isEqualTo(stableReadAt);
         OutboxRow intent = outboxRow(jdbc, intentId);
         assertThat(intent.deliveryState()).isEqualTo("SENT");

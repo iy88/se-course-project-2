@@ -26,7 +26,6 @@ export function seedNotifications() {
       eventType: "COURSE_TRANSFER_REQUESTED",
       transferId: TRANSFER_IDS.original,
       summary: "收到课程维护事项移交请求",
-      reason: "收到课程维护事项移交请求",
       createdAt: "2026-12-04T21:10:00+08:00",
       readAt: null,
     },
@@ -36,7 +35,6 @@ export function seedNotifications() {
       subjectId: MAINTENANCE_IDS.fallback,
       eventType: "COURSE_ADMIN_FALLBACK",
       summary: "有课程维护事项等待接手",
-      reason: "有课程维护事项等待接手",
       createdAt: "2026-12-04T20:30:00+08:00",
       readAt: null,
     },
@@ -44,10 +42,8 @@ export function seedNotifications() {
       notificationId: NOTIFICATION_IDS.feedbackFallback,
       subjectType: "FEEDBACK",
       subjectId: FEEDBACK_IDS.assigned,
-      feedbackId: FEEDBACK_IDS.assigned,
       eventType: "FEEDBACK_ADMIN_FALLBACK",
       summary: "有一条资料内容反馈交由管理员处理",
-      reason: "有一条资料内容反馈交由管理员处理",
       createdAt: "2026-12-04T20:00:00+08:00",
       readAt: null,
     },
@@ -57,7 +53,6 @@ export function seedNotifications() {
       subjectId: "99999999-9999-4999-8999-000000000001",
       eventType: "FUTURE_EVENT",
       summary: "未来通知类型",
-      reason: "未来通知类型",
       createdAt: "2026-12-04T19:30:00+08:00",
       readAt: null,
     },
@@ -65,10 +60,8 @@ export function seedNotifications() {
       notificationId: NOTIFICATION_IDS.feedbackRead,
       subjectType: "FEEDBACK",
       subjectId: FEEDBACK_IDS.conclusion,
-      feedbackId: FEEDBACK_IDS.conclusion,
       eventType: "FEEDBACK_REPLIED",
       summary: "你的反馈已回复",
-      reason: "你的反馈已回复",
       createdAt: "2026-12-04T19:05:00+08:00",
       readAt: "2026-12-04T19:07:00+08:00",
     },
@@ -78,7 +71,6 @@ export function seedNotifications() {
 export function notificationView(entry) {
   return {
     ...entry,
-    read: entry.readAt !== null,
     readAt: entry.readAt ?? null,
   };
 }

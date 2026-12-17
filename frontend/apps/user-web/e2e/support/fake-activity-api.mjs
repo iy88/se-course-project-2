@@ -44,7 +44,6 @@ function seedNotifications() {
       eventType: "COURSE_TRANSFER_REQUESTED",
       transferId: USER_ACTIVITY_IDS.transfers.original,
       summary: "收到课程维护事项移交请求",
-      reason: "收到课程维护事项移交请求",
       createdAt: "2026-12-04T21:10:00+08:00",
       readAt: null,
     },
@@ -54,7 +53,6 @@ function seedNotifications() {
       subjectId: USER_ACTIVITY_IDS.maintenance.shared,
       eventType: "COURSE_POOL_AVAILABLE",
       summary: "有课程维护事项等待接手",
-      reason: "有课程维护事项等待接手",
       createdAt: "2026-12-04T20:30:00+08:00",
       readAt: null,
     },
@@ -62,10 +60,8 @@ function seedNotifications() {
       notificationId: USER_ACTIVITY_IDS.notifications.feedbackReplied,
       subjectType: "FEEDBACK",
       subjectId: USER_ACTIVITY_IDS.feedback,
-      feedbackId: USER_ACTIVITY_IDS.feedback,
       eventType: "FEEDBACK_REPLIED",
       summary: "你的反馈已回复",
-      reason: "你的反馈已回复",
       createdAt: "2026-12-04T19:05:00+08:00",
       readAt: null,
     },
@@ -75,7 +71,6 @@ function seedNotifications() {
       subjectId: "99999999-2222-4222-8222-000000000004",
       eventType: "FUTURE_EVENT",
       summary: "未来通知类型",
-      reason: "未来通知类型",
       createdAt: "2026-12-04T18:30:00+08:00",
       readAt: null,
     },
@@ -83,10 +78,8 @@ function seedNotifications() {
       notificationId: USER_ACTIVITY_IDS.notifications.feedbackRead,
       subjectType: "FEEDBACK",
       subjectId: USER_ACTIVITY_IDS.feedback,
-      feedbackId: USER_ACTIVITY_IDS.feedback,
       eventType: "FEEDBACK_REPLIED",
       summary: "你的反馈已回复",
-      reason: "你的反馈已回复",
       createdAt: "2026-12-04T18:05:00+08:00",
       readAt: "2026-12-04T18:07:00+08:00",
     },
@@ -636,7 +629,7 @@ async function attachFeedback(page, { state, signedIn, failureFor }) {
     item.stage = "in_progress";
     item.canDispute = false;
     item.revision += 1;
-    item.disputes = [...(item.disputes ?? []), { reason, recordedAt: "2026-12-07T02:00:00Z" }];
+    item.disputes = [...(item.disputes ?? []), { reason, disputedAt: "2026-12-07T02:00:00Z" }];
     const listed = state.feedbackList.find((entry) => entry.feedbackId === item.feedbackId);
     if (listed) {
       listed.stage = item.stage;

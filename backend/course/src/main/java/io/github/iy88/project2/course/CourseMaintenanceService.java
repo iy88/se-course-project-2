@@ -369,7 +369,7 @@ public class CourseMaintenanceService extends CourseSupport {
         CourseMaintenanceTransferEntity pending = repo.pendingTransfer(item.id).orElse(null);
         return new CourseViews.MaintenanceItem(item.id, item.courseId, course == null ? "" : course.name,
                 item.sourceReviewRequestId, item.requirement, item.disposition, item.status,
-                item.assigneeId == null ? null : account(item.assigneeId), null, item.revision, item.progress,
+                item.assigneeId == null ? null : account(item.assigneeId), item.revision, item.progress,
                 item.conclusion, pending == null ? null : new CourseViews.MaintenanceTransfer(pending.id,
                         pending.targetAccountId, pending.requestedAt),
                 allowedActions(item, actor), item.createdAt, item.updatedAt, item.closedAt);

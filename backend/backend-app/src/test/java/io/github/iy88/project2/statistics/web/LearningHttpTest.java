@@ -51,7 +51,7 @@ class LearningHttpTest {
         mvc = MockMvcBuilders.standaloneSetup(new LearningController(visits, counts, mock(PersonalLearningRecords.class)),
                         new ModelUsageController(queries))
                 .setControllerAdvice(new LearningErrorAdvice(), new ApiErrorAdvice())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
         when(sessions.resolve("student")).thenReturn(Optional.of(identity(AccessLevel.STUDENT)));
         when(sessions.resolve("admin")).thenReturn(Optional.of(identity(AccessLevel.ADMIN)));
@@ -98,7 +98,7 @@ class LearningHttpTest {
         var custom = MockMvcBuilders
                 .standaloneSetup(new ModelUsageController(new ModelUsageQueries(port, mock(ModelUsagePort.DailyAnalytics.class), new PaginationLimits(100))))
                 .setControllerAdvice(new ApiErrorAdvice())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
 
         custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
@@ -119,7 +119,7 @@ class LearningHttpTest {
                 .standaloneSetup(new ModelUsageController(new ModelUsageQueries(port, mock(ModelUsagePort.DailyAnalytics.class),
                         new PaginationLimits(100))))
                 .setControllerAdvice(new ApiErrorAdvice())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
 
         custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
@@ -150,7 +150,7 @@ class LearningHttpTest {
         var custom = MockMvcBuilders
                 .standaloneSetup(new ModelUsageController(new ModelUsageQueries(mock(ModelUsagePort.class), analytics, new PaginationLimits(100))))
                 .setControllerAdvice(new ApiErrorAdvice())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
 
         custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
@@ -167,7 +167,7 @@ class LearningHttpTest {
         var custom = MockMvcBuilders
                 .standaloneSetup(new ModelUsageController(new ModelUsageQueries(mock(ModelUsagePort.class), analytics, new PaginationLimits(100))))
                 .setControllerAdvice(new ApiErrorAdvice())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
 
         custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))

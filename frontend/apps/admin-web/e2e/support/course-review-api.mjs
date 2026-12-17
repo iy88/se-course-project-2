@@ -160,6 +160,7 @@ function createState() {
     request: {
       requestId: REQUEST_ID,
       courseId: COURSE_ID,
+      courseName: "示例课程",
       type: "FIRST_PUBLISH",
       status: "OPEN",
       targetRevision: 4,
@@ -421,7 +422,7 @@ export function createCourseReviewDouble() {
       state.taxonomy = updateTaxonomy();
     },
     /** Marks the approved update candidate as a failed publication with retry available. */
-    setPublicationFailed(failureCode = "INDEX_VERIFICATION_FAILED") {
+    setPublicationFailed(failureCode = "INDEX_EXECUTION_FAILED") {
       this.setUpdateScenario();
       state.retryResponses.clear();
       state.retryRequestKeys.length = 0;

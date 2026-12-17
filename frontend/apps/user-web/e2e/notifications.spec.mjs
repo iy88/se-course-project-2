@@ -80,10 +80,8 @@ test("来源权限独立：失效来源显示统一提示且可返回通知中�
     notificationId: "11111111-2222-4222-8222-000000000099",
     subjectType: "FEEDBACK",
     subjectId: missingFeedbackId,
-    feedbackId: missingFeedbackId,
     eventType: "FEEDBACK_REPLIED",
     summary: "你的反馈已回复",
-    reason: "你的反馈已回复",
     createdAt: "2026-12-04T22:00:00+08:00",
     readAt: null,
   });
