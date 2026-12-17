@@ -2,6 +2,7 @@ package io.github.iy88.project2.course;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.IndexMessageCodec;
@@ -17,6 +18,8 @@ import io.github.iy88.project2.core.async.outbox.PublishOutcome;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.course.publication.CoursePublicationMessaging;
 import io.github.iy88.project2.course.publication.CoursePublicationRuntimeSettings;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationRegistration;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
@@ -192,8 +195,10 @@ class CoursePublicationWakeIT {
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.register(JpaConfiguration.class, WakeConfiguration.class, CourseRepository.class,
                 CourseAuthoringService.class, CourseReviewService.class, CoursePublicationService.class,
-                JpaRuntimeStateStore.class, PostgresOutboxNotification.class, JpaOutboxStore.class,
-                CourseIndexOutbox.class, RecordingPort.class, RecordingPublisher.class);
+                CourseMaintenanceWorkflow.class, JpaRuntimeStateStore.class, PostgresOutboxNotification.class,
+                JpaOutboxStore.class, CourseIndexOutbox.class, RecordingPort.class, RecordingPublisher.class);
+        context.registerBean(NotificationRegistration.class, () -> mock(NotificationRegistration.class));
+        context.registerBean(ActiveAdministratorReader.class, () -> mock(ActiveAdministratorReader.class));
         context.registerBean(WakeSettings.class, () -> new WakeSettings(
                 new CoursePublicationRuntimeSettings(10, 3_000, 3_600_000, 20, 3_600_000)));
         context.registerBean(CourseAccountNames.class, () -> new CourseAccountNames() {

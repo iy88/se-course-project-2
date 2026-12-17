@@ -2,10 +2,13 @@ package io.github.iy88.project2.course;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationRegistration;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
@@ -406,9 +409,12 @@ class CourseActivationTakedownIT {
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.register(JpaConfiguration.class, CourseRepository.class, CourseAuthoringService.class,
-                CourseReviewService.class, CoursePublicationService.class, CoursePortsAdapter.class,
+                CourseReviewService.class, CoursePublicationService.class, CourseMaintenanceWorkflow.class,
+                CoursePortsAdapter.class,
                 JpaRuntimeStateStore.class, PostgresOutboxNotification.class, JpaOutboxStore.class,
                 CourseIndexOutbox.class);
+        context.registerBean(NotificationRegistration.class, () -> mock(NotificationRegistration.class));
+        context.registerBean(ActiveAdministratorReader.class, () -> mock(ActiveAdministratorReader.class));
         context.registerBean(LockedActivation.class);
         context.registerBean(MaterialTakedownHarness.class);
         context.registerBean(CourseAccountNames.class, () -> new CourseAccountNames() {

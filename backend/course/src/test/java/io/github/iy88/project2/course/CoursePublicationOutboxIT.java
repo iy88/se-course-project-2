@@ -2,6 +2,7 @@ package io.github.iy88.project2.course;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.IndexMessageCodec;
@@ -12,6 +13,8 @@ import io.github.iy88.project2.core.async.outbox.OutboxRecord;
 import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationRegistration;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
@@ -155,9 +158,12 @@ class CoursePublicationOutboxIT {
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.register(JpaConfiguration.class, CourseRepository.class, CourseAuthoringService.class,
-                CourseReviewService.class, CoursePublicationService.class, JpaRuntimeStateStore.class,
+                CourseReviewService.class, CoursePublicationService.class, CourseMaintenanceWorkflow.class,
+                JpaRuntimeStateStore.class,
                 PostgresOutboxNotification.class, JpaOutboxStore.class, CourseIndexOutbox.class,
                 StubPublicationPort.class);
+        context.registerBean(NotificationRegistration.class, () -> mock(NotificationRegistration.class));
+        context.registerBean(ActiveAdministratorReader.class, () -> mock(ActiveAdministratorReader.class));
         context.registerBean(CourseAccountNames.class, () -> new CourseAccountNames() {
             @Override
             public Map<UUID, String> displayNames(Collection<UUID> accountIds) {
