@@ -253,23 +253,6 @@ function maintenanceDetailSearch(search: Record<string, unknown>): { transferId?
   return typeof search.transferId === "string" ? { transferId: search.transferId } : {};
 }
 
-const legacyMaintenanceRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/maintenance",
-  beforeLoad: () => {
-    throw redirect({ to: "/teacher/maintenance", replace: true });
-  },
-});
-
-const legacyMaintenanceDetailRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/maintenance/$itemId",
-  validateSearch: maintenanceDetailSearch,
-  beforeLoad: ({ params, search }) => {
-    throw redirect({ to: "/teacher/maintenance/$itemId", params, search, replace: true });
-  },
-});
-
 const accountRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/account",
@@ -398,8 +381,6 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     notificationsRoute,
     feedbackRoute,
     feedbackDetailRoute,
-    legacyMaintenanceRoute,
-    legacyMaintenanceDetailRoute,
     accountRoute,
     teacherRoute.addChildren([teacherIndexRoute, maintenanceRoute, maintenanceDetailRoute]),
     teacherCourseRoute,

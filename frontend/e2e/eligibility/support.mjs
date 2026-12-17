@@ -177,12 +177,20 @@ export async function waitForNotification(page, predicate, options = {}) {
 }
 
 export async function expectNotificationBadge(page, count) {
-  const badge = page.locator(".notification-entry .notification-badge");
+  const headerBadge = page.locator(".notification-entry .notification-badge");
+  const account = page.getByRole("button", { name: /^账号菜单/ });
+  const userWeb = (await page.locator(".notification-entry").count()) === 0;
+  if (userWeb) {
+    await expect(account.locator(".account-unread-dot")).toHaveCount(count > 0 ? 1 : 0);
+    await account.press("Enter");
+  }
+  const badge = userWeb ? page.locator(".account-popover .notification-badge") : headerBadge;
   if (count === 0) {
     await expect(badge).toHaveCount(0);
-    return;
+  } else {
+    await expect(badge.locator(".visually-hidden")).toHaveText(`未读 ${count} 条`);
   }
-  await expect(badge.locator(".visually-hidden")).toHaveText(`未读 ${count} 条`);
+  if (userWeb) await account.press("Escape");
 }
 
 export async function openNotificationsPage(page, baseUrl) {

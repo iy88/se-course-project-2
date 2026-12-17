@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DEFAULT_NOTIFICATION_PAGE_SIZE,
   applyNotificationRead,
@@ -80,17 +80,44 @@ export function useMarkNotificationRead(identity: Identity | null) {
   });
 }
 
+function useSourceNotificationRead(
+  identity: Identity | null,
+  markRead: (id: string) => Promise<unknown>,
+) {
+  const mutationKey = identity
+    ? [...notificationSessionKey(identity.accountId, identity.session.issuedAt), "source-read"]
+    : ["notifications", "anonymous", "source-read"];
+  const mutation = useMutation({ mutationKey, mutationFn: markRead });
+  const latest = useMutationState({
+    filters: { mutationKey, exact: true },
+    select: (entry) => entry.state,
+  }).at(-1);
+  const failedId =
+    latest?.status === "error" && typeof latest.variables === "string"
+      ? latest.variables
+      : undefined;
+  return {
+    start: mutation.mutateAsync,
+    error: failedId ? notificationMarkErrorMessage(latest?.error) : undefined,
+    retry: () => {
+      if (failedId) mutation.mutate(failedId);
+    },
+  };
+}
+
 export function useNotificationsPageController(navigateHref: (href: string) => void) {
   const identity = useNotificationIdentity();
   const pageState = useNotificationPageState(DEFAULT_NOTIFICATION_PAGE_SIZE);
   const list = useNotificationList(identity, pageState.query);
   const unread = useNotificationUnread(identity);
   const mark = useMarkNotificationRead(identity);
+  const sourceMark = useSourceNotificationRead(identity, mark.mutateAsync);
   return useNotificationPageActions({
     pageState,
     list,
     unread,
     mark,
+    sourceMark,
     navigateHref,
     hrefOf: notificationSourceHref,
     isRead: isNotificationRead,

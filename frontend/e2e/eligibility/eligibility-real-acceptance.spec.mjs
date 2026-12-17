@@ -241,7 +241,7 @@ async function verifyOldInvitationFails() {
     oldNotice.notificationId,
     "查看课程维护事项",
   );
-  const oldUrl = new RegExp(`/maintenance/${itemId}\\?transferId=${oldTransferId}$`, "u");
+  const oldUrl = new RegExp(`/teacher/maintenance/${itemId}\\?transferId=${oldTransferId}$`, "u");
   const staleText = "原邀请已失效，不能接受或拒绝该移交请求。";
   await expect(teacherB).toHaveURL(oldUrl);
   await expect(teacherB.getByRole("heading", { name: "课程维护详情" })).toBeVisible();
@@ -285,7 +285,7 @@ async function acceptNewTransferAndReclaim() {
     newNotice.notificationId,
     "查看课程维护事项",
   );
-  const newUrl = new RegExp(`/maintenance/${itemId}\\?transferId=${newTransferId}$`, "u");
+  const newUrl = new RegExp(`/teacher/maintenance/${itemId}\\?transferId=${newTransferId}$`, "u");
   await expect(teacherB).toHaveURL(newUrl);
   await teacherB.reload();
   await expect(teacherB).toHaveURL(newUrl);
@@ -648,7 +648,7 @@ async function verifyRoleGuardsAndCaptureMobile() {
   await expect(student).toHaveURL(/\/forbidden$/u);
   const forbidden = student.getByRole("heading", { name: "当前账号无法访问此页面" });
   await expect(forbidden).toBeVisible();
-  await student.goto(`${state.userWebUrl}/maintenance/${itemId}`);
+  await student.goto(`${state.userWebUrl}/teacher/maintenance/${itemId}`);
   await expect(student.getByRole("heading", { name: "课程维护详情" })).toBeVisible();
   await expect(student.getByText("该事项已失效或你暂无访问权限")).toBeVisible();
   await expect(student.getByRole("button", { name: "接手事项" })).toHaveCount(0);
@@ -662,7 +662,7 @@ async function verifyRoleGuardsAndCaptureMobile() {
   await teacherB.setViewportSize({ width: 390, height: 844 });
   await openNotificationsPage(teacherB, state.userWebUrl);
   await screenshot(teacherB, state.screenshotDir, "user-web-notifications-mobile-390.png");
-  await teacherB.goto(`${state.userWebUrl}/maintenance/${itemId}`);
+  await teacherB.goto(`${state.userWebUrl}/teacher/maintenance/${itemId}`);
   await expect(teacherB.getByRole("heading", { name: "课程维护详情" })).toBeVisible();
   await screenshot(teacherB, state.screenshotDir, "user-web-maintenance-mobile-390.png");
   await admin.setViewportSize({ width: 390, height: 844 });

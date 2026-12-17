@@ -92,7 +92,9 @@ test.describe("管理端站内通知", () => {
     await page.getByRole("button", { name: "刷新" }).click();
     await expect(page.getByText("暂无通知。")).toBeVisible();
   });
+});
 
+test.describe("管理端通知来源", () => {
   test("反馈与维护来源在管理端进入可刷新深链", async ({ page }) => {
     const server = await openNotifications(page);
     const feedbackRow = page
@@ -120,6 +122,30 @@ test.describe("管理端站内通知", () => {
     await page.reload();
     await expect(page).toHaveURL(new RegExp(`transferId=${server.transferIds.original}`));
     await expect(page.getByText("原邀请已失效")).toBeVisible();
+  });
+
+  test("来源打开后返回通知中心可重试标读", async ({ page }) => {
+    await openNotifications(page);
+    await page.route(
+      /\/api\/v1\/notifications\/[^/]+\/read$/u,
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { code: "DEPENDENCY_UNAVAILABLE", message: "通知服务暂不可用。" },
+        }),
+      { times: 1 },
+    );
+    const row = page.locator(".notification-item").first();
+    await row.getByRole("button", { name: "查看课程维护事项" }).click();
+    await expect(page.getByText("原邀请已失效")).toBeVisible();
+    await page.getByRole("link", { name: "返回站内通知" }).click();
+    await expect(row).toHaveAttribute("data-read", "false");
+    await expect(page.getByRole("alert")).toContainText("标为已读服务暂不可用");
+    await capture(page, "notification-source-mark-error-admin", { width: 1280, height: 800 });
+    await page.getByRole("button", { name: "重试标读" }).click();
+    await expect(row).toHaveAttribute("data-read", "true");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(headerNotificationLink(page)).toContainText("3");
   });
 
   test("来源失权或不存在时显示统一不可访问提示", async ({ page }) => {

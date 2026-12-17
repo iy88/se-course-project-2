@@ -113,6 +113,11 @@ export type NotificationPageActionsOptions = {
   list: NotificationListState;
   unread: { refetch: () => unknown };
   mark: { mutateAsync: (notificationId: string) => Promise<unknown> };
+  sourceMark: {
+    start: (id: string) => Promise<unknown>;
+    error?: string;
+    retry: () => void;
+  };
   navigateHref: (href: string) => void;
   hrefOf: (notification: NotificationInboxItem) => string | undefined;
   isRead: (notification: NotificationInboxItem) => boolean;
@@ -177,11 +182,18 @@ export function useNotificationPageActions(
     onOpenSource: (notification) => {
       const href = options.hrefOf(notification);
       if (!href) return;
-      options.navigateHref(href);
-      if (!options.isRead(notification)) void markRead(notification);
+      if (options.isRead(notification)) {
+        options.navigateHref(href);
+        return;
+      }
+      // Finish the write before a reload of the destination can cancel it.
+      const open = () => options.navigateHref(href);
+      void options.sourceMark.start(notification.notificationId).then(open, open);
     },
     onMarkRead: (notification) => void markRead(notification),
     onBatchRead: markBatch,
+    sourceMarkError: options.sourceMark.error,
+    onRetrySourceMark: options.sourceMark.retry,
     markingId,
     markError,
   };

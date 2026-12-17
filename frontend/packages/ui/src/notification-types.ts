@@ -59,4 +59,6 @@ export type NotificationInboxProps = {
   onBatchRead: (notifications: readonly NotificationInboxItem[]) => Promise<string[]>;
   markingId?: string | null;
   markError?: NotificationMarkError | null;
+  sourceMarkError?: string;
+  onRetrySourceMark: () => void;
 };

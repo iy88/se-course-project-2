@@ -21,28 +21,10 @@ export {
   type NotificationPageState,
 } from "./notification-page-controller";
 
-export function NotificationInbox({
-  items,
-  total,
-  page,
-  size,
-  unreadOnly,
-  onUnreadOnlyChange,
-  onRefresh,
-  refreshing = false,
-  onPageChange,
-  loading = false,
-  errorMessage,
-  onRetry,
-  sourceTypeLabelOf,
-  sourceLabelOf,
-  onOpenSource,
-  onMarkRead,
-  onBatchRead,
-  markingId,
-  markError,
-}: NotificationInboxProps) {
-  const titleId = useId();
+function useNotificationSelection(
+  items: NotificationInboxProps["items"],
+  onBatchRead: NotificationInboxProps["onBatchRead"],
+) {
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [failedCount, setFailedCount] = useState(0);
@@ -78,6 +60,89 @@ export function NotificationInbox({
     }
   }
 
+  return {
+    selected,
+    busy,
+    failedCount,
+    resetSelection,
+    toggle,
+    submitSelection,
+    count: visibleSelection.length,
+    canSelect: items.some((item) => !item.read && item.readAt === null),
+    begin: () => setSelected(new Set<string>()),
+  };
+}
+
+function NotificationBatchActions({
+  batch,
+  marking,
+}: {
+  batch: ReturnType<typeof useNotificationSelection>;
+  marking: boolean;
+}) {
+  if (!batch.selected) {
+    return (
+      <button
+        type="button"
+        className="button button-secondary button-sm notification-filter"
+        disabled={!batch.canSelect || marking}
+        onClick={batch.begin}
+      >
+        <NotificationIcon name="check" />
+        批量已读
+      </button>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="button button-secondary button-sm"
+        disabled={batch.busy}
+        onClick={batch.resetSelection}
+      >
+        取消
+      </button>
+      <button
+        type="button"
+        className="button button-sm notification-filter"
+        disabled={batch.busy || batch.count === 0}
+        onClick={() => void batch.submitSelection()}
+      >
+        <NotificationIcon name="check" />
+        {batch.busy ? "正在标读…" : `标为已读（${batch.count}）`}
+      </button>
+    </>
+  );
+}
+
+export function NotificationInbox({
+  items,
+  total,
+  page,
+  size,
+  unreadOnly,
+  onUnreadOnlyChange,
+  onRefresh,
+  refreshing = false,
+  onPageChange,
+  loading = false,
+  errorMessage,
+  onRetry,
+  sourceTypeLabelOf,
+  sourceLabelOf,
+  onOpenSource,
+  onMarkRead,
+  onBatchRead,
+  markingId,
+  markError,
+  sourceMarkError,
+  onRetrySourceMark,
+}: NotificationInboxProps) {
+  const titleId = useId();
+  const batch = useNotificationSelection(items, onBatchRead);
+  const { selected, busy, failedCount, resetSelection, toggle } = batch;
+
   function changePage(nextPage: number) {
     if (busy) return;
     resetSelection();
@@ -100,38 +165,7 @@ export function NotificationInbox({
         }}
         busy={busy}
         batchActions={
-          unreadOnly &&
-          (selected ? (
-            <>
-              <button
-                type="button"
-                className="button button-secondary button-sm"
-                disabled={busy}
-                onClick={resetSelection}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="button button-sm notification-filter"
-                disabled={busy || visibleSelection.length === 0}
-                onClick={() => void submitSelection()}
-              >
-                <NotificationIcon name="check" />
-                {busy ? "正在标读…" : `标为已读（${visibleSelection.length}）`}
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="button button-secondary button-sm notification-filter"
-              disabled={!items.some((item) => !item.read && item.readAt === null) || !!markingId}
-              onClick={() => setSelected(new Set())}
-            >
-              <NotificationIcon name="check" />
-              批量已读
-            </button>
-          ))
+          unreadOnly && <NotificationBatchActions batch={batch} marking={!!markingId} />
         }
         refreshing={refreshing}
       />
@@ -142,6 +176,14 @@ export function NotificationInbox({
         markingId={markingId}
         onMarkRead={onMarkRead}
       />
+      {sourceMarkError ? (
+        <div className="notice notice-error notification-mark-error" role="alert">
+          <span>{sourceMarkError}</span>
+          <button type="button" className="link-button" disabled={busy} onClick={onRetrySourceMark}>
+            重试标读
+          </button>
+        </div>
+      ) : null}
       {failedCount > 0 ? (
         <p className="notice notice-error" role="alert">
           {failedCount} 条通知标读失败，请重试。

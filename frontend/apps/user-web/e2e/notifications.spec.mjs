@@ -44,7 +44,7 @@ async function capture(page, name, viewport, fullPage = true) {
   });
 }
 
-test.describe("站内通知收件箱", () => {
+test.describe("通知标读操作", () => {
   test("仅显示本人通知，支持未读筛选、分页、刷新与标为已读失败重试", async ({ page }) => {
     const { activity } = await setup(page);
     await page.goto("/notifications");
@@ -112,7 +112,9 @@ test.describe("站内通知收件箱", () => {
     await expect.poll(() => activity.state.notificationReadCalls.length).toBe(2);
     await expectMenuUnreadCount(page, 2);
   });
+});
 
+test.describe("通知列表读取", () => {
   test("分页和显式刷新回到第一页", async ({ page }) => {
     const { activity } = await setup(page);
     activity.state.notifications = Array.from({ length: 25 }, (_, index) => ({
@@ -193,12 +195,13 @@ test("来源权限独立：失效来源显示统一提示且可返回通知中�
 });
 
 test.describe("来源跳转与深链", () => {
-  test("标读请求失败时仍可直接打开来源，通知保留未读", async ({ page }) => {
+  test("来源打开后返回通知中心可重试标读", async ({ page }) => {
     const { activity } = await setup(page);
     activity.fail("markRead", {
       status: 503,
       code: "DEPENDENCY_UNAVAILABLE",
       message: "通知服务暂不可用。",
+      once: true,
     });
     await page.goto("/notifications");
     await page
@@ -209,7 +212,15 @@ test.describe("来源跳转与深链", () => {
     await expect(page.getByText("原邀请已失效")).toBeVisible();
     await expectMenuUnreadCount(page, 4);
     await page.getByRole("link", { name: "返回站内通知" }).click();
-    await expect(page.locator(".notification-item").first()).toHaveAttribute("data-read", "false");
+    const item = page.locator(".notification-item").first();
+    await expect(item).toHaveAttribute("data-read", "false");
+    await expect(page.getByRole("alert")).toContainText("标为已读服务暂不可用");
+    await capture(page, "notification-source-mark-error-user", { width: 1280, height: 800 });
+    await page.getByRole("button", { name: "重试标读" }).click();
+    await expect(item).toHaveAttribute("data-read", "true");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect.poll(() => activity.state.notificationReadCalls.length).toBe(1);
+    await expectMenuUnreadCount(page, 3);
   });
 
   test("移交来源保留原 transferId，原邀请失效时不操作新邀请", async ({ page }) => {
@@ -236,9 +247,8 @@ test.describe("来源跳转与深链", () => {
     await expect(page.getByText("原邀请已失效")).toBeVisible();
 
     await page.goto(
-      `/maintenance/${USER_ACTIVITY_IDS.maintenance.transfer}?transferId=${USER_ACTIVITY_IDS.transfers.newer}`,
+      `/teacher/maintenance/${USER_ACTIVITY_IDS.maintenance.transfer}?transferId=${USER_ACTIVITY_IDS.transfers.newer}`,
     );
-    await expect(page).toHaveURL(/\/teacher\/maintenance\/.*\?transferId=/);
     await expect(page.getByRole("button", { name: "接受移交" })).toBeVisible();
     await expect(page.getByRole("button", { name: "拒绝移交" })).toBeVisible();
     await page.getByRole("button", { name: "接受移交" }).click();
@@ -252,6 +262,24 @@ test.describe("来源跳转与深链", () => {
     expect(lastCall.idempotencyKey).toBeTruthy();
     await expect(page.locator(".detail").first()).toContainText("示例教师");
     await expect(page.locator(".maintenance-history")).toContainText("接受移交");
+  });
+});
+
+test.describe("受保护的通知来源", () => {
+  test("未登录直达维护详情，登录后恢复原移交邀请", async ({ page }) => {
+    const account = createAccountDouble();
+    await account.attach(page);
+    const activity = createUserActivityDouble({ accountState: account.state });
+    await activity.attach(page);
+    const href = `/teacher/maintenance/${USER_ACTIVITY_IDS.maintenance.transfer}?transferId=${USER_ACTIVITY_IDS.transfers.original}`;
+    await page.goto(href);
+    await expect(page).toHaveURL(/\/login\?/);
+    expect(new URL(page.url()).searchParams.get("redirect")).toBe(href);
+    await page.getByLabel("邮箱").fill("teacher@example.test");
+    await page.getByLabel("密码").fill("mock-pass-1234");
+    await page.getByRole("button", { name: "登录", exact: true }).click();
+    await expect(page).toHaveURL(href);
+    await expect(page.getByText("原邀请已失效")).toBeVisible();
   });
 
   test("反馈通知进入提交人可见详情，刷新后深链保持并可提出异议", async ({ page }) => {
@@ -281,7 +309,7 @@ test.describe("来源跳转与深链", () => {
 test.describe("课程维护工作台", () => {
   test("教师从共享池接手、退回、更新进展、发起/撤回移交并办结", async ({ page }) => {
     const { activity } = await setup(page);
-    await page.goto("/maintenance");
+    await page.goto("/teacher/maintenance");
     await expect(page).toHaveURL(/\/teacher\/maintenance$/);
     await expect(page.getByRole("heading", { name: "课程维护", level: 1 })).toBeVisible();
     await expect(page.getByRole("tab", { name: "共享池" })).toHaveAttribute(
@@ -337,7 +365,7 @@ test.describe("课程维护工作台", () => {
 
   test("修订号冲突后刷新详情与历史，保留当前动作按钮", async ({ page }) => {
     const { activity } = await setup(page);
-    await page.goto(`/maintenance/${USER_ACTIVITY_IDS.maintenance.shared}`);
+    await page.goto(`/teacher/maintenance/${USER_ACTIVITY_IDS.maintenance.shared}`);
     await expect(page.getByRole("button", { name: "接手事项" })).toBeVisible();
     const item = activity.state.maintenance[USER_ACTIVITY_IDS.maintenance.shared];
     item.revision = 9;
@@ -349,7 +377,7 @@ test.describe("课程维护工作台", () => {
 
   test("不可见或失效维护事项显示统一提示并可返回通知中心", async ({ page }) => {
     await setup(page);
-    await page.goto("/maintenance/aaaaaaaa-2222-4222-8222-000000000099");
+    await page.goto("/teacher/maintenance/aaaaaaaa-2222-4222-8222-000000000099");
     await expect(page.getByRole("alert")).toContainText("该事项已失效或你暂无访问权限");
     await expect(page.getByRole("link", { name: "返回站内通知" })).toBeVisible();
   });
