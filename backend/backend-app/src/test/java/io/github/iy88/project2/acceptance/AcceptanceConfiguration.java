@@ -5,13 +5,10 @@ import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
-import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import io.github.iy88.project2.search.index.ActiveScopeReader;
 import io.github.iy88.project2.search.index.GenerationReader;
 import io.github.iy88.project2.search.index.IndexWorker;
 import java.nio.file.Path;
-import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -44,12 +41,12 @@ public class AcceptanceConfiguration {
 
     @Bean
     AcceptanceBootstrap acceptanceBootstrap(AcceptanceFixtureStore store, PublicationPort publications,
-            IndexWorker worker, JdbcTemplate jdbc, AcceptanceState state,
-            ObjectProvider<EmbeddingSettings> embeddingSettings) {
-        String directory = System.getenv().getOrDefault("I0203_ACCEPTANCE_DIR",
-                "/Users/iy88/Work/SE/issue-81-search-acceptance");
-        return new AcceptanceBootstrap(store, publications, worker, jdbc, state, embeddingSettings,
-                Path.of(directory));
+            IndexWorker worker, JdbcTemplate jdbc, AcceptanceState state) {
+        String directory = System.getenv("I0203_ACCEPTANCE_DIR");
+        if (directory == null || directory.isBlank()) {
+            throw new IllegalStateException("Set I0203_ACCEPTANCE_DIR to the prepared acceptance directory");
+        }
+        return new AcceptanceBootstrap(store, publications, worker, jdbc, state, Path.of(directory));
     }
 
 
@@ -57,7 +54,7 @@ public class AcceptanceConfiguration {
     @Bean
     AcceptanceBranchController acceptanceBranchController(AcceptanceFixtureStore store,
             ActiveScopeReader scopes, GenerationReader generations,
-            ObjectProvider<SearchProjection> projections, ObjectProvider<EmbeddingService> embeddings) {
-        return new AcceptanceBranchController(store, scopes, generations, projections, embeddings);
+            SearchProjection projection, EmbeddingService embedding) {
+        return new AcceptanceBranchController(store, scopes, generations, projection, embedding);
     }
 }

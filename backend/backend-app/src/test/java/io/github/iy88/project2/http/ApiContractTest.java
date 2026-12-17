@@ -19,7 +19,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -39,11 +39,9 @@ class ApiContractTest {
 
     @BeforeEach
     void setUp() {
-        var beans = new StaticListableBeanFactory();
-        beans.addBean("sessions", sessions);
         mvc = MockMvcBuilders.standaloneSetup(new ExampleController(new PaginationLimits(100)))
                 .setControllerAdvice(new ApiErrorAdvice())
-                .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
+                .addInterceptors(new ApiSecurity(sessions))
                 .addFilters(new RequestCorrelation())
                 .build();
         when(sessions.resolve("student")).thenReturn(Optional.of(identity(AccessLevel.STUDENT)));
@@ -133,6 +131,14 @@ class ApiContractTest {
         assertThatThrownBy(() -> limits.resolve(6)).isInstanceOf(ApiFailure.class);
         assertThatThrownBy(() -> new PaginationLimits(0))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void productionWiringRequiresSessionAccess() {
+        new ApplicationContextRunner().withUserConfiguration(ApiSecurity.class).run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasStackTraceContaining("SessionAccess");
+        });
     }
 
     private static Cookie session(String token) {

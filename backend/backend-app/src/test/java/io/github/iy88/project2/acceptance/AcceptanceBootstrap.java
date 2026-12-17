@@ -3,7 +3,6 @@ package io.github.iy88.project2.acceptance;
 import io.github.iy88.project2.account.kernel.AccountEmail;
 import io.github.iy88.project2.account.kernel.AccountPasswordHash;
 import io.github.iy88.project2.contracts.course.PublicationPort;
-import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import io.github.iy88.project2.search.index.IndexWorker;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -18,7 +17,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -33,19 +31,16 @@ public final class AcceptanceBootstrap implements ApplicationRunner {
     private final IndexWorker worker;
     private final JdbcTemplate jdbc;
     private final AcceptanceState state;
-    private final ObjectProvider<EmbeddingSettings> embeddingSettings;
     private final Path directory;
     private final AtomicBoolean started = new AtomicBoolean();
 
     public AcceptanceBootstrap(AcceptanceFixtureStore store, PublicationPort publications, IndexWorker worker,
-            JdbcTemplate jdbc, AcceptanceState state, ObjectProvider<EmbeddingSettings> embeddingSettings,
-            Path directory) {
+            JdbcTemplate jdbc, AcceptanceState state, Path directory) {
         this.store = store;
         this.publications = publications;
         this.worker = worker;
         this.jdbc = jdbc;
         this.state = state;
-        this.embeddingSettings = embeddingSettings;
         this.directory = directory;
     }
 
@@ -62,9 +57,6 @@ public final class AcceptanceBootstrap implements ApplicationRunner {
                 throw new IllegalStateException("Could not read the extracted acceptance fixture text", failure);
             }
             createStudentAccount();
-            if (embeddingSettings.getIfAvailable() == null) {
-                throw new IllegalStateException("DASHSCOPE/EMBEDDING settings are not configured");
-            }
             Thread.ofVirtual().name("i0203-acceptance-indexer").start(this::indexAll);
         } catch (RuntimeException failure) {
             state.failed(failure);

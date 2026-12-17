@@ -14,7 +14,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -33,17 +32,16 @@ public class AcceptanceBranchController {
     private final AcceptanceFixtureStore store;
     private final ActiveScopeReader scopes;
     private final GenerationReader generations;
-    private final ObjectProvider<SearchProjection> projections;
-    private final ObjectProvider<EmbeddingService> embeddings;
+    private final SearchProjection projection;
+    private final EmbeddingService embedding;
 
     public AcceptanceBranchController(AcceptanceFixtureStore store, ActiveScopeReader scopes,
-            GenerationReader generations, ObjectProvider<SearchProjection> projections,
-            ObjectProvider<EmbeddingService> embeddings) {
+            GenerationReader generations, SearchProjection projection, EmbeddingService embedding) {
         this.store = store;
         this.scopes = scopes;
         this.generations = generations;
-        this.projections = projections;
-        this.embeddings = embeddings;
+        this.projection = projection;
+        this.embedding = embedding;
     }
 
     @GetMapping("/branches")
@@ -52,12 +50,7 @@ public class AcceptanceBranchController {
                 && !"true".equals(System.getenv("I0203_ACCEPTANCE_BRANCHES"))) {
             throw new ApiFailure(HttpStatus.NOT_FOUND, "NOT_FOUND", "Not found.");
         }
-        SearchProjection projection = projections.getIfAvailable();
-        EmbeddingService embedding = embeddings.getIfAvailable();
         var generation = generations.active().orElseThrow();
-        if (projection == null || embedding == null) {
-            return Map.of("error", "search projection or embedding is not configured");
-        }
         var queryEmbedding = embedding.embed(UUID.randomUUID(), UUID.randomUUID(), null,
                 ModelUsagePort.Purpose.SEARCH_QUERY, TextEmbeddingModel.TextType.QUERY, List.of(keyword));
         List<String> courseScopes = new ArrayList<>();

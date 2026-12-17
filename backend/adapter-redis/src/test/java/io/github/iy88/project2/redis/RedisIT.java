@@ -1,6 +1,7 @@
 package io.github.iy88.project2.redis;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
@@ -24,6 +25,8 @@ class RedisIT {
             var commands = connection.sync();
             assertThat(commands.info("server")).contains("redis_version:8.");
             String namespace = "课笺:it:" + UUID.randomUUID();
+            assertThatThrownBy(() -> new RedisNamespace(commands, " "))
+                    .isInstanceOf(IllegalArgumentException.class);
             var literal = new RedisNamespace(commands, namespace + "[?]*");
             String literalKey = namespace + "[?]*:key";
             String globNeighborKey = namespace + "?neighbor:key";

@@ -137,7 +137,7 @@ public final class DashScopeTextEmbeddingModel implements TextEmbeddingModel {
                 throw new CallFailure(true, false, "EMBEDDING_RESPONSE_INVALID", null, null, null, null);
             }
             JsonObject object = element.getAsJsonObject();
-            JsonElement index = object.has("index") ? object.get("index") : object.get("text_index");
+            JsonElement index = object.get("index");
             JsonElement vector = object.get("embedding");
             if (index == null || vector == null || !vector.isJsonArray()) {
                 throw new CallFailure(true, false, "EMBEDDING_RESPONSE_INVALID", null, null, null, null);

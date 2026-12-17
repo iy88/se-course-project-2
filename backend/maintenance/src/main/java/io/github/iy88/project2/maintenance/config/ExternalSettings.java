@@ -16,8 +16,8 @@ public record ExternalSettings(Properties values) {
             values.load(reader);
         }
         String mode = values.getProperty("APP_ENV");
-        if (!"dev".equals(mode) && !"test".equals(mode) && !"prod".equals(mode)) {
-            throw new IllegalArgumentException("OSS maintenance requires APP_ENV=dev, test or prod");
+        if (!"dev".equals(mode) && !"prod".equals(mode)) {
+            throw new IllegalArgumentException("OSS maintenance requires APP_ENV=dev or prod");
         }
         if (!mode.equals(environment.getOrDefault("APP_ENV", mode))) {
             throw new IllegalArgumentException("APP_ENV conflicts with the environment file");

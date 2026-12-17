@@ -30,20 +30,6 @@ class ElasticsearchProvisionerTest {
             RUNTIME, RUNTIME_PASSWORD);
 
     @Test
-    void rejectsLegacyRoleWithoutRewritingIt() throws Exception {
-        assertRejected("""
-                ["create_index","index","read","maintenance"]
-                """);
-    }
-
-    @Test
-    void rejectsScopeCleanupRoleWithoutRewritingIt() throws Exception {
-        assertRejected("""
-                ["create_index","index","read","maintenance","view_index_metadata","delete"]
-                """);
-    }
-
-    @Test
     void keepsCurrentRoleAndUserUnchangedOnRepeatedInitialization() throws Exception {
         var admin = mock(ElasticsearchRest.class);
         var runtime = mock(ElasticsearchRest.class);
@@ -60,17 +46,13 @@ class ElasticsearchProvisionerTest {
     }
 
     @Test
-    void refusesToOverwriteAnUnknownPrivilegeSet() throws Exception {
-        var admin = mock(ElasticsearchRest.class);
-        when(admin.find(any(Request.class))).thenAnswer(call -> roleAndUser(call.getArgument(0), """
-                ["create_index","index","read","maintenance","delete_index"]
-                """));
-
-        assertThatThrownBy(() -> provisioner(admin, mock(ElasticsearchRest.class))
-                .initialize("admin", "admin-secret"))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("privileges do not match the configured Project2 privileges");
-        verify(admin, never()).send(any(Request.class));
+    void refusesToOverwriteMismatchedRolePrivileges() throws Exception {
+        for (String privileges : java.util.List.of(
+                "[\"create_index\",\"index\",\"read\",\"maintenance\"]",
+                "[\"create_index\",\"index\",\"read\",\"maintenance\",\"view_index_metadata\",\"delete\"]",
+                "[\"create_index\",\"index\",\"read\",\"maintenance\",\"delete_index\"]")) {
+            assertRejected(privileges);
+        }
     }
 
     @Test

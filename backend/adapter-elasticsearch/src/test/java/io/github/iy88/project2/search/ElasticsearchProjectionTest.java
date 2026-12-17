@@ -53,12 +53,18 @@ class ElasticsearchProjectionTest {
     }
 
     @Test
-    void refusesToTrustAnUnreadableVectorMapping() {
+    void refusesUnauthorizedMappingReadsWithoutFallback() {
         respond(403, "{}");
         assertThatThrownBy(() -> projection.ensureIndex(INDEX, 4))
                 .isInstanceOfSatisfying(SearchFailure.class,
                         failure -> assertThat(failure.kind()).isEqualTo(SearchFailure.Kind.AUTHORIZATION));
-        assertThat(requests).hasSize(1);
+        respond(404, "{\"error\":\"missing\"}");
+        assertThat(projection.exists(INDEX)).isFalse();
+        respond(403, "{}");
+        assertThatThrownBy(() -> projection.exists(INDEX))
+                .isInstanceOfSatisfying(SearchFailure.class,
+                        failure -> assertThat(failure.kind()).isEqualTo(SearchFailure.Kind.AUTHORIZATION));
+        assertThat(requests).hasSize(3);
     }
 
     @Test

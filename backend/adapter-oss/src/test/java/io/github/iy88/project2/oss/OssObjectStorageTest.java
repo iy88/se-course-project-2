@@ -63,6 +63,10 @@ class OssObjectStorageTest {
                 () -> OssConnection.open("invalid", "https://example.org", "id", "secret"));
         assertThrows(IllegalArgumentException.class,
                 () -> OssConnection.open("cn-hangzhou", "https://oss-cn-beijing.aliyuncs.com", "id", "secret"));
+        assertThrows(IllegalArgumentException.class,
+                () -> OssConnection.open("cn-hangzhou", "https://oss-cn-hangzhou.aliyuncs.com", "", "secret"));
+        assertThrows(IllegalArgumentException.class,
+                () -> OssConnection.open("cn-hangzhou", "https://oss-cn-hangzhou.aliyuncs.com", "id", " "));
     }
 
     @Test

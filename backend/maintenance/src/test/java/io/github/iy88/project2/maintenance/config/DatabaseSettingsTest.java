@@ -35,6 +35,7 @@ class DatabaseSettingsTest {
                 APP_ENV=dev
                 DATABASE_URL=jdbc:postgresql://127.0.0.1:5432/kejian
                 DATABASE_USERNAME=project2
+                DATABASE_PASSWORD=project2-secret
                 ACCOUNT_INVITATION_TTL=PT36H
                 """);
 
@@ -48,13 +49,26 @@ class DatabaseSettingsTest {
                 APP_ENV=dev
                 DATABASE_URL=jdbc:postgresql://127.0.0.1:5432/kejian
                 DATABASE_USERNAME=project2
+                DATABASE_PASSWORD=project2-secret
                 ACCOUNT_INVITATION_TTL=zero
                 """);
 
         assertThrows(IllegalArgumentException.class, () -> DatabaseSettings.load(file, Map.of()));
     }
 
+    @Test
+    void requiresTheApplicationPasswordAtLoad(@TempDir Path directory) throws IOException {
+        Path file = directory.resolve("environment");
+        Files.writeString(file, """
+                APP_ENV=dev
+                DATABASE_URL=jdbc:postgresql://127.0.0.1:5432/kejian
+                DATABASE_USERNAME=project2
+                """);
+
+        assertThrows(IllegalArgumentException.class, () -> DatabaseSettings.load(file, Map.of()));
+    }
+
     private DatabaseSettings settings(String url, String environment) {
-        return new DatabaseSettings(url, "project2", null, environment, null, null, null, Duration.ofDays(1));
+        return new DatabaseSettings(url, "project2", "secret", environment, null, null, null, Duration.ofDays(1));
     }
 }

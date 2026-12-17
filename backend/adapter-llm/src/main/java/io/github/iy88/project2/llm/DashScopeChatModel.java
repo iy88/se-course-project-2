@@ -28,6 +28,9 @@ public final class DashScopeChatModel implements ChatModel {
                 || uri.getPort() != -1 || uri.getRawQuery() != null || uri.getRawFragment() != null) {
             throw new IllegalArgumentException("Expected an Alibaba Cloud DashScope HTTPS /api/v1 endpoint");
         }
+        if (apiKey == null || apiKey.isBlank() || model == null || model.isBlank()) {
+            throw new IllegalArgumentException("DashScope chat requires an API key and model");
+        }
         this.conversation = new MultiModalConversation("http", endpoint);
         this.apiKey = apiKey;
         this.model = model;

@@ -27,9 +27,6 @@ public class AsyncRuntimeStateEntity {
     @Column(name = "topology_version")
     private String topologyVersion;
 
-    @Column(name = "recovery_record_ref")
-    private String recoveryRecordRef;
-
     protected AsyncRuntimeStateEntity() {
     }
 

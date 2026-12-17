@@ -36,7 +36,12 @@ public record MessagingSettings(String host, int port, String vhost,
         if (publisher.equals(consumer) || publisher.equals(admin) || consumer.equals(admin)) {
             throw new IllegalArgumentException("RabbitMQ administrator, publisher, and consumer usernames must differ");
         }
-        int port = Integer.parseInt(required(properties, "RABBITMQ_PORT"));
+        int port;
+        try {
+            port = Integer.parseInt(required(properties, "RABBITMQ_PORT"));
+        } catch (NumberFormatException invalid) {
+            throw new IllegalArgumentException("RABBITMQ_PORT must be an integer from 1 to 65535");
+        }
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException("RABBITMQ_PORT must be an integer from 1 to 65535");
         }
@@ -52,7 +57,14 @@ public record MessagingSettings(String host, int port, String vhost,
 
     private static URI managementUrl(Properties properties) {
         // The management endpoint is operator input, not an application runtime dependency.
-        URI managementUrl = URI.create(required(properties, "RABBITMQ_MANAGEMENT_URL"));
+        String configured = required(properties, "RABBITMQ_MANAGEMENT_URL");
+        URI managementUrl;
+        try {
+            managementUrl = URI.create(configured);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException(
+                    "RABBITMQ_MANAGEMENT_URL must be an absolute HTTP(S) URL without credentials, query, or fragment");
+        }
         if (!managementUrl.isAbsolute() || managementUrl.getQuery() != null || managementUrl.getFragment() != null
                 || managementUrl.getUserInfo() != null
                 || !("http".equals(managementUrl.getScheme()) || "https".equals(managementUrl.getScheme()))) {
