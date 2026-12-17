@@ -185,6 +185,7 @@ class CoursePublicationOutboxIT {
             }
         });
         context.registerBean(MaterialPorts.class, () -> new UnsupportedMaterialPorts());
+        context.registerBean(MaterialPorts.CourseActivation.class, () -> targets -> Optional.of(List.of()));
         context.refresh();
         return context;
     }
