@@ -1,4 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
+import { Link } from "@tanstack/react-router";
 import { feedbackErrorMessage } from "../../messages";
 import {
   submitFeedback,
@@ -86,9 +87,18 @@ export function FeedbackForm({ target, title, onDismiss }: Props) {
         <p className="feedback-result" role="status">
           已提交，反馈编号 {result.feedbackId}。可在我的反馈中查看。
         </p>
-        <button type="button" className="button button-secondary button-sm" onClick={onDismiss}>
-          关闭
-        </button>
+        <div className="actions">
+          <Link
+            to="/feedback/$feedbackId"
+            params={{ feedbackId: result.feedbackId }}
+            className="button button-sm"
+          >
+            查看反馈详情
+          </Link>
+          <button type="button" className="button button-secondary button-sm" onClick={onDismiss}>
+            关闭
+          </button>
+        </div>
       </section>
     );
   }

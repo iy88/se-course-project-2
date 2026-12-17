@@ -1,4 +1,5 @@
 import { createApiClient, type components, type paths } from "@project2/api-client";
+import { maintenanceMethods } from "@project2/api-client/maintenance";
 import { materialMethods } from "@project2/api-client/material";
 
 // The shared client reports an expired session through this hook. The shell installs it once so
@@ -46,6 +47,8 @@ export type FeedbackAssignmentRequest = Schemas["FeedbackAssignmentRequest"];
 export type FeedbackAssignmentResult = Schemas["FeedbackAssignmentResult"];
 export type FeedbackConclusionRequest = Schemas["FeedbackConclusionRequest"];
 export type FeedbackConcluded = Schemas["FeedbackConcluded"];
+export type FeedbackAccepted = Schemas["FeedbackAccepted"];
+export type CourseDraftView = Schemas["CourseDraftView"];
 
 export type FeedbackInboxQuery = {
   stage?: FeedbackInboxStage;
@@ -121,10 +124,16 @@ function feedbackMethods(request: ApiRequest) {
   return {
     inbox: (query: FeedbackInboxQuery) => request<FeedbackInboxPage>("/feedback-inbox", { query }),
     detail: (feedbackId: string) => request<FeedbackDetail>(detail(feedbackId)),
-    assign: (feedbackId: string, body: FeedbackAssignmentRequest) =>
+    assign: (feedbackId: string, body: FeedbackAssignmentRequest, idempotencyKey?: string) =>
       request<FeedbackAssignmentResult>(`${detail(feedbackId)}/assignment`, {
         method: "POST",
         body,
+        ...(idempotencyKey === undefined ? {} : { headers: { "Idempotency-Key": idempotencyKey } }),
+      }),
+    accept: (feedbackId: string, expectedRevision: number) =>
+      request<FeedbackAccepted>(`${detail(feedbackId)}/acceptance`, {
+        method: "POST",
+        query: { expectedRevision },
       }),
     conclude: (feedbackId: string, body: FeedbackConclusionRequest) =>
       request<FeedbackConcluded>(`${detail(feedbackId)}/conclusions`, {
@@ -158,6 +167,7 @@ function catalogMethods(request: ApiRequest) {
     myCourses: (query: { page?: number; size?: number } = {}) =>
       request<CourseAuthoringPage>("/me/courses", { query }),
     course: (courseId: string) => request<CourseDetail>(`/courses/${resourceId(courseId)}`),
+    draft: (courseId: string) => request<CourseDraftView>(`/courses/${resourceId(courseId)}/draft`),
     materials: (query: { page?: number; size?: number } = {}) =>
       request<MaterialCatalogPage>("/materials/management", { query }),
     material: (materialId: string) =>
@@ -168,6 +178,7 @@ function catalogMethods(request: ApiRequest) {
 export const api = {
   ...client,
   materials: materialMethods(client.request),
+  maintenance: maintenanceMethods(client.request),
   adminModelUsage: modelUsageMethods(client.request),
   adminFeedback: feedbackMethods(client.request),
   adminStatistics: statisticsMethods(client.request),

@@ -13,14 +13,18 @@ import {
   SectionWorkspaceLayout,
   SectionWorkspaceSection,
 } from "./features/course-authoring/SectionWorkspace";
-import { hasFullAccess } from "./identity";
+import { hasFullAccess, targetPath } from "./identity";
 import { AccountEntryPage } from "./pages/AccountEntryPage";
 import { AccountPage } from "./pages/AccountPage";
 import { CoursesPage } from "./pages/CoursesPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { FeedbackDetailPage } from "./pages/FeedbackDetailPage";
+import { FeedbackListPage } from "./pages/FeedbackListPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { HomePage, QuestionsPage } from "./pages/HomePage";
 import { LoginPage, loginNoticeOf } from "./pages/LoginPage";
+import { MaintenanceDetailPage } from "./pages/MaintenanceDetailPage";
+import { MaintenanceQueuePage } from "./pages/MaintenanceQueuePage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { QualificationPage } from "./pages/QualificationPage";
 import { TeacherActivationPage } from "./pages/TeacherActivationPage";
@@ -154,9 +158,78 @@ const notificationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/notifications",
   beforeLoad: async ({ context, location }) => {
-    await requireEntry(context.queryClient, location.pathname, "/notifications");
+    await requireEntry(
+      context.queryClient,
+      targetPath(location.pathname, location.search),
+      "/notifications",
+    );
   },
   component: NotificationsPage,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const feedbackRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/feedback",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(
+      context.queryClient,
+      targetPath(location.pathname, location.search),
+      "/feedback",
+    );
+  },
+  component: FeedbackListPage,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+function FeedbackDetailRouteComponent() {
+  const { feedbackId } = feedbackDetailRoute.useParams();
+  return <FeedbackDetailPage feedbackId={feedbackId} />;
+}
+
+const feedbackDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/feedback/$feedbackId",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(
+      context.queryClient,
+      targetPath(location.pathname, location.search),
+      location.pathname,
+    );
+  },
+  component: FeedbackDetailRouteComponent,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const maintenanceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/maintenance",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(
+      context.queryClient,
+      targetPath(location.pathname, location.search),
+      "/maintenance",
+    );
+  },
+  component: MaintenanceQueuePage,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+function MaintenanceDetailRouteComponent() {
+  const { itemId } = maintenanceDetailRoute.useParams();
+  const search = maintenanceDetailRoute.useSearch();
+  return <MaintenanceDetailPage itemId={itemId} transferId={search.transferId} />;
+}
+
+const maintenanceDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/maintenance/$itemId",
+  validateSearch: (search: Record<string, unknown>): { transferId?: string } =>
+    typeof search.transferId === "string" ? { transferId: search.transferId } : {},
+  beforeLoad: async ({ context, location }) => {
+    await requireIdentity(context.queryClient, targetPath(location.pathname, location.search));
+  },
+  component: MaintenanceDetailRouteComponent,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
@@ -296,6 +369,10 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     qualificationRoute,
     dashboardRoute,
     notificationsRoute,
+    feedbackRoute,
+    feedbackDetailRoute,
+    maintenanceRoute,
+    maintenanceDetailRoute,
     accountRoute,
     teacherRoute,
     teacherCourseRoute,

@@ -1,14 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  DEFAULT_NOTIFICATION_PAGE_SIZE,
   applyNotificationRead,
+  isNotificationRead,
   notificationCacheRoot,
+  notificationErrorMessage,
   notificationListKey,
+  notificationMarkErrorMessage,
   notificationSessionKey,
+  notificationSourceActionLabel,
+  notificationSubjectLabel,
   notificationUnreadCountKey,
+  resolveNotificationSource,
   type NotificationListQuery,
   type SiteNotificationPage,
 } from "@project2/api-client/notifications";
+import {
+  useNotificationPageActions,
+  useNotificationPageState,
+} from "@project2/ui/notification-inbox";
 import { api } from "../api";
+import { notificationSourceHref } from "../features/notifications/source";
 import type { Identity } from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
 
@@ -65,5 +77,27 @@ export function useMarkNotificationRead(identity: Identity | null) {
         queryKey: notificationSessionKey(identity.accountId, identity.session.issuedAt),
       });
     },
+  });
+}
+
+export function useNotificationsPageController(navigateHref: (href: string) => void) {
+  const identity = useNotificationIdentity();
+  const pageState = useNotificationPageState(DEFAULT_NOTIFICATION_PAGE_SIZE);
+  const list = useNotificationList(identity, pageState.query);
+  const unread = useNotificationUnread(identity);
+  const mark = useMarkNotificationRead(identity);
+  return useNotificationPageActions({
+    pageState,
+    list,
+    unread,
+    mark,
+    navigateHref,
+    hrefOf: notificationSourceHref,
+    isRead: isNotificationRead,
+    listErrorMessage: notificationErrorMessage,
+    markErrorMessage: notificationMarkErrorMessage,
+    subjectLabelOf: notificationSubjectLabel,
+    sourceLabelOf: (notification) =>
+      notificationSourceActionLabel(resolveNotificationSource(notification)),
   });
 }

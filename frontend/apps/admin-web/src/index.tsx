@@ -8,6 +8,7 @@ import { createAppRouter } from "./router";
 import { CourseAdminPage } from "./pages/CourseAdminPage";
 import { MaterialsPage } from "./pages/MaterialsPage";
 import { FeedbackPage } from "./pages/FeedbackPage";
+import { MaintenanceQueuePage } from "./pages/MaintenanceQueuePage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { StatisticsFeedbackPage } from "./pages/StatisticsFeedbackPage";
 import { StatisticsLearningPage } from "./pages/StatisticsLearningPage";
@@ -29,6 +30,7 @@ const queryClient = new QueryClient({
 
 const router = createAppRouter(queryClient, {
   "/notifications": NotificationsPage,
+  "/maintenance": MaintenanceQueuePage,
   "/courses": CourseAdminPage,
   "/materials": MaterialsPage,
   "/feedback": FeedbackPage,

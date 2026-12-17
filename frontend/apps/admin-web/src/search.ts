@@ -114,7 +114,9 @@ export type RestoreTarget =
   | { kind: "account-detail"; accountId: string }
   | { kind: "applications"; search: ApplicationSearch }
   | { kind: "application-detail"; applicationId: string }
-  | { kind: "invite-teacher"; search: InvitationSearch };
+  | { kind: "invite-teacher"; search: InvitationSearch }
+  | { kind: "feedback-detail"; feedbackId: string }
+  | { kind: "maintenance-detail"; itemId: string; transferId?: string };
 
 function pathOf(target: string): string {
   const index = target.indexOf("?");
@@ -131,13 +133,16 @@ function queryOf(target: string): Record<string, unknown> {
  * Anything else (external address, unknown route, malformed object id) falls back to the account
  * list, so a requested target can never point outside this application.
  */
-export function parseRestoreTarget(requested: string | undefined): RestoreTarget {
-  const fallback: RestoreTarget = { kind: "accounts", search: parseAccountSearch({}) };
-  if (!requested || !requested.startsWith("/") || requested.startsWith("//")) {
-    return fallback;
-  }
-  const path = pathOf(requested);
-  const query = queryOf(requested);
+function detailId(path: string, prefix: string): string | undefined {
+  if (!path.startsWith(prefix)) return undefined;
+  const id = path.slice(prefix.length);
+  return uuidPattern.test(id) ? id : undefined;
+}
+
+function listRestoreTarget(
+  path: string,
+  query: Record<string, unknown>,
+): RestoreTarget | undefined {
   if (path === "/accounts") {
     return { kind: "accounts", search: parseAccountSearch(query) };
   }
@@ -147,15 +152,40 @@ export function parseRestoreTarget(requested: string | undefined): RestoreTarget
   if (path === "/invite-teacher") {
     return { kind: "invite-teacher", search: parseInvitationSearch(query) };
   }
-  const account = /^\/accounts\/([^/]+)$/u.exec(path);
-  if (account && uuidPattern.test(account[1])) {
-    return { kind: "account-detail", accountId: account[1] };
+  return undefined;
+}
+
+function detailRestoreTarget(
+  path: string,
+  query: Record<string, unknown>,
+): RestoreTarget | undefined {
+  const accountId = detailId(path, "/accounts/");
+  if (accountId) return { kind: "account-detail", accountId };
+  const applicationId = detailId(path, "/teacher-applications/");
+  if (applicationId) return { kind: "application-detail", applicationId };
+  const feedbackId = detailId(path, "/feedback/");
+  if (feedbackId) return { kind: "feedback-detail", feedbackId };
+  const itemId = detailId(path, "/maintenance/");
+  if (itemId) {
+    const transferId = typeof query.transferId === "string" ? query.transferId : undefined;
+    return {
+      kind: "maintenance-detail",
+      itemId,
+      ...(transferId === undefined ? {} : { transferId }),
+    };
   }
-  const application = /^\/teacher-applications\/([^/]+)$/u.exec(path);
-  if (application && uuidPattern.test(application[1])) {
-    return { kind: "application-detail", applicationId: application[1] };
+  return undefined;
+}
+
+export function parseRestoreTarget(requested: string | undefined): RestoreTarget {
+  const fallback: RestoreTarget = { kind: "accounts", search: parseAccountSearch({}) };
+  if (!requested || !requested.startsWith("/") || requested.startsWith("//")) {
+    return fallback;
   }
-  return fallback;
+  const path = pathOf(requested);
+  const query = queryOf(requested);
+  const target = listRestoreTarget(path, query) ?? detailRestoreTarget(path, query);
+  return target ?? fallback;
 }
 
 /** Address of the guarded entry a visitor asked for, kept for the post sign-in restore. */

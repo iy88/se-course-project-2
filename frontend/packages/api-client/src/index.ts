@@ -1,6 +1,6 @@
 import axios, { AxiosHeaders, type AxiosError } from "axios";
 import type { components } from "@project2/contracts";
-import { notificationMethods } from "./notifications";
+import { notificationMethods } from "@project2/api-client/notifications";
 
 export type { components, paths } from "@project2/contracts";
 export {

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@project2/ui/notifications";
+import { Link } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import type { CourseReviewDecision, CourseReviewRequestView } from "./api";
 import { courseReviewApi } from "./api";
@@ -78,12 +79,25 @@ function buildDecisionBody(input: DecisionInput): {
 }
 
 function DecisionResult({ submitted }: { submitted: CourseReviewRequestView }) {
+  const maintenanceItemId = submitted.maintenanceItemId ?? submitted.handoff?.itemId;
   return (
     <section className="review-section" aria-label="审核结果">
       <h3>审核结果</h3>
       <p className="notice notice-info" role="status">
         申请状态：{reviewStatusLabels[submitted.status]}
-        {submitted.maintenanceItemId ? `，已创建维护待办 ${submitted.maintenanceItemId}` : ""}
+        {maintenanceItemId ? `，已创建维护待办 ${maintenanceItemId}` : ""}
+        {maintenanceItemId ? (
+          <>
+            {" "}
+            <Link
+              to="/maintenance/$itemId"
+              params={{ itemId: maintenanceItemId }}
+              className="link-button"
+            >
+              查看维护事项
+            </Link>
+          </>
+        ) : null}
       </p>
     </section>
   );

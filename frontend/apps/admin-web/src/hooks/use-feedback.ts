@@ -55,8 +55,22 @@ function useFeedbackAction<Input>(mutate: (input: Input) => Promise<unknown>) {
 
 export function useFeedbackAssignment() {
   return useFeedbackAction(
-    ({ feedbackId, body }: { feedbackId: string; body: FeedbackAssignmentRequest }) =>
-      api.adminFeedback.assign(feedbackId, body),
+    ({
+      feedbackId,
+      body,
+      idempotencyKey,
+    }: {
+      feedbackId: string;
+      body: FeedbackAssignmentRequest;
+      idempotencyKey: string;
+    }) => api.adminFeedback.assign(feedbackId, body, idempotencyKey),
+  );
+}
+
+export function useFeedbackAcceptance() {
+  return useFeedbackAction(
+    ({ feedbackId, expectedRevision }: { feedbackId: string; expectedRevision: number }) =>
+      api.adminFeedback.accept(feedbackId, expectedRevision),
   );
 }
 

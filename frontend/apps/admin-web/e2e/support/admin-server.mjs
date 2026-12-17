@@ -13,6 +13,7 @@ import {
 } from "./model-usage-api.mjs";
 import {
   assignment as assignFeedback,
+  acceptance as acceptFeedback,
   byId as feedbackById,
   conclusions as concludeFeedback,
   detail as feedbackDetail,
@@ -20,6 +21,22 @@ import {
   inbox as listFeedbackInbox,
   seedFeedback,
 } from "./feedback-api.mjs";
+import {
+  MAINTENANCE_IDS,
+  maintenanceDetail,
+  maintenanceHistory,
+  maintainerAction,
+  listMaintenance,
+  seedMaintenance,
+} from "./maintenance-api.mjs";
+import {
+  NOTIFICATION_IDS,
+  TRANSFER_IDS,
+  listNotifications,
+  markRead,
+  seedNotifications,
+  unreadCount,
+} from "./notification-api.mjs";
 import {
   courseCatalog,
   courseDetail,
@@ -602,13 +619,23 @@ const routes = [
   ["GET", /^\/materials\/([0-9a-f-]+)\/management$/, materialDetail],
   ["GET", /^\/feedback-inbox$/, listFeedbackInbox],
   ["GET", /^\/feedbacks\/([0-9a-f-]+)$/, feedbackDetail],
+  ["POST", /^\/feedbacks\/([0-9a-f-]+)\/acceptance$/, acceptFeedback],
   ["POST", /^\/feedbacks\/([0-9a-f-]+)\/assignment$/, assignFeedback],
   ["POST", /^\/feedbacks\/([0-9a-f-]+)\/conclusions$/, concludeFeedback],
+  ["GET", /^\/notifications$/, listNotifications],
+  ["GET", /^\/notifications\/unread-count$/, unreadCount],
+  ["POST", /^\/notifications\/([0-9a-f-]+)\/read$/, markRead],
+  ["GET", /^\/maintenance-items$/, listMaintenance],
+  ["GET", /^\/maintenance-items\/([0-9a-f-]+)$/, maintenanceDetail],
+  ["POST", /^\/maintenance-items\/([0-9a-f-]+)\/actions$/, maintainerAction],
+  ["GET", /^\/maintenance-items\/([0-9a-f-]+)\/history$/, maintenanceHistory],
 ];
 
 function dispatch(state, request) {
   const isManagementRoute =
-    request.path.startsWith("/admin/") || request.path.startsWith("/feedback");
+    request.path.startsWith("/admin/") ||
+    request.path.startsWith("/feedback") ||
+    request.path.startsWith("/maintenance");
   // Only a management request may consume an injected management failure; the session probe that
   // guards the page must not clear it before the page's own request arrives.
   const injected = isManagementRoute ? takeFailure(state, "admin") : undefined;
@@ -627,12 +654,21 @@ function dispatch(state, request) {
  */
 export function createAdminServer() {
   const accounts = seedAccounts();
+  const admin = accounts.find((account) => account.role === "ADMIN");
+  const maintenance = seedMaintenance(accounts, admin);
   const state = {
     accounts,
     applications: seedApplications(),
     invitations: seedInvitations(),
     modelCalls: seedModelCalls(),
     feedback: seedFeedback(accounts),
+    notifications: seedNotifications(),
+    notificationRequests: [],
+    notificationReadCalls: [],
+    maintenance: maintenance.items,
+    maintenanceEvents: maintenance.events,
+    maintenanceListRequests: [],
+    maintenanceActionCalls: [],
     // Each statistics read appends its filters, so a spec can assert what the page requested.
     statisticsRequests: [],
     session: null,
@@ -646,6 +682,9 @@ export function createAdminServer() {
     accountIds: ACCOUNT_IDS,
     modelCallIds: MODEL_CALL_IDS,
     feedbackIds: FEEDBACK_IDS,
+    notificationIds: NOTIFICATION_IDS,
+    transferIds: TRANSFER_IDS,
+    maintenanceIds: MAINTENANCE_IDS,
     statisticsObjectIds: STATISTICS_OBJECT_IDS,
     /** Signs a seeded account in on the server without going through the form. */
     signInAs(role) {

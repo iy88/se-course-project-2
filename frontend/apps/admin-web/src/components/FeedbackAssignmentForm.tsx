@@ -1,5 +1,5 @@
 import { toast } from "@project2/ui/notifications";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import type { FeedbackAssignmentRequest } from "../api";
 import { useFeedbackAssignment } from "../hooks/use-feedback";
 import { apiStatusMessage } from "../messages";
@@ -27,6 +27,7 @@ export function FeedbackAssignmentForm({
   const [reason, setReason] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
   const [error, setError] = useState<string>();
+  const attempt = useRef<{ signature: string; key: string } | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,8 +46,13 @@ export function FeedbackAssignmentForm({
       action === "reassign"
         ? { action, reason: trimmed, expectedRevision: revision, assigneeId: target }
         : { action, reason: trimmed, expectedRevision: revision };
+    const signature = JSON.stringify(body);
+    if (!attempt.current || attempt.current.signature !== signature) {
+      attempt.current = { signature, key: crypto.randomUUID() };
+    }
     try {
-      await assignment.mutateAsync({ feedbackId, body });
+      await assignment.mutateAsync({ feedbackId, body, idempotencyKey: attempt.current.key });
+      attempt.current = null;
       setReason("");
       setAssigneeId("");
       toast.success("已更新处理人。");

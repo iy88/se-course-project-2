@@ -5,7 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { api } from "../api";
 import { useId, useRef, useState } from "react";
 
-export function CourseNavigation({ teacher }: { teacher: boolean }) {
+export function CourseNavigation({ teacher, signedIn }: { teacher: boolean; signedIn: boolean }) {
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const close = () => panel.current?.hidePopover();
@@ -73,14 +73,32 @@ export function CourseNavigation({ teacher }: { teacher: boolean }) {
       >
         问答
       </Link>
-      {teacher ? (
+      {signedIn ? (
         <Link
-          to="/teacher"
+          to="/feedback"
           className="site-navigation-link"
           activeProps={{ "aria-current": "page" }}
         >
-          教师工作区
+          我的反馈
         </Link>
+      ) : null}
+      {teacher ? (
+        <>
+          <Link
+            to="/teacher"
+            className="site-navigation-link"
+            activeProps={{ "aria-current": "page" }}
+          >
+            教师工作区
+          </Link>
+          <Link
+            to="/maintenance"
+            className="site-navigation-link"
+            activeProps={{ "aria-current": "page" }}
+          >
+            维护待办
+          </Link>
+        </>
       ) : null}
     </SiteNavigation>
   );

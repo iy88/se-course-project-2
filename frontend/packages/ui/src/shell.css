@@ -502,6 +502,140 @@ body:has(.mobile-menu[open]) {
   font-size: 0.9rem;
 }
 
+.maintenance-table-scroll {
+  inline-size: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.maintenance-table {
+  inline-size: 100%;
+  min-inline-size: 720px;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.maintenance-table th,
+.maintenance-table td {
+  padding: 0.65rem 0.85rem;
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+
+.maintenance-table th {
+  background: var(--bg);
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.maintenance-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.maintenance-requirement-cell {
+  max-inline-size: 28rem;
+  overflow-wrap: anywhere;
+}
+
+.maintenance-status,
+.maintenance-empty {
+  margin: 0.5rem 0;
+  color: var(--muted);
+}
+
+.maintenance-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-block-start: 0.75rem;
+}
+
+.maintenance-pagination-status {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.maintenance-actions {
+  display: grid;
+  gap: 1rem;
+  margin-block: 1rem;
+}
+
+.maintenance-action-section {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.maintenance-action-section h3,
+.maintenance-action-section h4 {
+  margin: 0;
+}
+
+.maintenance-action-section h3 {
+  font-size: 1rem;
+}
+
+.maintenance-action-section h4 {
+  font-size: 0.92rem;
+}
+
+.maintenance-action-form {
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.maintenance-history {
+  display: grid;
+  gap: 0.75rem;
+  margin-block-start: 1rem;
+}
+
+.maintenance-history h3 {
+  margin: 0;
+}
+
+.maintenance-history-list {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.maintenance-history-item {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.maintenance-history-item p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.maintenance-history-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+}
+
+.maintenance-history-meta,
+.maintenance-transfer-id,
+.maintenance-history-transfer {
+  color: var(--muted);
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+
 .auth {
   display: flex;
   justify-content: center;
@@ -624,8 +758,14 @@ body:has(.mobile-menu[open]) {
   }
 
   .app-header-inner .account-bar {
+    flex: 0 1 auto;
+    gap: 0.25rem;
     min-inline-size: 0;
     max-inline-size: 100%;
+  }
+
+  .app-header-inner .account-menu {
+    min-inline-size: 0;
   }
 
   .app-header-inner .account-trigger {
@@ -637,6 +777,7 @@ body:has(.mobile-menu[open]) {
   }
 
   .notification-entry {
+    flex: none;
     min-inline-size: 2.75rem;
     padding-inline: 0.45rem;
   }
@@ -648,6 +789,17 @@ body:has(.mobile-menu[open]) {
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+}
+
+@media (max-width: 420px) {
+  .app-header-inner .account-name,
+  .app-header-inner .account-chevron {
+    display: none;
+  }
+
+  .app-header-inner .account-trigger {
+    padding: 0.2rem;
   }
 }
 

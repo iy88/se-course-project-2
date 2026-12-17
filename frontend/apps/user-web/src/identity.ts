@@ -13,6 +13,10 @@ export type AppPath =
   | "/dashboard"
   | "/account"
   | "/notifications"
+  | "/feedback"
+  | "/maintenance"
+  | `/feedback/${string}`
+  | `/maintenance/${string}`
   | "/teacher"
   | "/teacher-qualification-applications"
   | `/teacher/courses/${string}`
@@ -74,12 +78,30 @@ export function parseTeacherCoursePath(pathname: string): TeacherCoursePath | un
   return undefined;
 }
 
+export function parseFeedbackDetailPath(pathname: string): { feedbackId: string } | undefined {
+  const normalized = normalizeEntryPath(pathname.split(/[?#]/u)[0] ?? "");
+  const parts = normalized.split("/");
+  if (parts.length !== 3 || parts[1] !== "feedback") return undefined;
+  const feedbackId = parts[2];
+  return feedbackId && resourceId.test(feedbackId) ? { feedbackId } : undefined;
+}
+
+export function parseMaintenanceDetailPath(pathname: string): { itemId: string } | undefined {
+  const normalized = normalizeEntryPath(pathname.split(/[?#]/u)[0] ?? "");
+  const parts = normalized.split("/");
+  if (parts.length !== 3 || parts[1] !== "maintenance") return undefined;
+  const itemId = parts[2];
+  return itemId && resourceId.test(itemId) ? { itemId } : undefined;
+}
+
 /** Paths that require a restored identity; the shell uses this to leave guarded content. */
 export const protectedPaths: readonly AppPath[] = [
   "/forbidden",
   "/dashboard",
   "/account",
   "/notifications",
+  "/feedback",
+  "/maintenance",
   "/teacher",
   "/teacher-qualification-applications",
 ];
@@ -88,7 +110,11 @@ export function isProtectedPath(pathname: string): boolean {
   const normalized = normalizeEntryPath(pathname.split(/[?#]/u)[0] ?? "");
   return (
     (protectedPaths as readonly string[]).includes(normalized) ||
-    parseTeacherCoursePath(normalized) !== undefined
+    parseTeacherCoursePath(normalized) !== undefined ||
+    parseFeedbackDetailPath(normalized) !== undefined ||
+    parseMaintenanceDetailPath(normalized) !== undefined ||
+    normalized.startsWith("/feedback/") ||
+    normalized.startsWith("/maintenance/")
   );
 }
 
@@ -109,11 +135,21 @@ export function canEnter(identity: Identity, path: string): boolean {
   if (parseTeacherCoursePath(normalized)) {
     return canUse(identity, "teacher");
   }
+  if (parseFeedbackDetailPath(normalized)) {
+    return canUse(identity, "student");
+  }
+  if (parseMaintenanceDetailPath(normalized)) {
+    return true;
+  }
   switch (normalized) {
     case "/dashboard":
       return canUse(identity, "student");
     case "/teacher-qualification-applications":
       return canUse(identity, "student");
+    case "/feedback":
+      return canUse(identity, "student");
+    case "/maintenance":
+      return canUse(identity, "teacher");
     case "/teacher":
       return canUse(identity, "teacher");
     case "/account":
@@ -129,12 +165,36 @@ export function canEnter(identity: Identity, path: string): boolean {
  * Restores only a same-origin, in-app target the identity may open. Anything else (external URL,
  * unknown route, refused capability) falls back to the identity's own entry path.
  */
-export function resolvePostLoginPath(identity: Identity, requested: string | undefined): AppPath {
-  const target = requested ? normalizeEntryPath(requested.split(/[?#]/u)[0] ?? "") : undefined;
+export function resolvePostLoginPath(identity: Identity, requested: string | undefined): string {
+  const withoutHash = requested ? (requested.split("#", 1)[0] ?? "") : "";
+  const queryIndex = withoutHash.indexOf("?");
+  const target =
+    queryIndex < 0
+      ? normalizeEntryPath(withoutHash)
+      : normalizeEntryPath(withoutHash.slice(0, queryIndex));
   if (target && isProtectedPath(target)) {
-    return canEnter(identity, target) ? (target as AppPath) : "/forbidden";
+    if (!canEnter(identity, target)) return "/forbidden";
+    if (parseMaintenanceDetailPath(target) && queryIndex >= 0) {
+      const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
+      if (params.has("transferId")) {
+        return `${target}?transferId=${encodeURIComponent(params.get("transferId") ?? "")}`;
+      }
+    }
+    return target;
   }
   return entryPathOf(identity);
+}
+
+/** Address of the guarded entry a visitor asked for, keeping list/detail query parameters. */
+export function targetPath(pathname: string, search: Record<string, unknown>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(search)) {
+    if (typeof value === "string" || typeof value === "number") {
+      params.set(key, String(value));
+    }
+  }
+  const query = params.toString();
+  return query === "" ? pathname : `${pathname}?${query}`;
 }
 
 export const identityQueryKey = ["identity"] as const;

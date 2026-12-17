@@ -244,3 +244,29 @@ export function conclusions(state, request, params) {
   entry.updatedAt = now();
   return ok(200, { stage: "replied", conclusion: entry.conclusion, handler: entry.assignee });
 }
+
+export function acceptance(state, request, params) {
+  const admin = requireAdmin(state);
+  if (isFailure(admin)) return admin;
+  const entry = byId(state.feedback, params[0]);
+  if (!entry) return failure(404, "FEEDBACK_NOT_FOUND", "反馈不存在或不可查看。");
+  if (!entry.assignee || entry.assignee.id !== admin.accountId) {
+    return failure(403, "FORBIDDEN", "当前账号不是该反馈的处理人。");
+  }
+  const expectedRevision = request.query?.expectedRevision;
+  if (expectedRevision !== undefined && Number(expectedRevision) !== entry.revision) {
+    return staleRevision(entry);
+  }
+  if (entry.stage !== "pending") {
+    return failure(409, "FEEDBACK_STAGE_CONFLICT", "当前反馈阶段不能受理。");
+  }
+  entry.stage = "in_progress";
+  entry.revision += 1;
+  entry.updatedAt = now();
+  return ok(200, {
+    stage: entry.stage,
+    assignee: entry.assignee,
+    revision: entry.revision,
+    acceptedAt: now(),
+  });
+}

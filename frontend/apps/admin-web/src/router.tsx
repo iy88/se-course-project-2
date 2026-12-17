@@ -23,6 +23,8 @@ import { ApplicationDetailPage } from "./pages/ApplicationDetailPage";
 import { ApplicationsPage } from "./pages/ApplicationsPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { InviteTeacherPage } from "./pages/InviteTeacherPage";
+import { FeedbackPage } from "./pages/FeedbackPage";
+import { MaintenanceDetailPage } from "./pages/MaintenanceDetailPage";
 import { PasswordRecoveryPage } from "./pages/PasswordRecoveryPage";
 import { SignInPage } from "./pages/SignInPage";
 import {
@@ -239,6 +241,39 @@ const inviteTeacherRoute = createRoute({
   errorComponent: RouteFailure,
 });
 
+function FeedbackDetailRoute() {
+  const { feedbackId } = feedbackDetailRoute.useParams();
+  return <FeedbackPage feedbackId={feedbackId} />;
+}
+
+const feedbackDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/feedback/$feedbackId",
+  beforeLoad: async ({ context, location }) => {
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
+  },
+  component: FeedbackDetailRoute,
+  errorComponent: RouteFailure,
+});
+
+function MaintenanceDetailRoute() {
+  const { itemId } = maintenanceDetailRoute.useParams();
+  const search = maintenanceDetailRoute.useSearch();
+  return <MaintenanceDetailPage itemId={itemId} transferId={search.transferId} />;
+}
+
+const maintenanceDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/maintenance/$itemId",
+  validateSearch: (search: Record<string, unknown>): { transferId?: string } =>
+    typeof search.transferId === "string" ? { transferId: search.transferId } : {},
+  beforeLoad: async ({ context, location }) => {
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
+  },
+  component: MaintenanceDetailRoute,
+  errorComponent: RouteFailure,
+});
+
 const fallbackRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$",
@@ -287,6 +322,8 @@ export function createAppRouter(queryClient: QueryClient, pages: AdminFeaturePag
     applicationsRoute,
     applicationDetailRoute,
     inviteTeacherRoute,
+    feedbackDetailRoute,
+    maintenanceDetailRoute,
     ...createAdminFeatureRoutes(pages),
     fallbackRoute,
   ]);

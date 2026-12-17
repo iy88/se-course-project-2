@@ -3,7 +3,7 @@ import { NavigationDrawer } from "@project2/ui/shell";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 
-export function MobileNavigation({ teacher }: { teacher: boolean }) {
+export function MobileNavigation({ teacher, signedIn }: { teacher: boolean; signedIn: boolean }) {
   const categories = useQuery({
     queryKey: ["course-categories"],
     queryFn: () => api.courses.categories(),
@@ -36,10 +36,20 @@ export function MobileNavigation({ teacher }: { teacher: boolean }) {
           <Link to="/questions" onClick={close}>
             问答
           </Link>
-          {teacher ? (
-            <Link to="/teacher" onClick={close}>
-              教师工作区
+          {signedIn ? (
+            <Link to="/feedback" onClick={close}>
+              我的反馈
             </Link>
+          ) : null}
+          {teacher ? (
+            <>
+              <Link to="/teacher" onClick={close}>
+                教师工作区
+              </Link>
+              <Link to="/maintenance" onClick={close}>
+                维护待办
+              </Link>
+            </>
           ) : null}
         </>
       )}

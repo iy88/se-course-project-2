@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import type { FeedbackInboxQuery, FeedbackInboxStage, FeedbackInboxItem } from "../api";
 import { FeedbackDetailPanel } from "../components/FeedbackDetailPanel";
 import { FeedbackInboxTable } from "../components/FeedbackInboxTable";
@@ -18,12 +19,6 @@ const fallbackOptions: readonly { value: FallbackOption; label: string }[] = [
   { value: "true", label: "仅管理员兜底" },
   { value: "false", label: "不含管理员兜底" },
 ];
-
-type Selection = {
-  feedbackId: string;
-  targetLabel: string;
-  pendingTransferRequest: FeedbackInboxItem["pendingTransferRequest"];
-};
 
 function stageField(value: FormDataEntryValue | null): FeedbackInboxStage | undefined {
   return typeof value === "string" && (stageOptions as readonly string[]).includes(value)
@@ -96,12 +91,15 @@ function FeedbackFilterForm({
   );
 }
 
-export function FeedbackPage() {
+export function FeedbackPage({ feedbackId }: { feedbackId?: string } = {}) {
+  const navigate = useNavigate();
   const [filters, setFilters] = useState<FeedbackInboxQuery>({ page: 1, size: 20 });
   const [requestRevision, setRequestRevision] = useState(0);
   const [formVersion, setFormVersion] = useState(0);
-  const [selection, setSelection] = useState<Selection>();
   const inbox = useFeedbackInbox(filters, requestRevision);
+  const selectedItem = feedbackId
+    ? inbox.data?.items.find((item) => item.feedbackId === feedbackId)
+    : undefined;
 
   const apply = (values: Pick<FeedbackInboxQuery, "stage" | "fallback">) => {
     setFilters({ ...values, page: 1, size: filters.size });
@@ -116,12 +114,9 @@ export function FeedbackPage() {
     setFormVersion((version) => version + 1);
   };
 
-  const select = (item: FeedbackInboxItem) =>
-    setSelection({
-      feedbackId: item.feedbackId,
-      targetLabel: item.targetLabel,
-      pendingTransferRequest: item.pendingTransferRequest,
-    });
+  const select = (item: FeedbackInboxItem) => {
+    void navigate({ to: "/feedback/$feedbackId", params: { feedbackId: item.feedbackId } });
+  };
 
   return (
     <div className="page-stack">
@@ -154,7 +149,7 @@ export function FeedbackPage() {
         {inbox.data && inbox.data.items.length > 0 ? (
           <FeedbackInboxTable
             page={inbox.data}
-            selectedId={selection?.feedbackId}
+            selectedId={feedbackId}
             onSelect={select}
             onPage={(page) => setFilters({ ...filters, page })}
             onSize={(size) => setFilters({ ...filters, page: 1, size })}
@@ -162,12 +157,12 @@ export function FeedbackPage() {
           />
         ) : null}
       </section>
-      {selection ? (
+      {feedbackId ? (
         <FeedbackDetailPanel
-          key={selection.feedbackId}
-          feedbackId={selection.feedbackId}
-          targetLabel={selection.targetLabel}
-          pendingTransferRequest={selection.pendingTransferRequest}
+          key={feedbackId}
+          feedbackId={feedbackId}
+          targetLabel={selectedItem?.targetLabel}
+          pendingTransferRequest={selectedItem?.pendingTransferRequest ?? null}
         />
       ) : (
         <section className="panel">
