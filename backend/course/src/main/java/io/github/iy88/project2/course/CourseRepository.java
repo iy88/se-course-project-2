@@ -229,6 +229,21 @@ class CourseRepository {
                 """, UUID.class).setParameter("accountId", accountId).getResultList();
     }
 
+    boolean identityChangeAffectsCourse(UUID courseId, UUID accountId) {
+        if (isMaintainer(courseId, accountId)) {
+            return true;
+        }
+        return !em.createQuery("""
+                SELECT i.id FROM CourseMaintenanceItemEntity i
+                WHERE i.courseId = :courseId AND i.status = 'OPEN'
+                  AND (i.assigneeId = :accountId OR EXISTS (
+                        SELECT t.id FROM CourseMaintenanceTransferEntity t
+                        WHERE t.itemId = i.id AND t.status = 'PENDING'
+                          AND (t.fromAccountId = :accountId OR t.targetAccountId = :accountId)))
+                """, UUID.class).setParameter("courseId", courseId).setParameter("accountId", accountId)
+                .setMaxResults(1).getResultList().isEmpty();
+    }
+
     List<CourseEntity> maintainedCourses(UUID accountId, String keyword) {
         var query = new StringBuilder("""
                 SELECT c FROM CourseEntity c

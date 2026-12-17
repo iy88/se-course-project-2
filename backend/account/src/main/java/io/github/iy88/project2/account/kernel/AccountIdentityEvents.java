@@ -1,28 +1,44 @@
 package io.github.iy88.project2.account.kernel;
 
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.AccountStatus;
+import io.github.iy88.project2.account.kernel.AccountIdentityChangeService.IdentityChangeView;
+import io.github.iy88.project2.account.kernel.IdentityChangeDeliveryEntity.DeliveryExecutionContext;
+import io.github.iy88.project2.core.async.message.MessageEnvelope;
+import io.github.iy88.project2.core.async.message.MessageIntent;
+import io.github.iy88.project2.core.async.message.MessageKind;
+import io.github.iy88.project2.core.async.outbox.OutboxStore;
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 @Component
 public class AccountIdentityEvents {
     private final EntityManager entities;
-    private final ApplicationEventPublisher publisher;
+    private final OutboxStore outbox;
+    private final RuntimeStateStore runtime;
+    private final AccountIdentityChangeService handoff;
 
     public AccountIdentityEvents(EntityManager entities) {
-        this(entities, null);
+        this(entities, null, null);
+    }
+
+    public AccountIdentityEvents(EntityManager entities, Object ignoredPublisher) {
+        this(entities, null, null);
     }
 
     @Autowired
-    public AccountIdentityEvents(EntityManager entities, ApplicationEventPublisher publisher) {
+    public AccountIdentityEvents(EntityManager entities, OutboxStore outbox, RuntimeStateStore runtime) {
         this.entities = entities;
-        this.publisher = publisher;
+        this.outbox = outbox;
+        this.runtime = runtime;
+        this.handoff = new AccountIdentityChangeService(entities);
     }
 
     public void statusChange(AccountEntity account, AccountEntity actor, AccountStatus from, String reason, Instant now) {
@@ -32,12 +48,54 @@ public class AccountIdentityEvents {
     }
 
     public void identityChange(AccountEntity account, String changeType, String reason, Instant now) {
-        UUID changeId = UUID.randomUUID();
-        entities.persist(new IdentityChangeEntity(changeId, account.id(), changeType, reason, now));
-        AccountEligibilityChanged.Kind kind = AccountEligibilityChanged.kindOf(changeType);
-        if (publisher != null && kind != null) {
-            // Synchronous listeners join this transaction; a listener failure rolls the change back.
-            publisher.publishEvent(new AccountEligibilityChanged(changeId, account.id(), kind, reason, now));
+        if (account == null || account.id() == null || changeType == null || !IdentityChangeContract.CHANGE_TYPES
+                .contains(changeType)) {
+            throw new IllegalArgumentException("Identity change is invalid");
         }
+        String normalizedReason = reason == null ? "" : reason.strip();
+        if (normalizedReason.isBlank()) {
+            throw new IllegalArgumentException("Identity change reason is required");
+        }
+        Instant occurredAt = now == null ? Instant.now() : now.truncatedTo(ChronoUnit.MICROS);
+        UUID changeId = UUID.randomUUID();
+        entities.persist(new IdentityChangeEntity(changeId, account.id(), changeType, normalizedReason, occurredAt));
+        for (IdentityChangeContract.Consumer consumer : IdentityChangeContract.CONSUMERS) {
+            entities.persist(new IdentityChangeDeliveryEntity(changeId, consumer.code()));
+        }
+        if (outbox != null) {
+            recordOutbox(changeId, account, changeType, normalizedReason, occurredAt);
+        }
+    }
+
+    private void recordOutbox(UUID changeId, AccountEntity account, String changeType, String reason,
+            Instant occurredAt) {
+        RuntimeStateStore state = runtime;
+        if (state == null) {
+            throw AccountLifecycleFailure.unavailable();
+        }
+        UUID epoch = state.current()
+                .filter(current -> current.gateState() == AsyncRuntimeState.GateState.OPEN)
+                .map(AsyncRuntimeState::recoveryEpoch)
+                .orElseThrow(AccountLifecycleFailure::unavailable);
+        String payloadRef = IdentityChangeContract.payloadRef(changeId);
+        for (IdentityChangeContract.Consumer consumer : IdentityChangeContract.CONSUMERS) {
+            var envelope = new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.EVENT,
+                    IdentityChangeContract.SCHEMA_VERSION, IdentityChangeContract.PRODUCER,
+                    IdentityChangeContract.SOURCE_TYPE, account.id(), account.revision(), changeId,
+                    consumer.destination(), consumer.routingKey(), IdentityChangeContract.INITIAL_DISPATCH,
+                    payloadRef, null, null);
+            String digest = IdentityChangeContract.dedupeDigest(changeId, account.id(), changeType, reason,
+                    occurredAt, consumer);
+            outbox.persist(new MessageIntent(envelope, digest, occurredAt));
+        }
+    }
+
+    public IdentityChangeView readIdentityChange(UUID changeId, String consumer) {
+        return handoff.readIdentityChange(changeId, consumer);
+    }
+
+    public boolean completeIdentityChange(UUID changeId, String consumer, DeliveryExecutionContext context,
+            Instant now) {
+        return handoff.completeIdentityChange(changeId, consumer, context, now);
     }
 }

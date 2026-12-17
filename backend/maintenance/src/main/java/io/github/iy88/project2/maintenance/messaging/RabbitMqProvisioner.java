@@ -1,5 +1,6 @@
 package io.github.iy88.project2.maintenance.messaging;
 
+import io.github.iy88.project2.account.kernel.IdentityChangeContract;
 import io.github.iy88.project2.maintenance.config.MessagingSettings;
 
 import java.io.IOException;
@@ -98,6 +99,10 @@ public final class RabbitMqProvisioner {
         bindQueue("project2.task", "project2.task.account.avatar-cleanup", "account.avatar-cleanup");
         putQueue("project2.task.notification.inbox");
         bindQueue("project2.task", "project2.task.notification.inbox", "notification.inbox");
+        for (IdentityChangeContract.Consumer consumer : IdentityChangeContract.CONSUMERS) {
+            putQueue(consumer.queue());
+            bindQueue("project2.event", consumer.queue(), consumer.routingKey());
+        }
         putPermissions(settings.publisherUsername(), NONE, ALLOWED_EXCHANGES, NONE);
         putPermissions(settings.consumerUsername(), NONE, NONE, ALLOWED_QUEUES);
     }

@@ -37,6 +37,14 @@ class FeedbackRepository {
                 .getResultList();
     }
 
+    List<UUID> findUnrepliedIdsByAssignee(UUID assigneeId) {
+        return em.createQuery("SELECT f.feedbackId FROM FeedbackEntity f WHERE f.assigneeId = :assigneeId"
+                + " AND f.stage IN :stages ORDER BY f.feedbackId", UUID.class)
+                .setParameter("assigneeId", assigneeId)
+                .setParameter("stages", List.of(FeedbackStage.PENDING, FeedbackStage.IN_PROGRESS))
+                .getResultList();
+    }
+
     Optional<FeedbackEntity> findSubmission(UUID submitterId, String idempotencyKey) {
         return em.createQuery("FROM FeedbackEntity f WHERE f.submitterId = :submitterId"
                 + " AND f.submissionIdempotencyKey = :idempotencyKey", FeedbackEntity.class)

@@ -23,6 +23,14 @@ public class IdentityChangeDeliveryKey implements Serializable {
         this.consumer = consumer;
     }
 
+    public UUID changeId() {
+        return changeId;
+    }
+
+    public String consumer() {
+        return consumer;
+    }
+
     @Override
     public boolean equals(Object other) {
         if (this == other) {

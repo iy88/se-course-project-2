@@ -178,17 +178,52 @@ public class FeedbackHandling {
             if (assigneeStillEligible(feedback, accountId)) {
                 continue;
             }
-            FeedbackViews.FeedbackAssignee previous = feedback.assignee();
-            FeedbackStage stage = feedback.stage();
-            closeTransferRequests(feedback.id(), accountId, "REASSIGNED", now);
-            feedback.clearAssignee(FeedbackSubmissions.NO_MAINTAINER, now);
-            feedbacks.addEvent(event(feedback, FeedbackEventEntity.Kind.ASSIGNED, previous, stage,
-                    FeedbackSubmissions.NO_MAINTAINER, feedback.revision(), now));
-            notifications.toAdministrators(feedback.id(), "assignment:" + feedback.revision(),
-                    NotificationEvents.FEEDBACK_ADMIN_FALLBACK, now);
+            fallbackIneligibleAssignee(feedback, accountId, now);
             changed++;
         }
         return changed;
+    }
+
+    /** Lists unfinished feedback currently assigned to the account for durable identity handoff. */
+    @Transactional(readOnly = true)
+    public List<UUID> identityChangeFeedbackIds(UUID accountId) {
+        if (accountId == null) {
+            return List.of();
+        }
+        return feedbacks.findUnrepliedIdsByAssignee(accountId);
+    }
+
+    /**
+     * Re-checks one feedback under its owning row lock. Current assignment, stage, eligibility and
+     * maintainer relationship are read inside the caller's object transaction.
+     */
+    @Transactional
+    public boolean reevaluateIdentityChangeFeedback(UUID feedbackId, UUID accountId, Instant occurredAt) {
+        if (feedbackId == null || accountId == null) {
+            return false;
+        }
+        FeedbackEntity feedback = feedbacks.findForUpdate(feedbackId).orElse(null);
+        if (feedback == null || feedback.stage() == FeedbackStage.REPLIED
+                || !accountId.equals(feedback.assigneeId())) {
+            return false;
+        }
+        Instant now = occurredAt == null ? Instant.now() : occurredAt;
+        if (assigneeStillEligible(feedback, accountId)) {
+            return false;
+        }
+        fallbackIneligibleAssignee(feedback, accountId, now);
+        return true;
+    }
+
+    private void fallbackIneligibleAssignee(FeedbackEntity feedback, UUID accountId, Instant now) {
+        FeedbackViews.FeedbackAssignee previous = feedback.assignee();
+        FeedbackStage stage = feedback.stage();
+        closeTransferRequests(feedback.id(), accountId, "REASSIGNED", now);
+        feedback.clearAssignee(FeedbackSubmissions.NO_MAINTAINER, now);
+        feedbacks.addEvent(event(feedback, FeedbackEventEntity.Kind.ASSIGNED, previous, stage,
+                FeedbackSubmissions.NO_MAINTAINER, feedback.revision(), now));
+        notifications.toAdministrators(feedback.id(), "assignment:" + feedback.revision(),
+                NotificationEvents.FEEDBACK_ADMIN_FALLBACK, now);
     }
 
     private boolean assigneeStillEligible(FeedbackEntity feedback, UUID accountId) {

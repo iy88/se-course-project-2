@@ -64,6 +64,23 @@ final class CourseMaintenanceWorkflow {
         return qualified;
     }
 
+    private Set<UUID> qualifiedMaintainerIds(UUID courseId, boolean strict) {
+        if (!strict) {
+            return qualifiedMaintainerIds(courseId);
+        }
+        CourseAccountNames names = accountNames.getIfAvailable();
+        TreeSet<UUID> qualified = new TreeSet<>();
+        if (names == null) {
+            return qualified;
+        }
+        for (CourseMaintainerEntity maintainer : repo.maintainers(courseId)) {
+            if (eligibleMaintainer(names, maintainer.accountId, true)) {
+                qualified.add(maintainer.accountId);
+            }
+        }
+        return qualified;
+    }
+
     boolean isQualifiedMaintainer(UUID courseId, UUID accountId) {
         CourseAccountNames names = accountNames.getIfAvailable();
         if (names == null) {
@@ -75,6 +92,11 @@ final class CourseMaintenanceWorkflow {
     boolean isEligibleAccount(UUID accountId) {
         CourseAccountNames names = accountNames.getIfAvailable();
         return names == null || names.eligibleMaintainer(accountId);
+    }
+
+    boolean requireEligibleAccount(UUID accountId) {
+        CourseAccountNames names = accountNames.getIfAvailable();
+        return names == null || eligibleMaintainer(names, accountId, true);
     }
 
     /** Adds the maintainer relation only when it is missing and records the C-15 event. */
@@ -180,21 +202,31 @@ final class CourseMaintenanceWorkflow {
 
     void reevaluateAfterMaintainerChange(UUID courseId, CourseSupport.Actor actor, Set<UUID> added,
             Set<UUID> removed, Instant now) {
-        reevaluate(courseId, added, now, null);
+        reevaluate(courseId, added, now, null, false);
     }
 
     /** Re-checks open items for an account whose enabled or qualification state changed. */
     void reevaluateAfterEligibilityChange(UUID courseId, UUID accountId, boolean eligible, Instant now) {
         Set<UUID> added = eligible ? Set.of(accountId) : Set.of();
-        reevaluate(courseId, added, now, accountId);
+        reevaluate(courseId, added, now, accountId, false);
     }
 
-    private void reevaluate(UUID courseId, Set<UUID> added, Instant now, UUID eligibilityAccountId) {
-        Set<UUID> qualified = qualifiedMaintainerIds(courseId);
+    /** Durable identity consumer path: query live eligibility and only converge current issues. */
+    void reevaluateAfterIdentityChange(UUID courseId, UUID accountId, String changeType, Instant now) {
+        boolean eligible = requireEligibleAccount(accountId);
+        boolean permitsGain = changeType == null || "ACCOUNT_ENABLED".equals(changeType)
+                || "QUALIFICATION_APPROVED".equals(changeType);
+        Set<UUID> added = eligible && permitsGain ? Set.of(accountId) : Set.of();
+        reevaluate(courseId, added, now, accountId, true);
+    }
+
+    private void reevaluate(UUID courseId, Set<UUID> added, Instant now, UUID eligibilityAccountId,
+            boolean strict) {
+        Set<UUID> qualified = qualifiedMaintainerIds(courseId, strict);
         for (CourseMaintenanceItemEntity item : repo.openMaintenanceItemsForCourse(courseId)) {
             boolean changed = item.assigneeId == null
                     ? reevaluateQueue(item, qualified, added, now, eligibilityAccountId)
-                    : reevaluateAssignment(item, qualified, now);
+                    : reevaluateAssignment(item, qualified, now, strict);
             if (changed) {
                 item.updatedAt = now;
                 item.revision++;
@@ -202,9 +234,10 @@ final class CourseMaintenanceWorkflow {
         }
     }
 
-    private boolean reevaluateAssignment(CourseMaintenanceItemEntity item, Set<UUID> qualified, Instant now) {
+    private boolean reevaluateAssignment(CourseMaintenanceItemEntity item, Set<UUID> qualified, Instant now,
+            boolean strict) {
         CourseMaintenanceTransferEntity pending = repo.pendingTransfer(item.id).orElse(null);
-        if (assigneeStillQualified(item.assigneeId, qualified)) {
+        if (assigneeStillQualified(item.assigneeId, qualified, strict)) {
             if (pending != null && !qualified.contains(pending.targetAccountId)) {
                 closePendingTransfer(item, pending, "TARGET_INELIGIBLE", now);
                 return true;
@@ -220,7 +253,7 @@ final class CourseMaintenanceWorkflow {
         CourseMaintenanceEventEntity event = appendEvent(item.id, repo.nextMaintenanceSeq(item.id),
                 "ASSIGNEE_INELIGIBLE", "SYSTEM", null, previous, null, null, null,
                 "ASSIGNEE_INELIGIBLE", null, null, now);
-        notifyQueue(item, event, item.disposition);
+        notifyQueue(item, event, item.disposition, "SHARED_POOL".equals(item.disposition) ? qualified : null);
         return true;
     }
 
@@ -232,7 +265,7 @@ final class CourseMaintenanceWorkflow {
             String action = "SHARED_POOL".equals(disposition) ? "RETURNED_TO_POOL" : "RETURNED_TO_ADMIN";
             CourseMaintenanceEventEntity event = appendEvent(item.id, repo.nextMaintenanceSeq(item.id),
                     action, "SYSTEM", null, null, null, null, eligibilityAccountId, action, null, null, now);
-            notifyQueue(item, event, disposition);
+            notifyQueue(item, event, disposition, "SHARED_POOL".equals(disposition) ? qualified : null);
             return true;
         }
         if (!"SHARED_POOL".equals(disposition) || added.isEmpty()) {
@@ -266,12 +299,28 @@ final class CourseMaintenanceWorkflow {
                         || "POOL_RECIPIENT_ADDED".equals(event.action));
     }
 
-    private boolean assigneeStillQualified(UUID assigneeId, Set<UUID> qualified) {
+    private boolean assigneeStillQualified(UUID assigneeId, Set<UUID> qualified, boolean strict) {
         CourseAccountNames names = accountNames.getIfAvailable();
         if (names == null) {
             return true;
         }
-        return names.administrator(assigneeId) || qualified.contains(assigneeId);
+        boolean administrator = strict
+                ? administrator(names, assigneeId, true) : names.administrator(assigneeId);
+        return administrator || qualified.contains(assigneeId);
+    }
+
+    private static boolean eligibleMaintainer(CourseAccountNames names, UUID accountId, boolean strict) {
+        if (strict && names instanceof CourseAccountEligibility accounts) {
+            return accounts.eligibleMaintainerOrUnavailable(accountId);
+        }
+        return names.eligibleMaintainer(accountId);
+    }
+
+    private static boolean administrator(CourseAccountNames names, UUID accountId, boolean strict) {
+        if (strict && names instanceof CourseAccountEligibility accounts) {
+            return accounts.administratorOrUnavailable(accountId);
+        }
+        return names.administrator(accountId);
     }
 
     private void closePendingTransfer(CourseMaintenanceItemEntity item, CourseMaintenanceTransferEntity pending,

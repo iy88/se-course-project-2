@@ -187,7 +187,9 @@ public final class SessionTestFixture implements AutoCloseable {
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_email_verification, "
                 + "public.account_security_request, public.account_security_audit TO " + role);
         owner.execute("GRANT SELECT, INSERT, UPDATE ON public.account_invitation, "
-                + "public.teacher_qualification_application, public.identity_change TO " + role);
+                + "public.teacher_qualification_application, public.identity_change, "
+                + "public.identity_change_delivery TO " + role);
+        owner.execute("GRANT SELECT, INSERT, UPDATE ON public.event_consumer_receipt TO " + role);
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_avatar_upload, "
                 + "public.account_avatar_cleanup TO " + role);
     }

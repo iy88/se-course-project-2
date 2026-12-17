@@ -97,6 +97,6 @@ public class TeacherApplications {
         var application = new TeacherApplicationEntity(teacher, null, ApplicationSource.ADMIN_CREATED, now);
         application.approveInvitation(inviter, now);
         accounts.create(application);
-        events.identityChange(teacher, "QUALIFICATION_APPROVED", "教师邀请激活", now);
+        events.identityChange(teacher, "QUALIFICATION_APPROVED", "管理员直接创建教师", now);
     }
 }

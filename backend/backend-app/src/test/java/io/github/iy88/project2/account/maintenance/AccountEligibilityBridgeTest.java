@@ -7,8 +7,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import io.github.iy88.project2.account.kernel.AccountEligibilityChanged;
-import io.github.iy88.project2.account.kernel.AccountEligibilityChanged.Kind;
 import io.github.iy88.project2.course.CourseMaintainersChanged;
 import io.github.iy88.project2.course.CourseMaintenanceService;
 import io.github.iy88.project2.feedback.FeedbackFailure;
@@ -37,19 +35,6 @@ class AccountEligibilityBridgeTest {
     }
 
     @Test
-    void accountEligibilityEventReevaluatesCourseThenFeedbackInTheSameCall() {
-        UUID accountId = UUID.randomUUID();
-        UUID changeId = UUID.randomUUID();
-
-        bridge.accountEligibilityChanged(new AccountEligibilityChanged(changeId, accountId, Kind.ACCOUNT_DISABLED,
-                "账号停用", NOW));
-
-        InOrder order = inOrder(courses, feedback);
-        order.verify(courses).reevaluateAccountEligibility(accountId, NOW);
-        order.verify(feedback).reevaluateAssigneeEligibility(accountId, NOW);
-    }
-
-    @Test
     void courseMaintainerChangeReevaluatesFeedbackForRemovedAccountsInSortedOrder() {
         UUID first = UUID.fromString("00000000-0000-4000-8000-000000000001");
         UUID second = UUID.fromString("00000000-0000-4000-8000-000000000002");
@@ -64,26 +49,24 @@ class AccountEligibilityBridgeTest {
     }
 
     @Test
-    void listenerFailurePropagatesSoTheSourceTransactionRollsBack() {
+    void c15ListenerFailureStillPropagatesSoTheSourceTransactionRollsBack() {
         UUID accountId = UUID.randomUUID();
         org.mockito.Mockito.doThrow(new FeedbackFailure(503, "FEEDBACK_UNAVAILABLE", "unavailable"))
                 .when(feedback).reevaluateAssigneeEligibility(accountId, NOW);
 
-        assertThatThrownBy(() -> bridge.accountEligibilityChanged(new AccountEligibilityChanged(UUID.randomUUID(),
-                accountId, Kind.QUALIFICATION_REJECTED, "材料不足", NOW)))
+        assertThatThrownBy(() -> bridge.courseMaintainersChanged(new CourseMaintainersChanged(UUID.randomUUID(),
+                UUID.randomUUID(), Set.of(), Set.of(accountId), NOW)))
                 .isInstanceOf(FeedbackFailure.class);
         verify(feedback).reevaluateAssigneeEligibility(accountId, NOW);
     }
 
     @Test
-    void excludedConsumersAreSkipped() {
-        AccountEligibilityBridge isolated = new AccountEligibilityBridge(provider(null), provider(null));
-        isolated.accountEligibilityChanged(new AccountEligibilityChanged(UUID.randomUUID(), UUID.randomUUID(),
-                Kind.ACCOUNT_ENABLED, "账号启用", NOW));
+    void excludedConsumerIsSkippedForC15() {
+        AccountEligibilityBridge isolated = new AccountEligibilityBridge(provider(courses), provider(null));
+        isolated.courseMaintainersChanged(new CourseMaintainersChanged(UUID.randomUUID(), UUID.randomUUID(),
+                Set.of(), Set.of(UUID.randomUUID()), NOW));
 
         verify(courses, never()).reevaluateAccountEligibility(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any());
-        verify(feedback, never()).reevaluateAssigneeEligibility(org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any());
     }
 }

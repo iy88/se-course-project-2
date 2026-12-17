@@ -59,6 +59,38 @@ public class CourseMaintenanceService extends CourseSupport {
         repo.flush();
     }
 
+    /** Lists courses whose current maintainer, assignee or pending transfer involves the account. */
+    @Transactional(readOnly = true)
+    public List<UUID> identityChangeCourseIds(UUID accountId) {
+        if (accountId == null) {
+            return List.of();
+        }
+        TreeSet<UUID> courseIds = new TreeSet<>();
+        for (CourseMaintainerEntity maintainer : repo.maintainersForAccount(accountId)) {
+            courseIds.add(maintainer.courseId);
+        }
+        courseIds.addAll(repo.openMaintenanceCourseIdsForAccount(accountId));
+        return List.copyOf(courseIds);
+    }
+
+    /**
+     * Re-checks one course under its owning row lock. Current relationship and account state are
+     * read inside the caller's object transaction so delayed deliveries converge current facts.
+     */
+    @Transactional
+    public boolean reevaluateIdentityChangeCourse(UUID courseId, UUID accountId, String changeType, Instant occurredAt) {
+        if (courseId == null || accountId == null || repo.course(courseId, true).isEmpty()) {
+            return false;
+        }
+        if (!repo.identityChangeAffectsCourse(courseId, accountId)) {
+            return false;
+        }
+        workflow.reevaluateAfterIdentityChange(courseId, accountId, changeType,
+                occurredAt == null ? Instant.now() : occurredAt);
+        repo.flush();
+        return true;
+    }
+
     @Transactional(readOnly = true)
     public CourseViews.MaintenancePage list(Actor actor, String status, String disposition, int page, int size) {
         if (!actor.admin() && !workflow.isEligibleAccount(actor.accountId())) {

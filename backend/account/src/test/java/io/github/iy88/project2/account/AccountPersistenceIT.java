@@ -240,7 +240,22 @@ class AccountPersistenceIT {
                         error -> assertThat(error.code()).isEqualTo("ADMIN_ACCOUNT_DISABLE_FORBIDDEN"));
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM public.identity_change_delivery
-                """, Integer.class)).isZero();
+                """, Integer.class)).isEqualTo(8);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM public.identity_change_delivery
+                WHERE delivery_status = 'PENDING' AND dispatch_no = 1
+                  AND execution_epoch = 0 AND attempts = 0
+                """, Integer.class)).isEqualTo(8);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM public.async_outbox
+                WHERE source_type = 'identity_change' AND kind = 'EVENT'
+                  AND destination = 'identity.changed.course' AND routing_key = 'identity.changed.course.0'
+                """, Integer.class)).isEqualTo(4);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM public.async_outbox
+                WHERE source_type = 'identity_change' AND kind = 'EVENT'
+                  AND destination = 'identity.changed.feedback' AND routing_key = 'identity.changed.feedback.0'
+                """, Integer.class)).isEqualTo(4);
         assertThat(profiles.update(student, "新昵称", enabled.revision()).displayName()).isEqualTo("新昵称");
         assertEvents(context, jdbc, student);
         assertEnrollment(context, jdbc, admin, owner, appRole);
@@ -477,7 +492,7 @@ class AccountPersistenceIT {
     private static void assertJpaBusinessAndOutboxAtomicity(AnnotationConfigApplicationContext context,
             JdbcTemplate jdbc, UUID student, UUID admin) {
         var entities = context.getBean(jakarta.persistence.EntityManager.class);
-        var events = new AccountIdentityEvents(entities);
+        var events = context.getBean(AccountIdentityEvents.class);
         var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         int statusChanges = jdbc.queryForObject("SELECT count(*) FROM public.account_status_change", Integer.class);
         int identityChanges = jdbc.queryForObject("SELECT count(*) FROM public.identity_change", Integer.class);
@@ -497,9 +512,9 @@ class AccountPersistenceIT {
                 + "WHERE account_id = ? ORDER BY occurred_at DESC LIMIT 1", String.class, student))
                 .isEqualTo("ACCOUNT_ENABLED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
-                .isEqualTo(deliveries);
+                .isEqualTo(deliveries + 2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.async_outbox", Integer.class))
-                .isEqualTo(outbox);
+                .isEqualTo(outbox + 2);
         transactions.executeWithoutResult(status -> {
             events.statusChange(entities.find(AccountEntity.class, student),
                     entities.find(AccountEntity.class, admin), AccountSessionIdentity.AccountStatus.DISABLED,
@@ -511,9 +526,9 @@ class AccountPersistenceIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change", Integer.class))
                 .isEqualTo(identityChanges + 1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
-                .isEqualTo(deliveries);
+                .isEqualTo(deliveries + 2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.async_outbox", Integer.class))
-                .isEqualTo(outbox);
+                .isEqualTo(outbox + 2);
     }
 
     private static void assertStatusReplay(AccountAdministration accounts, JdbcTemplate jdbc, UUID admin, UUID student,
@@ -538,7 +553,8 @@ class AccountPersistenceIT {
                 SELECT change_type FROM public.identity_change WHERE account_id = ?
                 """, String.class, student)).containsExactlyInAnyOrder(
                 "QUALIFICATION_REJECTED", "QUALIFICATION_APPROVED", "ACCOUNT_DISABLED", "ACCOUNT_ENABLED");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.identity_change_delivery", Integer.class))
+                .isEqualTo(8);
         verifyNoInteractions(context.getBean(AccountIdentityOutbox.class));
     }
 

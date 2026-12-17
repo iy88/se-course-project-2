@@ -3,6 +3,7 @@ package io.github.iy88.project2.course.web;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.CourseAccountNames;
+import io.github.iy88.project2.course.CourseAccountEligibility;
 import io.github.iy88.project2.course.CourseFailure;
 import java.util.Collection;
 import java.util.HashMap;
@@ -13,7 +14,7 @@ import org.springframework.stereotype.Component;
 
 /** Resolves display names and eligibility from the shared account contract. */
 @Component
-class CourseAccountNamesAdapter implements CourseAccountNames {
+class CourseAccountNamesAdapter implements CourseAccountNames, CourseAccountEligibility {
     private final ObjectProvider<AccountSessionIdentity> identities;
 
     CourseAccountNamesAdapter(ObjectProvider<AccountSessionIdentity> identities) {
@@ -68,5 +69,39 @@ class CourseAccountNamesAdapter implements CourseAccountNames {
         } catch (AccountSessionIdentity.Unavailable failure) {
             return false;
         }
+    }
+
+    @Override
+    public boolean eligibleMaintainerOrUnavailable(UUID accountId) {
+        AccountSessionIdentity identity = requireIdentity();
+        try {
+            return identity.findIdentity(accountId)
+                    .map(value -> value.accountStatus() == AccountSessionIdentity.AccountStatus.ENABLED
+                            && value.accessLevel().grants(AccessLevel.TEACHER))
+                    .orElse(false);
+        } catch (AccountSessionIdentity.Unavailable failure) {
+            throw CourseFailure.unavailable();
+        }
+    }
+
+    @Override
+    public boolean administratorOrUnavailable(UUID accountId) {
+        AccountSessionIdentity identity = requireIdentity();
+        try {
+            return identity.findIdentity(accountId)
+                    .map(value -> value.accountStatus() == AccountSessionIdentity.AccountStatus.ENABLED
+                            && value.accessLevel() == AccessLevel.ADMIN)
+                    .orElse(false);
+        } catch (AccountSessionIdentity.Unavailable failure) {
+            throw CourseFailure.unavailable();
+        }
+    }
+
+    private AccountSessionIdentity requireIdentity() {
+        AccountSessionIdentity identity = identities.getIfAvailable();
+        if (identity == null) {
+            throw CourseFailure.unavailable();
+        }
+        return identity;
     }
 }
