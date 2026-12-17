@@ -349,7 +349,6 @@ public class DefaultMaterialTextExtractorTest {
 
     private static MaterialExtractionLimits limits(long zipEntryMaxBytes, long zipTotalMaxBytes) {
         return new MaterialExtractionLimits(zipEntryMaxBytes, zipTotalMaxBytes,
-                Duration.ofSeconds(120), List.of(Duration.ofSeconds(5), Duration.ofSeconds(30),
-                Duration.ofSeconds(120)));
+                List.of(Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(120)));
     }
 }

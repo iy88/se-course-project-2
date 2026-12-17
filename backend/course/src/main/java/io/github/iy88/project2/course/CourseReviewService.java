@@ -1,46 +1,30 @@
 package io.github.iy88.project2.course;
 
-import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
-import io.github.iy88.project2.notification.ActiveAdministratorReader;
-import io.github.iy88.project2.notification.NotificationRegistration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** C-09 to C-14 review decisions, frozen candidates, retry and snapshots. */
 @Service
 public class CourseReviewService extends CourseSupport {
-    private final ObjectProvider<PublicationPort> publications;
+    private final PublicationPort publications;
     private final CourseIndexOutbox indexOutbox;
     private final CourseMaintenanceWorkflow maintenanceWorkflow;
 
-    public CourseReviewService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications,
-            CourseIndexOutbox indexOutbox) {
-        this(repo, accountNames, materials, publications, indexOutbox, null, null);
-    }
-
-    @Autowired
-    public CourseReviewService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications,
-            CourseIndexOutbox indexOutbox, ObjectProvider<NotificationRegistration> notifications,
-            ObjectProvider<ActiveAdministratorReader> administrators) {
+    public CourseReviewService(CourseRepository repo, CourseAccountNames accountNames, MaterialPorts materials,
+            PublicationPort publications, CourseIndexOutbox indexOutbox,
+            CourseMaintenanceWorkflow maintenanceWorkflow) {
         super(repo, accountNames, materials);
         this.publications = publications;
         this.indexOutbox = indexOutbox;
-        this.maintenanceWorkflow = new CourseMaintenanceWorkflow(repo, accountNames,
-                notifications == null ? null : notifications.getIfAvailable(),
-                administrators == null ? null : administrators.getIfAvailable());
+        this.maintenanceWorkflow = maintenanceWorkflow;
     }
 
     public record Submission(String type, long draftRevision, String note) { }
@@ -244,19 +228,11 @@ public class CourseReviewService extends CourseSupport {
         if (!"FAILED".equals(publication.status)) {
             throw CourseFailure.conflict("CANDIDATE_NOT_RETRYABLE", "The candidate is not a failed publication.");
         }
-        PublicationPort port = publications.getIfAvailable();
-        if (port == null) {
-            throw CourseFailure.unavailable();
-        }
-        CourseContentEntity content = repo.content(contentId).orElseThrow(() ->
-                CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
-        String digest = publication.inputDigest == null || publication.inputDigest.isBlank()
-                ? freezeDigest(content) : publication.inputDigest;
+        String digest = publication.inputDigest;
         PublicationPort.Candidate candidate = new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
                 publication.courseId, contentId, publication.publicationEpoch, digest);
-        PublicationPort.ExecutionKey execution = port.requestRetry(candidate,
+        PublicationPort.ExecutionKey execution = publications.requestRetry(candidate,
                 idempotencyKey == null || idempotencyKey.isBlank() ? UUID.randomUUID().toString() : idempotencyKey);
-        publication.inputDigest = digest;
         publication.attempt = execution.attempt();
         publication.status = "PENDING";
         publication.failureCode = null;
@@ -295,10 +271,7 @@ public class CourseReviewService extends CourseSupport {
         request.reviewerRole = actor.role();
         request.decidedAt = now;
         request.snapshotId = snapshot.id;
-        PublicationPort port = publications.getIfAvailable();
-        if (port != null) {
-            port.visibilityChanged();
-        }
+        publications.visibilityChanged();
     }
 
     private void approvePublish(Actor actor, CourseReviewRequestEntity request, CourseEntity course) {
@@ -327,7 +300,6 @@ public class CourseReviewService extends CourseSupport {
         CoursePublicationEntity publication = new CoursePublicationEntity();
         publication.contentId = candidateId;
         publication.courseId = course.id;
-        publication.candidateRevision = request.targetRevision;
         publication.expectedPublishedContentId = course.currentPublishedContentId;
         publication.publicationEpoch = course.publicationEpoch;
         publication.status = "PENDING";
@@ -525,7 +497,6 @@ public class CourseReviewService extends CourseSupport {
             row.materialNameSnapshot = materialNames(List.of(binding.materialId))
                     .getOrDefault(binding.materialId, binding.materialId.toString());
             row.materialVersionLabelSnapshot = null;
-            row.materialVersionIdSnapshot = null;
             repo.persist(row);
         }
     }

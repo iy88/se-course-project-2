@@ -15,6 +15,11 @@ CREATE TABLE public.search_index_attempt (
     expected_document_count integer CHECK (expected_document_count >= 0),
     actual_document_count integer CHECK (actual_document_count >= 0),
     verification_digest text,
+    projection_generation text,
+    projection_dimensions integer,
+    projection_rules text,
+    projection_digest text,
+    projection_document_count integer,
     failure_code text,
     outcome text CHECK (outcome IN ('VERIFIED', 'RETRYABLE_FAILURE', 'RETRIES_EXHAUSTED', 'SUPERSEDED')),
     next_attempt_at timestamptz,
@@ -27,15 +32,29 @@ CREATE TABLE public.search_index_attempt (
         OR (status = 'VERIFIED' AND model_generation IS NOT NULL AND vector_dimensions > 0
             AND index_scope IS NOT NULL AND verification_digest IS NOT NULL
             AND expected_document_count IS NOT NULL
-            AND actual_document_count = expected_document_count))
+            AND actual_document_count = expected_document_count)),
+    CONSTRAINT search_attempt_projection_pair CHECK (
+        (projection_generation IS NULL AND projection_dimensions IS NULL)
+        OR (status = 'VERIFIED' AND projection_generation IS NOT NULL
+            AND projection_dimensions IS NOT NULL AND projection_dimensions > 0)),
+    CONSTRAINT search_attempt_projection_documents CHECK (
+        (projection_rules IS NULL AND projection_digest IS NULL AND projection_document_count IS NULL)
+        OR (status = 'VERIFIED' AND projection_rules IS NOT NULL
+            AND (projection_digest IS NULL) = (projection_document_count IS NULL)
+            AND (projection_document_count IS NULL OR projection_document_count >= 0)))
 );
 
 CREATE INDEX search_index_attempt_due
     ON public.search_index_attempt (next_attempt_at, created_at)
     WHERE status IN ('PENDING', 'RETRY_WAIT');
 
-CREATE INDEX search_index_attempt_current
-    ON public.search_index_attempt (kind, subject_id, candidate_id, publication_epoch, attempt DESC);
+CREATE INDEX search_index_attempt_scope
+    ON public.search_index_attempt (index_scope, status)
+    WHERE index_scope IS NOT NULL;
+
+CREATE INDEX search_index_attempt_verified
+    ON public.search_index_attempt (kind, subject_id, candidate_id, publication_epoch, attempt DESC)
+    WHERE status = 'VERIFIED';
 
 CREATE TABLE public.search_index_retry (
     idempotency_key text PRIMARY KEY CHECK (btrim(idempotency_key) <> ''),
@@ -60,14 +79,18 @@ CREATE TABLE public.search_active_scope (
     PRIMARY KEY (subject_kind, subject_id)
 );
 
+CREATE INDEX search_active_scope_generation
+    ON public.search_active_scope (model_generation);
+
 CREATE TABLE public.search_index_cleanup (
     index_scope text PRIMARY KEY CHECK (btrim(index_scope) <> ''),
     kind text NOT NULL CHECK (kind IN ('COURSE', 'MATERIAL')),
     subject_id uuid NOT NULL,
     candidate_id uuid NOT NULL,
     publication_epoch bigint NOT NULL CHECK (publication_epoch >= 0),
-    status text NOT NULL CHECK (status IN ('PENDING', 'DONE', 'FAILED')),
+    status text NOT NULL CHECK (status IN ('PENDING', 'RUNNING', 'DONE', 'FAILED')),
     failure_code text,
+    cleanup_attempt bigint NOT NULL DEFAULT 1 CHECK (cleanup_attempt >= 1),
     next_attempt_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
@@ -77,6 +100,10 @@ CREATE INDEX search_index_cleanup_due
     ON public.search_index_cleanup (next_attempt_at, created_at)
     WHERE status IN ('PENDING', 'FAILED');
 
+CREATE INDEX search_index_cleanup_running
+    ON public.search_index_cleanup (updated_at)
+    WHERE status = 'RUNNING';
+
 CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE public.search_embedding_generation (
@@ -84,14 +111,23 @@ CREATE TABLE public.search_embedding_generation (
     model_id text NOT NULL CHECK (btrim(model_id) <> ''),
     vector_dimensions integer NOT NULL CHECK (vector_dimensions > 0),
     index_name text NOT NULL UNIQUE CHECK (index_name ~ '^[a-z0-9][a-z0-9_-]{0,199}$'),
-    generation_status text NOT NULL CHECK (generation_status IN ('PREPARED', 'ACTIVE')),
+    generation_status text NOT NULL CHECK (generation_status IN ('PREPARED', 'ACTIVE', 'RETIRED')),
     activated_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT now()
+    index_deleted_at timestamptz,
+    cleanup_after timestamptz,
+    deployment_target boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT search_embedding_generation_retired_was_active_check
+        CHECK (generation_status <> 'RETIRED' OR activated_at IS NOT NULL),
+    CONSTRAINT search_embedding_generation_deleted_is_retired_check
+        CHECK (index_deleted_at IS NULL OR generation_status = 'RETIRED')
 );
 
 CREATE UNIQUE INDEX search_embedding_generation_single_active
     ON public.search_embedding_generation (generation_status)
     WHERE generation_status = 'ACTIVE';
+CREATE UNIQUE INDEX search_embedding_generation_one_target
+    ON public.search_embedding_generation (deployment_target) WHERE deployment_target;
 
 CREATE TABLE public.search_vector_snapshot (
     kind text NOT NULL CHECK (kind IN ('COURSE', 'MATERIAL')),
@@ -107,6 +143,7 @@ CREATE TABLE public.search_vector_snapshot (
     title text NOT NULL,
     text_content text NOT NULL,
     locator jsonb NOT NULL,
+    projection_document jsonb NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (kind, subject_id, candidate_id, publication_epoch, model_generation, chunk_key),
     CHECK (vector_dims(embedding) = vector_dimensions)
@@ -129,6 +166,7 @@ CREATE TABLE public.model_attempt (
     provider_request_id text,
     error_code text,
     retry_of_call_id uuid,
+    request_key text,
     CHECK (operation <> 'EMBEDDING' OR tokens_out IS NULL),
     CHECK (operation <> 'EMBEDDING' OR retry_of_call_id IS NULL OR retry_of_call_id <> call_id)
 );
@@ -137,7 +175,11 @@ CREATE INDEX model_attempt_started
     ON public.model_attempt (started_at DESC, call_id DESC);
 
 CREATE INDEX model_attempt_model_started
-    ON public.model_attempt (provider, model, started_at DESC, call_id DESC);
+    ON public.model_attempt (model, started_at DESC, call_id DESC);
+
+CREATE INDEX model_attempt_request_key
+    ON public.model_attempt (request_key, started_at DESC, call_id DESC)
+    WHERE request_key IS NOT NULL;
 
 CREATE TABLE public.search_scope_retirement (
     index_scope text PRIMARY KEY CHECK (btrim(index_scope) <> ''),
@@ -148,30 +190,8 @@ CREATE TABLE public.search_scope_retirement (
     retired_at timestamptz NOT NULL DEFAULT now()
 );
 
-ALTER TABLE public.search_index_cleanup
-    ADD COLUMN cleanup_attempt bigint NOT NULL DEFAULT 1 CHECK (cleanup_attempt >= 1);
-
-ALTER TABLE public.search_index_cleanup
-    DROP CONSTRAINT IF EXISTS search_index_cleanup_status_check;
-ALTER TABLE public.search_index_cleanup
-    ADD CONSTRAINT search_index_cleanup_status_check
-    CHECK (status IN ('PENDING', 'RUNNING', 'DONE', 'FAILED'));
-
-CREATE INDEX search_index_cleanup_running
-    ON public.search_index_cleanup (updated_at)
-    WHERE status = 'RUNNING';
-
-ALTER TABLE public.search_embedding_generation
-    DROP CONSTRAINT search_embedding_generation_generation_status_check,
-    ADD CONSTRAINT search_embedding_generation_generation_status_check
-        CHECK (generation_status IN ('PREPARED', 'ACTIVE', 'RETIRED')),
-    ADD CONSTRAINT search_embedding_generation_retired_was_active_check
-        CHECK (generation_status <> 'RETIRED' OR activated_at IS NOT NULL);
-
-ALTER TABLE public.search_embedding_generation
-    ADD COLUMN index_deleted_at timestamptz,
-    ADD CONSTRAINT search_embedding_generation_deleted_is_retired_check
-        CHECK (index_deleted_at IS NULL OR generation_status = 'RETIRED');
+CREATE INDEX search_scope_retirement_candidate
+    ON public.search_scope_retirement (kind, subject_id, candidate_id, publication_epoch);
 
 -- A retired index can be removed out of transaction and must never be activated again.
 CREATE FUNCTION public.search_keep_generation_retired() RETURNS trigger
@@ -190,44 +210,6 @@ CREATE TRIGGER search_keep_generation_retired
     BEFORE UPDATE ON public.search_embedding_generation
     FOR EACH ROW EXECUTE FUNCTION public.search_keep_generation_retired();
 
-ALTER TABLE public.search_embedding_generation
-    ADD COLUMN cleanup_after timestamptz,
-    ADD COLUMN deployment_target boolean NOT NULL DEFAULT false;
-
-CREATE UNIQUE INDEX search_embedding_generation_one_target
-    ON public.search_embedding_generation (deployment_target) WHERE deployment_target;
-
--- Keep the complete immutable document even when a publication port stops serving an old attempt.
-ALTER TABLE public.search_vector_snapshot ADD COLUMN projection_document jsonb;
-
--- Preserve the original execution facts while exposing the last verified projection to publishers.
-ALTER TABLE public.search_index_attempt
-    ADD COLUMN projection_generation text,
-    ADD COLUMN projection_dimensions integer,
-    ADD CONSTRAINT search_attempt_projection_pair CHECK (
-        (projection_generation IS NULL AND projection_dimensions IS NULL)
-        OR (status = 'VERIFIED' AND projection_generation IS NOT NULL
-            AND projection_dimensions IS NOT NULL AND projection_dimensions > 0));
-
--- The current projection of an attempt can follow other text rules than the execution that verified it.
--- The execution facts stay unchanged; receipts and recovery describe the current projection.
-ALTER TABLE public.search_index_attempt
-    ADD COLUMN projection_rules text,
-    ADD COLUMN projection_digest text,
-    ADD COLUMN projection_document_count integer,
-    ADD CONSTRAINT search_attempt_projection_documents CHECK (
-        (projection_rules IS NULL AND projection_digest IS NULL AND projection_document_count IS NULL)
-        OR (status = 'VERIFIED' AND projection_rules IS NOT NULL
-            AND (projection_digest IS NULL) = (projection_document_count IS NULL)
-            AND (projection_document_count IS NULL OR projection_document_count >= 0)));
-
--- One index batch is identified by its candidate, model and content. A batch that is sent again can then be
--- recorded as the retry of the call that failed or ended with an unknown result.
-ALTER TABLE public.model_attempt ADD COLUMN request_key text;
-
-CREATE INDEX model_attempt_request_key
-    ON public.model_attempt (request_key, started_at DESC, call_id DESC)
-    WHERE request_key IS NOT NULL;
 
 -- A committed searchable index has one monotonic revision. Readers use it to invalidate rankings
 -- without scanning the index tables, so every visibility change advances it in its own transaction.

@@ -13,6 +13,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.notification.ActiveAdministratorReader;
 import io.github.iy88.project2.notification.NotificationRegistration;
 import java.time.Instant;
@@ -23,17 +24,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 class CourseMaintenanceIdempotencyTest {
     private static final Instant NOW = Instant.parse("2026-12-04T12:00:00Z");
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
 
     @Test
     void exactReplayReturnsOriginalResponseWithoutDuplicateActionHistoryOrNotification() {
@@ -68,8 +61,8 @@ class CourseMaintenanceIdempotencyTest {
         when(repo.maintenanceCommandReceipt(any(), any(), anyString())).thenAnswer(call ->
                 Optional.ofNullable(receipts.get(receiptKey(call.getArgument(0), call.getArgument(1),
                         call.getArgument(2)))));
-        CourseMaintenanceService service = new CourseMaintenanceService(repo, provider(names), provider(null),
-                provider(registration), provider((ActiveAdministratorReader) null));
+        CourseMaintenanceService service = new CourseMaintenanceService(repo, names, mock(MaterialPorts.class),
+                CourseTestSupport.workflow(repo, names, registration, mock(ActiveAdministratorReader.class)));
         CourseMaintenanceService.ActionInput input = new CourseMaintenanceService.ActionInput(
                 "REQUEST_TRANSFER", 1, targetId, null, null, null);
         var actor = new CourseSupport.Actor(actorId, "TEACHER", false);
@@ -126,8 +119,8 @@ class CourseMaintenanceIdempotencyTest {
         when(repo.maintenanceCommandReceipt(any(), any(), anyString())).thenAnswer(call ->
                 Optional.ofNullable(receipts.get(receiptKey(call.getArgument(0), call.getArgument(1),
                         call.getArgument(2)))));
-        CourseMaintenanceService service = new CourseMaintenanceService(repo, provider(names), provider(null),
-                provider(registration), provider((ActiveAdministratorReader) null));
+        CourseMaintenanceService service = new CourseMaintenanceService(repo, names, mock(MaterialPorts.class),
+                CourseTestSupport.workflow(repo, names, registration, mock(ActiveAdministratorReader.class)));
         var actor = new CourseSupport.Actor(actorId, "TEACHER", false);
         var claim = new CourseMaintenanceService.ActionInput("CLAIM", 1, null, null, null, null);
         service.act(actor, item.id, "shared-key", claim);
@@ -181,8 +174,8 @@ class CourseMaintenanceIdempotencyTest {
             return Optional.ofNullable(receipts.get(receiptKey(call.getArgument(0), call.getArgument(1),
                     call.getArgument(2))));
         });
-        CourseMaintenanceService service = new CourseMaintenanceService(repo, provider(names), provider(null),
-                provider((NotificationRegistration) null), provider((ActiveAdministratorReader) null));
+        CourseMaintenanceService service = new CourseMaintenanceService(repo, names, mock(MaterialPorts.class),
+                CourseTestSupport.workflow(repo, names));
         var actor = new CourseSupport.Actor(actorId, "TEACHER", false);
         var input = new CourseMaintenanceService.ActionInput("UPDATE_PROGRESS", 1, null, null, "first", null);
 
@@ -231,8 +224,8 @@ class CourseMaintenanceIdempotencyTest {
         when(repo.maintenanceCommandReceipt(any(), any(), anyString())).thenAnswer(call ->
                 Optional.ofNullable(receipts.get(receiptKey(call.getArgument(0), call.getArgument(1),
                         call.getArgument(2)))));
-        CourseMaintenanceService service = new CourseMaintenanceService(repo, provider(names), provider(null),
-                provider(registration), provider((ActiveAdministratorReader) null));
+        CourseMaintenanceService service = new CourseMaintenanceService(repo, names, mock(MaterialPorts.class),
+                CourseTestSupport.workflow(repo, names, registration, mock(ActiveAdministratorReader.class)));
         var actor = new CourseSupport.Actor(target, "TEACHER", false);
         var acceptOld = new CourseMaintenanceService.ActionInput("ACCEPT_TRANSFER", 1, null, oldTransfer.id,
                 null, null);

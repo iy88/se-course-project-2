@@ -448,8 +448,6 @@ class CourseSnapshotBindingEntity {
     String materialNameSnapshot;
     @Column(name = "material_version_label_snapshot")
     String materialVersionLabelSnapshot;
-    @Column(name = "material_version_id_snapshot")
-    UUID materialVersionIdSnapshot;
 }
 
 @Entity
@@ -460,8 +458,6 @@ class CoursePublicationEntity {
     UUID contentId;
     @Column(name = "course_id")
     UUID courseId;
-    @Column(name = "candidate_revision")
-    long candidateRevision;
     @Column(name = "expected_published_content_id")
     UUID expectedPublishedContentId;
     @Column(name = "publication_epoch")

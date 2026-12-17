@@ -35,10 +35,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 class IndexExecutorBatchRetryTest {
     private static final Instant NOW = Instant.parse("2026-12-11T01:00:00Z");
@@ -84,23 +82,17 @@ class IndexExecutorBatchRetryTest {
         assertThat(calls.sent()).filteredOn(call -> call.outcome() == ModelUsagePort.Outcome.FAILED).hasSize(1);
     }
 
-    @SuppressWarnings("unchecked")
     private IndexExecutor executor() {
         CoursePorts courses = mock(CoursePorts.class);
         when(courses.frozenForIndex(any())).thenReturn(new CoursePorts.FrozenCourse(
                 new ActiveCourseIdentity(attempt.subjectId(), attempt.candidateId(), 1), "课程", "简介", 1,
                 "sha256:input", null, IntStream.range(0, SECTIONS).mapToObj(index -> new IndexSection(
                         UUID.randomUUID(), "章" + index, UUID.randomUUID(), "节" + index, "正文 " + index)).toList()));
-        ObjectProvider<CoursePorts> source = mock(ObjectProvider.class);
-        when(source.getIfAvailable()).thenReturn(courses);
-        ObjectProvider<MaterialPorts> materials = mock(ObjectProvider.class);
-        ObjectProvider<EmbeddingService> embeddings = mock(ObjectProvider.class);
         EmbeddingAdmissionPort admission = mock(EmbeddingAdmissionPort.class);
         when(admission.acquire(any(), org.mockito.ArgumentMatchers.anyLong())).thenReturn(
                 new EmbeddingAdmissionPort.Allocated(UUID.randomUUID(), NOW, NOW.plusMillis(1_000),
                         NOW.plusMillis(2_000)));
-        when(embeddings.getIfAvailable()).thenReturn(new EmbeddingService(model, admission, calls, SETTINGS,
-                Clock.fixed(NOW, ZoneOffset.UTC)));
+        var embeddings = new EmbeddingService(model, admission, calls, SETTINGS, Clock.fixed(NOW, ZoneOffset.UTC));
         when(generations.ensure(any())).thenReturn(new IndexGeneration("gtest", "model", 3, SETTINGS.indexName(),
                 "ACTIVE"));
         when(store.isCurrentRecovery(any())).thenReturn(true);
@@ -110,7 +102,7 @@ class IndexExecutorBatchRetryTest {
                     return new SearchProjection.Manifest(documents.size(),
                             IndexDocumentBuilder.digest(documents), documents.size());
                 });
-        return new IndexExecutor(source, materials, embeddings, generations, snapshots, writer, store);
+        return new IndexExecutor(courses, mock(MaterialPorts.class), embeddings, generations, snapshots, writer, store);
     }
 
     /** Keeps what was saved per chunk, as the PostgreSQL snapshot does. */

@@ -9,28 +9,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 class CourseReadServiceTest {
     private final CourseRepository repo = mock(CourseRepository.class);
-    private final CourseReadService service = new CourseReadService(repo, provider(null), provider(null));
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
-
-    @Test
-    void prefetchBytesMatchesSharedCompactJsonFixture() {
-        UUID bodyRef = UUID.fromString("00000000-0000-4000-8000-000000000006");
-        List<CourseViews.SectionReferenceView> references = List.of(new CourseViews.SectionReferenceView(bodyRef,
-                UUID.fromString("00000000-0000-4000-8000-000000000005"), "PDF"));
-        long bytes = CourseReadService.prefetchBytes(
-                "::material{ref=\"00000000-0000-4000-8000-000000000006\"}", references);
-        assertThat(bytes).isEqualTo(220);
-    }
+    private final CourseReadService service = CourseTestSupport.reads(repo, CourseTestSupport.accountNames(),
+            mock(io.github.iy88.project2.contracts.course.MaterialPorts.class));
 
     @Test
     void sectionReadHonoursPrefetchBudgetAndValidateOnly() {

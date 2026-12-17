@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,12 +32,12 @@ public class MaterialFeedbackPorts implements FeedbackPorts.TargetEvidence, Feed
     private final MaterialReviewRepository reviews;
     private final MaterialFeedbackRevisionRepository feedbackRevisions;
     private final MaterialAccounts accounts;
-    private final ObjectProvider<CoursePorts> courses;
+    private final CoursePorts courses;
 
     public MaterialFeedbackPorts(MaterialRepository materials, MaterialVersionRepository versions,
             MaterialFileRepository files, MaterialReviewRepository reviews,
             MaterialFeedbackRevisionRepository feedbackRevisions, MaterialAccounts accounts,
-            ObjectProvider<CoursePorts> courses) {
+            CoursePorts courses) {
         this.materials = materials;
         this.versions = versions;
         this.files = files;
@@ -77,11 +76,7 @@ public class MaterialFeedbackPorts implements FeedbackPorts.TargetEvidence, Feed
     }
 
     private void requirePublicBinding(UUID materialId) {
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw MaterialFailure.unavailable("Course bindings are temporarily unavailable.");
-        }
-        CoursePorts.ActiveProjection projection = ports.activeProjection(List.of(), List.of(materialId));
+        CoursePorts.ActiveProjection projection = courses.activeProjection(List.of(), List.of(materialId));
         if (projection.sectionBindings().isEmpty()) {
             throw MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "The material is not public.");
         }

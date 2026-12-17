@@ -3,10 +3,10 @@ package io.github.iy88.project2.search.index;
 import io.github.iy88.project2.search.SearchProjection;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 
 public final class IndexWorker {
@@ -14,29 +14,22 @@ public final class IndexWorker {
     private static final int MAX_DRAIN_BATCHES = 64;
     private final IndexExecutionStore store;
     private final IndexExecutor executor;
-    private final ObjectProvider<SearchProjection> projections;
+    private final SearchProjection projections;
     private final IndexGenerationStore generations;
     private final IndexWorkScheduler scheduler;
     private final Clock clock;
     private final Object drainLock = new Object();
 
     public IndexWorker(IndexExecutionStore store, IndexExecutor executor,
-            ObjectProvider<SearchProjection> projections, IndexGenerationStore generations) {
-        this(store, executor, projections, generations, null, Clock.systemUTC());
-    }
-
-    public IndexWorker(IndexExecutionStore store, IndexExecutor executor,
-            ObjectProvider<SearchProjection> projections, IndexGenerationStore generations,
+            SearchProjection projections, IndexGenerationStore generations,
             IndexWorkScheduler scheduler, Clock clock) {
-        this.store = store;
-        this.executor = executor;
-        this.projections = projections;
-        this.generations = generations;
-        this.scheduler = scheduler;
-        this.clock = clock;
-        if (scheduler != null) {
-            scheduler.bind(this::runScheduled);
-        }
+        this.store = Objects.requireNonNull(store, "store");
+        this.executor = Objects.requireNonNull(executor, "executor");
+        this.projections = Objects.requireNonNull(projections, "projections");
+        this.generations = Objects.requireNonNull(generations, "generations");
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        scheduler.bind(this::runScheduled);
     }
 
     /** Low-frequency recovery for startup, lost wakes and failures; normal work is woken on commit. */
@@ -47,9 +40,7 @@ public final class IndexWorker {
 
     /** Signals the single tracked scheduler without running index work on the caller thread. */
     public void wake() {
-        if (scheduler != null) {
-            scheduler.wake();
-        }
+        scheduler.wake();
     }
 
     /** Synchronous drain retained for acceptance setup and tests. */
@@ -109,9 +100,6 @@ public final class IndexWorker {
     }
 
     private void scheduleNextDue(Instant cutoff, boolean progressed, boolean remaining) {
-        if (scheduler == null) {
-            return;
-        }
         try {
             if (remaining) {
                 scheduler.wake();
@@ -134,11 +122,6 @@ public final class IndexWorker {
     }
 
     private void cleanup(IndexExecutionStore.Cleanup cleanup) {
-        SearchProjection projection = projections.getIfAvailable();
-        if (projection == null) {
-            store.finishCleanup(cleanup, false, "INDEX_DEPENDENCY_UNAVAILABLE");
-            return;
-        }
         if (!store.cleanupStillSafe(cleanup)) {
             store.finishCleanup(cleanup, false, "SCOPE_STILL_ACTIVE");
             return;
@@ -158,8 +141,8 @@ public final class IndexWorker {
             var indices = new java.util.LinkedHashSet<>(generations.liveIndices());
             indices.add(indexName.get());
             for (String index : indices) {
-                if (projection.exists(index)) {
-                    projection.deleteScope(index, cleanup.scope());
+                if (projections.exists(index)) {
+                    projections.deleteScope(index, cleanup.scope());
                 }
             }
             store.finishCleanup(cleanup, true, null);

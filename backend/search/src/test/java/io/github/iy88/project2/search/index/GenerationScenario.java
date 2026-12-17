@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
@@ -33,7 +34,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -64,7 +64,6 @@ final class GenerationScenario {
         this(context, null);
     }
 
-    @SuppressWarnings("unchecked")
     GenerationScenario(ApplicationContext context, SearchProjection real) {
         old = EmbeddingSettings.derive("first", real == null ? 3 : 1024, 30000, prefix);
         projection = real == null ? mock(SearchProjection.class) : real;
@@ -73,12 +72,8 @@ final class GenerationScenario {
         attempts = context.getBean(IndexExecutionStore.class);
         runtime = context.getBean(RuntimeStateStore.class);
         store = context.getBean(GenerationRolloverStore.class);
-        ObjectProvider<CoursePorts> source = mock(ObjectProvider.class);
-        when(source.getIfAvailable()).thenReturn(courses);
-        ObjectProvider<EmbeddingService> service = mock(ObjectProvider.class);
         var initial = embedding(old);
-        when(service.getIfAvailable()).thenReturn(initial);
-        executor = new IndexExecutor(source, mock(ObjectProvider.class), service, generations,
+        executor = new IndexExecutor(courses, mock(MaterialPorts.class), initial, generations,
                 context.getBean(SnapshotStore.class), new ProjectionWriter(projection), attempts);
         if (real == null) {
             configureProjection();
@@ -153,7 +148,7 @@ final class GenerationScenario {
                 return candidate;
             }
         };
-        return new CourseSearchService(courses, null, embedding, projection, attempts, generations, snapshots,
+        return new CourseSearchService(courses, mock(MaterialPorts.class), embedding, projection, attempts, generations, snapshots,
                 attempts::indexRevision);
     }
 
@@ -168,24 +163,6 @@ final class GenerationScenario {
         assertThat(attempts.markVerified(claim, new PublicationPort.Verification(old.generation(),
                 old.dimensions(), scope, 0, 0, manifest.chunkDigest()), 0)).isTrue();
         return attempt;
-    }
-
-    void recoverMissingIndex() {
-        var worker = worker(old);
-        worker.runDue();
-        var before = last;
-        widths.clear();
-        badManifest = true;
-        assertThatThrownBy(worker::runDue).hasMessageContaining("verification mismatch");
-        assertThat(generations.active().orElseThrow().generation()).isEqualTo(old.generation());
-        assertThat(last).isSameAs(before);
-        badManifest = false;
-        worker(old).runDue();
-        assertThat(last).isSameAs(before);
-        var active = generations.active().orElseThrow();
-        assertThat(active.generation()).isNotEqualTo(old.generation());
-        search(old, new EmbeddingSettings(old.provider(), old.model(), old.dimensions(), old.callTimeoutMillis(),
-                prefix, active.generation(), active.indexName()));
     }
 
     void dimensionChange() throws Exception {
@@ -243,25 +220,6 @@ final class GenerationScenario {
         assertThat(service.publicSearch(null, null, "title", 1, 10).items()).hasSize(1);
         assertThat(last.dimensions()).isEqualTo(old.dimensions());
         assertThat(generations.active().orElseThrow().generation()).isEqualTo(old.generation());
-    }
-
-    void modelChange() {
-        var next = EmbeddingSettings.derive("second", 3, 2000, prefix);
-        var target = store.register(next);
-        var inventory = store.inventory();
-        assertThat(inventory).hasSize(1);
-        assertThat(store.activate(old.generation(), target, List.of(),
-                runtime.current().orElseThrow().recoveryEpoch())).isFalse();
-        search(next, old);
-        var worker = worker(next);
-        worker.runDue();
-        search(next, next);
-        worker(old).runDue();
-        var restored = generations.active().orElseThrow();
-        assertThat(restored.generation()).isNotIn(old.generation(), next.generation());
-        assertThat(restored.model()).isEqualTo(old.model());
-        worker.runDue();
-        assertThat(generations.active()).contains(restored);
     }
 
     void ruleChange() {

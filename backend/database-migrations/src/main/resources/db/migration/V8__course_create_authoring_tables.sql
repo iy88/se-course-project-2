@@ -213,6 +213,8 @@ CREATE UNIQUE INDEX course_review_single_open
     ON public.course_review_request (course_id) WHERE status = 'OPEN';
 CREATE INDEX course_review_queue ON public.course_review_request (status, submitted_at, id);
 CREATE INDEX course_review_course ON public.course_review_request (course_id, submitted_at DESC, id DESC);
+CREATE INDEX course_review_publication_content
+    ON public.course_review_request (publication_content_id) WHERE publication_content_id IS NOT NULL;
 
 CREATE TABLE public.course_maintenance_item (
     id uuid PRIMARY KEY,
@@ -235,7 +237,10 @@ CREATE TABLE public.course_maintenance_item (
         AND disposition IS NULL AND assignee_id IS NULL))
 );
 
-CREATE INDEX course_maintenance_item_queue ON public.course_maintenance_item (status, disposition, updated_at, id);
+CREATE INDEX course_maintenance_item_queue
+    ON public.course_maintenance_item (status, created_at DESC, id);
+CREATE INDEX course_maintenance_item_course
+    ON public.course_maintenance_item (course_id, status, created_at, id);
 
 CREATE TABLE public.course_maintenance_transfer (
     id uuid PRIMARY KEY,
@@ -294,55 +299,28 @@ CREATE TABLE public.course_snapshot_binding (
     material_id uuid NOT NULL,
     material_name_snapshot text NOT NULL,
     material_version_label_snapshot text,
-    material_version_id_snapshot uuid,
-    UNIQUE (snapshot_id, target_type, target_id, material_id)
+    UNIQUE NULLS NOT DISTINCT (snapshot_id, target_type, target_id, material_id)
 );
 
 CREATE TABLE public.course_publication (
     content_id uuid PRIMARY KEY REFERENCES public.course_content(id) ON DELETE CASCADE,
     course_id uuid NOT NULL REFERENCES public.course(id) ON DELETE CASCADE,
-    candidate_revision bigint NOT NULL CHECK (candidate_revision >= 0),
     expected_published_content_id uuid,
     publication_epoch bigint NOT NULL CHECK (publication_epoch >= 0),
-    status text NOT NULL CHECK (status IN ('PENDING', 'VERIFIED', 'FAILED', 'SUPERSEDED')),
+    status text NOT NULL
+        CHECK (status IN ('PENDING', 'VERIFIED', 'FAILED', 'SUPERSEDED', 'INVALIDATED')),
     attempt bigint NOT NULL DEFAULT 1 CHECK (attempt >= 1),
     failure_code text,
+    input_digest text NOT NULL CHECK (btrim(input_digest) <> ''),
+    index_scope text CHECK (index_scope IS NULL OR btrim(index_scope) <> ''),
+    receipt_checked_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT course_publication_verified_scope CHECK (status <> 'VERIFIED' OR index_scope IS NOT NULL)
 );
 
-CREATE INDEX course_publication_course ON public.course_publication (course_id, status, content_id);
-
--- Course publication verification scope, frozen input digest, receipt scan fairness and the
--- terminal business-conflict status. Existing rows remain valid and are skipped by cleanup when
--- their exact scope is unknown.
-
-ALTER TABLE public.course_publication
-    ADD COLUMN input_digest text CHECK (input_digest IS NULL OR btrim(input_digest) <> ''),
-    ADD COLUMN index_scope text CHECK (index_scope IS NULL OR btrim(index_scope) <> ''),
-    ADD COLUMN receipt_checked_at timestamptz,
-    ADD CONSTRAINT course_publication_scope_needs_digest
-        CHECK (index_scope IS NULL OR input_digest IS NOT NULL);
-
--- Business conflicts terminalise a candidate for resubmission; only verified index failures remain
--- FAILED and retryable. PostgreSQL names inline column checks with a suffix, so locate it first.
-DO $$
-DECLARE status_check text;
-BEGIN
-    SELECT conname INTO status_check
-    FROM pg_constraint
-    WHERE conrelid = 'public.course_publication'::regclass
-      AND contype = 'c'
-      AND pg_get_constraintdef(oid) LIKE 'CHECK ((status = ANY%';
-    IF status_check IS NOT NULL THEN
-        EXECUTE format('ALTER TABLE public.course_publication DROP CONSTRAINT %I', status_check);
-    END IF;
-END $$;
-
-ALTER TABLE public.course_publication
-    ADD CONSTRAINT course_publication_status_check
-        CHECK (status IN ('PENDING', 'VERIFIED', 'FAILED', 'SUPERSEDED', 'INVALIDATED'));
-
+CREATE INDEX course_publication_course
+    ON public.course_publication (course_id, created_at DESC, content_id DESC);
 CREATE INDEX course_publication_receipt_scan
     ON public.course_publication (receipt_checked_at ASC NULLS FIRST, created_at, content_id)
     WHERE status = 'PENDING';

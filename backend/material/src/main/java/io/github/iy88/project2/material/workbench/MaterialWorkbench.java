@@ -1,7 +1,6 @@
 package io.github.iy88.project2.material.workbench;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
-import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 import io.github.iy88.project2.material.kernel.MaterialViews;
 import io.github.iy88.project2.material.kernel.PageQuery;
@@ -17,7 +16,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,10 +24,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class MaterialWorkbench {
     private final MaterialVersionRepository versions;
     private final MaterialFileRepository files;
-    private final ObjectProvider<CoursePorts> courses;
+    private final CoursePorts courses;
 
     public MaterialWorkbench(MaterialVersionRepository versions, MaterialFileRepository files,
-            ObjectProvider<CoursePorts> courses) {
+            CoursePorts courses) {
         this.versions = versions;
         this.files = files;
         this.courses = courses;
@@ -91,11 +89,7 @@ public class MaterialWorkbench {
     @Transactional(readOnly = true)
     public MaterialViews.PickerPage picker(UUID actorId, boolean admin, UUID courseId, UUID contentId,
             long draftRevision, String keyword, PageQuery page) {
-        CoursePorts ports = courses.getIfAvailable();
-        if (ports == null) {
-            throw MaterialFailure.unavailable("Course authoring is temporarily unavailable.");
-        }
-        ports.requireDraftAccess(new CoursePorts.Subject(actorId),
+        courses.requireDraftAccess(new CoursePorts.Subject(actorId),
                 new CoursePorts.DraftAccessContext(courseId, contentId, draftRevision));
         List<Object[]> rows = files.picker(actorId, admin, keyword, page.offset(), page.size());
         long total = files.countPicker(actorId, admin, keyword);

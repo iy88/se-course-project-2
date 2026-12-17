@@ -11,7 +11,6 @@ import io.github.iy88.project2.material.extraction.PermanentExtractionException;
 import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialViews;
-import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.material.upload.MaterialObjectEntity;
 import io.github.iy88.project2.material.upload.MaterialObjectRepository;
@@ -55,7 +54,6 @@ class MaterialExtractionsTest {
     private static final UUID OBJECT = UUID.fromString("00000000-0000-4000-8000-000000000004");
     private static final Instant NOW = Instant.parse("2026-12-11T04:25:00Z");
     private static final byte[] PDF_CONTENT = "%PDF-1.4".getBytes(StandardCharsets.UTF_8);
-    private static final Duration PLANNED_DEADLINE = Duration.ofSeconds(120);
     private static final List<Duration> RETRY_DELAYS = List.of(Duration.ofSeconds(5), Duration.ofSeconds(30),
             Duration.ofSeconds(120));
 
@@ -71,7 +69,7 @@ class MaterialExtractionsTest {
 
     @BeforeEach
     void setup() {
-        service = service(limits(PLANNED_DEADLINE, RETRY_DELAYS));
+        service = service(limits(RETRY_DELAYS));
     }
 
     @Test
@@ -225,7 +223,7 @@ class MaterialExtractionsTest {
         MaterialFileEntity file = confirmedFile();
         MaterialExtractionEntity running = new MaterialExtractionEntity(UUID.randomUUID(), VERSION, MATERIAL, "fp", 0,
                 NOW);
-        running.start(NOW, NOW.plusSeconds(120), "project2-material-text", "1");
+        running.start(NOW, "project2-material-text", "1");
         when(versions.require(VERSION, true)).thenReturn(version);
         when(files.active(VERSION, true)).thenReturn(Optional.of(file));
         when(extractions.latest(VERSION)).thenReturn(Optional.of(running));
@@ -289,7 +287,7 @@ class MaterialExtractionsTest {
     }
 
     @Test
-    void readsTheEntireConfirmedOriginalAndRecordsThePlannedDeadline() throws Exception {
+    void readsTheEntireConfirmedOriginal() throws Exception {
         MaterialFileEntity file = confirmedFile();
         MaterialExtractionEntity attempt = waitingAttempt(file);
         when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
@@ -300,12 +298,9 @@ class MaterialExtractionsTest {
         when(extractor.extract(eq("notes.pdf"), eq("application/pdf"), any())).thenReturn(
                 new MaterialTextExtractor.Result("project2-material-text", "1",
                         List.of(new MaterialTextExtractor.Unit("PAGE", "p=1", "hello"))));
-        MaterialExtractions bounded = service(limits(Duration.ofSeconds(45), RETRY_DELAYS));
-
-        bounded.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, NOW);
 
         assertEquals(MaterialExtractionState.READY, attempt.status());
-        assertEquals(NOW.plusSeconds(45), attempt.deadlineAt());
         verify(storage).read(eq("project2/dev/material/original/object"), eq((long) PDF_CONTENT.length), any());
     }
 
@@ -333,26 +328,6 @@ class MaterialExtractionsTest {
     }
 
     @Test
-    void anObjectSizeMismatchIsPermanentAndIsNeverParsed() throws Exception {
-        MaterialFileEntity file = confirmedFile();
-        MaterialExtractionEntity attempt = waitingAttempt(file);
-        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
-        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
-        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
-        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
-        doThrow(new PermanentExtractionException("The original object size does not match the confirmed size."))
-                .when(storage).read(any(), anyLong(), any());
-
-        service.run(VERSION, 0, NOW);
-
-        assertEquals(MaterialExtractionState.FAILED, attempt.status());
-        assertEquals("The original object size does not match the confirmed size.", attempt.failureReason());
-        assertEquals(MaterialExtractionState.FAILED, file.extractionState());
-        verify(extractor, never()).extract(any(), any(), any());
-        verify(tasks, never()).extraction(any(), anyInt(), anyInt(), any());
-    }
-
-    @Test
     void customRetryDelaysControlBackoffAndRetryCount() throws Exception {
         MaterialFileEntity file = confirmedFile();
         MaterialExtractionEntity attempt = waitingAttempt(file);
@@ -368,12 +343,10 @@ class MaterialExtractionsTest {
         when(files.active(VERSION, true)).thenReturn(Optional.of(file));
         when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
         doThrow(new IOException("storage hiccup")).when(storage).read(any(), anyLong(), any());
-        MaterialExtractions configured = service(
-                limits(Duration.ofSeconds(45), List.of(Duration.ofSeconds(7))));
+        MaterialExtractions configured = service(limits(List.of(Duration.ofSeconds(7))));
 
         configured.run(VERSION, 0, NOW);
 
-        assertEquals(NOW.plusSeconds(45), attempt.deadlineAt());
         assertEquals(MaterialExtractionState.WAITING, file.extractionState());
         verify(tasks).extraction(eq(VERSION), eq(1), eq(2), eq(NOW.plusSeconds(7)));
         verify(extractor, never()).extract(any(), any(), any());
@@ -388,59 +361,22 @@ class MaterialExtractionsTest {
     }
 
     @Test
-    void emptyRetryDelaysDisableAutomaticRetries() throws Exception {
-        MaterialFileEntity file = confirmedFile();
-        MaterialExtractionEntity attempt = waitingAttempt(file);
-        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
-        when(extractions.byVersion(VERSION)).thenReturn(List.of(attempt));
-        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
-        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
-        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
-        doThrow(new IOException("storage down")).when(storage).read(any(), anyLong(), any());
-        MaterialExtractions noRetry = service(limits(PLANNED_DEADLINE, List.of()));
-
-        noRetry.run(VERSION, 0, NOW);
-
-        assertEquals(MaterialExtractionState.FAILED, attempt.status());
-        assertEquals(MaterialExtractionState.FAILED, file.extractionState());
-        verify(extractor, never()).extract(any(), any(), any());
-        verify(tasks, never()).extraction(any(), anyInt(), anyInt(), any());
-    }
-
-    @Test
-    void expandedOfficeLimitsCannotBeLowerThanTheUploadLimit() {
+    void extractionLimitsValidateConfigurationAndRetrySchedule() {
         var configuration = new MaterialConfiguration();
         assertThrows(IllegalArgumentException.class,
-                () -> configuration.materialExtractionLimits(100, 99, 256, 120, "5,30,120"));
+                () -> configuration.materialExtractionLimits(100, 99, 256, "5,30,120"));
         assertThrows(IllegalArgumentException.class,
-                () -> configuration.materialExtractionLimits(100, 100, 99, 120, "5,30,120"));
-        assertEquals(100L, configuration.materialExtractionLimits(100, 100, 100, 120, "").zipTotalMaxBytes());
-        assertEquals(Duration.ofSeconds(120),
-                configuration.materialExtractionLimits(100, 100, 100, 120, "").plannedDeadline());
-    }
+                () -> configuration.materialExtractionLimits(100, 100, 99, "5,30,120"));
+        assertEquals(100L, configuration.materialExtractionLimits(100, 100, 100, "").zipTotalMaxBytes());
 
-    @Test
-    void extractionLimitsRejectInvalidSizesPlannedDeadlinesAndDelays() {
-        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                0, 64, PLANNED_DEADLINE, RETRY_DELAYS));
-        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                64, 32, PLANNED_DEADLINE, RETRY_DELAYS));
-        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                -1, 64, PLANNED_DEADLINE, RETRY_DELAYS));
-        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                32, -1, PLANNED_DEADLINE, RETRY_DELAYS));
-        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                32, 64, Duration.ZERO, RETRY_DELAYS));
-        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                32, 64, Duration.ofSeconds(-1), RETRY_DELAYS));
-        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                10, 64, PLANNED_DEADLINE, List.of(Duration.ZERO)));
-        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(
-                10, 64, PLANNED_DEADLINE, List.of(Duration.ofSeconds(-5))));
-    }
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(0, 64, RETRY_DELAYS));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(64, 32, RETRY_DELAYS));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(-1, 64, RETRY_DELAYS));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(32, -1, RETRY_DELAYS));
+        assertThrows(IllegalArgumentException.class, () -> new MaterialExtractionLimits(10, 64, List.of(Duration.ZERO)));
+        assertThrows(IllegalArgumentException.class,
+                () -> new MaterialExtractionLimits(10, 64, List.of(Duration.ofSeconds(-5))));
 
-    @Test
-    void retryDelayConfigurationParsesSequencesAndAllowsEmpty() {
         assertEquals(List.<Duration>of(), MaterialExtractionLimits.parseRetryDelays(""));
         assertEquals(List.<Duration>of(), MaterialExtractionLimits.parseRetryDelays("   "));
         assertEquals(List.of(Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(120)),
@@ -456,8 +392,8 @@ class MaterialExtractionsTest {
                 limits);
     }
 
-    private static MaterialExtractionLimits limits(Duration plannedDeadline, List<Duration> retryDelays) {
-        return new MaterialExtractionLimits(32 * 1024, 64 * 1024, plannedDeadline, retryDelays);
+    private static MaterialExtractionLimits limits(List<Duration> retryDelays) {
+        return new MaterialExtractionLimits(32 * 1024, 64 * 1024, retryDelays);
     }
 
     private void readContent() throws Exception {

@@ -9,34 +9,33 @@ import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingUnavailable;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
-import io.github.iy88.project2.llm.TextEmbeddingModel;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 
 /** Executes one accepted index attempt and writes a receipt only after exact-scope verification. */
 public final class IndexExecutor {
     private static final int BATCH = 18;
-    private final ObjectProvider<CoursePorts> courses;
-    private final ObjectProvider<MaterialPorts> materials;
-    private final ObjectProvider<EmbeddingService> embeddings;
+    private final CoursePorts courses;
+    private final MaterialPorts materials;
+    private final EmbeddingService embeddings;
     private final IndexGenerationStore generations;
     private final SnapshotStore snapshots;
     private final ProjectionWriter writer;
     private final IndexExecutionStore store;
     private final IndexDocumentBuilder documents = new IndexDocumentBuilder();
 
-    public IndexExecutor(ObjectProvider<CoursePorts> courses, ObjectProvider<MaterialPorts> materials,
-            ObjectProvider<EmbeddingService> embeddings, IndexGenerationStore generations,
+    public IndexExecutor(CoursePorts courses, MaterialPorts materials, EmbeddingService embeddings,
+            IndexGenerationStore generations,
             SnapshotStore snapshots, ProjectionWriter writer, IndexExecutionStore store) {
-        this.courses = courses;
-        this.materials = materials;
-        this.embeddings = embeddings;
+        this.courses = Objects.requireNonNull(courses, "courses");
+        this.materials = Objects.requireNonNull(materials, "materials");
+        this.embeddings = Objects.requireNonNull(embeddings, "embeddings");
         this.generations = generations;
         this.snapshots = snapshots;
         this.writer = writer;
@@ -47,11 +46,7 @@ public final class IndexExecutor {
         IndexAttempt attempt = claim.attempt();
         String scope = null;
         try {
-            EmbeddingService embedding = embeddings.getIfAvailable();
-            if (embedding == null) {
-                fail(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
-                return;
-            }
+            EmbeddingService embedding = embeddings;
             IndexGeneration generation = generations.ensure(embedding.settings());
             embedding = embedding.forActiveGeneration(generation);
             var settings = embedding.settings();
@@ -143,21 +138,13 @@ public final class IndexExecutor {
 
     private List<IndexDocument> frozenDocuments(IndexAttempt attempt) {
         if (attempt.kind() == PublicationPort.Kind.COURSE) {
-            CoursePorts port = courses.getIfAvailable();
-            if (port == null) {
-                throw new SearchFailure(SearchFailure.Kind.UNAVAILABLE, "course port unavailable");
-            }
-            CoursePorts.FrozenCourse frozen = port.frozenForIndex(attempt.key());
+            CoursePorts.FrozenCourse frozen = courses.frozenForIndex(attempt.key());
             if (frozen == null) {
                 throw new IndexDocumentBuilder.InputChanged();
             }
             return documents.course(attempt, frozen);
         }
-        MaterialPorts port = materials.getIfAvailable();
-        if (port == null) {
-            throw new SearchFailure(SearchFailure.Kind.UNAVAILABLE, "material port unavailable");
-        }
-        MaterialPorts.FrozenMaterial frozen = port.frozenForIndex(attempt.key());
+        MaterialPorts.FrozenMaterial frozen = materials.frozenForIndex(attempt.key());
         if (frozen == null) {
             throw new IndexDocumentBuilder.InputChanged();
         }

@@ -81,12 +81,10 @@ public final class MaterialViews {
 
     public record PublicationRetry(UUID candidateId, long publicationEpoch, long attempt) { }
 
-    public record ExtractionImageRef(UUID fileId, String unitRef, String kind, String relationType) { }
-
     public record ExtractionBlock(UUID blockId, UUID fileId, UUID objectId, String fileName, int ordinal,
-            String unitType, String unitRef, String text, List<ExtractionImageRef> imageRefs) { }
+            String unitType, String unitRef, String text) { }
 
     public record Extraction(UUID versionId, MaterialExtractionState status, String fileSetFingerprint, int attempt,
             String extractorName, String extractorVersion, int blockCount, int charCount,
-            List<ExtractionBlock> blocks, List<String> warnings) { }
+            List<ExtractionBlock> blocks) { }
 }

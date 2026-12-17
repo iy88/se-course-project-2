@@ -22,8 +22,8 @@ final class CourseEligibility {
     private final MaterialPorts materials;
 
     CourseEligibility(CoursePorts courses, MaterialPorts materials) {
-        this.courses = courses;
-        this.materials = materials;
+        this.courses = Objects.requireNonNull(courses, "courses");
+        this.materials = Objects.requireNonNull(materials, "materials");
     }
 
     /** Online courses that pass the filters, by course id. */
@@ -38,9 +38,6 @@ final class CourseEligibility {
     }
 
     List<CoursePorts.BrowseCourse> browseAll(UUID categoryId, List<UUID> tags) {
-        if (courses == null) {
-            throw new SearchExceptions.SearchUnavailable();
-        }
         List<CoursePorts.BrowseCourse> items = new java.util.ArrayList<>();
         Set<String> seen = new HashSet<>();
         String cursor = null;
@@ -69,9 +66,6 @@ final class CourseEligibility {
     Map<UUID, MaterialPorts.ActiveMaterial> currentMaterials(List<UUID> materialIds) {
         if (materialIds.isEmpty()) {
             return Map.of();
-        }
-        if (materials == null) {
-            throw new SearchExceptions.SearchUnavailable();
         }
         List<MaterialPorts.ActiveMaterial> active;
         try {

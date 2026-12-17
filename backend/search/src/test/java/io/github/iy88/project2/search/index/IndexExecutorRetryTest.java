@@ -15,7 +15,6 @@ import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 class IndexExecutorRetryTest {
     @Test
@@ -39,24 +38,18 @@ class IndexExecutorRetryTest {
         verify(store).markExhausted(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
     }
 
-    @SuppressWarnings("unchecked")
     private static IndexExecutor executor(IndexExecutionStore store) {
         CoursePorts courses = mock(CoursePorts.class);
         when(courses.frozenForIndex(any())).thenThrow(new SearchFailure(
                 SearchFailure.Kind.UNAVAILABLE, "synthetic"));
-        ObjectProvider<CoursePorts> courseProvider = mock(ObjectProvider.class);
-        when(courseProvider.getIfAvailable()).thenReturn(courses);
-        ObjectProvider<MaterialPorts> materialProvider = mock(ObjectProvider.class);
         EmbeddingService embedding = mock(EmbeddingService.class);
         when(embedding.settings()).thenReturn(new EmbeddingSettings("dashscope", "model", 3, 1000,
                 "rag-chunks-gtest-", "gtest", "rag-chunks-gtest-gtest"));
         when(embedding.forActiveGeneration(any())).thenReturn(embedding);
-        ObjectProvider<EmbeddingService> embeddingProvider = mock(ObjectProvider.class);
-        when(embeddingProvider.getIfAvailable()).thenReturn(embedding);
         IndexGenerationStore generations = mock(IndexGenerationStore.class);
         when(generations.ensure(any())).thenReturn(new IndexGeneration("gtest", "model", 3,
                 "rag-chunks-gtest-gtest", "ACTIVE"));
-        return new IndexExecutor(courseProvider, materialProvider, embeddingProvider, generations,
+        return new IndexExecutor(courses, mock(MaterialPorts.class), embedding, generations,
                 mock(SnapshotStore.class), mock(ProjectionWriter.class), store);
     }
 

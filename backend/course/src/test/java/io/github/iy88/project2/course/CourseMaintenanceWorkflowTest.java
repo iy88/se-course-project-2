@@ -26,7 +26,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class CourseMaintenanceWorkflowTest {
     private final CourseRepository repo = mock(CourseRepository.class);
@@ -37,14 +36,7 @@ class CourseMaintenanceWorkflowTest {
     private final UUID courseId = UUID.randomUUID();
     private final Instant now = Instant.parse("2026-12-04T12:00:00Z");
     private final CourseMaintenanceWorkflow workflow =
-            new CourseMaintenanceWorkflow(repo, provider(names), notifications, administrators);
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
+            CourseTestSupport.workflow(repo, names, notifications, administrators);
 
     @BeforeEach
     void setUp() {

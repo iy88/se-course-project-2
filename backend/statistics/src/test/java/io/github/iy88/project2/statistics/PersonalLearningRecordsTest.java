@@ -33,8 +33,8 @@ class PersonalLearningRecordsTest {
     private final LearningRepository repository = mock(LearningRepository.class);
     private final LearningPorts.CourseRecordTitles courseTitles = mock(LearningPorts.CourseRecordTitles.class);
     private final LearningPorts.MaterialRecordTitles materialTitles = mock(LearningPorts.MaterialRecordTitles.class);
-    private final PersonalLearningRecords records = new PersonalLearningRecords(repository,
-            LearningVisitsTest.provider(courseTitles), LearningVisitsTest.provider(materialTitles));
+    private final PersonalLearningRecords records = new PersonalLearningRecords(repository, courseTitles,
+            materialTitles);
 
     @BeforeEach
     void emptyFacts() {

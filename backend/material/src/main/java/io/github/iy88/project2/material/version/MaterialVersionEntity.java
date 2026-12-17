@@ -175,14 +175,4 @@ public class MaterialVersionEntity {
         withdrawnAt = now;
         rowVersion++;
     }
-
-    public void refreeze(String fingerprint) {
-        fileSetFingerprint = fingerprint;
-        rowVersion++;
-    }
-
-    public void note(String note) {
-        versionNote = note;
-        rowVersion++;
-    }
 }

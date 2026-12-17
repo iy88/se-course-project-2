@@ -1,5 +1,6 @@
 package io.github.iy88.project2.statistics;
 
+import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,8 +17,8 @@ import org.junit.jupiter.api.Test;
 
 class CourseStudentCountsTest {
     private final LearningRepository repository = mock(LearningRepository.class);
-    private final CourseStudentCounts counts = new CourseStudentCounts(repository,
-            LearningVisitsTest.provider(null));
+    private final CoursePorts courses = mock(CoursePorts.class);
+    private final CourseStudentCounts counts = new CourseStudentCounts(repository, courses);
 
     @Test
     void batchCountsKeepRequestedOrderAndZeroForUnvisitedCourses() {
@@ -33,8 +34,18 @@ class CourseStudentCountsTest {
 
     @Test
     void courseCountRequiresPublishedCourse() {
-        assertThatThrownBy(() -> counts.courseCount(UUID.randomUUID()))
-                .isInstanceOfSatisfying(LearningFailure.class, failure -> assertThat(failure.status()).isEqualTo(503));
+        UUID course = UUID.randomUUID();
+        when(courses.activeProjection(List.of(course), List.of())).thenReturn(
+                new CoursePorts.ActiveProjection(List.of(), List.of(), List.of(), List.of()));
+        assertThatThrownBy(() -> counts.courseCount(course))
+                .isInstanceOfSatisfying(LearningFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
+
+        when(courses.activeProjection(List.of(course), List.of())).thenReturn(
+                new CoursePorts.ActiveProjection(List.of(new CoursePorts.ActiveCourse(course, UUID.randomUUID(), 1L,
+                        Instant.now(), null, List.of())), List.of(), List.of(), List.of()));
+        when(repository.courseStudentCount(course)).thenReturn(3L);
+        assertThat(counts.courseCount(course).items()).containsExactly(
+                new LearningViews.CourseStudentCount(course, 3L));
     }
 
     @Test

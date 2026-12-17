@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import java.time.Instant;
 import java.util.List;
@@ -15,22 +16,14 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class CourseReviewServiceTest {
     private final CourseRepository repo = mock(CourseRepository.class);
     private final CourseIndexOutbox indexOutbox = mock(CourseIndexOutbox.class);
-    private final CourseReviewService service = new CourseReviewService(repo, provider(null), provider(null),
-            provider(null), indexOutbox);
+    private final CourseReviewService service = CourseTestSupport.reviews(repo, CourseTestSupport.accountNames(),
+            mock(MaterialPorts.class), mock(PublicationPort.class), indexOutbox);
     private final CourseSupport.Actor teacher = new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false);
     private final CourseSupport.Actor admin = new CourseSupport.Actor(UUID.randomUUID(), "ADMIN", true);
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
 
     @Test
     void submitRejectsExistingOpenRequest() {
@@ -108,7 +101,7 @@ class CourseReviewServiceTest {
     }
 
     @Test
-    void approvalWritesTheCourseSearchIntentWithoutASearchProvider() {
+    void approvalWritesTheCourseSearchIntentToOutbox() {
         UUID requestId = UUID.randomUUID();
         UUID courseId = UUID.randomUUID();
         UUID draftId = UUID.randomUUID();
@@ -135,8 +128,8 @@ class CourseReviewServiceTest {
         when(repo.course(courseId, true)).thenReturn(Optional.of(course));
         when(repo.content(draftId)).thenReturn(Optional.of(candidate));
         when(repo.maintenanceItemByRequest(requestId)).thenReturn(Optional.empty());
-        var approval = new CourseReviewService(repo, provider(null), provider(null), provider(null),
-                indexOutbox);
+        var approval = CourseTestSupport.reviews(repo, CourseTestSupport.accountNames(), mock(MaterialPorts.class),
+                mock(PublicationPort.class), indexOutbox);
 
         approval.decide(admin, requestId, new CourseReviewService.Decision("APPROVE", null, null, false, null));
 
@@ -192,8 +185,8 @@ class CourseReviewServiceTest {
         when(repo.bindings(publishedId)).thenReturn(List.of());
         when(repo.maintenanceItemByRequest(requestId)).thenReturn(Optional.empty());
         PublicationPort searchPort = mock(PublicationPort.class);
-        var offline = new CourseReviewService(repo, provider(null), provider(null), provider(searchPort),
-                indexOutbox);
+        var offline = CourseTestSupport.reviews(repo, CourseTestSupport.accountNames(), mock(MaterialPorts.class),
+                searchPort, indexOutbox);
 
         offline.decide(admin, requestId, new CourseReviewService.Decision("APPROVE", null, null, false, null));
 

@@ -31,7 +31,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -57,8 +56,6 @@ class MaterialAccessTest {
     private final MaterialOpenFactRepository facts = mock(MaterialOpenFactRepository.class);
     private final MaterialOpenFeedHeadRepository feedHead = mock(MaterialOpenFeedHeadRepository.class);
     private final MaterialUploads uploads = mock(MaterialUploads.class);
-    @SuppressWarnings("unchecked")
-    private final ObjectProvider<CoursePorts> courses = mock(ObjectProvider.class);
     private final CoursePorts ports = mock(CoursePorts.class);
     private final TrackingTransactions transactions = new TrackingTransactions();
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
@@ -66,9 +63,8 @@ class MaterialAccessTest {
 
     @BeforeEach
     void setup() {
-        access = new MaterialAccess(materials, versions, files, facts, feedHead, uploads, courses, transactions,
+        access = new MaterialAccess(materials, versions, files, facts, feedHead, uploads, ports, transactions,
                 events);
-        when(courses.getIfAvailable()).thenReturn(ports);
         when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material()));
         when(materials.find(MATERIAL, true)).thenReturn(Optional.of(material()));
         when(versions.available(MATERIAL, false)).thenReturn(Optional.of(version()));
@@ -256,10 +252,6 @@ class MaterialAccessTest {
         assertEquals("MATERIAL_NOT_FOUND", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
                 null, UUID.randomUUID(), "DIRECT_LINK", null, null, null, NOW)));
 
-        when(courses.getIfAvailable()).thenReturn(null);
-        assertEquals("DEPENDENCY_UNAVAILABLE", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
-                null, null, "DIRECT_LINK", null, null, null, NOW)));
-        when(courses.getIfAvailable()).thenReturn(ports);
         when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(), List.of(),
                 List.of(), List.of()));
         assertEquals("MATERIAL_NOT_PUBLIC", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT, MATERIAL,
@@ -297,11 +289,6 @@ class MaterialAccessTest {
 
     @Test
     void referenceOpenStillRejectsUnavailableIncompatibleAndOldLogicalFile() {
-        when(courses.getIfAvailable()).thenReturn(null);
-        assertEquals("DEPENDENCY_UNAVAILABLE", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT,
-                COURSE, CONTENT, SECTION, REFERENCE, null, NOW)));
-        when(courses.getIfAvailable()).thenReturn(ports);
-
         when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(
                 new CoursePorts.SectionReference(reference().binding(), FILE, CoursePorts.DisplayMode.PDF));
         assertEquals("MATERIAL_FILE_NOT_FOUND", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT,
@@ -374,6 +361,33 @@ class MaterialAccessTest {
 
         assertEquals("MATERIAL_VERSION_SUPERSEDED", failure.code());
         verify(facts, never()).persist(any());
+    }
+
+
+    @Test
+    void replayingTheSameVisitTargetDoesNotRecordASecondFact() {
+        UUID visitId = UUID.randomUUID();
+        String digest = io.github.iy88.project2.material.extraction.MaterialExtractions.sha256(
+                MATERIAL + ":" + VERSION + ":" + FILE + ":DIRECT_LINK:null:null:null");
+        when(facts.byActorAndVisit(ACTOR, visitId, true)).thenReturn(Optional.of(new MaterialOpenFactEntity(
+                UUID.randomUUID(), visitId, ACTOR, "STUDENT", true, NOW, MATERIAL, VERSION, FILE, "DIRECT_LINK",
+                null, null, null, 1, digest)));
+
+        assertEquals(SIGNED, access.open(ACTOR, AccessLevel.STUDENT, MATERIAL, null, null, "DIRECT_LINK", null,
+                null, visitId, NOW));
+        verify(facts, never()).persist(any());
+    }
+
+    @Test
+    void aVisitThatAlreadyOpenedAnotherTargetIsRejected() {
+        UUID visitId = UUID.randomUUID();
+        when(facts.byActorAndVisit(ACTOR, visitId, true)).thenReturn(Optional.of(new MaterialOpenFactEntity(
+                UUID.randomUUID(), visitId, ACTOR, "STUDENT", true, NOW, MATERIAL, VERSION, FILE, "DIRECT_LINK",
+                null, null, null, 1, io.github.iy88.project2.material.extraction.MaterialExtractions.sha256(
+                        "another-target"))));
+
+        assertEquals("VISIT_TARGET_CONFLICT", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT,
+                MATERIAL, null, null, "DIRECT_LINK", null, null, visitId, NOW)));
     }
 
     private static String failureCode(org.junit.jupiter.api.function.Executable executable) {

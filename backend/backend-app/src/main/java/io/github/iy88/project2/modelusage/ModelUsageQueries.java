@@ -9,26 +9,24 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 /** ST-06 and ST-07 read the authoritative model attempt facts owned by the search slice. */
 @Service
 public class ModelUsageQueries {
-    private final ObjectProvider<ModelUsagePort> usage;
-    private final ObjectProvider<ModelUsagePort.DailyAnalytics> daily;
+    private final ModelUsagePort usage;
+    private final ModelUsagePort.DailyAnalytics daily;
     private final PaginationLimits limits;
 
-    public ModelUsageQueries(ObjectProvider<ModelUsagePort> usage,
-            ObjectProvider<ModelUsagePort.DailyAnalytics> daily, PaginationLimits limits) {
+    public ModelUsageQueries(ModelUsagePort usage, ModelUsagePort.DailyAnalytics daily, PaginationLimits limits) {
         this.usage = usage;
         this.daily = daily;
         this.limits = limits;
     }
 
     public ModelUsagePort.Summary summary(Window window) {
-        return port().summarize(window.filter());
+        return usage.summarize(window.filter());
     }
 
     public ModelUsagePort.SummaryWithDaily summaryWithDaily(Window window) {
@@ -37,12 +35,7 @@ public class ModelUsageQueries {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
                     "Daily usage supports at most 31 days.");
         }
-        ModelUsagePort.DailyAnalytics analytics = daily.getIfAvailable();
-        if (analytics == null) {
-            throw new ApiFailure(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_USAGE_UNAVAILABLE",
-                    "Model usage is temporarily unavailable.");
-        }
-        return analytics.summarizeWithDaily(filter);
+        return daily.summarizeWithDaily(filter);
     }
 
     /** The HTTP page and size delegate to one bounded provider read. */
@@ -56,17 +49,8 @@ public class ModelUsageQueries {
         if (offset > ModelUsagePort.MAX_PAGE_OFFSET) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Page is too deep.");
         }
-        ModelUsagePort.AttemptPage result = port().read(window.filter(), number, limit);
+        ModelUsagePort.AttemptPage result = usage.read(window.filter(), number, limit);
         return new Attempts(result.items(), number, limit, result.total(), result.hasNext(), result.asOf());
-    }
-
-    private ModelUsagePort port() {
-        ModelUsagePort value = usage.getIfAvailable();
-        if (value == null) {
-            throw new ApiFailure(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_USAGE_UNAVAILABLE",
-                    "Model usage is temporarily unavailable.");
-        }
-        return value;
     }
 
     public record Window(ModelUsagePort.Filter filter) {

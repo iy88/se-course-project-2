@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.LearningPorts;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
-import io.github.iy88.project2.search.embedding.ModelCallRepository;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.util.Arrays;
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import jakarta.persistence.EntityManager;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class SearchInfrastructureConfigurationTest {
@@ -53,8 +56,11 @@ class SearchInfrastructureConfigurationTest {
                 .withUserConfiguration(SearchInfrastructureConfiguration.class)
                 .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
                 .withBean(SearchProjection.class, () -> mock(SearchProjection.class))
-                .withBean(ModelCallRepository.class, () -> mock(ModelCallRepository.class))
+                .withBean(EntityManager.class, () -> mock(EntityManager.class))
                 .withBean(RuntimeStateStore.class, () -> mock(RuntimeStateStore.class))
+                .withBean(CoursePorts.class, () -> mock(CoursePorts.class))
+                .withBean(MaterialPorts.class, () -> mock(MaterialPorts.class))
+                .withBean(LearningPorts.CourseCounts.class, () -> mock(LearningPorts.CourseCounts.class))
                 .withBean(StatefulRedisConnection.class, () -> mock(StatefulRedisConnection.class, RETURNS_DEEP_STUBS))
                 .withPropertyValues(settings);
     }

@@ -2,7 +2,6 @@ package io.github.iy88.project2.course;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /** Wire projections for the I02-01 authoring, review and read endpoints. */
@@ -106,8 +105,7 @@ public final class CourseViews {
 
     public record CourseSectionRef(UUID sectionId, String title, int seq) { }
 
-    public record CourseMaterial(UUID materialId, String materialName, String materialType, String targetType,
-            UUID targetId) { }
+    public record CourseMaterial(UUID materialId, String materialName, String targetType, UUID targetId) { }
 
     public record AccessSummary(long studentCount) { }
 
@@ -143,7 +141,4 @@ public final class CourseViews {
 
     public record PublicationRetryAccepted(UUID candidateId, long publicationEpoch, long attempt) { }
 
-    public record PageSlice<T>(List<T> items, long total) { }
-
-    public record CourseTitles(Map<UUID, String> courses, Map<Object, String> sections) { }
 }

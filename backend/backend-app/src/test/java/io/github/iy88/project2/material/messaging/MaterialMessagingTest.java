@@ -1,6 +1,7 @@
 package io.github.iy88.project2.material.messaging;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -37,6 +38,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.mock.env.MockEnvironment;
 
 /** Material task consumption: envelope validation, idempotent receipts and cleanup. */
 class MaterialMessagingTest {
@@ -64,7 +66,7 @@ class MaterialMessagingTest {
         messaging = new MaterialMessaging(outbox, runtime, receipts, transactions, extractions, cleanups,
                 Clock.fixed(NOW, ZoneOffset.UTC), mock(CachingConnectionFactory.class),
                 mock(CachingConnectionFactory.class), Duration.ofSeconds(3),
-                new MaterialMessaging.Limits(20, 1, 1, 1, 1));
+                new MaterialMessaging.Limits(20, 1, 1, 1, 1), mock(javax.sql.DataSource.class));
     }
 
     @Test
@@ -145,6 +147,14 @@ class MaterialMessagingTest {
                 io.github.iy88.project2.contracts.course.IndexMessageCodec.DESTINATION,
                 io.github.iy88.project2.contracts.course.IndexMessageCodec.COURSE_ROUTING_KEY)),
                 anyInt(), eq(NOW));
+    }
+
+    @Test
+    void configurationRequiresRabbitBrokerSettings() {
+        var configuration = new MaterialMessagingConfiguration();
+        assertThrows(IllegalStateException.class, () -> configuration.materialMessaging(outbox, runtime, receipts,
+                mock(TransactionRunner.class), extractions, cleanups, Clock.systemUTC(), new MockEnvironment(),
+                mock(javax.sql.DataSource.class)));
     }
 
     private ReceivedMessage received(MessageEnvelope envelope) {

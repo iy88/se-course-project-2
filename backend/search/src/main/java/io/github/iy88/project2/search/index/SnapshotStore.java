@@ -60,7 +60,7 @@ public class SnapshotStore {
         return jdbc.query("""
                 SELECT projection_document FROM search_vector_snapshot
                 WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
-                  AND model_generation = ? AND input_digest = ? AND projection_document IS NOT NULL
+                  AND model_generation = ? AND input_digest = ?
                 ORDER BY chunk_key
                 """, (row, index) -> json.readValue(row.getString(1), IndexDocument.class),
                 attempt.kind().name(), attempt.subjectId(), attempt.candidateId(), attempt.publicationEpoch(),
@@ -90,7 +90,7 @@ public class SnapshotStore {
                     attempt.publicationEpoch(), generation, input.chunkKey(), attempt.inputDigest(), modelId,
                     dimensions, literal(vector), input.title(), input.text(),
                     json.writeValueAsString(input.locator()),
-                    input.document() == null ? null : json.writeValueAsString(input.document()));
+                    json.writeValueAsString(input.document()));
         }
     }
 
@@ -123,12 +123,11 @@ public class SnapshotStore {
 
     public record SnapshotInput(String chunkKey, String text, String title, Map<String, Object> locator,
             IndexDocument document) {
-        public SnapshotInput(String chunkKey, String text, String title, Map<String, Object> locator) {
-            this(chunkKey, text, title, locator, null);
-        }
-
         public SnapshotInput {
             locator = Map.copyOf(locator);
+            if (document == null) {
+                throw new IllegalArgumentException("A projected document is required");
+            }
         }
     }
 

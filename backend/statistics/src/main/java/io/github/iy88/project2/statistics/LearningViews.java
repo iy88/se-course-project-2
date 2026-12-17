@@ -1,6 +1,5 @@
 package io.github.iy88.project2.statistics;
 
-import io.github.iy88.project2.contracts.course.LearningPorts;
 
 import java.time.Instant;
 import java.util.List;
@@ -42,28 +41,12 @@ public final class LearningViews {
             Instant from, Instant to, Instant asOf, List<DailyObjectVisits> daily) {
     }
 
-    /** Snapshot of one learning aggregate. */
-    public record LearningAggregates(Instant asOf, ObjectAggregate object, long activeStudents,
-            long courseVisits, long sectionVisits, long materialVisits) {
-    }
-
-    public record ObjectAggregate(String objectType, UUID objectId, long studentsTotal, long visitsInPeriod) {
-    }
-
-    public record VisitKey(UUID accountId, UUID visitId) {
-    }
-
-    public record VisitRecord(UUID eventId, UUID accountId, UUID courseId, UUID contentId, UUID sectionId,
-            UUID visitId, LearningPorts.ActorRole actorRole, boolean countsAsStudent, Instant occurredAt) {
-    }
-
     /** ST-01 personal records assembled from access facts and provider-supplied current titles. */
-    public record PersonalRecords(List<PersonalCourse> courses, List<PersonalMaterial> uncategorizedMaterials,
-            List<Object> uncategorizedQuestions) {
+    public record PersonalRecords(List<PersonalCourse> courses, List<PersonalMaterial> uncategorizedMaterials) {
     }
 
     public record PersonalCourse(UUID courseId, String title, Instant visitedAt, List<PersonalSection> sections,
-            List<PersonalMaterialVisit> materials, List<Object> questions) {
+            List<PersonalMaterialVisit> materials) {
     }
 
     public record PersonalSection(UUID sectionId, String title, Instant visitedAt) {

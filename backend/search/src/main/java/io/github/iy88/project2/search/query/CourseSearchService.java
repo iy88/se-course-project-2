@@ -44,9 +44,9 @@ public final class CourseSearchService {
     public CourseSearchService(CoursePorts courses, MaterialPorts materials, EmbeddingService embeddings,
             SearchProjection projection, ActiveScopeReader scopes, GenerationReader generations,
             SearchSnapshotStore snapshots, LongSupplier indexRevisions) {
-        this.courses = courses;
-        this.embeddings = embeddings;
-        this.projection = projection;
+        this.courses = Objects.requireNonNull(courses, "courses");
+        this.embeddings = Objects.requireNonNull(embeddings, "embeddings");
+        this.projection = Objects.requireNonNull(projection, "projection");
         this.eligibility = new CourseEligibility(courses, materials);
         this.recall = new CourseRecall(courses, materials, scopes, eligibility);
         this.generations = generations;
@@ -57,9 +57,6 @@ public final class CourseSearchService {
     /** Empty-keyword public directory: cursor pagination, never a snapshot. */
     public PublicPage publicBrowse(UUID categoryId, List<UUID> tagIds, String cursor, int limit) {
         List<UUID> tags = SearchFingerprint.normalizeTags(tagIds);
-        if (courses == null) {
-            throw new SearchExceptions.SearchUnavailable();
-        }
         CoursePorts.BrowsePage page;
         try {
             page = courses.browse(new CoursePorts.BrowseFilter(categoryId, tags, cursor, limit));
@@ -151,9 +148,6 @@ public final class CourseSearchService {
     }
 
     private Snapshot build(SearchRequest query, String fingerprint, Version initial) {
-        if (courses == null || embeddings == null || projection == null) {
-            throw new SearchExceptions.SearchUnavailable();
-        }
         IndexGeneration generation = initial.generation();
         EmbeddingService.Result embedded = embed(generation, query.keyword());
         for (int attempt = 1; attempt <= SEARCH_ATTEMPTS; attempt++) {

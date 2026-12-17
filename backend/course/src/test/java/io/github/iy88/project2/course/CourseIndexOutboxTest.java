@@ -97,18 +97,17 @@ class CourseIndexOutboxTest {
     }
 
     @Test
-    void skipsLegacyPublicationsWithoutPersistedDigestOrScope() {
-        var legacy = new CoursePublicationEntity();
-        legacy.courseId = courseId;
-        legacy.contentId = contentId;
-        legacy.publicationEpoch = 3;
-        assertThat(outbox.recordPublishedCleanup(legacy, now)).isFalse();
-        legacy.inputDigest = "sha256:old";
-        assertThat(outbox.recordPublishedCleanup(legacy, now)).isFalse();
-        legacy.indexScope = "scope-old";
+    void recordsPublishedCleanupOnlyAfterAWorkingIndexScopeExists() {
+        var publication = new CoursePublicationEntity();
+        publication.courseId = courseId;
+        publication.contentId = contentId;
+        publication.publicationEpoch = 3;
+        publication.inputDigest = "sha256:input";
+        assertThat(outbox.recordPublishedCleanup(publication, now)).isFalse();
+        publication.indexScope = "scope-old";
         open();
         when(store.persist(any())).thenReturn(UUID.randomUUID());
-        assertThat(outbox.recordPublishedCleanup(legacy, now)).isTrue();
+        assertThat(outbox.recordPublishedCleanup(publication, now)).isTrue();
         verify(store).persist(any());
     }
 

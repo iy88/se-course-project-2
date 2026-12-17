@@ -103,8 +103,4 @@ public class LearningVisitEntity {
                 && java.util.Objects.equals(sectionId, requestedSectionId);
     }
 
-    public LearningViews.VisitRecord record() {
-        return new LearningViews.VisitRecord(eventId, accountId, courseId, contentId, sectionId, visitId,
-                actorRole, countsAsStudent, occurredAt);
-    }
 }

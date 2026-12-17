@@ -12,27 +12,20 @@ import java.time.Clock;
 import java.time.Duration;
 import javax.sql.DataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.transaction.PlatformTransactionManager;
 
-/**
- * RabbitMQ wiring for material tasks. The broker connection is created only when the deployment
- * supplies RabbitMQ settings; scans and cleanup still work through the durable database state.
- */
+/** RabbitMQ wiring for material tasks; every configured broker dependency is required at startup. */
 @Configuration(proxyBeanMethods = false)
 class MaterialMessagingConfiguration {
     @Bean
-    @ConditionalOnMissingBean(TransactionRunner.class)
     TransactionRunner materialTransactionRunner(PlatformTransactionManager transactions) {
         return new SpringTransactionRunner(transactions);
     }
 
     @Bean(destroyMethod = "close")
-    @ConditionalOnProperty(name = "RABBITMQ_HOST")
     MaterialMessaging materialMessaging(OutboxStore outbox, RuntimeStateStore runtime, ConsumerReceiptStore receipts,
             TransactionRunner transactions, MaterialExtractions extractions, MaterialCleanups cleanups, Clock clock,
             Environment environment, DataSource dataSource) {

@@ -1,9 +1,6 @@
 package io.github.iy88.project2.course;
 
 import io.github.iy88.project2.contracts.course.MaterialPorts;
-import io.github.iy88.project2.course.CourseViews.AccountSummary;
-import io.github.iy88.project2.notification.ActiveAdministratorReader;
-import io.github.iy88.project2.notification.NotificationRegistration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -14,8 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,27 +25,12 @@ public class CourseAuthoringService extends CourseSupport {
     private final CourseMaintenanceWorkflow maintenanceWorkflow;
     private final ApplicationEventPublisher events;
 
-    public CourseAuthoringService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials) {
-        this(repo, accountNames, materials, null, null, null);
-    }
-
-    public CourseAuthoringService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials, ObjectProvider<NotificationRegistration> notifications,
-            ObjectProvider<ActiveAdministratorReader> administrators) {
-        this(repo, accountNames, materials, notifications, administrators, null);
-    }
-
-    @Autowired
-    public CourseAuthoringService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials, ObjectProvider<NotificationRegistration> notifications,
-            ObjectProvider<ActiveAdministratorReader> administrators, ApplicationEventPublisher events) {
+    public CourseAuthoringService(CourseRepository repo, CourseAccountNames accountNames, MaterialPorts materials,
+            CourseMaintenanceWorkflow maintenanceWorkflow, ApplicationEventPublisher events) {
         super(repo, accountNames, materials);
         this.structureWriter = new CourseStructureWriter(repo);
         this.bindingWriter = new CourseBindingWriter(repo);
-        this.maintenanceWorkflow = new CourseMaintenanceWorkflow(repo, accountNames,
-                notifications == null ? null : notifications.getIfAvailable(),
-                administrators == null ? null : administrators.getIfAvailable());
+        this.maintenanceWorkflow = maintenanceWorkflow;
         this.events = events;
     }
 
@@ -339,8 +319,7 @@ public class CourseAuthoringService extends CourseSupport {
                     CourseFailure.notFound("DIRECTORY_NOT_FOUND", "Category not found."));
             requireDirectoryRevision(entry.directoryRevision, request.expectedDirectoryRevision());
             applyDirectoryChange(entry.status, entry.id, request, true, entry.name);
-            entry.status = request.disabled() != null && request.disabled() ? "DISABLED"
-                    : "ACTIVE".equals(entry.status) ? "ACTIVE" : "ACTIVE";
+            entry.status = request.disabled() != null && request.disabled() ? "DISABLED" : "ACTIVE";
             if (request.sortOrder() != null) {
                 entry.sortOrder = request.sortOrder();
             }
@@ -381,7 +360,7 @@ public class CourseAuthoringService extends CourseSupport {
         repo.flush();
         maintenanceWorkflow.reevaluateAfterMaintainerChange(courseId, actor, added, removed, now);
         repo.flush();
-        if (events != null && (!added.isEmpty() || !removed.isEmpty())) {
+        if (!added.isEmpty() || !removed.isEmpty()) {
             events.publishEvent(new CourseMaintainersChanged(courseId, actor.accountId(), added, removed, now));
         }
         return new CourseViews.MaintainersView(accounts(repo.maintainers(courseId)));
@@ -428,9 +407,6 @@ public class CourseAuthoringService extends CourseSupport {
                 continue;
             }
             if (!eligibleMaintainer(accountId)) {
-                if (!accountNamesAvailable()) {
-                    throw CourseFailure.unavailable();
-                }
                 throw CourseFailure.badRequest("MAINTAINER_NOT_ELIGIBLE", "The account cannot maintain courses.");
             }
             CourseMaintainerEntity maintainer = new CourseMaintainerEntity();
@@ -452,11 +428,7 @@ public class CourseAuthoringService extends CourseSupport {
             throw CourseFailure.badRequest("REFERENCE_WITHOUT_BINDING",
                     "A section reference requires a section material binding.");
         }
-        MaterialPorts ports = materials.getIfAvailable();
-        if (ports == null) {
-            throw CourseFailure.unavailable();
-        }
-        MaterialPorts.LogicalFile file = ports.resolveForDraft(new io.github.iy88.project2.contracts.course
+        MaterialPorts.LogicalFile file = materials.resolveForDraft(new io.github.iy88.project2.contracts.course
                 .CoursePorts.Subject(actor.accountId()),
                 new MaterialPorts.DraftContext(draft.courseId, draft.id, draftRevision),
                 reference.logicalFileId());

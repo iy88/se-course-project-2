@@ -16,7 +16,6 @@ import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.search.SearchProjection;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -24,7 +23,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 class IndexWorkerSchedulingTest {
     @Test
@@ -33,9 +31,6 @@ class IndexWorkerSchedulingTest {
         var executor = mock(IndexExecutor.class);
         var generations = mock(IndexGenerationStore.class);
         var projection = mock(SearchProjection.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<SearchProjection> projections = mock(ObjectProvider.class);
-        when(projections.getIfAvailable()).thenReturn(projection);
         when(generations.indexName("gtest")).thenReturn(Optional.of("index"));
         when(projection.exists("index")).thenReturn(true);
         when(store.cleanupStillSafe(any())).thenReturn(true);
@@ -56,7 +51,7 @@ class IndexWorkerSchedulingTest {
         when(store.claimCleanup()).thenReturn(cleanups.get(0),
                 cleanups.subList(1, cleanups.size()).toArray(Optional[]::new));
 
-        new IndexWorker(store, executor, projections, generations).runDue();
+        new IndexWorker(store, executor, projection, generations, mock(IndexWorkScheduler.class), Clock.systemUTC()).runDue();
 
         verify(executor, times(9)).execute(any());
         verify(projection, times(9)).deleteScope(eq("index"), anyString());
@@ -68,13 +63,12 @@ class IndexWorkerSchedulingTest {
         var store = mock(IndexExecutionStore.class);
         var executor = mock(IndexExecutor.class);
         var generations = mock(IndexGenerationStore.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<SearchProjection> projections = mock(ObjectProvider.class);
+        var projection = mock(SearchProjection.class);
         when(store.claimDue()).thenReturn(Optional.empty());
         when(store.claimCleanup()).thenReturn(Optional.empty());
         var clock = Clock.fixed(Instant.parse("2026-12-16T00:00:00Z"), java.time.ZoneOffset.UTC);
         var scheduler = mock(IndexWorkScheduler.class);
-        var worker = new IndexWorker(store, executor, projections, generations, scheduler, clock);
+        var worker = new IndexWorker(store, executor, projection, generations, scheduler, clock);
         verify(scheduler).bind(any());
         var future = clock.instant().plusSeconds(5);
         when(store.nextDueAt(any())).thenReturn(Optional.of(future));
@@ -92,10 +86,9 @@ class IndexWorkerSchedulingTest {
         var store = mock(IndexExecutionStore.class);
         var executor = mock(IndexExecutor.class);
         var generations = mock(IndexGenerationStore.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<SearchProjection> projections = mock(ObjectProvider.class);
+        var projection = mock(SearchProjection.class);
         var scheduler = mock(IndexWorkScheduler.class);
-        var worker = new IndexWorker(store, executor, projections, generations, scheduler, Clock.systemUTC());
+        var worker = new IndexWorker(store, executor, projection, generations, scheduler, Clock.systemUTC());
         worker.reconcile();
         verify(scheduler).wake();
         verifyNoInteractions(store, executor);
@@ -106,8 +99,7 @@ class IndexWorkerSchedulingTest {
         var store = mock(IndexExecutionStore.class);
         var executor = mock(IndexExecutor.class);
         var generations = mock(IndexGenerationStore.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<SearchProjection> projections = mock(ObjectProvider.class);
+        var projection = mock(SearchProjection.class);
         var calls = new AtomicInteger();
         var firstDrain = new CountDownLatch(1);
         when(store.claimDue()).thenAnswer(invocation -> {
@@ -118,7 +110,7 @@ class IndexWorkerSchedulingTest {
         when(store.claimCleanup()).thenReturn(Optional.empty());
         when(store.nextDueAt(any())).thenReturn(Optional.of(Instant.now().minusSeconds(60)));
         try (var scheduler = new IndexWorkScheduler(Clock.systemUTC())) {
-            var worker = new IndexWorker(store, executor, projections, generations, scheduler, Clock.systemUTC());
+            var worker = new IndexWorker(store, executor, projection, generations, scheduler, Clock.systemUTC());
             worker.wake();
             assertThat(firstDrain.await(5, TimeUnit.SECONDS)).isTrue();
             Thread.sleep(200);
@@ -132,8 +124,7 @@ class IndexWorkerSchedulingTest {
         var store = mock(IndexExecutionStore.class);
         var executor = mock(IndexExecutor.class);
         var generations = mock(IndexGenerationStore.class);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<SearchProjection> projections = mock(ObjectProvider.class);
+        var projection = mock(SearchProjection.class);
         var first = new AtomicBoolean(true);
         var calls = new AtomicInteger();
         var secondDrain = new CountDownLatch(1);
@@ -148,7 +139,7 @@ class IndexWorkerSchedulingTest {
         when(store.nextDueAt(any())).thenAnswer(invocation -> first.compareAndSet(true, false)
                 ? Optional.of(Instant.now().plusMillis(250)) : Optional.empty());
         try (var scheduler = new IndexWorkScheduler(Clock.systemUTC())) {
-            var worker = new IndexWorker(store, executor, projections, generations, scheduler, Clock.systemUTC());
+            var worker = new IndexWorker(store, executor, projection, generations, scheduler, Clock.systemUTC());
             worker.wake();
             assertThat(secondDrain.await(5, TimeUnit.SECONDS)).isTrue();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);

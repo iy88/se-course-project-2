@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,9 +22,9 @@ public class MaterialOpenProjector {
     private static final int PAGE_SIZE = 200;
 
     private final LearningRepository repository;
-    private final ObjectProvider<LearningPorts.MaterialOpenFacts> facts;
+    private final LearningPorts.MaterialOpenFacts facts;
 
-    public MaterialOpenProjector(LearningRepository repository, ObjectProvider<LearningPorts.MaterialOpenFacts> facts) {
+    public MaterialOpenProjector(LearningRepository repository, LearningPorts.MaterialOpenFacts facts) {
         this.repository = repository;
         this.facts = facts;
     }
@@ -35,13 +34,9 @@ public class MaterialOpenProjector {
 
     @Transactional
     public BatchResult projectNextBatch() {
-        LearningPorts.MaterialOpenFacts source = facts.getIfAvailable();
-        if (source == null) {
-            return new BatchResult(false, 0);
-        }
         MaterialOpenCheckpointEntity checkpoint = repository.lockMaterialOpenCheckpoint();
         String cursor = checkpoint.materialOpenFeedCursor();
-        LearningPorts.MaterialOpenPage page = source.readCommitted(cursor, PAGE_SIZE);
+        LearningPorts.MaterialOpenPage page = facts.readCommitted(cursor, PAGE_SIZE);
         if (page == null || page.items() == null) {
             throw new IllegalStateException("Material open facts returned an invalid page.");
         }

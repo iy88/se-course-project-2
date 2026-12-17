@@ -19,11 +19,8 @@ public class MaterialUploadTicketEntity {
     @Column(name = "issuer_id")
     private UUID issuerId;
 
-    @Column(name = "scope_kind")
-    private String scopeKind;
-
-    @Column(name = "scope_id")
-    private UUID scopeId;
+    @Column(name = "version_id")
+    private UUID versionId;
 
     @Column(name = "request_id")
     private UUID requestId;
@@ -57,8 +54,7 @@ public class MaterialUploadTicketEntity {
         this.id = id;
         this.objectId = objectId;
         this.issuerId = issuerId;
-        this.scopeKind = "MATERIAL_VERSION";
-        this.scopeId = versionId;
+        this.versionId = versionId;
         this.requestId = requestId;
         this.fileName = fileName;
         this.declaredSize = declaredSize;
@@ -81,12 +77,8 @@ public class MaterialUploadTicketEntity {
         return issuerId;
     }
 
-    public String scopeKind() {
-        return scopeKind;
-    }
-
-    public UUID scopeId() {
-        return scopeId;
+    public UUID versionId() {
+        return versionId;
     }
 
     public UUID requestId() {

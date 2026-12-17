@@ -23,15 +23,8 @@ public class MaterialOpenEntity {
     @Id
     private UUID eventId;
 
-    @Column(name = "visit_id")
-    private UUID visitId;
-
     @Column(name = "account_id")
     private UUID accountId;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "actor_role")
-    private LearningPorts.ActorRole actorRole;
 
     @Column(name = "counts_as_student")
     private boolean countsAsStudent;
@@ -42,14 +35,8 @@ public class MaterialOpenEntity {
     @Column(name = "material_id")
     private UUID materialId;
 
-    @Column(name = "material_version_id")
-    private UUID materialVersionId;
-
     @Column(name = "course_id")
     private UUID courseId;
-
-    @Column(name = "content_id")
-    private UUID contentId;
 
     @Column(name = "section_id")
     private UUID sectionId;
@@ -63,15 +50,11 @@ public class MaterialOpenEntity {
 
     public MaterialOpenEntity(LearningPorts.MaterialOpen fact) {
         this.eventId = fact.eventId();
-        this.visitId = fact.visitId();
         this.accountId = fact.actorId();
-        this.actorRole = fact.actorRoleSnapshot();
         this.countsAsStudent = fact.countsAsStudent();
         this.occurredAt = fact.occurredAt();
         this.materialId = fact.materialId();
-        this.materialVersionId = fact.materialVersionId();
         this.courseId = fact.courseId();
-        this.contentId = fact.contentId();
         this.sectionId = fact.sectionId();
         this.source = fact.source();
     }

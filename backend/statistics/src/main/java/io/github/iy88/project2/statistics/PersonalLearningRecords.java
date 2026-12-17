@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,12 +24,12 @@ public class PersonalLearningRecords {
     private static final Instant FLOOR = Instant.EPOCH;
 
     private final LearningRepository repository;
-    private final ObjectProvider<LearningPorts.CourseRecordTitles> courseTitles;
-    private final ObjectProvider<LearningPorts.MaterialRecordTitles> materialTitles;
+    private final LearningPorts.CourseRecordTitles courseTitles;
+    private final LearningPorts.MaterialRecordTitles materialTitles;
 
     public PersonalLearningRecords(LearningRepository repository,
-            ObjectProvider<LearningPorts.CourseRecordTitles> courseTitles,
-            ObjectProvider<LearningPorts.MaterialRecordTitles> materialTitles) {
+            LearningPorts.CourseRecordTitles courseTitles,
+            LearningPorts.MaterialRecordTitles materialTitles) {
         this.repository = repository;
         this.courseTitles = courseTitles;
         this.materialTitles = materialTitles;
@@ -56,7 +55,7 @@ public class PersonalLearningRecords {
         Facts facts = collect(repository.ownCourseSections(accountId, start, end),
                 repository.ownMaterialOpens(accountId, start, end));
         if (facts.isEmpty()) {
-            return new LearningViews.PersonalRecords(List.of(), List.of(), List.of());
+            return new LearningViews.PersonalRecords(List.of(), List.of());
         }
         LearningPorts.CourseTitles titles = resolveCourseTitles(accountId, facts);
         Map<UUID, String> materialTitlesById = resolveMaterialTitles(accountId, facts.materialIds);
@@ -109,7 +108,7 @@ public class PersonalLearningRecords {
                 .toList();
         uncategorized.sort(Comparator.comparing(LearningViews.PersonalMaterial::visitedAt).reversed()
                 .thenComparing(LearningViews.PersonalMaterial::materialId));
-        return new LearningViews.PersonalRecords(courses, uncategorized, List.of());
+        return new LearningViews.PersonalRecords(courses, uncategorized);
     }
 
     private static void addSections(Facts facts, LearningPorts.CourseTitles titles,
@@ -154,11 +153,7 @@ public class PersonalLearningRecords {
         if (facts.courseTimes.isEmpty() && facts.sectionTimes.isEmpty()) {
             return new LearningPorts.CourseTitles(Map.of(), Map.of());
         }
-        LearningPorts.CourseRecordTitles port = courseTitles.getIfAvailable();
-        if (port == null) {
-            throw new LearningFailure(503, "STATISTICS_UNAVAILABLE", "Learning records are temporarily unavailable.");
-        }
-        return port.readCurrentTitles(accountId, List.copyOf(facts.courseTimes.keySet()),
+        return courseTitles.readCurrentTitles(accountId, List.copyOf(facts.courseTimes.keySet()),
                 List.copyOf(facts.sectionKeys));
     }
 
@@ -166,11 +161,7 @@ public class PersonalLearningRecords {
         if (materialIds.isEmpty()) {
             return Map.of();
         }
-        LearningPorts.MaterialRecordTitles port = materialTitles.getIfAvailable();
-        if (port == null) {
-            throw new LearningFailure(503, "STATISTICS_UNAVAILABLE", "Learning records are temporarily unavailable.");
-        }
-        return port.readCurrentTitles(accountId, List.copyOf(materialIds));
+        return materialTitles.readCurrentTitles(accountId, List.copyOf(materialIds));
     }
 
     private static Instant latest(Instant left, Instant right) {
@@ -208,7 +199,7 @@ public class PersonalLearningRecords {
             materials.sort(Comparator.comparing(LearningViews.PersonalMaterialVisit::visitedAt).reversed()
                     .thenComparing(LearningViews.PersonalMaterialVisit::materialId));
             return new LearningViews.PersonalCourse(courseId, title, visitedAt, List.copyOf(sections),
-                    List.copyOf(materials), List.of());
+                    List.copyOf(materials));
         }
     }
 }

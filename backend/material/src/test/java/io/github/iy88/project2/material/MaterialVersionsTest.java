@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -49,6 +51,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.beans.factory.ObjectProvider;
 
 /** Authoring, version, submission, withdrawal and management rules of the material slice. */
@@ -222,7 +225,7 @@ class MaterialVersionsTest {
         when(feedbackRevisions.byCandidate(VERSION)).thenReturn(Optional.empty());
         when(feedbackRevisions.nextSubmissionOrder(FEEDBACK, MATERIAL)).thenReturn(1);
         when(extractions.latest(VERSION)).thenReturn(null);
-        when(feedbackScope.getIfAvailable()).thenReturn(scope);
+        doReturn(scope).when(feedbackScope).getObject();
         when(scope.allowsMaterial(FEEDBACK, MATERIAL)).thenReturn(true);
 
         MaterialViews.Version submitted = service.submit(ACTOR, false, VERSION, FEEDBACK, NOW);
@@ -232,12 +235,13 @@ class MaterialVersionsTest {
 
         MaterialVersionEntity second = version(MaterialVersionStatus.EDITING);
         when(versions.require(VERSION, true)).thenReturn(second);
-        when(feedbackScope.getIfAvailable()).thenReturn(null);
+        doThrow(new NoSuchBeanDefinitionException(FeedbackPorts.FeedbackScope.class))
+                .when(feedbackScope).getObject();
         MaterialFailure unavailable = assertThrows(MaterialFailure.class,
                 () -> service.submit(ACTOR, false, VERSION, FEEDBACK, NOW));
         assertEquals("DEPENDENCY_UNAVAILABLE", unavailable.code());
 
-        when(feedbackScope.getIfAvailable()).thenReturn(scope);
+        doReturn(scope).when(feedbackScope).getObject();
         when(scope.allowsMaterial(FEEDBACK, MATERIAL)).thenReturn(false);
         assertEquals("FEEDBACK_MATERIAL_NOT_ASSOCIATED", assertThrows(MaterialFailure.class,
                 () -> service.submit(ACTOR, false, VERSION, FEEDBACK, NOW)).code());
@@ -320,7 +324,7 @@ class MaterialVersionsTest {
         verify(uploads).previewUrl(VERSION, FILE, NOW);
 
         when(extractions.view(VERSION)).thenReturn(new MaterialViews.Extraction(VERSION,
-                MaterialExtractionState.WAITING, null, 0, null, null, 0, 0, List.of(), List.of()));
+                MaterialExtractionState.WAITING, null, 0, null, null, 0, 0, List.of()));
         assertEquals(VERSION, service.extraction(ACTOR, false, MATERIAL, VERSION).versionId());
         assertEquals(VERSION, service.extractionFor(VERSION).versionId());
         assertEquals("MATERIAL_VERSION_NOT_FOUND", assertThrows(MaterialFailure.class,

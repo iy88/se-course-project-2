@@ -30,7 +30,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -47,7 +46,8 @@ class LearningHttpTest {
     void setUp() {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
-        ModelUsageQueries queries = new ModelUsageQueries(provider(null), provider((ModelUsagePort.DailyAnalytics) null), new PaginationLimits(100));
+        ModelUsageQueries queries = new ModelUsageQueries(mock(ModelUsagePort.class),
+                mock(ModelUsagePort.DailyAnalytics.class), new PaginationLimits(100));
         mvc = MockMvcBuilders.standaloneSetup(new LearningController(visits, counts, mock(PersonalLearningRecords.class)),
                         new ModelUsageController(queries))
                 .setControllerAdvice(new LearningErrorAdvice(), new ApiErrorAdvice())
@@ -87,14 +87,6 @@ class LearningHttpTest {
     }
 
     @Test
-    void missingModelUsageDependencyIsUnavailable() throws Exception {
-        mvc.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
-                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("MODEL_USAGE_UNAVAILABLE"));
-    }
-
-    @Test
     void modelUsageSummaryIsProjectedForAdministrators() throws Exception {
         var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0);
         var summary = new ModelUsagePort.Summary(java.time.Instant.parse("2026-12-08T00:00:00Z"), totals,
@@ -104,7 +96,7 @@ class LearningHttpTest {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         var custom = MockMvcBuilders
-                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider(port), provider((ModelUsagePort.DailyAnalytics) null), new PaginationLimits(100))))
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(port, mock(ModelUsagePort.DailyAnalytics.class), new PaginationLimits(100))))
                 .setControllerAdvice(new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
@@ -124,7 +116,7 @@ class LearningHttpTest {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         var custom = MockMvcBuilders
-                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider(port), provider((ModelUsagePort.DailyAnalytics) null),
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(port, mock(ModelUsagePort.DailyAnalytics.class),
                         new PaginationLimits(100))))
                 .setControllerAdvice(new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
@@ -156,8 +148,7 @@ class LearningHttpTest {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         var custom = MockMvcBuilders
-                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider((ModelUsagePort) null),
-                        provider(analytics), new PaginationLimits(100))))
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(mock(ModelUsagePort.class), analytics, new PaginationLimits(100))))
                 .setControllerAdvice(new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
@@ -174,8 +165,7 @@ class LearningHttpTest {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         var custom = MockMvcBuilders
-                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(provider((ModelUsagePort) null),
-                        provider(analytics), new PaginationLimits(100))))
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(mock(ModelUsagePort.class), analytics, new PaginationLimits(100))))
                 .setControllerAdvice(new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBeanProvider(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
@@ -201,10 +191,5 @@ class LearningHttpTest {
         return new Cookie(SessionAccess.SESSION_COOKIE, token);
     }
 
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T port) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(port);
-        return provider;
-    }
+
 }

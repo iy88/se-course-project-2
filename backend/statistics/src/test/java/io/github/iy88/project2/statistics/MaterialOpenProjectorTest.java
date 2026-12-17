@@ -8,7 +8,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.LearningPorts;
@@ -19,20 +18,11 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class MaterialOpenProjectorTest {
     private final LearningRepository repository = mock(LearningRepository.class);
     private final MaterialOpenCheckpointEntity checkpoint = mock(MaterialOpenCheckpointEntity.class);
     private final LearningPorts.MaterialOpenFacts facts = mock(LearningPorts.MaterialOpenFacts.class);
-
-    @Test
-    void missingOptionalProviderIsANoOp() {
-        var projector = new MaterialOpenProjector(repository, provider(null));
-
-        assertThat(projector.projectNextBatch()).isEqualTo(new MaterialOpenProjector.BatchResult(false, 0));
-        verifyNoInteractions(repository);
-    }
 
     @Test
     void emptyPagePreservesThePersistedCursor() {
@@ -90,7 +80,7 @@ class MaterialOpenProjectorTest {
     }
 
     private MaterialOpenProjector projector() {
-        return new MaterialOpenProjector(repository, provider(facts));
+        return new MaterialOpenProjector(repository, facts);
     }
 
     private static LearningPorts.MaterialOpen materialOpen() {
@@ -99,10 +89,5 @@ class MaterialOpenProjectorTest {
                 UUID.randomUUID(), LearningPorts.MaterialSource.DIRECT_LINK, null, null, null);
     }
 
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
+
 }

@@ -25,7 +25,6 @@ import io.github.iy88.project2.material.version.MaterialVersions;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,14 +43,14 @@ public class MaterialReviews {
     private final MaterialExtractionRepository extractions;
     private final MaterialVersions materialVersions;
     private final MaterialChangeLogRepository changes;
-    private final ObjectProvider<PublicationPort> publications;
+    private final PublicationPort publications;
     private final MaterialObjectRepository objects;
     private final MaterialTasks tasks;
 
     public MaterialReviews(MaterialRepository materials, MaterialVersionRepository versions,
             MaterialFileRepository files, MaterialReviewRepository reviews,
             MaterialExtractionRepository extractions, MaterialVersions materialVersions,
-            MaterialChangeLogRepository changes, ObjectProvider<PublicationPort> publications,
+            MaterialChangeLogRepository changes, PublicationPort publications,
             MaterialObjectRepository objects, MaterialTasks tasks) {
         this.materials = materials;
         this.versions = versions;
@@ -132,10 +131,6 @@ public class MaterialReviews {
         MaterialEntity material = materials.require(materialId, true);
         MaterialVersionEntity version = versions.require(versionId, true);
         requireRetryableStatus(version);
-        PublicationPort port = publications.getIfAvailable();
-        if (port == null) {
-            throw MaterialFailure.unavailable("Publication indexing is temporarily unavailable.");
-        }
         String fingerprint = requireFingerprint(version);
         if (!eligibleForActivation(version)) {
             throw MaterialFailure.conflict("CANDIDATE_INVALIDATED",
@@ -144,7 +139,7 @@ public class MaterialReviews {
         long publicationEpoch = material.sourceRevision() + 1;
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(), version.id(),
                 publicationEpoch, fingerprint);
-        PublicationPort.ExecutionKey key = port.requestRetry(candidate,
+        PublicationPort.ExecutionKey key = publications.requestRetry(candidate,
                 idempotencyKey == null || idempotencyKey.isBlank()
                         ? UUID.randomUUID().toString() : idempotencyKey);
         if (key == null || !candidate.equals(key.candidate()) || key.attempt() < 1) {
@@ -221,14 +216,10 @@ public class MaterialReviews {
         UUID materialId = versions.materialIdOf(versionId);
         MaterialEntity material = materials.require(materialId, true);
         MaterialVersionEntity version = versions.require(versionId, true);
-        PublicationPort port = publications.getIfAvailable();
-        if (port == null || !pendingApproval(material, version)) {
+        if (!pendingApproval(material, version)) {
             return false;
         }
-        String fingerprint = version.fileSetFingerprint();
-        if (fingerprint == null || fingerprint.isBlank()) {
-            return false;
-        }
+        String fingerprint = requireFingerprint(version);
         long publicationEpoch = material.sourceRevision() + 1;
         if (expectedCandidate != null
                 && (!expectedCandidate.subjectId().equals(material.id())
@@ -240,9 +231,10 @@ public class MaterialReviews {
                 : new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(), version.id(),
                         publicationEpoch, fingerprint);
         PublicationPort.Receipt receipt = expectedAttempt == null
-                ? port.lockLatestReceipt(candidate).orElse(null)
-                : port.lockCurrentReceipt(new PublicationPort.ExecutionKey(candidate, expectedAttempt)).orElse(null);
-        return applyReceipt(material, version, candidate, receipt, expectedAttempt, port, now);
+                ? publications.lockLatestReceipt(candidate).orElse(null)
+                : publications.lockCurrentReceipt(new PublicationPort.ExecutionKey(candidate, expectedAttempt))
+                        .orElse(null);
+        return applyReceipt(material, version, candidate, receipt, expectedAttempt, publications, now);
     }
 
     private boolean applyReceipt(MaterialEntity material, MaterialVersionEntity version,
@@ -335,10 +327,7 @@ public class MaterialReviews {
         if (publishedVersion.status() != MaterialVersionStatus.AVAILABLE) {
             return;
         }
-        String fingerprint = publishedVersion.fileSetFingerprint();
-        if (fingerprint == null || fingerprint.isBlank()) {
-            return;
-        }
+        String fingerprint = requireFingerprint(publishedVersion);
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(),
                 publishedVersion.id(), publishedEpoch, fingerprint);
         port.lockLatestReceipt(candidate).ifPresent(receipt -> enqueueIndexCleanup(candidate, receipt, now));

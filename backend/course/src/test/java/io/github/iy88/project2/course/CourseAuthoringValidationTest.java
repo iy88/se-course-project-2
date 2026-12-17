@@ -17,25 +17,16 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 class CourseAuthoringValidationTest {
     private final CourseRepository repo = mock(CourseRepository.class);
     private final CourseAccountNames names = mock(CourseAccountNames.class);
     private final MaterialPorts materials = mock(MaterialPorts.class);
-    private final CourseAuthoringService service =
-            new CourseAuthoringService(repo, provider(names), provider(materials));
+    private final CourseAuthoringService service = CourseTestSupport.authoring(repo, names, materials);
     private final CourseSupport.Actor teacher = new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false);
     private final UUID courseId = UUID.randomUUID();
     private final UUID contentId = UUID.randomUUID();
     private final UUID sectionId = UUID.randomUUID();
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
 
     @BeforeEach
     void setUp() {
@@ -171,18 +162,13 @@ class CourseAuthoringValidationTest {
     }
 
     @Test
-    void saveSectionBodyRequiresMaterialPortAndMatchingBinding() {
+    void saveSectionBodyRequiresAMatchingBinding() {
         UUID refId = UUID.randomUUID();
         UUID fileId = UUID.randomUUID();
         CourseBindingEntity binding = binding(contentId, "SECTION", sectionId, UUID.randomUUID());
         when(repo.bindings(contentId, "SECTION", sectionId)).thenReturn(List.of(binding));
         String body = "::material{ref=\"" + refId + "\"}";
         List<CourseAuthoringService.ReferenceInput> references = List.of(ref(refId, fileId, "PDF"));
-        assertThatThrownBy(() -> new CourseAuthoringService(repo, provider(names), provider(null))
-                .saveSectionBody(teacher, courseId, sectionId,
-                        new CourseAuthoringService.BodyRequest(1, body, references)))
-                .isInstanceOfSatisfying(CourseFailure.class,
-                        failure -> assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));
         when(materials.resolveForDraft(any(), any(), eq(fileId))).thenReturn(new MaterialPorts.LogicalFile(
                 UUID.randomUUID(), fileId, "a.pdf", "application/pdf"));
         assertBodyFailure(body, references, "REFERENCE_BINDING_MISMATCH");

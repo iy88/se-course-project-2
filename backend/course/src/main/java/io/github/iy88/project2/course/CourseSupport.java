@@ -11,8 +11,8 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 
 /** Shared course-slice checks, account projections and hashing helpers. */
 public abstract class CourseSupport {
@@ -21,39 +21,31 @@ public abstract class CourseSupport {
     static final String OPEN = "OPEN";
 
     final CourseRepository repo;
-    private final ObjectProvider<CourseAccountNames> accountNames;
-    final ObjectProvider<MaterialPorts> materials;
+    final CourseAccountNames accountNames;
+    final MaterialPorts materials;
 
-    CourseSupport(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials) {
-        this.repo = repo;
-        this.accountNames = accountNames;
-        this.materials = materials;
+    CourseSupport(CourseRepository repo, CourseAccountNames accountNames, MaterialPorts materials) {
+        this.repo = Objects.requireNonNull(repo, "repo");
+        this.accountNames = Objects.requireNonNull(accountNames, "accountNames");
+        this.materials = Objects.requireNonNull(materials, "materials");
     }
 
     public record Actor(UUID accountId, String role, boolean admin) {
     }
 
     boolean eligibleMaintainer(UUID accountId) {
-        CourseAccountNames names = accountNames.getIfAvailable();
-        return names != null && names.eligibleMaintainer(accountId);
-    }
-
-    boolean accountNamesAvailable() {
-        return accountNames.getIfAvailable() != null;
+        return accountNames.eligibleMaintainer(accountId);
     }
 
     boolean administrator(UUID accountId) {
-        CourseAccountNames names = accountNames.getIfAvailable();
-        return names != null && names.administrator(accountId);
+        return accountNames.administrator(accountId);
     }
 
     Map<UUID, String> displayNames(Collection<UUID> ids) {
-        CourseAccountNames names = accountNames.getIfAvailable();
-        if (names == null || ids.isEmpty()) {
+        if (ids.isEmpty()) {
             return Map.of();
         }
-        return names.displayNames(ids);
+        return accountNames.displayNames(ids);
     }
 
     AccountSummary account(UUID accountId) {
@@ -75,12 +67,11 @@ public abstract class CourseSupport {
     }
 
     Map<UUID, String> materialNames(Collection<UUID> materialIds) {
-        MaterialPorts ports = materials.getIfAvailable();
-        if (ports == null || materialIds.isEmpty()) {
+        if (materialIds.isEmpty()) {
             return Map.of();
         }
         Map<UUID, String> result = new HashMap<>();
-        for (MaterialPorts.ActiveMaterial material : ports.activeProjection(List.copyOf(materialIds))) {
+        for (MaterialPorts.ActiveMaterial material : materials.activeProjection(List.copyOf(materialIds))) {
             result.put(material.materialId(), material.name());
         }
         return result;

@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 class DefaultMaterialTextExtractorEdgeTest {
     private static final String MISMATCH = "Material content type does not match the declared file type.";
     private static final MaterialExtractionLimits LIMITS = new MaterialExtractionLimits(
-            8192, 16384, Duration.ofSeconds(120), List.of(Duration.ofSeconds(5)));
+            8192, 16384, List.of(Duration.ofSeconds(5)));
     private final MaterialTextExtractor extractor = new DefaultMaterialTextExtractor(LIMITS);
 
     @Test

@@ -117,7 +117,7 @@ public class MaterialExtractions {
         MaterialExtractionEntity extraction = extractions.latest(versionId).orElse(null);
         if (extraction == null) {
             return new MaterialViews.Extraction(versionId, MaterialExtractionState.WAITING, null, 0, null, null,
-                    0, 0, List.of(), List.of());
+                    0, 0, List.of());
         }
         boolean currentSource = currentSource(versionId, extraction);
         MaterialExtractionState state = extraction.status() == MaterialExtractionState.READY && !currentSource
@@ -127,13 +127,13 @@ public class MaterialExtractions {
             for (MaterialExtractionBlockEntity block : blocks.byExtraction(extraction.id())) {
                 views.add(new MaterialViews.ExtractionBlock(blockId(extraction.id(), block.ordinal()),
                         block.fileId(), block.objectId(), fileName(block.fileId()), block.ordinal(),
-                        block.unitType(), block.unitRef(), block.text(), List.of()));
+                        block.unitType(), block.unitRef(), block.text()));
             }
         }
         return new MaterialViews.Extraction(versionId, state,
                 extraction.sourceFileSetFingerprint(), extraction.attempt(), extraction.extractorName(),
                 extraction.extractorVersion(), extraction.blockCount() == null ? 0 : extraction.blockCount(),
-                extraction.charCount() == null ? 0 : extraction.charCount(), views, List.of());
+                extraction.charCount() == null ? 0 : extraction.charCount(), views);
     }
 
     private boolean currentSource(UUID versionId, MaterialExtractionEntity extraction) {
@@ -161,9 +161,7 @@ public class MaterialExtractions {
         if (!extraction.sourceFileSetFingerprint().equals(fingerprint(file))) {
             return;
         }
-        // Record the planned deadline only; this does not cancel threads or connections and does
-        // not interrupt the parser, so it is not an execution guard.
-        extraction.start(now, now.plus(limits.plannedDeadline()), "project2-material-text", "1");
+        extraction.start(now, "project2-material-text", "1");
         try {
             byte[] content = read(file);
             if (content == null) {

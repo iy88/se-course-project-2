@@ -18,7 +18,7 @@ class CourseDiscoveryServiceTest {
     @Test
     void listsOnlyCategoriesThatHaveAnActiveCourse() {
         var courses = new FakeCourses(List.of(entry("A", BASE, CATEGORY), entry("B", BASE.plusSeconds(1), null)));
-        var categories = new CourseDiscoveryService(courses, null).categories();
+        var categories = new CourseDiscoveryService(courses, emptyCounts()).categories();
         assertThat(categories.items()).extracting(SearchDtos.CourseCategory::categoryId).containsExactly(CATEGORY);
         assertThat(categories.items().getFirst().name()).isEqualTo("计算机");
     }
@@ -28,7 +28,7 @@ class CourseDiscoveryServiceTest {
         var late = entry("late", BASE.plusSeconds(5), CATEGORY);
         var earlyA = entry("early-a", BASE, CATEGORY);
         var earlyB = entry("early-b", BASE, CATEGORY);
-        var page = new CourseDiscoveryService(new FakeCourses(List.of(late, earlyB, earlyA)), null)
+        var page = new CourseDiscoveryService(new FakeCourses(List.of(late, earlyB, earlyA)), emptyCounts())
                 .discover(CATEGORY, 2);
         assertThat(page.items()).extracting(SearchDtos.CourseDiscoveryItem::name)
                 .containsExactly("late", "early-a");
@@ -49,14 +49,13 @@ class CourseDiscoveryServiceTest {
     }
 
     @Test
-    void hidesTheNumberWhenStatisticsFail() {
+    void failsWhenStatisticsAreUnavailable() {
         var course = entry("A", BASE, CATEGORY);
         LearningPorts.CourseCounts counts = ids -> {
             throw new IllegalStateException("statistics unavailable");
         };
-        var page = new CourseDiscoveryService(new FakeCourses(List.of(course)), counts)
-                .discover(CATEGORY, 5);
-        assertThat(page.items().getFirst().accessSummary()).isNull();
+        assertThatThrownBy(() -> new CourseDiscoveryService(new FakeCourses(List.of(course)), counts)
+                .discover(CATEGORY, 5)).isInstanceOf(SearchExceptions.DiscoveryUnavailable.class);
     }
 
     @Test
@@ -67,8 +66,12 @@ class CourseDiscoveryServiceTest {
                 throw new IllegalStateException("database unavailable");
             }
         };
-        assertThatThrownBy(() -> new CourseDiscoveryService(courses, null).discover(CATEGORY, 4))
+        assertThatThrownBy(() -> new CourseDiscoveryService(courses, emptyCounts()).discover(CATEGORY, 4))
                 .isInstanceOf(SearchExceptions.DiscoveryUnavailable.class);
+    }
+
+    private static LearningPorts.CourseCounts emptyCounts() {
+        return ids -> new LearningPorts.Counts(Instant.now(), List.of());
     }
 
     private static Entry entry(String name, Instant firstPublishedAt, UUID categoryId) {

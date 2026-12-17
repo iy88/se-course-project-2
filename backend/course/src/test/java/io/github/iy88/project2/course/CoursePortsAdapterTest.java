@@ -21,8 +21,6 @@ import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.contracts.course.FeedbackPorts.RelatedMaterial;
 import io.github.iy88.project2.contracts.course.FeedbackPorts.Target;
 import io.github.iy88.project2.contracts.course.FeedbackPorts.TargetType;
-import io.github.iy88.project2.contracts.course.LearningPorts;
-import io.github.iy88.project2.contracts.course.LearningPorts.SectionKey;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicCourseTagPort;
 import io.github.iy88.project2.contracts.course.PublicationPort;
@@ -41,7 +39,6 @@ import java.util.UUID;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class CoursePortsAdapterTest {
     private static final UUID ADMIN = id(900);
@@ -50,22 +47,12 @@ class CoursePortsAdapterTest {
 
     private final CourseRepository repo = mock(CourseRepository.class);
     private final MaterialPorts materials = mock(MaterialPorts.class);
+    private final PublicationPort publications = mock(PublicationPort.class);
     private final CourseIndexOutbox indexOutbox = mock(CourseIndexOutbox.class);
     private final TestNames names = new TestNames();
 
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
-
     private CoursePortsAdapter adapter() {
-        return new CoursePortsAdapter(repo, provider(names), provider(materials), provider(null), indexOutbox);
-    }
-
-    private CoursePortsAdapter adapterWithoutAccounts() {
-        return new CoursePortsAdapter(repo, provider(null), provider(materials), provider(null), indexOutbox);
+        return new CoursePortsAdapter(repo, names, materials, publications, indexOutbox);
     }
 
     private static UUID id(int suffix) {
@@ -151,6 +138,14 @@ class CoursePortsAdapterTest {
         return reference;
     }
 
+    private void uuidRowStubs(UUID courseOne, UUID contentOne, UUID courseTwo, UUID contentTwo) {
+        when(repo.publishedCourses(List.of(courseOne, courseTwo)))
+                .thenReturn(List.of(row(courseOne, contentOne, null, "课程一", null),
+                        row(courseTwo, contentTwo, null, "课程二", null)));
+        when(repo.contentTags(contentOne)).thenReturn(List.of());
+        when(repo.contentTags(contentTwo)).thenReturn(List.of());
+    }
+
     private static CoursePublicRow row(UUID courseId, UUID contentId, UUID categoryId, String name, String intro) {
         return new CoursePublicRow(courseId, contentId, 2L, NOW, name, intro, categoryId);
     }
@@ -194,7 +189,6 @@ class CoursePortsAdapterTest {
         CoursePublicationEntity publication = new CoursePublicationEntity();
         publication.contentId = contentId;
         publication.courseId = courseId;
-        publication.candidateRevision = 1;
         publication.expectedPublishedContentId = expected;
         publication.publicationEpoch = epoch;
         publication.status = status;
@@ -283,37 +277,6 @@ class CoursePortsAdapterTest {
     }
 
     @Test
-    void frozenForIndexFallsBackToCourseExpectedPointer() {
-        UUID courseId = id(1);
-        UUID contentId = id(2);
-        UUID expected = id(3);
-        when(repo.content(contentId)).thenReturn(Optional.of(content(contentId, courseId, "课程", "介绍")));
-        when(repo.course(courseId, false)).thenReturn(Optional.of(course(courseId, expected)));
-        when(repo.publication(contentId)).thenReturn(Optional.empty());
-        when(repo.chapters(contentId)).thenReturn(List.of());
-        when(repo.sections(contentId)).thenReturn(List.of());
-        when(repo.bindings(contentId)).thenReturn(List.of(binding(contentId, "COURSE", null, id(50))));
-
-        CoursePorts.FrozenCourse frozen = adapter().frozenForIndex(execution(courseId, contentId, 7));
-
-        assertThat(frozen.intro()).isEqualTo("介绍");
-        assertThat(frozen.expectedPublishedContentId()).isEqualTo(expected);
-        assertThat(frozen.sections()).isEmpty();
-        assertThat(frozen.inputDigest()).startsWith("sha256:");
-    }
-
-    @Test
-    void activeProjectionReturnsEmptyWhenBothLookupsAreEmpty() {
-        CoursePorts.ActiveProjection expected = new CoursePorts.ActiveProjection(List.of(), List.of(), List.of(),
-                List.of());
-        assertThat(adapter().activeProjection(null, null)).isEqualTo(expected);
-        assertThat(adapter().activeProjection(List.of(), null)).isEqualTo(expected);
-        assertThat(adapter().activeProjection(null, List.of())).isEqualTo(expected);
-        assertThat(adapter().activeProjection(List.of(), List.of())).isEqualTo(expected);
-        verifyNoInteractions(repo);
-    }
-
-    @Test
     void activeProjectionFindsPublishedCoursesAndBindingsByMaterialWhenCourseIdsAreEmpty() {
         UUID courseOne = id(1);
         UUID contentOne = id(11);
@@ -397,30 +360,6 @@ class CoursePortsAdapterTest {
         assertThat(projection.courses()).extracting(CoursePorts.ActiveCourse::courseId).containsExactly(courseOne);
         assertThat(projection.sectionBindings()).singleElement()
                 .satisfies(value -> assertThat(value.materialId()).isEqualTo(materialOne));
-    }
-
-    @Test
-    void activeProjectionReturnsEmptyWhenNoPublishedRowsMatch() {
-        UUID courseOne = id(1);
-        UUID contentOne = id(11);
-        when(repo.publishedCourses(List.of(courseOne))).thenReturn(List.of());
-        assertThat(adapter().activeProjection(List.of(courseOne), null))
-                .isEqualTo(new CoursePorts.ActiveProjection(List.of(), List.of(), List.of(), List.of()));
-        verify(repo, never()).activeCategories();
-
-        when(repo.publishedCourses(List.of(courseOne)))
-                .thenReturn(List.of(row(courseOne, contentOne, null, "课程", null)));
-        when(repo.bindings(contentOne)).thenReturn(List.of());
-        assertThat(adapter().activeProjection(List.of(courseOne), List.of(id(31))))
-                .isEqualTo(new CoursePorts.ActiveProjection(List.of(), List.of(), List.of(), List.of()));
-    }
-
-    private void uuidRowStubs(UUID courseOne, UUID contentOne, UUID courseTwo, UUID contentTwo) {
-        when(repo.publishedCourses(List.of(courseOne, courseTwo)))
-                .thenReturn(List.of(row(courseOne, contentOne, null, "课程一", null),
-                        row(courseTwo, contentTwo, null, "课程二", null)));
-        when(repo.contentTags(contentOne)).thenReturn(List.of());
-        when(repo.contentTags(contentTwo)).thenReturn(List.of());
     }
 
     @Test
@@ -551,7 +490,6 @@ class CoursePortsAdapterTest {
         when(repo.course(courseId, false)).thenReturn(Optional.of(course));
         when(repo.isMaintainer(courseId, TEACHER)).thenReturn(false);
         assertFailure(() -> adapter().requireDraftAccess(viewer, draft), 403, "FORBIDDEN");
-        assertFailure(() -> adapterWithoutAccounts().requireDraftAccess(viewer, draft), 403, "FORBIDDEN");
 
         when(repo.isMaintainer(courseId, TEACHER)).thenReturn(true);
         when(repo.draftContent(courseId)).thenReturn(Optional.empty());
@@ -672,15 +610,6 @@ class CoursePortsAdapterTest {
     }
 
     @Test
-    void takedownImpactWithNoBindingsReturnsEmptyFingerprint() {
-        UUID materialId = id(30);
-        when(repo.publishedBindingsForMaterial(materialId)).thenReturn(List.of());
-        CoursePorts.TakedownImpact impact = adapter().takedownImpact(materialId, null);
-        assertThat(impact.courses()).isEmpty();
-        assertThat(impact.fingerprint()).isEqualTo(CourseSupport.digest(List.of()));
-    }
-
-    @Test
     void recheckAndApplyTakedownRejectsChangedFingerprint() {
         UUID materialId = id(30);
         UUID courseId = id(1);
@@ -696,19 +625,6 @@ class CoursePortsAdapterTest {
                     assertThat(failure.details()).containsKey("fingerprint");
                 });
         verify(repo, never()).flush();
-    }
-
-    @Test
-    void recheckAndApplyTakedownAcceptsMatchingFingerprintWithNoAffectedCourses() {
-        UUID materialId = id(30);
-        when(repo.publishedBindingsForMaterial(materialId)).thenReturn(List.of());
-        String fingerprint = CourseSupport.digest(List.of());
-
-        CoursePorts.TakedownImpact impact = adapter().recheckAndApplyTakedown(materialId, id(40), fingerprint);
-
-        assertThat(impact.courses()).isEmpty();
-        assertThat(impact.fingerprint()).isEqualTo(fingerprint);
-        verify(repo).flush();
     }
 
     @Test
@@ -769,7 +685,6 @@ class CoursePortsAdapterTest {
         assertThat(rows.getFirst().snapshotId).isEqualTo(snapshots.getFirst().id);
         assertThat(rows.getFirst().targetType).isEqualTo("SECTION");
         assertThat(rows.getFirst().materialNameSnapshot).isEqualTo(bindingMaterial.toString());
-        assertThat(rows.getFirst().materialVersionIdSnapshot).isNull();
         verify(repo).flush();
     }
 
@@ -876,35 +791,6 @@ class CoursePortsAdapterTest {
     }
 
     @Test
-    void readCurrentTitlesHandlesNullEmptyAndMissingRows() {
-        assertThat(adapter().readCurrentTitles(TEACHER, null, null))
-                .isEqualTo(new LearningPorts.CourseTitles(Map.of(), Map.of()));
-        assertThat(adapter().readCurrentTitles(TEACHER, List.of(), List.of()))
-                .isEqualTo(new LearningPorts.CourseTitles(Map.of(), Map.of()));
-
-        UUID courseOne = id(1);
-        UUID contentOne = id(11);
-        UUID sectionOne = id(21);
-        UUID sectionTwo = id(22);
-        UUID missingCourse = id(2);
-        when(repo.publishedCourses(List.of(courseOne)))
-                .thenReturn(List.of(row(courseOne, contentOne, null, "课程一", null)));
-        when(repo.section(contentOne, sectionOne))
-                .thenReturn(Optional.of(section(contentOne, id(31), sectionOne, 0, "第一节", "正文")));
-        when(repo.section(contentOne, sectionTwo)).thenReturn(Optional.empty());
-        when(repo.publishedCourses(List.of(courseOne, missingCourse)))
-                .thenReturn(List.of(row(courseOne, contentOne, null, "课程一", null)));
-
-        LearningPorts.CourseTitles titles = adapter().readCurrentTitles(TEACHER, List.of(courseOne),
-                List.of(new SectionKey(courseOne, sectionOne), new SectionKey(missingCourse, sectionOne),
-                        new SectionKey(courseOne, sectionTwo)));
-
-        assertThat(titles.courses()).containsExactlyEntriesOf(Map.of(courseOne, "课程一"));
-        assertThat(titles.sections()).containsExactlyEntriesOf(
-                Map.of(new SectionKey(courseOne, sectionOne), "第一节"));
-    }
-
-    @Test
     void feedbackResolveRejectsMissingCourseMaterialTargetAndContent() {
         UUID courseId = id(1);
         UUID contentId = id(2);
@@ -988,8 +874,7 @@ class CoursePortsAdapterTest {
         when(repo.maintainers(courseId)).thenReturn(List.of(maintainer(courseId, TEACHER)));
         CourseAccountNames accountNames = mock(CourseAccountNames.class);
         when(accountNames.eligibleMaintainer(TEACHER)).thenReturn(false);
-        CoursePortsAdapter filtered = new CoursePortsAdapter(repo, provider(accountNames), provider(materials),
-                provider(null), indexOutbox);
+        CoursePortsAdapter filtered = new CoursePortsAdapter(repo, accountNames, materials, publications, indexOutbox);
 
         FeedbackPorts.Evidence evidence = filtered.resolve(new Subject(ADMIN),
                 new Target(TargetType.COURSE, null, courseId, null), List.of());

@@ -173,9 +173,6 @@ final class CourseRecall {
 
     private PathRecall materialPath(SearchProjection index, IndexGeneration generation, float[] vector,
             Query query, Map<UUID, CoursePorts.BrowseCourse> eligible) {
-        if (materials == null) {
-            throw new SearchExceptions.SearchUnavailable();
-        }
         CoursePorts.ActiveProjection active;
         try {
             active = courses.activeProjection(List.copyOf(eligible.keySet()), List.of());

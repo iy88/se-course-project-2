@@ -144,13 +144,6 @@ class LearningRepository {
                 .getSingleResult();
     }
 
-    List<MaterialOpenEntity> recentMaterialOpens(UUID accountId, Instant from, Instant to, int limit) {
-        return em.createQuery("FROM MaterialOpenEntity m WHERE m.accountId = :accountId"
-                + " AND m.occurredAt >= :from AND m.occurredAt < :to ORDER BY m.occurredAt DESC", MaterialOpenEntity.class)
-                .setParameter("accountId", accountId).setParameter("from", from).setParameter("to", to)
-                .setMaxResults(limit).getResultList();
-    }
-
     private static Map<UUID, Long> counts(List<Object[]> rows) {
         Map<UUID, Long> result = new HashMap<>();
         for (Object[] row : rows) {

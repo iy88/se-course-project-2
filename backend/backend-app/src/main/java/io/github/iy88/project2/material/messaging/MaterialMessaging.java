@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -80,27 +81,17 @@ public final class MaterialMessaging implements AutoCloseable {
                 new OutboxRabbitTransport(new RabbitPublisher(publishConnection), confirmTimeout), codec);
         this.launcher = new OutboxPublishLauncher(outbox, publisher, runtime, clock,
                 MaterialTasks.PUBLISHED_ROUTES, limits.publishBatch());
-        this.listener = dataSource == null ? null : new PostgresNotificationListener(dataSource,
+        this.listener = new PostgresNotificationListener(Objects.requireNonNull(dataSource, "dataSource"),
                 Map.of(PostgresNotificationChannels.OUTBOX, launcher::signalChanged),
                 launcher::signalChanged);
         this.pushConsumer = new RabbitPushConsumer(consumeConnection);
-    }
-
-    public MaterialMessaging(OutboxStore outbox, RuntimeStateStore runtime, ConsumerReceiptStore receipts,
-            TransactionRunner transactions, MaterialExtractions extractions, MaterialCleanups cleanups, Clock clock,
-            CachingConnectionFactory publishConnection, CachingConnectionFactory consumeConnection,
-            Duration confirmTimeout, Limits limits) {
-        this(outbox, runtime, receipts, transactions, extractions, cleanups, clock, publishConnection,
-                consumeConnection, confirmTimeout, limits, null);
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
         startConsumer();
         launcher.start();
-        if (listener != null) {
-            listener.start();
-        }
+        listener.start();
         launcher.recoverNow();
     }
 
@@ -187,9 +178,7 @@ public final class MaterialMessaging implements AutoCloseable {
 
     @Override
     public synchronized void close() {
-        if (listener != null) {
-            listener.close();
-        }
+        listener.close();
         launcher.close();
         if (extractionContainer != null) {
             extractionContainer.stop();

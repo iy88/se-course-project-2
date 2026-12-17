@@ -9,7 +9,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
-import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 import io.github.iy88.project2.material.kernel.MaterialViews;
 import io.github.iy88.project2.material.kernel.PageQuery;
@@ -24,9 +23,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 /** Workbench, review queue and draft picker projections. */
 class MaterialWorkbenchTest {
@@ -34,15 +31,8 @@ class MaterialWorkbenchTest {
     private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-000000000001");
     private final MaterialVersionRepository versions = mock(MaterialVersionRepository.class);
     private final MaterialFileRepository files = mock(MaterialFileRepository.class);
-    @SuppressWarnings("unchecked")
-    private final ObjectProvider<CoursePorts> courses = mock(ObjectProvider.class);
     private final CoursePorts ports = mock(CoursePorts.class);
-    private final MaterialWorkbench workbench = new MaterialWorkbench(versions, files, courses);
-
-    @BeforeEach
-    void setup() {
-        when(courses.getIfAvailable()).thenReturn(ports);
-    }
+    private final MaterialWorkbench workbench = new MaterialWorkbench(versions, files, ports);
 
     @Test
     void managedListUsesTheLatestVersionAndItsActivePointer() {
@@ -112,14 +102,5 @@ class MaterialWorkbenchTest {
                 new CoursePorts.DraftAccessContext(courseId, contentId, 3));
     }
 
-    @Test
-    void pickerFailsUnavailableWhenTheCoursePortIsMissing() {
-        when(courses.getIfAvailable()).thenReturn(null);
-        MaterialFailure failure = assertThrows(MaterialFailure.class,
-                () -> workbench.picker(ACTOR, false, UUID.randomUUID(), UUID.randomUUID(), 1, null,
-                        new PageQuery(1, 20)));
-        assertEquals("DEPENDENCY_UNAVAILABLE", failure.code());
-        verify(files, org.mockito.Mockito.never()).picker(any(), org.mockito.ArgumentMatchers.anyBoolean(), any(),
-                anyInt(), anyInt());
-    }
+
 }

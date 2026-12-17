@@ -24,7 +24,4 @@ public enum MaterialVersionStatus {
         return this == EDITING;
     }
 
-    public boolean publicEligible() {
-        return this == AVAILABLE;
-    }
 }

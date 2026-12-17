@@ -1,8 +1,6 @@
 package io.github.iy88.project2.course;
 
 import io.github.iy88.project2.contracts.course.MaterialPorts;
-import io.github.iy88.project2.notification.ActiveAdministratorReader;
-import io.github.iy88.project2.notification.NotificationRegistration;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -11,8 +9,6 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,19 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class CourseMaintenanceService extends CourseSupport {
     private final CourseMaintenanceWorkflow workflow;
 
-    public CourseMaintenanceService(CourseRepository repo,
-            ObjectProvider<CourseAccountNames> accountNames, ObjectProvider<MaterialPorts> materials) {
-        this(repo, accountNames, materials, null, null);
-    }
-
-    @Autowired
-    public CourseMaintenanceService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
-            ObjectProvider<MaterialPorts> materials, ObjectProvider<NotificationRegistration> notifications,
-            ObjectProvider<ActiveAdministratorReader> administrators) {
+    public CourseMaintenanceService(CourseRepository repo, CourseAccountNames accountNames, MaterialPorts materials,
+            CourseMaintenanceWorkflow workflow) {
         super(repo, accountNames, materials);
-        this.workflow = new CourseMaintenanceWorkflow(repo, accountNames,
-                notifications == null ? null : notifications.getIfAvailable(),
-                administrators == null ? null : administrators.getIfAvailable());
+        this.workflow = workflow;
     }
 
     public record ActionInput(String action, long expectedRevision, UUID targetAccountId, UUID transferId,
@@ -229,9 +216,6 @@ public class CourseMaintenanceService extends CourseSupport {
             throw CourseFailure.badRequest("INVALID_ACTION", "A target account is required.");
         }
         if (!eligibleMaintainer(targetAccountId)) {
-            if (!accountNamesAvailable()) {
-                throw CourseFailure.unavailable();
-            }
             throw CourseFailure.badRequest("ASSIGNEE_NOT_ELIGIBLE", "The target account cannot maintain courses.");
         }
         boolean added = workflow.ensureMaintainer(item.courseId, targetAccountId, actor, now);
@@ -256,9 +240,6 @@ public class CourseMaintenanceService extends CourseSupport {
             throw CourseFailure.badRequest("TARGET_NOT_MAINTAINER", "The target account is not a current maintainer.");
         }
         if (!eligibleMaintainer(targetAccountId)) {
-            if (!accountNamesAvailable()) {
-                throw CourseFailure.unavailable();
-            }
             throw CourseFailure.badRequest("TARGET_NOT_MAINTAINER", "The target account is not a current maintainer.");
         }
         if (repo.pendingTransfer(item.id).isPresent()) {

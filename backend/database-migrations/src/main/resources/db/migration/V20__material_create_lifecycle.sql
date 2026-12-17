@@ -3,7 +3,7 @@
 
 CREATE TABLE public.material (
     id uuid PRIMARY KEY,
-    name varchar(200) NOT NULL,
+    name text NOT NULL,
     current_maintainer_id uuid NOT NULL,
     restrict_new_binding boolean NOT NULL DEFAULT false,
     created_by uuid NOT NULL,
@@ -19,7 +19,7 @@ CREATE TABLE public.material_version (
     material_id uuid NOT NULL REFERENCES public.material (id),
     version_no integer NOT NULL,
     version_status varchar(32) NOT NULL,
-    version_note varchar(500) NOT NULL DEFAULT '',
+    version_note text NOT NULL DEFAULT '',
     submitted_at timestamptz,
     effective_at timestamptz,
     file_set_fingerprint varchar(64),
@@ -30,19 +30,21 @@ CREATE TABLE public.material_version (
     row_version bigint NOT NULL DEFAULT 0,
     CONSTRAINT material_version_no_positive CHECK (version_no > 0),
     CONSTRAINT material_version_status_known CHECK (version_status IN (
-        'EDITING', 'PENDING_REVIEW', 'APPROVED_PENDING_PUBLICATION', 'AVAILABLE',
+        'EDITING', 'PENDING_REVIEW', 'APPROVED_PENDING_PUBLICATION',
+        'PUBLICATION_FAILED', 'PUBLICATION_INVALIDATED', 'AVAILABLE',
         'SUPERSEDED', 'REJECTED', 'WITHDRAWN', 'OFF_SHELF')),
+    CONSTRAINT material_version_frozen_fingerprint CHECK (
+        version_status = 'EDITING'
+        OR (file_set_fingerprint IS NOT NULL AND btrim(file_set_fingerprint) <> '')),
     CONSTRAINT material_version_identity UNIQUE (material_id, version_no),
     CONSTRAINT material_version_material_identity UNIQUE (id, material_id)
 );
 
 CREATE UNIQUE INDEX material_version_single_candidate ON public.material_version (material_id)
-    WHERE version_status IN ('PENDING_REVIEW', 'APPROVED_PENDING_PUBLICATION');
+    WHERE version_status IN ('PENDING_REVIEW', 'APPROVED_PENDING_PUBLICATION', 'PUBLICATION_FAILED');
 
 CREATE UNIQUE INDEX material_version_single_available ON public.material_version (material_id)
     WHERE version_status = 'AVAILABLE';
-
-CREATE INDEX material_version_material ON public.material_version (material_id, version_no DESC);
 
 CREATE TABLE public.material_object (
     id uuid PRIMARY KEY,
@@ -59,23 +61,24 @@ CREATE TABLE public.material_object (
     CONSTRAINT material_object_size_non_negative CHECK (size_bytes IS NULL OR size_bytes >= 0)
 );
 
+CREATE INDEX material_object_cleanup_due
+    ON public.material_object (created_at, id) WHERE object_status = 'CLEANUP_PENDING';
+
 CREATE TABLE public.material_upload_ticket (
     id uuid PRIMARY KEY,
     object_id uuid NOT NULL REFERENCES public.material_object (id),
     issuer_id uuid NOT NULL,
-    scope_kind varchar(20) NOT NULL,
-    scope_id uuid NOT NULL,
+    version_id uuid NOT NULL,
     request_id uuid NOT NULL,
-    file_name varchar(255) NOT NULL,
+    file_name text NOT NULL,
     declared_size bigint NOT NULL,
     media_type varchar(100) NOT NULL,
     declared_checksum varchar(128),
     checksum_algorithm varchar(20),
     expires_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    CONSTRAINT material_upload_ticket_scope_known CHECK (scope_kind IN ('MATERIAL_VERSION')),
     CONSTRAINT material_upload_ticket_size_positive CHECK (declared_size > 0),
-    CONSTRAINT material_upload_ticket_request_unique UNIQUE (issuer_id, scope_kind, scope_id, request_id)
+    CONSTRAINT material_upload_ticket_request_unique UNIQUE (issuer_id, version_id, request_id)
 );
 
 CREATE TABLE public.material_file (
@@ -83,7 +86,7 @@ CREATE TABLE public.material_file (
     version_id uuid NOT NULL REFERENCES public.material_version (id),
     upload_id uuid NOT NULL,
     object_id uuid,
-    file_name varchar(255) NOT NULL,
+    file_name text NOT NULL,
     media_type varchar(100) NOT NULL,
     size_bytes bigint NOT NULL,
     checksum varchar(128),
@@ -173,26 +176,24 @@ CREATE TABLE public.material_extraction (
     started_at timestamptz,
     finished_at timestamptz,
     failure_reason text,
-    dispatch_no integer NOT NULL DEFAULT 0,
-    execution_epoch integer NOT NULL DEFAULT 0,
-    deadline_at timestamptz,
+    next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT material_extraction_attempt_positive CHECK (attempt >= 0),
     CONSTRAINT material_extraction_status_known CHECK (extraction_status IN (
         'WAITING', 'RUNNING', 'READY', 'FAILED')),
-    CONSTRAINT material_extraction_attempt_identity UNIQUE (material_version_id, attempt),
-    CONSTRAINT material_extraction_dispatch_non_negative CHECK (dispatch_no >= 0),
-    CONSTRAINT material_extraction_execution_non_negative CHECK (execution_epoch >= 0)
+    CONSTRAINT material_extraction_attempt_identity UNIQUE (material_version_id, attempt)
 );
 
-CREATE INDEX material_extraction_version ON public.material_extraction (material_version_id, attempt DESC);
+CREATE INDEX material_extraction_waiting
+    ON public.material_extraction (next_attempt_at, created_at)
+    WHERE extraction_status = 'WAITING';
 
 CREATE TABLE public.material_extraction_block (
     id bigserial PRIMARY KEY,
     extraction_id uuid NOT NULL REFERENCES public.material_extraction (id),
     ordinal integer NOT NULL,
     unit_type varchar(12) NOT NULL,
-    unit_ref varchar(200) NOT NULL,
+    unit_ref text NOT NULL,
     file_id uuid NOT NULL,
     object_id uuid NOT NULL,
     text text,
@@ -200,38 +201,6 @@ CREATE TABLE public.material_extraction_block (
     CONSTRAINT material_extraction_block_unit_type_known CHECK (unit_type IN (
         'SLIDE', 'PAGE', 'PARAGRAPH', 'SHEET', 'CELL', 'FILE_NAME')),
     CONSTRAINT material_extraction_block_ordinal_unique UNIQUE (extraction_id, ordinal)
-);
-
-CREATE INDEX material_extraction_block_unit ON public.material_extraction_block (extraction_id, unit_type);
-CREATE INDEX material_extraction_block_ref ON public.material_extraction_block (extraction_id, file_id, unit_ref);
-
-CREATE TABLE public.material_extraction_image (
-    id uuid PRIMARY KEY,
-    extraction_id uuid NOT NULL REFERENCES public.material_extraction (id),
-    attempt integer NOT NULL,
-    file_id uuid NOT NULL,
-    source_object_id uuid NOT NULL,
-    derived_object_id uuid,
-    unit_ref varchar(200) NOT NULL,
-    image_ordinal integer NOT NULL,
-    kind varchar(24) NOT NULL,
-    media_type varchar(100) NOT NULL,
-    checksum varchar(128),
-    CONSTRAINT material_extraction_image_ordinal_positive CHECK (image_ordinal > 0),
-    CONSTRAINT material_extraction_image_identity UNIQUE (
-        extraction_id, attempt, file_id, unit_ref, image_ordinal)
-);
-
-CREATE TABLE public.material_extraction_block_image (
-    block_id bigint NOT NULL REFERENCES public.material_extraction_block (id),
-    image_id uuid NOT NULL REFERENCES public.material_extraction_image (id),
-    file_id uuid NOT NULL,
-    attempt integer NOT NULL,
-    relation_type varchar(24) NOT NULL,
-    ordinal integer NOT NULL,
-    CONSTRAINT material_extraction_block_image_relation_known CHECK (relation_type IN (
-        'EXPLICIT', 'CAPTION', 'NEARBY_TEXT', 'LOCATION', 'DIRECTORY', 'ADJACENT_PAGE')),
-    CONSTRAINT material_extraction_block_image_identity UNIQUE (block_id, image_id)
 );
 
 -- Takedown requests: one open request per material, impact snapshot confirmed by fingerprint.
@@ -299,35 +268,3 @@ CREATE TABLE public.material_open_fact (
         (course_id IS NULL AND content_id IS NULL AND section_id IS NULL)
         OR (course_id IS NOT NULL AND content_id IS NOT NULL))
 );
-
-CREATE INDEX material_open_fact_material ON public.material_open_fact (material_id, feed_seq);
-CREATE INDEX material_open_fact_actor ON public.material_open_fact (actor_id, occurred_at DESC);
-
--- Recovery scans must not pull a retry attempt before its backoff window.
-ALTER TABLE public.material_extraction
-    ADD COLUMN next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp();
-
--- The material service validates these user inputs against deployment-specific limits.
-ALTER TABLE public.material ALTER COLUMN name TYPE text;
-ALTER TABLE public.material_version ALTER COLUMN version_note TYPE text;
-ALTER TABLE public.material_upload_ticket ALTER COLUMN file_name TYPE text;
-ALTER TABLE public.material_file ALTER COLUMN file_name TYPE text;
-
--- Image references include the original file name and a "file=" prefix.
-ALTER TABLE public.material_extraction_block ALTER COLUMN unit_ref TYPE text;
-ALTER TABLE public.material_extraction_image ALTER COLUMN unit_ref TYPE text;
-
--- Publication receipt outcomes become queryable material version states.
--- Failed publication stays retryable by an administrator; invalidated publication needs resubmission.
-
-ALTER TABLE public.material_version
-    DROP CONSTRAINT material_version_status_known,
-    ADD CONSTRAINT material_version_status_known CHECK (version_status IN (
-        'EDITING', 'PENDING_REVIEW', 'APPROVED_PENDING_PUBLICATION',
-        'PUBLICATION_FAILED', 'PUBLICATION_INVALIDATED', 'AVAILABLE',
-        'SUPERSEDED', 'REJECTED', 'WITHDRAWN', 'OFF_SHELF'));
-
-DROP INDEX public.material_version_single_candidate;
-
-CREATE UNIQUE INDEX material_version_single_candidate ON public.material_version (material_id)
-    WHERE version_status IN ('PENDING_REVIEW', 'APPROVED_PENDING_PUBLICATION', 'PUBLICATION_FAILED');
