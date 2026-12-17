@@ -149,6 +149,24 @@ test("来源权限独立：失效来源显示统一提示且可返回通知中�
 });
 
 test.describe("来源跳转与深链", () => {
+  test("标读失败可重试，也能继续打开来源", async ({ page }) => {
+    const { activity } = await setup(page);
+    activity.fail("markRead", {
+      status: 503,
+      code: "DEPENDENCY_UNAVAILABLE",
+      message: "通知服务暂不可用。",
+    });
+    await page.goto("/notifications");
+    const row = page.locator(".notification-item").first();
+    const open = row.getByRole("button", { name: "查看课程维护事项" });
+    await open.click();
+    await expect(page.getByRole("button", { name: "重试标读" })).toBeVisible();
+    await expect(row).toHaveAttribute("data-read", "false");
+    await open.click();
+    await expect(page.getByText("原邀请已失效")).toBeVisible();
+    await expect(headerNotificationLink(page)).toContainText("4");
+  });
+
   test("移交来源保留原 transferId，原邀请失效时不操作新邀请", async ({ page }) => {
     const { activity } = await setup(page);
     await page.goto("/notifications");

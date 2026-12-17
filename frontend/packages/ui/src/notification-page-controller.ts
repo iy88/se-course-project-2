@@ -131,17 +131,19 @@ async function openNotificationSource({
   hrefOf,
   navigateHref,
   markRead,
+  skipMarkRead,
 }: {
   notification: NotificationInboxItem;
   hrefOf: (notification: NotificationInboxItem) => string | undefined;
   navigateHref: (href: string) => void;
   markRead: (notification: NotificationInboxItem) => Promise<MarkOutcome>;
+  skipMarkRead: boolean;
 }) {
   const href = hrefOf(notification);
   if (!href) return;
-  const outcome = await markRead(notification);
-  if (outcome === "unauthorized") return;
-  navigateHref(href);
+  if (skipMarkRead || (await markRead(notification)) === "ok") {
+    navigateHref(href);
+  }
 }
 
 export type NotificationPageActionsOptions = {
@@ -196,6 +198,7 @@ export function useNotificationPageActions(
         hrefOf: options.hrefOf,
         navigateHref: options.navigateHref,
         markRead,
+        skipMarkRead: markError?.notificationId === notification.notificationId,
       }),
     onMarkRead: (notification) => void markRead(notification),
     markingId,

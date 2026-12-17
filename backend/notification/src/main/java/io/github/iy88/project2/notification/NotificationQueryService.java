@@ -15,6 +15,7 @@ import java.util.UUID;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Own-recipient notification reads and single-read transition. */
@@ -28,7 +29,7 @@ public class NotificationQueryService {
         this.clock = Objects.requireNonNull(clock);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SiteNotificationPage list(UUID recipientId, boolean unreadOnly, int page, int size) {
         if (recipientId == null || page < 1 || size < 1) {
             throw new IllegalArgumentException("Invalid notification query");

@@ -334,6 +334,17 @@ class CourseRepository {
                 """, CourseSnapshotBindingEntity.class).setParameter("snapshotId", snapshotId).getResultList();
     }
 
+    private static final String TEACHER_MAINTENANCE_VISIBILITY = """
+            AND (i.assigneeId = :actorId
+                 OR (EXISTS (SELECT m.id FROM CourseMaintainerEntity m
+                             WHERE m.courseId = i.courseId AND m.accountId = :actorId)
+                     AND (i.status = 'CLOSED'
+                          OR i.disposition = 'SHARED_POOL'
+                          OR EXISTS (SELECT t.id FROM CourseMaintenanceTransferEntity t
+                                     WHERE t.itemId = i.id AND t.status = 'PENDING'
+                                       AND t.targetAccountId = :actorId))))
+            """;
+
     List<CourseMaintenanceItemEntity> maintenanceItems(String status, String disposition, UUID actorId,
             boolean admin, int offset, int size) {
         var query = new StringBuilder("FROM CourseMaintenanceItemEntity i WHERE i.status = :status");
@@ -341,14 +352,9 @@ class CourseRepository {
             query.append(" AND i.disposition = :disposition");
         }
         if (!admin) {
-            query.append("""
-                     AND ((i.disposition = 'SHARED_POOL' AND EXISTS
-                            (SELECT m.id FROM CourseMaintainerEntity m
-                             WHERE m.courseId = i.courseId AND m.accountId = :actorId))
-                          OR i.assigneeId = :actorId)
-                    """);
+            query.append(" ").append(TEACHER_MAINTENANCE_VISIBILITY);
         }
-        query.append(" ORDER BY i.updatedAt DESC, i.id ASC");
+        query.append(" ORDER BY i.createdAt DESC, i.id ASC");
         var typed = em.createQuery(query.toString(), CourseMaintenanceItemEntity.class)
                 .setParameter("status", status);
         if (disposition != null) {
@@ -376,12 +382,7 @@ class CourseRepository {
             query.append(" AND i.disposition = :disposition");
         }
         if (!admin) {
-            query.append("""
-                     AND ((i.disposition = 'SHARED_POOL' AND EXISTS
-                            (SELECT m.id FROM CourseMaintainerEntity m
-                             WHERE m.courseId = i.courseId AND m.accountId = :actorId))
-                          OR i.assigneeId = :actorId)
-                    """);
+            query.append(" ").append(TEACHER_MAINTENANCE_VISIBILITY);
         }
         var typed = em.createQuery(query.toString(), Long.class).setParameter("status", status);
         if (disposition != null) {
