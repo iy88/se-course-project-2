@@ -111,4 +111,3 @@ CREATE TABLE public.feedback_transfer_request (
 
 CREATE UNIQUE INDEX feedback_transfer_request_open ON public.feedback_transfer_request (feedback_id)
     WHERE closed_at IS NULL;
-CREATE INDEX feedback_transfer_request_timeline ON public.feedback_transfer_request (feedback_id, requested_at);

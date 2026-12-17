@@ -9,7 +9,6 @@ import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import java.time.Instant;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,11 +18,11 @@ public class AccountAvatarCleanup {
     private final AccountLifecycleRepository accounts;
     private final AccountAvatarCleanupTasks tasks;
     private final RuntimeStateStore runtime;
-    private final ObjectProvider<AccountAvatarStorage> storage;
+    private final AccountAvatarStorage storage;
 
     AccountAvatarCleanup(AccountAvatarCleanupRepository cleanupRows, AccountLifecycleRepository accounts,
             AccountAvatarCleanupTasks tasks, RuntimeStateStore runtime,
-            ObjectProvider<AccountAvatarStorage> storage) {
+            AccountAvatarStorage storage) {
         this.cleanupRows = cleanupRows;
         this.accounts = accounts;
         this.tasks = tasks;
@@ -33,9 +32,6 @@ public class AccountAvatarCleanup {
 
     @Transactional
     public void cleanupOne() {
-        if (storage.getIfAvailable() == null) {
-            return;
-        }
         Instant now = Instant.now();
         cleanupRows.nextDue(now).ifPresent(entry -> deleteProtected(entry, now, null, false));
     }
@@ -73,17 +69,13 @@ public class AccountAvatarCleanup {
         if (state.get().gateState() != AsyncRuntimeState.GateState.OPEN) {
             return DeliveryDisposition.DEFERRED;
         }
-        var adapter = storage.getIfAvailable();
-        if (adapter == null) {
-            return DeliveryDisposition.DEFERRED;
-        }
         if (currentlyUsed(entry)) {
             // Keep the record for a later replacement instead of deleting the active avatar.
             entry.defer(1, now);
             return DeliveryDisposition.PROCESSED;
         }
         try {
-            adapter.delete(entry.objectKey());
+            storage.delete(entry.objectKey());
         } catch (AccountLifecycleFailure unavailable) {
             defer(entry, now);
             if (retryOnFailure) {

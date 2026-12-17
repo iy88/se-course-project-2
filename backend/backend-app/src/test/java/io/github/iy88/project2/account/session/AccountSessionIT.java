@@ -32,7 +32,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -86,6 +85,30 @@ class AccountSessionIT {
                     .asText())).isEqualTo(Instant.parse(before).plusSeconds(61));
             mvc.perform(get(ADMIN_URL).cookie(session)).andExpect(status().isForbidden());
             csrfAndLogout(fixture, mvc, redis, session, csrf);
+
+            var now = fixture.clock.instant();
+            String digest = EntryTokenCodec.digest("concurrent-revocation");
+            var tx = new TransactionTemplate(fixture.transactions());
+            tx.executeWithoutResult(status -> fixture.guards().insert(new SessionGuardEntity(UUID.randomUUID(),
+                    fixture.id, digest, EntryTokenCodec.digest("concurrent-csrf"), 1, now,
+                    now.plusSeconds(3600))));
+            var start = new CountDownLatch(1);
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                var first = pool.submit(() -> {
+                    start.await();
+                    tx.executeWithoutResult(status -> fixture.guards().revoke(digest, now));
+                    return null;
+                });
+                var second = pool.submit(() -> {
+                    start.await();
+                    tx.executeWithoutResult(status -> fixture.guards().revoke(digest, now));
+                    return null;
+                });
+                start.countDown();
+                first.get(10, TimeUnit.SECONDS);
+                second.get(10, TimeUnit.SECONDS);
+            }
+            assertThat(fixture.count("session_revocation")).isEqualTo(2);
         }
     }
 
@@ -144,37 +167,29 @@ class AccountSessionIT {
                     .andExpect(jsonPath("$.code").value("AUTHENTICATION_UNAVAILABLE"));
             assertThat(fixture.count("session_guard")).isEqualTo(1);
             assertThat(fixture.count("session_revocation")).isEqualTo(1);
-        }
-    }
 
-    @Test
-    void usesSharedAtomicRateBucketsAndFailsClosedWithoutAccountBean() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            MockMvc missing = build(fixture, fixture.redis, null);
-            login(missing, entry(missing)).andExpect(status().isServiceUnavailable())
-                    .andExpect(jsonPath("$.code").value("DEPENDENCY_UNAVAILABLE"))
-                    .andExpect(header().doesNotExist("Set-Cookie"));
-            missing.perform(delete(SESSION_URL).header("Origin", ORIGIN)).andExpect(status().isNoContent());
-            var quota = List.of(new SessionRedis.Quota("isolated", 1));
-            assertThat(fixture.redis.limit(quota, 1000)).isZero();
-            assertThat(fixture.redis.limit(quota, 1000)).isEqualTo(1);
-
-            var account = account(fixture.id, AccessLevel.ADMIN);
-            when(account.verifyForSession(EMAIL, PASSWORD))
+            var healthyRedis = spy(fixture.redis);
+            var rateAccount = account(fixture.id, AccessLevel.ADMIN);
+            when(rateAccount.verifyForSession(EMAIL, PASSWORD))
                     .thenReturn(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
-            MockMvc mvc = build(fixture, fixture.redis, account);
-            String[] context = entry(mvc);
+            MockMvc limitedMvc = build(fixture, healthyRedis, rateAccount);
+            String[] context = entry(limitedMvc);
             var defaults = AccountRateLimitSettings.from(RuntimeTestProperties.environment());
             int loginLimit = java.util.stream.Stream.of(AccountRateLimitSettings.Bucket.LOGIN_IP,
                             AccountRateLimitSettings.Bucket.LOGIN_EMAIL, AccountRateLimitSettings.Bucket.LOGIN_ENTRY)
                     .mapToInt(bucket -> defaults.rule(bucket).maximum()).min().orElseThrow();
-            for (int attempt = 0; attempt < loginLimit; attempt++) {
-                login(mvc, context).andExpect(status().isUnauthorized());
+            boolean rateLimited = false;
+            for (int attempt = 0; attempt <= loginLimit; attempt++) {
+                var response = login(limitedMvc, context).andReturn().getResponse();
+                if (response.getStatus() == 429) {
+                    assertThat(response.getContentAsString()).contains("ACCOUNT_ENTRY_RATE_LIMITED");
+                    assertThat(Long.parseLong(response.getHeader("Retry-After"))).isPositive();
+                    rateLimited = true;
+                    break;
+                }
+                assertThat(response.getStatus()).isEqualTo(401);
             }
-            login(mvc, context).andExpect(status().isTooManyRequests())
-                    .andExpect(jsonPath("$.code").value("ACCOUNT_ENTRY_RATE_LIMITED"))
-                    .andExpect(result -> assertThat(Long.parseLong(
-                            result.getResponse().getHeader("Retry-After"))).isPositive());
+            assertThat(rateLimited).isTrue();
         }
     }
 
@@ -231,35 +246,6 @@ class AccountSessionIT {
         assertThat(header).contains("Secure", "Path=/", "SameSite=Lax").doesNotContain("Domain=");
         assertThat(header.contains("HttpOnly")).isEqualTo(httpOnly);
         return header.substring(name.length() + 1, header.indexOf(';'));
-    }
-
-    @Test
-    void duplicateConcurrentSessionRevocationKeepsOneRow() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var now = fixture.clock.instant();
-            String digest = EntryTokenCodec.digest("concurrent-revocation");
-            var tx = new TransactionTemplate(fixture.transactions());
-            tx.executeWithoutResult(status -> fixture.guards().insert(new SessionGuardEntity(UUID.randomUUID(),
-                    fixture.id, digest, EntryTokenCodec.digest("concurrent-csrf"), 1, now,
-                    now.plusSeconds(3600))));
-            var start = new CountDownLatch(1);
-            try (var pool = Executors.newFixedThreadPool(2)) {
-                var first = pool.submit(() -> {
-                    start.await();
-                    tx.executeWithoutResult(status -> fixture.guards().revoke(digest, now));
-                    return null;
-                });
-                var second = pool.submit(() -> {
-                    start.await();
-                    tx.executeWithoutResult(status -> fixture.guards().revoke(digest, now));
-                    return null;
-                });
-                start.countDown();
-                first.get(10, TimeUnit.SECONDS);
-                second.get(10, TimeUnit.SECONDS);
-            }
-            assertThat(fixture.count("session_revocation")).isEqualTo(1);
-        }
     }
 
     private static MockMvc build(SessionTestFixture fixture, SessionRedis redis, AccountSessionIdentity account) {

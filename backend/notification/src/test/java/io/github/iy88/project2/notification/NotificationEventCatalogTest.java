@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -71,14 +70,5 @@ class NotificationEventCatalogTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> NotificationEventCatalog.summaryFor("UNKNOWN"))
                 .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void recipientDuplicateSetKeepsInputNeutralOrdering() {
-        Set<UUID> recipients = new java.util.LinkedHashSet<>(List.of(RECIPIENT_B, RECIPIENT_A, RECIPIENT_B));
-        NotificationEventCatalog.Normalized normalized = NotificationEventCatalog.normalize(new NotificationIntent(
-                NotificationEvents.FEEDBACK, SUBJECT, "created", NotificationEvents.FEEDBACK_ADMIN_FALLBACK,
-                OCCURRED_AT, recipients, null));
-        assertThat(normalized.recipientIds()).hasSize(2);
     }
 }

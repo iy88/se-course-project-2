@@ -11,7 +11,6 @@ import io.github.iy88.project2.account.kernel.AccountSessionIdentity.Role;
 import io.github.iy88.project2.account.session.AccountSessionRevoker;
 import io.github.iy88.project2.account.testsupport.SessionTestFixture;
 import io.github.iy88.project2.account.verification.AccountEmailCodes;
-import io.github.iy88.project2.account.verification.AccountEmailCodes.Purpose;
 
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -28,327 +27,318 @@ import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class AdminInvitationConcurrencyIT {
     @Test
-    void expiredInvitationCanOnlyBeResentWithinRetentionAndBeforeCancellation() throws Exception {
+    void invitationRetentionCancellationAndLockOrdering() throws Exception {
         try (var fixture = SessionTestFixture.accountLifecycle()) {
             UUID admin = insertAdmin(fixture);
-            var enrollment = fixture.bean(AccountEnrollment.class);
-            var invitation = enrollment.inviteTeacher(admin, "retention-status@example.test");
-            String token = token(fixture, invitation.invitationId());
-            var transactions = new TransactionTemplate(fixture.transactions());
-            expire(fixture, invitation.invitationId(), fixture.clock.instant().minusSeconds(60));
+            assertExpiredInvitationRetentionAndCancellation(fixture, admin);
+            assertResendDoesNotRenewWhenRetentionEnds(fixture, admin);
+            assertCancellationAndResendFollowEmailLock(fixture, admin, true);
+            assertCancellationAndResendFollowEmailLock(fixture, admin, false);
+        }
+    }
 
-            var view = transactions.execute(status -> fixture.bean(AccountLifecycleRepository.class)
-                    .invitation(invitation.invitationId(), false).orElseThrow()
-                    .view(fixture.clock.instant()));
-            assertThat(view.cancellable()).isTrue();
-            assertThat(fixture.bean(AccountEmailCodes.class).invitationState(token)).hasValueSatisfying(state -> {
-                assertThat(state.expired()).isTrue();
-                assertThat(state.invitationId()).isEqualTo(invitation.invitationId());
+    @Test
+    void activationAndCancellationSerializeUnderTheEmailLock() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            assertCancellationSerializesWithActivation(fixture, admin);
+            assertActivationCommittedWhileCancellationWaits(fixture, admin);
+            assertCancellationCommittedWhileActivationWaits(fixture, admin);
+        }
+    }
+
+    @Test
+    void reinvitationReplacesExpiredButReusesActiveInvitations() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            UUID admin = insertAdmin(fixture);
+            assertExpiredPendingInvitationReplaced(fixture, admin);
+            assertUnexpiredPendingInvitationReused(fixture, admin);
+            assertInvitationExpiringWhileWaitingIsReplaced(fixture, admin);
+        }
+    }
+
+    private static void assertExpiredInvitationRetentionAndCancellation(SessionTestFixture fixture, UUID admin) throws Exception {
+        var enrollment = fixture.bean(AccountEnrollment.class);
+        var invitation = enrollment.inviteTeacher(admin, "retention-status@example.test");
+        String token = token(fixture, invitation.invitationId());
+        var transactions = new TransactionTemplate(fixture.transactions());
+        expire(fixture, invitation.invitationId(), fixture.clock.instant().minusSeconds(60));
+
+        var view = transactions.execute(status -> fixture.bean(AccountLifecycleRepository.class)
+                .invitation(invitation.invitationId(), false).orElseThrow()
+                .view(fixture.clock.instant()));
+        assertThat(view.cancellable()).isTrue();
+        assertThat(fixture.bean(AccountEmailCodes.class).invitationState(token)).hasValueSatisfying(state -> {
+            assertThat(state.expired()).isTrue();
+            assertThat(state.invitationId()).isEqualTo(invitation.invitationId());
+        });
+
+        var security = fixture.bean(AccountEmailCodes.class);
+        var boundary = fixture.clock.instant().minus(Duration.ofDays(1));
+        expire(fixture, invitation.invitationId(), boundary.plusSeconds(1));
+        assertThat(security.invitationState(token)).isPresent();
+
+        expire(fixture, invitation.invitationId(), boundary);
+        assertThat(security.invitationState(token)).isEmpty();
+
+        var entry = fixture.settings().entry().issue(fixture.clock.instant());
+        String nonce = security.entryNonce(entry.cookie(), entry.csrf());
+        assertThat(transactions.<Long>execute(status -> security.resendExpiredInvitation(token,
+                "retention-status@example.test", nonce, "127.0.0.1"))).isZero();
+
+        expire(fixture, invitation.invitationId(), boundary.plusSeconds(1));
+        var cancelled = transactions.execute(status ->
+                administration(fixture).cancelTeacherInvitation(admin, invitation.invitationId()));
+        assertThat(cancelled.invitationStatus().name()).isEqualTo("CANCELLED");
+        assertThat(cancelled.cancellable()).isFalse();
+        assertThat(security.invitationState(token)).isEmpty();
+
+        long resendAfterSeconds = transactions.execute(status -> security.resendExpiredInvitation(token,
+                "retention-status@example.test", nonce, "127.0.0.1"));
+        assertThat(resendAfterSeconds).isZero();
+    }
+
+    private static void assertCancellationSerializesWithActivation(SessionTestFixture fixture, UUID admin) throws Exception {
+        var enrollment = fixture.bean(AccountEnrollment.class);
+        var invitation = enrollment.inviteTeacher(admin, "cancel-activation@example.test");
+        String token = token(fixture, invitation.invitationId());
+        var administration = administration(fixture);
+        var entry = fixture.settings().entry().issue(fixture.clock.instant());
+        var request = new AccountEnrollment.ActivationRequest(token, Role.TEACHER, "并发教师",
+                "concurrent-password");
+        var activationEntry = new AccountEnrollment.EntryContext(entry.cookie(), entry.csrf(), "127.0.0.1");
+        var start = new CountDownLatch(1);
+        var transactions = new TransactionTemplate(fixture.transactions());
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var activation = pool.submit(() -> {
+                start.await();
+                try {
+                    enrollment.activate(request, activationEntry);
+                    return true;
+                } catch (AccountLifecycleFailure failure) {
+                    assertThat(failure.code()).isEqualTo("EMAIL_VERIFICATION_INVALID");
+                    return false;
+                }
             });
-
-            var security = fixture.bean(AccountEmailCodes.class);
-            var boundary = fixture.clock.instant().minus(Duration.ofDays(1));
-            expire(fixture, invitation.invitationId(), boundary.plusSeconds(1));
-            assertThat(security.invitationState(token)).isPresent();
-
-            expire(fixture, invitation.invitationId(), boundary);
-            assertThat(security.invitationState(token)).isEmpty();
-
-            var entry = fixture.settings().entry().issue(fixture.clock.instant());
-            String nonce = security.entryNonce(entry.cookie(), entry.csrf());
-            assertThat(transactions.<Long>execute(status -> security.resendExpiredInvitation(token,
-                    "retention-status@example.test", nonce, "127.0.0.1"))).isZero();
-
-            expire(fixture, invitation.invitationId(), boundary.plusSeconds(1));
-            var cancelled = transactions.execute(status ->
-                    administration(fixture).cancelTeacherInvitation(admin, invitation.invitationId()));
-            assertThat(cancelled.invitationStatus().name()).isEqualTo("CANCELLED");
-            assertThat(cancelled.cancellable()).isFalse();
-            assertThat(security.invitationState(token)).isEmpty();
-
-            long resendAfterSeconds = transactions.execute(status -> security.resendExpiredInvitation(token,
-                    "retention-status@example.test", nonce, "127.0.0.1"));
-            assertThat(resendAfterSeconds).isZero();
-        }
-    }
-
-    @Test
-    void cancellationSerializesWithActivation() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID admin = insertAdmin(fixture);
-            var enrollment = fixture.bean(AccountEnrollment.class);
-            var invitation = enrollment.inviteTeacher(admin, "cancel-activation@example.test");
-            String token = token(fixture, invitation.invitationId());
-            var administration = administration(fixture);
-            var entry = fixture.settings().entry().issue(fixture.clock.instant());
-            var request = new AccountEnrollment.ActivationRequest(token, Role.TEACHER, "并发教师",
-                    "concurrent-password");
-            var activationEntry = new AccountEnrollment.EntryContext(entry.cookie(), entry.csrf(), "127.0.0.1");
-            var start = new CountDownLatch(1);
-            var transactions = new TransactionTemplate(fixture.transactions());
-
-            try (var pool = Executors.newFixedThreadPool(2)) {
-                var activation = pool.submit(() -> {
-                    start.await();
-                    try {
-                        enrollment.activate(request, activationEntry);
+            var cancellation = pool.submit(() -> {
+                start.await();
+                try {
+                    return transactions.execute(status -> {
+                        administration.cancelTeacherInvitation(admin, invitation.invitationId());
                         return true;
-                    } catch (AccountLifecycleFailure failure) {
-                        assertThat(failure.code()).isEqualTo("EMAIL_VERIFICATION_INVALID");
-                        return false;
-                    }
-                });
-                var cancellation = pool.submit(() -> {
-                    start.await();
-                    try {
-                        return transactions.execute(status -> {
-                            administration.cancelTeacherInvitation(admin, invitation.invitationId());
-                            return true;
-                        });
-                    } catch (AccountLifecycleFailure failure) {
-                        assertThat(failure.code()).isEqualTo("INVITATION_NOT_PENDING");
-                        return false;
-                    }
-                });
-                start.countDown();
-                boolean activated = activation.get(10, TimeUnit.SECONDS);
-                boolean cancelled = cancellation.get(10, TimeUnit.SECONDS);
-                assertThat(activated ^ cancelled).isTrue();
-            }
+                    });
+                } catch (AccountLifecycleFailure failure) {
+                    assertThat(failure.code()).isEqualTo("INVITATION_NOT_PENDING");
+                    return false;
+                }
+            });
+            start.countDown();
+            boolean activated = activation.get(10, TimeUnit.SECONDS);
+            boolean cancelled = cancellation.get(10, TimeUnit.SECONDS);
+            assertThat(activated ^ cancelled).isTrue();
+        }
 
-            String status = fixture.jdbc().queryForObject("""
-                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
-                    """, String.class, invitation.invitationId());
-            if ("ACCEPTED".equals(status)) {
-                assertThat(count(fixture, "account", "email_normalized", "cancel-activation@example.test"))
-                        .isEqualTo(1);
-                assertThat(fixture.bean(AccountEmailCodes.class).invitationState(token)).isEmpty();
-            } else {
-                assertThat(status).isEqualTo("CANCELLED");
-                assertThat(count(fixture, "account", "email_normalized", "cancel-activation@example.test"))
-                        .isZero();
-                assertThat(fixture.bean(AccountEmailCodes.class).invitationState(token)).isEmpty();
-                assertThat(activeVerificationCount(fixture, invitation.invitationId())).isZero();
-            }
+        String status = fixture.jdbc().queryForObject("""
+                SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                """, String.class, invitation.invitationId());
+        if ("ACCEPTED".equals(status)) {
+            assertThat(count(fixture, "account", "email_normalized", "cancel-activation@example.test"))
+                    .isEqualTo(1);
+            assertThat(fixture.bean(AccountEmailCodes.class).invitationState(token)).isEmpty();
+        } else {
+            assertThat(status).isEqualTo("CANCELLED");
+            assertThat(count(fixture, "account", "email_normalized", "cancel-activation@example.test"))
+                    .isZero();
+            assertThat(fixture.bean(AccountEmailCodes.class).invitationState(token)).isEmpty();
+            assertThat(activeVerificationCount(fixture, invitation.invitationId())).isZero();
         }
     }
 
-    @Test
-    void activationCommittedWhileCancellationWaitsForTheEmailLockIsNotOverwritten() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID admin = insertAdmin(fixture);
-            String email = "activate-before-cancel@example.test";
-            UUID invitationId = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email).invitationId();
-            var operations = operations(fixture, admin, invitationId);
+    private static void assertActivationCommittedWhileCancellationWaits(SessionTestFixture fixture, UUID admin) throws Exception {
+        String email = "activate-before-cancel@example.test";
+        UUID invitationId = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email).invitationId();
+        var operations = operations(fixture, admin, invitationId);
 
-            Runnable activation = () -> assertThat(operations.activation().get()).isEqualTo("TEACHER");
-            assertThat(outcome(() -> withEmailLock(fixture, email, operations.cancellation(), activation)))
-                    .isEqualTo("INVITATION_NOT_PENDING");
+        Runnable activation = () -> assertThat(operations.activation().get()).isEqualTo("TEACHER");
+        assertThat(outcome(() -> withEmailLock(fixture, email, operations.cancellation(), activation)))
+                .isEqualTo("INVITATION_NOT_PENDING");
 
-            var invitation = fixture.jdbc().queryForMap("""
-                    SELECT invitation_status, accepted_at, accepted_account_id
-                    FROM public.account_invitation WHERE id = ?
-                    """, invitationId);
-            var account = fixture.jdbc().queryForMap("""
-                    SELECT id, role, teacher_qualification_status FROM public.account
-                    WHERE email_normalized = ?
-                    """, email);
-            assertThat(invitation.get("invitation_status")).isEqualTo("ACCEPTED");
-            assertThat(invitation.get("accepted_at")).isNotNull();
-            assertThat(account.get("id")).isEqualTo(invitation.get("accepted_account_id"));
-            assertThat(account.get("role")).isEqualTo("TEACHER");
-            assertThat(account.get("teacher_qualification_status")).isEqualTo("APPROVED");
-            assertThat(count(fixture, "account", "email_normalized", email)).isEqualTo(1);
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT count(*) FROM public.teacher_qualification_application WHERE account_id = ?
-                    """, Integer.class, account.get("id"))).isEqualTo(1);
-            var credential = fixture.jdbc().queryForMap("""
-                    SELECT consumed_at, revoked_at FROM public.account_email_verification
-                    WHERE invitation_id = ?
-                    """, invitationId);
-            assertThat(credential.get("consumed_at")).isNotNull();
-            assertThat(credential.get("revoked_at")).isNull();
-            assertThat(activeVerificationCount(fixture, invitationId)).isZero();
-        }
+        var invitation = fixture.jdbc().queryForMap("""
+                SELECT invitation_status, accepted_at, accepted_account_id
+                FROM public.account_invitation WHERE id = ?
+                """, invitationId);
+        var account = fixture.jdbc().queryForMap("""
+                SELECT id, role, teacher_qualification_status FROM public.account
+                WHERE email_normalized = ?
+                """, email);
+        assertThat(invitation.get("invitation_status")).isEqualTo("ACCEPTED");
+        assertThat(invitation.get("accepted_at")).isNotNull();
+        assertThat(account.get("id")).isEqualTo(invitation.get("accepted_account_id"));
+        assertThat(account.get("role")).isEqualTo("TEACHER");
+        assertThat(account.get("teacher_qualification_status")).isEqualTo("APPROVED");
+        assertThat(count(fixture, "account", "email_normalized", email)).isEqualTo(1);
+        assertThat(fixture.jdbc().queryForObject("""
+                SELECT count(*) FROM public.teacher_qualification_application WHERE account_id = ?
+                """, Integer.class, account.get("id"))).isEqualTo(1);
+        var credential = fixture.jdbc().queryForMap("""
+                SELECT consumed_at, revoked_at FROM public.account_email_verification
+                WHERE invitation_id = ?
+                """, invitationId);
+        assertThat(credential.get("consumed_at")).isNotNull();
+        assertThat(credential.get("revoked_at")).isNull();
+        assertThat(activeVerificationCount(fixture, invitationId)).isZero();
     }
 
-    @Test
-    void cancellationCommittedWhileActivationWaitsForTheEmailLockRejectsTheActivation() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID admin = insertAdmin(fixture);
-            String email = "cancel-before-activate@example.test";
-            UUID invitationId = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email).invitationId();
-            var operations = operations(fixture, admin, invitationId);
+    private static void assertCancellationCommittedWhileActivationWaits(SessionTestFixture fixture, UUID admin) throws Exception {
+        String email = "cancel-before-activate@example.test";
+        UUID invitationId = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email).invitationId();
+        var operations = operations(fixture, admin, invitationId);
 
-            Runnable cancellation = () -> assertThat(operations.cancellation().get()).isEqualTo("CANCELLED");
-            assertThat(outcome(() -> withEmailLock(fixture, email, operations.activation(), cancellation)))
-                    .isEqualTo("EMAIL_VERIFICATION_INVALID");
+        Runnable cancellation = () -> assertThat(operations.cancellation().get()).isEqualTo("CANCELLED");
+        assertThat(outcome(() -> withEmailLock(fixture, email, operations.activation(), cancellation)))
+                .isEqualTo("EMAIL_VERIFICATION_INVALID");
 
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
-                    """, String.class, invitationId)).isEqualTo("CANCELLED");
-            assertThat(count(fixture, "account", "email_normalized", email)).isZero();
-            var credential = fixture.jdbc().queryForMap("""
-                    SELECT consumed_at, revoked_at FROM public.account_email_verification
-                    WHERE invitation_id = ?
-                    """, invitationId);
-            assertThat(credential.get("consumed_at")).isNull();
-            assertThat(credential.get("revoked_at")).isNotNull();
-            assertThat(activeVerificationCount(fixture, invitationId)).isZero();
-        }
+        assertThat(fixture.jdbc().queryForObject("""
+                SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                """, String.class, invitationId)).isEqualTo("CANCELLED");
+        assertThat(count(fixture, "account", "email_normalized", email)).isZero();
+        var credential = fixture.jdbc().queryForMap("""
+                SELECT consumed_at, revoked_at FROM public.account_email_verification
+                WHERE invitation_id = ?
+                """, invitationId);
+        assertThat(credential.get("consumed_at")).isNull();
+        assertThat(credential.get("revoked_at")).isNotNull();
+        assertThat(activeVerificationCount(fixture, invitationId)).isZero();
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void cancellationAndResendFollowTheOrderOfTheEmailLock(boolean cancelFirst) throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID admin = insertAdmin(fixture);
-            String email = "cancel-resend@example.test";
-            var invitation = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email);
-            UUID invitationId = invitation.invitationId();
-            String original = token(fixture, invitationId);
-            expire(fixture, invitationId, fixture.clock.instant().minusSeconds(1));
-            var security = fixture.bean(AccountEmailCodes.class);
-            var administration = administration(fixture);
-            var entry = fixture.settings().entry().issue(fixture.clock.instant());
-            String nonce = security.entryNonce(entry.cookie(), entry.csrf());
-            Supplier<Long> resend = () -> security.resendExpiredInvitation(original, email, nonce, "127.0.0.1");
-            Supplier<String> cancel =
-                    () -> administration.cancelTeacherInvitation(admin, invitationId).invitationStatus().name();
-            int originalMail = queuedMail(fixture, invitationId);
+    private static void assertCancellationAndResendFollowEmailLock(SessionTestFixture fixture, UUID admin, boolean cancelFirst) throws Exception {
+        String email = "cancel-resend-" + cancelFirst + "@example.test";
+        var invitation = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email);
+        UUID invitationId = invitation.invitationId();
+        String original = token(fixture, invitationId);
+        expire(fixture, invitationId, fixture.clock.instant().minusSeconds(1));
+        var security = fixture.bean(AccountEmailCodes.class);
+        var administration = administration(fixture);
+        var entry = fixture.settings().entry().issue(fixture.clock.instant());
+        String nonce = security.entryNonce(entry.cookie(), entry.csrf());
+        Supplier<Long> resend = () -> security.resendExpiredInvitation(original, email, nonce, "127.0.0.1");
+        Supplier<String> cancel =
+                () -> administration.cancelTeacherInvitation(admin, invitationId).invitationStatus().name();
+        int originalMail = queuedMail(fixture, invitationId);
 
-            if (cancelFirst) {
-                assertThat(withEmailLock(fixture, email, resend,
-                        () -> assertThat(cancel.get()).isEqualTo("CANCELLED"))).isZero();
-                assertThat(queuedMail(fixture, invitationId)).isEqualTo(originalMail);
-            } else {
-                var replacement = new CompletableFuture<String>();
-                assertThat(withEmailLock(fixture, email, cancel, () -> {
-                    assertThat(resend.get()).isPositive();
-                    assertThat(queuedMail(fixture, invitationId)).isEqualTo(originalMail + 1);
-                    String issued = token(fixture, invitationId);
-                    assertThat(issued).isNotEqualTo(original);
-                    replacement.complete(issued);
-                })).isEqualTo("CANCELLED");
-                assertThat(security.invitationState(replacement.join())).isEmpty();
-                assertThat(queuedMail(fixture, invitationId)).isEqualTo(originalMail + 1);
-            }
-
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
-                    """, String.class, invitationId)).isEqualTo("CANCELLED");
-            assertThat(activeVerificationCount(fixture, invitationId)).isZero();
-            assertThat(security.invitationState(original)).isEmpty();
-        }
-    }
-
-    @Test
-    void resendDoesNotRenewOrQueueMailWhenRetentionEndsWhileWaitingForTheEmailLock() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID admin = insertAdmin(fixture);
-            String email = "retention-lock@example.test";
-            UUID invitationId = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email).invitationId();
-            String original = token(fixture, invitationId);
-            Instant expiresAt = fixture.clock.instant().minus(Duration.ofDays(1)).plusSeconds(1);
-            expire(fixture, invitationId, expiresAt);
-            var security = fixture.bean(AccountEmailCodes.class);
-            var entry = fixture.settings().entry().issue(fixture.clock.instant());
-            String nonce = security.entryNonce(entry.cookie(), entry.csrf());
-            assertThat(security.invitationState(original)).isPresent();
-            int originalMail = queuedMail(fixture, invitationId);
-
-            assertThat(withEmailLock(fixture, email,
-                    () -> security.resendExpiredInvitation(original, email, nonce, "127.0.0.1"),
-                    () -> fixture.clock.tick(Duration.ofSeconds(1)))).isZero();
-
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT expires_at FROM public.account_invitation WHERE id = ?
-                    """, Timestamp.class, invitationId).toInstant()).isEqualTo(expiresAt);
+        if (cancelFirst) {
+            assertThat(withEmailLock(fixture, email, resend,
+                    () -> assertThat(cancel.get()).isEqualTo("CANCELLED"))).isZero();
             assertThat(queuedMail(fixture, invitationId)).isEqualTo(originalMail);
-            assertThat(token(fixture, invitationId)).isEqualTo(original);
+        } else {
+            var replacement = new CompletableFuture<String>();
+            assertThat(withEmailLock(fixture, email, cancel, () -> {
+                assertThat(resend.get()).isPositive();
+                assertThat(queuedMail(fixture, invitationId)).isEqualTo(originalMail + 1);
+                String issued = token(fixture, invitationId);
+                assertThat(issued).isNotEqualTo(original);
+                replacement.complete(issued);
+            })).isEqualTo("CANCELLED");
+            assertThat(security.invitationState(replacement.join())).isEmpty();
+            assertThat(queuedMail(fixture, invitationId)).isEqualTo(originalMail + 1);
         }
+
+        assertThat(fixture.jdbc().queryForObject("""
+                SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                """, String.class, invitationId)).isEqualTo("CANCELLED");
+        assertThat(activeVerificationCount(fixture, invitationId)).isZero();
+        assertThat(security.invitationState(original)).isEmpty();
     }
 
-    @Test
-    void expiredPendingInvitationIsReplacedWhenTheAdministratorInvitesAgain() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID admin = insertAdmin(fixture);
-            var enrollment = fixture.bean(AccountEnrollment.class);
-            String email = "reinvite-expired@example.test";
-            UUID previous = enrollment.inviteTeacher(admin, email).invitationId();
-            String original = token(fixture, previous);
-            expire(fixture, previous, Instant.now().minusSeconds(1));
+    private static void assertResendDoesNotRenewWhenRetentionEnds(SessionTestFixture fixture, UUID admin) throws Exception {
+        String email = "retention-lock@example.test";
+        UUID invitationId = fixture.bean(AccountEnrollment.class).inviteTeacher(admin, email).invitationId();
+        String original = token(fixture, invitationId);
+        Instant expiresAt = fixture.clock.instant().minus(Duration.ofDays(1)).plusSeconds(1);
+        expire(fixture, invitationId, expiresAt);
+        var security = fixture.bean(AccountEmailCodes.class);
+        var entry = fixture.settings().entry().issue(fixture.clock.instant());
+        String nonce = security.entryNonce(entry.cookie(), entry.csrf());
+        assertThat(security.invitationState(original)).isPresent();
+        int originalMail = queuedMail(fixture, invitationId);
 
-            var replacement = enrollment.inviteTeacher(admin, email);
+        assertThat(withEmailLock(fixture, email,
+                () -> security.resendExpiredInvitation(original, email, nonce, "127.0.0.1"),
+                () -> fixture.clock.tick(Duration.ofSeconds(1)))).isZero();
 
-            assertThat(replacement.invitationId()).isNotEqualTo(previous);
-            assertThat(replacement.invitationStatus().name()).isEqualTo("PENDING");
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
-                    """, String.class, previous)).isEqualTo("EXPIRED");
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT count(*) FROM public.account_invitation
-                    WHERE email_normalized = ? AND invitation_status = 'PENDING'
-                    """, Integer.class, email)).isEqualTo(1);
-            assertThat(activeVerificationCount(fixture, previous)).isZero();
-            assertThat(fixture.bean(AccountEmailCodes.class).invitationState(original)).isEmpty();
-            assertThat(queuedMail(fixture, replacement.invitationId())).isEqualTo(1);
-            assertThat(queuedMail(fixture, previous)).isEqualTo(1);
-        }
+        assertThat(fixture.jdbc().queryForObject("""
+                SELECT expires_at FROM public.account_invitation WHERE id = ?
+                """, Timestamp.class, invitationId).toInstant()).isEqualTo(expiresAt);
+        assertThat(queuedMail(fixture, invitationId)).isEqualTo(originalMail);
+        assertThat(token(fixture, invitationId)).isEqualTo(original);
     }
 
-    @Test
-    void unexpiredPendingInvitationIsReturnedWithoutAnotherMail() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID admin = insertAdmin(fixture);
-            var enrollment = fixture.bean(AccountEnrollment.class);
-            String email = "reinvite-unexpired@example.test";
-            var invitation = enrollment.inviteTeacher(admin, email);
-            var stored = fixture.jdbc().queryForMap("""
-                    SELECT created_at, expires_at FROM public.account_invitation WHERE id = ?
-                    """, invitation.invitationId());
-            var repeated = enrollment.inviteTeacher(admin, email);
+    private static void assertExpiredPendingInvitationReplaced(SessionTestFixture fixture, UUID admin) throws Exception {
+        var enrollment = fixture.bean(AccountEnrollment.class);
+        String email = "reinvite-expired@example.test";
+        UUID previous = enrollment.inviteTeacher(admin, email).invitationId();
+        String original = token(fixture, previous);
+        expire(fixture, previous, Instant.now().minusSeconds(1));
 
-            assertThat(repeated.invitationId()).isEqualTo(invitation.invitationId());
-            assertThat(repeated.email()).isEqualTo(invitation.email());
-            assertThat(repeated.invitationStatus()).isEqualTo(invitation.invitationStatus());
-            assertThat(repeated.cancellable()).isEqualTo(invitation.cancellable());
-            assertThat(repeated.acceptedAt()).isEqualTo(invitation.acceptedAt());
-            assertThat(repeated.acceptedAccountId()).isEqualTo(invitation.acceptedAccountId());
-            // The first call can return nanoseconds; PostgreSQL stores microseconds.
-            assertThat(repeated.createdAt()).isEqualTo(((Timestamp) stored.get("created_at")).toInstant());
-            assertThat(repeated.expiresAt()).isEqualTo(((Timestamp) stored.get("expires_at")).toInstant());
-            assertThat(queuedMail(fixture, invitation.invitationId())).isEqualTo(1);
-        }
+        var replacement = enrollment.inviteTeacher(admin, email);
+
+        assertThat(replacement.invitationId()).isNotEqualTo(previous);
+        assertThat(replacement.invitationStatus().name()).isEqualTo("PENDING");
+        assertThat(fixture.jdbc().queryForObject("""
+                SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                """, String.class, previous)).isEqualTo("EXPIRED");
+        assertThat(fixture.jdbc().queryForObject("""
+                SELECT count(*) FROM public.account_invitation
+                WHERE email_normalized = ? AND invitation_status = 'PENDING'
+                """, Integer.class, email)).isEqualTo(1);
+        assertThat(activeVerificationCount(fixture, previous)).isZero();
+        assertThat(fixture.bean(AccountEmailCodes.class).invitationState(original)).isEmpty();
+        assertThat(queuedMail(fixture, replacement.invitationId())).isEqualTo(1);
+        assertThat(queuedMail(fixture, previous)).isEqualTo(1);
     }
 
-    @Test
-    void invitationExpiringWhileTheAdministratorWaitsForTheEmailLockIsReplaced() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID admin = insertAdmin(fixture);
-            var enrollment = fixture.bean(AccountEnrollment.class);
-            String email = "reinvite-lock@example.test";
-            UUID previous = enrollment.inviteTeacher(admin, email).invitationId();
-            Instant expiresAt = Instant.now().plusSeconds(5);
-            expire(fixture, previous, expiresAt);
+    private static void assertUnexpiredPendingInvitationReused(SessionTestFixture fixture, UUID admin) throws Exception {
+        var enrollment = fixture.bean(AccountEnrollment.class);
+        String email = "reinvite-unexpired@example.test";
+        var invitation = enrollment.inviteTeacher(admin, email);
+        var stored = fixture.jdbc().queryForMap("""
+                SELECT created_at, expires_at FROM public.account_invitation WHERE id = ?
+                """, invitation.invitationId());
+        var repeated = enrollment.inviteTeacher(admin, email);
 
-            var replacement = withEmailLock(fixture, email,
-                    () -> enrollment.inviteTeacher(admin, email), () -> awaitInstant(expiresAt.plusMillis(500)));
+        assertThat(repeated.invitationId()).isEqualTo(invitation.invitationId());
+        assertThat(repeated.email()).isEqualTo(invitation.email());
+        assertThat(repeated.invitationStatus()).isEqualTo(invitation.invitationStatus());
+        assertThat(repeated.cancellable()).isEqualTo(invitation.cancellable());
+        assertThat(repeated.acceptedAt()).isEqualTo(invitation.acceptedAt());
+        assertThat(repeated.acceptedAccountId()).isEqualTo(invitation.acceptedAccountId());
+        // The first call can return nanoseconds; PostgreSQL stores microseconds.
+        assertThat(repeated.createdAt()).isEqualTo(((Timestamp) stored.get("created_at")).toInstant());
+        assertThat(repeated.expiresAt()).isEqualTo(((Timestamp) stored.get("expires_at")).toInstant());
+        assertThat(queuedMail(fixture, invitation.invitationId())).isEqualTo(1);
+    }
 
-            assertThat(replacement.invitationId()).isNotEqualTo(previous);
-            assertThat(replacement.invitationStatus().name()).isEqualTo("PENDING");
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT invitation_status FROM public.account_invitation WHERE id = ?
-                    """, String.class, previous)).isEqualTo("EXPIRED");
-        }
+    private static void assertInvitationExpiringWhileWaitingIsReplaced(SessionTestFixture fixture, UUID admin) throws Exception {
+        var enrollment = fixture.bean(AccountEnrollment.class);
+        String email = "reinvite-lock@example.test";
+        UUID previous = enrollment.inviteTeacher(admin, email).invitationId();
+        Instant expiresAt = Instant.now().plusMillis(500);
+        expire(fixture, previous, expiresAt);
+
+        var replacement = withEmailLock(fixture, email,
+                () -> enrollment.inviteTeacher(admin, email), () -> awaitInstant(expiresAt.plusMillis(100)));
+
+        assertThat(replacement.invitationId()).isNotEqualTo(previous);
+        assertThat(replacement.invitationStatus().name()).isEqualTo("PENDING");
+        assertThat(fixture.jdbc().queryForObject("""
+                SELECT invitation_status FROM public.account_invitation WHERE id = ?
+                """, String.class, previous)).isEqualTo("EXPIRED");
     }
 
     private static <T> T withEmailLock(SessionTestFixture fixture, String email, Supplier<T> waitingOperation,
@@ -418,15 +408,10 @@ class AdminInvitationConcurrencyIT {
     }
 
     private static AccountAdministration administration(SessionTestFixture fixture) {
-        var security = fixture.bean(AccountEmailCodes.class);
-        var codes = new StaticListableBeanFactory();
-        codes.addBean("accountEmailCodes", security);
-        var empty = new StaticListableBeanFactory();
         return new AccountAdministration(fixture.bean(AccountLifecycleRepository.class),
                 mock(AdminAccountRepository.class), mock(AdminTeacherInvitationRepository.class),
-                mock(AccountIdentityEvents.class),
-                empty.getBeanProvider(AccountSessionRevoker.class),
-                codes.getBeanProvider(AccountEmailCodes.class));
+                mock(AccountIdentityEvents.class), mock(AccountSessionRevoker.class),
+                fixture.bean(AccountEmailCodes.class));
     }
 
     private static UUID insertAdmin(SessionTestFixture fixture) {

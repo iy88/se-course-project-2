@@ -72,8 +72,6 @@ public final class FeedbackViews {
 
     public record FeedbackDisputed(String stage, FeedbackAssignee assignee, long disputeCount) { }
 
-    public record AvatarUrl(String url, Instant expiresAt) { }
-
     static FeedbackListItem listItem(FeedbackEntity feedback) {
         return new FeedbackListItem(feedback.id(), feedback.type().wireValue(), feedback.stage().wireValue(),
                 feedback.revision(), FeedbackType.wire(feedback.targetType()), feedback.targetLabel(),

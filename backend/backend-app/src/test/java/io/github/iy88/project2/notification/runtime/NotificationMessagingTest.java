@@ -1,6 +1,7 @@
 package io.github.iy88.project2.notification.runtime;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doThrow;
@@ -34,7 +35,9 @@ import java.util.function.Supplier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import javax.sql.DataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.mock.env.MockEnvironment;
 
 class NotificationMessagingTest {
     private static final Instant NOW = Instant.parse("2026-12-04T12:00:00Z");
@@ -61,7 +64,8 @@ class NotificationMessagingTest {
         when(receipts.claim(any(), any())).thenReturn(true);
         messaging = new NotificationMessaging(outbox, runtime, receipts, transactions, inbox,
                 Clock.fixed(NOW, ZoneOffset.UTC), mock(CachingConnectionFactory.class),
-                mock(CachingConnectionFactory.class), Duration.ofSeconds(3), new NotificationMessaging.Limits(20, 1, 1));
+                mock(CachingConnectionFactory.class), Duration.ofSeconds(3),
+                new NotificationMessaging.Limits(20, 1, 1), mock(DataSource.class));
     }
 
     @Test
@@ -112,6 +116,17 @@ class NotificationMessagingTest {
                 .when(inbox).deliver(INTENT_ID, 4);
         assertThat(messaging.process(received(envelope(INTENT_ID, 4)))).isEqualTo(DeliveryDisposition.STALE);
         verify(inbox, never()).recordFailure(any(), anyInt(), any(), any());
+    }
+
+    @Test
+    void messagingConfigurationRequiresRabbitBrokerConfiguration() {
+        var config = new NotificationMessagingConfiguration();
+        assertThatThrownBy(() -> config.notificationMessaging(mock(OutboxStore.class),
+                mock(RuntimeStateStore.class), mock(ConsumerReceiptStore.class), mock(TransactionRunner.class),
+                mock(NotificationInboxService.class), Clock.systemUTC(), new MockEnvironment(),
+                mock(DataSource.class)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("RABBITMQ_HOST");
     }
 
     private MessageEnvelope envelope(UUID sourceId, int dispatchNo) {

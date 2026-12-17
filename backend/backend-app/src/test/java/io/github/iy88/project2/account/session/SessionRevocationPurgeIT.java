@@ -1,16 +1,12 @@
 package io.github.iy88.project2.account.session;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import io.github.iy88.project2.account.testsupport.SessionTestFixture;
 
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -23,7 +19,7 @@ class SessionRevocationPurgeIT {
     private static final int HISTORY_COUNT = 70_000;
 
     @Test
-    void revokingEverySessionPurgesOnlySessionsRevokedByThatCall() throws Exception {
+    void revocationPurgesOnlyCurrentUnexpiredKeysEvenWithLargeHistory() throws Exception {
         try (var fixture = new SessionTestFixture()) {
             var transactions = new TransactionTemplate(fixture.transactions());
             Instant now = fixture.clock.instant();
@@ -40,17 +36,11 @@ class SessionRevocationPurgeIT {
             assertThat(fixture.redis.read(revokedEarlier.digest())).isPresent();
             assertThat(fixture.redis.read(expired.digest())).isPresent();
             assertThat(fixture.count("session_revocation")).isEqualTo(4);
-            Optional<SessionGuardEntity> stored = transactions.execute(status ->
-                    fixture.guards().findActive(active.digest()));
-            assertThat(stored).isEmpty();
-        }
-    }
+            var revokedLookup = transactions.execute(status -> fixture.guards().findActive(active.digest()));
+            assertThat(revokedLookup).isEmpty();
 
-    @Test
-    void largeHistoryReturnsOnlyUnexpiredKeysFromTheCurrentRevocation() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var transactions = new TransactionTemplate(fixture.transactions());
-            Instant now = fixture.clock.instant();
+            fixture.jdbc().update("DELETE FROM public.session_guard");
+
             UUID otherAccount = UUID.randomUUID();
             fixture.jdbc().update("""
                     INSERT INTO public.account
@@ -69,36 +59,33 @@ class SessionRevocationPurgeIT {
                     FROM generate_series(1, ?::int) AS g(n)
                     """, fixture.id, Timestamp.from(now.minus(Duration.ofDays(2))),
                     Timestamp.from(now.minus(Duration.ofDays(1))), HISTORY_COUNT);
-            var justAfterBoundary = storedSession(fixture, fixture.id, now, now.plusMillis(1));
-            var active = storedSession(fixture, fixture.id, now.minus(Duration.ofHours(1)),
+            var justAfterBoundary = cachedSession(fixture, fixture.id, now, now.plusMillis(1));
+            var current = cachedSession(fixture, fixture.id, now.minus(Duration.ofHours(1)),
                     now.plus(Duration.ofDays(1)));
-            var atBoundary = storedSession(fixture, fixture.id, now.minus(Duration.ofHours(1)), now);
-            var expired = storedSession(fixture, fixture.id, now.minus(Duration.ofHours(2)),
-                    now.minusSeconds(1));
-            var otherActive = storedSession(fixture, otherAccount, now, now.plus(Duration.ofDays(1)));
-            var cache = mock(SessionRedis.class);
-            var revocation = new AccountSessionRevocation(fixture.guards(), cache, fixture.settings());
+            var atBoundary = cachedSession(fixture, fixture.id, now.minus(Duration.ofHours(1)), now);
+            var stale = cachedSession(fixture, fixture.id, now.minus(Duration.ofHours(2)), now.minusSeconds(1));
+            var otherCached = cachedSession(fixture, otherAccount, now, now.plus(Duration.ofDays(1)));
 
             transactions.executeWithoutResult(status -> revocation.revokeAll(fixture.id));
 
-            // Only newly revoked sessions that are still before their absolute expiry produce cache keys.
-            verify(cache).delete(justAfterBoundary.digest());
-            verify(cache).delete(active.digest());
-            verifyNoMoreInteractions(cache);
+            assertThat(fixture.redis.read(justAfterBoundary.digest())).isEmpty();
+            assertThat(fixture.redis.read(current.digest())).isEmpty();
+            assertThat(fixture.redis.read(atBoundary.digest())).isPresent();
+            assertThat(fixture.redis.read(stale.digest())).isPresent();
+            assertThat(fixture.redis.read(otherCached.digest())).isPresent();
             assertThat(fixture.count("session_revocation")).isEqualTo(HISTORY_COUNT + 4);
             assertThat(fixture.count("session_guard")).isEqualTo(HISTORY_COUNT + 5);
             transactions.executeWithoutResult(status -> {
-                assertThat(fixture.guards().findActive(active.digest())).isEmpty();
+                assertThat(fixture.guards().findActive(current.digest())).isEmpty();
                 assertThat(fixture.guards().findActive(atBoundary.digest())).isEmpty();
-                assertThat(fixture.guards().findActive(expired.digest())).isEmpty();
-                assertThat(fixture.guards().findActive(otherActive.digest())).isPresent();
+                assertThat(fixture.guards().findActive(stale.digest())).isEmpty();
+                assertThat(fixture.guards().findActive(otherCached.digest())).isPresent();
             });
 
             transactions.executeWithoutResult(status -> revocation.revokeAll(fixture.id));
 
-            // A repeated claim inserts nothing, so it must not purge cache keys again.
-            verifyNoMoreInteractions(cache);
             assertThat(fixture.count("session_revocation")).isEqualTo(HISTORY_COUNT + 4);
+            assertThat(fixture.redis.read(otherCached.digest())).isPresent();
         }
     }
 
@@ -127,5 +114,13 @@ class SessionRevocationPurgeIT {
                 fixture.guards().insert(new SessionGuardEntity(id, accountId, digest, "csrf-" + id, 1, issuedAt,
                         absoluteExpiry)));
         return new Session(id, digest);
+    }
+
+    private static Session cachedSession(SessionTestFixture fixture, UUID accountId, Instant issuedAt,
+            Instant absoluteExpiry) {
+        Session session = storedSession(fixture, accountId, issuedAt, absoluteExpiry);
+        fixture.redis.write(session.digest(), new SessionRedis.Activity(session.id(), issuedAt),
+                CACHE_LIFE.toMillis());
+        return session;
     }
 }

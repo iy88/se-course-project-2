@@ -41,15 +41,6 @@ public class AccountIdentityChangeService {
     }
 
     @Transactional(readOnly = true)
-    public Optional<IdentityChangeView> findIdentityChange(UUID changeId, String consumer) {
-        try {
-            return Optional.of(readIdentityChange(changeId, consumer));
-        } catch (IllegalArgumentException missing) {
-            return Optional.empty();
-        }
-    }
-
-    @Transactional(readOnly = true)
     public IdentityChangeView readIdentityChange(UUID changeId, IdentityChangeContract.Consumer consumer) {
         return readIdentityChange(changeId, consumer.code());
     }
@@ -94,11 +85,6 @@ public class AccountIdentityChangeService {
             entities.flush();
         }
         return completed;
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public boolean completeIdentityChange(UUID changeId, String consumer, DeliveryExecutionContext context) {
-        return completeIdentityChange(changeId, consumer, context, Instant.now());
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

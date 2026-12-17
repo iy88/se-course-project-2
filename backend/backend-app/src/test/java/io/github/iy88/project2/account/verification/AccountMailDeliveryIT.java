@@ -602,7 +602,7 @@ class AccountMailDeliveryIT {
             messaging = new AccountVerificationMessaging(outbox, store, delivery, publisherConnection,
                     consumerConnection, fixture.clock,
                     new AccountVerificationSettings(java.time.Duration.ofDays(1),
-                            java.time.Duration.ofMinutes(10)),
+                            java.time.Duration.ofMinutes(10), java.time.Duration.ofDays(1)),
                     AccountVerificationRuntimeSettings.from(RuntimeTestProperties.environment()));
             consumer = new RabbitTestConsumer(environment.rabbitClient("CONSUMER"));
             publisher = new RabbitPublisher(publisherConnection);

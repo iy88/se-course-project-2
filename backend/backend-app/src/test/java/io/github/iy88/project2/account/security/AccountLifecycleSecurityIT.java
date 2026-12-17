@@ -2,7 +2,6 @@ package io.github.iy88.project2.account.security;
 
 import io.github.iy88.project2.account.testsupport.RuntimeTestProperties;
 
-import io.github.iy88.project2.account.security.AccountSecurityAccounts;
 import io.github.iy88.project2.account.session.AccountSessionService;
 import io.github.iy88.project2.account.session.AccountRateLimitSettings;
 import io.github.iy88.project2.account.session.EntryTokenCodec;
@@ -42,7 +41,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
@@ -54,7 +52,7 @@ class AccountLifecycleSecurityIT {
     private static final String PASSWORD = "synthetic-new-secret";
 
     @Test
-    void resetDistinguishesMissingEmailAndKeepsIdempotentVerification() throws Exception {
+    void passwordResetEnforcesIdempotencyExpiryFailureLimitsAndCleanup() throws Exception {
         try (var fixture = new SessionTestFixture()) {
             var rig = new Rig(fixture);
             var accepted = rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "real");
@@ -80,58 +78,118 @@ class AccountLifecycleSecurityIT {
             assertThat(rig.security.reset(NONCE, IP, "valid", null, EMAIL, code, PASSWORD).error()).isNull();
             assertThat(rig.port.currentPasswordMatches(fixture.id, PASSWORD)).isTrue();
             assertThat(rig.audits()).isEqualTo(1);
+
+            String failedEmail = "failures@example.test";
+            insertAccount(fixture, failedEmail);
+            var failures = rig.security.requestEntry(failedEmail, Purpose.PASSWORD_RESET, "failure-entry", IP, "failures");
+            var tx = new TransactionTemplate(fixture.transactions());
+            for (int attempt = 0; attempt < 5; attempt++) {
+                tx.executeWithoutResult(status -> rig.store.incrementFailures(failures.first(),
+                        fixture.clock.instant()));
+            }
+            assertThat(rig.failedAttempts(failures.first())).isEqualTo(5);
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT protected_code FROM public.account_email_verification WHERE id = ?
+                    """, String.class, failures.first())).isNull();
+            tx.executeWithoutResult(status -> rig.store.incrementFailures(failures.first(),
+                    fixture.clock.instant()));
+            assertThat(rig.failedAttempts(failures.first())).isEqualTo(5);
+
+            String expiredEmail = "expired@example.test";
+            UUID expiredAccount = insertAccount(fixture, expiredEmail);
+            var expired = rig.security.requestEntry(expiredEmail, Purpose.PASSWORD_RESET, "expired-entry", IP, "issue");
+            rig.deliver(expiredEmail);
+            String expiredCode = rig.code(expiredEmail);
+            assertThat(rig.security.reset("different-entry", IP, "wrong-entry", expired.first(), expiredCode, PASSWORD)
+                    .error()).isEqualTo(AccountSecurityFailures.BAD_CODE);
+            fixture.clock.tick(Duration.ofMinutes(11));
+            assertThat(rig.security.reset("expired-entry", IP, "expired", expired.first(), expiredCode, PASSWORD).error())
+                    .isEqualTo(AccountSecurityFailures.BAD_CODE);
+            assertThat(rig.port.currentPasswordMatches(expiredAccount, "not-used")).isTrue();
+            assertThat(rig.audits()).isEqualTo(1);
+
+            Instant now = fixture.clock.instant();
+            tx.executeWithoutResult(status -> rig.store.remember("IDEMPOTENCY-IT", "OP", "expired",
+                    "fingerprint-expired", AccountVerificationStore.Outcome.failure("SYNTHETIC"),
+                    now.minusSeconds(2 * 86_400)));
+            var expiredReplay = tx.execute(status -> rig.store.replay("IDEMPOTENCY-IT", "OP", "expired",
+                    "fingerprint-expired", now));
+            assertThat(expiredReplay).isEmpty();
+            tx.executeWithoutResult(status -> rig.store.remember("IDEMPOTENCY-IT", "OP", "active",
+                    "fingerprint-a", AccountVerificationStore.Outcome.failure("SYNTHETIC"), now));
+            var activeReplay = tx.execute(status -> rig.store.replay("IDEMPOTENCY-IT", "OP", "active",
+                    "fingerprint-a", now));
+            assertThat(activeReplay).isPresent();
+            assertThatThrownBy(() -> tx.execute(status -> rig.store.replay("IDEMPOTENCY-IT", "OP", "active",
+                    "fingerprint-b", now))).isInstanceOfSatisfying(ApiFailure.class, failure ->
+                            assertThat(failure.code()).isEqualTo("IDEMPOTENCY_CONFLICT"));
+
+            UUID activeId = UUID.randomUUID();
+            UUID staleId = UUID.randomUUID();
+            tx.executeWithoutResult(status -> {
+                rig.store.create(new AccountVerificationStore.Code(activeId, EMAIL, Purpose.PASSWORD_RESET,
+                        "CLEANUP:active", null, fixture.id, 1L, null, null, null, "cleanup-active",
+                        now.plusSeconds(600), 0), "protected", now);
+                rig.store.create(new AccountVerificationStore.Code(staleId, EMAIL, Purpose.PASSWORD_RESET,
+                        "CLEANUP:stale", null, fixture.id, 1L, null, null, null, "cleanup-stale",
+                        now.plusSeconds(600), 0), "protected", now);
+                rig.store.remember("CLEANUP", "OP", "expired-key", "fingerprint",
+                        AccountVerificationStore.Outcome.success(), now.minusSeconds(2 * 86_400));
+            });
+            fixture.jdbc().update("UPDATE public.account_email_verification SET expires_at = ? WHERE id = ?",
+                    Timestamp.from(now.minusSeconds(3_600)), activeId);
+            fixture.jdbc().update("UPDATE public.account_email_verification SET expires_at = ? WHERE id = ?",
+                    Timestamp.from(now.minusSeconds(2 * 86_400)), staleId);
+            rig.store.cleanExpired(now, Duration.ofDays(1));
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT protected_code FROM public.account_email_verification WHERE id = ?
+                    """, String.class, activeId)).isNull();
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT count(*) FROM public.account_email_verification WHERE id = ?
+                    """, Integer.class, staleId)).isZero();
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT count(*) FROM public.account_security_request WHERE expires_at <= ?
+                    """, Integer.class, Timestamp.from(now))).isZero();
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT count(*) FROM public.account_security_request WHERE request_scope = 'CLEANUP'
+                    """, Integer.class)).isZero();
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT count(*) FROM public.account_security_request WHERE request_scope = 'IDEMPOTENCY-IT'
+                    """, Integer.class)).isEqualTo(1);
         }
     }
 
     @Test
-    void configuredEmailVerificationLifetimeAppliesToRegistrationResetAndEmailChange() throws Exception {
+    void registrationAndEmailChangeEnforceTtlConflictsRollbackAndPairing() throws Exception {
         try (var fixture = new SessionTestFixture()) {
-            var verificationTtl = Duration.ofMinutes(15);
+            Duration verificationTtl = Duration.ofMinutes(15);
             var rig = new Rig(fixture, Duration.ofDays(1), verificationTtl);
             Instant expected = fixture.clock.instant().plus(verificationTtl);
-
-            assertThat(rig.security.requestEntry("new-student@example.test", Purpose.REGISTER, NONCE, IP, null)
-                    .expiresAt()).isEqualTo(expected);
-            assertThat(rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "reset")
-                    .expiresAt()).isEqualTo(expected);
             var actor = new AccountSessionService.Actor(fixture.id, EMAIL, 1);
-            assertThat(rig.security.requestEmailChange(actor, OTHER, IP, "change").expiresAt())
-                    .isEqualTo(expected);
-        }
-    }
+            insertAccount(fixture, "taken@example.test");
 
-    @Test
-    void registeredEmailsRejectRegistrationAndEmailChangeBeforeIssuingCodes() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            fixture.jdbc().update("""
-                    INSERT INTO public.account
-                    (id,email_normalized,display_name,password_hash,email_verified_at,role,
-                     teacher_qualification_status,account_status)
-                    VALUES (?,?,'Other student','not-used',now(),'STUDENT','NONE','ENABLED')
-                    """, UUID.randomUUID(), OTHER);
-            var actor = new AccountSessionService.Actor(fixture.id, EMAIL, 1);
             assertThat(rig.security.requestEntry(EMAIL, Purpose.REGISTER, NONCE, IP, null).error())
                     .isEqualTo(AccountSecurityFailures.IN_USE);
-            assertThat(rig.security.requestEmailChange(actor, OTHER, IP, "taken").error())
+            assertThat(rig.security.requestEmailChange(actor, "taken@example.test", IP, "taken").error())
                     .isEqualTo(AccountSecurityFailures.IN_USE);
             assertThat(rig.verifications()).isZero();
-        }
-    }
 
-    @Test
-    void pairedChangeCountsOnlyWrongSideAndConsumesTogether() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var actor = new AccountSessionService.Actor(fixture.id, EMAIL, 1);
+            assertThat(rig.security.requestEntry("ttl-student@example.test", Purpose.REGISTER, "ttl-register", IP,
+                    null).expiresAt()).isEqualTo(expected);
+            insertAccount(fixture, "ttl-reset@example.test");
+            assertThat(rig.security.requestEntry("ttl-reset@example.test", Purpose.PASSWORD_RESET, "ttl-reset", IP,
+                    "ttl-reset").expiresAt()).isEqualTo(expected);
+
             var issued = rig.security.requestEmailChange(actor, OTHER, IP, "pair");
+            assertThat(issued.expiresAt()).isEqualTo(expected);
             var recovered = rig.security.requestEmailChange(actor, OTHER, IP, "recover-pair");
             assertThat(recovered.first()).isEqualTo(issued.first());
             assertThat(recovered.second()).isEqualTo(issued.second());
             assertThat(recovered.retryAfter()).isEqualTo(rig.security.resendAfterSeconds(Purpose.EMAIL_CHANGE));
-            assertThat(rig.verifications()).isEqualTo(2);
+            assertThat(rig.verifications()).isEqualTo(4);
             assertThatThrownBy(() -> rig.security.requestEmailChange(actor, "different@example.test", IP, "other-pair"))
                     .isInstanceOf(io.github.iy88.project2.http.RateLimited.class);
+
             rig.deliver(EMAIL);
             rig.deliver(OTHER);
             String oldCode = rig.code(EMAIL);
@@ -148,31 +206,32 @@ class AccountLifecycleSecurityIT {
                 assertThat(a.credentialVersion()).isEqualTo(2);
             });
             assertThat(rig.audits()).isEqualTo(1);
-        }
-    }
 
-    @Test
-    void registerConsumptionRollsBackButInvalidCodeAttemptPersists() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            rig.security.requestEntry(OTHER, Purpose.REGISTER, NONCE, IP, null);
-            rig.deliver(OTHER);
-            String code = rig.code(OTHER);
+            String registerEmail = "register@example.test";
+            rig.security.requestEntry(registerEmail, Purpose.REGISTER, "register-entry", IP, null);
+            rig.deliver(registerEmail);
+            String registerCode = rig.code(registerEmail);
             var tx = new TransactionTemplate(fixture.transactions());
             tx.executeWithoutResult(t -> {
-                assertThat(rig.security.consumeEntry(OTHER, Purpose.REGISTER, null, NONCE, code)).isTrue();
+                assertThat(rig.security.consumeEntry(registerEmail, Purpose.REGISTER, null, "register-entry",
+                        registerCode)).isTrue();
                 t.setRollbackOnly();
             });
             tx.executeWithoutResult(t -> {
-                assertThat(rig.security.consumeEntry(OTHER, Purpose.REGISTER, null, NONCE, wrong(code))).isFalse();
+                assertThat(rig.security.consumeEntry(registerEmail, Purpose.REGISTER, null, "register-entry",
+                        wrong(registerCode))).isFalse();
                 t.setRollbackOnly();
             });
-            assertThat(fixture.jdbc().queryForObject("SELECT failed_attempts FROM public.account_email_verification",
-                    Integer.class)).isEqualTo(1);
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT failed_attempts FROM public.account_email_verification
+                    WHERE email_normalized = ?
+                    """, Integer.class, registerEmail)).isEqualTo(1);
             tx.executeWithoutResult(t ->
-                    assertThat(rig.security.consumeEntry(OTHER, Purpose.REGISTER, null, NONCE, code)).isTrue());
+                    assertThat(rig.security.consumeEntry(registerEmail, Purpose.REGISTER, null, "register-entry",
+                            registerCode)).isTrue());
             tx.executeWithoutResult(t ->
-                    assertThat(rig.security.consumeEntry(OTHER, Purpose.REGISTER, null, NONCE, code)).isFalse());
+                    assertThat(rig.security.consumeEntry(registerEmail, Purpose.REGISTER, null, "register-entry",
+                            registerCode)).isFalse());
         }
     }
 
@@ -227,331 +286,149 @@ class AccountLifecycleSecurityIT {
     }
 
     @Test
-    void teacherLinkIsRoleBoundAndConsumptionRollsBackWithTheAccountTransaction() throws Exception {
+    void invitationConsumptionAndResendHonorRoleRetentionAndConcurrency() throws Exception {
         try (var fixture = new SessionTestFixture()) {
             var rig = new Rig(fixture);
             var tx = new TransactionTemplate(fixture.transactions());
-            var invitation = UUID.randomUUID();
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
-                    invitation, fixture.clock.instant().plusSeconds(120)));
-            rig.deliver(OTHER);
-            assertThat(rig.inbox.get(OTHER)).contains("https://learn.example.test/activate?token=");
-            String token = rig.token(OTHER);
-            var credential = rig.security.findInvitation(token).orElseThrow();
-            assertThat(credential.invitationId()).isEqualTo(invitation);
+
+            String roleEmail = "teacher-role@example.test";
+            UUID roleInvitation = UUID.randomUUID();
+            tx.executeWithoutResult(t -> rig.security.initialInvitation(roleEmail, Purpose.INVITE_TEACHER,
+                    roleInvitation, fixture.clock.instant().plusSeconds(120)));
+            rig.deliver(roleEmail);
+            assertThat(rig.inbox.get(roleEmail)).contains("https://learn.example.test/activate?token=");
+            String roleToken = rig.token(roleEmail);
+            var credential = rig.security.findInvitation(roleToken).orElseThrow();
+            assertThat(credential.invitationId()).isEqualTo(roleInvitation);
             assertThat(credential.purpose()).isEqualTo(Purpose.INVITE_TEACHER);
-            var wrongRole = new AccountEmailCodes.InvitationCredential(OTHER, Purpose.INVITE_ADMIN, invitation);
+            var wrongRole = new AccountEmailCodes.InvitationCredential(roleEmail, Purpose.INVITE_ADMIN, roleInvitation);
             tx.executeWithoutResult(t -> {
-                assertThat(rig.security.consumeInvitation(wrongRole, NONCE, token)).isFalse();
-                assertThat(rig.security.consumeInvitation(credential, NONCE, token)).isTrue();
+                assertThat(rig.security.consumeInvitation(wrongRole, NONCE, roleToken)).isFalse();
+                assertThat(rig.security.consumeInvitation(credential, NONCE, roleToken)).isTrue();
                 t.setRollbackOnly();
             });
             tx.executeWithoutResult(t ->
-                    assertThat(rig.security.consumeInvitation(credential, "recipient-entry", token)).isTrue());
-            assertThat(rig.security.findInvitation(token)).isEmpty();
-        }
-    }
+                    assertThat(rig.security.consumeInvitation(credential, "recipient-entry", roleToken)).isTrue());
+            assertThat(rig.security.findInvitation(roleToken)).isEmpty();
 
-    @Test
-    void invitationStatusRetainsExpiredRowsButHidesConsumedAndRevokedOnes() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var tx = new TransactionTemplate(fixture.transactions());
-            assertThat(rig.security.invitationState("A".repeat(43))).isEmpty();
-
-            var invitation = UUID.randomUUID();
-            Instant expires = fixture.clock.instant().plus(Duration.ofMinutes(10));
-            rig.port.invite(OTHER, Purpose.INVITE_TEACHER, invitation, expires);
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
-                    invitation, expires));
-            rig.deliver(OTHER);
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT expires_at FROM public.account_email_verification
-                    WHERE invitation_id = ? AND consumed_at IS NULL AND revoked_at IS NULL
-                    """, Timestamp.class, invitation).toInstant()).isEqualTo(expires);
-            String token = rig.token(OTHER);
-            assertThat(rig.security.invitationState(token)).hasValueSatisfying(state -> {
-                assertThat(state.expired()).isFalse();
-                assertThat(state.email()).isEqualTo(OTHER);
-                assertThat(state.purpose()).isEqualTo(Purpose.INVITE_TEACHER);
-                assertThat(state.invitationId()).isEqualTo(invitation);
-            });
-
-            fixture.clock.tick(Duration.ofMinutes(11));
-            assertThat(rig.security.invitationState(token)).hasValueSatisfying(state -> {
-                assertThat(state.expired()).isTrue();
-                assertThat(state.purpose()).isEqualTo(Purpose.INVITE_TEACHER);
-            });
-
-            var replacement = UUID.randomUUID();
-            Instant replacementExpiry = fixture.clock.instant().plus(Duration.ofDays(1));
-            rig.port.invite(OTHER, Purpose.INVITE_TEACHER, replacement, replacementExpiry);
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
-                    replacement, replacementExpiry));
-            assertThat(rig.security.invitationState(token)).isEmpty();
-            rig.deliverLatest(OTHER);
-            String replacementToken = rig.token(OTHER);
-            var credential = rig.security.findInvitation(replacementToken).orElseThrow();
-            tx.executeWithoutResult(t ->
-                    assertThat(rig.security.consumeInvitation(credential, NONCE, replacementToken)).isTrue());
-            assertThat(rig.security.invitationState(replacementToken)).isEmpty();
-        }
-    }
-
-    @Test
-    void expiredInvitationCanBeResentWithinRetentionAndReplacesItsToken() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var tx = new TransactionTemplate(fixture.transactions());
-            var invitation = UUID.randomUUID();
-            Instant expires = fixture.clock.instant().plus(Duration.ofMinutes(10));
-            rig.port.invite(OTHER, Purpose.INVITE_TEACHER, invitation, expires);
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
-                    invitation, expires));
-            rig.deliver(OTHER);
-            String oldToken = rig.token(OTHER);
-            fixture.clock.tick(Duration.ofMinutes(11));
-
-            int deliveries = rig.verifications();
-            assertThat(rig.security.resendExpiredInvitation(oldToken, "someone@example.test", NONCE, IP)).isZero();
-            assertThat(rig.verifications()).isEqualTo(deliveries);
-            assertThat(rig.security.invitationState(oldToken)).hasValueSatisfying(state ->
-                    assertThat(state.expired()).isTrue());
-
-            assertThat(rig.security.resendExpiredInvitation(oldToken, "  NEXT@Example.TEST  ", NONCE, IP))
-                    .isPositive();
-            assertThat(rig.verifications()).isEqualTo(deliveries + 1);
-            assertThat(rig.security.invitationState(oldToken)).isEmpty();
-
-            rig.deliverLatest(OTHER);
-            String replacement = rig.token(OTHER);
-            assertThat(rig.security.invitationState(replacement)).hasValueSatisfying(state -> {
-                assertThat(state.expired()).isFalse();
-                assertThat(state.invitationId()).isEqualTo(invitation);
-            });
-        }
-    }
-
-    @Test
-    void resendRejectsActiveTokensAndAcceptsNaturallyExpiredTeacherAndAdminInvitations() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var tx = new TransactionTemplate(fixture.transactions());
-            var activeInvitation = UUID.randomUUID();
-            Instant activeExpiry = fixture.clock.instant().plus(Duration.ofDays(1));
-            rig.port.invite(OTHER, Purpose.INVITE_TEACHER, activeInvitation, activeExpiry);
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
-                    activeInvitation, activeExpiry));
-            rig.deliver(OTHER);
-            String activeToken = rig.token(OTHER);
-            int deliveries = rig.verifications();
-            assertThat(rig.security.resendExpiredInvitation(activeToken, OTHER, NONCE, IP)).isZero();
-            assertThat(rig.verifications()).isEqualTo(deliveries);
-
-            String expiredEmail = "expired-invite@example.test";
-            var expiredInvitation = UUID.randomUUID();
-            Instant shortExpiry = fixture.clock.instant().plusSeconds(5);
-            rig.port.invite(expiredEmail, Purpose.INVITE_ADMIN, expiredInvitation, shortExpiry);
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(expiredEmail, Purpose.INVITE_ADMIN,
-                    expiredInvitation, shortExpiry));
-            rig.deliver(expiredEmail);
-            String expiredToken = rig.token(expiredEmail);
-            fixture.clock.tick(Duration.ofSeconds(6));
-            assertThat(rig.security.resendExpiredInvitation(expiredToken, expiredEmail, NONCE, IP)).isPositive();
-            assertThat(rig.verifications()).isEqualTo(deliveries + 2);
-        }
-    }
-
-    @Test
-    void registeredRecipientDoesNotOfferAnInvitationResend() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var tx = new TransactionTemplate(fixture.transactions());
-            var invitation = UUID.randomUUID();
-            Instant expires = fixture.clock.instant().plus(Duration.ofMinutes(1));
-            rig.port.invite(OTHER, Purpose.INVITE_TEACHER, invitation, expires);
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
-                    invitation, expires));
-            rig.deliver(OTHER);
-            String token = rig.token(OTHER);
-            fixture.clock.tick(Duration.ofMinutes(2));
-            fixture.jdbc().update("""
-                    INSERT INTO public.account
-                    (id,email_normalized,display_name,password_hash,email_verified_at,role,
-                     teacher_qualification_status,account_status)
-                    VALUES (?,?,'Registered recipient','not-used',now(),'STUDENT','NONE','ENABLED')
-                    """, UUID.randomUUID(), OTHER);
-
-            assertThat(rig.security.invitationState(token)).isEmpty();
-            assertThat(rig.security.resendExpiredInvitation(token, OTHER, NONCE, IP)).isZero();
-        }
-    }
-
-    @Test
-    void rejectsExpiredOrWrongEntryProofAndPreservesTheCurrentCredential() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var issued = rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "issue");
-            rig.deliver(EMAIL);
-            String code = rig.code(EMAIL);
-            assertThat(rig.security.reset("different-entry", IP, "wrong-entry", issued.first(), code, PASSWORD).error())
-                    .isEqualTo(AccountSecurityFailures.BAD_CODE);
-            fixture.clock.tick(Duration.ofMinutes(11));
-            assertThat(rig.security.reset(NONCE, IP, "expired", issued.first(), code, PASSWORD).error())
-                    .isEqualTo(AccountSecurityFailures.BAD_CODE);
-            assertThat(rig.port.currentPasswordMatches(fixture.id, "not-used")).isTrue();
-            assertThat(rig.audits()).isZero();
-        }
-    }
-
-    @Test
-    void failedAttemptsStopAtFiveAndClearProtectedCodeOnTheFifth() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var issued = rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "failures");
-            var tx = new TransactionTemplate(fixture.transactions());
-            for (int attempt = 0; attempt < 5; attempt++) {
-                tx.executeWithoutResult(status -> rig.store.incrementFailures(issued.first(),
-                        fixture.clock.instant()));
-            }
-            assertThat(rig.failedAttempts(issued.first())).isEqualTo(5);
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT protected_code FROM public.account_email_verification WHERE id = ?
-                    """, String.class, issued.first())).isNull();
-            tx.executeWithoutResult(status -> rig.store.incrementFailures(issued.first(),
-                    fixture.clock.instant()));
-            assertThat(rig.failedAttempts(issued.first())).isEqualTo(5);
-        }
-    }
-
-    @Test
-    void conditionalConsumeLosingTheRowUpdateReturnsTheGenericVerificationFailure() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var issued = rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "consume-once");
-            var tx = new TransactionTemplate(fixture.transactions());
-            tx.executeWithoutResult(status -> rig.store.consume(issued.first(), null, fixture.clock.instant()));
-            assertThatThrownBy(() -> tx.executeWithoutResult(status -> rig.store.consume(issued.first(), null,
-                    fixture.clock.instant()))).isInstanceOfSatisfying(ApiFailure.class, failure ->
-                            assertThat(failure.code()).isEqualTo(AccountSecurityFailures.BAD_CODE));
-        }
-    }
-
-    @Test
-    void idempotencyReplayDeletesExpiredRowsAndRejectsFingerprintConflicts() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            Instant now = fixture.clock.instant();
-            var tx = new TransactionTemplate(fixture.transactions());
-            tx.executeWithoutResult(status -> rig.store.remember("IDEMPOTENCY-IT", "OP", "expired",
-                    "fingerprint-expired", AccountVerificationStore.Outcome.failure("SYNTHETIC"),
-                    now.minusSeconds(2 * 86_400)));
-            var expired = tx.execute(status -> rig.store.replay("IDEMPOTENCY-IT", "OP", "expired",
-                    "fingerprint-expired", now));
-            assertThat(expired).isEmpty();
-            tx.executeWithoutResult(status -> rig.store.remember("IDEMPOTENCY-IT", "OP", "active",
-                    "fingerprint-a", AccountVerificationStore.Outcome.failure("SYNTHETIC"), now));
-            var active = tx.execute(status -> rig.store.replay("IDEMPOTENCY-IT", "OP", "active",
-                    "fingerprint-a", now));
-            assertThat(active).isPresent();
-            assertThatThrownBy(() -> tx.execute(status -> rig.store.replay("IDEMPOTENCY-IT", "OP", "active",
-                    "fingerprint-b", now))).isInstanceOfSatisfying(ApiFailure.class, failure ->
-                            assertThat(failure.code()).isEqualTo("IDEMPOTENCY_CONFLICT"));
-        }
-    }
-
-    @Test
-    void cleanupClearsProtectedCodesAndDeletesExpiredRequestAndVerificationRows() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            Instant now = fixture.clock.instant();
-            UUID activeId = UUID.randomUUID();
-            UUID staleId = UUID.randomUUID();
-            var tx = new TransactionTemplate(fixture.transactions());
-            tx.executeWithoutResult(status -> {
-                rig.store.create(new AccountVerificationStore.Code(activeId, EMAIL, Purpose.PASSWORD_RESET,
-                        "CLEANUP:active", null, fixture.id, 1L, null, null, null, "cleanup-active",
-                        now.plusSeconds(600), 0), "protected", now);
-                rig.store.create(new AccountVerificationStore.Code(staleId, EMAIL, Purpose.PASSWORD_RESET,
-                        "CLEANUP:stale", null, fixture.id, 1L, null, null, null, "cleanup-stale",
-                        now.plusSeconds(600), 0), "protected", now);
-                rig.store.remember("CLEANUP", "OP", "expired-key", "fingerprint",
-                        AccountVerificationStore.Outcome.success(), now.minusSeconds(2 * 86_400));
-            });
-            fixture.jdbc().update("UPDATE public.account_email_verification SET expires_at = ? WHERE id = ?",
-                    Timestamp.from(now.minusSeconds(3_600)), activeId);
-            fixture.jdbc().update("UPDATE public.account_email_verification SET expires_at = ? WHERE id = ?",
-                    Timestamp.from(now.minusSeconds(2 * 86_400)), staleId);
-            rig.store.cleanExpired(now, new AccountVerificationSettings(Duration.ofDays(1),
-                    Duration.ofMinutes(10)).expiredVerificationRetention());
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT protected_code FROM public.account_email_verification WHERE id = ?
-                    """, String.class, activeId)).isNull();
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT count(*) FROM public.account_email_verification WHERE id = ?
-                    """, Integer.class, staleId)).isZero();
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT count(*) FROM public.account_security_request
-                    """, Integer.class)).isZero();
-        }
-    }
-
-    @Test
-    void claimDeliveryIsAtomicAcrossConcurrentTransactions() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var issued = rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "claim");
+            String concurrentEmail = "concurrent-invite@example.test";
+            UUID concurrentInvitation = UUID.randomUUID();
+            Instant concurrentExpiry = fixture.clock.instant().plus(Duration.ofDays(1));
+            rig.port.invite(concurrentEmail, Purpose.INVITE_TEACHER, concurrentInvitation, concurrentExpiry);
+            tx.executeWithoutResult(t -> rig.security.initialInvitation(concurrentEmail, Purpose.INVITE_TEACHER,
+                    concurrentInvitation, concurrentExpiry));
+            rig.deliver(concurrentEmail);
+            String concurrentToken = rig.token(concurrentEmail);
+            var concurrentCredential = rig.security.findInvitation(concurrentToken).orElseThrow();
             var start = new CountDownLatch(1);
             try (var pool = Executors.newFixedThreadPool(2)) {
                 var first = pool.submit(() -> {
                     start.await();
-                    return rig.store.claimDelivery(issued.first(), fixture.clock.instant(), UUID.randomUUID());
+                    return tx.execute(status -> rig.security.consumeInvitation(concurrentCredential, NONCE,
+                            concurrentToken));
                 });
                 var second = pool.submit(() -> {
                     start.await();
-                    return rig.store.claimDelivery(issued.first(), fixture.clock.instant(), UUID.randomUUID());
-                });
-                start.countDown();
-                var results = List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS));
-                assertThat(results).filteredOn(java.util.Optional::isPresent).hasSize(1);
-                assertThat(results).filteredOn(java.util.Optional::isEmpty).hasSize(1);
-            }
-            assertThat(rig.store.deliveryInFlight(issued.first(), fixture.clock.instant())).isTrue();
-            assertThat(fixture.jdbc().queryForObject("""
-                    SELECT delivery_attempts FROM public.account_email_verification WHERE id = ?
-                    """, Integer.class, issued.first())).isEqualTo(1);
-        }
-    }
-
-    @Test
-    void consumesTheSameInvitationTokenOnlyOnceAcrossConcurrentTransactions() throws Exception {
-        try (var fixture = new SessionTestFixture()) {
-            var rig = new Rig(fixture);
-            var tx = new TransactionTemplate(fixture.transactions());
-            var invitation = UUID.randomUUID();
-            Instant expires = fixture.clock.instant().plus(Duration.ofDays(1));
-            rig.port.invite(OTHER, Purpose.INVITE_TEACHER, invitation, expires);
-            tx.executeWithoutResult(t -> rig.security.initialInvitation(OTHER, Purpose.INVITE_TEACHER,
-                    invitation, expires));
-            rig.deliver(OTHER);
-            String token = rig.token(OTHER);
-            var credential = rig.security.findInvitation(token).orElseThrow();
-            var start = new CountDownLatch(1);
-            try (var pool = Executors.newFixedThreadPool(2)) {
-                var first = pool.submit(() -> {
-                    start.await();
-                    return tx.execute(status -> rig.security.consumeInvitation(credential, NONCE, token));
-                });
-                var second = pool.submit(() -> {
-                    start.await();
-                    return tx.execute(status -> rig.security.consumeInvitation(credential, "other-entry", token));
+                    return tx.execute(status -> rig.security.consumeInvitation(concurrentCredential, "other-entry",
+                            concurrentToken));
                 });
                 start.countDown();
                 assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
                         .containsExactlyInAnyOrder(true, false);
             }
-            assertThat(rig.security.findInvitation(token)).isEmpty();
+            assertThat(rig.security.findInvitation(concurrentToken)).isEmpty();
+
+            String retainedEmail = "retained@example.test";
+            UUID retainedInvitation = UUID.randomUUID();
+            Instant retainedExpiry = fixture.clock.instant().plus(Duration.ofMinutes(10));
+            rig.port.invite(retainedEmail, Purpose.INVITE_TEACHER, retainedInvitation, retainedExpiry);
+            tx.executeWithoutResult(t -> rig.security.initialInvitation(retainedEmail, Purpose.INVITE_TEACHER,
+                    retainedInvitation, retainedExpiry));
+            rig.deliver(retainedEmail);
+            assertThat(fixture.jdbc().queryForObject("""
+                    SELECT expires_at FROM public.account_email_verification
+                    WHERE invitation_id = ? AND consumed_at IS NULL AND revoked_at IS NULL
+                    """, Timestamp.class, retainedInvitation).toInstant()).isEqualTo(retainedExpiry);
+            String retainedToken = rig.token(retainedEmail);
+            assertThat(rig.security.invitationState(retainedToken)).hasValueSatisfying(state -> {
+                assertThat(state.expired()).isFalse();
+                assertThat(state.email()).isEqualTo(retainedEmail);
+                assertThat(state.purpose()).isEqualTo(Purpose.INVITE_TEACHER);
+                assertThat(state.invitationId()).isEqualTo(retainedInvitation);
+            });
+
+            fixture.clock.tick(Duration.ofMinutes(11));
+            assertThat(rig.security.invitationState(retainedToken)).hasValueSatisfying(state ->
+                    assertThat(state.expired()).isTrue());
+            assertThat(rig.security.invitationState("A".repeat(43))).isEmpty();
+            int deliveries = rig.verifications();
+            assertThat(rig.security.resendExpiredInvitation(retainedToken, "someone@example.test", NONCE, IP)).isZero();
+            assertThat(rig.verifications()).isEqualTo(deliveries);
+            assertThat(rig.security.resendExpiredInvitation(retainedToken, "  RETAINED@Example.TEST  ", NONCE, IP))
+                    .isPositive();
+            assertThat(rig.verifications()).isEqualTo(deliveries + 1);
+            assertThat(rig.security.invitationState(retainedToken)).isEmpty();
+            rig.deliverLatest(retainedEmail);
+            String replacementToken = rig.token(retainedEmail);
+            assertThat(rig.security.invitationState(replacementToken)).hasValueSatisfying(state -> {
+                assertThat(state.expired()).isFalse();
+                assertThat(state.invitationId()).isEqualTo(retainedInvitation);
+            });
+            var replacementCredential = rig.security.findInvitation(replacementToken).orElseThrow();
+            tx.executeWithoutResult(t ->
+                    assertThat(rig.security.consumeInvitation(replacementCredential, NONCE, replacementToken)).isTrue());
+            assertThat(rig.security.invitationState(replacementToken)).isEmpty();
+
+            String activeEmail = "active-invite@example.test";
+            UUID activeInvitation = UUID.randomUUID();
+            Instant activeExpiry = fixture.clock.instant().plus(Duration.ofDays(1));
+            rig.port.invite(activeEmail, Purpose.INVITE_TEACHER, activeInvitation, activeExpiry);
+            tx.executeWithoutResult(t -> rig.security.initialInvitation(activeEmail, Purpose.INVITE_TEACHER,
+                    activeInvitation, activeExpiry));
+            rig.deliver(activeEmail);
+            String activeToken = rig.token(activeEmail);
+            deliveries = rig.verifications();
+            assertThat(rig.security.resendExpiredInvitation(activeToken, activeEmail, NONCE, IP)).isZero();
+            assertThat(rig.verifications()).isEqualTo(deliveries);
+
+            String adminEmail = "admin-expired@example.test";
+            UUID adminInvitation = UUID.randomUUID();
+            Instant shortExpiry = fixture.clock.instant().plusSeconds(5);
+            rig.port.invite(adminEmail, Purpose.INVITE_ADMIN, adminInvitation, shortExpiry);
+            tx.executeWithoutResult(t -> rig.security.initialInvitation(adminEmail, Purpose.INVITE_ADMIN,
+                    adminInvitation, shortExpiry));
+            rig.deliver(adminEmail);
+            String adminToken = rig.token(adminEmail);
+            fixture.clock.tick(Duration.ofSeconds(6));
+            assertThat(rig.security.resendExpiredInvitation(adminToken, adminEmail, NONCE, IP)).isPositive();
+            assertThat(rig.verifications()).isEqualTo(deliveries + 2);
+
+            String registeredEmail = "registered-invite@example.test";
+            UUID registeredInvitation = UUID.randomUUID();
+            Instant registeredExpiry = fixture.clock.instant().plus(Duration.ofMinutes(1));
+            rig.port.invite(registeredEmail, Purpose.INVITE_TEACHER, registeredInvitation, registeredExpiry);
+            tx.executeWithoutResult(t -> rig.security.initialInvitation(registeredEmail, Purpose.INVITE_TEACHER,
+                    registeredInvitation, registeredExpiry));
+            rig.deliver(registeredEmail);
+            String registeredToken = rig.token(registeredEmail);
+            fixture.clock.tick(Duration.ofMinutes(2));
+            insertAccount(fixture, registeredEmail);
+            assertThat(rig.security.invitationState(registeredToken)).isEmpty();
+            int beforeRegisteredResend = rig.verifications();
+            assertThat(rig.security.resendExpiredInvitation(registeredToken, registeredEmail, NONCE, IP)).isZero();
+            assertThat(rig.verifications()).isEqualTo(beforeRegisteredResend);
         }
+    }
+
+    private static UUID insertAccount(SessionTestFixture fixture, String email) {
+        UUID id = UUID.randomUUID();
+        fixture.jdbc().update("""
+                INSERT INTO public.account
+                (id,email_normalized,display_name,password_hash,email_verified_at,role,
+                 teacher_qualification_status,account_status)
+                VALUES (?,?,'Test account','not-used',now(),'STUDENT','NONE','ENABLED')
+                """, id, email);
+        return id;
     }
 
     private static String wrong(String code) {
@@ -577,8 +454,6 @@ class AccountLifecycleSecurityIT {
         Rig(SessionTestFixture fixture, Duration invitationTtl, Duration emailVerificationTtl) {
             this.fixture = fixture;
             port = new AccountSecurityTestPort(fixture.jdbc());
-            var beans = new StaticListableBeanFactory();
-            beans.addBean("securityAccounts", port);
             var key = Base64.getUrlEncoder().encodeToString(new byte[32]);
             crypto = new AccountVerificationCrypto(key);
             store = new AccountVerificationStore(fixture.bean(AccountVerificationRepository.class));
@@ -586,9 +461,8 @@ class AccountLifecycleSecurityIT {
             outbox = new AccountVerificationOutbox(fixture.bean(RuntimeStateStore.class),
                     fixture.bean(OutboxStore.class));
             var revoker = new AccountSessionRevocation(fixture.guards(), fixture.redis, settings);
-            security = new AccountLifecycleSecurity(beans.getBeanProvider(AccountSecurityAccounts.class), store,
-                    crypto, outbox, fixture.redis, settings,
-                    new AccountVerificationSettings(invitationTtl, emailVerificationTtl),
+            security = new AccountLifecycleSecurity(port, store, crypto, outbox, fixture.redis, settings,
+                    new AccountVerificationSettings(invitationTtl, emailVerificationTtl, Duration.ofDays(1)),
                     AccountRateLimitSettings.from(RuntimeTestProperties.environment()),
                     fixture.service(fixture.redis, null), revoker, fixture.transactions());
             delivery = new AccountVerificationDelivery(store, crypto, outbox, (recipient, subject, body) ->

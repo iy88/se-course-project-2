@@ -1,6 +1,5 @@
 package io.github.iy88.project2.account.admin;
 
-import io.github.iy88.project2.account.kernel.AccountEntity;
 import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
 import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
@@ -22,7 +21,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,12 +30,12 @@ public class AccountAdministration {
     private final AdminAccountRepository adminAccounts;
     private final AdminTeacherInvitationRepository teacherInvitations;
     private final AccountIdentityEvents events;
-    private final ObjectProvider<AccountSessionRevoker> revoker;
-    private final ObjectProvider<AccountEmailCodes> codes;
+    private final AccountSessionRevoker revoker;
+    private final AccountEmailCodes codes;
 
     AccountAdministration(AccountLifecycleRepository accounts, AdminAccountRepository adminAccounts,
             AdminTeacherInvitationRepository teacherInvitations, AccountIdentityEvents events,
-            ObjectProvider<AccountSessionRevoker> revoker, ObjectProvider<AccountEmailCodes> codes) {
+            AccountSessionRevoker revoker, AccountEmailCodes codes) {
         this.accounts = accounts;
         this.adminAccounts = adminAccounts;
         this.teacherInvitations = teacherInvitations;
@@ -88,12 +86,8 @@ public class AccountAdministration {
             throw new AccountLifecycleFailure(409, "INVITATION_NOT_PENDING",
                     "Only a pending teacher invitation can be cancelled.");
         }
-        AccountEmailCodes port = codes.getIfAvailable();
-        if (port == null) {
-            throw AccountLifecycleFailure.unavailable();
-        }
         Instant now = Instant.now();
-        port.revokeInvitation(invitationId, now);
+        codes.revokeInvitation(invitationId, now);
         invitation.cancel();
         return invitation.view(now);
     }
@@ -118,11 +112,7 @@ public class AccountAdministration {
         Instant now = Instant.now();
         account.changeStatus(target, now);
         if (target == AccountStatus.DISABLED) {
-            AccountSessionRevoker sessions = revoker.getIfAvailable();
-            if (sessions == null) {
-                throw AccountLifecycleFailure.unavailable();
-            }
-            sessions.revokeAll(account.id());
+            revoker.revokeAll(account.id());
         }
         events.statusChange(account, pair.actor(), previous, auditReason, now);
         return account.adminView();

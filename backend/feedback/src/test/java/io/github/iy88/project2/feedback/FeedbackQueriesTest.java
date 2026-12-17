@@ -6,6 +6,7 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -15,8 +16,6 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 class FeedbackQueriesTest {
     private static final UUID SUBMITTER = UUID.randomUUID();
@@ -29,7 +28,8 @@ class FeedbackQueriesTest {
             SECTION, COURSE, CONTENT);
 
     private final FeedbackRepository feedbacks = mock(FeedbackRepository.class);
-    private final FeedbackQueries queries = new FeedbackQueries(feedbacks, emptyMaterialRevisions());
+    private final FeedbackPorts.MaterialRevisions revisions = mock(FeedbackPorts.MaterialRevisions.class);
+    private final FeedbackQueries queries = new FeedbackQueries(feedbacks, revisions);
     private FeedbackEntity feedback;
 
     @BeforeEach
@@ -54,7 +54,16 @@ class FeedbackQueriesTest {
     }
 
     @Test
-    void showsTheSubmitterViewWithoutMaterialRevisionsWhenThePortIsAbsent() {
+    void showsTheSubmitterViewAndReadsMaterialRevisionsFromTheRequiredPort() {
+        var material = UUID.randomUUID();
+        var version = UUID.randomUUID();
+        when(feedbacks.relatedMaterials(feedback.id()))
+                .thenReturn(List.of(new FeedbackViews.FeedbackRelatedMaterial(material, version)));
+        when(revisions.studentVisibleRevisions(feedback.id(), List.of(material))).thenReturn(List.of(
+                new FeedbackPorts.MaterialRevision(material,
+                        new FeedbackPorts.Revision(version, "新版本"),
+                        null, "ACCEPTED", "内容已修订")));
+
         var detail = queries.detail(SUBMITTER, AccessLevel.STUDENT, feedback.id());
 
         assertThat(detail).isInstanceOf(FeedbackViews.StudentFeedbackDetail.class);
@@ -62,8 +71,11 @@ class FeedbackQueriesTest {
         assertThat(student.stage()).isEqualTo("pending");
         assertThat(student.targetType()).isEqualTo("section");
         assertThat(student.canDispute()).isFalse();
-        assertThat(student.materialRevisions()).isEmpty();
-        assertThat(student.evidenceSummary().count()).isEqualTo(1);
+        assertThat(student.evidenceSummary().count()).isEqualTo(2);
+        assertThat(student.materialRevisions()).singleElement().satisfies(revision -> {
+            assertThat(revision.materialId()).isEqualTo(material);
+            assertThat(revision.currentAvailableVersion().versionNote()).isEqualTo("新版本");
+        });
     }
 
     @Test
@@ -73,9 +85,7 @@ class FeedbackQueriesTest {
                     assertThat(failure.status()).isEqualTo(403);
                     assertThat(failure.code()).isEqualTo("FEEDBACK_FORBIDDEN");
                 });
-    }
-
-    private static ObjectProvider<FeedbackPorts.MaterialRevisions> emptyMaterialRevisions() {
-        return new StaticListableBeanFactory().getBeanProvider(FeedbackPorts.MaterialRevisions.class);
+        verify(revisions, org.mockito.Mockito.never()).studentVisibleRevisions(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 }

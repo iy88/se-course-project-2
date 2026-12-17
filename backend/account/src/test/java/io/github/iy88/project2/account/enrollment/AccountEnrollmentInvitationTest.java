@@ -30,7 +30,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 class AccountEnrollmentInvitationTest {
     private static final String TOKEN = "A".repeat(43);
@@ -41,11 +40,8 @@ class AccountEnrollmentInvitationTest {
 
     @BeforeEach
     void provideCodes() {
-        var beans = new StaticListableBeanFactory();
-        beans.addBean("codes", codes);
         enrollment = new AccountEnrollment(mock(AccountLifecycleRepository.class), mock(TeacherApplications.class),
-                beans.getBeanProvider(AccountEmailCodes.class),
-                new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)));
+                codes, new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10), Duration.ofDays(1)));
     }
 
     @Test
@@ -92,11 +88,8 @@ class AccountEnrollmentInvitationTest {
     @Test
     void invitationRecordAndInitialTokenUseTheConfiguredLifetime() {
         var accounts = mock(AccountLifecycleRepository.class);
-        var settings = new AccountVerificationSettings(Duration.ofDays(2), Duration.ofMinutes(15));
-        var beans = new StaticListableBeanFactory();
-        beans.addBean("codes", codes);
-        enrollment = new AccountEnrollment(accounts, mock(TeacherApplications.class),
-                beans.getBeanProvider(AccountEmailCodes.class), settings);
+        var settings = new AccountVerificationSettings(Duration.ofDays(2), Duration.ofMinutes(15), Duration.ofDays(1));
+        enrollment = new AccountEnrollment(accounts, mock(TeacherApplications.class), codes, settings);
         UUID admin = UUID.randomUUID();
         String email = "teacher@example.test";
         when(accounts.requireAccount(admin, true)).thenReturn(new AccountEntity(admin, "admin@example.test", "Admin",

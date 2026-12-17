@@ -30,9 +30,8 @@ CREATE UNIQUE INDEX account_verification_one_open_per_side
     ON public.account_email_verification (operation_scope, coalesce(side, ''))
     WHERE consumed_at IS NULL AND revoked_at IS NULL;
 
-CREATE INDEX account_verification_delivery_due
-    ON public.account_email_verification (next_delivery_at)
-    WHERE protected_code IS NOT NULL;
+CREATE INDEX account_verification_expiry
+    ON public.account_email_verification (expires_at);
 
 CREATE TABLE public.account_security_request (
     request_scope varchar(128) NOT NULL,
@@ -55,3 +54,8 @@ CREATE TABLE public.account_security_audit (
     security_operation text NOT NULL CHECK (security_operation IN ('PASSWORD_CHANGE', 'PASSWORD_RESET', 'EMAIL_CHANGE')),
     created_at timestamptz NOT NULL
 );
+
+CREATE UNIQUE INDEX account_verification_current_invitation_digest
+    ON public.account_email_verification (code_digest)
+    WHERE purpose IN ('INVITE_TEACHER', 'INVITE_ADMIN')
+      AND consumed_at IS NULL AND revoked_at IS NULL;

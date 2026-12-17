@@ -8,17 +8,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Read projections for the submitter list, feedback detail, inbox, and assignee avatar entry. */
+/** Read projections for the submitter list, feedback detail, and inbox. */
 @Service
 public class FeedbackQueries {
     private final FeedbackRepository feedbacks;
-    private final ObjectProvider<FeedbackPorts.MaterialRevisions> revisions;
+    private final FeedbackPorts.MaterialRevisions revisions;
 
-    FeedbackQueries(FeedbackRepository feedbacks, ObjectProvider<FeedbackPorts.MaterialRevisions> revisions) {
+    FeedbackQueries(FeedbackRepository feedbacks, FeedbackPorts.MaterialRevisions revisions) {
         this.feedbacks = feedbacks;
         this.revisions = revisions;
     }
@@ -66,23 +65,6 @@ public class FeedbackQueries {
         throw FeedbackFailure.notFound();
     }
 
-    /**
-     * The avatar entry re-runs the feedback object authorization. Signing a business avatar URL
-     * belongs to the account avatar port, which this slice does not consume yet, so an authorized
-     * caller currently learns that no avatar can be shown.
-     */
-    @Transactional(readOnly = true)
-    public FeedbackViews.AvatarUrl assigneeAvatar(UUID actorId, AccessLevel accessLevel, UUID feedbackId) {
-        FeedbackEntity feedback = feedbacks.find(feedbackId).orElseThrow(FeedbackFailure::notFound);
-        boolean visible = feedback.submitterId().equals(actorId)
-                || (feedback.assigneeId() != null && feedback.assigneeId().equals(actorId))
-                || accessLevel == AccessLevel.ADMIN;
-        if (!visible) {
-            throw FeedbackFailure.notFound();
-        }
-        throw new FeedbackFailure(404, "FEEDBACK_ASSIGNEE_AVATAR_NOT_FOUND", "当前处理人没有可展示的头像。");
-    }
-
     private FeedbackViews.StudentFeedbackDetail studentDetail(FeedbackEntity feedback) {
         List<FeedbackViews.FeedbackRelatedMaterial> materials = feedbacks.relatedMaterials(feedback.id());
         return new FeedbackViews.StudentFeedbackDetail(feedback.id(), feedback.type().wireValue(),
@@ -119,13 +101,9 @@ public class FeedbackQueries {
         if (materials.isEmpty()) {
             return List.of();
         }
-        FeedbackPorts.MaterialRevisions port = revisions.getIfAvailable();
-        if (port == null) {
-            return List.of();
-        }
         List<UUID> materialIds = materials.stream().map(FeedbackViews.FeedbackRelatedMaterial::materialId).toList();
         try {
-            return port.studentVisibleRevisions(feedbackId, materialIds).stream()
+            return revisions.studentVisibleRevisions(feedbackId, materialIds).stream()
                     .map(FeedbackQueries::materialRevision).toList();
         } catch (RuntimeException unavailable) {
             throw FeedbackFailure.unavailable();

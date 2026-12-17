@@ -2,6 +2,8 @@ package io.github.iy88.project2.feedback;
 
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationRegistration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -19,8 +21,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 class FeedbackHandlingTest {
     private static final UUID SUBMITTER = UUID.randomUUID();
@@ -33,12 +33,17 @@ class FeedbackHandlingTest {
 
     private final FeedbackRepository feedbacks = mock(FeedbackRepository.class);
     private final FeedbackActors actors = mock(FeedbackActors.class);
-    private final FeedbackHandling handling = new FeedbackHandling(feedbacks, new FeedbackTargets(
-            emptyEvidencePorts(), actors));
+    private final FeedbackPorts.TargetEvidence targetEvidence = mock(FeedbackPorts.TargetEvidence.class);
+    private final NotificationRegistration registration = mock(NotificationRegistration.class);
+    private final ActiveAdministratorReader administrators = mock(ActiveAdministratorReader.class);
+    private final FeedbackEligibility eligibility = mock(FeedbackEligibility.class);
+    private final FeedbackHandling handling = new FeedbackHandling(feedbacks,
+            new FeedbackTargets(targetEvidence, actors), registration, administrators, eligibility);
     private FeedbackEntity feedback;
 
     @BeforeEach
     void setUp() {
+        when(eligibility.eligibleHandler(any())).thenReturn(true);
         when(actors.find(any())).thenReturn(Optional.empty());
         when(actors.find(MAINTAINER)).thenReturn(Optional.of(
                 new FeedbackActors.Actor(MAINTAINER, "李老师", "teacher")));
@@ -104,7 +109,4 @@ class FeedbackHandlingTest {
         assertThat(dispute.get().eventNote()).isEqualTo("结论没有说明依据");
     }
 
-    private static ObjectProvider<FeedbackPorts.TargetEvidence> emptyEvidencePorts() {
-        return new StaticListableBeanFactory().getBeanProvider(FeedbackPorts.TargetEvidence.class);
-    }
 }

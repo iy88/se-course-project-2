@@ -10,7 +10,6 @@ import io.github.iy88.project2.account.kernel.AccountSessionIdentity.AccountIden
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.AccountStatus;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.Role;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.TeacherQualificationStatus;
-import io.github.iy88.project2.account.session.AccountIdentityProvider;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.feedback.FeedbackEligibility;
 
@@ -18,18 +17,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 class AccountFeedbackEligibilityTest {
     private final AccountSessionIdentity identities = mock(AccountSessionIdentity.class);
-    private final AccountFeedbackEligibility eligibility = new AccountFeedbackEligibility(
-            new AccountIdentityProvider(provider()));
-
-    private org.springframework.beans.factory.ObjectProvider<AccountSessionIdentity> provider() {
-        var beans = new StaticListableBeanFactory();
-        beans.addBean("identities", identities);
-        return beans.getBeanProvider(AccountSessionIdentity.class);
-    }
+    private final AccountFeedbackEligibility eligibility = new AccountFeedbackEligibility(identities);
 
     @Test
     void acceptsOnlyEnabledTeachingOrAdministratorAccounts() {

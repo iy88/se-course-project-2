@@ -10,16 +10,14 @@ import java.time.Clock;
 import java.time.Duration;
 import javax.sql.DataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
-/** Wires notification.inbox publication and consumption when the RabbitMQ deployment is configured. */
+/** Wires notification.inbox publication and consumption. */
 @Configuration(proxyBeanMethods = false)
 class NotificationMessagingConfiguration {
     @Bean(destroyMethod = "close")
-    @ConditionalOnProperty(name = "RABBITMQ_HOST")
     NotificationMessaging notificationMessaging(OutboxStore outbox, RuntimeStateStore runtime,
             ConsumerReceiptStore receipts, TransactionRunner transactions, NotificationInboxService inbox,
             Clock clock, Environment environment, DataSource dataSource) {

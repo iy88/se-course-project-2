@@ -17,7 +17,6 @@ import io.github.iy88.project2.account.verification.AccountVerificationSettings;
 import java.time.Instant;
 import java.util.UUID;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,11 +25,11 @@ public class AccountEnrollment {
     private static final InvitationStatus INVALID_INVITATION = new InvitationStatus("INVALID", null);
     private final AccountLifecycleRepository accounts;
     private final TeacherApplications teachers;
-    private final ObjectProvider<AccountEmailCodes> codes;
+    private final AccountEmailCodes codes;
     private final AccountVerificationSettings settings;
 
     AccountEnrollment(AccountLifecycleRepository accounts, TeacherApplications teachers,
-            ObjectProvider<AccountEmailCodes> codes, AccountVerificationSettings settings) {
+            AccountEmailCodes codes, AccountVerificationSettings settings) {
         this.accounts = accounts;
         this.teachers = teachers;
         this.codes = codes;
@@ -75,14 +74,14 @@ public class AccountEnrollment {
         var expiresAt = now.plus(settings.invitationTtl());
         var invitation = new AccountInvitationEntity(email, Role.TEACHER, actor, now, expiresAt);
         accounts.create(invitation);
-        codes().initialInvitation(email, Purpose.INVITE_TEACHER, invitation.id(), invitation.expiresAt());
+        codes.initialInvitation(email, Purpose.INVITE_TEACHER, invitation.id(), invitation.expiresAt());
         invitation.markInitialDeliveryQueued(now);
         return invitation.view(now);
     }
 
     @Transactional(readOnly = true)
     public InvitationStatus invitationStatus(String token) {
-        return codes().invitationState(token)
+        return codes.invitationState(token)
                 .map(state -> new InvitationStatus(state.expired() ? "EXPIRED" : "ACTIVE",
                         invitationRole(state.purpose())))
                 .orElse(INVALID_INVITATION);
@@ -90,9 +89,8 @@ public class AccountEnrollment {
 
     @Transactional
     public ResendCooldown resendInvitation(String token, String email, EntryContext entry) {
-        AccountEmailCodes port = codes();
-        String nonce = port.entryNonce(entry.token(), entry.csrf());
-        long seconds = port.resendExpiredInvitation(token, email, nonce, entry.clientIp());
+        String nonce = codes.entryNonce(entry.token(), entry.csrf());
+        long seconds = codes.resendExpiredInvitation(token, email, nonce, entry.clientIp());
         if (seconds == 0) {
             throw AccountLifecycleRules.invitationInvalid();
         }
@@ -101,14 +99,13 @@ public class AccountEnrollment {
 
     @Transactional
     public Summary activate(ActivationRequest request, EntryContext entry) {
-        AccountEmailCodes port = codes();
-        String nonce = port.entryNonce(entry.token(), entry.csrf());
-        port.checkInvitationEntryLimit(nonce, entry.clientIp());
+        String nonce = codes.entryNonce(entry.token(), entry.csrf());
+        codes.checkInvitationEntryLimit(nonce, entry.clientIp());
         Purpose expected = invitationPurpose(request.inviteRole());
-        var credential = port.findInvitation(request.token())
+        var credential = codes.findInvitation(request.token())
                 .orElseThrow(AccountLifecycleRules::invitationInvalid);
         String email = credential.email();
-        port.checkInvitationEmailLimit(email);
+        codes.checkInvitationEmailLimit(email);
         if (credential.purpose() != expected) {
             throw AccountLifecycleRules.invitationInvalid();
         }
@@ -128,7 +125,7 @@ public class AccountEnrollment {
         var invitation = accounts.activeInvitation(email, true, now).filter(i -> i.id().equals(observed.id()))
                 .orElseThrow(AccountLifecycleRules::invitationInvalid);
         requireUnoccupied(email);
-        if (!port.consumeInvitation(credential, nonce, request.token())) {
+        if (!codes.consumeInvitation(credential, nonce, request.token())) {
             throw AccountLifecycleRules.invitationInvalid();
         }
         AccountEntity account = createAccount(email, name, password, invitation.role(), now);
@@ -153,7 +150,7 @@ public class AccountEnrollment {
         return switch (purpose) {
             case INVITE_TEACHER -> Role.TEACHER;
             case INVITE_ADMIN -> Role.ADMIN;
-            default -> null;
+            default -> throw new IllegalArgumentException("Invitation purpose required");
         };
     }
 
@@ -180,25 +177,15 @@ public class AccountEnrollment {
     }
 
     private String limitingNonce(EntryContext entry, String email) {
-        AccountEmailCodes port = codes();
-        String nonce = port.entryNonce(entry.token(), entry.csrf());
-        port.checkEntryMutationLimit(nonce, entry.clientIp(), email);
+        String nonce = codes.entryNonce(entry.token(), entry.csrf());
+        codes.checkEntryMutationLimit(nonce, entry.clientIp(), email);
         return nonce;
     }
 
     private void consume(String email, Purpose purpose, UUID invitationId, String entryNonce, String code) {
-        AccountEmailCodes port = codes();
-        if (!port.consumeEntry(email, purpose, invitationId, entryNonce, code)) {
+        if (!codes.consumeEntry(email, purpose, invitationId, entryNonce, code)) {
             throw AccountLifecycleRules.verificationInvalid();
         }
-    }
-
-    private AccountEmailCodes codes() {
-        AccountEmailCodes port = codes.getIfAvailable();
-        if (port == null) {
-            throw AccountLifecycleFailure.unavailable();
-        }
-        return port;
     }
 
     public record CreationRequest(String email, String verificationCode, String displayName, String password) {}

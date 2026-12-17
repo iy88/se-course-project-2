@@ -55,7 +55,7 @@ class AccountVerificationRuntimeTest {
                 Duration.ofMinutes(1), new EntryTokenCodec(key));
         var outbox = mock(AccountVerificationOutbox.class);
         when(outbox.store()).thenReturn(mock(OutboxStore.class));
-        var verification = new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10));
+        var verification = new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10), Duration.ofDays(1));
         assertThat(config.accountVerificationScheduler().getPoolSize()).isEqualTo(3);
         try (var runtime = config.accountVerificationMessaging(mock(AccountVerificationStore.class),
                 new AccountVerificationCrypto(key), outbox, smtp, settings, verification,
@@ -113,7 +113,7 @@ class AccountVerificationRuntimeTest {
                 .withBean(AccountVerificationStore.class, () -> mock(AccountVerificationStore.class))
                 .withBean(AccountVerificationCrypto.class, () -> new AccountVerificationCrypto(verificationKey))
                 .withBean(AccountVerificationSettings.class,
-                        () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10)))
+                        () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10), Duration.ofDays(1)))
                 .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
                 .withBean(SessionSettings.class, () -> new SessionSettings(Clock.systemUTC(), Duration.ofDays(2),
                         Duration.ofDays(1), Duration.ofMinutes(1), new EntryTokenCodec(TEST_KEY)));

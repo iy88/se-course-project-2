@@ -13,7 +13,6 @@ import java.time.Clock;
 import java.time.Duration;
 import javax.sql.DataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -23,7 +22,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 @Configuration(proxyBeanMethods = false)
 class IdentityChangeMessagingConfiguration {
     @Bean(destroyMethod = "close")
-    @ConditionalOnProperty(name = "RABBITMQ_HOST")
     IdentityChangeMessaging identityChangeMessaging(OutboxStore outbox, RuntimeStateStore runtime,
             ConsumerReceiptStore receipts, PlatformTransactionManager transactions,
             AccountIdentityChangeService changes, CourseMaintenanceService courseMaintenance,

@@ -34,6 +34,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -85,15 +86,6 @@ public final class IdentityChangeMessaging implements AutoCloseable {
             TransactionRunner transactions, AccountIdentityChangeService changes,
             CourseMaintenanceService courseMaintenance, FeedbackHandling feedbackHandling, Clock clock,
             CachingConnectionFactory publishConnection, CachingConnectionFactory consumeConnection,
-            Duration confirmTimeout, Limits limits) {
-        this(outbox, runtime, receipts, transactions, changes, courseMaintenance, feedbackHandling, clock,
-                publishConnection, consumeConnection, confirmTimeout, limits, null);
-    }
-
-    public IdentityChangeMessaging(OutboxStore outbox, RuntimeStateStore runtime, ConsumerReceiptStore receipts,
-            TransactionRunner transactions, AccountIdentityChangeService changes,
-            CourseMaintenanceService courseMaintenance, FeedbackHandling feedbackHandling, Clock clock,
-            CachingConnectionFactory publishConnection, CachingConnectionFactory consumeConnection,
             Duration confirmTimeout, Limits limits, DataSource dataSource) {
         this.receipts = receipts;
         this.transactions = transactions;
@@ -108,7 +100,7 @@ public final class IdentityChangeMessaging implements AutoCloseable {
                 new OutboxRabbitTransport(new RabbitPublisher(publishConnection), confirmTimeout), codec);
         this.launcher = new OutboxPublishLauncher(outbox, publisher, runtime, clock,
                 IdentityChangeContract.ROUTES, limits.publishBatch());
-        this.listener = dataSource == null ? null : new PostgresNotificationListener(dataSource,
+        this.listener = new PostgresNotificationListener(dataSource,
                 Map.of(PostgresNotificationChannels.OUTBOX, launcher::signalChanged),
                 launcher::signalChanged);
         this.pushConsumer = new RabbitPushConsumer(consumeConnection);
@@ -121,9 +113,7 @@ public final class IdentityChangeMessaging implements AutoCloseable {
     public void start() {
         startConsumers();
         launcher.start();
-        if (listener != null) {
-            listener.start();
-        }
+        listener.start();
         launcher.recoverNow();
     }
 
@@ -219,7 +209,8 @@ public final class IdentityChangeMessaging implements AutoCloseable {
         List<UUID> objectIds = consumer == Consumer.COURSE
                 ? courseMaintenance.identityChangeCourseIds(view.accountId())
                 : feedbackHandling.identityChangeFeedbackIds(view.accountId());
-        List<UUID> ordered = new ArrayList<>(objectIds == null ? List.of() : objectIds);
+        List<UUID> ordered = new ArrayList<>(
+                Objects.requireNonNull(objectIds, "Identity change object ids are required"));
         ordered.sort(UUID::compareTo);
         RuntimeException firstFailure = null;
         for (UUID objectId : ordered) {
@@ -340,9 +331,7 @@ public final class IdentityChangeMessaging implements AutoCloseable {
 
     @Override
     public synchronized void close() {
-        if (listener != null) {
-            listener.close();
-        }
+        listener.close();
         launcher.close();
         if (courseContainer != null) {
             courseContainer.stop();

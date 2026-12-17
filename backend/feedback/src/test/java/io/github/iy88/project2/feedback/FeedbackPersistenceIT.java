@@ -9,6 +9,8 @@ import static org.mockito.Mockito.when;
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.feedback.stats.FeedbackMetrics;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationRegistration;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -73,8 +76,13 @@ class FeedbackPersistenceIT {
                 String role = accountId.equals(administrator) ? "admin" : "teacher";
                 return Optional.of(new FeedbackActors.Actor(accountId, "示例处理人", role));
             });
+            var registration = mock(NotificationRegistration.class);
+            var administrators = mock(ActiveAdministratorReader.class);
+            when(administrators.listActiveAdministratorIds()).thenReturn(Set.of(administrator));
+            var eligibility = mock(FeedbackEligibility.class);
+            when(eligibility.eligibleHandler(any())).thenReturn(true);
 
-            try (var context = context(source, evidence, actors)) {
+            try (var context = context(source, evidence, actors, registration, administrators, eligibility)) {
                 var submissions = context.getBean(FeedbackSubmissions.class);
                 var handling = context.getBean(FeedbackHandling.class);
                 var queries = context.getBean(FeedbackQueries.class);
@@ -127,8 +135,6 @@ class FeedbackPersistenceIT {
                         new FeedbackCommands.Dispute("修正后的正文仍与资料不一致"));
                 assertThat(disputed.stage()).isEqualTo("in_progress");
                 assertThat(disputed.disputeCount()).isEqualTo(1);
-                assertThatThrownBy(() -> queries.assigneeAvatar(student, AccessLevel.STUDENT, feedbackId))
-                        .isInstanceOf(FeedbackFailure.class);
 
                 Instant now = Instant.now();
                 var snapshot = metrics.snapshot(now.minusSeconds(3600), now.plusSeconds(60));
@@ -214,7 +220,8 @@ class FeedbackPersistenceIT {
     }
 
     private static AnnotationConfigApplicationContext context(PGSimpleDataSource source,
-            FeedbackPorts.TargetEvidence evidence, FeedbackActors actors) {
+            FeedbackPorts.TargetEvidence evidence, FeedbackActors actors, NotificationRegistration registration,
+            ActiveAdministratorReader administrators, FeedbackEligibility eligibility) {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("feedback-it", Map.of(
                 "spring.flyway.enabled", "false",
@@ -222,7 +229,12 @@ class FeedbackPersistenceIT {
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(FeedbackPorts.TargetEvidence.class, () -> evidence);
+        context.registerBean(FeedbackPorts.MaterialRevisions.class,
+                () -> (feedbackId, materialIds) -> List.of());
         context.registerBean(FeedbackActors.class, () -> actors);
+        context.registerBean(NotificationRegistration.class, () -> registration);
+        context.registerBean(ActiveAdministratorReader.class, () -> administrators);
+        context.registerBean(FeedbackEligibility.class, () -> eligibility);
         context.register(JpaIntegrationConfiguration.class, FeedbackRepository.class, FeedbackTargets.class,
                 FeedbackSubmissions.class, FeedbackSubmissionStore.class, FeedbackSubmissionWriter.class,
                 FeedbackHandling.class, FeedbackQueries.class, JpaFeedbackMetrics.class, FeedbackStatistics.class);

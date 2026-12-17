@@ -22,7 +22,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
 
 class FeedbackIdentityChangeTest {
     private static final UUID SUBMITTER = UUID.randomUUID();
@@ -40,15 +39,8 @@ class FeedbackIdentityChangeTest {
     private final NotificationRegistration registration = mock(NotificationRegistration.class);
     private final ActiveAdministratorReader administrators = mock(ActiveAdministratorReader.class);
     private final FeedbackEligibility eligibility = mock(FeedbackEligibility.class);
-    private final FeedbackHandling handling = new FeedbackHandling(repo, targets, provider(registration),
-            provider(administrators), provider(eligibility));
-
-    @SuppressWarnings("unchecked")
-    private static <T> ObjectProvider<T> provider(T value) {
-        ObjectProvider<T> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(value);
-        return provider;
-    }
+    private final FeedbackHandling handling = new FeedbackHandling(repo, targets, registration, administrators,
+            eligibility);
 
     @BeforeEach
     void setUp() {

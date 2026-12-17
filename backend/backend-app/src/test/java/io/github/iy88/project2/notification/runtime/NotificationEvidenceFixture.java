@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Explicit feedback target evidence fixture with mutable maintainer eligibility. */
-final class NotificationEvidenceFixture implements FeedbackPorts.TargetEvidence {
+final class NotificationEvidenceFixture implements FeedbackPorts.TargetEvidence, FeedbackPorts.MaterialRevisions {
     private final Map<UUID, String> labels = new HashMap<>();
     private final Map<UUID, List<UUID>> maintainers = new HashMap<>();
 
@@ -27,5 +27,10 @@ final class NotificationEvidenceFixture implements FeedbackPorts.TargetEvidence 
         return new FeedbackPorts.Evidence(target,
                 labels.getOrDefault(target.targetId(), "测试反馈目标"), null, List.of(),
                 maintainers.getOrDefault(target.targetId(), List.of()));
+    }
+
+    @Override
+    public List<FeedbackPorts.MaterialRevision> studentVisibleRevisions(UUID feedbackId, List<UUID> materialIds) {
+        return List.of();
     }
 }

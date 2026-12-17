@@ -143,14 +143,6 @@ class FeedbackHttpTest {
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("FEEDBACK_TARGET_NOT_FOUND"));
     }
 
-    @Test
-    void assigneeAvatarWithoutProviderIsNotFound() throws Exception {
-        when(queries.assigneeAvatar(any(), any(), eq(FEEDBACK))).thenThrow(FeedbackFailure.targetNotFound());
-
-        mvc.perform(get("/api/v1/feedbacks/" + FEEDBACK + "/assignee/avatar").cookie(session("student")))
-                .andExpect(status().isNotFound());
-    }
-
     private static String submitBody() {
         return "{\"targetType\":\"course\",\"targetId\":\"" + UUID.randomUUID()
                 + "\",\"type\":\"course_metadata\",\"description\":\"说明\",\"contentId\":\""

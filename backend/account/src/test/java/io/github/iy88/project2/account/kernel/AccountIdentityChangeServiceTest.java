@@ -2,7 +2,6 @@ package io.github.iy88.project2.account.kernel;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -69,6 +68,7 @@ class AccountIdentityChangeServiceTest {
             assertThat(context.executionEpoch()).isEqualTo(1);
             assertThat(context.dispatchNo()).isEqualTo(1);
         });
+        assertThat(service.beginIdentityChange(CHANGE, "COURSE", 2, NOW)).isEmpty();
         assertThat(delivery.deliveryStatus()).isEqualTo("RUNNING");
         assertThat(delivery.attempts()).isEqualTo(1);
         Optional<DeliveryExecutionContext> second = service.beginIdentityChange(CHANGE, "COURSE", 1, NOW);
@@ -87,10 +87,4 @@ class AccountIdentityChangeServiceTest {
         assertThat(service.beginIdentityChange(CHANGE, "COURSE", 1, NOW)).isEmpty();
     }
 
-    @Test
-    void rejectsStaleDispatchNumber() {
-        assertThat(service.beginIdentityChange(CHANGE, "COURSE", 2, NOW)).isEmpty();
-        assertThat(delivery.deliveryStatus()).isEqualTo("PENDING");
-        assertThat(delivery.attempts()).isZero();
-    }
 }
