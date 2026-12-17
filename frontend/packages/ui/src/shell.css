@@ -94,7 +94,7 @@ a {
   align-items: center;
   gap: 0.5rem;
   min-inline-size: 0;
-  flex: 1;
+  flex: 1 0 auto;
 }
 
 .site-navigation-link {
@@ -134,9 +134,24 @@ a {
   display: flex;
   align-items: center;
   gap: 0.55rem;
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: 0;
   margin-inline-start: auto;
   font-size: 0.9rem;
+}
+
+.app-header-inner .account-menu {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+
+.app-header-inner .account-trigger {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.app-header-inner .account-name {
+  min-inline-size: 0;
 }
 
 .app-header .header-link {

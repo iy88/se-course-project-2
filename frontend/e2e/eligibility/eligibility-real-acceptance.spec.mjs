@@ -631,6 +631,19 @@ async function studentOpensFinalReply(finalResult, disputeReason) {
 async function verifyRoleGuardsAndCaptureMobile() {
   const { student, teacherB, admin } = state.pages;
   const { itemId, feedbackId } = state.ids;
+  const teacherHeader = await teacherB.evaluate(() => {
+    const nav = document.querySelector(".site-navigation");
+    const bar = document.querySelector(".account-bar");
+    const lastLink = nav ? [...nav.querySelectorAll(".site-navigation-link")].at(-1) : null;
+    if (!nav || !bar || !lastLink) return null;
+    return {
+      navFits: nav.scrollWidth <= nav.clientWidth,
+      gap: lastLink.getBoundingClientRect().right - bar.getBoundingClientRect().left,
+    };
+  });
+  expect(teacherHeader).not.toBeNull();
+  expect(teacherHeader.navFits).toBe(true);
+  expect(teacherHeader.gap).toBeLessThanOrEqual(0);
   await student.goto(`${state.userWebUrl}/teacher`);
   await expect(student).toHaveURL(/\/forbidden$/u);
   const forbidden = student.getByRole("heading", { name: "当前账号无法访问此页面" });
