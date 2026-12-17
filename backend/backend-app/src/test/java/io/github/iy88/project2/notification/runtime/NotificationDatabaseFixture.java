@@ -9,11 +9,11 @@ import org.flywaydb.core.Flyway;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-final class NotificationDatabaseFixture {
+public final class NotificationDatabaseFixture {
     private NotificationDatabaseFixture() {
     }
 
-    static void withIsolatedDatabase(String prefix, IsolatedScenario scenario) throws Exception {
+    public static void withIsolatedDatabase(String prefix, IsolatedScenario scenario) throws Exception {
         var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
         String database = prefix + UUID.randomUUID().toString().replace("-", "");
         var adminJdbc = new JdbcTemplate(admin.source(admin.database()));
@@ -33,7 +33,7 @@ final class NotificationDatabaseFixture {
     }
 
     @FunctionalInterface
-    interface IsolatedScenario {
+    public interface IsolatedScenario {
         void run(PGSimpleDataSource source, UUID epoch) throws Exception;
     }
 
