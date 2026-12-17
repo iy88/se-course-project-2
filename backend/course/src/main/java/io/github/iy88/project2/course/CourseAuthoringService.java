@@ -2,6 +2,8 @@ package io.github.iy88.project2.course;
 
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.course.CourseViews.AccountSummary;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationRegistration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -13,6 +15,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,12 +27,31 @@ public class CourseAuthoringService extends CourseSupport {
 
     private final CourseStructureWriter structureWriter;
     private final CourseBindingWriter bindingWriter;
+    private final CourseMaintenanceWorkflow maintenanceWorkflow;
+    private final ApplicationEventPublisher events;
 
     public CourseAuthoringService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
             ObjectProvider<MaterialPorts> materials) {
+        this(repo, accountNames, materials, null, null, null);
+    }
+
+    public CourseAuthoringService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
+            ObjectProvider<MaterialPorts> materials, ObjectProvider<NotificationRegistration> notifications,
+            ObjectProvider<ActiveAdministratorReader> administrators) {
+        this(repo, accountNames, materials, notifications, administrators, null);
+    }
+
+    @Autowired
+    public CourseAuthoringService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
+            ObjectProvider<MaterialPorts> materials, ObjectProvider<NotificationRegistration> notifications,
+            ObjectProvider<ActiveAdministratorReader> administrators, ApplicationEventPublisher events) {
         super(repo, accountNames, materials);
         this.structureWriter = new CourseStructureWriter(repo);
         this.bindingWriter = new CourseBindingWriter(repo);
+        this.maintenanceWorkflow = new CourseMaintenanceWorkflow(repo, accountNames,
+                notifications == null ? null : notifications.getIfAvailable(),
+                administrators == null ? null : administrators.getIfAvailable());
+        this.events = events;
     }
 
     public record CreateRequest(String name, String intro) { }
@@ -343,6 +366,7 @@ public class CourseAuthoringService extends CourseSupport {
     @Transactional
     public CourseViews.MaintainersView changeMaintainers(Actor actor, UUID courseId, MaintainerRequest request) {
         requireEditor(courseId, actor);
+        repo.course(courseId, true);
         List<UUID> add = request.add() == null ? List.of() : request.add();
         List<UUID> remove = request.remove() == null ? List.of() : request.remove();
         validateMaintainerChange(actor, add, remove);
@@ -351,10 +375,15 @@ public class CourseAuthoringService extends CourseSupport {
             current.put(maintainer.accountId, maintainer);
         }
         Instant now = Instant.now();
-        removeMaintainers(courseId, remove, current, actor, now);
+        Set<UUID> removed = removeMaintainers(courseId, remove, current, actor, now);
         repo.flush();
-        addMaintainers(courseId, add, current, actor, now);
+        Set<UUID> added = addMaintainers(courseId, add, current, actor, now);
         repo.flush();
+        maintenanceWorkflow.reevaluateAfterMaintainerChange(courseId, actor, added, removed, now);
+        repo.flush();
+        if (events != null && (!added.isEmpty() || !removed.isEmpty())) {
+            events.publishEvent(new CourseMaintainersChanged(courseId, actor.accountId(), added, removed, now));
+        }
         return new CourseViews.MaintainersView(accounts(repo.maintainers(courseId)));
     }
 
@@ -369,8 +398,9 @@ public class CourseAuthoringService extends CourseSupport {
         }
     }
 
-    private void removeMaintainers(UUID courseId, List<UUID> remove,
+    private Set<UUID> removeMaintainers(UUID courseId, List<UUID> remove,
             Map<UUID, CourseMaintainerEntity> current, Actor actor, Instant now) {
+        Set<UUID> removed = new LinkedHashSet<>();
         for (UUID accountId : remove) {
             CourseMaintainerEntity maintainer = current.get(accountId);
             if (maintainer == null) {
@@ -378,7 +408,9 @@ public class CourseAuthoringService extends CourseSupport {
             }
             repo.remove(maintainer);
             maintainerEvent(courseId, accountId, removalChangeType(actor, accountId), actor, now);
+            removed.add(accountId);
         }
+        return removed;
     }
 
     private static String removalChangeType(Actor actor, UUID accountId) {
@@ -388,8 +420,9 @@ public class CourseAuthoringService extends CourseSupport {
         return accountId.equals(actor.accountId()) ? "SELF_EXIT" : "REMOVED";
     }
 
-    private void addMaintainers(UUID courseId, List<UUID> add, Map<UUID, CourseMaintainerEntity> current,
+    private Set<UUID> addMaintainers(UUID courseId, List<UUID> add, Map<UUID, CourseMaintainerEntity> current,
             Actor actor, Instant now) {
+        Set<UUID> added = new LinkedHashSet<>();
         for (UUID accountId : add) {
             if (current.containsKey(accountId)) {
                 continue;
@@ -408,7 +441,9 @@ public class CourseAuthoringService extends CourseSupport {
             maintainer.grantedAt = now;
             repo.persist(maintainer);
             maintainerEvent(courseId, accountId, actor.admin() ? "ADMIN_ASSIGNED" : "ADDED", actor, now);
+            added.add(accountId);
         }
+        return added;
     }
 
     private UUID requireReferenceBinding(Actor actor, CourseContentEntity draft, long draftRevision,

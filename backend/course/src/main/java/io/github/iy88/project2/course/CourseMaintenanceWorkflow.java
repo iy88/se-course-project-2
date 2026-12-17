@@ -1,0 +1,286 @@
+package io.github.iy88.project2.course;
+
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationEvents;
+import io.github.iy88.project2.notification.NotificationIntent;
+import io.github.iy88.project2.notification.NotificationRegistration;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+
+import org.springframework.beans.factory.ObjectProvider;
+
+/** Shared maintenance history, queue notification, and C-15 convergence rules. */
+final class CourseMaintenanceWorkflow {
+    private final CourseRepository repo;
+    private final ObjectProvider<CourseAccountNames> accountNames;
+    private final NotificationRegistration notifications;
+    private final ActiveAdministratorReader administrators;
+
+    CourseMaintenanceWorkflow(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
+            NotificationRegistration notifications, ActiveAdministratorReader administrators) {
+        this.repo = repo;
+        this.accountNames = accountNames;
+        this.notifications = notifications;
+        this.administrators = administrators;
+    }
+
+    CourseMaintenanceEventEntity appendEvent(UUID itemId, int seq, String action, String actorType,
+            UUID actorId, UUID fromAssigneeId, UUID toAssigneeId, UUID transferId, UUID targetAccountId,
+            String reason, String progress, String conclusion, Instant occurredAt) {
+        CourseMaintenanceEventEntity event = new CourseMaintenanceEventEntity();
+        event.id = UUID.randomUUID();
+        event.itemId = itemId;
+        event.seq = seq;
+        event.occurredAt = occurredAt;
+        event.actorType = actorType;
+        event.actorId = actorId;
+        event.action = action;
+        event.fromAssigneeId = fromAssigneeId;
+        event.toAssigneeId = toAssigneeId;
+        event.transferId = transferId;
+        event.targetAccountId = targetAccountId;
+        event.reason = reason;
+        event.progress = progress;
+        event.conclusion = conclusion;
+        repo.persist(event);
+        return event;
+    }
+
+    Set<UUID> qualifiedMaintainerIds(UUID courseId) {
+        CourseAccountNames names = accountNames.getIfAvailable();
+        TreeSet<UUID> qualified = new TreeSet<>();
+        if (names == null) {
+            return qualified;
+        }
+        for (CourseMaintainerEntity maintainer : repo.maintainers(courseId)) {
+            if (names.eligibleMaintainer(maintainer.accountId)) {
+                qualified.add(maintainer.accountId);
+            }
+        }
+        return qualified;
+    }
+
+    boolean isQualifiedMaintainer(UUID courseId, UUID accountId) {
+        CourseAccountNames names = accountNames.getIfAvailable();
+        if (names == null) {
+            return true;
+        }
+        return repo.isMaintainer(courseId, accountId) && names.eligibleMaintainer(accountId);
+    }
+
+    boolean isEligibleAccount(UUID accountId) {
+        CourseAccountNames names = accountNames.getIfAvailable();
+        return names == null || names.eligibleMaintainer(accountId);
+    }
+
+    /** Adds the maintainer relation only when it is missing and records the C-15 event. */
+    boolean ensureMaintainer(UUID courseId, UUID targetAccountId, CourseSupport.Actor actor, Instant now) {
+        if (repo.isMaintainer(courseId, targetAccountId)) {
+            return false;
+        }
+        CourseMaintainerEntity maintainer = new CourseMaintainerEntity();
+        maintainer.id = UUID.randomUUID();
+        maintainer.courseId = courseId;
+        maintainer.accountId = targetAccountId;
+        maintainer.grantedBy = actor.accountId();
+        maintainer.grantedAt = now;
+        repo.persist(maintainer);
+        CourseMaintainerEventEntity event = new CourseMaintainerEventEntity();
+        event.id = UUID.randomUUID();
+        event.courseId = courseId;
+        event.accountId = targetAccountId;
+        event.changeType = actor.admin() ? "ADMIN_ASSIGNED" : "ADDED";
+        event.actorId = actor.accountId();
+        event.actorRole = actor.role();
+        event.occurredAt = now;
+        repo.persist(event);
+        return true;
+    }
+
+    void notifyQueue(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
+            String disposition) {
+        notifyQueue(item, event, disposition, null);
+    }
+
+    void notifyQueue(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
+            String disposition, Set<UUID> recipientOverride) {
+        if (notifications == null) {
+            return;
+        }
+        String eventType;
+        Set<UUID> recipients;
+        if ("SHARED_POOL".equals(disposition)) {
+            eventType = NotificationEvents.COURSE_POOL_AVAILABLE;
+            recipients = recipientOverride == null ? qualifiedMaintainerIds(item.courseId)
+                    : recipientOverride;
+        } else if ("ADMIN_PENDING".equals(disposition)) {
+            eventType = NotificationEvents.COURSE_ADMIN_FALLBACK;
+            recipients = recipientOverride == null ? activeAdministrators() : recipientOverride;
+        } else {
+            return;
+        }
+        if (recipients == null || recipients.isEmpty()) {
+            return;
+        }
+        notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
+                "history:" + event.seq, eventType, event.occurredAt, recipients, null));
+    }
+
+    void notifyAssigned(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event, UUID targetId) {
+        if (notifications == null || targetId == null) {
+            return;
+        }
+        notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
+                "history:" + event.seq, NotificationEvents.COURSE_ASSIGNED, event.occurredAt,
+                Set.of(targetId), null));
+    }
+
+    void notifyTransferRequested(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
+            UUID transferId, UUID targetId) {
+        if (notifications == null || targetId == null) {
+            return;
+        }
+        notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
+                "history:" + event.seq, NotificationEvents.COURSE_TRANSFER_REQUESTED, event.occurredAt,
+                Set.of(targetId), transferId));
+    }
+
+    void notifyPoolRecipientAdded(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
+            Set<UUID> newRecipients) {
+        if (notifications == null || newRecipients == null || newRecipients.isEmpty()) {
+            return;
+        }
+        notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
+                "history:" + event.seq, NotificationEvents.COURSE_POOL_AVAILABLE, event.occurredAt,
+                newRecipients, null));
+    }
+
+    private Set<UUID> activeAdministrators() {
+        if (notifications == null) {
+            return Set.of();
+        }
+        if (administrators == null) {
+            throw CourseFailure.unavailable();
+        }
+        Set<UUID> ids;
+        try {
+            ids = administrators.listActiveAdministratorIds();
+        } catch (RuntimeException failure) {
+            throw CourseFailure.unavailable();
+        }
+        if (ids == null) {
+            throw CourseFailure.unavailable();
+        }
+        return new TreeSet<>(ids);
+    }
+
+    void reevaluateAfterMaintainerChange(UUID courseId, CourseSupport.Actor actor, Set<UUID> added,
+            Set<UUID> removed, Instant now) {
+        reevaluate(courseId, added, now, null);
+    }
+
+    /** Re-checks open items for an account whose enabled or qualification state changed. */
+    void reevaluateAfterEligibilityChange(UUID courseId, UUID accountId, boolean eligible, Instant now) {
+        Set<UUID> added = eligible ? Set.of(accountId) : Set.of();
+        reevaluate(courseId, added, now, accountId);
+    }
+
+    private void reevaluate(UUID courseId, Set<UUID> added, Instant now, UUID eligibilityAccountId) {
+        Set<UUID> qualified = qualifiedMaintainerIds(courseId);
+        for (CourseMaintenanceItemEntity item : repo.openMaintenanceItemsForCourse(courseId)) {
+            boolean changed = item.assigneeId == null
+                    ? reevaluateQueue(item, qualified, added, now, eligibilityAccountId)
+                    : reevaluateAssignment(item, qualified, now);
+            if (changed) {
+                item.updatedAt = now;
+                item.revision++;
+            }
+        }
+    }
+
+    private boolean reevaluateAssignment(CourseMaintenanceItemEntity item, Set<UUID> qualified, Instant now) {
+        CourseMaintenanceTransferEntity pending = repo.pendingTransfer(item.id).orElse(null);
+        if (assigneeStillQualified(item.assigneeId, qualified)) {
+            if (pending != null && !qualified.contains(pending.targetAccountId)) {
+                closePendingTransfer(item, pending, "TARGET_INELIGIBLE", now);
+                return true;
+            }
+            return false;
+        }
+        if (pending != null) {
+            closePendingTransfer(item, pending, "ASSIGNEE_CHANGED", now);
+        }
+        UUID previous = item.assigneeId;
+        item.assigneeId = null;
+        item.disposition = queueFor(qualified);
+        CourseMaintenanceEventEntity event = appendEvent(item.id, repo.nextMaintenanceSeq(item.id),
+                "ASSIGNEE_INELIGIBLE", "SYSTEM", null, previous, null, null, null,
+                "ASSIGNEE_INELIGIBLE", null, null, now);
+        notifyQueue(item, event, item.disposition);
+        return true;
+    }
+
+    private boolean reevaluateQueue(CourseMaintenanceItemEntity item, Set<UUID> qualified, Set<UUID> added,
+            Instant now, UUID eligibilityAccountId) {
+        String disposition = queueFor(qualified);
+        if (!disposition.equals(item.disposition)) {
+            item.disposition = disposition;
+            String action = "SHARED_POOL".equals(disposition) ? "RETURNED_TO_POOL" : "RETURNED_TO_ADMIN";
+            CourseMaintenanceEventEntity event = appendEvent(item.id, repo.nextMaintenanceSeq(item.id),
+                    action, "SYSTEM", null, null, null, null, eligibilityAccountId, action, null, null, now);
+            notifyQueue(item, event, disposition);
+            return true;
+        }
+        if (!"SHARED_POOL".equals(disposition) || added.isEmpty()) {
+            return false;
+        }
+        Set<UUID> recipients = new TreeSet<>(added);
+        recipients.retainAll(qualified);
+        if (recipients.isEmpty() || alreadyHandledEligibilityEvent(item.id, now, eligibilityAccountId)) {
+            return false;
+        }
+        CourseMaintenanceEventEntity event = appendEvent(item.id, repo.nextMaintenanceSeq(item.id),
+                "POOL_RECIPIENT_ADDED", "SYSTEM", null, null, null, null,
+                eligibilityAccountId, "POOL_RECIPIENT_ADDED", null, null, now);
+        notifyPoolRecipientAdded(item, event, recipients);
+        return true;
+    }
+
+    private static String queueFor(Set<UUID> qualified) {
+        return qualified.isEmpty() ? "ADMIN_PENDING" : "SHARED_POOL";
+    }
+
+    private boolean alreadyHandledEligibilityEvent(UUID itemId, Instant now, UUID eligibilityAccountId) {
+        if (eligibilityAccountId == null) {
+            return false;
+        }
+        Instant occurredAt = now.truncatedTo(ChronoUnit.MICROS);
+        return repo.maintenanceEvents(itemId).stream()
+                .filter(event -> eligibilityAccountId.equals(event.targetAccountId) && event.occurredAt != null
+                        && event.occurredAt.truncatedTo(ChronoUnit.MICROS).equals(occurredAt))
+                .anyMatch(event -> "RETURNED_TO_POOL".equals(event.action)
+                        || "POOL_RECIPIENT_ADDED".equals(event.action));
+    }
+
+    private boolean assigneeStillQualified(UUID assigneeId, Set<UUID> qualified) {
+        CourseAccountNames names = accountNames.getIfAvailable();
+        if (names == null) {
+            return true;
+        }
+        return names.administrator(assigneeId) || qualified.contains(assigneeId);
+    }
+
+    private void closePendingTransfer(CourseMaintenanceItemEntity item, CourseMaintenanceTransferEntity pending,
+            String reason, Instant now) {
+        pending.status = "AUTO_CLOSED";
+        pending.resolvedAt = now;
+        pending.closeReason = reason;
+        appendEvent(item.id, repo.nextMaintenanceSeq(item.id), "TRANSFER_AUTO_CLOSED", "SYSTEM", null,
+                pending.fromAccountId, pending.fromAccountId, pending.id, pending.targetAccountId, reason,
+                null, null, now);
+    }
+}

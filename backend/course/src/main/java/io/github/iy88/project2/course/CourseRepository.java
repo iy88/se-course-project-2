@@ -217,6 +217,18 @@ class CourseRepository {
                 """, CourseMaintainerEntity.class).setParameter("accountId", accountId).getResultList();
     }
 
+    List<UUID> openMaintenanceCourseIdsForAccount(UUID accountId) {
+        return em.createQuery("""
+                SELECT DISTINCT i.courseId FROM CourseMaintenanceItemEntity i
+                WHERE i.status = 'OPEN'
+                  AND (i.assigneeId = :accountId OR EXISTS (
+                        SELECT t.id FROM CourseMaintenanceTransferEntity t
+                        WHERE t.itemId = i.id AND t.status = 'PENDING'
+                          AND (t.fromAccountId = :accountId OR t.targetAccountId = :accountId)))
+                ORDER BY i.courseId
+                """, UUID.class).setParameter("accountId", accountId).getResultList();
+    }
+
     List<CourseEntity> maintainedCourses(UUID accountId, String keyword) {
         var query = new StringBuilder("""
                 SELECT c FROM CourseEntity c
@@ -346,6 +358,16 @@ class CourseRepository {
             typed.setParameter("actorId", actorId);
         }
         return typed.setFirstResult(offset).setMaxResults(size).getResultList();
+    }
+
+    List<CourseMaintenanceItemEntity> openMaintenanceItemsForCourse(UUID courseId) {
+        return em.createQuery("""
+                FROM CourseMaintenanceItemEntity i
+                WHERE i.courseId = :courseId AND i.status = 'OPEN'
+                ORDER BY i.createdAt, i.id
+                """, CourseMaintenanceItemEntity.class)
+                .setParameter("courseId", courseId)
+                .getResultList();
     }
 
     long maintenanceCount(String status, String disposition, UUID actorId, boolean admin) {

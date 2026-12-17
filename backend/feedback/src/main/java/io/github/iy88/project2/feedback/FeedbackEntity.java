@@ -290,19 +290,23 @@ class FeedbackEntity {
             throw new FeedbackFailure(409, "FEEDBACK_DISPUTE_NOT_ALLOWED", "当前阶段不可提出异议。");
         }
         stage = FeedbackStage.IN_PROGRESS;
-        assigneeId = null;
-        assigneeName = null;
-        assigneeRole = null;
-        transferReason = "DISPUTE_ESCALATED";
-        touch(now);
+        assign(null, "DISPUTE_ESCALATED", now);
     }
 
     void assign(FeedbackViews.FeedbackAssignee assignee, String reason, Instant now) {
-        assigneeId = assignee.id();
-        assigneeName = assignee.name();
-        assigneeRole = assignee.role();
+        assigneeId = assignee == null ? null : assignee.id();
+        assigneeName = assignee == null ? null : assignee.name();
+        assigneeRole = assignee == null ? null : assignee.role();
         transferReason = reason == null || reason.isBlank() ? null : reason;
         touch(now);
+    }
+
+    /** Removes an ineligible handler while preserving the current stage and original conclusion. */
+    void clearAssignee(String reason, Instant now) {
+        if (stage == FeedbackStage.REPLIED) {
+            throw FeedbackFailure.stageConflict("反馈已回复，不能清除处理人。");
+        }
+        assign(null, reason, now);
     }
 
     void requestTransfer(Instant now) {

@@ -3,13 +3,17 @@ package io.github.iy88.project2.course;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationRegistration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,13 +22,25 @@ import org.springframework.transaction.annotation.Transactional;
 public class CourseReviewService extends CourseSupport {
     private final ObjectProvider<PublicationPort> publications;
     private final CourseIndexOutbox indexOutbox;
+    private final CourseMaintenanceWorkflow maintenanceWorkflow;
 
     public CourseReviewService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
             ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications,
             CourseIndexOutbox indexOutbox) {
+        this(repo, accountNames, materials, publications, indexOutbox, null, null);
+    }
+
+    @Autowired
+    public CourseReviewService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
+            ObjectProvider<MaterialPorts> materials, ObjectProvider<PublicationPort> publications,
+            CourseIndexOutbox indexOutbox, ObjectProvider<NotificationRegistration> notifications,
+            ObjectProvider<ActiveAdministratorReader> administrators) {
         super(repo, accountNames, materials);
         this.publications = publications;
         this.indexOutbox = indexOutbox;
+        this.maintenanceWorkflow = new CourseMaintenanceWorkflow(repo, accountNames,
+                notifications == null ? null : notifications.getIfAvailable(),
+                administrators == null ? null : administrators.getIfAvailable());
     }
 
     public record Submission(String type, long draftRevision, String note) { }
@@ -474,7 +490,8 @@ public class CourseReviewService extends CourseSupport {
         List<CourseViews.Precheck> prechecks = new ArrayList<>();
         if (requireModification) {
             String requirement = input.modificationRequirement().trim();
-            boolean hasMaintainers = !repo.maintainers(request.courseId).isEmpty();
+            Set<UUID> qualifiedMaintainers = maintenanceWorkflow.qualifiedMaintainerIds(request.courseId);
+            boolean hasMaintainers = !qualifiedMaintainers.isEmpty();
             CourseMaintenanceItemEntity item = new CourseMaintenanceItemEntity();
             item.id = UUID.randomUUID();
             item.courseId = request.courseId;
@@ -487,7 +504,9 @@ public class CourseReviewService extends CourseSupport {
             item.createdBy = actor.accountId();
             item.createdAt = now;
             repo.persist(item);
-            maintenanceEvent(item.id, 1, "CREATED", actor, null, null, null, null, requirement, null);
+            CourseMaintenanceEventEntity event = maintenanceEvent(item.id, 1, "CREATED", actor, null, null,
+                    null, null, requirement, null);
+            maintenanceWorkflow.notifyQueue(item, event, item.disposition);
             prechecks.add(new CourseViews.Precheck("MAINTENANCE_ITEM_CREATED",
                     "A maintenance item was created for the requested changes."));
         }
@@ -511,7 +530,8 @@ public class CourseReviewService extends CourseSupport {
         }
     }
 
-    private void maintenanceEvent(UUID itemId, int seq, String action, Actor actor, UUID fromAssignee,
+    private CourseMaintenanceEventEntity maintenanceEvent(UUID itemId, int seq, String action, Actor actor,
+            UUID fromAssignee,
             UUID toAssignee, UUID transferId, UUID targetAccount, String reason, String progress) {
         CourseMaintenanceEventEntity event = new CourseMaintenanceEventEntity();
         event.id = UUID.randomUUID();
@@ -528,6 +548,7 @@ public class CourseReviewService extends CourseSupport {
         event.reason = reason;
         event.progress = progress;
         repo.persist(event);
+        return event;
     }
 
     private CourseContentEntity requireFrozenCandidate(CourseReviewRequestEntity request) {

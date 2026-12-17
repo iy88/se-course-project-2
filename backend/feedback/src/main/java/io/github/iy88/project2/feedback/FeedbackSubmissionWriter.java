@@ -2,12 +2,17 @@ package io.github.iy88.project2.feedback;
 
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationEvents;
+import io.github.iy88.project2.notification.NotificationRegistration;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -18,10 +23,21 @@ import org.springframework.transaction.annotation.Transactional;
 public class FeedbackSubmissionWriter {
     private final FeedbackRepository feedbacks;
     private final FeedbackTargets targets;
+    private final FeedbackNotifications notifications;
 
     FeedbackSubmissionWriter(FeedbackRepository feedbacks, FeedbackTargets targets) {
+        this(feedbacks, targets, null, null);
+    }
+
+    @Autowired
+    FeedbackSubmissionWriter(FeedbackRepository feedbacks, FeedbackTargets targets,
+            ObjectProvider<NotificationRegistration> registration,
+            ObjectProvider<ActiveAdministratorReader> administrators) {
         this.feedbacks = feedbacks;
         this.targets = targets;
+        this.notifications = new FeedbackNotifications(
+                registration == null ? null : registration.getIfAvailable(),
+                administrators == null ? null : administrators.getIfAvailable());
     }
 
     @Transactional
@@ -44,6 +60,10 @@ public class FeedbackSubmissionWriter {
         feedbacks.addEvent(FeedbackEventEntity.record(feedback.id(), FeedbackEventEntity.Kind.SUBMITTED,
                 targets.actor(actorId, FeedbackTargets.roleOf(accessLevel)), null, FeedbackStage.PENDING, null,
                 feedback.revision(), now));
+        if (assignee == null && draft.type() == FeedbackType.MATERIAL_CONTENT) {
+            notifications.toAdministrators(feedback.id(), "created",
+                    NotificationEvents.FEEDBACK_ADMIN_FALLBACK, now);
+        }
         return feedback.submissionReceipt();
     }
 }

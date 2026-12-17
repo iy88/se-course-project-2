@@ -1,28 +1,69 @@
 package io.github.iy88.project2.course;
 
+import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationRegistration;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** C-16 to C-18 maintenance items with the V8 transfer and history tables. */
 @Service
 public class CourseMaintenanceService extends CourseSupport {
+    private final CourseMaintenanceWorkflow workflow;
 
     public CourseMaintenanceService(CourseRepository repo,
-            org.springframework.beans.factory.ObjectProvider<CourseAccountNames> accountNames,
-            org.springframework.beans.factory.ObjectProvider<io.github.iy88.project2.contracts.course.MaterialPorts>
-                    materials) {
+            ObjectProvider<CourseAccountNames> accountNames, ObjectProvider<MaterialPorts> materials) {
+        this(repo, accountNames, materials, null, null);
+    }
+
+    @Autowired
+    public CourseMaintenanceService(CourseRepository repo, ObjectProvider<CourseAccountNames> accountNames,
+            ObjectProvider<MaterialPorts> materials, ObjectProvider<NotificationRegistration> notifications,
+            ObjectProvider<ActiveAdministratorReader> administrators) {
         super(repo, accountNames, materials);
+        this.workflow = new CourseMaintenanceWorkflow(repo, accountNames,
+                notifications == null ? null : notifications.getIfAvailable(),
+                administrators == null ? null : administrators.getIfAvailable());
     }
 
     public record ActionInput(String action, long expectedRevision, UUID targetAccountId, UUID transferId,
             String progress, String conclusion) { }
 
+    /** Recomputes all open maintenance items touched by an account eligibility change. */
+    @Transactional
+    public void reevaluateAccountEligibility(UUID accountId, Instant now) {
+        if (accountId == null) {
+            return;
+        }
+        TreeSet<UUID> courseIds = new TreeSet<>();
+        for (CourseMaintainerEntity maintainer : repo.maintainersForAccount(accountId)) {
+            courseIds.add(maintainer.courseId);
+        }
+        courseIds.addAll(repo.openMaintenanceCourseIdsForAccount(accountId));
+        boolean eligible = workflow.isEligibleAccount(accountId);
+        for (UUID courseId : courseIds) {
+            // Lock in ascending id order so concurrent eligibility changes cannot cross-lock.
+            repo.course(courseId, true);
+            workflow.reevaluateAfterEligibilityChange(courseId, accountId, eligible, now);
+        }
+        repo.flush();
+    }
+
     @Transactional(readOnly = true)
     public CourseViews.MaintenancePage list(Actor actor, String status, String disposition, int page, int size) {
+        if (!actor.admin() && !workflow.isEligibleAccount(actor.accountId())) {
+            throw CourseFailure.forbidden();
+        }
         String effectiveStatus = status == null ? OPEN : status;
         List<CourseMaintenanceItemEntity> rows = repo.maintenanceItems(effectiveStatus, disposition,
                 actor.accountId(), actor.admin(), Math.toIntExact(pageOffset(page, size)), size);
@@ -55,19 +96,20 @@ public class CourseMaintenanceService extends CourseSupport {
                     java.util.Map.of("revision", item.revision));
         }
         String action = input.action() == null ? "" : input.action();
+        Instant now = Instant.now();
         switch (action) {
-            case "CLAIM" -> claim(actor, item);
-            case "ASSIGN_FALLBACK" -> assign(actor, item, input.targetAccountId());
-            case "REQUEST_TRANSFER" -> requestTransfer(actor, item, input.targetAccountId());
-            case "ACCEPT_TRANSFER" -> resolveTransfer(actor, item, input.transferId(), "ACCEPTED");
-            case "REJECT_TRANSFER" -> resolveTransfer(actor, item, input.transferId(), "REJECTED");
-            case "WITHDRAW_TRANSFER" -> resolveTransfer(actor, item, input.transferId(), "WITHDRAWN");
-            case "RETURN_TO_POOL" -> returnToPool(actor, item);
-            case "UPDATE_PROGRESS" -> updateProgress(actor, item, input.progress());
-            case "COMPLETE" -> complete(actor, item, input.conclusion());
+            case "CLAIM" -> claim(actor, item, now);
+            case "ASSIGN_FALLBACK" -> assign(actor, item, input.targetAccountId(), now);
+            case "REQUEST_TRANSFER" -> requestTransfer(actor, item, input.targetAccountId(), now);
+            case "ACCEPT_TRANSFER" -> resolveTransfer(actor, item, input.transferId(), "ACCEPTED", now);
+            case "REJECT_TRANSFER" -> resolveTransfer(actor, item, input.transferId(), "REJECTED", now);
+            case "WITHDRAW_TRANSFER" -> resolveTransfer(actor, item, input.transferId(), "WITHDRAWN", now);
+            case "RETURN_TO_POOL" -> returnToPool(actor, item, now);
+            case "UPDATE_PROGRESS" -> updateProgress(actor, item, input.progress(), now);
+            case "COMPLETE" -> complete(actor, item, input.conclusion(), now);
             default -> throw CourseFailure.badRequest("INVALID_ACTION", "Unsupported maintenance action.");
         }
-        item.updatedAt = Instant.now();
+        item.updatedAt = now;
         item.revision++;
         repo.flush();
         return view(item, actor);
@@ -86,24 +128,37 @@ public class CourseMaintenanceService extends CourseSupport {
         return new CourseViews.MaintenanceHistoryPage(items, page, size, all.size());
     }
 
-    private void claim(Actor actor, CourseMaintenanceItemEntity item) {
+    private void claim(Actor actor, CourseMaintenanceItemEntity item, Instant now) {
         if (item.assigneeId != null) {
             throw CourseFailure.conflict("ITEM_ASSIGNED", "The item already has an assignee.");
         }
-        if (!actor.admin() && !repo.isMaintainer(item.courseId, actor.accountId())) {
-            throw CourseFailure.forbidden();
+        if ("ADMIN_PENDING".equals(item.disposition)) {
+            if (!actor.admin()) {
+                throw CourseFailure.forbidden();
+            }
+        } else if ("SHARED_POOL".equals(item.disposition)) {
+            if (!actor.admin() && (!repo.isMaintainer(item.courseId, actor.accountId())
+                    || !workflow.isEligibleAccount(actor.accountId()))) {
+                throw CourseFailure.forbidden();
+            }
+        } else {
+            throw CourseFailure.conflict("INVALID_ASSIGNMENT_STATE", "The item cannot be claimed in this state.");
         }
         item.disposition = "ASSIGNED";
         item.assigneeId = actor.accountId();
-        event(item, "CLAIMED", actor, null, actor.accountId(), null, null, null);
+        event(item, "CLAIMED", actor, null, actor.accountId(), null, null, null, null, null, now);
     }
 
-    private void assign(Actor actor, CourseMaintenanceItemEntity item, UUID targetAccountId) {
+    private void assign(Actor actor, CourseMaintenanceItemEntity item, UUID targetAccountId, Instant now) {
         if (!actor.admin()) {
             throw CourseFailure.forbidden();
         }
         if (item.assigneeId != null) {
             throw CourseFailure.conflict("ITEM_ASSIGNED", "The item already has an assignee.");
+        }
+        if (!"ADMIN_PENDING".equals(item.disposition)) {
+            throw CourseFailure.conflict("INVALID_ASSIGNMENT_STATE",
+                    "Only an administrator fallback item can be assigned directly.");
         }
         if (targetAccountId == null) {
             throw CourseFailure.badRequest("INVALID_ACTION", "A target account is required.");
@@ -114,19 +169,31 @@ public class CourseMaintenanceService extends CourseSupport {
             }
             throw CourseFailure.badRequest("ASSIGNEE_NOT_ELIGIBLE", "The target account cannot maintain courses.");
         }
+        boolean added = workflow.ensureMaintainer(item.courseId, targetAccountId, actor, now);
         item.disposition = "ASSIGNED";
         item.assigneeId = targetAccountId;
-        event(item, "ADMIN_ASSIGNED", actor, null, targetAccountId, null, targetAccountId, null);
+        CourseMaintenanceEventEntity event = event(item, "ADMIN_ASSIGNED", actor, null, targetAccountId, null,
+                targetAccountId, null, null, null, now);
+        workflow.notifyAssigned(item, event, targetAccountId);
+        if (added) {
+            workflow.reevaluateAfterMaintainerChange(item.courseId, actor, Set.of(targetAccountId), Set.of(), now);
+        }
     }
 
-    private void requestTransfer(Actor actor, CourseMaintenanceItemEntity item, UUID targetAccountId) {
-        if (!actor.accountId().equals(item.assigneeId)) {
+    private void requestTransfer(Actor actor, CourseMaintenanceItemEntity item, UUID targetAccountId, Instant now) {
+        if (!canActAsAssignee(actor, item)) {
             throw CourseFailure.forbidden();
         }
         if (targetAccountId == null || targetAccountId.equals(actor.accountId())) {
             throw CourseFailure.badRequest("INVALID_ACTION", "A different target account is required.");
         }
         if (!repo.isMaintainer(item.courseId, targetAccountId)) {
+            throw CourseFailure.badRequest("TARGET_NOT_MAINTAINER", "The target account is not a current maintainer.");
+        }
+        if (!eligibleMaintainer(targetAccountId)) {
+            if (!accountNamesAvailable()) {
+                throw CourseFailure.unavailable();
+            }
             throw CourseFailure.badRequest("TARGET_NOT_MAINTAINER", "The target account is not a current maintainer.");
         }
         if (repo.pendingTransfer(item.id).isPresent()) {
@@ -138,115 +205,114 @@ public class CourseMaintenanceService extends CourseSupport {
         transfer.fromAccountId = actor.accountId();
         transfer.targetAccountId = targetAccountId;
         transfer.status = "PENDING";
-        transfer.requestedAt = Instant.now();
+        transfer.requestedAt = now;
         repo.persist(transfer);
-        event(item, "TRANSFER_REQUESTED", actor, actor.accountId(), actor.accountId(), transfer.id,
-                targetAccountId, null);
+        CourseMaintenanceEventEntity event = event(item, "TRANSFER_REQUESTED", actor, actor.accountId(),
+                actor.accountId(), transfer.id, targetAccountId, null, null, null, now);
+        workflow.notifyTransferRequested(item, event, transfer.id, targetAccountId);
     }
 
-    private void resolveTransfer(Actor actor, CourseMaintenanceItemEntity item, UUID transferId, String status) {
+    private void resolveTransfer(Actor actor, CourseMaintenanceItemEntity item, UUID transferId, String status,
+            Instant now) {
         if (transferId == null) {
             throw CourseFailure.badRequest("INVALID_ACTION", "A transfer id is required.");
         }
         CourseMaintenanceTransferEntity transfer = repo.transfer(transferId)
                 .filter(value -> value.itemId.equals(item.id) && "PENDING".equals(value.status))
                 .orElseThrow(() -> CourseFailure.conflict("TRANSFER_NOT_PENDING", "The transfer is not pending."));
-        if ("ACCEPTED".equals(status) && !actor.accountId().equals(transfer.targetAccountId)) {
-            throw CourseFailure.forbidden();
+        if (item.assigneeId == null || !item.assigneeId.equals(transfer.fromAccountId)) {
+            throw CourseFailure.conflict("TRANSFER_NOT_PENDING", "The transfer is not pending.");
         }
-        if (("REJECTED".equals(status) || "WITHDRAWN".equals(status))
-                && !actor.accountId().equals(transfer.targetAccountId)
-                && !actor.accountId().equals(transfer.fromAccountId) && !actor.admin()) {
+        if ("ACCEPTED".equals(status) || "REJECTED".equals(status)) {
+            if (!canResolveTransfer(actor, item, transfer)) {
+                throw CourseFailure.forbidden();
+            }
+        }
+        if ("WITHDRAWN".equals(status) && !canWithdrawTransfer(actor, item, transfer)) {
             throw CourseFailure.forbidden();
         }
         transfer.status = status;
-        transfer.resolvedAt = Instant.now();
+        transfer.resolvedAt = now;
         if ("ACCEPTED".equals(status)) {
             item.assigneeId = transfer.targetAccountId;
             item.disposition = "ASSIGNED";
-            event(item, "TRANSFER_ACCEPTED", actor, transfer.fromAccountId, transfer.targetAccountId, transfer.id,
-                    transfer.targetAccountId, null);
+            event(item, "TRANSFER_ACCEPTED", actor, transfer.fromAccountId, transfer.targetAccountId,
+                    transfer.id, transfer.targetAccountId, null, null, null, now);
         } else if ("REJECTED".equals(status)) {
-            event(item, "TRANSFER_REJECTED", actor, transfer.fromAccountId, transfer.fromAccountId, transfer.id,
-                    transfer.targetAccountId, null);
+            event(item, "TRANSFER_REJECTED", actor, transfer.fromAccountId, transfer.fromAccountId,
+                    transfer.id, transfer.targetAccountId, null, null, null, now);
         } else {
-            event(item, "TRANSFER_WITHDRAWN", actor, transfer.fromAccountId, transfer.fromAccountId, transfer.id,
-                    transfer.targetAccountId, null);
+            event(item, "TRANSFER_WITHDRAWN", actor, transfer.fromAccountId, transfer.fromAccountId,
+                    transfer.id, transfer.targetAccountId, null, null, null, now);
         }
     }
 
-    private void returnToPool(Actor actor, CourseMaintenanceItemEntity item) {
-        if (item.assigneeId == null || !item.assigneeId.equals(actor.accountId()) && !actor.admin()) {
+    private void returnToPool(Actor actor, CourseMaintenanceItemEntity item, Instant now) {
+        if (!canActAsAssignee(actor, item)) {
             throw CourseFailure.forbidden();
         }
-        closePendingTransfer(item, "ASSIGNEE_CHANGED", actor);
+        closePendingTransfer(item, "ASSIGNEE_CHANGED", actor, now);
         UUID previous = item.assigneeId;
         item.assigneeId = null;
-        item.disposition = repo.maintainers(item.courseId).isEmpty() ? "ADMIN_PENDING" : "SHARED_POOL";
-        event(item, "RETURNED_TO_POOL", actor, previous, null, null, null, null);
+        item.disposition = workflow.qualifiedMaintainerIds(item.courseId).isEmpty()
+                ? "ADMIN_PENDING" : "SHARED_POOL";
+        CourseMaintenanceEventEntity event = event(item, "RETURNED_TO_POOL", actor, previous, null, null,
+                null, null, null, null, now);
+        workflow.notifyQueue(item, event, item.disposition);
     }
 
-    private void updateProgress(Actor actor, CourseMaintenanceItemEntity item, String progress) {
-        if (item.assigneeId == null || !item.assigneeId.equals(actor.accountId()) && !actor.admin()) {
+    private void updateProgress(Actor actor, CourseMaintenanceItemEntity item, String progress, Instant now) {
+        if (!canActAsAssignee(actor, item)) {
             throw CourseFailure.forbidden();
         }
         if (progress == null || progress.isBlank()) {
             throw CourseFailure.badRequest("INVALID_ACTION", "Progress is required.");
         }
         item.progress = progress.trim();
-        event(item, "PROGRESS_UPDATED", actor, item.assigneeId, item.assigneeId, null, null, progress.trim());
+        event(item, "PROGRESS_UPDATED", actor, item.assigneeId, item.assigneeId, null, null, null,
+                progress.trim(), null, now);
     }
 
-    private void complete(Actor actor, CourseMaintenanceItemEntity item, String conclusion) {
-        if (item.assigneeId == null || !item.assigneeId.equals(actor.accountId()) && !actor.admin()) {
+    private void complete(Actor actor, CourseMaintenanceItemEntity item, String conclusion, Instant now) {
+        if (!canActAsAssignee(actor, item)) {
             throw CourseFailure.forbidden();
         }
         if (conclusion == null || conclusion.isBlank()) {
             throw CourseFailure.badRequest("INVALID_ACTION", "A conclusion is required.");
         }
-        closePendingTransfer(item, "ITEM_CLOSED", actor);
+        closePendingTransfer(item, "ITEM_CLOSED", actor, now);
         UUID previous = item.assigneeId;
         item.status = "CLOSED";
         item.conclusion = conclusion.trim();
-        item.closedAt = Instant.now();
+        item.closedAt = now;
         item.disposition = null;
         item.assigneeId = null;
-        event(item, "COMPLETED", actor, previous, null, null, null, conclusion.trim());
+        event(item, "COMPLETED", actor, previous, null, null, null, null, null, conclusion.trim(), now);
     }
 
-    private void closePendingTransfer(CourseMaintenanceItemEntity item, String reason, Actor actor) {
+    private void closePendingTransfer(CourseMaintenanceItemEntity item, String reason, Actor actor, Instant now) {
         repo.pendingTransfer(item.id).ifPresent(transfer -> {
             transfer.status = "AUTO_CLOSED";
-            transfer.resolvedAt = Instant.now();
+            transfer.resolvedAt = now;
             transfer.closeReason = reason;
-            event(item, "TRANSFER_AUTO_CLOSED", actor, transfer.fromAccountId, transfer.fromAccountId, transfer.id,
-                    transfer.targetAccountId, reason);
+            event(item, "TRANSFER_AUTO_CLOSED", actor, transfer.fromAccountId, transfer.fromAccountId,
+                    transfer.id, transfer.targetAccountId, reason, null, null, now);
         });
     }
 
-    private void event(CourseMaintenanceItemEntity item, String action, Actor actor, UUID from, UUID to,
-            UUID transferId, UUID target, String reason) {
-        CourseMaintenanceEventEntity event = new CourseMaintenanceEventEntity();
-        event.id = UUID.randomUUID();
-        event.itemId = item.id;
-        event.seq = repo.nextMaintenanceSeq(item.id);
-        event.occurredAt = Instant.now();
-        event.actorType = "ACCOUNT";
-        event.actorId = actor.accountId();
-        event.action = action;
-        event.fromAssigneeId = from;
-        event.toAssigneeId = to;
-        event.transferId = transferId;
-        event.targetAccountId = target;
-        event.reason = reason;
-        repo.persist(event);
+    private CourseMaintenanceEventEntity event(CourseMaintenanceItemEntity item, String action, Actor actor,
+            UUID from, UUID to, UUID transferId, UUID target, String reason, String progress, String conclusion,
+            Instant occurredAt) {
+        return workflow.appendEvent(item.id, repo.nextMaintenanceSeq(item.id), action, "ACCOUNT",
+                actor.accountId(), from, to, transferId, target, reason, progress, conclusion, occurredAt);
     }
 
     private void authorize(CourseMaintenanceItemEntity item, Actor actor) {
-        if (actor.admin() || actor.accountId().equals(item.assigneeId)) {
+        if (actor.admin()
+                || actor.accountId().equals(item.assigneeId) && workflow.isEligibleAccount(actor.accountId())) {
             return;
         }
-        if (repo.isMaintainer(item.courseId, actor.accountId())) {
+        if (workflow.isQualifiedMaintainer(item.courseId, actor.accountId())) {
             return;
         }
         throw CourseFailure.forbidden();
@@ -269,25 +335,27 @@ public class CourseMaintenanceService extends CourseSupport {
         }
         List<String> actions = new ArrayList<>();
         if (item.assigneeId == null) {
-            if (actor.admin()) {
+            if ("ADMIN_PENDING".equals(item.disposition) && actor.admin()) {
                 actions.add("ASSIGN_FALLBACK");
-            }
-            if (repo.isMaintainer(item.courseId, actor.accountId())) {
+                actions.add("CLAIM");
+            } else if ("SHARED_POOL".equals(item.disposition) && (actor.admin()
+                    || (repo.isMaintainer(item.courseId, actor.accountId())
+                        && workflow.isEligibleAccount(actor.accountId())))) {
                 actions.add("CLAIM");
             }
             return actions;
         }
         CourseMaintenanceTransferEntity pending = repo.pendingTransfer(item.id).orElse(null);
         if (pending != null) {
-            if (pending.targetAccountId.equals(actor.accountId())) {
+            if (canResolveTransfer(actor, item, pending)) {
                 actions.add("ACCEPT_TRANSFER");
                 actions.add("REJECT_TRANSFER");
             }
-            if (pending.fromAccountId.equals(actor.accountId())) {
+            if (canWithdrawTransfer(actor, item, pending)) {
                 actions.add("WITHDRAW_TRANSFER");
             }
         }
-        if (item.assigneeId.equals(actor.accountId()) || actor.admin()) {
+        if (canActAsAssignee(actor, item)) {
             if (pending == null) {
                 actions.add("REQUEST_TRANSFER");
             }
@@ -298,8 +366,25 @@ public class CourseMaintenanceService extends CourseSupport {
         return actions;
     }
 
+    private boolean canActAsAssignee(Actor actor, CourseMaintenanceItemEntity item) {
+        return item.assigneeId != null && item.assigneeId.equals(actor.accountId())
+                && (actor.admin() || workflow.isEligibleAccount(actor.accountId()));
+    }
+
+    private boolean canResolveTransfer(Actor actor, CourseMaintenanceItemEntity item,
+            CourseMaintenanceTransferEntity transfer) {
+        return actor.accountId().equals(transfer.targetAccountId)
+                && workflow.isQualifiedMaintainer(item.courseId, actor.accountId());
+    }
+
+    private boolean canWithdrawTransfer(Actor actor, CourseMaintenanceItemEntity item,
+            CourseMaintenanceTransferEntity transfer) {
+        return canActAsAssignee(actor, item) && actor.accountId().equals(transfer.fromAccountId);
+    }
+
     private CourseViews.MaintenanceEvent eventView(CourseMaintenanceEventEntity event) {
-        return new CourseViews.MaintenanceEvent(event.seq, event.occurredAt, event.actorType,
+        String actorType = "SYSTEM".equals(event.actorType) ? "SYSTEM" : "USER";
+        return new CourseViews.MaintenanceEvent(event.seq, event.occurredAt, actorType,
                 event.actorId == null ? null : account(event.actorId), event.action,
                 event.fromAssigneeId == null ? null : account(event.fromAssigneeId),
                 event.toAssigneeId == null ? null : account(event.toAssigneeId), event.transferId,

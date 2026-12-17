@@ -217,6 +217,8 @@ class CourseMaintenanceServiceTest {
         assertThat(transfer.status).isEqualTo("ACCEPTED");
 
         CourseMaintenanceTransferEntity reject = transfer(itemId, actorId, target, "PENDING");
+        item.assigneeId = actorId;
+        item.disposition = "ASSIGNED";
         when(repo.transfer(reject.id)).thenReturn(Optional.of(reject));
         assertThatThrownBy(() -> service.act(new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false), itemId,
                 input("REJECT_TRANSFER", 2, null, reject.id, null)))
@@ -228,7 +230,7 @@ class CourseMaintenanceServiceTest {
 
         CourseMaintenanceTransferEntity withdraw = transfer(itemId, actorId, target, "PENDING");
         when(repo.transfer(withdraw.id)).thenReturn(Optional.of(withdraw));
-        service.act(admin, itemId, input("WITHDRAW_TRANSFER", 3, null, withdraw.id, null));
+        service.act(maintainer, itemId, input("WITHDRAW_TRANSFER", 3, null, withdraw.id, null));
         assertThat(withdraw.status).isEqualTo("WITHDRAWN");
 
         when(repo.transfer(reject.id)).thenReturn(Optional.of(transfer(itemId, actorId, target, "ACCEPTED")));
@@ -253,7 +255,7 @@ class CourseMaintenanceServiceTest {
         when(repo.maintainers(courseId)).thenReturn(List.of());
         item.assigneeId = actorId;
         item.disposition = "ASSIGNED";
-        assertThat(service.act(admin, itemId, input("RETURN_TO_POOL", 2)).disposition())
+        assertThat(service.act(maintainer, itemId, input("RETURN_TO_POOL", 2)).disposition())
                 .isEqualTo("ADMIN_PENDING");
         item.assigneeId = null;
         assertThatThrownBy(() -> service.act(maintainer, itemId, input("RETURN_TO_POOL", 3)))
@@ -281,7 +283,7 @@ class CourseMaintenanceServiceTest {
         CourseMaintenanceItemEntity item = item("OPEN", "SHARED_POOL", null);
         when(repo.maintenanceItem(itemId, false)).thenReturn(Optional.of(item));
         when(repo.isMaintainer(courseId, actorId)).thenReturn(true);
-        assertThat(service.get(admin, itemId).allowedActions()).containsExactly("ASSIGN_FALLBACK");
+        assertThat(service.get(admin, itemId).allowedActions()).containsExactly("CLAIM");
         assertThat(service.get(maintainer, itemId).allowedActions()).containsExactly("CLAIM");
 
         UUID target = UUID.randomUUID();
@@ -303,6 +305,82 @@ class CourseMaintenanceServiceTest {
 
         item.status = "CLOSED";
         assertThat(service.get(admin, itemId).allowedActions()).isEmpty();
+    }
+
+    @Test
+    void administratorVisibilityCannotSubstituteForAssigneeOrTransferTarget() {
+        CourseMaintenanceItemEntity item = item("OPEN", "ASSIGNED", actorId);
+        when(repo.maintenanceItem(itemId, false)).thenReturn(Optional.of(item));
+        when(repo.isMaintainer(courseId, actorId)).thenReturn(true);
+        when(repo.maintainers(courseId)).thenReturn(List.of(maintainerEntity(actorId)));
+        when(repo.pendingTransfer(itemId)).thenReturn(Optional.empty());
+
+        assertThat(service.get(admin, itemId).allowedActions()).isEmpty();
+        assertThatThrownBy(() -> service.act(admin, itemId, input("RETURN_TO_POOL", 1)))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("FORBIDDEN"));
+        assertThatThrownBy(() -> service.act(admin, itemId,
+                input("UPDATE_PROGRESS", 1, null, null, "进展")))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("FORBIDDEN"));
+        assertThatThrownBy(() -> service.act(admin, itemId,
+                input("COMPLETE", 1, null, null, null, "完成")))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("FORBIDDEN"));
+        UUID target = UUID.randomUUID();
+        CourseMaintenanceTransferEntity pending = transfer(itemId, actorId, admin.accountId(), "PENDING");
+        when(repo.pendingTransfer(itemId)).thenReturn(Optional.of(pending));
+        when(repo.transfer(pending.id)).thenReturn(Optional.of(pending));
+        when(repo.isMaintainer(courseId, admin.accountId())).thenReturn(false);
+        when(repo.isMaintainer(courseId, target)).thenReturn(true);
+        assertThat(service.get(admin, itemId).allowedActions()).isEmpty();
+        assertThat(service.get(new CourseSupport.Actor(target, "TEACHER", false), itemId).allowedActions())
+                .doesNotContain("ACCEPT_TRANSFER", "REJECT_TRANSFER", "WITHDRAW_TRANSFER");
+        assertThatThrownBy(() -> service.act(admin, itemId,
+                input("ACCEPT_TRANSFER", 1, null, pending.id, null)))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("FORBIDDEN"));
+        assertThat(item.assigneeId).isEqualTo(actorId);
+        assertThat(pending.status).isEqualTo("PENDING");
+    }
+
+    @Test
+    void previousTransferIdCannotResolveTheCurrentPendingInvite() {
+        CourseMaintenanceItemEntity item = item("OPEN", "ASSIGNED", actorId);
+        UUID target = UUID.randomUUID();
+        when(repo.maintenanceItem(itemId, true)).thenReturn(Optional.of(item));
+        when(repo.isMaintainer(courseId, target)).thenReturn(true);
+        CourseMaintenanceTransferEntity previous = transfer(itemId, actorId, target, "WITHDRAWN");
+        CourseMaintenanceTransferEntity current = transfer(itemId, actorId, target, "PENDING");
+        when(repo.transfer(previous.id)).thenReturn(Optional.of(previous));
+        when(repo.transfer(current.id)).thenReturn(Optional.of(current));
+
+        assertThatThrownBy(() -> service.act(new CourseSupport.Actor(target, "TEACHER", false), itemId,
+                input("ACCEPT_TRANSFER", 1, null, previous.id, null)))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("TRANSFER_NOT_PENDING"));
+        assertThat(current.status).isEqualTo("PENDING");
+        assertThat(item.assigneeId).isEqualTo(actorId);
+
+        CourseMaintenanceTransferEntity stalePending = transfer(itemId, UUID.randomUUID(), target, "PENDING");
+        when(repo.transfer(stalePending.id)).thenReturn(Optional.of(stalePending));
+        assertThatThrownBy(() -> service.act(new CourseSupport.Actor(target, "TEACHER", false), itemId,
+                input("ACCEPT_TRANSFER", 1, null, stalePending.id, null)))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("TRANSFER_NOT_PENDING"));
+        assertThat(item.assigneeId).isEqualTo(actorId);
+    }
+
+    @Test
+    void claimRequiresAdministratorForAdministratorFallbackQueue() {
+        CourseMaintenanceItemEntity item = item("OPEN", "ADMIN_PENDING", null);
+        when(repo.maintenanceItem(itemId, true)).thenReturn(Optional.of(item));
+
+        assertThatThrownBy(() -> service.act(maintainer, itemId, input("CLAIM", 1)))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("FORBIDDEN"));
+        var claimed = service.act(admin, itemId, input("CLAIM", 1));
+        assertThat(claimed.assignee().accountId()).isEqualTo(admin.accountId());
     }
 
     private CourseMaintenanceItemEntity item(String status, String disposition, UUID assignee) {

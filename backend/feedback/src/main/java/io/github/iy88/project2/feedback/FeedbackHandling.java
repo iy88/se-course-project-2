@@ -2,12 +2,18 @@ package io.github.iy88.project2.feedback;
 
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationEvents;
+import io.github.iy88.project2.notification.NotificationRegistration;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,17 +25,37 @@ public class FeedbackHandling {
 
     private final FeedbackRepository feedbacks;
     private final FeedbackTargets targets;
+    private final FeedbackNotifications notifications;
+    private final FeedbackEligibility eligibility;
 
     FeedbackHandling(FeedbackRepository feedbacks, FeedbackTargets targets) {
+        this(feedbacks, targets, null, null, null);
+    }
+
+    FeedbackHandling(FeedbackRepository feedbacks, FeedbackTargets targets,
+            ObjectProvider<NotificationRegistration> registration,
+            ObjectProvider<ActiveAdministratorReader> administrators) {
+        this(feedbacks, targets, registration, administrators, null);
+    }
+
+    @Autowired
+    FeedbackHandling(FeedbackRepository feedbacks, FeedbackTargets targets,
+            ObjectProvider<NotificationRegistration> registration,
+            ObjectProvider<ActiveAdministratorReader> administrators,
+            ObjectProvider<FeedbackEligibility> eligibility) {
         this.feedbacks = feedbacks;
         this.targets = targets;
+        this.notifications = new FeedbackNotifications(
+                registration == null ? null : registration.getIfAvailable(),
+                administrators == null ? null : administrators.getIfAvailable());
+        this.eligibility = eligibility == null ? null : eligibility.getIfAvailable();
     }
 
     @Transactional
     public FeedbackViews.FeedbackAccepted accept(UUID actorId, AccessLevel accessLevel, UUID feedbackId,
             Long expectedRevision) {
         FeedbackEntity feedback = locked(feedbackId);
-        requireAssignee(feedback, actorId);
+        requireActiveAssignee(feedback, actorId);
         if (expectedRevision != null) {
             requireRevision(feedback, expectedRevision);
         }
@@ -46,7 +72,7 @@ public class FeedbackHandling {
     public FeedbackViews.FeedbackConcluded conclude(UUID actorId, AccessLevel accessLevel, UUID feedbackId,
             FeedbackCommands.Conclusion command) {
         FeedbackEntity feedback = locked(feedbackId);
-        requireAssignee(feedback, actorId);
+        requireActiveAssignee(feedback, actorId);
         if (command == null) {
             throw FeedbackFailure.input("result");
         }
@@ -62,6 +88,8 @@ public class FeedbackHandling {
         feedback.conclude(result, basis, command.needRevision(), handler, now);
         feedbacks.addEvent(event(feedback, FeedbackEventEntity.Kind.CONCLUDED, handler, from, null,
                 feedback.revision(), now));
+        notifications.toAccount(feedback.id(), "conclusion:" + feedback.revision(),
+                NotificationEvents.FEEDBACK_REPLIED, now, feedback.submitterId());
         return new FeedbackViews.FeedbackConcluded(feedback.stage().wireValue(), feedback.conclusion(),
                 feedback.handler());
     }
@@ -79,6 +107,8 @@ public class FeedbackHandling {
         feedback.dispute(now);
         feedbacks.addEvent(event(feedback, FeedbackEventEntity.Kind.DISPUTED,
                 targets.actor(actorId, FeedbackTargets.roleOf(accessLevel)), from, reason, feedback.revision(), now));
+        notifications.toAdministrators(feedback.id(), "dispute:" + feedback.revision(),
+                NotificationEvents.FEEDBACK_DISPUTED, now);
         return new FeedbackViews.FeedbackDisputed(feedback.stage().wireValue(), feedback.assignee(),
                 feedbacks.disputeCount(feedbackId));
     }
@@ -106,7 +136,7 @@ public class FeedbackHandling {
 
     private FeedbackViews.FeedbackAssignmentResult requestTransfer(FeedbackEntity feedback, UUID actorId,
             String reason, Instant now) {
-        requireAssignee(feedback, actorId);
+        requireActiveAssignee(feedback, actorId);
         if (feedback.stage() == FeedbackStage.REPLIED) {
             throw transferConflict("已回复的反馈不能发起移交。");
         }
@@ -120,7 +150,76 @@ public class FeedbackHandling {
         feedback.requestTransfer(now);
         feedbacks.addEvent(event(feedback, FeedbackEventEntity.Kind.TRANSFER_REQUESTED, requester, from, reason,
                 feedback.revision(), now));
+        notifications.toAdministrators(feedback.id(), "assignment:" + feedback.revision(),
+                NotificationEvents.FEEDBACK_TRANSFER_REQUESTED, now);
         return result(feedback, request.view());
+    }
+
+    /**
+     * Re-checks unfinished feedback assigned to an account whose eligibility or maintainer relation
+     * changed. The caller owns the source transaction; an ineligible handler falls back to the
+     * administrator queue, keeps the stage, records history and notifies an administrator snapshot once.
+     */
+    @Transactional
+    public int reevaluateAssigneeEligibility(UUID accountId, Instant occurredAt) {
+        if (accountId == null) {
+            return 0;
+        }
+        List<FeedbackEntity> candidates = feedbacks.findUnrepliedByAssigneeForUpdate(accountId);
+        if (candidates == null || candidates.isEmpty()) {
+            return 0;
+        }
+        Instant now = occurredAt == null ? Instant.now() : occurredAt;
+        int changed = 0;
+        for (FeedbackEntity feedback : candidates) {
+            if (feedback.stage() == FeedbackStage.REPLIED || !accountId.equals(feedback.assigneeId())) {
+                continue;
+            }
+            if (assigneeStillEligible(feedback, accountId)) {
+                continue;
+            }
+            FeedbackViews.FeedbackAssignee previous = feedback.assignee();
+            FeedbackStage stage = feedback.stage();
+            closeTransferRequests(feedback.id(), accountId, "REASSIGNED", now);
+            feedback.clearAssignee(FeedbackSubmissions.NO_MAINTAINER, now);
+            feedbacks.addEvent(event(feedback, FeedbackEventEntity.Kind.ASSIGNED, previous, stage,
+                    FeedbackSubmissions.NO_MAINTAINER, feedback.revision(), now));
+            notifications.toAdministrators(feedback.id(), "assignment:" + feedback.revision(),
+                    NotificationEvents.FEEDBACK_ADMIN_FALLBACK, now);
+            changed++;
+        }
+        return changed;
+    }
+
+    private boolean assigneeStillEligible(FeedbackEntity feedback, UUID accountId) {
+        if (eligibility != null) {
+            boolean active;
+            try {
+                active = eligibility.eligibleHandler(accountId);
+            } catch (RuntimeException failure) {
+                throw FeedbackFailure.unavailable();
+            }
+            if (!active) {
+                return false;
+            }
+        }
+        FeedbackViews.FeedbackAssignee assignee = feedback.assignee();
+        if (assignee != null && "admin".equalsIgnoreCase(assignee.role())) {
+            return notifications.activeAdministratorIds().contains(accountId);
+        }
+        List<FeedbackPorts.RelatedMaterial> materials = feedbacks.relatedMaterials(feedback.id()).stream()
+                .map(material -> new FeedbackPorts.RelatedMaterial(material.materialId(), material.materialVersionId()))
+                .toList();
+        try {
+            FeedbackPorts.Evidence evidence = targets.resolve(feedback.submitterId(), feedback.type(),
+                    feedback.targetId(), feedback.targetCourseId(), feedback.targetContentId(), materials);
+            return targets.isCurrentMaintainer(evidence, accountId);
+        } catch (FeedbackFailure failure) {
+            if ("FEEDBACK_TARGET_NOT_FOUND".equals(failure.code())) {
+                return false;
+            }
+            throw failure;
+        }
     }
 
     private FeedbackViews.FeedbackAssignmentResult takeOver(FeedbackEntity feedback, UUID actorId,
@@ -129,9 +228,14 @@ public class FeedbackHandling {
         closeTransferRequests(feedback.id(), actorId, "TAKEN_OVER", now);
         FeedbackViews.FeedbackAssignee assignee = targets.administrator(actorId);
         FeedbackStage from = feedback.stage();
+        UUID previousAssignee = feedback.assigneeId();
         feedback.assign(assignee, reason, now);
         feedbacks.addEvent(event(feedback, FeedbackEventEntity.Kind.ASSIGNED, assignee, from, reason,
                 feedback.revision(), now));
+        if (!Objects.equals(previousAssignee, assignee.id())) {
+            notifications.toAccount(feedback.id(), "assignment:" + feedback.revision(),
+                    NotificationEvents.FEEDBACK_ASSIGNED, now, assignee.id());
+        }
         return result(feedback, null);
     }
 
@@ -153,9 +257,14 @@ public class FeedbackHandling {
         closeTransferRequests(feedback.id(), actorId, "REASSIGNED", now);
         FeedbackViews.FeedbackAssignee assignee = targets.actor(assigneeId, "teacher");
         FeedbackStage from = feedback.stage();
+        UUID previousAssignee = feedback.assigneeId();
         feedback.assign(assignee, reason, now);
         feedbacks.addEvent(event(feedback, FeedbackEventEntity.Kind.ASSIGNED, assignee, from, reason,
                 feedback.revision(), now));
+        if (!Objects.equals(previousAssignee, assigneeId)) {
+            notifications.toAccount(feedback.id(), "assignment:" + feedback.revision(),
+                    NotificationEvents.FEEDBACK_ASSIGNED, now, assigneeId);
+        }
         return result(feedback, null);
     }
 
@@ -180,6 +289,22 @@ public class FeedbackHandling {
 
     private static void requireAssignee(FeedbackEntity feedback, UUID actorId) {
         if (feedback.assigneeId() == null || !feedback.assigneeId().equals(actorId)) {
+            throw FeedbackFailure.forbidden();
+        }
+    }
+
+    private void requireActiveAssignee(FeedbackEntity feedback, UUID actorId) {
+        requireAssignee(feedback, actorId);
+        if (eligibility == null) {
+            return;
+        }
+        boolean active;
+        try {
+            active = eligibility.eligibleHandler(actorId);
+        } catch (RuntimeException failure) {
+            throw FeedbackFailure.unavailable();
+        }
+        if (!active) {
             throw FeedbackFailure.forbidden();
         }
     }

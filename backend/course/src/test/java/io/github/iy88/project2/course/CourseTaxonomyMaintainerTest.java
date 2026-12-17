@@ -20,7 +20,9 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 
 class CourseTaxonomyMaintainerTest {
     private final CourseRepository repo = mock(CourseRepository.class);
@@ -340,6 +342,28 @@ class CourseTaxonomyMaintainerTest {
                         List.of()));
         assertThat(added.maintainers()).hasSize(2);
         verify(repo, atLeastOnce()).persist(any(CourseMaintainerEntity.class));
+    }
+
+    @Test
+    void changeMaintainersPublishesTypedFactForFeedbackRecheck() {
+        ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+        CourseAuthoringService publishing = new CourseAuthoringService(repo, provider(names), provider(materials),
+                null, null, events);
+        CourseMaintainerEntity own = maintainer(teacher.accountId());
+        when(repo.maintainers(courseId)).thenReturn(List.of(own), List.of());
+        when(repo.openMaintenanceItemsForCourse(courseId)).thenReturn(List.of());
+
+        publishing.changeMaintainers(admin, courseId,
+                new CourseAuthoringService.MaintainerRequest(List.of(), List.of(teacher.accountId())));
+
+        ArgumentCaptor<Object> published = ArgumentCaptor.forClass(Object.class);
+        verify(events).publishEvent(published.capture());
+        assertThat(published.getValue()).isInstanceOfSatisfying(CourseMaintainersChanged.class, event -> {
+            assertThat(event.courseId()).isEqualTo(courseId);
+            assertThat(event.actorId()).isEqualTo(admin.accountId());
+            assertThat(event.removed()).containsExactly(teacher.accountId());
+            assertThat(event.added()).isEmpty();
+        });
     }
 
     private CourseViews.TaxonomyView saveTaxonomy(CourseAuthoringService.TaxonomyRequest request) {

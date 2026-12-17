@@ -28,6 +28,15 @@ class FeedbackRepository {
         return Optional.ofNullable(em.find(FeedbackEntity.class, feedbackId, LockModeType.PESSIMISTIC_WRITE));
     }
 
+    List<FeedbackEntity> findUnrepliedByAssigneeForUpdate(UUID assigneeId) {
+        return em.createQuery("FROM FeedbackEntity f WHERE f.assigneeId = :assigneeId"
+                + " AND f.stage IN :stages ORDER BY f.feedbackId", FeedbackEntity.class)
+                .setParameter("assigneeId", assigneeId)
+                .setParameter("stages", List.of(FeedbackStage.PENDING, FeedbackStage.IN_PROGRESS))
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList();
+    }
+
     Optional<FeedbackEntity> findSubmission(UUID submitterId, String idempotencyKey) {
         return em.createQuery("FROM FeedbackEntity f WHERE f.submitterId = :submitterId"
                 + " AND f.submissionIdempotencyKey = :idempotencyKey", FeedbackEntity.class)

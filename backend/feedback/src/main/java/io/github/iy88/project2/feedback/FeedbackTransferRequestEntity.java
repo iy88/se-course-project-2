@@ -73,4 +73,16 @@ class FeedbackTransferRequestEntity {
         closedBy = actorId;
         closeOutcome = outcome;
     }
+
+    Instant closedAt() {
+        return closedAt;
+    }
+
+    UUID closedBy() {
+        return closedBy;
+    }
+
+    String closeOutcome() {
+        return closeOutcome;
+    }
 }

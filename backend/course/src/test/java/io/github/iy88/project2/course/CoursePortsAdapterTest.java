@@ -980,6 +980,24 @@ class CoursePortsAdapterTest {
     }
 
     @Test
+    void feedbackResolveExcludesMaintainerWhoseEligibilityWasLost() {
+        UUID courseId = id(1);
+        UUID contentId = id(2);
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course(courseId, contentId)));
+        when(repo.content(contentId)).thenReturn(Optional.of(content(contentId, courseId, "课程名", null)));
+        when(repo.maintainers(courseId)).thenReturn(List.of(maintainer(courseId, TEACHER)));
+        CourseAccountNames accountNames = mock(CourseAccountNames.class);
+        when(accountNames.eligibleMaintainer(TEACHER)).thenReturn(false);
+        CoursePortsAdapter filtered = new CoursePortsAdapter(repo, provider(accountNames), provider(materials),
+                provider(null), indexOutbox);
+
+        FeedbackPorts.Evidence evidence = filtered.resolve(new Subject(ADMIN),
+                new Target(TargetType.COURSE, null, courseId, null), List.of());
+
+        assertThat(evidence.currentMaintainerIds()).isEmpty();
+    }
+
+    @Test
     void feedbackResolveChapterTargetCollectsSectionBindingsOnlyFromChapter() {
         UUID courseId = id(1);
         UUID contentId = id(2);
@@ -1056,7 +1074,7 @@ class CoursePortsAdapterTest {
 
         @Override
         public boolean eligibleMaintainer(UUID accountId) {
-            return false;
+            return true;
         }
 
         @Override

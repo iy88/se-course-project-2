@@ -352,7 +352,11 @@ public class CoursePortsAdapter extends CourseSupport
         Set<UUID> authorized = new HashSet<>();
         String label = resolveTargetLabel(content, target, related, authorized);
         List<RelatedMaterial> materials = requestedMaterials(requestedMaterials, authorized);
-        List<UUID> maintainers = repo.maintainers(course.id).stream().map(value -> value.accountId).toList();
+        boolean namesAvailable = accountNamesAvailable();
+        List<UUID> maintainers = repo.maintainers(course.id).stream()
+                .map(value -> value.accountId)
+                .filter(accountId -> !namesAvailable || eligibleMaintainer(accountId))
+                .toList();
         return new Evidence(target, label, null, materials, maintainers);
     }
 
