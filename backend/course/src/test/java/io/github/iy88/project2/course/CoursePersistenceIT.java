@@ -800,6 +800,16 @@ class CoursePersistenceIT {
         var submitted = reviews.submit(users.teacher(), courseId,
                 new CourseReviewService.Submission("FIRST_PUBLISH", 7, "请审核"));
         assertThat(submitted.status()).isEqualTo("OPEN");
+        UUID frozenCandidateId = jdbc.queryForObject(
+                "SELECT candidate_content_id FROM public.course_review_request WHERE id = ?", UUID.class,
+                submitted.requestId());
+        assertThat(frozenCandidateId).isNotNull();
+        var openDetail = reviews.detail(submitted.requestId());
+        assertThat(openDetail.candidate()).isNotNull();
+        assertThat(openDetail.candidate().content().name()).isEqualTo("示例课程二");
+        assertThat(openDetail.candidate().content().sections()).singleElement()
+                .satisfies(section -> assertThat(section.bodyMarkdown()).isEqualTo(draft.body()));
+        assertThat(openDetail.taxonomy()).isNotNull();
         assertThatThrownBy(() -> reviews.submit(users.teacher(), courseId,
                 new CourseReviewService.Submission("FIRST_PUBLISH", 7, "重复")))
                 .isInstanceOfSatisfying(CourseFailure.class,
@@ -810,7 +820,7 @@ class CoursePersistenceIT {
                 new CourseReviewService.Decision("APPROVE", null, null, false, null));
         assertThat(decided.status()).isEqualTo("APPROVED");
         UUID candidateId = decided.publishedContentId();
-        assertThat(candidateId).isNotNull();
+        assertThat(candidateId).isNotNull().isEqualTo(frozenCandidateId);
         assertThat(jdbc.queryForObject("SELECT publication_status FROM public.course WHERE id = ?", String.class,
                 courseId)).isEqualTo("PENDING_PUBLICATION");
         assertThatThrownBy(() -> reads.getCourse(courseId, null, 1, 20))

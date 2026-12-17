@@ -57,7 +57,7 @@ export function ReviewRequestMeta({
       </div>
       {request.reason ? (
         <div className="detail-row">
-          <dt>申请说明</dt>
+          <dt>{request.status === "REJECTED" ? "驳回理由" : "申请说明"}</dt>
           <dd>{request.reason}</dd>
         </div>
       ) : null}

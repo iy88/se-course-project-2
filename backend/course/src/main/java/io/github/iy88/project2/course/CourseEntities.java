@@ -296,6 +296,8 @@ class CourseReviewRequestEntity {
     Instant submittedAt;
     @Column(name = "decided_at")
     Instant decidedAt;
+    @Column(name = "candidate_content_id")
+    UUID candidateContentId;
     @Column(name = "publication_content_id")
     UUID publicationContentId;
     @Column(name = "snapshot_id")

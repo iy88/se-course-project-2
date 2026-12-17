@@ -61,6 +61,8 @@ public class CourseReviewService extends CourseSupport {
             throw CourseFailure.conflict("REVIEW_REQUEST_EXISTS", "An open review request already exists.",
                     Map.of("requestId", existing.id));
         });
+        Instant now = Instant.now();
+        CourseContentEntity candidate = freezeCandidate(courseId, draft(courseId), course.draftRevision, now);
         CourseReviewRequestEntity request = new CourseReviewRequestEntity();
         request.id = UUID.randomUUID();
         request.courseId = courseId;
@@ -70,7 +72,8 @@ public class CourseReviewService extends CourseSupport {
         request.applicantId = actor.accountId();
         request.applicantRole = actor.role();
         request.reason = input.note();
-        request.submittedAt = Instant.now();
+        request.submittedAt = now;
+        request.candidateContentId = candidate.id;
         repo.persist(request);
         try {
             repo.flush();
@@ -171,10 +174,12 @@ public class CourseReviewService extends CourseSupport {
     public CourseViews.FrozenReviewDetails detail(UUID requestId) {
         CourseReviewRequestEntity request = repo.request(requestId, false).orElseThrow(() ->
                 CourseFailure.notFound("REVIEW_REQUEST_NOT_FOUND", "Review request not found."));
+        UUID candidateContentId = request.candidateContentId != null
+                ? request.candidateContentId : request.publicationContentId;
         CourseViews.FrozenCandidate candidate = null;
         CourseViews.TaxonomyView taxonomy = null;
-        if (request.publicationContentId != null) {
-            CourseContentEntity content = repo.content(request.publicationContentId).orElse(null);
+        if (candidateContentId != null) {
+            CourseContentEntity content = repo.content(candidateContentId).orElse(null);
             if (content != null) {
                 candidate = new CourseViews.FrozenCandidate(frozenContent(content), snapshotBindingViews(content.id, null));
                 taxonomy = taxonomy(content.id);
@@ -183,7 +188,7 @@ public class CourseReviewService extends CourseSupport {
         CourseViews.SnapshotDetails previous = repo.latestSnapshot(request.courseId)
                 .map(snapshot -> snapshotDetails(snapshot.id, snapshot.courseId)).orElse(null);
         List<CourseViews.Precheck> prechecks = publicationPrechecks(request);
-        if (request.publicationContentId != null) {
+        if (candidateContentId != null) {
             prechecks.add(new CourseViews.Precheck("BINDING_MATERIAL_CHECK_DEFERRED",
                     "Material eligibility is rechecked during publication."));
         }
@@ -291,10 +296,16 @@ public class CourseReviewService extends CourseSupport {
             throw CourseFailure.conflict("DRAFT_REVISION_STALE", "The draft changed after submission.",
                     Map.of("draftRevision", course.draftRevision));
         }
-        CourseContentEntity draft = draft(course.id);
         Instant now = Instant.now();
-        CourseContentEntity candidate = freezeCandidate(course.id, draft, request.targetRevision, now);
+        CourseContentEntity candidate = request.candidateContentId == null
+                ? freezeCandidate(course.id, draft(course.id), request.targetRevision, now)
+                : repo.content(request.candidateContentId)
+                        .filter(value -> value.courseId.equals(course.id)
+                                && value.revision == request.targetRevision)
+                        .orElseThrow(() -> CourseFailure.conflict("CANDIDATE_SUPERSEDED",
+                                "The frozen review candidate is no longer available."));
         UUID candidateId = candidate.id;
+        request.candidateContentId = candidateId;
 
         request.status = "APPROVED";
         request.reviewerId = actor.accountId();

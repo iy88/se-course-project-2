@@ -21,8 +21,8 @@ type DecisionInput = {
 function parseTargetRevision(raw: string): { value?: number; error?: string } {
   if (raw.trim() === "") return {};
   const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 1) {
-    return { error: "审核目标版本必须是正整数。" };
+  if (!Number.isSafeInteger(value) || value < 0) {
+    return { error: "审核目标版本必须是非负整数。" };
   }
   return { value };
 }
@@ -161,7 +161,7 @@ function DecisionFields(props: DecisionFieldsProps) {
         <span>审核目标版本</span>
         <input
           type="number"
-          min={1}
+          min={0}
           step={1}
           value={targetRevision}
           onChange={(event) => setTargetRevision(event.target.value)}
