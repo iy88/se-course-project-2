@@ -1,6 +1,6 @@
 # I02 补充契约：课程维护事项、纠错与双端站内通知
 
-跟踪 [#107](https://github.com/iy88/se-course-project-2/issues/107)，归入 [#76](https://github.com/iy88/se-course-project-2/issues/76)，同一候选的联调由 [#77](https://github.com/iy88/se-course-project-2/issues/77) 验收。本文件确认交付边界，不把现有原型视为定稿 UI，不把已有 API 或绿灯 CI 视为闭环完成。**不包含问答、答案／引用反馈、问答通知。**
+跟踪 [#107](https://github.com/iy88/se-course-project-2/issues/107)，归入 [#76](https://github.com/iy88/se-course-project-2/issues/76)，同一候选的联调由 [#77](https://github.com/iy88/se-course-project-2/issues/77) 验收。本文件确认交付边界，不把现有原型视为定稿 UI，不把已有 API 或绿灯 CI 视为闭环完成。**问答模块整体不纳入，包括对 AI 回答的反馈。课程、章节和资料纠错照常交付。**
 
 ## 业务生命周期与交付边界
 
