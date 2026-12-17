@@ -200,8 +200,10 @@ CREATE TABLE public.course_review_request (
     modification_requirement text,
     submitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     decided_at timestamptz,
+    candidate_content_id uuid REFERENCES public.course_content(id),
     publication_content_id uuid REFERENCES public.course_content(id),
     snapshot_id uuid,
+    CHECK ((type = 'OFFLINE') = (candidate_content_id IS NULL)),
     CHECK ((status = 'REJECTED' AND reason IS NOT NULL) OR status <> 'REJECTED'),
     CHECK (NOT require_modification OR (status = 'REJECTED' AND modification_requirement IS NOT NULL)),
     CHECK (status = 'OPEN' OR decided_at IS NOT NULL)

@@ -138,9 +138,25 @@ class CoursePersistenceIT {
         verifyDraftPorts(ports, teacher, draft);
         var submitted = reviews.submit(teacher, draft.courseId(),
                 new CourseReviewService.Submission("FIRST_PUBLISH", draft.draftRevision(), "请审核"));
+        var submittedSnapshot = reviews.detail(submitted.requestId());
+        assertThat(submittedSnapshot.candidate()).isNotNull();
+        assertThat(submittedSnapshot.candidate().content().name()).isEqualTo("示例课程二");
+        UUID submittedCandidateId = jdbc.queryForObject(
+                "SELECT candidate_content_id FROM public.course_review_request WHERE id = ?", UUID.class,
+                submitted.requestId());
+        assertThat(submittedCandidateId).isNotNull();
         var rejected = reviews.decide(admin, submitted.requestId(),
                 new CourseReviewService.Decision("REJECT", null, "需要修改", true, "请完善章节"));
         assertThat(rejected.maintenanceItemId()).isNotNull();
+        var rejectedSnapshot = reviews.detail(submitted.requestId());
+        assertThat(rejectedSnapshot.request().status()).isEqualTo("REJECTED");
+        assertThat(rejectedSnapshot.candidate()).isNotNull();
+        assertThat(rejectedSnapshot.candidate().content())
+                .isEqualTo(submittedSnapshot.candidate().content());
+        assertThat(rejectedSnapshot.taxonomy()).isEqualTo(submittedSnapshot.taxonomy());
+        assertThat(jdbc.queryForObject(
+                "SELECT candidate_content_id FROM public.course_review_request WHERE id = ?", UUID.class,
+                submitted.requestId())).isEqualTo(submittedCandidateId);
         verifyMaintenanceFlow(maintenance, teacher, teacher2, admin, rejected.maintenanceItemId());
         UUID candidateOne = publishFirst(reviews, publication, jdbc, admin, teacher, draft);
         verifyFrozenDigest(ports, jdbc, draft.courseId(), candidateOne);
@@ -345,10 +361,14 @@ class CoursePersistenceIT {
             JdbcTemplate jdbc, CourseSupport.Actor admin, CourseSupport.Actor teacher, ExtendedDraft draft) {
         var submitted = reviews.submit(teacher, draft.courseId(),
                 new CourseReviewService.Submission("FIRST_PUBLISH", draft.draftRevision(), "再次请审核"));
+        UUID frozenCandidateId = jdbc.queryForObject(
+                "SELECT candidate_content_id FROM public.course_review_request WHERE id = ?", UUID.class,
+                submitted.requestId());
+        assertThat(frozenCandidateId).isNotNull();
         var approved = reviews.decide(admin, submitted.requestId(),
                 new CourseReviewService.Decision("APPROVE", null, null, false, null));
         UUID candidateId = approved.publishedContentId();
-        assertThat(candidateId).isNotNull();
+        assertThat(candidateId).isNotNull().isEqualTo(frozenCandidateId);
         long epoch = jdbc.queryForObject("SELECT publication_epoch FROM public.course WHERE id = ?", Long.class,
                 draft.courseId());
         var execution = new PublicationPort.ExecutionKey(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
@@ -734,6 +754,23 @@ class CoursePersistenceIT {
                 new CourseSupport.Actor(teacherId, "TEACHER", false),
                 new CourseSupport.Actor(adminId, "ADMIN", true));
         DraftFlow draft = authorDraft(authoring, users.teacher());
+        var withdrawnRequest = reviews.submit(users.teacher(), draft.courseId(),
+                new CourseReviewService.Submission("FIRST_PUBLISH", 7, "撤回验证"));
+        var pendingSnapshot = reviews.detail(withdrawnRequest.requestId());
+        assertThat(pendingSnapshot.candidate()).isNotNull();
+        assertThat(pendingSnapshot.candidate().content().name()).isEqualTo("示例课程二");
+        assertThat(pendingSnapshot.candidate().content().sections()).singleElement()
+                .satisfies(section -> assertThat(section.bodyMarkdown()).isEqualTo(draft.body()));
+        assertThat(reviews.withdraw(users.teacher(), withdrawnRequest.requestId()).status())
+                .isEqualTo("WITHDRAWN");
+        var withdrawnSnapshot = reviews.detail(withdrawnRequest.requestId());
+        assertThat(withdrawnSnapshot.candidate()).isNotNull();
+        assertThat(withdrawnSnapshot.candidate().content())
+                .isEqualTo(pendingSnapshot.candidate().content());
+        assertThat(withdrawnSnapshot.taxonomy()).isEqualTo(pendingSnapshot.taxonomy());
+        assertThat(jdbc.queryForObject(
+                "SELECT candidate_content_id FROM public.course_review_request WHERE id = ?", UUID.class,
+                withdrawnRequest.requestId())).isNotNull();
         UUID candidateId = submitAndApprove(reviews, reads, jdbc, users, draft);
         verifyPublishedReads(publication, reads, ports, reviews, jdbc, users, draft, candidateId);
         verifyConcurrencyAndOffline(authoring, reviews, reads, ports, jdbc, appSource, users, draft);

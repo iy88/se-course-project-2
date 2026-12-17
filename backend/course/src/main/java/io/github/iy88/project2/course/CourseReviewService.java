@@ -174,24 +174,18 @@ public class CourseReviewService extends CourseSupport {
     public CourseViews.FrozenReviewDetails detail(UUID requestId) {
         CourseReviewRequestEntity request = repo.request(requestId, false).orElseThrow(() ->
                 CourseFailure.notFound("REVIEW_REQUEST_NOT_FOUND", "Review request not found."));
-        UUID candidateContentId = request.candidateContentId != null
-                ? request.candidateContentId : request.publicationContentId;
         CourseViews.FrozenCandidate candidate = null;
         CourseViews.TaxonomyView taxonomy = null;
-        if (candidateContentId != null) {
-            CourseContentEntity content = repo.content(candidateContentId).orElse(null);
-            if (content != null) {
-                candidate = new CourseViews.FrozenCandidate(frozenContent(content), snapshotBindingViews(content.id, null));
-                taxonomy = taxonomy(content.id);
-            }
-        }
-        CourseViews.SnapshotDetails previous = repo.latestSnapshot(request.courseId)
-                .map(snapshot -> snapshotDetails(snapshot.id, snapshot.courseId)).orElse(null);
         List<CourseViews.Precheck> prechecks = publicationPrechecks(request);
-        if (candidateContentId != null) {
+        if (!"OFFLINE".equals(request.type)) {
+            CourseContentEntity content = requireFrozenCandidate(request);
+            candidate = new CourseViews.FrozenCandidate(frozenContent(content), snapshotBindingViews(content.id, null));
+            taxonomy = taxonomy(content.id);
             prechecks.add(new CourseViews.Precheck("BINDING_MATERIAL_CHECK_DEFERRED",
                     "Material eligibility is rechecked during publication."));
         }
+        CourseViews.SnapshotDetails previous = repo.latestSnapshot(request.courseId)
+                .map(snapshot -> snapshotDetails(snapshot.id, snapshot.courseId)).orElse(null);
         return new CourseViews.FrozenReviewDetails(view(request, prechecks), candidate, previous, taxonomy);
     }
 
@@ -297,15 +291,12 @@ public class CourseReviewService extends CourseSupport {
                     Map.of("draftRevision", course.draftRevision));
         }
         Instant now = Instant.now();
-        CourseContentEntity candidate = request.candidateContentId == null
-                ? freezeCandidate(course.id, draft(course.id), request.targetRevision, now)
-                : repo.content(request.candidateContentId)
-                        .filter(value -> value.courseId.equals(course.id)
-                                && value.revision == request.targetRevision)
-                        .orElseThrow(() -> CourseFailure.conflict("CANDIDATE_SUPERSEDED",
-                                "The frozen review candidate is no longer available."));
+        CourseContentEntity candidate = requireFrozenCandidate(request);
+        if (candidate.revision != request.targetRevision) {
+            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED",
+                    "The frozen review candidate is no longer current.");
+        }
         UUID candidateId = candidate.id;
-        request.candidateContentId = candidateId;
 
         request.status = "APPROVED";
         request.reviewerId = actor.accountId();
@@ -537,6 +528,18 @@ public class CourseReviewService extends CourseSupport {
         event.reason = reason;
         event.progress = progress;
         repo.persist(event);
+    }
+
+    private CourseContentEntity requireFrozenCandidate(CourseReviewRequestEntity request) {
+        if (request.candidateContentId == null) {
+            throw CourseFailure.conflict("REVIEW_CANDIDATE_MISSING", "The submitted review candidate is missing.");
+        }
+        CourseContentEntity content = repo.content(request.candidateContentId).orElseThrow(() ->
+                CourseFailure.conflict("REVIEW_CANDIDATE_MISSING", "The submitted review candidate is missing."));
+        if (!content.courseId.equals(request.courseId)) {
+            throw CourseFailure.conflict("REVIEW_CANDIDATE_MISSING", "The submitted review candidate is missing.");
+        }
+        return content;
     }
 
     private CourseViews.ReviewRequestView view(CourseReviewRequestEntity request, List<CourseViews.Precheck> prechecks) {
