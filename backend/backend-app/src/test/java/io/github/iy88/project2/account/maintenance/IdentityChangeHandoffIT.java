@@ -93,8 +93,10 @@ class IdentityChangeHandoffIT {
         insertAccount(jdbc, student, "student@example.test", "STUDENT", "NONE", "ENABLED");
         UUID courseA = UUID.fromString("00000000-0000-4000-8000-000000000010");
         UUID courseB = UUID.fromString("00000000-0000-4000-8000-000000000020");
-        UUID itemA = UUID.randomUUID();
-        UUID itemB = UUID.randomUUID();
+        // The failing object sorts before the healthy one so a partial attempt always proves
+        // that one object's failure does not stop the remaining objects from being processed.
+        UUID itemB = UUID.fromString("00000000-0000-4000-8000-0000000000a1");
+        UUID itemA = UUID.fromString("00000000-0000-4000-8000-0000000000b2");
         insertCourse(jdbc, courseA, itemA, teacher, admin, "课程甲");
         insertCourse(jdbc, courseB, itemB, teacher, admin, "课程乙");
         UUID feedbackId = UUID.randomUUID();
@@ -383,9 +385,10 @@ class IdentityChangeHandoffIT {
                 INSERT INTO public.feedback (feedback_id, submitter_id, target_type, target_id, target_course_id,
                     target_content_id, target_label, feedback_type, feedback_description, feedback_stage,
                     feedback_revision, assignee_id, assignee_name, assignee_role, initial_assignee_id,
-                    initial_assignee_name, initial_assignee_role, evidence_fingerprint, submitted_at, updated_at)
+                    initial_assignee_name, initial_assignee_role, evidence_fingerprint, conclusion_need_revision,
+                    submitted_at, updated_at)
                 VALUES (?, ?, 'SECTION', ?, ?, ?, '第一节', 'SECTION_CONTENT', '内容不一致', 'PENDING',
-                    1, ?, '处理教师', 'teacher', ?, '处理教师', 'teacher', ?, CURRENT_TIMESTAMP,
+                    1, ?, '处理教师', 'teacher', ?, '处理教师', 'teacher', ?, false, CURRENT_TIMESTAMP,
                     CURRENT_TIMESTAMP)
                 """, feedbackId, submitterId, sectionId, courseId, contentId, assigneeId, assigneeId, fingerprint);
     }

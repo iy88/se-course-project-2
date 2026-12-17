@@ -184,7 +184,7 @@ public final class IdentityChangeMessaging implements AutoCloseable {
             return DeliveryDisposition.STALE;
         } catch (RuntimeException failure) {
             recordFailure(begun.view(), consumer, begun.context(), failure);
-            LOG.warn("Identity change {} processing will retry", consumer.destination());
+            LOG.warn("Identity change {} processing will retry", consumer.destination(), failure);
             return DeliveryDisposition.DEFERRED;
         }
     }
@@ -221,8 +221,20 @@ public final class IdentityChangeMessaging implements AutoCloseable {
                 : feedbackHandling.identityChangeFeedbackIds(view.accountId());
         List<UUID> ordered = new ArrayList<>(objectIds == null ? List.of() : objectIds);
         ordered.sort(UUID::compareTo);
+        RuntimeException firstFailure = null;
         for (UUID objectId : ordered) {
-            processObject(view, consumer, objectId);
+            try {
+                processObject(view, consumer, objectId);
+            } catch (RuntimeException failure) {
+                if (firstFailure == null) {
+                    firstFailure = failure;
+                } else {
+                    firstFailure.addSuppressed(failure);
+                }
+            }
+        }
+        if (firstFailure != null) {
+            throw firstFailure;
         }
     }
 
