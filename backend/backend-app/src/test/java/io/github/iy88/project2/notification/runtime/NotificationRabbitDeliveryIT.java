@@ -12,6 +12,17 @@ import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.contracts.course.FeedbackPorts;
+import io.github.iy88.project2.course.CourseAuthoringService;
+import io.github.iy88.project2.course.CourseFailure;
+import io.github.iy88.project2.course.CourseMaintenanceService;
+import io.github.iy88.project2.course.CourseReviewService;
+import io.github.iy88.project2.course.CourseSupport;
+import io.github.iy88.project2.course.CourseViews;
+import io.github.iy88.project2.feedback.FeedbackCommands;
+import io.github.iy88.project2.feedback.FeedbackHandling;
+import io.github.iy88.project2.feedback.FeedbackSubmissions;
 import io.github.iy88.project2.notification.NotificationEvents;
 import io.github.iy88.project2.notification.NotificationFailure;
 import io.github.iy88.project2.notification.NotificationInboxService;
@@ -64,6 +75,7 @@ import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
+import org.springframework.orm.jpa.support.PersistenceAnnotationBeanPostProcessor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -75,26 +87,454 @@ class NotificationRabbitDeliveryIT {
 
     @Test
     void committedRegistrationEntersInboxWhileRollbackAndDuplicateDeliveryAreIdempotent() throws Exception {
+        withIsolatedDatabase("notification_outbox_it_", NotificationRabbitDeliveryIT::runScenario);
+    }
+
+    @Test
+    void courseReviewRejectionsAndMaintenanceActionsPersistExactNotifications() throws Exception {
+        var accounts = new NotificationAccountFixture();
+        var people = new CoursePeople(accounts.teacher("教师甲"), accounts.teacher("教师乙"),
+                accounts.teacher("教师丙"), accounts.administrator("管理员甲"),
+                accounts.administrator("管理员乙"));
+        withIsolatedDatabase("notification_course_it_", (source, epoch) ->
+                withMessaging(source, accounts, new NotificationEvidenceFixture(), session ->
+                        runCourseLifecycle(session, epoch, people)));
+    }
+
+    @Test
+    void feedbackSubmissionAndHandlingPersistExactNotifications() throws Exception {
+        var accounts = new NotificationAccountFixture();
+        var people = new FeedbackPeople(accounts.student("提交学生"), accounts.teacher("维护教师"),
+                accounts.administrator("管理员甲"), accounts.administrator("管理员乙"));
+        var evidence = new NotificationEvidenceFixture();
+        withIsolatedDatabase("notification_feedback_it_", (source, epoch) ->
+                withMessaging(source, accounts, evidence, session ->
+                        runFeedbackLifecycle(session, epoch, evidence, people)));
+    }
+
+    private record CoursePeople(UUID teacherA, UUID teacherB, UUID teacherC, UUID adminA, UUID adminB) { }
+
+    private record FeedbackPeople(UUID submitter, UUID maintainer, UUID adminA, UUID adminB) { }
+
+    private record FeedbackSubmissionTargets(UUID normal, UUID fallback, UUID course, UUID content) { }
+
+    private record ExpectedNotification(String subjectType, UUID subjectId, String eventKey, String eventType,
+            UUID transferId, Set<UUID> recipients, String summary) { }
+
+    private static void runCourseLifecycle(MessagingSession session, UUID epoch, CoursePeople people)
+            throws Exception {
+        var jdbc = session.jdbc();
+        var authoring = session.context().getBean(CourseAuthoringService.class);
+        var reviews = session.context().getBean(CourseReviewService.class);
+        var maintenance = session.context().getBean(CourseMaintenanceService.class);
+        var sharedReview = submittedReview(authoring, reviews, actor(people.teacherA(), false), "共享池课程");
+        authoring.changeMaintainers(actor(people.adminA(), true), sharedReview.courseId(),
+                new CourseAuthoringService.MaintainerRequest(List.of(people.teacherB()), List.of()));
+        var rejected = reviews.decide(actor(people.adminA(), true), sharedReview.requestId(),
+                rejectModification("补充共享资料"));
+        UUID itemId = rejected.maintenanceItemId();
+        assertThat(itemId).isNotNull();
+        assertThat(jdbc.queryForObject(
+                "SELECT disposition FROM public.course_maintenance_item WHERE id = ?", String.class, itemId))
+                .isEqualTo("SHARED_POOL");
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.COURSE_MAINTENANCE_ITEM, itemId, "history:1",
+                NotificationEvents.COURSE_POOL_AVAILABLE, null,
+                Set.of(people.teacherA(), people.teacherB()), "有课程维护事项等待接手"));
+        verifyMaintenanceLifecycle(session, epoch, maintenance, itemId, people);
+        verifyAdministratorFallbackReview(session, epoch, authoring, reviews, maintenance, people);
+        assertThat(count(jdbc, "SELECT count(*) FROM public.notification_outbox")).isEqualTo(5);
+        assertThat(count(jdbc, "SELECT count(*) FROM public.notification")).isEqualTo(7);
+        assertThat(count(jdbc, """
+                SELECT count(*) FROM public.async_outbox WHERE publish_state = 'CONFIRMED'
+                """)).isEqualTo(5);
+    }
+
+    private static void verifyMaintenanceLifecycle(MessagingSession session, UUID epoch,
+            CourseMaintenanceService maintenance, UUID itemId, CoursePeople people) throws Exception {
+        var jdbc = session.jdbc();
+        var actorA = actor(people.teacherA(), false);
+        var actorB = actor(people.teacherB(), false);
+        var claimed = maintenance.act(actorA, itemId, action("CLAIM", 1, null, null, null, null));
+        assertThat(claimed.revision()).isEqualTo(2);
+        assertThat(claimed.assignee().accountId()).isEqualTo(people.teacherA());
+        var firstRequest = action("REQUEST_TRANSFER", 2, people.teacherB(), null, null, null);
+        var firstTransfer = maintenance.act(actorA, itemId, "request-first-transfer", firstRequest);
+        UUID firstTransferId = firstTransfer.pendingTransfer().transferId();
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.COURSE_MAINTENANCE_ITEM, itemId, "history:3",
+                NotificationEvents.COURSE_TRANSFER_REQUESTED, firstTransferId, Set.of(people.teacherB()),
+                "收到课程维护事项移交请求"));
+        maintenance.act(actorA, itemId, action("WITHDRAW_TRANSFER", 3, null, firstTransferId, null, null));
+        var secondTransfer = maintenance.act(actorA, itemId,
+                action("REQUEST_TRANSFER", 4, people.teacherB(), null, null, null));
+        UUID secondTransferId = secondTransfer.pendingTransfer().transferId();
+        assertThat(secondTransferId).isNotEqualTo(firstTransferId);
+        var replay = maintenance.act(actorA, itemId, "request-first-transfer", firstRequest);
+        assertThat(replay.revision()).isEqualTo(secondTransfer.revision());
+        assertThat(replay.pendingTransfer().transferId()).isEqualTo(secondTransferId);
+        var invitations = maintenance.list(actorB, "OPEN", "ASSIGNED", 1, 20);
+        assertThat(invitations.total()).isEqualTo(1);
+        assertThat(invitations.items()).extracting(CourseViews.MaintenanceItem::itemId).containsExactly(itemId);
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.COURSE_MAINTENANCE_ITEM, itemId, "history:5",
+                NotificationEvents.COURSE_TRANSFER_REQUESTED, secondTransferId, Set.of(people.teacherB()),
+                "收到课程维护事项移交请求"));
+        assertThatThrownBy(() -> maintenance.act(actorB, itemId,
+                action("ACCEPT_TRANSFER", 5, null, firstTransferId, null, null)))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("TRANSFER_NOT_PENDING"));
+        var unchanged = maintenance.get(actor(people.adminA(), true), itemId);
+        assertThat(unchanged.revision()).isEqualTo(5);
+        assertThat(unchanged.assignee().accountId()).isEqualTo(people.teacherA());
+        assertThat(unchanged.pendingTransfer().transferId()).isEqualTo(secondTransferId);
+        maintenance.act(actorB, itemId, action("ACCEPT_TRANSFER", 5, null, secondTransferId, null, null));
+        maintenance.act(actorB, itemId, action("UPDATE_PROGRESS", 6, null, null, "已按审核意见修改", null));
+        var completed = maintenance.act(actorB, itemId,
+                action("COMPLETE", 7, null, null, null, "修改完成"));
+        assertThat(completed.status()).isEqualTo("CLOSED");
+        assertThat(completed.conclusion()).isEqualTo("修改完成");
+        assertThat(completed.closedAt()).isNotNull();
+        var closed = maintenance.list(actorA, "CLOSED", null, 1, 20);
+        assertThat(closed.total()).isEqualTo(1);
+        assertThat(closed.items()).extracting(CourseViews.MaintenanceItem::itemId).containsExactly(itemId);
+        assertThat(jdbc.queryForList("""
+                SELECT action FROM public.course_maintenance_event WHERE item_id = ? ORDER BY seq
+                """, String.class, itemId)).containsExactly("CREATED", "CLAIMED", "TRANSFER_REQUESTED",
+                "TRANSFER_WITHDRAWN", "TRANSFER_REQUESTED", "TRANSFER_ACCEPTED", "PROGRESS_UPDATED",
+                "COMPLETED");
+        assertThat(jdbc.queryForObject("""
+                SELECT progress FROM public.course_maintenance_event WHERE item_id = ? AND seq = 7
+                """, String.class, itemId)).isEqualTo("已按审核意见修改");
+        assertThat(jdbc.queryForObject("""
+                SELECT conclusion FROM public.course_maintenance_event WHERE item_id = ? AND seq = 8
+                """, String.class, itemId)).isEqualTo("修改完成");
+        assertThat(jdbc.queryForList("""
+                SELECT status FROM public.course_maintenance_transfer WHERE item_id = ?
+                """, String.class, itemId)).containsExactlyInAnyOrder("WITHDRAWN", "ACCEPTED");
+        assertThat(jdbc.queryForObject("""
+                SELECT status FROM public.course_maintenance_item WHERE id = ?
+                """, String.class, itemId)).isEqualTo("CLOSED");
+    }
+
+    private static void verifyAdministratorFallbackReview(MessagingSession session, UUID epoch,
+            CourseAuthoringService authoring, CourseReviewService reviews, CourseMaintenanceService maintenance,
+            CoursePeople people) throws Exception {
+        var jdbc = session.jdbc();
+        var fallbackReview = submittedReview(authoring, reviews, actor(people.teacherA(), false), "兜底课程");
+        authoring.changeMaintainers(actor(people.adminA(), true), fallbackReview.courseId(),
+                new CourseAuthoringService.MaintainerRequest(List.of(), List.of(people.teacherA())));
+        verifyReviewRollback(session, reviews, fallbackReview.requestId(), people.adminA());
+        var rejected = reviews.decide(actor(people.adminA(), true), fallbackReview.requestId(),
+                rejectModification("补充兜底材料"));
+        UUID itemId = rejected.maintenanceItemId();
+        assertThat(itemId).isNotNull();
+        assertThat(jdbc.queryForObject(
+                "SELECT disposition FROM public.course_maintenance_item WHERE id = ?", String.class, itemId))
+                .isEqualTo("ADMIN_PENDING");
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.COURSE_MAINTENANCE_ITEM, itemId, "history:1",
+                NotificationEvents.COURSE_ADMIN_FALLBACK, null, Set.of(people.adminA(), people.adminB()),
+                "有课程维护事项等待管理员处理"));
+        var assigned = maintenance.act(actor(people.adminA(), true), itemId,
+                action("ASSIGN_FALLBACK", 1, people.teacherC(), null, null, null));
+        assertThat(assigned.revision()).isEqualTo(2);
+        assertThat(assigned.assignee().accountId()).isEqualTo(people.teacherC());
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.COURSE_MAINTENANCE_ITEM, itemId, "history:2",
+                NotificationEvents.COURSE_ASSIGNED, null, Set.of(people.teacherC()),
+                "有课程维护事项已指派给你"));
+        assertThat(jdbc.queryForList("""
+                SELECT action FROM public.course_maintenance_event WHERE item_id = ? ORDER BY seq
+                """, String.class, itemId)).containsExactly("CREATED", "ADMIN_ASSIGNED");
+    }
+
+    private static void verifyReviewRollback(MessagingSession session, CourseReviewService reviews,
+            UUID requestId, UUID administratorId) throws Exception {
+        var jdbc = session.jdbc();
+        long intents = count(jdbc, "SELECT count(*) FROM public.notification_outbox");
+        var transactions = new TransactionTemplate(session.context().getBean(PlatformTransactionManager.class));
+        transactions.executeWithoutResult(status -> {
+            var decision = reviews.decide(actor(administratorId, true), requestId,
+                    rejectModification("已回滚的修改要求"));
+            assertThat(decision.maintenanceItemId()).isNotNull();
+            status.setRollbackOnly();
+        });
+        assertThat(count(jdbc, """
+                SELECT count(*) FROM public.course_maintenance_item WHERE source_review_request_id = ?
+                """, requestId)).isZero();
+        assertThat(count(jdbc, "SELECT count(*) FROM public.notification_outbox")).isEqualTo(intents);
+        assertThat(awaitEnvelopes(session.channel(), session.probe(), Duration.ofMillis(400))).isEmpty();
+    }
+
+    private static void runFeedbackLifecycle(MessagingSession session, UUID epoch,
+            NotificationEvidenceFixture evidence, FeedbackPeople people) throws Exception {
+        var jdbc = session.jdbc();
+        var submissions = session.context().getBean(FeedbackSubmissions.class);
+        var handling = session.context().getBean(FeedbackHandling.class);
+        UUID normalTarget = UUID.randomUUID();
+        UUID fallbackTarget = UUID.randomUUID();
+        var targets = new FeedbackSubmissionTargets(normalTarget, fallbackTarget,
+                UUID.randomUUID(), UUID.randomUUID());
+        evidence.target(normalTarget, "正常反馈目标", List.of(people.maintainer()));
+        evidence.target(fallbackTarget, "资料内容证据", List.of());
+        UUID feedbackId = submitFeedbackWithFallback(session, epoch, submissions, people, targets);
+        verifyFeedbackAssignmentsAndConclusion(session, epoch, handling, evidence, people, feedbackId,
+                fallbackTarget);
+        verifyFeedbackDisputeAndReviewConclusion(session, epoch, handling, people, feedbackId);
+        assertThat(jdbc.queryForList("""
+                SELECT event_type FROM public.feedback_event WHERE feedback_id = ? ORDER BY event_revision
+                """, String.class, feedbackId)).containsExactly("SUBMITTED", "ASSIGNED", "ACCEPTED",
+                "TRANSFER_REQUESTED", "ASSIGNED", "CONCLUDED", "DISPUTED", "ASSIGNED", "CONCLUDED");
+        assertThat(count(jdbc, """
+                SELECT count(*) FROM public.notification_outbox
+                WHERE subject_type = 'FEEDBACK' AND subject_id = ?
+                """, feedbackId)).isEqualTo(8);
+        assertThat(count(jdbc, """
+                SELECT count(*) FROM public.notification
+                WHERE outbox_id IN (SELECT id FROM public.notification_outbox
+                    WHERE subject_type = 'FEEDBACK' AND subject_id = ?)
+                """, feedbackId)).isEqualTo(11);
+        assertThat(count(jdbc, """
+                SELECT count(*) FROM public.notification
+                WHERE recipient_id = ? AND summary = '你的反馈已回复'
+                """, people.submitter())).isEqualTo(2);
+    }
+
+    private static UUID submitFeedbackWithFallback(MessagingSession session, UUID epoch,
+            FeedbackSubmissions submissions, FeedbackPeople people, FeedbackSubmissionTargets targets)
+            throws Exception {
+        var jdbc = session.jdbc();
+        var normal = submissions.submit(people.submitter(), AccessLevel.STUDENT, "feedback-normal",
+                new FeedbackCommands.SubmitFeedback("material", targets.normal(), "material_content",
+                        "正常提交只分派不额外提醒", targets.course(), targets.content(), List.of()));
+        assertThat(normal.assignee().id()).isEqualTo(people.maintainer());
+        assertThat(count(jdbc, """
+                SELECT count(*) FROM public.notification_outbox
+                WHERE subject_type = 'FEEDBACK' AND subject_id = ?
+                """, normal.feedbackId())).isZero();
+        var fallback = submissions.submit(people.submitter(), AccessLevel.STUDENT, "feedback-fallback",
+                new FeedbackCommands.SubmitFeedback("material", targets.fallback(), "material_content",
+                        "资料内容与课程不一致", targets.course(), targets.content(), List.of()));
+        assertThat(fallback.assignee()).isNull();
+        assertThat(fallback.transferReason()).isEqualTo("NO_ELIGIBLE_MAINTAINER");
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.FEEDBACK, fallback.feedbackId(), "created",
+                NotificationEvents.FEEDBACK_ADMIN_FALLBACK, null, Set.of(people.adminA(), people.adminB()),
+                "有一条资料内容反馈交由管理员处理"));
+        return fallback.feedbackId();
+    }
+
+    private static void verifyFeedbackAssignmentsAndConclusion(MessagingSession session, UUID epoch,
+            FeedbackHandling handling, NotificationEvidenceFixture evidence, FeedbackPeople people,
+            UUID feedbackId, UUID fallbackTarget) throws Exception {
+        var jdbc = session.jdbc();
+        var takeover = handling.assign(people.adminA(), AccessLevel.ADMIN, feedbackId,
+                new FeedbackCommands.Assignment("take_over", "管理员接手兜底", 1L, null));
+        assertThat(takeover.revision()).isEqualTo(2);
+        assertThat(takeover.assignee().id()).isEqualTo(people.adminA());
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.FEEDBACK, feedbackId, "assignment:2",
+                NotificationEvents.FEEDBACK_ASSIGNED, null, Set.of(people.adminA()),
+                "有一条反馈已分派给你处理"));
+        var accepted = handling.accept(people.adminA(), AccessLevel.ADMIN, feedbackId, 2L);
+        assertThat(accepted.revision()).isEqualTo(3);
+        assertThat(count(jdbc, """
+                SELECT count(*) FROM public.notification_outbox
+                WHERE subject_type = 'FEEDBACK' AND subject_id = ?
+                """, feedbackId)).isEqualTo(2);
+        var transfer = handling.assign(people.adminA(), AccessLevel.ADMIN, feedbackId,
+                new FeedbackCommands.Assignment("request_transfer", "请复核结论", 3L, null));
+        assertThat(transfer.revision()).isEqualTo(4);
+        assertThat(transfer.pendingTransferRequest()).isNotNull();
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.FEEDBACK, feedbackId, "assignment:4",
+                NotificationEvents.FEEDBACK_TRANSFER_REQUESTED, null,
+                Set.of(people.adminA(), people.adminB()), "收到反馈移交申请"));
+        evidence.maintainers(fallbackTarget, List.of(people.maintainer()));
+        var reassigned = handling.assign(people.adminA(), AccessLevel.ADMIN, feedbackId,
+                new FeedbackCommands.Assignment("reassign", "改派资料维护人", 4L, people.maintainer()));
+        assertThat(reassigned.revision()).isEqualTo(5);
+        assertThat(reassigned.assignee().id()).isEqualTo(people.maintainer());
+        assertThat(reassigned.pendingTransferRequest()).isNull();
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.FEEDBACK, feedbackId, "assignment:5",
+                NotificationEvents.FEEDBACK_ASSIGNED, null, Set.of(people.maintainer()),
+                "有一条反馈已分派给你处理"));
+        var concluded = handling.conclude(people.maintainer(), AccessLevel.TEACHER, feedbackId,
+                new FeedbackCommands.Conclusion("已修正资料", "新版本已发布", true, 5L));
+        assertThat(concluded.stage()).isEqualTo("replied");
+        assertThat(concluded.handler().id()).isEqualTo(people.maintainer());
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.FEEDBACK, feedbackId, "conclusion:6",
+                NotificationEvents.FEEDBACK_REPLIED, null, Set.of(people.submitter()),
+                "你的反馈已回复"));
+    }
+
+    private static void verifyFeedbackDisputeAndReviewConclusion(MessagingSession session, UUID epoch,
+            FeedbackHandling handling, FeedbackPeople people, UUID feedbackId) throws Exception {
+        var jdbc = session.jdbc();
+        var disputed = handling.dispute(people.submitter(), AccessLevel.STUDENT, feedbackId,
+                new FeedbackCommands.Dispute("新版本仍有不一致"));
+        assertThat(disputed.disputeCount()).isEqualTo(1);
+        assertThat(disputed.assignee()).isNull();
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.FEEDBACK, feedbackId, "dispute:7",
+                NotificationEvents.FEEDBACK_DISPUTED, null, Set.of(people.adminA(), people.adminB()),
+                "有反馈异议等待管理员处理"));
+        var reviewTakeover = handling.assign(people.adminA(), AccessLevel.ADMIN, feedbackId,
+                new FeedbackCommands.Assignment("take_over", "管理员复核异议", 7L, null));
+        assertThat(reviewTakeover.revision()).isEqualTo(8);
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.FEEDBACK, feedbackId, "assignment:8",
+                NotificationEvents.FEEDBACK_ASSIGNED, null, Set.of(people.adminA()),
+                "有一条反馈已分派给你处理"));
+        var reviewConcluded = handling.conclude(people.adminA(), AccessLevel.ADMIN, feedbackId,
+                new FeedbackCommands.Conclusion("维持原结论", "复核资料版本确认一致", false, 8L));
+        assertThat(reviewConcluded.stage()).isEqualTo("replied");
+        assertThat(reviewConcluded.handler().id()).isEqualTo(people.adminA());
+        assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.FEEDBACK, feedbackId, "conclusion:9",
+                NotificationEvents.FEEDBACK_REPLIED, null, Set.of(people.submitter()),
+                "你的反馈已回复"));
+        assertThat(jdbc.queryForObject("""
+                SELECT feedback_stage FROM public.feedback WHERE feedback_id = ?
+                """, String.class, feedbackId)).isEqualTo("REPLIED");
+        assertThat(jdbc.queryForObject("""
+                SELECT feedback_revision FROM public.feedback WHERE feedback_id = ?
+                """, Long.class, feedbackId)).isEqualTo(9L);
+        assertThat(jdbc.queryForObject("""
+                SELECT conclusion_result FROM public.feedback WHERE feedback_id = ?
+                """, String.class, feedbackId)).isEqualTo("维持原结论");
+    }
+
+    private static CourseViews.ReviewRequestView submittedReview(CourseAuthoringService authoring,
+            CourseReviewService reviews, CourseSupport.Actor teacher, String name) {
+        var created = authoring.create(teacher, new CourseAuthoringService.CreateRequest(name, "课程介绍"));
+        authoring.saveStructure(teacher, created.courseId(), new CourseAuthoringService.StructureRequest(0,
+                List.of(new CourseAuthoringService.ChapterInput(null, 0, "第一章",
+                        List.of(new CourseAuthoringService.SectionInput(null, 0, "第一节"))))));
+        return reviews.submit(teacher, created.courseId(),
+                new CourseReviewService.Submission("FIRST_PUBLISH", 1, "请审核"));
+    }
+
+    private static CourseReviewService.Decision rejectModification(String requirement) {
+        return new CourseReviewService.Decision("REJECT", null, "需要修改", true, requirement);
+    }
+
+    private static CourseSupport.Actor actor(UUID accountId, boolean admin) {
+        return new CourseSupport.Actor(accountId, admin ? "ADMIN" : "TEACHER", admin);
+    }
+
+    private static CourseMaintenanceService.ActionInput action(String action, long revision, UUID target,
+            UUID transferId, String progress, String conclusion) {
+        return new CourseMaintenanceService.ActionInput(action, revision, target, transferId, progress,
+                conclusion);
+    }
+
+    private static UUID assertDelivered(JdbcTemplate jdbc, Channel channel, String probe, UUID epoch,
+            ExpectedNotification expected) throws Exception {
+        UUID intentId = intentId(jdbc, expected.subjectType(), expected.subjectId(), expected.eventKey());
+        List<UUID> recipients = expected.recipients().stream().sorted().toList();
+        await("delivery of " + expected.eventKey(), Duration.ofSeconds(10), () ->
+                "SENT".equals(outboxRow(jdbc, intentId).deliveryState())
+                        && count(jdbc, "SELECT count(*) FROM public.notification WHERE outbox_id = ?", intentId)
+                                == recipients.size()
+                        && count(jdbc, """
+                                SELECT count(*) FROM public.event_consumer_receipt
+                                WHERE event_or_task_id = ? AND receipt_state = 'COMPLETED'
+                                """, intentId) == 1
+                        && count(jdbc, """
+                                SELECT count(*) FROM public.async_outbox
+                                WHERE event_or_task_id = ? AND publish_state = 'CONFIRMED'
+                                """, intentId) == 1);
+        OutboxRow row = outboxRow(jdbc, intentId);
+        assertThat(row.subjectType()).isEqualTo(expected.subjectType());
+        assertThat(row.subjectId()).isEqualTo(expected.subjectId());
+        assertThat(row.eventKey()).isEqualTo(expected.eventKey());
+        assertThat(row.eventType()).isEqualTo(expected.eventType());
+        assertThat(row.transferId()).isEqualTo(expected.transferId());
+        assertThat(row.recipients()).containsExactlyElementsOf(recipients);
+        assertThat(row.deliveryState()).isEqualTo("SENT");
+        assertThat(row.dispatchNo()).isEqualTo(1);
+        assertThat(row.attemptCount()).isZero();
+        assertThat(row.deliveredAt()).isNotNull();
+        assertThat(row.lastErrorCode()).isNull();
+        List<NotificationRow> notifications = notificationRows(jdbc).stream()
+                .filter(notification -> notification.outboxId().equals(intentId)).toList();
+        assertThat(notifications).extracting(NotificationRow::recipientId)
+                .containsExactlyInAnyOrderElementsOf(recipients);
+        assertThat(notifications).extracting(NotificationRow::summary).containsOnly(expected.summary());
+        assertThat(notifications).allMatch(notification -> notification.readAt() == null);
+        assertInboxEnvelope(awaitEnvelope(channel, probe, intentId), intentId, epoch);
+        return intentId;
+    }
+
+    private static MessageEnvelope awaitEnvelope(Channel channel, String probe, UUID intentId)
+            throws Exception {
+        List<MessageEnvelope> delivered = new ArrayList<>();
+        await("notification envelope " + intentId, Duration.ofSeconds(5), () -> {
+            delivered.addAll(drainEnvelopes(channel, probe));
+            return delivered.stream().anyMatch(envelope -> envelope.eventOrTaskId().equals(intentId));
+        });
+        return delivered.stream().filter(envelope -> envelope.eventOrTaskId().equals(intentId))
+                .findFirst().orElseThrow();
+    }
+
+    private static void assertInboxEnvelope(MessageEnvelope envelope, UUID intentId, UUID epoch) {
+        assertThat(envelope.kind()).isEqualTo(MessageKind.TASK);
+        assertThat(envelope.producer()).isEqualTo(NotificationRoutes.PRODUCER);
+        assertThat(envelope.sourceType()).isEqualTo(NotificationRoutes.SOURCE_TYPE);
+        assertThat(envelope.sourceId()).isEqualTo(intentId);
+        assertThat(envelope.payloadRef()).isEqualTo(intentId.toString());
+        assertThat(envelope.sourceVersion()).isEqualTo(1);
+        assertThat(envelope.dispatchNo()).isEqualTo(1);
+        assertThat(envelope.recoveryEpoch()).isEqualTo(epoch);
+        assertThat(envelope.destination()).isEqualTo(NotificationRoutes.EXCHANGE);
+        assertThat(envelope.routingKey()).isEqualTo(NotificationRoutes.INBOX_ROUTING_KEY);
+    }
+
+    private static void withIsolatedDatabase(String prefix, IsolatedScenario scenario) throws Exception {
         var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
-        String database = "notification_outbox_it_" + UUID.randomUUID().toString().replace("-", "");
+        String database = prefix + UUID.randomUUID().toString().replace("-", "");
         var adminJdbc = new JdbcTemplate(admin.source(admin.database()));
         adminJdbc.execute("CREATE DATABASE " + database);
         try {
             var source = admin.source(database);
             Flyway.configure().dataSource(source).defaultSchema("public").load().migrate();
-            var jdbc = new JdbcTemplate(source);
             UUID epoch = UUID.randomUUID();
-            jdbc.update("""
+            new JdbcTemplate(source).update("""
                     INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
                     VALUES (true, 'OPEN', ?, 'notification-outbox-it')
                     """, epoch);
-            runScenario(source, epoch);
+            scenario.run(source, epoch);
         } finally {
             adminJdbc.execute("DROP DATABASE " + database + " WITH (FORCE)");
         }
     }
 
+    @FunctionalInterface
+    private interface IsolatedScenario {
+        void run(PGSimpleDataSource source, UUID epoch) throws Exception;
+    }
+
     private static void runScenario(PGSimpleDataSource source, UUID epoch) throws Exception {
+        withMessaging(source, new NotificationAccountFixture(), new NotificationEvidenceFixture(), session -> {
+            var context = session.context();
+            var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            var scenario = new Scenario(session.channel(), session.probe(), session.jdbc(), transactions,
+                    context.getBean(NotificationRegistration.class),
+                    context.getBean(NotificationInboxService.class),
+                    context.getBean(NotificationQueryService.class), session.publishConnection());
+            verifyRollback(scenario);
+            SourceEvents events = verifyDelivery(scenario, epoch);
+            verifyStoredNotifications(scenario.jdbc(), events);
+            verifyReadAndReplay(scenario, events);
+        });
+    }
+
+    private static void withMessaging(PGSimpleDataSource source, NotificationAccountFixture accounts,
+            NotificationEvidenceFixture evidence, MessagingScenario scenario) throws Exception {
         int port = Integer.getInteger("it.testRabbitPort");
         var client = new com.rabbitmq.client.ConnectionFactory();
         client.setHost("127.0.0.1");
@@ -109,12 +549,9 @@ class NotificationRabbitDeliveryIT {
             String probe = channel.queueDeclare().getQueue();
             channel.queueBind(probe, NotificationRoutes.EXCHANGE, NotificationRoutes.INBOX_ROUTING_KEY);
             channel.queuePurge(NotificationRoutes.INBOX_QUEUE);
-            try (var context = context(source)) {
+            try (var context = context(source, accounts, evidence)) {
                 var jdbc = new JdbcTemplate(source);
-                var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
-                var registration = context.getBean(NotificationRegistration.class);
                 var inbox = context.getBean(NotificationInboxService.class);
-                var queries = context.getBean(NotificationQueryService.class);
                 var publishConnection = new CachingConnectionFactory(client);
                 publishConnection.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
                 publishConnection.setPublisherReturns(true);
@@ -130,18 +567,20 @@ class NotificationRabbitDeliveryIT {
                     assertThat(listener.awaitReady(Duration.ofSeconds(5)))
                             .as("LISTEN connection did not become ready")
                             .isTrue();
-
-                    var scenario = new Scenario(channel, probe, jdbc, transactions, registration, inbox,
-                            queries, publishConnection);
-                    verifyRollback(scenario);
-                    SourceEvents events = verifyDelivery(scenario, epoch);
-                    verifyStoredNotifications(scenario.jdbc(), events);
-                    verifyReadAndReplay(scenario, events);
+                    scenario.run(new MessagingSession(channel, probe, jdbc, context, publishConnection));
                 } finally {
                     messaging.close();
                 }
             }
         }
+    }
+
+    private record MessagingSession(Channel channel, String probe, JdbcTemplate jdbc,
+            AnnotationConfigApplicationContext context, CachingConnectionFactory publishConnection) { }
+
+    @FunctionalInterface
+    private interface MessagingScenario {
+        void run(MessagingSession session) throws Exception;
     }
 
     private record Scenario(Channel channel, String probe, JdbcTemplate jdbc,
@@ -217,16 +656,7 @@ class NotificationRabbitDeliveryIT {
         assertThat(delivered).extracting(MessageEnvelope::eventOrTaskId)
                 .containsExactlyInAnyOrder(transferIntentId, feedbackIntentId);
         for (MessageEnvelope envelope : delivered) {
-            assertThat(envelope.kind()).isEqualTo(MessageKind.TASK);
-            assertThat(envelope.producer()).isEqualTo(NotificationRoutes.PRODUCER);
-            assertThat(envelope.sourceType()).isEqualTo(NotificationRoutes.SOURCE_TYPE);
-            assertThat(envelope.sourceId()).isEqualTo(envelope.eventOrTaskId());
-            assertThat(envelope.payloadRef()).isEqualTo(envelope.eventOrTaskId().toString());
-            assertThat(envelope.sourceVersion()).isEqualTo(1);
-            assertThat(envelope.dispatchNo()).isEqualTo(1);
-            assertThat(envelope.recoveryEpoch()).isEqualTo(epoch);
-            assertThat(envelope.destination()).isEqualTo(NotificationRoutes.EXCHANGE);
-            assertThat(envelope.routingKey()).isEqualTo(NotificationRoutes.INBOX_ROUTING_KEY);
+            assertInboxEnvelope(envelope, envelope.eventOrTaskId(), epoch);
         }
         return new SourceEvents(transferIntent, feedbackIntent, recipientA, recipientB,
                 transferIntentId, feedbackIntentId, List.copyOf(delivered));
@@ -390,10 +820,13 @@ class NotificationRabbitDeliveryIT {
         assertThat(intent.deliveredAt()).isEqualTo(stableDeliveredAt);
     }
 
-    private static AnnotationConfigApplicationContext context(PGSimpleDataSource source) {
+    private static AnnotationConfigApplicationContext context(PGSimpleDataSource source,
+            NotificationAccountFixture accounts, NotificationEvidenceFixture evidence) {
         var context = new AnnotationConfigApplicationContext();
         context.registerBean(DataSource.class, () -> source);
-        context.register(NotificationItConfiguration.class);
+        context.registerBean(NotificationAccountFixture.class, () -> accounts);
+        context.registerBean(FeedbackPorts.TargetEvidence.class, () -> evidence);
+        context.register(NotificationItConfiguration.class, BusinessItConfiguration.class);
         context.refresh();
         return context;
     }
@@ -409,6 +842,10 @@ class NotificationRabbitDeliveryIT {
             return new PersistenceExceptionTranslationPostProcessor();
         }
         @Bean
+        static PersistenceAnnotationBeanPostProcessor persistenceAnnotationBeanPostProcessor() {
+            return new PersistenceAnnotationBeanPostProcessor();
+        }
+        @Bean
         Clock clock() {
             return Clock.systemUTC();
         }
@@ -419,10 +856,13 @@ class NotificationRabbitDeliveryIT {
             factory.setDataSource(source);
             factory.setPersistenceProvider(new HibernatePersistenceProvider());
             factory.setPackagesToScan("io.github.iy88.project2.notification",
-                    "io.github.iy88.project2.postgresql");
+                    "io.github.iy88.project2.postgresql", "io.github.iy88.project2.course",
+                    "io.github.iy88.project2.feedback");
             factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
             factory.setJpaPropertyMap(Map.of(
                     "hibernate.hbm2ddl.auto", "none",
+                    "hibernate.physical_naming_strategy",
+                    "org.hibernate.boot.model.naming.PhysicalNamingStrategySnakeCaseImpl",
                     "hibernate.connection.provider_disables_autocommit", "false"));
             return factory;
         }
@@ -463,6 +903,17 @@ class NotificationRabbitDeliveryIT {
         TransactionRunner transactionRunner(PlatformTransactionManager transactions) {
             return new SpringTransactionRunner(transactions);
         }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ComponentScan(basePackages = {"io.github.iy88.project2.course", "io.github.iy88.project2.feedback"},
+            excludeFilters = {
+                @ComponentScan.Filter(type = FilterType.ANNOTATION, classes = Configuration.class),
+                @ComponentScan.Filter(type = FilterType.REGEX,
+                        pattern = "io[.]github[.]iy88[.]project2[.](course[.](CoursePortsAdapter|web[.].*"
+                                + "|publication[.].*)|feedback[.]web[.].*)")
+            })
+    static class BusinessItConfiguration {
     }
 
     private static PostgresNotificationListener listenerOf(NotificationMessaging messaging) {
@@ -592,8 +1043,8 @@ class NotificationRabbitDeliveryIT {
         return Arrays.stream(raw.split(",", -1)).map(UUID::fromString).toList();
     }
 
-    private static long count(JdbcTemplate jdbc, String sql) {
-        Long value = jdbc.queryForObject(sql, Long.class);
+    private static long count(JdbcTemplate jdbc, String sql, Object... args) {
+        Long value = jdbc.queryForObject(sql, Long.class, args);
         return value == null ? 0 : value;
     }
 
