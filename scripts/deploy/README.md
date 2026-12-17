@@ -97,6 +97,6 @@ java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --int
 
 推送前由发布负责人确认维护窗口、可用备份与恢复点。I02 只使用空环境重建后的数据库，不做旧版兼容或原地升级；Jenkins 的 `db migrate` 仅校验由 `db init` 建立的完整迁移链。发布脚本先确认两个服务账号都能运行 Java 且候选端口空闲，再让源站进入维护态，旧进程退出，使用维护账号运行 `db migrate`，再启动新槽位。**应用发布只检查新槽位的 `/actuator/health` 是否为 `UP`**，通过后 Nginx 一并切换双站目录和 API 上游。
 
-候选健康或 Nginx 加载失败时保持维护态，不自动启动旧槽或恢复公网路由；切流前路由保存到 `/srv/project2/recovery.conf`。维护态下再次触发普通发布会被拒绝并保留恢复槽，需按恢复步骤还原匹配的数据与发布包、核验健康并恢复路由（恢复切回后删除 `recovery.conf`，下一次成功发布也会自动清理）后再发布。Flyway 不倒退。成功后，仅启用新槽位开机启动，保留旧包和 `/srv/project2/previous.conf` 供运维参考。硬中断后先核对 Nginx 指向、两个 unit 与迁移记录。
+进入维护态前将切流前路由持久化到 `/srv/project2/recovery.conf`，成功切流后清理；首次空机部署没有旧槽，不生成该标记。候选健康或 Nginx 加载失败时保持维护态，不自动启动旧槽或恢复公网路由。维护态下再次触发普通发布会被拒绝并保留恢复槽，需按恢复步骤还原匹配的数据与发布包、核验健康并恢复路由（恢复切回后删除 `recovery.conf`，下一次成功发布也会自动清理）后再发布。Flyway 不倒退。成功后，仅启用新槽位开机启动，保留旧包和 `/srv/project2/previous.conf` 供运维参考。硬中断后先核对 Nginx 指向、两个 unit 与迁移记录。
 
 上线前的独立运维验证：在非生产 Jenkins 证实 webhook 分支过滤、首次手动初始化、`db migrate` 校验和恢复流程；在实际 ESA 链路用两个公网来源核对真实 IP 及账户限流，确认客户端自填头不会改变计数来源。这些验证不属于 Jenkins 发布步骤。

@@ -166,6 +166,8 @@ def activate(sha, digest, upload):
     next_slot.unlink(missing_ok=True)
     next_slot.symlink_to(release, target_is_directory=True)
     os.replace(next_slot, slot)
+    if old:
+        atomic_write(recovery, previous)
     try:
         atomic_write(ROUTE, (CONFIG / "maintenance-nginx.conf").read_text())
         reload_nginx()
@@ -182,10 +184,9 @@ def activate(sha, digest, upload):
         atomic_write(ROOT / "previous.conf", previous)
         recovery.unlink(missing_ok=True)
     except BaseException:
-        # Failed rebuilds leave the database changed; keep maintenance in front and
-        # preserve the previous route so an ordinary retry cannot overwrite its slot.
-        if old:
-            atomic_write(recovery, previous)
+        # Failed rebuilds leave the database changed; keep maintenance in front.
+        # recovery.conf was persisted before maintenance so an ordinary retry cannot
+        # overwrite the recovery slot even after a hard interruption.
         atomic_write(ROUTE, (CONFIG / "maintenance-nginx.conf").read_text())
         reload_nginx()
         unit("stop", candidate)

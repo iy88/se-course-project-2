@@ -105,13 +105,30 @@ class ReleaseTest(unittest.TestCase):
         self.assertIsNone(case["active"])
         self.assertEqual(release.active_port(case["recovery_route"]), "18180")
 
+    def test_initial_empty_install_starts_without_recovery_marker(self):
+        case = self.activation_case(initial=True)
+        self.assertEqual(case["active"], "18180")
+        self.assertIn("127.0.0.1:18180", case["route"])
+        self.assertFalse(case["recovery_exists"])
+        self.assertFalse(case["recovery_before_maintenance"])
+
     def test_maintenance_retry_refused_and_preserves_recovery_slot(self):
+        # recovery.conf is persisted before maintenance; a kill after maintenance
+        # leaves the marker behind even though the exception handler never runs.
         case = self.activation_case(failure="candidate", retry=True)
+        self.assertTrue(case["recovery_before_maintenance"])
         self.assertIsNone(case["active"])
         self.assertEqual(case["retry_events"], [])
         self.assertEqual(case["slots"]["18180"], case["old_release"])
         self.assertTrue(case["recovery_exists"])
         self.assertEqual(release.active_port(case["recovery_route"]), "18180")
+
+    def test_retry_after_hard_interrupt_refused_and_preserves_recovery_slot(self):
+        case = self.activation_case(interrupted=True)
+        self.assertIsNone(case["active"])
+        self.assertEqual(case["events"], [])
+        self.assertEqual(case["slots"]["18180"], case["old_release"])
+        self.assertTrue(case["recovery_exists"])
 
     def test_manual_restore_after_failed_activation_switches_back(self):
         case = self.activation_case(failure="candidate", retry=True, recover=True)
@@ -120,24 +137,32 @@ class ReleaseTest(unittest.TestCase):
             ("start", "18180"), ("health", "18180"), ("route", "18180"), ("enable", "18180"),
         ])
 
-    def activation_case(self, failure=None, retry=False, recover=False):
+    def activation_case(self, failure=None, retry=False, recover=False, initial=False,
+                        interrupted=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "slots").mkdir()
             (root / "releases").mkdir()
-            old_release = root / "releases" / (OLD_SHA + "-" + OLD_DIGEST)
-            old_release.mkdir()
-            (root / "slots" / "18180").symlink_to(old_release, target_is_directory=True)
             maintenance = (DEPLOY / "nginx/bootstrap.conf").read_text()
             (root / "maintenance-nginx.conf").write_text(maintenance)
             route = root / "active.conf"
-            route.write_text(release.nginx_route(old_release.name, "18180"))
+            old_release = None
+            if initial:
+                route.write_text(maintenance)
+            else:
+                old_release = root / "releases" / (OLD_SHA + "-" + OLD_DIGEST)
+                old_release.mkdir()
+                (root / "slots" / "18180").symlink_to(old_release, target_is_directory=True)
+                route.write_text(release.nginx_route(old_release.name, "18180"))
             events = []
             retry_events = []
             recovery_route = None
+            recovery_before_maintenance = []
 
             def apply_route():
                 port = release.active_port(route.read_text())
+                if port is None and not recovery_before_maintenance:
+                    recovery_before_maintenance.append((root / "recovery.conf").exists())
                 events.append(("route", port) if port else "maintenance")
                 if failure == "reload" and port == "18181":
                     raise RuntimeError("reload")
@@ -171,7 +196,12 @@ class ReleaseTest(unittest.TestCase):
                   patch.object(release, "migrate", side_effect=migrate),
                   patch.object(release, "reload_nginx", side_effect=apply_route),
                   patch.object(release, "health", side_effect=health)):
-                if failure:
+                if interrupted:
+                    (root / "recovery.conf").write_text(route.read_text())
+                    route.write_text(maintenance)
+                    with self.assertRaisesRegex(RuntimeError, "Maintenance mode"):
+                        release.activate(SHA, DIGEST, Path("unused"))
+                elif failure:
                     with self.assertRaises(RuntimeError):
                         release.activate(SHA, DIGEST, Path("unused"))
                     recovery = root / "recovery.conf"
@@ -203,9 +233,11 @@ class ReleaseTest(unittest.TestCase):
                 "active": release.active_port(route.read_text()),
                 "recovery_route": recovery_route,
                 "recovery_exists": (root / "recovery.conf").exists(),
+                "recovery_before_maintenance": recovery_before_maintenance[0]
+                if recovery_before_maintenance else None,
                 "previous": previous.read_text() if previous.exists() else None,
                 "slots": slots,
-                "old_release": str(old_release.resolve()),
+                "old_release": str(old_release.resolve()) if old_release else None,
                 "route": route.read_text(),
             }
 
