@@ -233,3 +233,111 @@ test.describe("管理端通知截图证据", () => {
     await expect(headerNotificationLink(page)).toBeVisible();
   });
 });
+
+test.describe("管理端顶部导航窄屏回归", () => {
+  const longDisplayName = "用于验证窄屏头部布局的超长管理员昵称账号";
+
+  async function headerLayout(page) {
+    return page.evaluate(() => {
+      const boxOf = (element) => {
+        if (!element) return null;
+        const rect = element.getBoundingClientRect();
+        return {
+          left: rect.left,
+          right: rect.right,
+          width: rect.width,
+          height: rect.height,
+        };
+      };
+      const box = (selector) => boxOf(document.querySelector(selector));
+      const header = document.querySelector(".app-header-inner");
+      const navigation = document.querySelector(".site-navigation");
+      const navigationItems = [
+        ...document.querySelectorAll(".site-navigation > .site-navigation-link"),
+      ];
+      return {
+        viewport: window.innerWidth,
+        documentOverflow:
+          document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        headerOverflow: header ? header.scrollWidth - header.clientWidth : 0,
+        navigationVisible: navigation !== null && getComputedStyle(navigation).display !== "none",
+        navigationContentOverflow: navigation ? navigation.scrollWidth - navigation.clientWidth : 0,
+        brand: box(".site-brand"),
+        identity: box(".app-identity"),
+        lastNavigationItem: boxOf(navigationItems.at(-1)),
+        notification: box(".notification-entry"),
+        accountMenu: box(".account-menu"),
+        accountTrigger: box(".account-trigger"),
+      };
+    });
+  }
+
+  async function expectHeaderFits(page, width) {
+    const layout = await headerLayout(page);
+    expect(layout.viewport).toBe(width);
+    expect(layout.documentOverflow).toBeLessThanOrEqual(1);
+    expect(layout.headerOverflow).toBeLessThanOrEqual(1);
+    for (const part of [
+      layout.brand,
+      layout.identity,
+      layout.notification,
+      layout.accountMenu,
+      layout.accountTrigger,
+    ]) {
+      expect(part).not.toBeNull();
+      expect(part.width).toBeGreaterThan(0);
+      expect(part.left).toBeGreaterThanOrEqual(-1);
+      expect(part.right).toBeLessThanOrEqual(width + 1);
+    }
+    expect(layout.notification.right).toBeLessThanOrEqual(layout.accountMenu.left + 1);
+    if (layout.navigationVisible) {
+      expect(layout.lastNavigationItem).not.toBeNull();
+      expect(layout.navigationContentOverflow, JSON.stringify(layout)).toBeLessThanOrEqual(1);
+      expect(layout.lastNavigationItem.right).toBeLessThanOrEqual(layout.notification.left + 1);
+    }
+  }
+
+  test("长昵称在 721–1280px 下保持导航、通知入口和账号菜单可点击", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    const administrator = server.signInAs("ADMIN");
+    administrator.displayName = longDisplayName;
+
+    for (const width of [721, 900, 1000, 1001, 1101, 1201, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/notifications");
+      await expect(page.getByRole("heading", { name: "站内通知", level: 1 })).toBeVisible();
+      await expectHeaderFits(page, width);
+
+      const desktopNavigation = page.getByRole("navigation", { name: "管理功能" });
+      if (width <= 1000) {
+        await expect(desktopNavigation).toBeHidden();
+        await page.getByRole("button", { name: "打开导航" }).click();
+        const drawer = page.getByRole("dialog", { name: "导航" });
+        await expect(drawer).toBeVisible();
+        const lastItem = drawer.getByRole("link", { name: "统计" });
+        await expect(lastItem).toBeInViewport();
+        await lastItem.click();
+      } else {
+        await expect(desktopNavigation).toBeVisible();
+        const lastItem = desktopNavigation.getByRole("link", { name: "统计" });
+        await expect(lastItem).toBeInViewport();
+        await lastItem.click();
+      }
+      await expect(page).toHaveURL(/\/statistics$/);
+
+      const notification = headerNotificationLink(page);
+      await expect(notification).toBeVisible();
+      await notification.click();
+      await expect(page).toHaveURL(/\/notifications$/);
+
+      const accountTrigger = page.getByRole("button", {
+        name: `账号菜单：${longDisplayName}`,
+      });
+      await expect(accountTrigger).toBeVisible();
+      await accountTrigger.click();
+      await expect(page.locator(".account-popover")).toBeVisible();
+      await expect(page.locator(".account-identity-name")).toHaveText(longDisplayName);
+      await expectHeaderFits(page, width);
+    }
+  });
+});

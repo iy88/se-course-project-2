@@ -88,7 +88,7 @@ async function attachProfileRoutes(page, state) {
     return route.fulfill({
       json: {
         accountId,
-        displayName,
+        displayName: state.displayName ?? displayName,
         email,
         revision,
         hasAvatar: false,
@@ -107,10 +107,11 @@ async function attachProfileRoutes(page, state) {
   });
 }
 
-export function createAccountDouble() {
+export function createAccountDouble({ displayName } = {}) {
   const state = {
     signedInEmail: null,
     issuedAt: null,
+    displayName: displayName ?? null,
     sessionGate: null,
     failure: { entry: null, session: null, signIn: null, signOut: null },
   };
@@ -118,6 +119,7 @@ export function createAccountDouble() {
   function withSession(identityView) {
     return {
       ...identityView,
+      displayName: state.displayName ?? identityView.displayName,
       session: {
         ...identityView.session,
         issuedAt: state.issuedAt ?? identityView.session.issuedAt,

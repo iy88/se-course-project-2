@@ -390,6 +390,17 @@ body:has(.mobile-menu[open]) {
   flex: none;
 }
 
+@media (max-width: 1200px) {
+  .notification-entry-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 .notification-badge {
   display: inline-flex;
   align-items: center;
@@ -738,7 +749,7 @@ body:has(.mobile-menu[open]) {
   font-weight: 600;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 1000px) {
   .app-header-inner {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -795,15 +806,6 @@ body:has(.mobile-menu[open]) {
     flex: none;
     min-inline-size: 2.75rem;
     padding-inline: 0.45rem;
-  }
-
-  .notification-entry-label {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }
 

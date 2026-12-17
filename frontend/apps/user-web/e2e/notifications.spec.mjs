@@ -6,8 +6,8 @@ import { USER_ACTIVITY_IDS, createUserActivityDouble } from "./support/fake-acti
 
 const shots = resolve("test-results", "screens");
 
-async function setup(page, { email = "teacher@example.test" } = {}) {
-  const account = createAccountDouble();
+async function setup(page, { email = "teacher@example.test", displayName } = {}) {
+  const account = createAccountDouble({ displayName });
   account.signInAs(email);
   const activity = createUserActivityDouble({ accountState: account.state });
   await account.attach(page);
@@ -305,6 +305,112 @@ test.describe("课程维护工作台", () => {
     await page.goto("/maintenance/aaaaaaaa-2222-4222-8222-000000000099");
     await expect(page.getByRole("alert")).toContainText("该事项已失效或你暂无访问权限");
     await expect(page.getByRole("link", { name: "返回站内通知" })).toBeVisible();
+  });
+});
+
+test.describe("顶部导航窄屏回归", () => {
+  const longDisplayName = "用于验证窄屏头部布局的超长教师昵称账号";
+
+  async function headerLayout(page) {
+    return page.evaluate(() => {
+      const boxOf = (element) => {
+        if (!element) return null;
+        const rect = element.getBoundingClientRect();
+        return {
+          left: rect.left,
+          right: rect.right,
+          width: rect.width,
+          height: rect.height,
+        };
+      };
+      const box = (selector) => boxOf(document.querySelector(selector));
+      const header = document.querySelector(".app-header-inner");
+      const navigation = document.querySelector(".site-navigation");
+      const navigationItems = [
+        ...document.querySelectorAll(".site-navigation > .site-navigation-link"),
+      ];
+      return {
+        viewport: window.innerWidth,
+        documentOverflow:
+          document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        headerOverflow: header ? header.scrollWidth - header.clientWidth : 0,
+        navigationVisible: navigation !== null && getComputedStyle(navigation).display !== "none",
+        navigationContentOverflow: navigation ? navigation.scrollWidth - navigation.clientWidth : 0,
+        brand: box(".site-brand"),
+        lastNavigationItem: boxOf(navigationItems.at(-1)),
+        notification: box(".notification-entry"),
+        accountMenu: box(".account-menu"),
+        accountTrigger: box(".account-trigger"),
+        navigationItemCount: navigationItems.length,
+      };
+    });
+  }
+
+  async function expectHeaderFits(page, width) {
+    const layout = await headerLayout(page);
+    expect(layout.viewport).toBe(width);
+    expect(layout.documentOverflow).toBeLessThanOrEqual(1);
+    expect(layout.headerOverflow).toBeLessThanOrEqual(1);
+    for (const part of [
+      layout.brand,
+      layout.notification,
+      layout.accountMenu,
+      layout.accountTrigger,
+    ]) {
+      expect(part).not.toBeNull();
+      expect(part.width).toBeGreaterThan(0);
+      expect(part.left).toBeGreaterThanOrEqual(-1);
+      expect(part.right).toBeLessThanOrEqual(width + 1);
+    }
+    expect(layout.notification.right).toBeLessThanOrEqual(layout.accountMenu.left + 1);
+    if (layout.navigationVisible) {
+      expect(layout.navigationItemCount).toBeGreaterThan(0);
+      expect(layout.lastNavigationItem).not.toBeNull();
+      expect(layout.navigationContentOverflow, JSON.stringify(layout)).toBeLessThanOrEqual(1);
+      expect(layout.lastNavigationItem.right).toBeLessThanOrEqual(layout.notification.left + 1);
+    }
+  }
+
+  test("长昵称在 721–1280px 下保持导航、通知入口和账号菜单可点击", async ({ page }) => {
+    await setup(page, { displayName: longDisplayName });
+
+    for (const width of [721, 900, 1000, 1001, 1101, 1201, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/notifications");
+      await expect(page.getByRole("heading", { name: "站内通知", level: 1 })).toBeVisible();
+      await expectHeaderFits(page, width);
+
+      const desktopNavigation = page.getByRole("navigation", { name: "主导航" });
+      if (width <= 1000) {
+        await expect(desktopNavigation).toBeHidden();
+        await page.getByRole("button", { name: "打开导航" }).click();
+        const drawer = page.getByRole("dialog", { name: "导航" });
+        await expect(drawer).toBeVisible();
+        const lastItem = drawer.getByRole("link", { name: "维护待办" });
+        await expect(lastItem).toBeInViewport();
+        await lastItem.click();
+      } else {
+        await expect(desktopNavigation).toBeVisible();
+        const lastItem = desktopNavigation.getByRole("link", { name: "维护待办" });
+        await expect(lastItem).toBeInViewport();
+        await lastItem.click();
+      }
+      await expect(page).toHaveURL(/\/maintenance$/);
+
+      const notification = page.locator(".app-header").getByRole("link", { name: /站内通知/ });
+      await expect(notification).toBeVisible();
+      await notification.click();
+      await expect(page).toHaveURL(/\/notifications$/);
+
+      const accountTrigger = page.getByRole("button", {
+        name: `账号菜单：${longDisplayName}`,
+      });
+      await expect(accountTrigger).toBeVisible();
+      await accountTrigger.click();
+      await expect(page.locator(".account-popover")).toBeVisible();
+      await expect(page.locator(".account-identity-name")).toHaveText(longDisplayName);
+      await expectHeaderFits(page, width);
+    }
   });
 });
 
