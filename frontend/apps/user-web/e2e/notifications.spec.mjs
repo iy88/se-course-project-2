@@ -97,8 +97,14 @@ test("来源权限独立：失效来源显示统一提示且可返回通知中�
 });
 
 test.describe("来源跳转与深链", () => {
-  test("移交来源保留原 transferId，原邀请失效时不操作新邀请", async ({ page }) => {
+  test("移交来源标读失败可返回重试，原邀请失效时保留原 transferId", async ({ page }) => {
     const { activity } = await setup(page);
+    activity.fail("markRead", {
+      status: 503,
+      code: "DEPENDENCY_UNAVAILABLE",
+      message: "通知服务暂不可用。",
+      once: true,
+    });
     await page.goto("/notifications");
     const transferRow = page
       .locator(".notification-item")
@@ -113,9 +119,29 @@ test.describe("来源跳转与深链", () => {
     await expect(page.getByText("原邀请已失效")).toBeVisible();
     await expect(page.getByRole("button", { name: "接受移交" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "拒绝移交" })).toHaveCount(0);
-    await expect.poll(() => activity.state.notificationReadCalls.length).toBe(1);
+    await expect.poll(() => activity.state.notificationReadCalls.length).toBe(0);
     await expect.poll(() => activity.state.maintenanceActionCalls.length).toBe(0);
 
+    await page.getByRole("link", { name: "返回站内通知" }).click();
+    await expect(page).toHaveURL(/\/notifications$/);
+    const retryRow = page
+      .locator(".notification-item")
+      .filter({ hasText: "收到课程维护事项移交请求" });
+    await expect(retryRow).toHaveAttribute("data-read", "false");
+    await expect(page.getByRole("alert")).toContainText("标为已读服务暂不可用");
+    await expectMenuUnreadCount(page, 4);
+    await page.getByRole("button", { name: "重试标读" }).click();
+    await expect(retryRow).toHaveAttribute("data-read", "true");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect.poll(() => activity.state.notificationReadCalls.length).toBe(1);
+    await expectMenuUnreadCount(page, 3);
+
+    await retryRow.getByRole("button", { name: "查看课程维护事项" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(
+        `/teacher/maintenance/${USER_ACTIVITY_IDS.maintenance.transfer}\\?transferId=${USER_ACTIVITY_IDS.transfers.original}$`,
+      ),
+    );
     await page.reload();
     await expect(page).toHaveURL(new RegExp(`transferId=${USER_ACTIVITY_IDS.transfers.original}`));
     await expect(page.getByText("原邀请已失效")).toBeVisible();

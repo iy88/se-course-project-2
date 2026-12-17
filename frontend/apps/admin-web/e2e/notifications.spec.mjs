@@ -52,7 +52,7 @@ test.describe("管理端站内通知", () => {
 });
 
 test.describe("管理端通知来源", () => {
-  test("反馈与维护来源在管理端进入可刷新深链", async ({ page }) => {
+  test("反馈深链与来源标读失败重试，保留原 transferId 与失效邀请", async ({ page }) => {
     const server = await openNotifications(page);
     const feedbackRow = page
       .locator(".notification-item")
@@ -65,6 +65,15 @@ test.describe("管理端通知来源", () => {
     await expect(page.getByRole("heading", { name: "反馈详情", level: 2 })).toBeVisible();
 
     await page.goto("/notifications");
+    await page.route(
+      /\/api\/v1\/notifications\/[^/]+\/read$/u,
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { code: "DEPENDENCY_UNAVAILABLE", message: "通知服务暂不可用。" },
+        }),
+      { times: 1 },
+    );
     const transferRow = page
       .locator(".notification-item")
       .filter({ hasText: "收到课程维护事项移交请求" });
@@ -76,6 +85,30 @@ test.describe("管理端通知来源", () => {
     );
     await expect(page.getByText("原邀请已失效")).toBeVisible();
     await expect(page.getByRole("button", { name: "接受移交" })).toHaveCount(0);
+
+    await page.getByRole("link", { name: "返回站内通知" }).click();
+    await expect(page).toHaveURL(/\/notifications$/);
+    const retryRow = page
+      .locator(".notification-item")
+      .filter({ hasText: "收到课程维护事项移交请求" });
+    await expect(retryRow).toHaveAttribute("data-read", "false");
+    await expect(page.getByRole("alert")).toContainText("标为已读服务暂不可用");
+    await expect(headerNotificationLink(page)).toContainText("3");
+    await page.getByRole("button", { name: "重试标读" }).click();
+    await expect(retryRow).toHaveAttribute("data-read", "true");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(server.state.notificationReadCalls).toHaveLength(2);
+    expect(server.state.notificationReadCalls.at(-1)).toEqual({
+      notificationId: server.notificationIds.maintenanceTransfer,
+    });
+    await expect(headerNotificationLink(page)).toContainText("2");
+
+    await retryRow.getByRole("button", { name: "查看课程维护事项" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(
+        `/maintenance/${server.maintenanceIds.transfer}\\?transferId=${server.transferIds.original}$`,
+      ),
+    );
     await page.reload();
     await expect(page).toHaveURL(new RegExp(`transferId=${server.transferIds.original}`));
     await expect(page.getByText("原邀请已失效")).toBeVisible();
