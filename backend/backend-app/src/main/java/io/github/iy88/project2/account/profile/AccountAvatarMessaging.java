@@ -94,7 +94,7 @@ public class AccountAvatarMessaging implements AutoCloseable {
         consumer = new RabbitPushConsumer(consumeConnection);
     }
 
-    @Scheduled(fixedDelayString = "#{@accountAvatarMessaging.publishScanIntervalMs()}",
+    @Scheduled(fixedDelayString = "${ACCOUNT_AVATAR_MQ_PUBLISH_SCAN_INTERVAL_MS}",
             scheduler = "accountVerificationScheduler")
     void publishDue() {
         publishImmediately();
