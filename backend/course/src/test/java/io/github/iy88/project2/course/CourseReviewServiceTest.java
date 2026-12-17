@@ -119,20 +119,21 @@ class CourseReviewServiceTest {
         request.status = "OPEN";
         request.targetRevision = 1;
         request.applicantId = teacher.accountId();
+        request.candidateContentId = draftId;
         CourseEntity course = new CourseEntity();
         course.id = courseId;
         course.draftRevision = 1;
         course.publicationEpoch = 2;
-        CourseContentEntity draft = new CourseContentEntity();
-        draft.id = draftId;
-        draft.courseId = courseId;
-        draft.kind = "DRAFT";
-        draft.revision = 1;
-        draft.name = "课程";
-        draft.intro = "介绍";
+        CourseContentEntity candidate = new CourseContentEntity();
+        candidate.id = draftId;
+        candidate.courseId = courseId;
+        candidate.kind = "PUBLISHED";
+        candidate.revision = 1;
+        candidate.name = "课程";
+        candidate.intro = "介绍";
         when(repo.request(requestId, true)).thenReturn(Optional.of(request));
         when(repo.course(courseId, true)).thenReturn(Optional.of(course));
-        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.content(draftId)).thenReturn(Optional.of(candidate));
         when(repo.maintenanceItemByRequest(requestId)).thenReturn(Optional.empty());
         var approval = new CourseReviewService(repo, provider(null), provider(null), provider(null),
                 indexOutbox);
@@ -269,12 +270,19 @@ class CourseReviewServiceTest {
         request.status = "APPROVED";
         request.targetRevision = 2;
         request.applicantId = teacher.accountId();
+        request.candidateContentId = candidateId;
         request.publicationContentId = candidateId;
+        CourseContentEntity candidate = new CourseContentEntity();
+        candidate.id = candidateId;
+        candidate.courseId = request.courseId;
+        candidate.kind = "PUBLISHED";
+        candidate.revision = 2;
         CoursePublicationEntity publication = new CoursePublicationEntity();
         publication.contentId = candidateId;
         publication.status = "FAILED";
         publication.failureCode = "INDEX_FAILED";
         when(repo.request(requestId, false)).thenReturn(Optional.of(request));
+        when(repo.content(candidateId)).thenReturn(Optional.of(candidate));
         when(repo.publication(candidateId)).thenReturn(Optional.of(publication));
         when(repo.latestSnapshot(request.courseId)).thenReturn(Optional.empty());
         List<CourseViews.Precheck> failedPrechecks = service.detail(requestId).request().precheck();
@@ -335,6 +343,52 @@ class CourseReviewServiceTest {
         assertThatThrownBy(() -> service.retry(admin, contentId, "key"))
                 .isInstanceOfSatisfying(CourseFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("CANDIDATE_INVALIDATED"));
+    }
+
+    @Test
+    void publishReviewRequiresFrozenCandidateForDetailAndApproval() {
+        UUID requestId = UUID.randomUUID();
+        UUID courseId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = courseId;
+        request.type = "FIRST_PUBLISH";
+        request.status = "OPEN";
+        request.targetRevision = 1;
+        request.applicantId = teacher.accountId();
+        request.submittedAt = Instant.now();
+        when(repo.request(requestId, false)).thenReturn(Optional.of(request));
+        assertThatThrownBy(() -> service.detail(requestId))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("REVIEW_CANDIDATE_MISSING"));
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 1;
+        when(repo.request(requestId, true)).thenReturn(Optional.of(request));
+        when(repo.course(courseId, true)).thenReturn(Optional.of(course));
+        assertThatThrownBy(() -> service.decide(admin, requestId,
+                new CourseReviewService.Decision("APPROVE", null, null, false, null)))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("REVIEW_CANDIDATE_MISSING"));
+        assertThat(request.status).isEqualTo("OPEN");
+    }
+
+    @Test
+    void offlineReviewDetailDoesNotRequireFrozenCandidate() {
+        UUID requestId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = UUID.randomUUID();
+        request.type = "OFFLINE";
+        request.status = "OPEN";
+        request.targetRevision = 3;
+        request.applicantId = teacher.accountId();
+        when(repo.request(requestId, false)).thenReturn(Optional.of(request));
+        when(repo.latestSnapshot(request.courseId)).thenReturn(Optional.empty());
+        var detail = service.detail(requestId);
+        assertThat(detail.candidate()).isNull();
+        assertThat(detail.taxonomy()).isNull();
+        assertThat(detail.request().precheck()).isEmpty();
     }
 
     @Test

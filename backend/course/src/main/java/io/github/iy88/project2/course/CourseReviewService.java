@@ -61,6 +61,8 @@ public class CourseReviewService extends CourseSupport {
             throw CourseFailure.conflict("REVIEW_REQUEST_EXISTS", "An open review request already exists.",
                     Map.of("requestId", existing.id));
         });
+        Instant now = Instant.now();
+        CourseContentEntity candidate = freezeCandidate(courseId, draft(courseId), course.draftRevision, now);
         CourseReviewRequestEntity request = new CourseReviewRequestEntity();
         request.id = UUID.randomUUID();
         request.courseId = courseId;
@@ -70,7 +72,8 @@ public class CourseReviewService extends CourseSupport {
         request.applicantId = actor.accountId();
         request.applicantRole = actor.role();
         request.reason = input.note();
-        request.submittedAt = Instant.now();
+        request.submittedAt = now;
+        request.candidateContentId = candidate.id;
         repo.persist(request);
         try {
             repo.flush();
@@ -173,20 +176,16 @@ public class CourseReviewService extends CourseSupport {
                 CourseFailure.notFound("REVIEW_REQUEST_NOT_FOUND", "Review request not found."));
         CourseViews.FrozenCandidate candidate = null;
         CourseViews.TaxonomyView taxonomy = null;
-        if (request.publicationContentId != null) {
-            CourseContentEntity content = repo.content(request.publicationContentId).orElse(null);
-            if (content != null) {
-                candidate = new CourseViews.FrozenCandidate(frozenContent(content), snapshotBindingViews(content.id, null));
-                taxonomy = taxonomy(content.id);
-            }
-        }
-        CourseViews.SnapshotDetails previous = repo.latestSnapshot(request.courseId)
-                .map(snapshot -> snapshotDetails(snapshot.id, snapshot.courseId)).orElse(null);
         List<CourseViews.Precheck> prechecks = publicationPrechecks(request);
-        if (request.publicationContentId != null) {
+        if (!"OFFLINE".equals(request.type)) {
+            CourseContentEntity content = requireFrozenCandidate(request);
+            candidate = new CourseViews.FrozenCandidate(frozenContent(content), snapshotBindingViews(content.id, null));
+            taxonomy = taxonomy(content.id);
             prechecks.add(new CourseViews.Precheck("BINDING_MATERIAL_CHECK_DEFERRED",
                     "Material eligibility is rechecked during publication."));
         }
+        CourseViews.SnapshotDetails previous = repo.latestSnapshot(request.courseId)
+                .map(snapshot -> snapshotDetails(snapshot.id, snapshot.courseId)).orElse(null);
         return new CourseViews.FrozenReviewDetails(view(request, prechecks), candidate, previous, taxonomy);
     }
 
@@ -291,9 +290,12 @@ public class CourseReviewService extends CourseSupport {
             throw CourseFailure.conflict("DRAFT_REVISION_STALE", "The draft changed after submission.",
                     Map.of("draftRevision", course.draftRevision));
         }
-        CourseContentEntity draft = draft(course.id);
         Instant now = Instant.now();
-        CourseContentEntity candidate = freezeCandidate(course.id, draft, request.targetRevision, now);
+        CourseContentEntity candidate = requireFrozenCandidate(request);
+        if (candidate.revision != request.targetRevision) {
+            throw CourseFailure.conflict("CANDIDATE_SUPERSEDED",
+                    "The frozen review candidate is no longer current.");
+        }
         UUID candidateId = candidate.id;
 
         request.status = "APPROVED";
@@ -526,6 +528,18 @@ public class CourseReviewService extends CourseSupport {
         event.reason = reason;
         event.progress = progress;
         repo.persist(event);
+    }
+
+    private CourseContentEntity requireFrozenCandidate(CourseReviewRequestEntity request) {
+        if (request.candidateContentId == null) {
+            throw CourseFailure.conflict("REVIEW_CANDIDATE_MISSING", "The submitted review candidate is missing.");
+        }
+        CourseContentEntity content = repo.content(request.candidateContentId).orElseThrow(() ->
+                CourseFailure.conflict("REVIEW_CANDIDATE_MISSING", "The submitted review candidate is missing."));
+        if (!content.courseId.equals(request.courseId)) {
+            throw CourseFailure.conflict("REVIEW_CANDIDATE_MISSING", "The submitted review candidate is missing.");
+        }
+        return content;
     }
 
     private CourseViews.ReviewRequestView view(CourseReviewRequestEntity request, List<CourseViews.Precheck> prechecks) {
