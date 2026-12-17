@@ -636,7 +636,7 @@ class CoursePersistenceIT {
     private record ExtendedDraft(UUID courseId, UUID chapterOne, UUID sectionOne, UUID referenceId,
             UUID categoryId, UUID tagOne, UUID tagTwo, UUID draftContentId, long draftRevision) { }
 
-    private static AnnotationConfigApplicationContext context(PGSimpleDataSource source) {
+    static AnnotationConfigApplicationContext context(PGSimpleDataSource source) {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("course-it", Map.of(
                 "spring.flyway.enabled", "false",
@@ -943,7 +943,7 @@ class CoursePersistenceIT {
         assertThat(appSource.getUrl()).isNotBlank();
     }
 
-    private static void createDatabase(JdbcTemplate admin, String database, String ownerRole, String ownerPassword,
+    static void createDatabase(JdbcTemplate admin, String database, String ownerRole, String ownerPassword,
             String appRole, String appPassword) {
         admin.execute("CREATE ROLE " + ownerRole + " LOGIN PASSWORD '" + ownerPassword + "'");
         admin.execute("CREATE ROLE " + appRole + " LOGIN PASSWORD '" + appPassword + "'");
@@ -968,7 +968,7 @@ class CoursePersistenceIT {
         throw new AssertionError("Missing course.search outbox intent for candidate " + candidateId);
     }
 
-    private static void seedRuntimeState(JdbcTemplate owner) {
+    static void seedRuntimeState(JdbcTemplate owner) {
         owner.update("""
                 INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
                 VALUES (true, 'OPEN', ?, 'course-it')
@@ -981,13 +981,13 @@ class CoursePersistenceIT {
                 String.class, contentId);
     }
 
-    private static void grantApplicationAccess(JdbcTemplate owner, String appRole) {
+    static void grantApplicationAccess(JdbcTemplate owner, String appRole) {
         owner.execute("GRANT USAGE ON SCHEMA public TO " + appRole);
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO " + appRole);
         owner.execute("REVOKE ALL ON TABLE public.flyway_schema_history FROM " + appRole);
     }
 
-    private static void dropDatabase(JdbcTemplate admin, String database, String ownerRole, String appRole) {
+    static void dropDatabase(JdbcTemplate admin, String database, String ownerRole, String appRole) {
         admin.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + database + "'");
         admin.execute("DROP DATABASE IF EXISTS " + database);
         admin.execute("DROP ROLE IF EXISTS " + appRole + ", " + ownerRole);
@@ -999,7 +999,7 @@ class CoursePersistenceIT {
     static class JpaIntegrationConfiguration {
     }
 
-    private record AdminSettings(String url, String username, String password) {
+    record AdminSettings(String url, String username, String password) {
         static AdminSettings load(Path file) throws IOException {
             var properties = new Properties();
             try (var reader = Files.newBufferedReader(file)) {

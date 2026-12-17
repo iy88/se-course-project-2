@@ -15,13 +15,6 @@ const reviewTypeLabels: Record<CourseReviewRequestView["type"], string> = {
   OFFLINE: "下线",
 };
 
-const reviewStatusLabels: Record<CourseReviewRequestView["status"], string> = {
-  OPEN: "待审核",
-  APPROVED: "已通过",
-  REJECTED: "已驳回",
-  WITHDRAWN: "已撤回",
-};
-
 const dateTimeFormat = new Intl.DateTimeFormat("zh-CN", {
   dateStyle: "medium",
   timeStyle: "short",
@@ -107,7 +100,7 @@ function OpenReviewNotice({
     <div className="notice" role="status">
       <span>
         待审核申请：{reviewTypeLabels[request.type]}，目标版本 {request.targetRevision}，提交于{" "}
-        {request.submittedAt}。
+        {formatDateTime(request.submittedAt)}。
       </span>
       <button
         type="button"
@@ -132,7 +125,7 @@ function PendingOfflineNotice({
 }) {
   return (
     <div className="notice" role="status">
-      <span>待审核下线申请：提交于 {pending.submittedAt}。</span>
+      <span>待审核下线申请：提交于 {formatDateTime(pending.submittedAt)}。</span>
       <button
         type="button"
         className="link-button"
@@ -298,8 +291,8 @@ function useReviewPanelActions(
   async function withdraw(requestId: string) {
     if (busy) return;
     await runAction(`withdraw-${requestId}`, async () => {
-      const result = await courseAuthoringApi.withdrawReview(requestId);
-      setStatus(`申请已撤回（${reviewStatusLabels[result.status]}）。`);
+      await courseAuthoringApi.withdrawReview(requestId);
+      setStatus("申请已撤回。");
       await onRefresh();
     });
   }
