@@ -20,6 +20,7 @@
         <elasticsearch-client.version>9.5.0</elasticsearch-client.version>
         <commonmark.version>0.33.0</commonmark.version>
         <argLine/>
+        <backend.it.parallelism>1</backend.it.parallelism>
     </properties>
 
     <modules>
@@ -178,6 +179,15 @@
                         <artifactId>maven-failsafe-plugin</artifactId>
                         <configuration>
                             <argLine>@{argLine} -javaagent:"${org.mockito:mockito-core:jar}"</argLine>
+                            <properties>
+                                <configurationParameters>
+                                    junit.jupiter.execution.parallel.enabled=true
+                                    junit.jupiter.execution.parallel.mode.default=same_thread
+                                    junit.jupiter.execution.parallel.mode.classes.default=concurrent
+                                    junit.jupiter.execution.parallel.config.strategy=fixed
+                                    junit.jupiter.execution.parallel.config.fixed.parallelism=${backend.it.parallelism}
+                                </configurationParameters>
+                            </properties>
                         </configuration>
                         <executions>
                             <execution>

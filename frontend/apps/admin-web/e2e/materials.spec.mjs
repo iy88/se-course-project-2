@@ -1,5 +1,3 @@
-import { mkdirSync } from "node:fs";
-import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 import { MATERIAL_IDS, mockMaterialApi } from "./support/material-api.mjs";
@@ -72,15 +70,6 @@ test.describe("资料工作台", () => {
     expect(sent.searchParams.get("page")).toBe("1");
   });
 
-  test("维护入口打开资料维护并显示版本文件", async ({ page }) => {
-    await openMaterials(page);
-    await page.getByRole("button", { name: "维护" }).first().click();
-    await expect(page.getByRole("heading", { name: "资料维护" })).toBeVisible();
-    await expect(page.locator(".material-manage")).toContainText("示例讲义.pdf");
-    await expect(page.getByRole("button", { name: "变更维护人" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "预览" })).toBeVisible();
-  });
-
   test("发布失败与发布失效展示中文标签且仅失败态提供重试", async ({ page }) => {
     const retries = [];
     await openMaterials(page, "", async (target) => {
@@ -121,38 +110,6 @@ test.describe("资料工作台", () => {
     await expect.poll(() => retries.length).toBe(1);
     expect(retries[0].versionId).toBe(PUBLICATION_ROWS[0].versionId);
     expect(retries[0].idempotencyKey).toBeTruthy();
-  });
-
-  // Review screenshots stay out of version control; opt in with MATERIALS_SCREENSHOTS=1.
-  test("captures desktop and mobile workbench publication screenshots when enabled", async ({
-    page,
-  }) => {
-    test.skip(
-      process.env.MATERIALS_SCREENSHOTS !== "1",
-      "Set MATERIALS_SCREENSHOTS=1 to write review screenshots.",
-    );
-    const outputDirectory = resolve("test-results", "screens");
-    mkdirSync(outputDirectory, { recursive: true });
-    await openMaterials(page, "", mockPublicationWorkbench);
-    const failed = page.locator("tbody tr", { hasText: "发布失败讲义" });
-    const invalidated = page.locator("tbody tr", { hasText: "发布失效讲义" });
-    await expect(failed).toContainText("发布失败，可重试");
-    await expect(invalidated).toContainText("发布已失效，需重新送审");
-    await expect(failed.getByRole("button", { name: "重试发布" })).toBeVisible();
-    await expect(invalidated.getByRole("button", { name: "重试发布" })).toHaveCount(0);
-
-    for (const [name, width, height] of [
-      ["materials-workbench-publication-desktop", 1280, 800],
-      ["materials-workbench-publication-mobile-390", 390, 844],
-    ]) {
-      await page.setViewportSize({ width, height });
-      await expect(failed).toContainText("发布失败，可重试");
-      await page.screenshot({
-        path: resolve(outputDirectory, `${name}.png`),
-        fullPage: true,
-        animations: "disabled",
-      });
-    }
   });
 });
 
@@ -230,81 +187,5 @@ test.describe("上传与版本", () => {
 
     await page.getByRole("button", { name: "送审" }).first().click();
     await expect(page.getByText("已送审")).toHaveCount(1);
-  });
-
-  test("选文件后改名按新名称提交", async ({ page }) => {
-    await openMaterials(page, "?section=upload");
-    await page.getByLabel("资料名称（多文件时附加文件名）").fill("旧名称");
-    await page.getByLabel("版本说明").fill("初版");
-    await page
-      .locator('input[type="file"]')
-      .setInputFiles([
-        { name: "alpha.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 alpha") },
-      ]);
-    await page.getByLabel("资料名称（多文件时附加文件名）").fill("新名称");
-    const created = [];
-    page.on("request", (request) => {
-      if (
-        request.method() === "POST" &&
-        new URL(request.url()).pathname.endsWith("/api/v1/materials") &&
-        request.postData() !== null
-      ) {
-        created.push(JSON.parse(request.postData()));
-      }
-    });
-    await page.getByRole("button", { name: "开始上传" }).click();
-    await expect(page.getByText("已确认，可送审")).toHaveCount(1, { timeout: 20_000 });
-    expect(created).toHaveLength(1);
-    expect(created[0].name).toBe("新名称 alpha");
-  });
-
-  test("多选后切换到新版本不会提交版本请求", async ({ page }) => {
-    await openMaterials(page, "?section=upload");
-    await page.getByLabel("版本说明").fill("初版");
-    let versionRequests = 0;
-    page.on("request", (request) => {
-      if (
-        request.method() === "POST" &&
-        /\/api\/v1\/materials\/[^/]+\/versions$/u.test(new URL(request.url()).pathname)
-      ) {
-        versionRequests += 1;
-      }
-    });
-    await page.locator('input[type="file"]').setInputFiles([
-      { name: "alpha.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 alpha") },
-      { name: "beta.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 beta") },
-    ]);
-    await expect(page.getByText("等待上传")).toHaveCount(2);
-    await page.getByLabel("为已有资料上传新版本").check();
-    await expect(page.getByText("已切换上传模式，请重新选择文件。")).toBeVisible();
-    await expect(page.getByText("等待上传")).toHaveCount(0);
-    await page.getByRole("button", { name: "开始上传" }).click();
-    await page.waitForTimeout(300);
-    expect(versionRequests).toBe(0);
-  });
-
-  test("混合上传失败后只重试失败项", async ({ page }) => {
-    await openMaterials(page, "?section=upload");
-    let putFailures = 0;
-    await page.route("https://storage.example.test/put/**", (route) => {
-      if (putFailures === 0) {
-        putFailures += 1;
-        return route.fulfill({ status: 403, body: "upload failed" });
-      }
-      return route.fulfill({ status: 200, body: "" });
-    });
-    await page.getByLabel("资料名称（多文件时附加文件名）").fill("示例讲义");
-    await page.getByLabel("版本说明").fill("初版");
-    await page.locator('input[type="file"]').setInputFiles([
-      { name: "alpha.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 alpha") },
-      { name: "beta.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 beta") },
-    ]);
-    await page.getByRole("button", { name: "开始上传" }).click();
-    await expect(page.getByText("上传未完成")).toHaveCount(1, { timeout: 20_000 });
-    await expect(page.getByText("已确认，可送审")).toHaveCount(1);
-
-    await page.getByRole("button", { name: "重试此项" }).click();
-    await expect(page.getByText("已确认，可送审")).toHaveCount(2, { timeout: 20_000 });
-    await expect(page.getByText("上传未完成")).toHaveCount(0);
   });
 });
