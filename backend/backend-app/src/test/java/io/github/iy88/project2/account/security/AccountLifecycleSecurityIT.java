@@ -173,11 +173,13 @@ class AccountLifecycleSecurityIT {
             var rig = new Rig(fixture, Duration.ofDays(1), verificationTtl);
             Instant expected = fixture.clock.instant().plus(verificationTtl);
             var actor = new AccountSessionService.Actor(fixture.id, EMAIL, 1);
+            UUID takenAccount = insertAccount(fixture, "taken-actor@example.test");
             insertAccount(fixture, "taken@example.test");
+            var takenActor = new AccountSessionService.Actor(takenAccount, "taken-actor@example.test", 1);
 
             assertThat(rig.security.requestEntry(EMAIL, Purpose.REGISTER, NONCE, IP, null).error())
                     .isEqualTo(AccountSecurityFailures.IN_USE);
-            assertThat(rig.security.requestEmailChange(actor, "taken@example.test", IP, "taken").error())
+            assertThat(rig.security.requestEmailChange(takenActor, "taken@example.test", IP, "taken").error())
                     .isEqualTo(AccountSecurityFailures.IN_USE);
             assertThat(rig.verifications()).isZero();
 

@@ -184,6 +184,7 @@ class AccountAvatarCleanupIT {
             assertThat(cleanupCount(fixture.jdbc(), key)).isEqualTo(1);
             assertThat(cleanupAttempts(fixture.jdbc(), key)).isZero();
         });
+        fixture.jdbc().update("DELETE FROM public.account_avatar_cleanup WHERE id = ?", cleanupId);
     }
 
     private static void assertOldEpochMessageWaitingForCleanupRowLock(SessionTestFixture fixture, RecordingStorage storage, AccountAvatarMessaging messaging) throws Exception {
