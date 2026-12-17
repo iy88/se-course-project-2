@@ -28,4 +28,4 @@
 
 ## 检索排名版本
 
-03 负责 V40 的 `public.search_index_revision`。以 singleton=true 为单行主键，revision bigint 初值为 0。核验、退役、活动代切换及提供方通过 visibilityChanged 登记的资格变化随事务递增。版本只比较相等性，回滚不失效。
+03 负责 `public.search_index_revision`（迁移归并在 V32）。以 singleton=true 为单行主键，revision bigint 初值为 0。核验、退役、活动代切换及提供方通过 visibilityChanged 登记的资格变化随事务递增。版本只比较相等性，回滚不失效。
