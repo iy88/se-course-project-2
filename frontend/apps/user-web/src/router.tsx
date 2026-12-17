@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { createRoute, createRouter, redirect, useNavigate } from "@tanstack/react-router";
+import { Outlet, createRoute, createRouter, redirect, useNavigate } from "@tanstack/react-router";
+import { CourseWorkbench } from "./features/course-authoring/CourseWorkbench";
 import { Discovery } from "./components/Discovery";
 import { LoadingScreen } from "./components/StatusPanel";
 import { UserNotFound } from "./components/UserNotFound";
@@ -28,7 +29,7 @@ import { MaintenanceQueuePage } from "./pages/MaintenanceQueuePage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { QualificationPage } from "./pages/QualificationPage";
 import { TeacherActivationPage } from "./pages/TeacherActivationPage";
-import { TeacherPage } from "./pages/TeacherPage";
+
 import { courseReadingRoutes, type CourseReading } from "./routing/course-reading-routes";
 import { requireEntry, requireGuest, requireIdentity } from "./routing/guards";
 import { rootRoute, RouteFailure } from "./routing/root-route";
@@ -201,14 +202,30 @@ const feedbackDetailRoute = createRoute({
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
-const maintenanceRoute = createRoute({
+const teacherRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/maintenance",
+  path: "/teacher",
+  component: Outlet,
+});
+
+const teacherIndexRoute = createRoute({
+  getParentRoute: () => teacherRoute,
+  path: "/",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(context.queryClient, location.pathname, "/teacher");
+  },
+  component: CourseWorkbench,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const maintenanceRoute = createRoute({
+  getParentRoute: () => teacherRoute,
+  path: "maintenance",
   beforeLoad: async ({ context, location }) => {
     await requireEntry(
       context.queryClient,
       targetPath(location.pathname, location.search),
-      "/maintenance",
+      "/teacher/maintenance",
     );
   },
   component: MaintenanceQueuePage,
@@ -222,15 +239,35 @@ function MaintenanceDetailRouteComponent() {
 }
 
 const maintenanceDetailRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/maintenance/$itemId",
-  validateSearch: (search: Record<string, unknown>): { transferId?: string } =>
-    typeof search.transferId === "string" ? { transferId: search.transferId } : {},
+  getParentRoute: () => teacherRoute,
+  path: "maintenance/$itemId",
+  validateSearch: maintenanceDetailSearch,
   beforeLoad: async ({ context, location }) => {
     await requireIdentity(context.queryClient, targetPath(location.pathname, location.search));
   },
   component: MaintenanceDetailRouteComponent,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+function maintenanceDetailSearch(search: Record<string, unknown>): { transferId?: string } {
+  return typeof search.transferId === "string" ? { transferId: search.transferId } : {};
+}
+
+const legacyMaintenanceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/maintenance",
+  beforeLoad: () => {
+    throw redirect({ to: "/teacher/maintenance", replace: true });
+  },
+});
+
+const legacyMaintenanceDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/maintenance/$itemId",
+  validateSearch: maintenanceDetailSearch,
+  beforeLoad: ({ params, search }) => {
+    throw redirect({ to: "/teacher/maintenance/$itemId", params, search, replace: true });
+  },
 });
 
 const accountRoute = createRoute({
@@ -241,16 +278,6 @@ const accountRoute = createRoute({
     return { identity };
   },
   component: AccountPage,
-  errorComponent: ({ error }) => <RouteFailure error={error} />,
-});
-
-const teacherRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/teacher",
-  beforeLoad: async ({ context, location }) => {
-    return { identity: await requireEntry(context.queryClient, location.pathname, "/teacher") };
-  },
-  component: TeacherPage,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
@@ -371,10 +398,10 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     notificationsRoute,
     feedbackRoute,
     feedbackDetailRoute,
-    maintenanceRoute,
-    maintenanceDetailRoute,
+    legacyMaintenanceRoute,
+    legacyMaintenanceDetailRoute,
     accountRoute,
-    teacherRoute,
+    teacherRoute.addChildren([teacherIndexRoute, maintenanceRoute, maintenanceDetailRoute]),
     teacherCourseRoute,
     teacherSectionsWithChildren,
     forbiddenRoute,

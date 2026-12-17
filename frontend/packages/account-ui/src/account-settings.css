@@ -27,6 +27,23 @@
   outline-offset: 2px;
 }
 
+.account-trigger-avatar {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.account-unread-dot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--surface);
+  border-radius: 50%;
+  background: var(--danger);
+}
+
 .account-chevron {
   display: inline-flex;
   flex: none;

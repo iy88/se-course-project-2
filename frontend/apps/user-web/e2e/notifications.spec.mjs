@@ -15,8 +15,23 @@ async function setup(page, { email = "teacher@example.test", displayName } = {})
   return { account, activity };
 }
 
+function accountMenuTrigger(page) {
+  return page.getByRole("button", { name: /^账号菜单/ });
+}
+
 function headerNotificationLink(page) {
-  return page.locator(".app-header").getByRole("link", { name: /站内通知/ });
+  return page.locator(".account-popover").getByRole("link", { name: /站内通知/ });
+}
+
+async function expectMenuUnreadCount(page, count) {
+  const trigger = accountMenuTrigger(page);
+  await trigger.press("Enter");
+  if (count > 0) {
+    await expect(headerNotificationLink(page)).toContainText(`未读 ${count} 条`);
+  } else {
+    await expect(headerNotificationLink(page)).toHaveText("站内通知");
+  }
+  await trigger.press("Escape");
 }
 
 async function capture(page, name, viewport, fullPage = true) {
@@ -34,7 +49,7 @@ test.describe("站内通知收件箱", () => {
     const { activity } = await setup(page);
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "站内通知", level: 1 })).toBeVisible();
-    await expect(headerNotificationLink(page)).toContainText("4");
+    await expectMenuUnreadCount(page, 4);
     await expect(page.locator(".notification-item")).toHaveCount(5);
     await expect(page.locator(".notification-item").first()).toContainText(
       "收到课程维护事项移交请求",
@@ -44,10 +59,10 @@ test.describe("站内通知收件箱", () => {
     await expect(unknown.getByRole("button", { name: /^查看/ })).toHaveCount(0);
     await expect(unknown.getByRole("button", { name: "标为已读" })).toBeVisible();
 
-    await page.getByLabel("仅看未读").check();
+    await page.getByRole("button", { name: "仅看未读" }).click();
     await expect.poll(() => activity.state.notificationRequests.at(-1)?.unreadOnly).toBe("true");
     await expect(page.locator(".notification-item")).toHaveCount(4);
-    await page.getByLabel("仅看未读").uncheck();
+    await page.getByRole("button", { name: "仅看未读" }).click();
     await expect.poll(() => activity.state.notificationRequests.at(-1)?.unreadOnly).toBe("false");
 
     activity.fail("markRead", {
@@ -62,13 +77,40 @@ test.describe("站内通知收件箱", () => {
     await expect(first).toHaveAttribute("data-read", "false");
     await page.getByRole("button", { name: "重试标读" }).click();
     await expect(first).toHaveAttribute("data-read", "true");
-    await expect(headerNotificationLink(page)).toContainText("3");
+    await expectMenuUnreadCount(page, 3);
     await expect.poll(() => activity.state.notificationReadCalls.length).toBe(1);
 
     await page.getByRole("button", { name: "刷新" }).click();
     await expect
       .poll(() => activity.state.notificationRequests.at(-1))
       .toMatchObject({ page: "1" });
+  });
+
+  test("批量标读只处理勾选的通知，部分失败后可重试", async ({ page }) => {
+    const { activity } = await setup(page);
+    await page.goto("/notifications");
+    await page.getByRole("button", { name: "仅看未读" }).click();
+    const rows = page.locator(".notification-item");
+    await expect(rows).toHaveCount(4);
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await page.getByRole("button", { name: "批量已读" }).click();
+    await rows.nth(0).getByRole("checkbox").check();
+    await rows.nth(1).getByRole("checkbox").check();
+    activity.fail("markRead", {
+      status: 503,
+      code: "DEPENDENCY_UNAVAILABLE",
+      message: "通知服务暂不可用。",
+      once: true,
+    });
+    await page.getByRole("button", { name: "标为已读（2）" }).click();
+    await expect(page.getByRole("alert")).toContainText("1 条通知标读失败");
+    await expect(rows).toHaveCount(3);
+    await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(1);
+    await page.getByRole("button", { name: "标为已读（1）" }).click();
+    await expect(rows).toHaveCount(2);
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await expect.poll(() => activity.state.notificationReadCalls.length).toBe(2);
+    await expectMenuUnreadCount(page, 2);
   });
 
   test("分页和显式刷新回到第一页", async ({ page }) => {
@@ -110,10 +152,11 @@ test.describe("站内通知收件箱", () => {
     await page.goto("/notifications");
     await expect(page.getByRole("alert")).toContainText("通知服务暂不可用");
     await expect(page.getByText("暂无通知。")).toHaveCount(0);
-    await expect(page.locator(".notification-badge.is-error")).toHaveAttribute(
-      "title",
-      "未读数暂不可用",
-    );
+    await accountMenuTrigger(page).press("Enter");
+    await expect(
+      headerNotificationLink(page).locator(".notification-badge.is-error"),
+    ).toHaveAttribute("title", "未读数暂不可用");
+    await accountMenuTrigger(page).press("Escape");
     activity.clearFailure("notifications");
     activity.clearFailure("unreadCount");
     await page.getByRole("button", { name: "重试" }).click();
@@ -121,7 +164,8 @@ test.describe("站内通知收件箱", () => {
     activity.state.notifications = [];
     await page.getByRole("button", { name: "刷新" }).click();
     await expect(page.getByText("暂无通知。")).toBeVisible();
-    await expect(headerNotificationLink(page)).not.toContainText("未读 0 条");
+    await expect(page.locator(".account-unread-dot")).toHaveCount(0);
+    await expectMenuUnreadCount(page, 0);
   });
 });
 
@@ -149,7 +193,7 @@ test("来源权限独立：失效来源显示统一提示且可返回通知中�
 });
 
 test.describe("来源跳转与深链", () => {
-  test("标读失败可重试，也能继续打开来源", async ({ page }) => {
+  test("标读请求失败时仍可直接打开来源，通知保留未读", async ({ page }) => {
     const { activity } = await setup(page);
     activity.fail("markRead", {
       status: 503,
@@ -157,14 +201,15 @@ test.describe("来源跳转与深链", () => {
       message: "通知服务暂不可用。",
     });
     await page.goto("/notifications");
-    const row = page.locator(".notification-item").first();
-    const open = row.getByRole("button", { name: "查看课程维护事项" });
-    await open.click();
-    await expect(page.getByRole("button", { name: "重试标读" })).toBeVisible();
-    await expect(row).toHaveAttribute("data-read", "false");
-    await open.click();
+    await page
+      .locator(".notification-item")
+      .first()
+      .getByRole("button", { name: "查看课程维护事项" })
+      .click();
     await expect(page.getByText("原邀请已失效")).toBeVisible();
-    await expect(headerNotificationLink(page)).toContainText("4");
+    await expectMenuUnreadCount(page, 4);
+    await page.getByRole("link", { name: "返回站内通知" }).click();
+    await expect(page.locator(".notification-item").first()).toHaveAttribute("data-read", "false");
   });
 
   test("移交来源保留原 transferId，原邀请失效时不操作新邀请", async ({ page }) => {
@@ -176,7 +221,7 @@ test.describe("来源跳转与深链", () => {
     await transferRow.getByRole("button", { name: "查看课程维护事项" }).click();
     await expect(page).toHaveURL(
       new RegExp(
-        `/maintenance/${USER_ACTIVITY_IDS.maintenance.transfer}\\?transferId=${USER_ACTIVITY_IDS.transfers.original}$`,
+        `/teacher/maintenance/${USER_ACTIVITY_IDS.maintenance.transfer}\\?transferId=${USER_ACTIVITY_IDS.transfers.original}$`,
       ),
     );
     await expect(page.getByRole("heading", { name: "课程维护详情" })).toBeVisible();
@@ -193,6 +238,7 @@ test.describe("来源跳转与深链", () => {
     await page.goto(
       `/maintenance/${USER_ACTIVITY_IDS.maintenance.transfer}?transferId=${USER_ACTIVITY_IDS.transfers.newer}`,
     );
+    await expect(page).toHaveURL(/\/teacher\/maintenance\/.*\?transferId=/);
     await expect(page.getByRole("button", { name: "接受移交" })).toBeVisible();
     await expect(page.getByRole("button", { name: "拒绝移交" })).toBeVisible();
     await page.getByRole("button", { name: "接受移交" }).click();
@@ -236,6 +282,7 @@ test.describe("课程维护工作台", () => {
   test("教师从共享池接手、退回、更新进展、发起/撤回移交并办结", async ({ page }) => {
     const { activity } = await setup(page);
     await page.goto("/maintenance");
+    await expect(page).toHaveURL(/\/teacher\/maintenance$/);
     await expect(page.getByRole("heading", { name: "课程维护", level: 1 })).toBeVisible();
     await expect(page.getByRole("tab", { name: "共享池" })).toHaveAttribute(
       "aria-selected",
@@ -247,7 +294,7 @@ test.describe("课程维护工作台", () => {
       .filter({ hasText: "示例课程 · 共享池" });
     await row.getByRole("button", { name: "查看" }).click();
     await expect(page).toHaveURL(
-      new RegExp(`/maintenance/${USER_ACTIVITY_IDS.maintenance.shared}$`),
+      new RegExp(`/teacher/maintenance/${USER_ACTIVITY_IDS.maintenance.shared}$`),
     );
     await expect(page.getByText("调整课程目录章节顺序").first()).toBeVisible();
 
@@ -338,7 +385,6 @@ test.describe("顶部导航窄屏回归", () => {
         navigationContentOverflow: navigation ? navigation.scrollWidth - navigation.clientWidth : 0,
         brand: box(".site-brand"),
         lastNavigationItem: boxOf(navigationItems.at(-1)),
-        notification: box(".notification-entry"),
         accountMenu: box(".account-menu"),
         accountTrigger: box(".account-trigger"),
         navigationItemCount: navigationItems.length,
@@ -351,30 +397,24 @@ test.describe("顶部导航窄屏回归", () => {
     expect(layout.viewport).toBe(width);
     expect(layout.documentOverflow).toBeLessThanOrEqual(1);
     expect(layout.headerOverflow).toBeLessThanOrEqual(1);
-    for (const part of [
-      layout.brand,
-      layout.notification,
-      layout.accountMenu,
-      layout.accountTrigger,
-    ]) {
+    for (const part of [layout.brand, layout.accountMenu, layout.accountTrigger]) {
       expect(part).not.toBeNull();
       expect(part.width).toBeGreaterThan(0);
       expect(part.left).toBeGreaterThanOrEqual(-1);
       expect(part.right).toBeLessThanOrEqual(width + 1);
     }
-    expect(layout.notification.right).toBeLessThanOrEqual(layout.accountMenu.left + 1);
     if (layout.navigationVisible) {
       expect(layout.navigationItemCount).toBeGreaterThan(0);
       expect(layout.lastNavigationItem).not.toBeNull();
       expect(layout.navigationContentOverflow, JSON.stringify(layout)).toBeLessThanOrEqual(1);
-      expect(layout.lastNavigationItem.right).toBeLessThanOrEqual(layout.notification.left + 1);
+      expect(layout.lastNavigationItem.right).toBeLessThanOrEqual(layout.accountMenu.left + 1);
     }
   }
 
-  test("长昵称在 721–1280px 下保持导航、通知入口和账号菜单可点击", async ({ page }) => {
+  test("长昵称在 390–1280px 下保持导航、通知入口和账号菜单可点击", async ({ page }) => {
     await setup(page, { displayName: longDisplayName });
 
-    for (const width of [721, 900, 1000, 1001, 1101, 1201, 1280]) {
+    for (const width of [390, 721, 900, 1000, 1001, 1101, 1201, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/notifications");
       await expect(page.getByRole("heading", { name: "站内通知", level: 1 })).toBeVisible();
@@ -386,29 +426,31 @@ test.describe("顶部导航窄屏回归", () => {
         await page.getByRole("button", { name: "打开导航" }).click();
         const drawer = page.getByRole("dialog", { name: "导航" });
         await expect(drawer).toBeVisible();
-        const lastItem = drawer.getByRole("link", { name: "维护待办" });
+        const lastItem = drawer.getByRole("link", { name: "教师工作区" });
         await expect(lastItem).toBeInViewport();
         await lastItem.click();
       } else {
         await expect(desktopNavigation).toBeVisible();
-        const lastItem = desktopNavigation.getByRole("link", { name: "维护待办" });
+        const lastItem = desktopNavigation.getByRole("link", { name: "教师工作区" });
         await expect(lastItem).toBeInViewport();
         await lastItem.click();
       }
-      await expect(page).toHaveURL(/\/maintenance$/);
+      await expect(page).toHaveURL(/\/teacher$/);
+      await page.getByRole("link", { name: "维护待办" }).click();
+      await expect(page).toHaveURL(/\/teacher\/maintenance$/);
 
-      const notification = page.locator(".app-header").getByRole("link", { name: /站内通知/ });
-      await expect(notification).toBeVisible();
-      await notification.click();
+      const accountTrigger = accountMenuTrigger(page);
+      await expect(accountTrigger).toHaveAccessibleDescription("有未读站内通知");
+      await expect(accountTrigger.locator(".account-unread-dot")).toBeVisible();
+      await expect(headerNotificationLink(page)).toHaveCount(0);
+      await accountTrigger.click();
+      await expect(page.locator(".account-identity-name")).toHaveText(longDisplayName);
+      await headerNotificationLink(page).click();
       await expect(page).toHaveURL(/\/notifications$/);
 
-      const accountTrigger = page.getByRole("button", {
-        name: `账号菜单：${longDisplayName}`,
-      });
-      await expect(accountTrigger).toBeVisible();
-      await accountTrigger.click();
-      await expect(page.locator(".account-popover")).toBeVisible();
-      await expect(page.locator(".account-identity-name")).toHaveText(longDisplayName);
+      await accountTrigger.press("Enter");
+      await page.locator(".account-popover").getByRole("link", { name: "我的反馈" }).click();
+      await expect(page).toHaveURL(/\/feedback$/);
       await expectHeaderFits(page, width);
     }
   });

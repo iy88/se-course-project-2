@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { adminFeaturePaths } from "@project2/api-client";
 import type { ComponentType } from "react";
 import { NotFoundPage } from "@project2/ui/not-found-page";
@@ -279,8 +280,8 @@ const fallbackRoute = createRoute({
   path: "/$",
   component: () => (
     <NotFoundPage>
-      <Link to="/" className="not-found-link">
-        返回
+      <Link to="/" className="navigation-icon-link not-found-link" aria-label="返回" title="返回">
+        <NavigationIcon name="back" />
       </Link>
     </NotFoundPage>
   ),

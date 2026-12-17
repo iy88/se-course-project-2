@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
@@ -43,12 +44,14 @@ function SectionEmptyState() {
         </p>
         <div className="actions">
           <Link
-            className="button button-secondary button-sm"
+            className="navigation-icon-link button button-secondary button-sm"
             to="/teacher/courses/$courseId"
             params={{ courseId }}
             search={{ tab: "structure" }}
+            aria-label="前往目录结构"
+            title="前往目录结构"
           >
-            前往目录结构
+            <NavigationIcon name="forward" />
           </Link>
         </div>
       </section>
@@ -100,12 +103,14 @@ function MissingSection({ sectionId }: { sectionId: string }) {
           </Link>
         ) : null}
         <Link
-          className="button button-secondary button-sm"
+          className="navigation-icon-link button button-secondary button-sm"
           to="/teacher/courses/$courseId"
           params={{ courseId }}
           search={{ tab: "structure" }}
+          aria-label="前往目录结构"
+          title="前往目录结构"
         >
-          前往目录结构
+          <NavigationIcon name="forward" />
         </Link>
       </div>
     </section>
@@ -205,8 +210,13 @@ export function SectionWorkspaceLayout({ courseId }: { courseId: string }) {
             >
               课程设置
             </Link>
-            <Link className="button button-secondary button-sm" to="/teacher">
-              返回课程列表
+            <Link
+              className="navigation-icon-link button button-secondary button-sm"
+              to="/teacher"
+              aria-label="返回课程列表"
+              title="返回课程列表"
+            >
+              <NavigationIcon name="back" />
             </Link>
           </div>
         </div>

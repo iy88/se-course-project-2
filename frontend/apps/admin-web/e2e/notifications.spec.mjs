@@ -37,10 +37,10 @@ test.describe("管理端站内通知", () => {
     );
     await expect(page.locator(".notification-item").first()).toContainText("课程维护事项");
 
-    await page.getByLabel("仅看未读").check();
+    await page.getByRole("button", { name: "仅看未读" }).click();
     await expect.poll(() => server.state.notificationRequests.at(-1)?.unreadOnly).toBe("true");
     await expect(page.locator(".notification-item")).toHaveCount(4);
-    await page.getByLabel("仅看未读").uncheck();
+    await page.getByRole("button", { name: "仅看未读" }).click();
     await expect.poll(() => server.state.notificationRequests.at(-1)?.unreadOnly).toBe("false");
 
     const target = page.locator(".notification-item").filter({ hasText: "有课程维护事项等待接手" });

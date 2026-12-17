@@ -1,4 +1,30 @@
+import { NavigationIcon } from "./shell";
+import type { ReactNode } from "react";
 import type { NotificationInboxItem, NotificationMarkError } from "./notification-types";
+
+export function NotificationIcon({ name }: { name: "check" | "filter" | "refresh" | "unread" }) {
+  const paths = {
+    check: "m5 12 4 4L19 6",
+    filter: "M3 5h18l-7 8v5l-4 2v-7z",
+    refresh: "M20 11a8 8 0 1 0-2 6m2-11v5h-5",
+    unread: "M3 6h18v12H3z M3 7l9 6 9-6",
+  };
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
 
 const dateTimeFormat = new Intl.DateTimeFormat("zh-CN", {
   dateStyle: "medium",
@@ -29,10 +55,12 @@ export function NotificationEmpty({
       {page > 1 ? (
         <button
           type="button"
-          className="button button-secondary button-sm"
+          className="button button-secondary button-sm navigation-icon-link"
+          aria-label="返回第 1 页"
+          title="返回第 1 页"
           onClick={() => onPageChange(1)}
         >
-          返回第 1 页
+          <NavigationIcon name="back" />
         </button>
       ) : null}
     </div>
@@ -81,6 +109,7 @@ function NotificationRow({
   sourceLabel,
   sourceTypeLabel,
   marking,
+  selection,
   onOpenSource,
   onMarkRead,
 }: {
@@ -88,35 +117,57 @@ function NotificationRow({
   sourceLabel: string | undefined;
   sourceTypeLabel: string;
   marking: boolean;
+  selection?: { checked: boolean; disabled: boolean; toggle: () => void };
   onOpenSource: (notification: NotificationInboxItem) => void;
   onMarkRead: (notification: NotificationInboxItem) => void;
 }) {
   const read = isRead(notification);
   return (
     <li className="notification-item" data-read={read ? "true" : "false"}>
-      <div className="notification-meta">
-        <span className="notification-source">{sourceTypeLabel}</span>
-        <time dateTime={notification.createdAt}>{formatDateTime(notification.createdAt)}</time>
-        <span className={read ? "notification-read-state" : "notification-read-state is-unread"}>
-          {read ? "已读" : "未读"}
-        </span>
-      </div>
-      <p className="notification-summary">{notification.summary || notification.reason}</p>
-      <div className="notification-actions">
+      {selection ? (
+        <input
+          type="checkbox"
+          className="notification-select"
+          aria-label={`选择通知：${notification.summary || notification.reason}`}
+          checked={selection.checked}
+          disabled={selection.disabled}
+          onChange={selection.toggle}
+        />
+      ) : null}
+      <div className="notification-content">
+        <div className="notification-meta">
+          <span className="notification-source">{sourceTypeLabel}</span>
+          <time dateTime={notification.createdAt}>{formatDateTime(notification.createdAt)}</time>
+          {read ? (
+            <span className="notification-read-state" role="img" aria-label="已读" title="已读">
+              <NotificationIcon name="check" />
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="notification-read-state notification-icon-action"
+              aria-label="标为已读"
+              aria-description="未读"
+              title="未读 · 标为已读"
+              disabled={marking || selection !== undefined}
+              onClick={() => onMarkRead(notification)}
+            >
+              <NotificationIcon name="unread" />
+            </button>
+          )}
+        </div>
+        <p className="notification-summary">{notification.summary || notification.reason}</p>
         {sourceLabel ? (
-          <button type="button" className="link-button" onClick={() => onOpenSource(notification)}>
-            {sourceLabel}
-          </button>
-        ) : null}
-        {!read ? (
-          <button
-            type="button"
-            className="button button-secondary button-sm"
-            disabled={marking}
-            onClick={() => onMarkRead(notification)}
-          >
-            {marking ? "正在标读…" : "标为已读"}
-          </button>
+          <div className="notification-actions">
+            <button
+              type="button"
+              className="link-button"
+              disabled={selection !== undefined}
+              onClick={() => onOpenSource(notification)}
+            >
+              {sourceLabel}
+            </button>
+          </div>
         ) : null}
       </div>
     </li>
@@ -128,30 +179,41 @@ export function NotificationToolbar({
   onUnreadOnlyChange,
   onRefresh,
   refreshing,
+  batchActions,
+  busy,
 }: {
   unreadOnly: boolean;
   onUnreadOnlyChange: (unreadOnly: boolean) => void;
   onRefresh: () => void;
   refreshing?: boolean;
+  batchActions: ReactNode;
+  busy: boolean;
 }) {
   return (
     <div className="notification-toolbar">
-      <label className="notification-filter">
-        <input
-          type="checkbox"
-          checked={unreadOnly}
-          onChange={(event) => onUnreadOnlyChange(event.target.checked)}
-        />
-        <span>仅看未读</span>
-      </label>
       <button
         type="button"
-        className="button button-secondary button-sm"
-        disabled={refreshing}
-        onClick={onRefresh}
+        className="button button-secondary button-sm notification-filter"
+        aria-pressed={unreadOnly}
+        disabled={busy}
+        onClick={() => onUnreadOnlyChange(!unreadOnly)}
       >
-        {refreshing ? "正在刷新…" : "刷新"}
+        <NotificationIcon name="filter" />
+        仅看未读
       </button>
+      <div className="notification-actions">
+        {batchActions}
+        <button
+          type="button"
+          className="button button-secondary button-sm notification-refresh"
+          aria-label="刷新"
+          title="刷新"
+          disabled={refreshing || busy}
+          onClick={onRefresh}
+        >
+          <NotificationIcon name="refresh" />
+        </button>
+      </div>
     </div>
   );
 }
@@ -209,6 +271,7 @@ export function NotificationMarkErrorNotice({
 export function NotificationList({
   items,
   markingId,
+  selection,
   sourceTypeLabelOf,
   sourceLabelOf,
   onOpenSource,
@@ -216,6 +279,11 @@ export function NotificationList({
 }: {
   items: readonly NotificationInboxItem[];
   markingId?: string | null;
+  selection?: {
+    ids: ReadonlySet<string>;
+    disabled: boolean;
+    toggle: (id: string) => void;
+  };
   sourceTypeLabelOf: (subjectType: string) => string;
   sourceLabelOf: (notification: NotificationInboxItem) => string | undefined;
   onOpenSource: (notification: NotificationInboxItem) => void;
@@ -229,7 +297,16 @@ export function NotificationList({
           notification={notification}
           sourceTypeLabel={sourceTypeLabelOf(notification.subjectType)}
           sourceLabel={sourceLabelOf(notification)}
-          marking={markingId === notification.notificationId}
+          marking={markingId !== null && markingId !== undefined}
+          selection={
+            selection && !isRead(notification)
+              ? {
+                  checked: selection.ids.has(notification.notificationId),
+                  disabled: selection.disabled,
+                  toggle: () => selection.toggle(notification.notificationId),
+                }
+              : undefined
+          }
           onOpenSource={onOpenSource}
           onMarkRead={onMarkRead}
         />

@@ -14,8 +14,10 @@ export type AppPath =
   | "/account"
   | "/notifications"
   | "/feedback"
+  | "/teacher/maintenance"
   | "/maintenance"
   | `/feedback/${string}`
+  | `/teacher/maintenance/${string}`
   | `/maintenance/${string}`
   | "/teacher"
   | "/teacher-qualification-applications"
@@ -88,7 +90,7 @@ export function parseFeedbackDetailPath(pathname: string): { feedbackId: string 
 
 export function parseMaintenanceDetailPath(pathname: string): { itemId: string } | undefined {
   const normalized = normalizeEntryPath(pathname.split(/[?#]/u)[0] ?? "");
-  const parts = normalized.split("/");
+  const parts = normalized.replace(/^\/teacher\//u, "/").split("/");
   if (parts.length !== 3 || parts[1] !== "maintenance") return undefined;
   const itemId = parts[2];
   return itemId && resourceId.test(itemId) ? { itemId } : undefined;
@@ -102,6 +104,7 @@ export const protectedPaths: readonly AppPath[] = [
   "/notifications",
   "/feedback",
   "/maintenance",
+  "/teacher/maintenance",
   "/teacher",
   "/teacher-qualification-applications",
 ];
@@ -114,7 +117,8 @@ export function isProtectedPath(pathname: string): boolean {
     parseFeedbackDetailPath(normalized) !== undefined ||
     parseMaintenanceDetailPath(normalized) !== undefined ||
     normalized.startsWith("/feedback/") ||
-    normalized.startsWith("/maintenance/")
+    normalized.startsWith("/maintenance/") ||
+    normalized.startsWith("/teacher/maintenance/")
   );
 }
 
@@ -149,6 +153,7 @@ export function canEnter(identity: Identity, path: string): boolean {
     case "/feedback":
       return canUse(identity, "student");
     case "/maintenance":
+    case "/teacher/maintenance":
       return canUse(identity, "teacher");
     case "/teacher":
       return canUse(identity, "teacher");

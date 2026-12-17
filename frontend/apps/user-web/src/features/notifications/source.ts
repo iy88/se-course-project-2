@@ -9,7 +9,7 @@ export function notificationSourceHref(notification: SiteNotification): string |
     const suffix = source.transferScoped
       ? `?transferId=${encodeURIComponent(source.transferId ?? "")}`
       : "";
-    return `/maintenance/${encodeURIComponent(source.itemId)}${suffix}`;
+    return `/teacher/maintenance/${encodeURIComponent(source.itemId)}${suffix}`;
   }
   if (source.kind === "feedback") {
     return `/feedback/${encodeURIComponent(source.feedbackId)}`;

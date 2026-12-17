@@ -56,6 +56,7 @@ export type NotificationInboxProps = {
   sourceLabelOf: (notification: NotificationInboxItem) => string | undefined;
   onOpenSource: (notification: NotificationInboxItem) => void;
   onMarkRead: (notification: NotificationInboxItem) => void;
+  onBatchRead: (notifications: readonly NotificationInboxItem[]) => Promise<string[]>;
   markingId?: string | null;
   markError?: NotificationMarkError | null;
 };

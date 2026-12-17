@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { CourseMarkdown } from "@project2/ui/course-markdown";
 import type { CourseReviewRequestView, FrozenCourseReviewDetails } from "./api";
 import { reviewStatusLabels, reviewTypeLabels, taxonomyStatusLabels } from "./labels";
@@ -5,12 +6,23 @@ import { formatDateTime } from "../../labels";
 
 export function ReviewBackLink({ onBack }: { onBack?: () => void }) {
   return onBack ? (
-    <button type="button" className="link-button" onClick={onBack}>
-      返回
+    <button
+      type="button"
+      className="navigation-icon-link link-button"
+      onClick={onBack}
+      aria-label="返回"
+      title="返回"
+    >
+      <NavigationIcon name="back" />
     </button>
   ) : (
-    <a href="/course-review-requests" className="link-button">
-      返回
+    <a
+      href="/course-review-requests"
+      className="navigation-icon-link link-button"
+      aria-label="返回"
+      title="返回"
+    >
+      <NavigationIcon name="back" />
     </a>
   );
 }

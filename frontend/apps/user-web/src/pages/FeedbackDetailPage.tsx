@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import { isFeedbackUuid } from "../features/feedback/api";
 import { FeedbackDisputeSection } from "../features/feedback/FeedbackDisputeForm";
@@ -48,11 +49,21 @@ export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
             >
               刷新详情
             </button>
-            <Link to="/notifications" className="button button-secondary button-sm">
-              返回站内通知
+            <Link
+              to="/notifications"
+              className="navigation-icon-link button button-secondary button-sm"
+              aria-label="返回站内通知"
+              title="返回站内通知"
+            >
+              <NavigationIcon name="notifications" />
             </Link>
-            <Link to="/feedback" className="button button-secondary button-sm">
-              返回我的反馈
+            <Link
+              to="/feedback"
+              className="navigation-icon-link button button-secondary button-sm"
+              aria-label="返回我的反馈"
+              title="返回我的反馈"
+            >
+              <NavigationIcon name="feedback" />
             </Link>
           </div>
         </div>

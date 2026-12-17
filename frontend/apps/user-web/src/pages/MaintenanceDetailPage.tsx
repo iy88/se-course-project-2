@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import {
   isMaintenanceUnavailableError,
   isMaintenanceUuid,
@@ -34,11 +35,21 @@ function MaintenanceUnavailable({ message }: { message: string }) {
           {message}
         </div>
         <div className="actions">
-          <Link to="/notifications" className="button button-secondary">
-            返回站内通知
+          <Link
+            to="/notifications"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回站内通知"
+            title="返回站内通知"
+          >
+            <NavigationIcon name="notifications" />
           </Link>
-          <Link to="/maintenance" className="button button-secondary">
-            返回维护待办
+          <Link
+            to="/teacher/maintenance"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回维护待办"
+            title="返回维护待办"
+          >
+            <NavigationIcon name="tasks" />
           </Link>
         </div>
       </div>
@@ -67,8 +78,13 @@ function MaintenanceLoadError({ error, onRetry }: { error: unknown; onRetry: () 
           <button type="button" className="button" onClick={onRetry}>
             重试
           </button>
-          <Link to="/notifications" className="button button-secondary">
-            返回站内通知
+          <Link
+            to="/notifications"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回站内通知"
+            title="返回站内通知"
+          >
+            <NavigationIcon name="notifications" />
           </Link>
         </div>
       </div>
@@ -111,20 +127,32 @@ function MaintenanceDetailContent({
         <div className="panel-heading">
           <h2>{value.courseName}</h2>
           <div className="actions">
-            <Link to="/notifications" className="button button-secondary button-sm">
-              返回站内通知
+            <Link
+              to="/notifications"
+              className="navigation-icon-link button button-secondary button-sm"
+              aria-label="返回站内通知"
+              title="返回站内通知"
+            >
+              <NavigationIcon name="notifications" />
             </Link>
-            <Link to="/maintenance" className="button button-secondary button-sm">
-              返回维护待办
+            <Link
+              to="/teacher/maintenance"
+              className="navigation-icon-link button button-secondary button-sm"
+              aria-label="返回维护待办"
+              title="返回维护待办"
+            >
+              <NavigationIcon name="tasks" />
             </Link>
             {canEditCourse ? (
               <Link
                 to="/teacher/courses/$courseId"
                 params={{ courseId: value.courseId }}
                 search={{ tab: "review" }}
-                className="button button-sm"
+                className="navigation-icon-link button button-sm"
+                aria-label="前往课程审核与发布"
+                title="前往课程审核与发布"
               >
-                前往课程审核与发布
+                <NavigationIcon name="forward" />
               </Link>
             ) : null}
           </div>

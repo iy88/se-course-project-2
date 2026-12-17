@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
 import type { CourseDraftView } from "./api";
@@ -68,8 +69,14 @@ function DraftHeader({
           </Link>
         )}
         {onBack ? (
-          <button type="button" className="button button-secondary button-sm" onClick={onBack}>
-            返回课程列表
+          <button
+            type="button"
+            className="navigation-icon-link button button-secondary button-sm"
+            onClick={onBack}
+            aria-label="返回课程列表"
+            title="返回课程列表"
+          >
+            <NavigationIcon name="back" />
           </button>
         ) : null}
       </div>

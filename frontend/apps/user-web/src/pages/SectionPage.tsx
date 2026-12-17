@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { TocColumn } from "../components/reading/CourseToc";
@@ -22,8 +23,14 @@ function InvalidSection() {
     <section className="status-card" role="alert">
       <h2>无法打开本节</h2>
       <p>本节地址无效，请从课程目录重新进入。</p>
-      <Link to="/courses" search={{}} className="button">
-        返回课程目录
+      <Link
+        to="/courses"
+        search={{}}
+        className="navigation-icon-link button"
+        aria-label="返回课程目录"
+        title="返回课程目录"
+      >
+        <NavigationIcon name="back" />
       </Link>
     </section>
   );

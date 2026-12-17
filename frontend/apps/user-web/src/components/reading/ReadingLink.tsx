@@ -1,10 +1,10 @@
 import { courseHref } from "@project2/api-client";
 import { useRouter } from "@tanstack/react-router";
-import type { MouseEvent, ReactNode } from "react";
+import type { ComponentPropsWithoutRef, MouseEvent, ReactNode } from "react";
 
 type Navigation = { navigate: (options: { to: string }) => Promise<unknown> };
 
-type Props = {
+type Props = Pick<ComponentPropsWithoutRef<"a">, "aria-label" | "title"> & {
   courseId: string;
   sectionId?: string;
   className?: string;
@@ -26,6 +26,7 @@ export function ReadingLink({
   ariaCurrent,
   onNavigate,
   children,
+  ...accessibleLabel
 }: Props) {
   const router = useRouter();
   const href = courseHref(courseId, sectionId);
@@ -47,7 +48,13 @@ export function ReadingLink({
   };
 
   return (
-    <a href={href} className={className} aria-current={ariaCurrent} onClick={handleClick}>
+    <a
+      {...accessibleLabel}
+      href={href}
+      className={className}
+      aria-current={ariaCurrent}
+      onClick={handleClick}
+    >
       {children}
     </a>
   );

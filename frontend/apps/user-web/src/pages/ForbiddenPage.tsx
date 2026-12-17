@@ -1,6 +1,6 @@
 import { NotFoundPage } from "@project2/ui/not-found-page";
 import { Link } from "@tanstack/react-router";
-import { BackLinkLabel } from "@project2/ui/shell";
+import { NavigationIcon } from "@project2/ui/shell";
 import { entryPathOf } from "../identity";
 import { useSignOut } from "../hooks/use-sign-out";
 import { sessionIdentity, useSessionState } from "../session";
@@ -26,8 +26,14 @@ export function ForbiddenPage({ variant = "default", loginRedirect }: Props) {
           >
             登录
           </Link>
-          <Link to="/courses" search={{}} className="button button-secondary">
-            返回课程列表
+          <Link
+            to="/courses"
+            search={{}}
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回课程列表"
+            title="返回课程列表"
+          >
+            <NavigationIcon name="back" />
           </Link>
         </div>
       </NotFoundPage>
@@ -41,8 +47,13 @@ export function ForbiddenPage({ variant = "default", loginRedirect }: Props) {
         <p className="lead">当前账号没有所需权限。</p>
       </div>
       <div className="actions">
-        <Link to={entry} className="button button-primary">
-          <BackLinkLabel />
+        <Link
+          to={entry}
+          className="navigation-icon-link button button-primary"
+          aria-label="返回"
+          title="返回"
+        >
+          <NavigationIcon name="back" />
         </Link>
         <button
           type="button"

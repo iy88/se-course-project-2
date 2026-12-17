@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { FeedbackForm } from "../components/reading/FeedbackForm";
@@ -16,8 +17,14 @@ function InvalidCourse() {
     <section className="status-card" role="alert">
       <h2>无法打开该课程</h2>
       <p>课程地址无效，请从课程目录重新进入。</p>
-      <Link to="/courses" search={{}} className="button">
-        返回课程目录
+      <Link
+        to="/courses"
+        search={{}}
+        className="navigation-icon-link button"
+        aria-label="返回课程目录"
+        title="返回课程目录"
+      >
+        <NavigationIcon name="back" />
       </Link>
     </section>
   );
@@ -52,8 +59,14 @@ export function CoursePage({ courseId }: { courseId: string }) {
       />
       <div className="reading-main">
         <p className="reading-breadcrumb">
-          <Link to="/courses" search={{}}>
-            返回课程目录
+          <Link
+            to="/courses"
+            search={{}}
+            aria-label="返回课程目录"
+            title="返回课程目录"
+            className="navigation-icon-link"
+          >
+            <NavigationIcon name="back" />
           </Link>
         </p>
         <header className="reading-course-head">

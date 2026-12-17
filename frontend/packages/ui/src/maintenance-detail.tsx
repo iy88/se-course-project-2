@@ -68,13 +68,15 @@ export function MaintenanceItemFacts({
 function EventItem({ event }: { event: MaintenanceEvent }) {
   const actor = event.actor?.displayName ?? (event.actorType === "SYSTEM" ? "系统" : "未知账号");
   return (
-    <li className="maintenance-history-item">
+    <li className="history-timeline-entry">
       <div className="maintenance-history-heading">
         <strong>
           #{event.seq} {maintenanceEventActionLabel(event.action)}
         </strong>
         <span className="maintenance-history-meta">
-          {formatMaintenanceDateTime(event.occurredAt)} · {actor}
+          <time dateTime={event.occurredAt}>{formatMaintenanceDateTime(event.occurredAt)}</time>
+          {" · "}
+          {actor}
         </span>
       </div>
       {event.fromAssignee || event.toAssignee ? (
@@ -136,7 +138,7 @@ export function MaintenanceHistoryView({
         <p className="maintenance-empty">暂无处理记录。</p>
       ) : null}
       {!errorMessage && events.length > 0 ? (
-        <ol className="maintenance-history-list">
+        <ol className="history-timeline" role="list">
           {events.map((event) => (
             <EventItem key={event.seq} event={event} />
           ))}

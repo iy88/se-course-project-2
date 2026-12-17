@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { useEffect, useState, type ReactNode } from "react";
 import type { VisitState } from "../../hooks/use-learning-visit";
 import type { SectionReadingState } from "../../hooks/use-section-reading";
@@ -17,8 +18,13 @@ function RemovedSection({ courseId }: { courseId: string }) {
     <section className="status-card" role="alert">
       <h2>本节已下线</h2>
       <p>本节不再可读，已退回课程目录。</p>
-      <ReadingLink courseId={courseId} className="button">
-        返回课程目录
+      <ReadingLink
+        courseId={courseId}
+        className="navigation-icon-link button"
+        aria-label="返回课程目录"
+        title="返回课程目录"
+      >
+        <NavigationIcon name="back" />
       </ReadingLink>
     </section>
   );

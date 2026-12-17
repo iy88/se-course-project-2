@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import {
   isMaintenanceUnavailableError,
   isMaintenanceUuid,
@@ -31,11 +32,21 @@ function MaintenanceUnavailable() {
           该事项已失效或你暂无访问权限
         </div>
         <div className="actions">
-          <Link to="/notifications" className="button button-secondary">
-            返回站内通知
+          <Link
+            to="/notifications"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回站内通知"
+            title="返回站内通知"
+          >
+            <NavigationIcon name="notifications" />
           </Link>
-          <Link to="/maintenance" className="button button-secondary">
-            返回维护待办
+          <Link
+            to="/maintenance"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回维护待办"
+            title="返回维护待办"
+          >
+            <NavigationIcon name="tasks" />
           </Link>
         </div>
       </section>
@@ -67,8 +78,13 @@ function MaintenanceLoadError({ error, onRetry }: { error: unknown; onRetry: () 
           <button type="button" className="button" onClick={onRetry}>
             重试
           </button>
-          <Link to="/notifications" className="button button-secondary">
-            返回站内通知
+          <Link
+            to="/notifications"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回站内通知"
+            title="返回站内通知"
+          >
+            <NavigationIcon name="notifications" />
           </Link>
         </div>
       </section>
@@ -104,11 +120,21 @@ function MaintenanceDetailContent({
         <div className="panel-heading">
           <h2>课程维护详情</h2>
           <div className="actions">
-            <Link to="/notifications" className="button button-secondary button-sm">
-              返回站内通知
+            <Link
+              to="/notifications"
+              className="navigation-icon-link button button-secondary button-sm"
+              aria-label="返回站内通知"
+              title="返回站内通知"
+            >
+              <NavigationIcon name="notifications" />
             </Link>
-            <Link to="/maintenance" className="button button-secondary button-sm">
-              返回维护待办
+            <Link
+              to="/maintenance"
+              className="navigation-icon-link button button-secondary button-sm"
+              aria-label="返回维护待办"
+              title="返回维护待办"
+            >
+              <NavigationIcon name="tasks" />
             </Link>
           </div>
         </div>

@@ -177,7 +177,7 @@ export function AppHeader({
               identity={identity}
               accountApi={api.account}
               accountTag="管理员"
-              accountSettings={(close) => (
+              accountLinks={(close) => (
                 <Link
                   to="/account"
                   className="account-link"

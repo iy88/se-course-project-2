@@ -54,7 +54,6 @@ type MarkNotificationDeps = {
   markErrorMessage: (error: unknown) => string;
   setMarkingId: Dispatch<SetStateAction<string | null>>;
   setMarkError: Dispatch<SetStateAction<NotificationMarkError | null>>;
-  afterMarked: (notification: NotificationInboxItem) => void;
 };
 
 type MarkOutcome = "ok" | "failed" | "unauthorized";
@@ -63,22 +62,6 @@ function failureStatus(failure: unknown): unknown {
   return typeof failure === "object" && failure !== null && "status" in failure
     ? failure.status
     : undefined;
-}
-
-function fallbackPageIfNeeded(
-  notification: NotificationInboxItem,
-  query: NotificationPageQuery,
-  list: NotificationListState,
-  setQuery: Dispatch<SetStateAction<NotificationPageQuery>>,
-) {
-  if (
-    query.unreadOnly &&
-    query.page > 1 &&
-    list.data?.items.length === 1 &&
-    list.data.items[0]?.notificationId === notification.notificationId
-  ) {
-    setQuery((current) => ({ ...current, page: Math.max(1, current.page - 1) }));
-  }
 }
 
 async function markNotification(
@@ -90,7 +73,6 @@ async function markNotification(
   deps.setMarkError(null);
   try {
     await deps.mark.mutateAsync(notification.notificationId);
-    deps.afterMarked(notification);
     return "ok";
   } catch (failure) {
     if (failureStatus(failure) === 401) return "unauthorized";
@@ -126,26 +108,6 @@ function refreshNotificationPage({
   }
 }
 
-async function openNotificationSource({
-  notification,
-  hrefOf,
-  navigateHref,
-  markRead,
-  skipMarkRead,
-}: {
-  notification: NotificationInboxItem;
-  hrefOf: (notification: NotificationInboxItem) => string | undefined;
-  navigateHref: (href: string) => void;
-  markRead: (notification: NotificationInboxItem) => Promise<MarkOutcome>;
-  skipMarkRead: boolean;
-}) {
-  const href = hrefOf(notification);
-  if (!href) return;
-  if (skipMarkRead || (await markRead(notification)) === "ok") {
-    navigateHref(href);
-  }
-}
-
 export type NotificationPageActionsOptions = {
   pageState: NotificationPageState;
   list: NotificationListState;
@@ -166,15 +128,35 @@ export function useNotificationPageActions(
   const { pageState, list, unread, mark } = options;
   const { query, setQuery, markingId, setMarkingId, markError, setMarkError } = pageState;
 
-  function markRead(notification: NotificationInboxItem) {
-    return markNotification(notification, {
+  function adjustPage(markedCount: number) {
+    if (query.unreadOnly && list.data && markedCount > 0) {
+      const lastPage = Math.max(1, Math.ceil((list.data.total - markedCount) / query.size));
+      if (query.page > lastPage) {
+        setQuery((current) => (current === query ? { ...current, page: lastPage } : current));
+      }
+    }
+  }
+
+  async function markRead(notification: NotificationInboxItem) {
+    const result = await markNotification(notification, {
       isRead: options.isRead,
       mark,
       markErrorMessage: options.markErrorMessage,
       setMarkingId,
       setMarkError,
-      afterMarked: (item) => fallbackPageIfNeeded(item, query, list, setQuery),
     });
+    if (result === "ok" && !options.isRead(notification)) adjustPage(1);
+  }
+
+  async function markBatch(notifications: readonly NotificationInboxItem[]) {
+    const results = await Promise.allSettled(
+      notifications.map((item) => mark.mutateAsync(item.notificationId)),
+    );
+    const failed = notifications
+      .filter((_, index) => results[index]?.status === "rejected")
+      .map((item) => item.notificationId);
+    adjustPage(notifications.length - failed.length);
+    return failed;
   }
 
   return {
@@ -192,15 +174,14 @@ export function useNotificationPageActions(
     onRetry: () => void list.refetch(),
     sourceTypeLabelOf: options.subjectLabelOf,
     sourceLabelOf: options.sourceLabelOf,
-    onOpenSource: (notification) =>
-      void openNotificationSource({
-        notification,
-        hrefOf: options.hrefOf,
-        navigateHref: options.navigateHref,
-        markRead,
-        skipMarkRead: markError?.notificationId === notification.notificationId,
-      }),
+    onOpenSource: (notification) => {
+      const href = options.hrefOf(notification);
+      if (!href) return;
+      options.navigateHref(href);
+      if (!options.isRead(notification)) void markRead(notification);
+    },
     onMarkRead: (notification) => void markRead(notification),
+    onBatchRead: markBatch,
     markingId,
     markError,
   };

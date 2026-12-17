@@ -1,6 +1,7 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { maintenanceErrorMessage } from "@project2/api-client/maintenance";
 import { MaintenanceQueueView } from "@project2/ui/maintenance-queue";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   teacherMaintenanceTabs,
@@ -27,6 +28,14 @@ export function MaintenanceQueuePage() {
   return (
     <section className="page">
       <header className="page-head">
+        <Link
+          to="/teacher"
+          className="navigation-icon-link back-link"
+          aria-label="返回教师工作区"
+          title="返回教师工作区"
+        >
+          <NavigationIcon name="back" />
+        </Link>
         <h1>课程维护</h1>
         <p className="lead">查看课程审核要求修改的维护待办，接手并跟进处理。</p>
       </header>
@@ -52,7 +61,7 @@ export function MaintenanceQueuePage() {
         refreshing={list.isFetching && !list.isPending}
         onRefresh={() => void list.refetch()}
         onOpen={(item) =>
-          void navigate({ to: "/maintenance/$itemId", params: { itemId: item.itemId } })
+          void navigate({ to: "/teacher/maintenance/$itemId", params: { itemId: item.itemId } })
         }
         onPageChange={setPage}
       />

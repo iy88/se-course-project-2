@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import type { FeedbackDetail } from "./api";
@@ -39,11 +40,21 @@ export function FeedbackDetailUnavailable() {
           该事项已失效或你暂无访问权限
         </div>
         <div className="actions">
-          <Link to="/notifications" className="button button-secondary">
-            返回站内通知
+          <Link
+            to="/notifications"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回站内通知"
+            title="返回站内通知"
+          >
+            <NavigationIcon name="notifications" />
           </Link>
-          <Link to="/feedback" className="button button-secondary">
-            返回我的反馈
+          <Link
+            to="/feedback"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回我的反馈"
+            title="返回我的反馈"
+          >
+            <NavigationIcon name="feedback" />
           </Link>
         </div>
       </div>
@@ -86,11 +97,21 @@ export function FeedbackDetailLoadError({
           <button type="button" className="button" onClick={onRetry}>
             重试
           </button>
-          <Link to="/notifications" className="button button-secondary">
-            返回站内通知
+          <Link
+            to="/notifications"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回站内通知"
+            title="返回站内通知"
+          >
+            <NavigationIcon name="notifications" />
           </Link>
-          <Link to="/feedback" className="button button-secondary">
-            返回我的反馈
+          <Link
+            to="/feedback"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回我的反馈"
+            title="返回我的反馈"
+          >
+            <NavigationIcon name="feedback" />
           </Link>
         </div>
       </div>
@@ -98,16 +119,16 @@ export function FeedbackDetailLoadError({
   );
 }
 
-function disputeFacts(entry: unknown, index: number): { title: string; details: string[] } {
-  const title = `异议 ${index + 1}`;
-  if (typeof entry !== "object" || entry === null) return { title, details: [] };
-  const record = entry as Record<string, unknown>;
-  const text = (key: string) => (typeof record[key] === "string" ? record[key] : undefined);
-  const reason = text("reason");
-  const recordedAt =
-    text("recordedAt") ?? text("createdAt") ?? text("submittedAt") ?? text("disputedAt");
-  const detail = recordedAt ? [`记录时间 ${formatFeedbackDateTime(recordedAt)}`] : [];
-  return { title: reason ?? title, details: detail };
+function disputeFacts(entry: unknown) {
+  const record =
+    typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+  const recordedAt = [
+    record.recordedAt,
+    record.createdAt,
+    record.submittedAt,
+    record.disputedAt,
+  ].find((value): value is string => typeof value === "string");
+  return { recordedAt, reason: typeof record.reason === "string" ? record.reason : undefined };
 }
 
 export function FeedbackFacts({
@@ -142,39 +163,61 @@ export function FeedbackFacts({
 
 export function FeedbackHistoryPanel({ detail }: { detail: FeedbackDetail }) {
   const disputes = "disputes" in detail ? detail.disputes : [];
+  const conclusion = detail.conclusion;
+  const events = disputes.map((entry, index) => {
+    const { reason, recordedAt } = disputeFacts(entry);
+    return {
+      key: `dispute-${index}`,
+      title: "提出异议",
+      recordedAt,
+      content: reason ? <p>{reason}</p> : null,
+    };
+  });
+  const history = [
+    ...(conclusion
+      ? [
+          {
+            key: "conclusion",
+            title: "记录处理结论",
+            recordedAt: conclusion.recordedAt,
+            content: (
+              <dl className="detail">
+                <DetailRow label="结论结果">{conclusion.result}</DetailRow>
+                <DetailRow label="结论依据">{conclusion.basis}</DetailRow>
+                <DetailRow label="需要修订">{conclusion.needRevision ? "是" : "否"}</DetailRow>
+              </dl>
+            ),
+          },
+        ]
+      : []),
+    ...events,
+  ].sort(
+    (left, right) =>
+      (Date.parse(left.recordedAt ?? "") || Infinity) -
+      (Date.parse(right.recordedAt ?? "") || Infinity),
+  );
   return (
     <section className="feedback-section">
       <h3>处理历史</h3>
-      {detail.conclusion ? (
-        <dl className="detail">
-          <DetailRow label="结论结果">{detail.conclusion.result}</DetailRow>
-          <DetailRow label="结论依据">{detail.conclusion.basis}</DetailRow>
-          <DetailRow label="需要修订">{detail.conclusion.needRevision ? "是" : "否"}</DetailRow>
-          <DetailRow label="记录时间">
-            {formatFeedbackDateTime(detail.conclusion.recordedAt)}
-          </DetailRow>
-        </dl>
-      ) : null}
-      {disputes.length > 0 ? (
-        <ul className="history-list">
-          {disputes.map((entry, index) => {
-            const facts = disputeFacts(entry, index);
-            return (
-              <li key={index}>
-                <strong>{facts.title}</strong>
-                {facts.details.map((item) => (
-                  <span key={item} className="history-detail">
-                    {item}
-                  </span>
-                ))}
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-      {!detail.conclusion && disputes.length === 0 ? (
+      {history.length ? (
+        <ol className="history-timeline" role="list">
+          {history.map((entry) => (
+            <li className="history-timeline-entry" key={entry.key}>
+              <div className="maintenance-history-heading">
+                <strong>{entry.title}</strong>
+                {entry.recordedAt ? (
+                  <time className="maintenance-history-meta" dateTime={entry.recordedAt}>
+                    {formatFeedbackDateTime(entry.recordedAt)}
+                  </time>
+                ) : null}
+              </div>
+              {entry.content}
+            </li>
+          ))}
+        </ol>
+      ) : (
         <p className="panel-hint">暂无处理记录。</p>
-      ) : null}
+      )}
     </section>
   );
 }

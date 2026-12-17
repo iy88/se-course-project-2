@@ -1,22 +1,30 @@
 import { useId, useRef, type ReactNode } from "react";
 
-export function BackLinkLabel() {
+export function NavigationIcon({
+  name = "back",
+}: {
+  name?: "back" | "forward" | "notifications" | "tasks" | "feedback";
+}) {
+  const paths = {
+    back: "M19 12H5m7-7-7 7 7 7",
+    forward: "M5 12h14m-7-7 7 7-7 7",
+    notifications: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9m-8 12a2 2 0 0 0 4 0",
+    tasks: "M10 6h10m-10 6h10m-10 6h10M4 6h1m-1 6h1m-1 6h1",
+    feedback: "M20 4H4v12h4l4 4 4-4h4z M8 8h8m-8 4h6",
+  };
   return (
-    <>
-      <svg
-        className="back-icon"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="m15 18-6-6 6-6" />
-      </svg>
-      <span>返回</span>
-    </>
+    <svg
+      className="navigation-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
   );
 }
 

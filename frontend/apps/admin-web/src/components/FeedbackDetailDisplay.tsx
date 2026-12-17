@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { ApiError } from "@project2/api-client";
 import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -74,8 +75,13 @@ export function FeedbackDetailHeader({ onRefresh }: { onRefresh: () => void }) {
         <button type="button" className="button" onClick={onRefresh}>
           刷新详情
         </button>
-        <Link to="/notifications" className="button button-secondary button-sm">
-          返回站内通知
+        <Link
+          to="/notifications"
+          className="navigation-icon-link button button-secondary button-sm"
+          aria-label="返回站内通知"
+          title="返回站内通知"
+        >
+          <NavigationIcon name="notifications" />
         </Link>
       </div>
     </div>
@@ -103,8 +109,13 @@ export function FeedbackDetailErrorPanel({
         <p className="panel-hint">该事项已失效或你暂无访问权限</p>
       ) : null}
       <div className="actions">
-        <Link to="/notifications" className="button button-secondary button-sm">
-          返回站内通知
+        <Link
+          to="/notifications"
+          className="navigation-icon-link button button-secondary button-sm"
+          aria-label="返回站内通知"
+          title="返回站内通知"
+        >
+          <NavigationIcon name="notifications" />
         </Link>
       </div>
     </section>
@@ -157,20 +168,33 @@ export function FeedbackHistorySection({ detail }: { detail: FeedbackDetail }) {
   return (
     <section className="feedback-section">
       <h3>处理历史</h3>
-      {detail.conclusion ? (
-        <dl className="detail">
-          {row("结论结果", detail.conclusion.result)}
-          {row("结论依据", detail.conclusion.basis)}
-          {row("需要修订", detail.conclusion.needRevision ? "是" : "否")}
-          {row("记录时间", formatDateTime(detail.conclusion.recordedAt))}
-        </dl>
-      ) : null}
-      {disputes.length > 0 ? (
-        <p className="panel-hint">已有 {disputes.length} 条异议记录。</p>
-      ) : null}
-      {!detail.conclusion && disputes.length === 0 ? (
+      {detail.conclusion || disputes.length ? (
+        <ol className="history-timeline" role="list">
+          {detail.conclusion ? (
+            <li className="history-timeline-entry">
+              <div className="maintenance-history-heading">
+                <strong>记录处理结论</strong>
+                <time className="maintenance-history-meta" dateTime={detail.conclusion.recordedAt}>
+                  {formatDateTime(detail.conclusion.recordedAt)}
+                </time>
+              </div>
+              <dl className="detail">
+                {row("结论结果", detail.conclusion.result)}
+                {row("结论依据", detail.conclusion.basis)}
+                {row("需要修订", detail.conclusion.needRevision ? "是" : "否")}
+              </dl>
+            </li>
+          ) : null}
+          {disputes.length > 0 ? (
+            <li className="history-timeline-entry">
+              <strong>异议记录</strong>
+              <p>已有 {disputes.length} 条异议记录。</p>
+            </li>
+          ) : null}
+        </ol>
+      ) : (
         <p className="panel-hint">暂无处理记录。</p>
-      ) : null}
+      )}
     </section>
   );
 }
