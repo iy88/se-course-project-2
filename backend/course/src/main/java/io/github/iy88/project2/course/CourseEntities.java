@@ -392,6 +392,25 @@ class CourseMaintenanceEventEntity {
 }
 
 @Entity
+@Table(name = "course_maintenance_command_receipt", schema = "public")
+class CourseMaintenanceCommandReceiptEntity {
+    @Id
+    UUID id;
+    @Column(name = "item_id")
+    UUID itemId;
+    @Column(name = "actor_id")
+    UUID actorId;
+    @Column(name = "idempotency_key")
+    String idempotencyKey;
+    @Column(name = "operation")
+    String operation;
+    @Column(name = "payload_fingerprint")
+    String payloadFingerprint;
+    @Column(name = "created_at")
+    Instant createdAt;
+}
+
+@Entity
 @Table(name = "course_snapshot", schema = "public")
 class CourseSnapshotEntity {
     @Id

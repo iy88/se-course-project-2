@@ -85,9 +85,25 @@ public class CourseMaintenanceService extends CourseSupport {
 
     @Transactional
     public CourseViews.MaintenanceItem act(Actor actor, UUID itemId, ActionInput input) {
+        return act(actor, itemId, UUID.randomUUID().toString(), input);
+    }
+
+    @Transactional
+    public CourseViews.MaintenanceItem act(Actor actor, UUID itemId, String idempotencyKey, ActionInput input) {
+        String key = CourseMaintenanceCommandReceipts.requireKey(idempotencyKey);
+        repo.lockMaintenanceCourse(itemId);
         CourseMaintenanceItemEntity item = repo.maintenanceItem(itemId, true).orElseThrow(() ->
                 CourseFailure.notFound("MAINTENANCE_ITEM_NOT_FOUND", "Maintenance item not found."));
         authorize(item, actor);
+        if (input == null) {
+            throw CourseFailure.badRequest("INVALID_ACTION", "Unsupported maintenance action.");
+        }
+        String fingerprint = CourseMaintenanceCommandReceipts.fingerprint(itemId, actor.accountId(), input);
+        var receipt = repo.maintenanceCommandReceipt(itemId, actor.accountId(), key);
+        if (receipt.isPresent()) {
+            requireMatchingReceipt(receipt.get(), fingerprint);
+            return view(item, actor);
+        }
         if (!OPEN.equals(item.status)) {
             throw CourseFailure.conflict("ITEM_CLOSED", "The maintenance item is closed.");
         }
@@ -111,8 +127,25 @@ public class CourseMaintenanceService extends CourseSupport {
         }
         item.updatedAt = now;
         item.revision++;
+        CourseMaintenanceCommandReceiptEntity saved = new CourseMaintenanceCommandReceiptEntity();
+        saved.id = UUID.randomUUID();
+        saved.itemId = item.id;
+        saved.actorId = actor.accountId();
+        saved.idempotencyKey = key;
+        saved.operation = CourseMaintenanceCommandReceipts.OPERATION;
+        saved.payloadFingerprint = fingerprint;
+        saved.createdAt = now;
+        repo.persist(saved);
         repo.flush();
         return view(item, actor);
+    }
+
+    private void requireMatchingReceipt(CourseMaintenanceCommandReceiptEntity receipt, String fingerprint) {
+        if (!CourseMaintenanceCommandReceipts.OPERATION.equals(receipt.operation)
+                || !fingerprint.equals(receipt.payloadFingerprint)) {
+            throw CourseFailure.conflict("IDEMPOTENCY_CONFLICT",
+                    "The idempotency key was used for a different maintenance command.");
+        }
     }
 
     @Transactional(readOnly = true)

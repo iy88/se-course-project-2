@@ -8,6 +8,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity;
 import io.github.iy88.project2.core.security.access.AccessLevel;
@@ -19,10 +22,11 @@ import io.github.iy88.project2.course.CourseMaintenanceService;
 import io.github.iy88.project2.course.CourseReadService;
 import io.github.iy88.project2.course.CourseReviewService;
 import io.github.iy88.project2.course.CourseViews;
+import io.github.iy88.project2.http.ApiAccess;
 import io.github.iy88.project2.http.ApiErrorAdvice;
 import io.github.iy88.project2.http.ApiFailure;
-import io.github.iy88.project2.http.RequestCorrelation;
 import io.github.iy88.project2.http.PaginationLimits;
+import io.github.iy88.project2.http.RequestCorrelation;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +35,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.request.RequestAttributes;
 
 class CourseControllersTest {
@@ -134,11 +140,37 @@ class CourseControllersTest {
         assertThat(controller.list(identity, null, null, null, null)).isNull();
         when(maintenance.get(any(), eq(itemId))).thenReturn(null);
         assertThat(controller.get(identity, itemId)).isNull();
-        when(maintenance.act(any(), eq(itemId), any())).thenReturn(null);
-        assertThat(controller.act(identity, itemId,
-                new CourseMaintenanceService.ActionInput("CLAIM", 1, null, null, null, null))).isNull();
+        var action = new CourseMaintenanceService.ActionInput("CLAIM", 1, null, null, null, null);
+        when(maintenance.act(any(), eq(itemId), eq("idem-key"), any())).thenReturn(null);
+        assertThat(controller.act(identity, itemId, "idem-key", action)).isNull();
+        verify(maintenance).act(any(), eq(itemId), eq("idem-key"), any());
         when(maintenance.history(any(), eq(itemId), eq(1), eq(20))).thenReturn(null);
         assertThat(controller.history(identity, itemId, null, null)).isNull();
+    }
+
+    @Test
+    void maintenanceControllerRequiresIdempotencyKeyHeaderAndForwardsIt() throws Exception {
+        var controller = new CourseMaintenanceController(maintenance, limits);
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new CourseErrorAdvice(), new ApiErrorAdvice()).build();
+        UUID itemId = UUID.randomUUID();
+        String body = "{\"action\":\"CLAIM\",\"expectedRevision\":1}";
+        mvc.perform(post("/api/v1/maintenance-items/{itemId}/actions", itemId)
+                        .requestAttr(ApiAccess.IDENTITY, identity)
+                        .requestAttr(RequestCorrelation.ATTRIBUTE, "trace")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        var action = new CourseMaintenanceService.ActionInput("CLAIM", 1, null, null, null, null);
+        when(maintenance.act(any(), eq(itemId), eq("header-key"),
+                any(CourseMaintenanceService.ActionInput.class))).thenReturn(null);
+        mvc.perform(post("/api/v1/maintenance-items/{itemId}/actions", itemId)
+                        .requestAttr(ApiAccess.IDENTITY, identity)
+                        .requestAttr(RequestCorrelation.ATTRIBUTE, "trace")
+                        .header("Idempotency-Key", "header-key")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        verify(maintenance).act(any(), eq(itemId), eq("header-key"), eq(action));
     }
 
     @Test

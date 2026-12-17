@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -46,8 +47,9 @@ public class CourseMaintenanceController {
     @PostMapping("/maintenance-items/{itemId}/actions")
     @ApiAccess(minimum = AccessLevel.TEACHER)
     CourseViews.MaintenanceItem act(@RequestAttribute(ApiAccess.IDENTITY) SessionAccess.Identity identity,
-            @PathVariable UUID itemId, @RequestBody CourseMaintenanceService.ActionInput input) {
-        return maintenance.act(CourseWebSupport.actor(identity), itemId, input);
+            @PathVariable UUID itemId, @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestBody CourseMaintenanceService.ActionInput input) {
+        return maintenance.act(CourseWebSupport.actor(identity), itemId, idempotencyKey, input);
     }
 
     @GetMapping("/maintenance-items/{itemId}/history")

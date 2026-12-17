@@ -394,6 +394,16 @@ class CourseRepository {
         return typed.getSingleResult();
     }
 
+    void lockMaintenanceCourse(UUID itemId) {
+        em.createQuery("""
+                FROM CourseEntity c WHERE c.id =
+                    (SELECT i.courseId FROM CourseMaintenanceItemEntity i WHERE i.id = :itemId)
+                """, CourseEntity.class)
+                .setParameter("itemId", itemId)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList();
+    }
+
     Optional<CourseMaintenanceItemEntity> maintenanceItem(UUID itemId, boolean lock) {
         return Optional.ofNullable(em.find(CourseMaintenanceItemEntity.class, itemId,
                 lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
@@ -428,6 +438,18 @@ class CourseRepository {
 
     Optional<CourseMaintenanceTransferEntity> transfer(UUID transferId) {
         return Optional.ofNullable(em.find(CourseMaintenanceTransferEntity.class, transferId));
+    }
+
+    Optional<CourseMaintenanceCommandReceiptEntity> maintenanceCommandReceipt(UUID itemId, UUID actorId,
+            String idempotencyKey) {
+        return em.createQuery("""
+                FROM CourseMaintenanceCommandReceiptEntity r
+                WHERE r.itemId = :itemId AND r.actorId = :actorId
+                  AND r.idempotencyKey = :idempotencyKey
+                """, CourseMaintenanceCommandReceiptEntity.class)
+                .setParameter("itemId", itemId).setParameter("actorId", actorId)
+                .setParameter("idempotencyKey", idempotencyKey)
+                .getResultList().stream().findFirst();
     }
 
     Optional<CoursePublicationEntity> publication(UUID contentId) {
