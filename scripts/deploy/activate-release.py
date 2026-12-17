@@ -50,7 +50,14 @@ def atomic_write(path, contents):
         with os.fdopen(fd, "w") as stream:
             stream.write(contents)
             os.fchmod(stream.fileno(), 0o644)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(name, path)
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     finally:
         Path(name).unlink(missing_ok=True)
 

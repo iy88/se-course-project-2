@@ -48,6 +48,13 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "revision mismatch"):
                 release.extract_payload(archive, out, SHA)
 
+    def test_atomic_write_fsyncs_file_and_parent_directory(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release.os, "fsync") as fsync:
+            target = Path(tmp) / "recovery.conf"
+            release.atomic_write(target, "route\n")
+            self.assertEqual(target.read_text(), "route\n")
+            self.assertGreaterEqual(fsync.call_count, 2)
+
     def test_release_database_command_is_only_migrate(self):
         with patch.object(release, "run") as run:
             release.migrate(Path("/srv/project2/releases/candidate"))
