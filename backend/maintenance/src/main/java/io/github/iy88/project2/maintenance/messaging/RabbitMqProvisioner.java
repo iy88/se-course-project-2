@@ -96,6 +96,8 @@ public final class RabbitMqProvisioner {
         bindQueue("project2.task", "project2.task.qa.index.cleanup", "qa.index.cleanup");
         putQueue("project2.task.account.avatar-cleanup");
         bindQueue("project2.task", "project2.task.account.avatar-cleanup", "account.avatar-cleanup");
+        putQueue("project2.task.notification.inbox");
+        bindQueue("project2.task", "project2.task.notification.inbox", "notification.inbox");
         putPermissions(settings.publisherUsername(), NONE, ALLOWED_EXCHANGES, NONE);
         putPermissions(settings.consumerUsername(), NONE, NONE, ALLOWED_QUEUES);
     }

@@ -58,6 +58,9 @@ class RabbitMqProvisionerTest {
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.account.avatar-cleanup",
                 "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
                         + "project2.task.account.avatar-cleanup",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.notification.inbox",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.notification.inbox",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/publisher",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/consumer"),
                 requests.stream().map(request -> request.method() + " " + request.uri()).toList());
@@ -66,10 +69,10 @@ class RabbitMqProvisionerTest {
         assertEquals("{\"password\":\"publisher-secret\",\"tags\":\"\"}", requests.get(2).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^(project2\\\\.task|project2\\\\.event)$\",\"read\":\"^$\"}",
-                requests.get(23).body());
+                requests.get(25).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^$\",\"read\":\"^project2\\\\.(task|event|dead)\\\\..+$\"}",
-                requests.get(24).body());
+                requests.get(26).body());
         assertRequestBody(requests,
                 "/api/queues/%2Fproject2/project2.task.course.search",
                 "{\"durable\":true,\"auto_delete\":false,\"arguments\":{"
@@ -83,6 +86,9 @@ class RabbitMqProvisionerTest {
         assertRequestBody(requests,
                 "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.qa.index.cleanup",
                 "{\"routing_key\":\"qa.index.cleanup\",\"arguments\":{}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.notification.inbox",
+                "{\"routing_key\":\"notification.inbox\",\"arguments\":{}}");
     }
 
     @Test
@@ -124,7 +130,7 @@ class RabbitMqProvisionerTest {
         assertEquals("/api/vhosts//project2", requests.getFirst().uri().getPath());
         org.junit.jupiter.api.Assertions.assertTrue(requests.stream()
                 .noneMatch(request -> request.uri().getPath().startsWith("/api/users/")));
-        assertEquals(22, requests.size());
+        assertEquals(24, requests.size());
     }
 
     @Test
