@@ -34,7 +34,7 @@ test("real API public and signed-in discovery/search", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "发现课程" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "工业工程", exact: true })).toBeVisible();
-  await expect(page.locator(".course-card")).toHaveCount(3);
+  await expect(page.locator(".course-card")).toHaveCount(4);
   await page.screenshot({ path: resolve(output, "01-public-home-real.png"), fullPage: true });
 
   await page.goto("/courses");

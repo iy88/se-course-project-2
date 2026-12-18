@@ -3,8 +3,8 @@ import { Link } from "@tanstack/react-router";
 import { api } from "../api";
 import { CourseCard } from "./CourseCard";
 
-// The backend has no discovery-specific cap; each category asks for three cards.
-export const DISCOVERY_LIMIT = 3;
+// The backend has no discovery-specific cap; each category asks for four cards.
+export const DISCOVERY_LIMIT = 4;
 
 function DiscoveryGroup({
   category,

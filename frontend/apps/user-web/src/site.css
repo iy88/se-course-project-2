@@ -377,7 +377,7 @@ section[id] {
 
 .course-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.9rem;
   margin: 0.7rem 0 0;
   padding: 0;

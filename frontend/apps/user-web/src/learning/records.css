@@ -28,7 +28,7 @@
   padding: 0;
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1rem;
 }
 
@@ -203,7 +203,17 @@
   }
 }
 
+@media (width < 900px) {
+  .learning-courses {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (width < 540px) {
+  .learning-courses {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .learning-recent-item {
     grid-template-columns: auto minmax(0, 1fr);
   }
