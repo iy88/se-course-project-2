@@ -88,24 +88,23 @@ function ResumeCourse({ course }: { course: CourseRecord }) {
   const outline = useQuery(courseOutlineQuery(course.courseId));
   return (
     <li className="learning-course">
-      <CourseCover courseId={course.courseId} title={course.title} />
-      <div className="learning-course-body">
-        <div>
-          <h4>{course.title}</h4>
-          <p className="muted">{position?.title ?? (position ? "上次浏览的章节" : "课程目录")}</p>
+      <ReadingLink
+        courseId={course.courseId}
+        sectionId={position?.sectionId}
+        className="learning-course-link"
+      >
+        <CourseCover courseId={course.courseId} title={course.title} />
+        <div className="learning-course-body">
+          <div>
+            <h4>{course.title}</h4>
+            <p className="muted">{position?.title ?? (position ? "上次浏览的章节" : "课程目录")}</p>
+          </div>
+          {outline.data ? <CourseSectionProgress course={course} outline={outline.data} /> : null}
+          <div className="learning-course-meta">
+            <VisitTime value={position?.visitedAt ?? course.visitedAt} />
+          </div>
         </div>
-        {outline.data ? <CourseSectionProgress course={course} outline={outline.data} /> : null}
-        <div className="learning-course-action">
-          <VisitTime value={position?.visitedAt ?? course.visitedAt} />
-          <ReadingLink
-            courseId={course.courseId}
-            sectionId={position?.sectionId}
-            className="button"
-          >
-            {position ? "继续学习" : "返回课程目录"}
-          </ReadingLink>
-        </div>
-      </div>
+      </ReadingLink>
     </li>
   );
 }

@@ -23,14 +23,15 @@ test("learning space resumes the latest valid section and orders recent visits b
   await reading.attach(page);
   await page.goto("/dashboard");
   const resume = page.getByRole("region", { name: "继续学习" });
-  await expect(resume.getByRole("link", { name: "继续学习" })).toHaveAttribute(
+  const resumeLink = resume.getByRole("link", { name: /数据结构示例课/ });
+  await expect(resumeLink).toHaveAttribute(
     "href",
     `/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.concept}`,
   );
   const recent = page.getByRole("region", { name: "最近浏览" });
   await expect(recent.getByRole("listitem").first()).toContainText("公开学习资料.pdf");
   await expect(page.locator(".personal-learning")).not.toContainText("完成");
-  await resume.getByRole("link", { name: "继续学习" }).click();
+  await resumeLink.click();
   await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
 });
 
@@ -104,6 +105,10 @@ test("learning space keeps the three most recent courses with section progress",
   const cards = resume.getByRole("listitem");
   await expect(cards).toHaveCount(3);
   await expect(cards.nth(0)).toContainText("最新的课程");
+  await expect(cards.nth(0).getByRole("link")).toHaveAttribute(
+    "href",
+    `/courses/aaaaaaaa-aaaa-4aaa-8aaa-000000000002/sections/${READING_IDS.sections.start}`,
+  );
   await expect(cards.nth(1)).toContainText("中间的课程");
   await expect(cards.nth(2)).toContainText("数据结构示例课");
   await expect(resume).not.toContainText("更早的课程");
