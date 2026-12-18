@@ -30,6 +30,11 @@ test("learning space resumes the latest valid section and orders recent visits b
   );
   const recent = page.getByRole("region", { name: "最近浏览" });
   await expect(recent.getByRole("listitem").first()).toContainText("公开学习资料.pdf");
+  const recentLinkDecorations = await recent
+    .locator(".learning-recent-title a")
+    .evaluateAll((links) => links.map((link) => getComputedStyle(link).textDecorationLine));
+  expect(recentLinkDecorations.length).toBeGreaterThan(0);
+  expect(recentLinkDecorations).not.toContain("underline");
   await expect(page.locator(".personal-learning")).not.toContainText("完成");
   await resumeLink.click();
   await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();

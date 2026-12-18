@@ -177,6 +177,10 @@
   font-size: 0.75rem;
 }
 
+.learning-recent-title a {
+  text-decoration: none;
+}
+
 .learning-recent-title p {
   margin-block-start: 0.3rem;
   font-size: 0.8rem;
