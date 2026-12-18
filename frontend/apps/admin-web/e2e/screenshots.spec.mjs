@@ -571,3 +571,15 @@ test("captures reopened first publication without a previous snapshot", async ({
   await expect(page.getByText("已发布", { exact: true })).toBeVisible();
   await shot(page, "49-admin-first-publication-history");
 });
+
+test("captures a course review opened from the notification inbox", async ({ page }) => {
+  const reviews = createCourseReviewDouble();
+  const server = await mockAdminApi(page, { invitations: reviews });
+  server.signInAs("ADMIN");
+  await page.goto("/notifications");
+  await page.getByRole("button", { name: "查看课程审核详情" }).click();
+  await expect(page).toHaveURL(/\/courses\?reviewRequestId=/u);
+  await expect(page.getByRole("heading", { name: "课程审核详情" })).toBeVisible();
+  await expect(page.getByText("示例课程", { exact: true }).first()).toBeVisible();
+  await shot(page, "50-admin-notification-course-review");
+});

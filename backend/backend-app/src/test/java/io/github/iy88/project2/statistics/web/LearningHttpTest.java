@@ -56,7 +56,7 @@ class LearningHttpTest {
         ModelUsageQueries queries = new ModelUsageQueries(mock(ModelUsagePort.class),
                 mock(ModelUsagePort.DailyAnalytics.class), new PaginationLimits(100));
         mvc = MockMvcBuilders.standaloneSetup(new LearningController(visits, counts, recentCourses, recentBrowsing,
-                        new PaginationLimits(100)),
+                        new PaginationLimits(150)),
                         new ModelUsageController(queries))
                 .setControllerAdvice(new LearningErrorAdvice(), new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
@@ -221,7 +221,12 @@ class LearningHttpTest {
 
     @Test
     void recentBrowsingValidatesLimitAndOldRecordsRouteIsGone() throws Exception {
+        when(recentBrowsing.read(any(), any(Integer.class), any())).thenReturn(new LearningViews.RecentBrowsing(
+                Instant.parse("2026-12-17T04:00:00Z"), List.of(), null));
         mvc.perform(get("/api/v1/me/recent-browsing").cookie(session("student")).param("limit", "101"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        verify(recentBrowsing).read(any(), org.mockito.ArgumentMatchers.eq(101), any());
+        mvc.perform(get("/api/v1/me/recent-browsing").cookie(session("student")).param("limit", "151"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(get("/api/v1/me/learning-records").cookie(session("student")))
                 .andExpect(status().isNotFound());

@@ -558,7 +558,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recent visible browsing grouped by Asia/Shanghai natural day */
+        /**
+         * Recent visible browsing grouped by Asia/Shanghai natural day
+         * @description The limit is bounded by PAGINATION_MAX_ITEMS. A page may contain fewer courses than requested and still return a next cursor when the internal scan budget is reached.
+         */
         get: operations["getRecentBrowsing"];
         put?: never;
         post?: never;

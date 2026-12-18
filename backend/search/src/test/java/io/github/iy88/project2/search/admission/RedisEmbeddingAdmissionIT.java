@@ -40,8 +40,16 @@ class RedisEmbeddingAdmissionIT {
     }
 
     @Test
-    void reusesAnActivePermitAndSeparatesRequestFromInputBudget() {
-        var settings = new EmbeddingAdmissionSettings("it", 2, 20, 2, 1000);
+    void reusesAnActivePermitAndSeparatesRequestFromInputBudget() throws InterruptedException {
+        // Keep the acquisitions inside one Redis budget window, including on a busy runner.
+        var time = connection.sync().time();
+        long millisInWindow = (Long.parseLong(time.getFirst()) % 60) * 1000
+                + Long.parseLong(time.getLast()) / 1000;
+        long remainingMillis = 60_000 - millisInWindow;
+        if (remainingMillis < 5000) {
+            Thread.sleep(remainingMillis + 20);
+        }
+        var settings = new EmbeddingAdmissionSettings("it", 2, 20, 3, 10_000);
         var admission = new RedisEmbeddingAdmission(connection.sync(), namespace, settings);
         UUID first = UUID.randomUUID();
         var allocated = (EmbeddingAdmissionPort.Allocated) admission.acquire(first, 5);

@@ -261,11 +261,7 @@ class RecentBrowsingTest {
     }
 
     @Test
-    void rejectsInvalidLimitsAndCursorsBeforeReadingFacts() {
-        assertThatThrownBy(() -> recentBrowsing.read(ACCOUNT, 0, null, NOW))
-                .isInstanceOfSatisfying(LearningFailure.class, failure -> assertThat(failure.status()).isEqualTo(400));
-        assertThatThrownBy(() -> recentBrowsing.read(ACCOUNT, 101, null, NOW))
-                .isInstanceOfSatisfying(LearningFailure.class, failure -> assertThat(failure.status()).isEqualTo(400));
+    void rejectsInvalidCursorsBeforeReadingFacts() {
         assertThatThrownBy(() -> recentBrowsing.read(ACCOUNT, 20, "x".repeat(513), NOW))
                 .isInstanceOfSatisfying(LearningFailure.class, failure -> assertThat(failure.status()).isEqualTo(400));
         assertThatThrownBy(() -> recentBrowsing.read(ACCOUNT, 20, "not-a-cursor", NOW))
@@ -283,6 +279,17 @@ class RecentBrowsingTest {
                 .isInstanceOfSatisfying(LearningFailure.class, failure -> assertThat(failure.status()).isEqualTo(400));
         verify(repository, org.mockito.Mockito.never()).recentBrowsingCandidates(any(), any(), any(), any(), any(),
                 any(), anyInt());
+    }
+
+    @Test
+    void acceptsLimitsAboveOneHundred() {
+        UUID course = uuid(61);
+        courseNames.put(course, "Course");
+        addCandidate(TODAY, course, NOW.minusSeconds(10));
+        addCourseFact(TODAY, course, null, NOW.minusSeconds(10));
+
+        assertThat(recentBrowsing.read(ACCOUNT, 101, null, NOW).items().getFirst().items())
+                .extracting(LearningViews.BrowseCourseItem::courseId).containsExactly(course);
     }
 
     @Test

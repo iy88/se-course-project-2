@@ -20,7 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 /** Recent browsing grouped into Asia/Shanghai natural days with stable candidate-key pagination. */
 @Service
 public class RecentBrowsing {
-    static final int MAX_LIMIT = 100;
     private static final int CANDIDATE_CHUNK = 32;
     private static final int MIN_SCAN = 64;
     private static final int MAX_SCAN = 400;
@@ -45,9 +44,6 @@ public class RecentBrowsing {
 
     @Transactional(readOnly = true)
     LearningViews.RecentBrowsing read(UUID accountId, int limit, String cursor, Instant now) {
-        if (limit < 1 || limit > MAX_LIMIT) {
-            throw new LearningFailure(400, "INVALID_REQUEST", "Invalid limit.");
-        }
         RecentBrowsingCursor.Parsed parsed;
         try {
             parsed = RecentBrowsingCursor.decode(cursor);
@@ -96,7 +92,7 @@ public class RecentBrowsing {
         LocalDate oldest = today.minusDays(WINDOW_DAYS - 1L);
         LocalDate cursorDay = parsed == null ? today : parsed.day();
         RecentBrowsingCursor.Position cursorAfter = parsed == null ? null : parsed.after();
-        int scanBudget = Math.min(MAX_SCAN, Math.max(MIN_SCAN, limit * SCAN_MULTIPLIER));
+        int scanBudget = Math.min(MAX_SCAN, Math.max(MIN_SCAN, Math.min(limit, MAX_SCAN) * SCAN_MULTIPLIER));
         List<LearningViews.BrowseDay> days = new ArrayList<>();
         int scanned = 0;
         int emitted = 0;
