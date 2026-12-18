@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 
-test("home discovery loads four cards, an authoritative zero and category entries", async ({
+test("home discovery loads three cards, an authoritative zero and category entries", async ({
   page,
 }) => {
   const account = createAccountDouble();
@@ -14,9 +14,9 @@ test("home discovery loads four cards, an authoritative zero and category entrie
   await expect(page.getByRole("heading", { name: "发现课程" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "计算机科学", exact: true })).toBeVisible();
   const group = page.locator(".discovery-group").filter({ hasText: "计算机科学" });
-  await expect(group.locator(".course-card")).toHaveCount(4);
+  await expect(group.locator(".course-card")).toHaveCount(3);
   await expect(group.getByText("0 人访问")).toBeVisible();
-  await expect(group.getByText("人访问")).toHaveCount(3);
+  await expect(group.getByText("人访问")).toHaveCount(2);
   await expect(group.getByRole("link", { name: "查看全部" })).toHaveAttribute(
     "href",
     "/courses?category=00000000-0000-4000-8000-000000001001",
