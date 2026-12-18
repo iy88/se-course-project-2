@@ -147,7 +147,12 @@ function ImageReference({
   onError: () => void;
 }) {
   return (
-    <ReadyReferenceFigure reference={reference} className="is-image" label={label} href={href}>
+    <figure
+      className="reading-reference-figure"
+      data-reference-state="ready"
+      data-display-mode={reference.displayMode}
+      data-reference-id={reference.referenceId}
+    >
       <img
         key={attempt}
         className="reading-reference-image"
@@ -155,7 +160,7 @@ function ImageReference({
         alt={`资料图片：${label}`}
         onError={onError}
       />
-    </ReadyReferenceFigure>
+    </figure>
   );
 }
 

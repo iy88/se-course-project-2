@@ -247,6 +247,11 @@
   font-weight: 600;
 }
 
+.reading-reference-figure {
+  margin: 0;
+  min-width: 0;
+}
+
 .reading-reference-image {
   display: block;
   max-width: 100%;

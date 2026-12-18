@@ -258,10 +258,7 @@ test("captures optimistic blocked references and the usable validated reading", 
   await expect
     .poll(() => image.evaluate((element) => element.complete && element.naturalWidth > 0))
     .toBe(true);
-  await expect(article.getByRole("link", { name: "打开资料（图片）" })).toHaveAttribute(
-    "href",
-    new RegExp(`/references/${imageReferenceId}/open\\?contentId=`, "u"),
-  );
+  await expect(article.locator(`[data-reference-id="${imageReferenceId}"] a`)).toHaveCount(0);
   await expect(article.getByRole("link", { name: "打开资料（下载）" })).toHaveAttribute(
     "href",
     /\/references\/eeeeeeee-eeee-4eee-8eee-000000000003\/open\?contentId=/u,
