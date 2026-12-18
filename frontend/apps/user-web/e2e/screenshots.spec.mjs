@@ -191,6 +191,11 @@ test("captures the course reading and the section reading", async ({ page }) => 
   await capture(page, "25-course-reading-narrow", narrow, false);
   await page.setViewportSize(desktop);
 
+  await page.goto(`${coursePath}/sections/${READING_IDS.sections.start}`);
+  await expect(page.getByRole("heading", { name: "1.1 准备开始", level: 1 })).toBeVisible();
+  await expect(page.locator("iframe.reading-reference-frame")).toBeVisible();
+  await capture(page, "26-section-reading-pdf");
+
   await page.goto(`${coursePath}/sections/${READING_IDS.sections.concept}`);
   await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
   await expect(page.getByText("（第 1 版）")).toBeVisible();

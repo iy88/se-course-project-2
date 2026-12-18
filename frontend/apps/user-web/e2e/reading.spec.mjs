@@ -200,6 +200,35 @@ test("a section opens directly and moves to the next and previous section", asyn
   await expect(page.getByRole("heading", { name: "2.1 跨章进阶", level: 1 })).toBeVisible();
 });
 
+test("a PDF reference embeds inline instead of showing an open row", async ({ page }) => {
+  const { reading } = await startReading(page);
+  await page.goto(sectionPath(READING_IDS.sections.start));
+
+  await expect(page.getByRole("heading", { name: "1.1 准备开始", level: 1 })).toBeVisible();
+  const pdfReferenceId = "eeeeeeee-eeee-4eee-8eee-000000000001";
+  const reference = page.locator(`[data-reference-id="${pdfReferenceId}"]`);
+  const frame = reference.locator("iframe.reading-reference-frame");
+  await expect(frame).toBeVisible();
+  await expect(frame).toHaveAttribute(
+    "src",
+    new RegExp(
+      `/api/v1/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.start}/references/${pdfReferenceId}/open\\?contentId=${READING_IDS.contentId}&visitId=`,
+      "u",
+    ),
+  );
+  await expect(frame).toHaveAttribute("title", "资料 PDF：PDF");
+  await expect(reference).toHaveAttribute("data-reference-state", "ready");
+  await expect(reference.getByRole("link")).toHaveCount(0);
+  await expect(reference.locator(".reading-reference-label")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /打开资料（PDF）/u })).toHaveCount(0);
+  await expect
+    .poll(
+      () => reading.materialOpenRequests.filter((row) => row.referenceId === pdfReferenceId).length,
+    )
+    .toBe(1);
+  await expect.poll(() => reading.visitsFor(READING_IDS.sections.start).length).toBe(1);
+});
+
 test("material opening denial is explained and retry keeps the same visit id", async ({ page }) => {
   const account = createAccountDouble();
   const reading = createReadingDouble();

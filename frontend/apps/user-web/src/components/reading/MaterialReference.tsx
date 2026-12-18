@@ -1,5 +1,5 @@
 import { sectionReferenceHref } from "@project2/api-client";
-import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import type { SectionMaterialReference } from "../../reading/api";
 import { materialLabel } from "../../reading/labels";
 
@@ -104,35 +104,6 @@ function ReferenceOpenLink({ href, label }: { href: string; label: string }) {
   );
 }
 
-function ReadyReferenceFigure({
-  reference,
-  className,
-  label,
-  href,
-  children,
-}: {
-  reference: SectionMaterialReference;
-  className: string;
-  label: string;
-  href: string;
-  children: ReactNode;
-}) {
-  return (
-    <figure
-      className={`reading-reference-card ${className}`}
-      data-reference-state="ready"
-      data-display-mode={reference.displayMode}
-      data-reference-id={reference.referenceId}
-    >
-      {children}
-      <figcaption>
-        <span className="reading-reference-label">{label}</span>
-        <ReferenceOpenLink href={href} label={label} />
-      </figcaption>
-    </figure>
-  );
-}
-
 function ImageReference({
   reference,
   label,
@@ -194,7 +165,12 @@ function PdfReference({
     if (failure !== undefined) onFailure(failure);
   };
   return (
-    <ReadyReferenceFigure reference={reference} className="is-pdf" label={label} href={href}>
+    <figure
+      className="reading-reference-figure"
+      data-reference-state="ready"
+      data-display-mode={reference.displayMode}
+      data-reference-id={reference.referenceId}
+    >
       <iframe
         key={attempt}
         className="reading-reference-frame"
@@ -203,7 +179,7 @@ function PdfReference({
         onLoad={inspectFrame}
         onError={() => onFailure(denialMessage(undefined))}
       />
-    </ReadyReferenceFigure>
+    </figure>
   );
 }
 
