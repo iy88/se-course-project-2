@@ -697,7 +697,6 @@ section[id] {
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  font-size: 0.86rem;
 }
 
 .site-search-button {
@@ -708,7 +707,6 @@ section[id] {
   background: var(--brand-50);
   color: var(--brand-strong);
   font: inherit;
-  font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
 }
