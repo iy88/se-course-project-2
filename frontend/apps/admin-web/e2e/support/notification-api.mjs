@@ -10,7 +10,10 @@ export const NOTIFICATION_IDS = {
   feedbackFallback: "11111111-aaaa-4aaa-8aaa-000000000003",
   feedbackRead: "11111111-aaaa-4aaa-8aaa-000000000004",
   unknown: "11111111-aaaa-4aaa-8aaa-000000000005",
+  courseReviewSubmitted: "11111111-aaaa-4aaa-8aaa-000000000006",
 };
+
+const COURSE_REVIEW_REQUEST_ID = "abababab-abab-4bab-8bab-abababababab";
 
 export const TRANSFER_IDS = {
   original: "bbbbbbbb-1111-4111-8111-000000000001",
@@ -64,6 +67,15 @@ export function seedNotifications() {
       summary: "你的反馈已回复",
       createdAt: "2026-12-04T19:05:00+08:00",
       readAt: "2026-12-04T19:07:00+08:00",
+    },
+    {
+      notificationId: NOTIFICATION_IDS.courseReviewSubmitted,
+      subjectType: "COURSE_REVIEW_REQUEST",
+      subjectId: COURSE_REVIEW_REQUEST_ID,
+      eventType: "COURSE_REVIEW_SUBMITTED",
+      summary: "有新的课程审核申请等待审核",
+      createdAt: "2026-12-04T19:00:00+08:00",
+      readAt: null,
     },
   ];
 }

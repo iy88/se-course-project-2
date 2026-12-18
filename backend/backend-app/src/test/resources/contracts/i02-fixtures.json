@@ -256,6 +256,53 @@
       "contentId": "00000000-0000-4000-8000-000000000002",
       "sectionId": "00000000-0000-4000-8000-000000000003"
     },
+    "recentCourses": {
+      "items": [
+        {
+          "courseId": "00000000-0000-4000-8000-000000000001",
+          "title": "课程",
+          "cover": "/api/v1/public/course-covers/00000000-0000-4000-8000-000000000001",
+          "visitedAt": "2026-12-11T04:25:00Z",
+          "resumeSection": {
+            "sectionId": "00000000-0000-4000-8000-000000000003",
+            "title": "第一节",
+            "visitedAt": "2026-12-11T04:20:00Z"
+          },
+          "visitedSectionIds": [
+            "00000000-0000-4000-8000-000000000003"
+          ]
+        }
+      ]
+    },
+    "recentBrowsing": {
+      "asOf": "2026-12-11T04:25:00Z",
+      "items": [
+        {
+          "date": "2026-12-11",
+          "period": "TODAY",
+          "items": [
+            {
+              "itemType": "COURSE",
+              "courseId": "00000000-0000-4000-8000-000000000001",
+              "title": "课程",
+              "cover": "/api/v1/public/course-covers/00000000-0000-4000-8000-000000000001",
+              "visitedAt": "2026-12-11T04:25:00Z",
+              "section": {
+                "sectionId": "00000000-0000-4000-8000-000000000003",
+                "title": "第一节",
+                "visitedAt": "2026-12-11T04:20:00Z"
+              },
+              "material": {
+                "materialId": "00000000-0000-4000-8000-000000000004",
+                "title": "讲义.pdf",
+                "visitedAt": "2026-12-11T04:22:00Z"
+              }
+            }
+          ]
+        }
+      ],
+      "nextCursor": null
+    },
     "courseWithZero": {
       "courseId": "00000000-0000-4000-8000-000000000001",
       "name": "课程",
@@ -950,11 +997,59 @@
       },
       {
         "method": "GET",
-        "path": "/me/learning-records",
+        "path": "/me/recent-courses",
         "status": 200,
         "response": {
-          "courses": [],
-          "uncategorizedMaterials": []
+          "items": [
+            {
+              "courseId": "00000000-0000-4000-8000-000000000001",
+              "title": "课程",
+              "cover": "/api/v1/public/course-covers/00000000-0000-4000-8000-000000000001",
+              "visitedAt": "2026-12-11T04:25:00Z",
+              "resumeSection": {
+                "sectionId": "00000000-0000-4000-8000-000000000003",
+                "title": "第一节",
+                "visitedAt": "2026-12-11T04:20:00Z"
+              },
+              "visitedSectionIds": [
+                "00000000-0000-4000-8000-000000000003"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/me/recent-browsing",
+        "status": 200,
+        "response": {
+          "asOf": "2026-12-11T04:25:00Z",
+          "items": [
+            {
+              "date": "2026-12-11",
+              "period": "TODAY",
+              "items": [
+                {
+                  "itemType": "COURSE",
+                  "courseId": "00000000-0000-4000-8000-000000000001",
+                  "title": "课程",
+                  "cover": "/api/v1/public/course-covers/00000000-0000-4000-8000-000000000001",
+                  "visitedAt": "2026-12-11T04:25:00Z",
+                  "section": {
+                    "sectionId": "00000000-0000-4000-8000-000000000003",
+                    "title": "第一节",
+                    "visitedAt": "2026-12-11T04:20:00Z"
+                  },
+                  "material": {
+                    "materialId": "00000000-0000-4000-8000-000000000004",
+                    "title": "讲义.pdf",
+                    "visitedAt": "2026-12-11T04:22:00Z"
+                  }
+                }
+              ]
+            }
+          ],
+          "nextCursor": null
         }
       },
       {

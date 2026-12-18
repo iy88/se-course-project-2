@@ -11,6 +11,7 @@ export type AppPath =
   | "/login"
   | "/forbidden"
   | "/dashboard"
+  | "/recent-browsing"
   | "/account"
   | "/notifications"
   | "/feedback"
@@ -98,6 +99,7 @@ export function parseMaintenanceDetailPath(pathname: string): { itemId: string }
 export const protectedPaths: readonly AppPath[] = [
   "/forbidden",
   "/dashboard",
+  "/recent-browsing",
   "/account",
   "/notifications",
   "/feedback",
@@ -143,6 +145,7 @@ export function canEnter(identity: Identity, path: string): boolean {
   }
   switch (normalized) {
     case "/dashboard":
+    case "/recent-browsing":
       return canUse(identity, "student");
     case "/teacher-qualification-applications":
       return canUse(identity, "student");

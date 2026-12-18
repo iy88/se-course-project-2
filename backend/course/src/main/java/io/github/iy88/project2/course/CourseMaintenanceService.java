@@ -1,6 +1,7 @@
 package io.github.iy88.project2.course;
 
 import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.notification.NotificationEvents;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -198,7 +199,10 @@ public class CourseMaintenanceService extends CourseSupport {
         }
         item.disposition = "ASSIGNED";
         item.assigneeId = actor.accountId();
-        event(item, "CLAIMED", actor, null, actor.accountId(), null, null, null, null, null, now);
+        CourseMaintenanceEventEntity event = event(item, "CLAIMED", actor, null, actor.accountId(), null, null,
+                null, null, null, now);
+        workflow.notifyItemEvent(item, event, NotificationEvents.COURSE_CLAIMED, actor.accountId(), actor.admin(),
+                actor.accountId());
     }
 
     private void assign(Actor actor, CourseMaintenanceItemEntity item, UUID targetAccountId, Instant now) {
@@ -279,18 +283,21 @@ public class CourseMaintenanceService extends CourseSupport {
         }
         transfer.status = status;
         transfer.resolvedAt = now;
+        CourseMaintenanceEventEntity event;
         if ("ACCEPTED".equals(status)) {
             item.assigneeId = transfer.targetAccountId;
             item.disposition = "ASSIGNED";
-            event(item, "TRANSFER_ACCEPTED", actor, transfer.fromAccountId, transfer.targetAccountId,
+            event = event(item, "TRANSFER_ACCEPTED", actor, transfer.fromAccountId, transfer.targetAccountId,
                     transfer.id, transfer.targetAccountId, null, null, null, now);
         } else if ("REJECTED".equals(status)) {
-            event(item, "TRANSFER_REJECTED", actor, transfer.fromAccountId, transfer.fromAccountId,
+            event = event(item, "TRANSFER_REJECTED", actor, transfer.fromAccountId, transfer.fromAccountId,
                     transfer.id, transfer.targetAccountId, null, null, null, now);
         } else {
-            event(item, "TRANSFER_WITHDRAWN", actor, transfer.fromAccountId, transfer.fromAccountId,
+            event = event(item, "TRANSFER_WITHDRAWN", actor, transfer.fromAccountId, transfer.fromAccountId,
                     transfer.id, transfer.targetAccountId, null, null, null, now);
         }
+        workflow.notifyItemEvent(item, event, NotificationEvents.COURSE_TRANSFER_RESOLVED, actor.accountId(),
+                actor.admin(), transfer.fromAccountId, transfer.targetAccountId, actor.accountId());
     }
 
     private void returnToPool(Actor actor, CourseMaintenanceItemEntity item, Instant now) {
@@ -314,9 +321,15 @@ public class CourseMaintenanceService extends CourseSupport {
         if (progress == null || progress.isBlank()) {
             throw CourseFailure.badRequest("INVALID_ACTION", "Progress is required.");
         }
-        item.progress = progress.trim();
-        event(item, "PROGRESS_UPDATED", actor, item.assigneeId, item.assigneeId, null, null, null,
-                progress.trim(), null, now);
+        String updatedProgress = progress.trim();
+        boolean changed = !updatedProgress.equals(item.progress);
+        item.progress = updatedProgress;
+        CourseMaintenanceEventEntity event = event(item, "PROGRESS_UPDATED", actor, item.assigneeId, item.assigneeId,
+                null, null, null, updatedProgress, null, now);
+        if (changed) {
+            workflow.notifyItemEvent(item, event, NotificationEvents.COURSE_PROGRESS_UPDATED, actor.accountId(),
+                    actor.admin(), actor.accountId());
+        }
     }
 
     private void complete(Actor actor, CourseMaintenanceItemEntity item, String conclusion, Instant now) {
@@ -333,7 +346,10 @@ public class CourseMaintenanceService extends CourseSupport {
         item.closedAt = now;
         item.disposition = null;
         item.assigneeId = null;
-        event(item, "COMPLETED", actor, previous, null, null, null, null, null, conclusion.trim(), now);
+        CourseMaintenanceEventEntity event = event(item, "COMPLETED", actor, previous, null, null, null, null, null,
+                conclusion.trim(), now);
+        workflow.notifyItemEvent(item, event, NotificationEvents.COURSE_COMPLETED, actor.accountId(), actor.admin(),
+                previous, item.createdBy);
     }
 
     private void closePendingTransfer(CourseMaintenanceItemEntity item, String reason, Actor actor, Instant now) {
@@ -341,8 +357,11 @@ public class CourseMaintenanceService extends CourseSupport {
             transfer.status = "AUTO_CLOSED";
             transfer.resolvedAt = now;
             transfer.closeReason = reason;
-            event(item, "TRANSFER_AUTO_CLOSED", actor, transfer.fromAccountId, transfer.fromAccountId,
+            CourseMaintenanceEventEntity event = event(item, "TRANSFER_AUTO_CLOSED", actor, transfer.fromAccountId,
+                    transfer.fromAccountId,
                     transfer.id, transfer.targetAccountId, reason, null, null, now);
+            workflow.notifyItemEvent(item, event, NotificationEvents.COURSE_TRANSFER_RESOLVED, actor.accountId(),
+                    actor.admin(), transfer.fromAccountId, transfer.targetAccountId, actor.accountId());
         });
     }
 

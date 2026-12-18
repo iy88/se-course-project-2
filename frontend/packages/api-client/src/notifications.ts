@@ -8,6 +8,27 @@ export type SiteNotificationPage = Schemas["SiteNotificationPage"];
 export type SiteNotificationUnread = Schemas["SiteNotificationUnread"];
 export type SiteNotificationRead = Schemas["SiteNotificationRead"];
 
+export type NotificationSubjectType =
+  | "COURSE_MAINTENANCE_ITEM"
+  | "COURSE_REVIEW_REQUEST"
+  | "FEEDBACK";
+
+export type NotificationEventType =
+  | "COURSE_REVIEW_SUBMITTED"
+  | "COURSE_POOL_AVAILABLE"
+  | "COURSE_ADMIN_FALLBACK"
+  | "COURSE_TRANSFER_REQUESTED"
+  | "COURSE_ASSIGNED"
+  | "COURSE_CLAIMED"
+  | "COURSE_TRANSFER_RESOLVED"
+  | "COURSE_PROGRESS_UPDATED"
+  | "COURSE_COMPLETED"
+  | "FEEDBACK_ADMIN_FALLBACK"
+  | "FEEDBACK_DISPUTED"
+  | "FEEDBACK_TRANSFER_REQUESTED"
+  | "FEEDBACK_ASSIGNED"
+  | "FEEDBACK_REPLIED";
+
 export type NotificationListQuery = { page: number; size: number; unreadOnly: boolean };
 
 export type NotificationSourceFields = Pick<
@@ -94,6 +115,7 @@ export function applyNotificationRead(
 export type NotificationSource =
   | { kind: "maintenance"; itemId: string; transferScoped: false }
   | { kind: "maintenance"; itemId: string; transferScoped: true; transferId: string }
+  | { kind: "course-review"; requestId: string }
   | { kind: "feedback"; feedbackId: string }
   | { kind: "unknown" };
 
@@ -119,6 +141,15 @@ export function resolveNotificationSource(
       transferId: notification.transferId,
     };
   }
+  if (notification.subjectType === "COURSE_REVIEW_REQUEST") {
+    if (
+      notification.eventType !== "COURSE_REVIEW_SUBMITTED" ||
+      !uuidPattern.test(notification.subjectId)
+    ) {
+      return { kind: "unknown" };
+    }
+    return { kind: "course-review", requestId: notification.subjectId };
+  }
   if (notification.subjectType === "FEEDBACK") {
     if (!uuidPattern.test(notification.subjectId)) return { kind: "unknown" };
     return { kind: "feedback", feedbackId: notification.subjectId };
@@ -128,12 +159,14 @@ export function resolveNotificationSource(
 
 export function notificationSubjectLabel(subjectType: string): string {
   if (subjectType === "COURSE_MAINTENANCE_ITEM") return "课程维护事项";
+  if (subjectType === "COURSE_REVIEW_REQUEST") return "课程审核申请";
   if (subjectType === "FEEDBACK") return "反馈处理";
   return "其他来源";
 }
 
 export function notificationSourceActionLabel(source: NotificationSource): string | undefined {
   if (source.kind === "maintenance") return "查看课程维护事项";
+  if (source.kind === "course-review") return "查看课程审核详情";
   if (source.kind === "feedback") return "查看反馈详情";
   return undefined;
 }

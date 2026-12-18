@@ -186,9 +186,29 @@
   font-size: 0.8rem;
 }
 
-.learning-recent + button {
+.learning-view-all {
+  display: inline-flex;
   margin-block-start: 1rem;
   margin-inline-start: 1.75rem;
+  text-decoration: none;
+}
+
+.browse-preview-sub a {
+  color: var(--ink-soft);
+}
+
+.browse-preview-sub {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.browse-preview-sub .navigation-icon {
+  inline-size: 1em;
+  block-size: 1em;
+  margin-block-start: 0.2em;
+  color: var(--muted);
 }
 
 .learning-records-error {

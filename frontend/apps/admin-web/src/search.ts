@@ -108,6 +108,15 @@ export function parseInvitationSearch(search: Record<string, unknown>): Invitati
 
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 
+export function parseCourseAdminSearch(search: Record<string, unknown>): {
+  reviewRequestId?: string;
+} {
+  const reviewRequestId = search.reviewRequestId;
+  return typeof reviewRequestId === "string" && uuidPattern.test(reviewRequestId)
+    ? { reviewRequestId }
+    : {};
+}
+
 /** A management entry this SPA serves, together with the list filters in its address. */
 export type RestoreTarget =
   | { kind: "accounts"; search: AccountSearch }
@@ -116,6 +125,7 @@ export type RestoreTarget =
   | { kind: "application-detail"; applicationId: string }
   | { kind: "invite-teacher"; search: InvitationSearch }
   | { kind: "feedback-detail"; feedbackId: string }
+  | { kind: "courses"; search: ReturnType<typeof parseCourseAdminSearch> }
   | { kind: "maintenance-detail"; itemId: string; transferId?: string };
 
 function pathOf(target: string): string {
@@ -151,6 +161,9 @@ function listRestoreTarget(
   }
   if (path === "/invite-teacher") {
     return { kind: "invite-teacher", search: parseInvitationSearch(query) };
+  }
+  if (path === "/courses") {
+    return { kind: "courses", search: parseCourseAdminSearch(query) };
   }
   return undefined;
 }

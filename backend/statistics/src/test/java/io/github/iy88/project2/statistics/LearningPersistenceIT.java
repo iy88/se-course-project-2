@@ -58,6 +58,7 @@ class LearningPersistenceIT {
             assertThat(migrate(source)).isZero();
 
             UUID course = UUID.randomUUID();
+            UUID secondCourse = UUID.randomUUID();
             UUID content = UUID.randomUUID();
             UUID section = UUID.randomUUID();
             UUID material = UUID.randomUUID();
@@ -79,7 +80,7 @@ class LearningPersistenceIT {
             when(facts.readCommitted("feed-1", 200)).thenReturn(new LearningPorts.MaterialOpenPage(List.of(), null));
             var titles = mock(LearningPorts.CourseRecordTitles.class);
             when(titles.readCurrentTitles(any(), anyList(), anyList())).thenReturn(new LearningPorts.CourseTitles(
-                    Map.of(course, "数据结构"),
+                    Map.of(course, "数据结构", secondCourse, "计算机网络"),
                     Map.of(new LearningPorts.SectionKey(course, section), "第一个概念")));
             var materialTitles = mock(LearningPorts.MaterialRecordTitles.class);
             when(materialTitles.readCurrentTitles(any(), anyList())).thenReturn(Map.of(material, "讲义.pdf"));
@@ -89,7 +90,8 @@ class LearningPersistenceIT {
                 var counts = context.getBean(CourseStudentCounts.class);
                 var statistics = context.getBean(LearningStatistics.class);
                 var projector = context.getBean(MaterialOpenProjector.class);
-                var records = context.getBean(PersonalLearningRecords.class);
+                var recentCourses = context.getBean(RecentCourses.class);
+                var recentBrowsing = context.getBean(RecentBrowsing.class);
                 var jdbc = new JdbcTemplate(source);
 
                 UUID studentVisit = UUID.randomUUID();
@@ -138,13 +140,10 @@ class LearningPersistenceIT {
 
                 assertAsiaShanghaiBoundaries(statistics, jdbc, course, content, section);
 
-                var personal = records.read(student, null, null);
-                assertThat(personal.courses()).hasSize(1);
-                assertThat(personal.courses().getFirst().title()).isEqualTo("数据结构");
-                assertThat(personal.courses().getFirst().sections().getFirst().title()).isEqualTo("第一个概念");
-                assertThat(personal.courses().getFirst().materials().getFirst().title()).isEqualTo("讲义.pdf");
-                assertThat(records.read(pendingTeacher, null, null).courses().getFirst().sections()).hasSize(1);
-                assertThat(records.read(administrator, null, null).courses()).hasSize(1);
+                assertRecentCourses(recentCourses, student, pendingTeacher, administrator, section);
+                var latest = onlyCourse(recentBrowsing.read(student, 20, null, Instant.now()));
+                assertThat(latest.material().materialId()).isEqualTo(material);
+                assertBrowsingKeyset(recentBrowsing, jdbc, course, secondCourse, content, material);
                 assertThat(jdbc.queryForObject("SELECT counts_as_student FROM public.learning_visit WHERE account_id = ?",
                         Boolean.class, pendingTeacher)).isFalse();
 
@@ -153,6 +152,56 @@ class LearningPersistenceIT {
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    private static void assertRecentCourses(RecentCourses recentCourses, UUID student, UUID pendingTeacher,
+            UUID administrator, UUID section) {
+        Instant viewTime = Instant.now();
+        var personal = recentCourses.read(student, viewTime);
+        assertThat(personal.items()).hasSize(1);
+        assertThat(personal.items().getFirst().title()).isEqualTo("数据结构");
+        assertThat(personal.items().getFirst().visitedSectionIds()).containsExactly(section);
+        assertThat(personal.items().getFirst().resumeSection().title()).isEqualTo("第一个概念");
+        assertThat(recentCourses.read(pendingTeacher, viewTime).items().getFirst().visitedSectionIds()).hasSize(1);
+        assertThat(recentCourses.read(administrator, viewTime).items()).hasSize(1);
+    }
+
+    private static void assertBrowsingKeyset(RecentBrowsing browsing, JdbcTemplate jdbc,
+            UUID course, UUID secondCourse, UUID content, UUID material) {
+        UUID account = UUID.randomUUID();
+        Instant midnight = Instant.parse("2026-12-16T16:00:00Z");
+        Instant asOf = midnight.plusSeconds(30);
+        insertVisit(jdbc, account, course, content, null, midnight);
+        insertVisit(jdbc, account, secondCourse, content, null, midnight);
+        insertVisit(jdbc, account, course, content, null, midnight.minusSeconds(1));
+
+        jdbc.update("""
+                INSERT INTO public.material_open_projection
+                    (event_id, account_id, counts_as_student, occurred_at, material_id, source)
+                VALUES (?, ?, true, ?, ?, 'DIRECT_LINK')
+                """, UUID.randomUUID(), account, OffsetDateTime.ofInstant(midnight.plusSeconds(1), ZoneOffset.UTC),
+                material);
+
+        var first = browsing.read(account, 1, null, asOf);
+        assertThat(first.nextCursor()).isNotNull();
+        insertVisit(jdbc, account, secondCourse, content, null, asOf.plusSeconds(1));
+        var second = browsing.read(account, 1, first.nextCursor(), asOf.plusSeconds(2));
+        assertThat(second.asOf()).isEqualTo(asOf);
+        assertThat(second.nextCursor()).isNotNull();
+        assertThat(List.of(onlyCourse(first).courseId(), onlyCourse(second).courseId()))
+                .containsExactlyInAnyOrder(course, secondCourse);
+        assertThat(onlyCourse(second).visitedAt()).isEqualTo(midnight);
+
+        var third = browsing.read(account, 1, second.nextCursor(), asOf.plusSeconds(2));
+        assertThat(third.nextCursor()).isNull();
+        assertThat(third.items().getFirst().period()).isEqualTo(LearningViews.BrowsePeriod.YESTERDAY);
+        assertThat(onlyCourse(third).courseId()).isEqualTo(course);
+    }
+
+    private static LearningViews.BrowseCourseItem onlyCourse(LearningViews.RecentBrowsing page) {
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.items().getFirst().items()).hasSize(1);
+        return page.items().getFirst().items().getFirst();
     }
 
     private static void assertAsiaShanghaiBoundaries(LearningStatistics statistics, JdbcTemplate jdbc,
@@ -176,12 +225,17 @@ class LearningPersistenceIT {
     }
 
     private static void insertVisit(JdbcTemplate jdbc, UUID course, UUID content, UUID section, Instant occurredAt) {
+        insertVisit(jdbc, UUID.randomUUID(), course, content, section, occurredAt);
+    }
+
+    private static void insertVisit(JdbcTemplate jdbc, UUID account, UUID course, UUID content, UUID section,
+            Instant occurredAt) {
         jdbc.update("""
                 INSERT INTO public.learning_visit
                     (event_id, account_id, course_id, content_id, section_id, visit_id,
                      actor_role, counts_as_student, occurred_at)
                 VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', true, ?)
-                """, UUID.randomUUID(), UUID.randomUUID(), course, content, section, UUID.randomUUID(),
+                """, UUID.randomUUID(), account, course, content, section, UUID.randomUUID(),
                 OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC));
     }
 
@@ -231,7 +285,7 @@ class LearningPersistenceIT {
         context.registerBean(LearningPorts.MaterialRecordTitles.class, () -> materialTitles);
         context.register(JpaIntegrationConfiguration.class, LearningRepository.class, LearningVisitStore.class, LearningVisits.class,
                 CourseStudentCounts.class, LearningStatistics.class, MaterialOpenProjector.class,
-                PersonalLearningRecords.class);
+                RecentCourses.class, RecentBrowsing.class);
         context.refresh();
         return context;
     }

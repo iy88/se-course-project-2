@@ -522,6 +522,7 @@ export function createCourseReviewDouble(options = {}) {
   const state = applyCoverOptions(createState(), options);
 
   function handle(request, serverState) {
+    if (request.path.startsWith("/account/")) return undefined;
     if (!serverState?.session) {
       return failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
     }

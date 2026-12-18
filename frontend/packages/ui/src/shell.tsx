@@ -3,7 +3,7 @@ import { useId, useRef, type ReactNode } from "react";
 export function NavigationIcon({
   name = "back",
 }: {
-  name?: "back" | "forward" | "notifications" | "tasks" | "feedback";
+  name?: "back" | "forward" | "notifications" | "tasks" | "feedback" | "chapter" | "material";
 }) {
   const paths = {
     back: "M19 12H5m7-7-7 7 7 7",
@@ -11,6 +11,8 @@ export function NavigationIcon({
     notifications: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9m-8 12a2 2 0 0 0 4 0",
     tasks: "M10 6h10m-10 6h10m-10 6h10M4 6h1m-1 6h1m-1 6h1",
     feedback: "M20 4H4v12h4l4 4 4-4h4z M8 8h8m-8 4h6",
+    chapter: "M12 6v14m0-14C9 4 6 4 3 5v13c3-1 6-1 9 2 3-3 6-3 9-2V5c-3-1-6-1-9 1z",
+    material: "M7 3h7l5 5v13H5V3h2m7 0v6h5M8 13h8m-8 4h8",
   };
   return (
     <svg

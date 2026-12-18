@@ -2,6 +2,7 @@ package io.github.iy88.project2.statistics;
 
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -41,20 +42,35 @@ public final class LearningViews {
             Instant from, Instant to, Instant asOf, List<DailyObjectVisits> daily) {
     }
 
-    /** ST-01 personal records assembled from access facts and provider-supplied current titles. */
-    public record PersonalRecords(List<PersonalCourse> courses, List<PersonalMaterial> uncategorizedMaterials) {
+    public record RecentCourses(List<RecentCourse> items) {
     }
 
-    public record PersonalCourse(UUID courseId, String title, Instant visitedAt, List<PersonalSection> sections,
-            List<PersonalMaterialVisit> materials) {
+    public record RecentCourse(UUID courseId, String title, String cover, Instant visitedAt,
+            RecentResumeSection resumeSection, List<UUID> visitedSectionIds) {
     }
 
-    public record PersonalSection(UUID sectionId, String title, Instant visitedAt) {
+    public record RecentResumeSection(UUID sectionId, String title, Instant visitedAt) {
     }
 
-    public record PersonalMaterialVisit(UUID materialId, String title, UUID sectionId, Instant visitedAt) {
+    public record RecentBrowsing(Instant asOf, List<BrowseDay> items, String nextCursor) {
     }
 
-    public record PersonalMaterial(UUID materialId, String title, Instant visitedAt, String source) {
+    public record BrowseDay(LocalDate date, BrowsePeriod period, List<BrowseCourseItem> items) {
+    }
+
+    public enum BrowsePeriod { TODAY, YESTERDAY, LAST_WEEK }
+
+    public record BrowseCourseItem(String itemType, UUID courseId, String title, String cover,
+            Instant visitedAt, BrowseSectionVisit section, BrowseMaterialVisit material) {
+        public BrowseCourseItem(UUID courseId, String title, String cover, Instant visitedAt,
+                BrowseSectionVisit section, BrowseMaterialVisit material) {
+            this("COURSE", courseId, title, cover, visitedAt, section, material);
+        }
+    }
+
+    public record BrowseSectionVisit(UUID sectionId, String title, Instant visitedAt) {
+    }
+
+    public record BrowseMaterialVisit(UUID materialId, String title, Instant visitedAt) {
     }
 }

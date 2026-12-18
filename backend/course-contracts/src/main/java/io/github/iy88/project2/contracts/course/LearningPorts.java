@@ -34,7 +34,12 @@ public interface LearningPorts {
 
     record SectionKey(UUID courseId, UUID sectionId) { }
 
-    record CourseTitles(Map<UUID, String> courses, Map<SectionKey, String> sections) { }
+    record CourseTitles(Map<UUID, String> courses, Map<SectionKey, String> sections,
+            Map<UUID, String> covers) {
+        public CourseTitles(Map<UUID, String> courses, Map<SectionKey, String> sections) {
+            this(courses, sections, Map.of());
+        }
+    }
 
     interface CourseRecordTitles {
         // Missing results are omitted; an unavailable dependency must fail the batch.

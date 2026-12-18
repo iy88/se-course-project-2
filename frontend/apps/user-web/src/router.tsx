@@ -28,6 +28,7 @@ import { MaintenanceDetailPage } from "./pages/MaintenanceDetailPage";
 import { MaintenanceQueuePage } from "./pages/MaintenanceQueuePage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { QualificationPage } from "./pages/QualificationPage";
+import { RecentBrowsingPage } from "./pages/RecentBrowsingPage";
 import { TeacherActivationPage } from "./pages/TeacherActivationPage";
 
 import { courseReadingRoutes, type CourseReading } from "./routing/course-reading-routes";
@@ -152,6 +153,16 @@ const dashboardRoute = createRoute({
     await requireEntry(context.queryClient, location.pathname, "/dashboard");
   },
   component: () => <DashboardPage discovery={<Discovery />} />,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const recentBrowsingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/recent-browsing",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(context.queryClient, location.pathname, "/recent-browsing");
+  },
+  component: RecentBrowsingPage,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
@@ -378,6 +389,7 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     invitationRoute,
     qualificationRoute,
     dashboardRoute,
+    recentBrowsingRoute,
     notificationsRoute,
     feedbackRoute,
     feedbackDetailRoute,

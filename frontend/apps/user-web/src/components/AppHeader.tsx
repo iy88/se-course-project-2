@@ -43,6 +43,9 @@ export function AppHeader({ session, signOut }: Props) {
                 <Link to="/notifications" className="account-link" onClick={close}>
                   站内通知 <NotificationBadge status={unreadStatus} count={unreadCount} />
                 </Link>
+                <Link to="/recent-browsing" className="account-link" onClick={close}>
+                  最近浏览
+                </Link>
                 <Link to="/feedback" className="account-link" onClick={close}>
                   我的反馈
                 </Link>

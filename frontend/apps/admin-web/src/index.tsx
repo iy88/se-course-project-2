@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
 import { createAppRouter } from "./router";
-import { CourseAdminPage } from "./pages/CourseAdminPage";
 import { MaterialsPage } from "./pages/MaterialsPage";
 import { FeedbackPage } from "./pages/FeedbackPage";
 import { MaintenanceQueuePage } from "./pages/MaintenanceQueuePage";
@@ -31,7 +30,6 @@ const queryClient = new QueryClient({
 const router = createAppRouter(queryClient, {
   "/notifications": NotificationsPage,
   "/maintenance": MaintenanceQueuePage,
-  "/courses": CourseAdminPage,
   "/materials": MaterialsPage,
   "/feedback": FeedbackPage,
   "/statistics": StatisticsOverviewPage,

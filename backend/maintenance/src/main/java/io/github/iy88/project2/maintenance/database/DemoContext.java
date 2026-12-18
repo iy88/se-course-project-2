@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,22 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.postgresql.ds.PGSimpleDataSource;
 
 final class DemoContext {
+    static final Map<String, String> NOTIFICATION_SUMMARIES = Map.ofEntries(
+            Map.entry("COURSE_REVIEW_SUBMITTED", "有新的课程审核申请等待审核"),
+            Map.entry("COURSE_POOL_AVAILABLE", "有课程维护事项等待接手"),
+            Map.entry("COURSE_ADMIN_FALLBACK", "有课程维护事项等待管理员处理"),
+            Map.entry("COURSE_TRANSFER_REQUESTED", "收到课程维护事项移交请求"),
+            Map.entry("COURSE_ASSIGNED", "有课程维护事项已指派给你"),
+            Map.entry("COURSE_CLAIMED", "有课程维护事项已被接手"),
+            Map.entry("COURSE_TRANSFER_RESOLVED", "课程维护事项移交已有结果"),
+            Map.entry("COURSE_PROGRESS_UPDATED", "课程维护事项进展已更新"),
+            Map.entry("COURSE_COMPLETED", "课程维护事项已办结"),
+            Map.entry("FEEDBACK_ADMIN_FALLBACK", "有一条资料内容反馈交由管理员处理"),
+            Map.entry("FEEDBACK_DISPUTED", "有反馈异议等待管理员处理"),
+            Map.entry("FEEDBACK_TRANSFER_REQUESTED", "收到反馈移交申请"),
+            Map.entry("FEEDBACK_ASSIGNED", "有一条反馈已分派给你处理"),
+            Map.entry("FEEDBACK_REPLIED", "你的反馈已回复"));
+
     final PGSimpleDataSource dataSource;
     final JdbcTemplate jdbc;
     final ExternalSettings external;
@@ -60,6 +77,25 @@ final class DemoContext {
         return info;
     }
 
+    List<UUID> activeAdministratorIds() {
+        List<UUID> ids = new ArrayList<>();
+        for (AccountInfo account : accounts.values()) {
+            if ("ADMIN".equals(account.roleUpper())) {
+                ids.add(account.id());
+            }
+        }
+        ids.sort(UUID::compareTo);
+        return List.copyOf(ids);
+    }
+
+    List<UUID> includingAdministrators(String... accountKeys) {
+        LinkedHashSet<UUID> ids = new LinkedHashSet<>(activeAdministratorIds());
+        for (String key : accountKeys) {
+            ids.add(account(key).id());
+        }
+        return List.copyOf(ids);
+    }
+
     void notify(String subjectType, UUID subjectId, String eventKey, String eventType, Instant occurredAt,
             Collection<UUID> recipientIds, UUID transferId) {
         if (recipientIds == null || recipientIds.isEmpty()) {
@@ -83,21 +119,11 @@ final class DemoContext {
     }
 
     void insertNotifications() {
-        Map<String, String> summaries = Map.of(
-                "COURSE_POOL_AVAILABLE", "有课程维护事项等待接手",
-                "COURSE_ADMIN_FALLBACK", "有课程维护事项等待管理员处理",
-                "COURSE_TRANSFER_REQUESTED", "收到课程维护事项移交请求",
-                "COURSE_ASSIGNED", "有课程维护事项已指派给你",
-                "FEEDBACK_ADMIN_FALLBACK", "有一条资料内容反馈交由管理员处理",
-                "FEEDBACK_DISPUTED", "有反馈异议等待管理员处理",
-                "FEEDBACK_TRANSFER_REQUESTED", "收到反馈移交申请",
-                "FEEDBACK_ASSIGNED", "有一条反馈已分派给你处理",
-                "FEEDBACK_REPLIED", "你的反馈已回复");
         for (PendingNotification notification : notifications.values()) {
             if (notification.recipientIds().isEmpty()) {
                 continue;
             }
-            String summary = summaries.get(notification.eventType());
+            String summary = NOTIFICATION_SUMMARIES.get(notification.eventType());
             if (summary == null) {
                 throw new IllegalStateException("Unknown notification event: " + notification.eventType());
             }
@@ -130,6 +156,10 @@ final class DemoContext {
                         ts(notification.occurredAt()));
             }
         }
+    }
+
+    int queuedNotificationCount() {
+        return notifications.size();
     }
 
     static Timestamp ts(Instant instant) {

@@ -2,7 +2,7 @@
 
 清单从[仓库 OpenAPI](../../../../backend/backend-app/src/main/resources/static/openapi.json)提取 I02 操作及与 PR 基准 `084380c` 相比新增或变更的操作。表中的 `session` 是登录会话，`entry` 是入口会话。两者只表示认证要求，管理员、教师资格、对象归属和来源可见性仍需单独核对。HTTP 状态列来自接口契约。
 
-交接说明：维护事项和纠错反馈的处理人头像接口已移除，发布验收不再单独请求这两个接口。下表按当前 OpenAPI 核对了 85 项操作；Q-05 新增 `createCourseDraftMaterial` 并扩展课程审核详情的冻结资料预览。
+交接说明：维护事项和纠错反馈的处理人头像接口已移除，发布验收不再单独请求这两个接口。下表按当前 OpenAPI 核对了 86 项操作；Q-05 新增 `createCourseDraftMaterial` 并扩展课程审核详情的冻结资料预览。原 `GET /me/learning-records` 已按用户决定替换为最近课程与最近浏览两个只读接口。
 
 ## 验收记录要求
 
@@ -43,7 +43,8 @@
 | `POST /feedbacks/{feedbackId}/assignment` | `assignFeedback` | session | 200, 401, 403, 404, 409, 422, 503 | I02 基线 |
 | `GET /feedback-inbox` | `listFeedbackInbox` | session | 200, 400, 401, 403, 503 | I02 基线 |
 | `POST /feedbacks/{feedbackId}/acceptance` | `acceptFeedback` | session | 200, 401, 403, 404, 409, 503 | I02 基线 |
-| `GET /me/learning-records` | `getOwnLearningRecords` | session | 200, 400, 401, 503 | I02 基线 |
+| `GET /me/recent-courses` | `getRecentCourses` | session | 200, 401, 503 | 定义变更 |
+| `GET /me/recent-browsing` | `getRecentBrowsing` | session | 200, 400, 401, 503 | 定义变更 |
 | `GET /admin/statistics` | `getAdminStatistics` | session | 200, 400, 401, 403, 503 | I02 基线 |
 | `GET /admin/statistics/objects` | `getAdminObjectStatistics` | session | 200, 400, 401, 403, 404, 503 | I02 基线 |
 | `GET /admin/statistics/feedback` | `getAdminFeedbackStatistics` | session | 200, 400, 401, 403, 503 | I02 基线 |

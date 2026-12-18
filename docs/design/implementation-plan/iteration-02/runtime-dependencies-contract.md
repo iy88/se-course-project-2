@@ -1,6 +1,6 @@
 # I02 持久化依赖与消息契约
 
-本节仅约束 I02。公共启动、V1–V7 Outbox／回执、`MessageEnvelope` 与 [公共运行时](../../detailed-design/interfaces/公共运行时.md) 继续作为唯一信封和投递协议。新增业务表不并入框架模块。不新增问答流式会话或问答 Redis 键。
+本节仅约束 I02。公共启动、V1 Outbox／回执、`MessageEnvelope` 与 [公共运行时](../../detailed-design/interfaces/公共运行时.md) 继续作为唯一信封和投递协议。新增业务表不并入框架模块。不新增问答流式会话或问答 Redis 键。
 
 ## RabbitMQ
 

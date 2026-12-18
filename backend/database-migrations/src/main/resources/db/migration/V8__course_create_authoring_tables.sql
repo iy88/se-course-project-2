@@ -1,36 +1,6 @@
 -- I02-01 course authoring, taxonomy, review and publication storage.
 -- Tables are owned by the course slice; material/account references are opaque UUIDs.
 
-CREATE TABLE public.course_category (
-    id uuid PRIMARY KEY,
-    name text NOT NULL CHECK (btrim(name) <> ''),
-    normalized_name text NOT NULL CHECK (btrim(normalized_name) <> ''),
-    status text NOT NULL CHECK (status IN ('PROPOSED', 'ACTIVE', 'DISABLED')),
-    directory_revision bigint NOT NULL DEFAULT 0 CHECK (directory_revision >= 0),
-    proposed_for_course_id uuid,
-    sort_order integer NOT NULL DEFAULT 0,
-    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
-);
-
-CREATE UNIQUE INDEX course_category_active_name
-    ON public.course_category (normalized_name) WHERE status = 'ACTIVE';
-CREATE INDEX course_category_status_order ON public.course_category (status, sort_order, id);
-
-CREATE TABLE public.course_tag (
-    id uuid PRIMARY KEY,
-    name text NOT NULL CHECK (btrim(name) <> ''),
-    normalized_name text NOT NULL CHECK (btrim(normalized_name) <> ''),
-    status text NOT NULL CHECK (status IN ('PROPOSED', 'ACTIVE', 'DISABLED')),
-    directory_revision bigint NOT NULL DEFAULT 0 CHECK (directory_revision >= 0),
-    proposed_for_course_id uuid,
-    sort_order integer NOT NULL DEFAULT 0,
-    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
-);
-
-CREATE UNIQUE INDEX course_tag_active_name
-    ON public.course_tag (normalized_name) WHERE status = 'ACTIVE';
-CREATE INDEX course_tag_status_order ON public.course_tag (status, sort_order, id);
-
 CREATE TABLE public.course (
     id uuid PRIMARY KEY,
     name varchar(120) NOT NULL CHECK (btrim(name) <> ''),
@@ -49,6 +19,36 @@ CREATE TABLE public.course (
 
 CREATE INDEX course_created_by ON public.course (created_by);
 CREATE INDEX course_publication_status ON public.course (publication_status);
+
+CREATE TABLE public.course_category (
+    id uuid PRIMARY KEY,
+    name text NOT NULL CHECK (btrim(name) <> ''),
+    normalized_name text NOT NULL CHECK (btrim(normalized_name) <> ''),
+    status text NOT NULL CHECK (status IN ('PROPOSED', 'ACTIVE', 'DISABLED')),
+    directory_revision bigint NOT NULL DEFAULT 0 CHECK (directory_revision >= 0),
+    proposed_for_course_id uuid CONSTRAINT course_category_proposed_course_fk REFERENCES public.course(id),
+    sort_order integer NOT NULL DEFAULT 0,
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
+CREATE UNIQUE INDEX course_category_active_name
+    ON public.course_category (normalized_name) WHERE status = 'ACTIVE';
+CREATE INDEX course_category_status_order ON public.course_category (status, sort_order, id);
+
+CREATE TABLE public.course_tag (
+    id uuid PRIMARY KEY,
+    name text NOT NULL CHECK (btrim(name) <> ''),
+    normalized_name text NOT NULL CHECK (btrim(normalized_name) <> ''),
+    status text NOT NULL CHECK (status IN ('PROPOSED', 'ACTIVE', 'DISABLED')),
+    directory_revision bigint NOT NULL DEFAULT 0 CHECK (directory_revision >= 0),
+    proposed_for_course_id uuid CONSTRAINT course_tag_proposed_course_fk REFERENCES public.course(id),
+    sort_order integer NOT NULL DEFAULT 0,
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
+CREATE UNIQUE INDEX course_tag_active_name
+    ON public.course_tag (normalized_name) WHERE status = 'ACTIVE';
+CREATE INDEX course_tag_status_order ON public.course_tag (status, sort_order, id);
 
 CREATE TABLE public.course_maintainer (
     id uuid PRIMARY KEY,
@@ -83,7 +83,7 @@ CREATE TABLE public.course_content (
     intro text NOT NULL DEFAULT '',
     cover_object_key text,
     cover_media_type text CHECK (cover_media_type IS NULL OR cover_media_type IN ('image/png', 'image/jpeg')),
-    category_id uuid,
+    category_id uuid CONSTRAINT course_content_category_fk REFERENCES public.course_category(id),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CHECK ((cover_object_key IS NULL) = (cover_media_type IS NULL)),
     CHECK (cover_object_key IS NULL OR btrim(cover_object_key) <> '')
@@ -93,21 +93,10 @@ CREATE UNIQUE INDEX course_content_single_draft
     ON public.course_content (course_id) WHERE kind = 'DRAFT';
 CREATE INDEX course_content_course ON public.course_content (course_id, kind, revision);
 
+-- The course and its published content reference each other.
 ALTER TABLE public.course
     ADD CONSTRAINT course_current_published_content_fk
     FOREIGN KEY (current_published_content_id) REFERENCES public.course_content(id);
-
-ALTER TABLE public.course_content
-    ADD CONSTRAINT course_content_category_fk
-    FOREIGN KEY (category_id) REFERENCES public.course_category(id);
-
-ALTER TABLE public.course_category
-    ADD CONSTRAINT course_category_proposed_course_fk
-    FOREIGN KEY (proposed_for_course_id) REFERENCES public.course(id);
-
-ALTER TABLE public.course_tag
-    ADD CONSTRAINT course_tag_proposed_course_fk
-    FOREIGN KEY (proposed_for_course_id) REFERENCES public.course(id);
 
 CREATE TABLE public.course_chapter (
     id uuid PRIMARY KEY,
@@ -207,6 +196,9 @@ CREATE TABLE public.course_review_request (
     candidate_content_id uuid REFERENCES public.course_content(id),
     publication_content_id uuid REFERENCES public.course_content(id),
     snapshot_id uuid,
+    previous_snapshot_id uuid,
+    CONSTRAINT course_review_first_publish_no_previous_snapshot
+        CHECK (type <> 'FIRST_PUBLISH' OR previous_snapshot_id IS NULL),
     CHECK ((type = 'OFFLINE') = (candidate_content_id IS NULL)),
     CHECK ((status = 'REJECTED' AND reason IS NOT NULL) OR status <> 'REJECTED'),
     CHECK (NOT require_modification OR (status = 'REJECTED' AND modification_requirement IS NOT NULL)),
@@ -219,6 +211,32 @@ CREATE INDEX course_review_queue ON public.course_review_request (status, submit
 CREATE INDEX course_review_course ON public.course_review_request (course_id, submitted_at DESC, id DESC);
 CREATE INDEX course_review_publication_content
     ON public.course_review_request (publication_content_id) WHERE publication_content_id IS NOT NULL;
+
+-- Frozen material versions attached to a course review request for joint review.
+-- Material rows stay owned by the material slice; this table only stores opaque identities and
+-- the file metadata frozen at submission so the review detail can preview the exact original.
+
+CREATE TABLE public.course_review_material (
+    id uuid PRIMARY KEY,
+    review_request_id uuid NOT NULL REFERENCES public.course_review_request(id) ON DELETE CASCADE,
+    material_id uuid NOT NULL,
+    material_version_id uuid NOT NULL,
+    material_file_id uuid NOT NULL,
+    material_version_no integer NOT NULL CHECK (material_version_no > 0),
+    material_name varchar(200) NOT NULL CHECK (btrim(material_name) <> ''),
+    file_name varchar(255) NOT NULL CHECK (btrim(file_name) <> ''),
+    media_type varchar(100) NOT NULL CHECK (btrim(media_type) <> ''),
+    size_bytes bigint NOT NULL CHECK (size_bytes >= 0),
+    material_upload_state varchar(12) NOT NULL
+        CHECK (material_upload_state IN ('ISSUED', 'CONFIRMED', 'REPLACED', 'REMOVED', 'FAILED')),
+    material_extraction_state varchar(16) NOT NULL
+        CHECK (material_extraction_state IN ('WAITING', 'RUNNING', 'READY', 'FAILED')),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT course_review_material_identity UNIQUE (review_request_id, material_id),
+    CONSTRAINT course_review_material_version_identity UNIQUE (review_request_id, material_version_id)
+);
+
+CREATE INDEX course_review_material_version ON public.course_review_material (material_version_id);
 
 CREATE TABLE public.course_maintenance_item (
     id uuid PRIMARY KEY,
@@ -295,12 +313,10 @@ CREATE TABLE public.course_snapshot (
 
 CREATE INDEX course_snapshot_course ON public.course_snapshot (course_id, taken_at DESC, id DESC);
 
+-- The review and its snapshots reference each other.
 ALTER TABLE public.course_review_request
-    ADD COLUMN previous_snapshot_id uuid,
     ADD CONSTRAINT course_review_previous_snapshot_fk
-        FOREIGN KEY (previous_snapshot_id) REFERENCES public.course_snapshot(id) ON DELETE SET NULL,
-    ADD CONSTRAINT course_review_first_publish_no_previous_snapshot
-        CHECK (type <> 'FIRST_PUBLISH' OR previous_snapshot_id IS NULL);
+        FOREIGN KEY (previous_snapshot_id) REFERENCES public.course_snapshot(id) ON DELETE SET NULL;
 
 CREATE INDEX course_review_previous_snapshot
     ON public.course_review_request (previous_snapshot_id)

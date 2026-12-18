@@ -182,7 +182,7 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --en
 
 校园微气候调查涵盖课程审核、资料修订、学生反馈和教研组移交。观测值为教学模拟数据，Markdown 和原件随维护 JAR 打包。准备阶段只需要数据库和 OSS，应用保持停止。教学部署使用[同一维护入口](scripts/deploy/README.md#教学演示数据)。
 
-使用当前版本从专用空环境初始化。原分支已归并的资料迁移与 `material_version.joint_review_request_id` 列、部分索引均定义在 V20；课程随附资料冻结表由 V48 创建，旧库不能原地迁移到本基线。若已用本版 `reset` 完成初始化，直接从 `db seed` 开始。首次使用还需按下文配置 RabbitMQ、Redis 和 Elasticsearch。
+使用当前版本从专用空环境初始化。原分支已归并的资料迁移与 `material_version.joint_review_request_id` 列、部分索引均定义在 V20；课程随附资料冻结表与课程审核表同由 V8 创建，通知约束直接定义在 V47，旧库不能原地迁移到本基线。若已用本版 `reset` 完成初始化，直接从 `db seed` 开始。首次使用还需按下文配置 RabbitMQ、Redis 和 Elasticsearch。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --interactive
@@ -329,7 +329,7 @@ python3 quality/check_metrics.py
 ## 会话与邮件验证配置
 
 - 运行环境设置 `SESSION_ENTRY_SIGNING_KEY`：至少 32 字节随机值的 Base64URL 编码，同一部署的实例使用同一密钥。不要把真实值提交仓库或放到前端环境。未设置时应用可以启动，但入口签发和登录按依赖故障拒绝。改密钥会使旧入口上下文失效。
-- 会话绝对有效期、空闲有效期和续期间隔分别用 ISO-8601 时长 `SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` 配置。新库由维护工具 `db init` 初始化，已有库用 `db migrate` 应用 V4～V7。
+- 会话绝对有效期、空闲有效期和续期间隔分别用 ISO-8601 时长 `SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` 配置。新库由维护工具 `db init` 初始化，会话表随 V3 账号基线一起创建。
 - 邮件验证与投递是后端的必备能力。启动前设置 `ACCOUNT_VERIFICATION_KEY`（32 个随机字节的 Base64URL 编码），运行 `mq init` 建立邮箱验证队列，并按环境样例配置 RabbitMQ 发布／消费账号及 `SMTP_*`。`ACCOUNT_INVITATION_TTL` 同时决定邀请记录与邀请链接期限；`ACCOUNT_EMAIL_VERIFICATION_TTL` 统一决定注册、找回和换绑验证码期限；`ACCOUNT_VERIFICATION_RETENTION` 决定过期凭证保留和邀请补发窗口。均使用 ISO-8601 时长。`ACCOUNT_TEACHER_ACTIVATION_ORIGIN` 和 `ACCOUNT_ADMIN_ACTIVATION_ORIGIN` 对应两端站点；生产用 HTTPS，独立开发环境可用样例中的 HTTP 回环地址。首次邀请及通过 A-19B 补发时，系统把最新一轮链接发送至受邀邮箱；注册、找回和换绑继续发送验证码。
 - 入口、登录、邀请、邮件申请和提交限流按 IP、邮箱、账号及签名入口分别配置。开发与生产模板列出每个维度的 `*_LIMIT`、`*_WINDOW` 和冷却值；SMTP 连接／读取／写入超时及邮件发布批次、消费并发、预取、发布确认超时、扫描间隔和凭证清理间隔也由同一环境文件配置。提高共享出口 IP 额度时不应等比例放大用户、邮箱和签名维度。
 - 独立安全集成测试使用正式迁移、隔离 PostgreSQL 和 Redis、账号接口与 SMTP 收件箱替身。启动与网关测试显式替换邮件传输 Bean：

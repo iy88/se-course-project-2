@@ -3,6 +3,8 @@ import { test } from "node:test";
 import {
   applyNotificationRead,
   isNotificationRead,
+  notificationSourceActionLabel,
+  notificationSubjectLabel,
   resolveNotificationSource,
 } from "../src/notifications.ts";
 
@@ -62,6 +64,25 @@ test("notification source resolution accepts only current canonical identifiers"
   assert.deepEqual(
     resolveNotificationSource(notification({ subjectType: "FEEDBACK", subjectId: id(4) })),
     { kind: "feedback", feedbackId: id(4) },
+  );
+  const courseReview = notification({
+    subjectType: "COURSE_REVIEW_REQUEST",
+    subjectId: id(5),
+    eventType: "COURSE_REVIEW_SUBMITTED",
+  });
+  const resolvedReview = resolveNotificationSource(courseReview);
+  assert.deepEqual(resolvedReview, { kind: "course-review", requestId: id(5) });
+  assert.equal(notificationSubjectLabel("COURSE_REVIEW_REQUEST"), "课程审核申请");
+  assert.equal(notificationSourceActionLabel(resolvedReview), "查看课程审核详情");
+  assert.deepEqual(
+    resolveNotificationSource(
+      notification({
+        subjectType: "COURSE_REVIEW_REQUEST",
+        subjectId: id(5),
+        eventType: "COURSE_REVIEW_DECIDED",
+      }),
+    ),
+    { kind: "unknown" },
   );
   assert.deepEqual(resolveNotificationSource(notification({ subjectId: "not-a-uuid" })), {
     kind: "unknown",

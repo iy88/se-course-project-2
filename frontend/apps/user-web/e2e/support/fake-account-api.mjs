@@ -159,9 +159,14 @@ export function createAccountDouble({ displayName } = {}) {
 async function attachAccountRoutes(page, state, withSession) {
   await attachEntryContext(page, state);
   await attachProfileRoutes(page, state);
-  await page.route("**/api/v1/me/learning-records", (route) =>
+  await page.route(/\/api\/v1\/me\/recent-courses(?:\?.*)?$/u, (route) =>
     route.fulfill({
-      json: { courses: [], uncategorizedMaterials: [], uncategorizedQuestions: [] },
+      json: { items: [] },
+    }),
+  );
+  await page.route(/\/api\/v1\/me\/recent-browsing(?:\?.*)?$/u, (route) =>
+    route.fulfill({
+      json: { asOf: new Date().toISOString(), items: [], nextCursor: null },
     }),
   );
   await page.route("**/api/v1/notifications/unread-count", (route) => {

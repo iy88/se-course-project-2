@@ -125,6 +125,8 @@ export function useNotificationsPageController(navigateHref: (href: string) => v
     markErrorMessage: notificationMarkErrorMessage,
     subjectLabelOf: notificationSubjectLabel,
     sourceLabelOf: (notification) =>
-      notificationSourceActionLabel(resolveNotificationSource(notification)),
+      notificationSourceHref(notification) === undefined
+        ? undefined
+        : notificationSourceActionLabel(resolveNotificationSource(notification)),
   });
 }

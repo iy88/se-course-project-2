@@ -311,9 +311,14 @@ public class CoursePortsAdapter extends CourseSupport
     @Transactional(readOnly = true)
     public CourseTitles readCurrentTitles(UUID viewerAccountId, List<UUID> courseIds, List<SectionKey> sections) {
         Map<UUID, String> courses = new LinkedHashMap<>();
+        Map<UUID, String> covers = new LinkedHashMap<>();
         if (courseIds != null && !courseIds.isEmpty()) {
             for (CoursePublicRow row : repo.publishedCourses(courseIds)) {
                 courses.put(row.courseId(), row.name());
+                String cover = CourseCoverUrls.publicUrl(row.courseId(), row.coverObjectKey());
+                if (cover != null) {
+                    covers.put(row.courseId(), cover);
+                }
             }
         }
         Map<SectionKey, String> sectionTitles = new LinkedHashMap<>();
@@ -332,7 +337,7 @@ public class CoursePortsAdapter extends CourseSupport
                         .ifPresent(section -> sectionTitles.put(key, section.title));
             }
         }
-        return new CourseTitles(courses, sectionTitles);
+        return new CourseTitles(courses, sectionTitles, covers);
     }
 
     @Override

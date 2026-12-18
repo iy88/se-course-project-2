@@ -16,8 +16,8 @@ function headerNotificationLink(page) {
 test.describe("管理端站内通知", () => {
   test("本人通知列表、仅未读、标记已读与未读数刷新", async ({ page }) => {
     const server = await openNotifications(page);
-    await expect(page.locator(".notification-item")).toHaveCount(5);
-    await expect(headerNotificationLink(page)).toContainText("4");
+    await expect(page.locator(".notification-item")).toHaveCount(6);
+    await expect(headerNotificationLink(page)).toContainText("5");
     await expect(page.locator(".notification-item").first()).toContainText(
       "收到课程维护事项移交请求",
     );
@@ -25,14 +25,14 @@ test.describe("管理端站内通知", () => {
 
     await page.getByRole("button", { name: "仅看未读" }).click();
     await expect.poll(() => server.state.notificationRequests.at(-1)?.unreadOnly).toBe("true");
-    await expect(page.locator(".notification-item")).toHaveCount(4);
+    await expect(page.locator(".notification-item")).toHaveCount(5);
     await page.getByRole("button", { name: "仅看未读" }).click();
     await expect.poll(() => server.state.notificationRequests.at(-1)?.unreadOnly).toBe("false");
 
     const target = page.locator(".notification-item").filter({ hasText: "有课程维护事项等待接手" });
     await target.getByRole("button", { name: "标为已读" }).click();
     await expect(target).toHaveAttribute("data-read", "true");
-    await expect(headerNotificationLink(page)).toContainText("3");
+    await expect(headerNotificationLink(page)).toContainText("4");
     expect(server.state.notificationReadCalls).toEqual([
       { notificationId: server.notificationIds.maintenanceFallback },
     ]);
@@ -47,7 +47,7 @@ test.describe("管理端站内通知", () => {
     await expect(page.getByRole("alert")).toContainText("通知服务暂不可用");
     await page.unroute(/\/api\/v1\/notifications(?:\?.*)?$/u);
     await page.getByRole("button", { name: "重试" }).click();
-    await expect(page.locator(".notification-item")).toHaveCount(5);
+    await expect(page.locator(".notification-item")).toHaveCount(6);
   });
 });
 
@@ -93,7 +93,7 @@ test.describe("管理端通知来源", () => {
       .filter({ hasText: "收到课程维护事项移交请求" });
     await expect(retryRow).toHaveAttribute("data-read", "false");
     await expect(page.getByRole("alert")).toContainText("标为已读服务暂不可用");
-    await expect(headerNotificationLink(page)).toContainText("3");
+    await expect(headerNotificationLink(page)).toContainText("4");
     await page.getByRole("button", { name: "重试标读" }).click();
     await expect(retryRow).toHaveAttribute("data-read", "true");
     await expect(page.getByRole("alert")).toHaveCount(0);
@@ -101,7 +101,7 @@ test.describe("管理端通知来源", () => {
     expect(server.state.notificationReadCalls.at(-1)).toEqual({
       notificationId: server.notificationIds.maintenanceTransfer,
     });
-    await expect(headerNotificationLink(page)).toContainText("2");
+    await expect(headerNotificationLink(page)).toContainText("3");
 
     await retryRow.getByRole("button", { name: "查看课程维护事项" }).click();
     await expect(page).toHaveURL(

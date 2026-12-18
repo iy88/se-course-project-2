@@ -85,7 +85,8 @@
 - FB-06 transfer or assign feedback：`POST /feedbacks/{feedbackId}/assignment`
 - FB-07 list assigned or fallback feedback：`GET /feedback-inbox`
 - FB-09 accept feedback for processing：`POST /feedbacks/{feedbackId}/acceptance`
-- ST-01 read own course and material activity; I02 question lists stay empty：`GET /me/learning-records`
+- ST-01a read recent visible courses for continue learning：`GET /me/recent-courses`
+- ST-01b read recent visible browsing grouped by Shanghai day：`GET /me/recent-browsing`
 - ST-05 read aggregate statistics; I02 question count is zero：`GET /admin/statistics`
 
 - C-16 list course maintenance items：`GET /maintenance-items`

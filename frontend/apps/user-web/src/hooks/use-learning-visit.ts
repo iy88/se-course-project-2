@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { learningRecordsQueryKey } from "../learning/records";
+import { recentBrowsingQueryKey, recentCoursesQueryKey } from "../learning/records";
 import { recordLearningVisit } from "../reading/api";
 
 export type VisitReport = { courseId: string; contentId: string; sectionId?: string };
@@ -38,7 +38,8 @@ export function useLearningVisit() {
           ...(target.sectionId === undefined ? {} : { sectionId: target.sectionId }),
         });
         setState({ status: "reported" });
-        void queryClient.invalidateQueries({ queryKey: learningRecordsQueryKey });
+        void queryClient.invalidateQueries({ queryKey: recentCoursesQueryKey });
+        void queryClient.invalidateQueries({ queryKey: recentBrowsingQueryKey });
       } catch (error) {
         visit.reported = false;
         setState({ status: "failed", error });

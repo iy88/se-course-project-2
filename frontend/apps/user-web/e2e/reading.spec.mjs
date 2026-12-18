@@ -25,6 +25,39 @@ async function startReading(page) {
   return { account, reading };
 }
 
+test("the published outline numbers unnumbered titles on desktop and mobile", async ({ page }) => {
+  await startReading(page);
+  await page.route(`**${coursePath}/toc`, (route) =>
+    route.fulfill({
+      json: {
+        courseId: READING_IDS.courseId,
+        contentId: READING_IDS.contentId,
+        chapters: [
+          {
+            chapterId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000091",
+            title: "基础",
+            seq: 1,
+            sections: [
+              { sectionId: READING_IDS.sections.start, title: "准备开始", seq: 1 },
+              { sectionId: READING_IDS.sections.concept, title: "1.2 第一个概念", seq: 2 },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(coursePath);
+  await expect(toc(page).getByText("1 基础", { exact: true })).toBeVisible();
+  await expect(toc(page).getByRole("link", { name: "1.1 准备开始", exact: true })).toBeVisible();
+  await expect(toc(page).getByRole("link", { name: "1.2 第一个概念", exact: true })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "打开导航" }).click();
+  const mobileToc = toc(page.getByRole("dialog", { name: "导航" }));
+  await expect(mobileToc.getByText("1 基础", { exact: true })).toBeVisible();
+  await expect(mobileToc.getByRole("link", { name: "1.1 准备开始", exact: true })).toBeVisible();
+});
+
 test("course home renders the outline and intro, and the narrow outline is a drawer", async ({
   page,
 }) => {

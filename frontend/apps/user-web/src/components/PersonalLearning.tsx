@@ -1,54 +1,41 @@
 import { ApiError } from "@project2/api-client";
+import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import type { Identity } from "../identity";
-import { useLearningRecords } from "../hooks/use-learning-records";
 import { courseOutlineQuery } from "../hooks/use-course-reading";
-import {
-  courseSectionProgress,
-  recentCourses,
-  recentRecords,
-  resumePosition,
-  type CourseRecord,
-  type PersonalRecords,
-  type RecentRecord,
-} from "../learning/records";
+import { useRecentBrowsing, useRecentCourses } from "../hooks/use-recent-learning";
+import { browseItemKey, mergeBrowsePages } from "../learning/browsing";
+import { courseSectionProgress, type RecentCourse } from "../learning/records";
 import type { CourseOutline } from "../reading/api";
+import { BrowsePreviewItem, CourseCover, VisitTime } from "./RecentBrowsingItems";
 import { ReadingLink } from "./reading/ReadingLink";
 import "../learning/records.css";
 
-const dateFormat = new Intl.DateTimeFormat("zh-CN", {
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const PREVIEW_LIMIT = 3;
+const RECENT_COURSE_LIMIT = 4;
 
-function VisitTime({ value }: { value: string }) {
-  return <time dateTime={value}>{dateFormat.format(new Date(value))}</time>;
+function errorMessage(error: unknown) {
+  return error instanceof ApiError && error.status === 403
+    ? "当前账号无权查看学习记录。"
+    : "学习记录暂不可用，请重试。";
 }
 
-function courseCoverUrl(courseId: string) {
-  return `/api/v1/public/course-covers/${encodeURIComponent(courseId)}`;
-}
-
-function CourseCover({ courseId, title }: { courseId: string; title: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) {
-    return (
-      <span className="learning-course-cover learning-course-cover-empty" aria-hidden="true">
-        {title.slice(0, 1)}
-      </span>
-    );
-  }
+function QueryError({
+  error,
+  label,
+  onRetry,
+}: {
+  error: unknown;
+  label: string;
+  onRetry: () => void;
+}) {
   return (
-    <img
-      className="learning-course-cover"
-      src={courseCoverUrl(courseId)}
-      alt=""
-      loading="lazy"
-      onError={() => setFailed(true)}
-    />
+    <div className="learning-records-error" role="alert">
+      <p>{errorMessage(error)}</p>
+      <button type="button" className="button secondary" onClick={onRetry}>
+        {label}
+      </button>
+    </div>
   );
 }
 
@@ -56,7 +43,7 @@ function CourseSectionProgress({
   course,
   outline,
 }: {
-  course: CourseRecord;
+  course: RecentCourse;
   outline: CourseOutline;
 }) {
   const { visited, total } = courseSectionProgress(course, outline);
@@ -83,25 +70,25 @@ function CourseSectionProgress({
   );
 }
 
-function ResumeCourse({ course }: { course: CourseRecord }) {
-  const position = resumePosition(course);
+function ResumeCourse({ course }: { course: RecentCourse }) {
+  const resume = course.resumeSection;
   const outline = useQuery(courseOutlineQuery(course.courseId));
   return (
     <li className="learning-course">
       <ReadingLink
         courseId={course.courseId}
-        sectionId={position?.sectionId}
+        sectionId={resume?.sectionId}
         className="learning-course-link"
       >
-        <CourseCover courseId={course.courseId} title={course.title} />
+        <CourseCover cover={course.cover} title={course.title} />
         <div className="learning-course-body">
           <div>
             <h4>{course.title}</h4>
-            <p className="muted">{position?.title ?? (position ? "上次浏览的章节" : "课程目录")}</p>
+            <p className="muted">{resume?.title ?? "课程目录"}</p>
           </div>
           {outline.data ? <CourseSectionProgress course={course} outline={outline.data} /> : null}
           <div className="learning-course-meta">
-            <VisitTime value={position?.visitedAt ?? course.visitedAt} />
+            <VisitTime value={resume?.visitedAt ?? course.visitedAt} />
           </div>
         </div>
       </ReadingLink>
@@ -109,114 +96,99 @@ function ResumeCourse({ course }: { course: CourseRecord }) {
   );
 }
 
-function materialHref(materialId: string) {
-  const query = new URLSearchParams({ source: "DIRECT_LINK", visitId: crypto.randomUUID() });
-  return `/api/v1/materials/${encodeURIComponent(materialId)}/open?${query}`;
-}
-
-function MaterialHistoryLink({ item }: { item: RecentRecord & { materialId: string } }) {
-  const [href] = useState(() => materialHref(item.materialId));
+function RecentPreview({ browsing }: { browsing: ReturnType<typeof useRecentBrowsing> }) {
+  const previewItems = browsing.data
+    ? mergeBrowsePages(browsing.data.pages)
+        .flatMap((day) => day.items.map((item) => ({ date: day.date, item })))
+        .slice(0, PREVIEW_LIMIT)
+    : [];
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={(event) => {
-        event.currentTarget.href = materialHref(item.materialId);
-      }}
-      onAuxClick={(event) => {
-        event.currentTarget.href = materialHref(item.materialId);
-      }}
-    >
-      {item.title}
-    </a>
-  );
-}
-
-function RecentItem({ item }: { item: RecentRecord }) {
-  return (
-    <li className="learning-recent-item">
-      <span className="learning-kind">{item.kind}</span>
-      <div className="learning-recent-title">
-        {item.courseId ? (
-          <ReadingLink courseId={item.courseId} sectionId={item.sectionId}>
-            {item.title}
-          </ReadingLink>
-        ) : item.materialId ? (
-          <MaterialHistoryLink item={{ ...item, materialId: item.materialId }} />
-        ) : null}
-        {item.courseTitle ? <p className="muted">{item.courseTitle}</p> : null}
-      </div>
-      <VisitTime value={item.visitedAt} />
-    </li>
-  );
-}
-
-const recentCourseLimit = 3;
-const recentPreviewLimit = 5;
-
-function LearningHistory({ records }: { records: PersonalRecords }) {
-  const [expanded, setExpanded] = useState(false);
-  const recent = recentRecords(records);
-  if (recent.length === 0) return <p className="muted">暂无学习记录。</p>;
-  return (
-    <>
-      {records.courses.length > 0 ? (
-        <section aria-labelledby="resume-heading">
-          <h3 id="resume-heading" className="learning-resume-heading">
-            继续学习
-          </h3>
-          <ul className="learning-courses">
-            {recentCourses(records, recentCourseLimit).map((course) => (
-              <ResumeCourse key={course.courseId} course={course} />
-            ))}
-          </ul>
-        </section>
-      ) : null}
-      <section aria-labelledby="recent-heading">
-        <h3 id="recent-heading">最近浏览</h3>
+    <section aria-labelledby="recent-heading">
+      <h3 id="recent-heading">最近浏览</h3>
+      {browsing.isPending ? (
+        <p className="muted" role="status">
+          正在读取最近浏览…
+        </p>
+      ) : browsing.isError ? (
+        <QueryError
+          error={browsing.error}
+          label="重试最近浏览"
+          onRetry={() => void browsing.refetch()}
+        />
+      ) : previewItems.length === 0 ? (
+        <p className="muted">暂无学习记录。</p>
+      ) : (
         <ul className="learning-recent">
-          {(expanded ? recent : recent.slice(0, recentPreviewLimit)).map((item) => (
-            <RecentItem key={item.key} item={item} />
+          {previewItems.map(({ date, item }) => (
+            <BrowsePreviewItem key={`${date}:${browseItemKey(item)}`} item={item} />
           ))}
         </ul>
-        {recent.length > recentPreviewLimit ? (
-          <button
-            type="button"
-            className="button secondary small"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? "收起记录" : "显示全部记录"}
-          </button>
-        ) : null}
-      </section>
+      )}
+      {browsing.isSuccess ? (
+        <Link to="/recent-browsing" className="button secondary small learning-view-all">
+          显示全部记录
+        </Link>
+      ) : null}
+    </section>
+  );
+}
+
+function RecentCourses({ courses }: { courses: ReturnType<typeof useRecentCourses> }) {
+  if (courses.isPending) {
+    return (
+      <p className="muted" role="status">
+        正在读取继续学习…
+      </p>
+    );
+  }
+  if (courses.isError) {
+    return (
+      <QueryError
+        error={courses.error}
+        label="重试学习记录"
+        onRetry={() => void courses.refetch()}
+      />
+    );
+  }
+  if (courses.data.items.length === 0) {
+    return null;
+  }
+  return (
+    <section aria-labelledby="resume-heading">
+      <h3 id="resume-heading" className="learning-resume-heading">
+        继续学习
+      </h3>
+      <ul className="learning-courses">
+        {courses.data.items.slice(0, RECENT_COURSE_LIMIT).map((course) => (
+          <ResumeCourse key={course.courseId} course={course} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function LearningBody({ identity }: { identity: Identity }) {
+  const courses = useRecentCourses(identity);
+  const browsing = useRecentBrowsing(identity, PREVIEW_LIMIT);
+  if (courses.isPending && browsing.isPending) {
+    return (
+      <p className="muted" role="status">
+        正在读取学习记录…
+      </p>
+    );
+  }
+  return (
+    <>
+      <RecentCourses courses={courses} />
+      <RecentPreview browsing={browsing} />
     </>
   );
 }
 
 export function PersonalLearning({ identity }: { identity: Identity }) {
-  const records = useLearningRecords(identity);
   return (
     <section className="panel personal-learning" aria-label="我的学习">
-      {records.isPending ? (
-        <p className="muted" role="status">
-          正在读取学习记录…
-        </p>
-      ) : records.isError ? (
-        <div className="learning-records-error" role="alert">
-          <p>
-            {records.error instanceof ApiError && records.error.status === 403
-              ? "当前账号无权查看学习记录。"
-              : "学习记录暂不可用，请重试。"}
-          </p>
-          <button type="button" className="button secondary" onClick={() => void records.refetch()}>
-            重试学习记录
-          </button>
-        </div>
-      ) : (
-        <LearningHistory records={records.data} />
-      )}
+      <LearningBody identity={identity} />
     </section>
   );
 }

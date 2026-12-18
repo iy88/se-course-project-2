@@ -9,6 +9,7 @@ import {
   createRouter,
   Link,
   redirect,
+  useNavigate,
   useRouter,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
@@ -25,12 +26,14 @@ import { ApplicationsPage } from "./pages/ApplicationsPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { InviteTeacherPage } from "./pages/InviteTeacherPage";
 import { FeedbackPage } from "./pages/FeedbackPage";
+import { CourseAdminPage } from "./pages/CourseAdminPage";
 import { MaintenanceDetailPage } from "./pages/MaintenanceDetailPage";
 import { PasswordRecoveryPage } from "./pages/PasswordRecoveryPage";
 import { SignInPage } from "./pages/SignInPage";
 import {
   parseAccountSearch,
   parseApplicationSearch,
+  parseCourseAdminSearch,
   parseInvitationSearch,
   targetOf,
 } from "./search";
@@ -275,6 +278,31 @@ const maintenanceDetailRoute = createRoute({
   errorComponent: RouteFailure,
 });
 
+function CourseAdminRoute() {
+  const { reviewRequestId } = courseAdminRoute.useSearch();
+  const navigate = useNavigate();
+  return (
+    <CourseAdminPage
+      reviewRequestId={reviewRequestId}
+      onOpenRequest={(requestId) =>
+        void navigate({ to: "/courses", search: { reviewRequestId: requestId } })
+      }
+      onBack={() => void navigate({ to: "/courses", search: {} })}
+    />
+  );
+}
+
+const courseAdminRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/courses",
+  validateSearch: parseCourseAdminSearch,
+  beforeLoad: async ({ context, location }) => {
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
+  },
+  component: CourseAdminRoute,
+  errorComponent: RouteFailure,
+});
+
 const fallbackRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$",
@@ -291,6 +319,7 @@ type AdminFeaturePages = Partial<Record<(typeof adminFeaturePaths)[number], Comp
 
 function createAdminFeatureRoutes(pages: AdminFeaturePages) {
   return adminFeaturePaths.flatMap((path) => {
+    if (path === "/courses") return [];
     const Page = pages[path];
     return Page
       ? [
@@ -325,6 +354,7 @@ export function createAppRouter(queryClient: QueryClient, pages: AdminFeaturePag
     inviteTeacherRoute,
     feedbackDetailRoute,
     maintenanceDetailRoute,
+    courseAdminRoute,
     ...createAdminFeatureRoutes(pages),
     fallbackRoute,
   ]);

@@ -90,6 +90,7 @@ public class CourseReviewService extends CourseSupport {
         } catch (jakarta.persistence.PersistenceException failure) {
             throw CourseFailure.conflict("REVIEW_REQUEST_EXISTS", "An open review request already exists.");
         }
+        maintenanceWorkflow.notifyReviewSubmitted(request.id, request.submittedAt);
         return view(request, List.of());
     }
 
@@ -121,6 +122,7 @@ public class CourseReviewService extends CourseSupport {
                 .map(snapshot -> snapshot.id).orElse(null);
         repo.persist(request);
         repo.flush();
+        maintenanceWorkflow.notifyReviewSubmitted(request.id, request.submittedAt);
         return view(request, List.of());
     }
 
@@ -528,7 +530,7 @@ public class CourseReviewService extends CourseSupport {
             repo.persist(item);
             CourseMaintenanceEventEntity event = maintenanceEvent(item.id, 1, "CREATED", actor, null, null,
                     null, null, requirement, null);
-            maintenanceWorkflow.notifyQueue(item, event, item.disposition);
+            maintenanceWorkflow.notifyCreated(item, event, item.disposition);
             prechecks.add(new CourseViews.Precheck("MAINTENANCE_ITEM_CREATED",
                     "A maintenance item was created for the requested changes."));
         }

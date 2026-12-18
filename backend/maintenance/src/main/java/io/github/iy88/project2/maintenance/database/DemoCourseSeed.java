@@ -202,12 +202,15 @@ final class DemoCourseSeed {
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 1, "CREATED", "ACCOUNT", "dean",
                 null, null, null, null, requirement, null, null, rejectedAt);
         ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:1", "COURSE_POOL_AVAILABLE", rejectedAt,
-                List.of(ctx.account("field0").id(), ctx.account("field1").id(), ctx.account("field2").id()),
-                null);
+                ctx.includingAdministrators("field0", "field1", "field2"), null);
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 2, "CLAIMED", "ACCOUNT", "field0", null, "field0", null, null,
                 null, null, null, claimedAt);
+        ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:2", "COURSE_CLAIMED", claimedAt,
+                ctx.includingAdministrators("field0"), null);
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 3, "PROGRESS_UPDATED", "ACCOUNT", "field0", "field0", "field0",
                 null, null, null, progress, null, updatedAt);
+        ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:3", "COURSE_PROGRESS_UPDATED", updatedAt,
+                ctx.includingAdministrators("field0"), null);
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 4, "TRANSFER_REQUESTED", "ACCOUNT", "field0", "field0", "field0",
                 transferId, "field1", null, null, null, transferAt);
         ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:4", "COURSE_TRANSFER_REQUESTED", transferAt,
@@ -326,6 +329,7 @@ final class DemoCourseSeed {
         DemoCourseRows.insertReviewRequest(ctx, ctx.id("review-request:course3:r1"), courseId, "FIRST_PUBLISH", "OPEN", 3,
                 "field0", "TEACHER", null, null, DEFAULT_REVIEW_NOTE, false, null, submitted, null,
                 contentId, null, null, null);
+        notifyReviewSubmitted(ctx, ctx.id("review-request:course3:r1"), submitted);
         if (courseNew) {
             DemoCourseRows.updateCourseActivity(ctx, courseId, null, 0L, "NOT_PUBLISHED", null, submitted);
         }
@@ -456,9 +460,11 @@ final class DemoCourseSeed {
         DemoCourseRows.insertPublication(ctx, c2, courseId, c1, 1, digest, decided2);
         DemoCourseRows.insertCourseSearchOutbox(ctx, courseId, c2, 1, digest, c1, decided2);
         Instant offlineSubmitted = ctx.next();
-        DemoCourseRows.insertReviewRequest(ctx, ctx.id("review-request:course6:r3"), courseId, "OFFLINE", "OPEN", 4,
+        UUID r3 = ctx.id("review-request:course6:r3");
+        DemoCourseRows.insertReviewRequest(ctx, r3, courseId, "OFFLINE", "OPEN", 4,
                 "field0", "TEACHER", null, null, "新学期校门位置调整，申请暂停使用旧底图。", false, null,
                 offlineSubmitted, null, null, null, null, snapshot1);
+        notifyReviewSubmitted(ctx, r3, offlineSubmitted);
         if (courseNew) {
             DemoCourseRows.updateCourseActivity(ctx, courseId, c1, 1L, "PENDING_PUBLICATION", decided1, decided2);
         }
@@ -533,7 +539,7 @@ final class DemoCourseSeed {
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 1, "CREATED", "ACCOUNT", "dean", null, null, null, null,
                 requirement, null, null, rejectedAt);
         ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:1", "COURSE_ADMIN_FALLBACK", rejectedAt,
-                List.of(ctx.account("dean").id(), ctx.account("review").id()), null);
+                ctx.activeAdministratorIds(), null);
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 2, "ADMIN_ASSIGNED", "ACCOUNT", "dean", null, "guest", null,
                 "guest", null, null, null, assignAt);
         ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:2", "COURSE_ASSIGNED", assignAt,
@@ -569,19 +575,22 @@ final class DemoCourseSeed {
                 conclusion, t8, t8, rejected1);
         DemoCourseRows.contextInsertTransfers(ctx, itemId, key, t3, t4, t5, t6);
         ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:1", "COURSE_POOL_AVAILABLE", rejected1,
-                List.of(ctx.account("field0").id(), ctx.account("field1").id(), ctx.account("field2").id()),
-                null);
+                ctx.includingAdministrators("field0", "field1", "field2"), null);
         UUID transferA = ctx.id("maintenance-transfer:" + key + ":a");
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 1, "CREATED", "ACCOUNT", "dean", null, null, null, null,
                 rejectReason, null, null, rejected1);
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 2, "CLAIMED", "ACCOUNT", "field0", null, "field0", null, null,
                 null, null, null, t2);
+        ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:2", "COURSE_CLAIMED", t2,
+                ctx.includingAdministrators("field0"), null);
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 3, "TRANSFER_REQUESTED", "ACCOUNT", "field0", "field0", "field0",
                 transferA, "field1", null, null, null, t3);
         ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:3", "COURSE_TRANSFER_REQUESTED", t3,
                 List.of(ctx.account("field1").id()), transferA);
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 4, "TRANSFER_REJECTED", "ACCOUNT", "field1", "field0", "field0",
                 transferA, "field1", null, null, null, t4);
+        ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:4", "COURSE_TRANSFER_RESOLVED", t4,
+                ctx.includingAdministrators("field0", "field1"), null);
         UUID transferB = ctx.id("maintenance-transfer:" + key + ":b");
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 5, "TRANSFER_REQUESTED", "ACCOUNT", "field0", "field0", "field0",
                 transferB, "field2", null, null, null, t5);
@@ -589,10 +598,16 @@ final class DemoCourseSeed {
                 List.of(ctx.account("field2").id()), transferB);
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 6, "TRANSFER_ACCEPTED", "ACCOUNT", "field2", "field0", "field2",
                 transferB, "field2", null, null, null, t6);
+        ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:6", "COURSE_TRANSFER_RESOLVED", t6,
+                ctx.includingAdministrators("field0", "field2"), null);
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 7, "PROGRESS_UPDATED", "ACCOUNT", "field2", "field2", "field2",
                 null, null, null, progress, null, t7);
+        ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:7", "COURSE_PROGRESS_UPDATED", t7,
+                ctx.includingAdministrators("field2"), null);
         DemoCourseRows.insertMaintenanceEvent(ctx, itemId, 8, "COMPLETED", "ACCOUNT", "field2", "field2", null, null, null,
                 null, null, conclusion, t8);
+        ctx.notify("COURSE_MAINTENANCE_ITEM", itemId, "history:8", "COURSE_COMPLETED", t8,
+                ctx.includingAdministrators("field2"), null);
         DemoCourseRows.insertReceipt(ctx, itemId, key, 2, "field0", "CLAIM", 1, null, null, null, null, t2);
         DemoCourseRows.insertReceipt(ctx, itemId, key, 3, "field0", "REQUEST_TRANSFER", 2, ctx.account("field1").id(),
                 null, null, null, t3);
@@ -602,5 +617,10 @@ final class DemoCourseSeed {
         DemoCourseRows.insertReceipt(ctx, itemId, key, 6, "field2", "ACCEPT_TRANSFER", 5, null, transferB, null, null, t6);
         DemoCourseRows.insertReceipt(ctx, itemId, key, 7, "field2", "UPDATE_PROGRESS", 6, null, null, progress, null, t7);
         DemoCourseRows.insertReceipt(ctx, itemId, key, 8, "field2", "COMPLETE", 7, null, null, null, conclusion, t8);
+    }
+
+    private static void notifyReviewSubmitted(DemoContext ctx, UUID requestId, Instant submittedAt) {
+        ctx.notify("COURSE_REVIEW_REQUEST", requestId, "submitted", "COURSE_REVIEW_SUBMITTED", submittedAt,
+                ctx.activeAdministratorIds(), null);
     }
 }

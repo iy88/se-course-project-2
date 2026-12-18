@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -124,6 +125,27 @@ class NotificationRegistrationServiceTest {
                 Set.of(RECIPIENT_A), null))))
                 .isInstanceOf(IllegalArgumentException.class);
         verify(repository, never()).insertIntent(any(), any(), any());
+    }
+
+    @Test
+    void duplicateCourseReviewSubmissionRegistrationKeepsOneIntentAndOutbox() {
+        when(repository.insertIntent(any(), any(), any())).thenReturn(true, false);
+        NotificationOutboxEntity stored = existing(NotificationEvents.COURSE_REVIEW_SUBMITTED,
+                NOW.truncatedTo(java.time.temporal.ChronoUnit.MICROS), null);
+        when(repository.findBySourceKey(NotificationEvents.COURSE_REVIEW_REQUEST, SUBJECT, "submitted"))
+                .thenReturn(Optional.of(stored));
+        when(repository.recipientIds(stored.id())).thenReturn(List.of(RECIPIENT_A, RECIPIENT_B));
+        NotificationIntent intent = new NotificationIntent(NotificationEvents.COURSE_REVIEW_REQUEST, SUBJECT,
+                "submitted", NotificationEvents.COURSE_REVIEW_SUBMITTED, NOW,
+                Set.of(RECIPIENT_B, RECIPIENT_A), null);
+
+        runInTransaction(() -> {
+            service.register(intent);
+            service.register(intent);
+        });
+
+        verify(repository, times(2)).insertIntent(any(), any(), any());
+        verify(outbox, times(1)).persist(any());
     }
 
     private static NotificationOutboxEntity existing(String eventType, Instant occurredAt, UUID transferId) {

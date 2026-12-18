@@ -1,6 +1,8 @@
 package io.github.iy88.project2.statistics;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -16,6 +18,10 @@ import org.springframework.stereotype.Repository;
 @Repository
 class LearningRepository {
     private final EntityManager em;
+
+    record RecentCourseCandidate(UUID courseId, Instant lastAt) { }
+
+    record RecentBrowsingCandidate(UUID id, Instant lastAt) { }
 
     LearningRepository(EntityManager em) {
         this.em = em;
@@ -204,20 +210,128 @@ class LearningRepository {
                 .getResultList();
     }
 
-    List<Object[]> ownCourseSections(UUID accountId, Instant from, Instant to) {
+    // UNION/keyset grouping of the two fact tables by Shanghai day exceeds JPQL; identifiers stay opaque.
+    List<RecentCourseCandidate> recentCourseCandidates(UUID accountId, Instant asOf, Instant afterAt,
+            UUID afterCourseId, int limit) {
+        var sql = new StringBuilder("""
+                SELECT c.course_id, c.max_at
+                FROM (
+                    SELECT f.course_id, MAX(f.occurred_at) AS max_at
+                    FROM (
+                        SELECT course_id, occurred_at FROM public.learning_visit
+                        WHERE account_id = :accountId AND occurred_at <= :asOf
+                        UNION ALL
+                        SELECT course_id, occurred_at FROM public.material_open_projection
+                        WHERE account_id = :accountId AND course_id IS NOT NULL AND occurred_at <= :asOf
+                    ) f
+                    GROUP BY f.course_id
+                ) c
+                """);
+        if (afterAt != null) {
+            sql.append(" WHERE c.max_at < :afterAt OR (c.max_at = :afterAt AND c.course_id > :afterCourseId)");
+        }
+        sql.append(" ORDER BY c.max_at DESC, c.course_id ASC LIMIT :limit");
+        var query = em.createNativeQuery(sql.toString()).setParameter("accountId", accountId)
+                .setParameter("asOf", asOf).setParameter("limit", limit);
+        if (afterAt != null) {
+            query.setParameter("afterAt", afterAt).setParameter("afterCourseId", afterCourseId);
+        }
+        List<RecentCourseCandidate> result = new ArrayList<>();
+        for (Object rowValue : query.getResultList()) {
+            Object[] row = (Object[]) rowValue;
+            result.add(new RecentCourseCandidate((UUID) row[0], instant(row[1])));
+        }
+        return result;
+    }
+
+    List<RecentBrowsingCandidate> recentBrowsingCandidates(UUID accountId, Instant dayFrom, Instant dayTo,
+            Instant asOf, Instant afterAt, UUID afterId, int limit) {
+        var sql = new StringBuilder("""
+                SELECT c.course_id, c.max_at
+                FROM (
+                    SELECT f.course_id, MAX(f.occurred_at) AS max_at
+                    FROM (
+                        SELECT course_id, occurred_at FROM public.learning_visit
+                        WHERE account_id = :accountId AND occurred_at >= :dayFrom AND occurred_at < :dayTo
+                          AND occurred_at <= :asOf
+                        UNION ALL
+                        SELECT course_id, occurred_at FROM public.material_open_projection
+                        WHERE account_id = :accountId AND course_id IS NOT NULL
+                          AND occurred_at >= :dayFrom AND occurred_at < :dayTo AND occurred_at <= :asOf
+                    ) f
+                    GROUP BY f.course_id
+                ) c
+                """);
+        if (afterAt != null) {
+            sql.append(" WHERE c.max_at < :afterAt OR (c.max_at = :afterAt AND c.course_id > :afterId)");
+        }
+        sql.append(" ORDER BY c.max_at DESC, c.course_id ASC LIMIT :limit");
+        var query = em.createNativeQuery(sql.toString()).setParameter("accountId", accountId)
+                .setParameter("dayFrom", dayFrom).setParameter("dayTo", dayTo).setParameter("asOf", asOf)
+                .setParameter("limit", limit);
+        if (afterAt != null) {
+            query.setParameter("afterAt", afterAt).setParameter("afterId", afterId);
+        }
+        List<RecentBrowsingCandidate> result = new ArrayList<>();
+        for (Object rowValue : query.getResultList()) {
+            Object[] row = (Object[]) rowValue;
+            result.add(new RecentBrowsingCandidate((UUID) row[0], instant(row[1])));
+        }
+        return result;
+    }
+
+    List<Object[]> recentLearningFacts(UUID accountId, Collection<UUID> courseIds, Instant from, Instant to,
+            Instant asOf) {
+        if (courseIds.isEmpty()) {
+            return List.of();
+        }
         return em.createQuery("SELECT v.courseId, v.sectionId, MAX(v.occurredAt) FROM LearningVisitEntity v"
-                + " WHERE v.accountId = :accountId AND v.occurredAt >= :from AND v.occurredAt < :to"
+                + " WHERE v.accountId = :accountId AND v.courseId IN :courseIds"
+                + " AND v.occurredAt >= :from AND v.occurredAt < :to AND v.occurredAt <= :asOf"
                 + " GROUP BY v.courseId, v.sectionId", Object[].class)
-                .setParameter("accountId", accountId).setParameter("from", from).setParameter("to", to)
+                .setParameter("accountId", accountId).setParameter("courseIds", courseIds)
+                .setParameter("from", from).setParameter("to", to).setParameter("asOf", asOf)
                 .getResultList();
     }
 
-    List<Object[]> ownMaterialOpens(UUID accountId, Instant from, Instant to) {
-        return em.createQuery("SELECT m.materialId, m.courseId, m.sectionId, m.source, MAX(m.occurredAt)"
-                + " FROM MaterialOpenEntity m WHERE m.accountId = :accountId"
-                + " AND m.occurredAt >= :from AND m.occurredAt < :to"
-                + " GROUP BY m.materialId, m.courseId, m.sectionId, m.source", Object[].class)
-                .setParameter("accountId", accountId).setParameter("from", from).setParameter("to", to)
+    List<Object[]> recentCourseMaterialFacts(UUID accountId, Collection<UUID> courseIds, Instant from, Instant to,
+            Instant asOf) {
+        if (courseIds.isEmpty()) {
+            return List.of();
+        }
+        return em.createQuery("SELECT m.courseId, m.materialId, m.sectionId, MAX(m.occurredAt)"
+                + " FROM MaterialOpenEntity m WHERE m.accountId = :accountId AND m.courseId IN :courseIds"
+                + " AND m.occurredAt >= :from AND m.occurredAt < :to AND m.occurredAt <= :asOf"
+                + " GROUP BY m.courseId, m.materialId, m.sectionId", Object[].class)
+                .setParameter("accountId", accountId).setParameter("courseIds", courseIds)
+                .setParameter("from", from).setParameter("to", to).setParameter("asOf", asOf)
                 .getResultList();
+    }
+
+    List<Object[]> recentBrowsingCourseMaterialFacts(UUID accountId, Collection<UUID> courseIds, Instant from,
+            Instant to, Instant asOf) {
+        if (courseIds.isEmpty()) {
+            return List.of();
+        }
+        return em.createQuery("SELECT m.courseId, m.materialId, MAX(m.occurredAt) FROM MaterialOpenEntity m"
+                + " WHERE m.accountId = :accountId AND m.courseId IN :courseIds"
+                + " AND m.occurredAt >= :from AND m.occurredAt < :to AND m.occurredAt <= :asOf"
+                + " GROUP BY m.courseId, m.materialId", Object[].class)
+                .setParameter("accountId", accountId).setParameter("courseIds", courseIds)
+                .setParameter("from", from).setParameter("to", to).setParameter("asOf", asOf)
+                .getResultList();
+    }
+
+    private static Instant instant(Object value) {
+        if (value instanceof Instant instant) {
+            return instant;
+        }
+        if (value instanceof OffsetDateTime offset) {
+            return offset.toInstant();
+        }
+        if (value instanceof java.sql.Timestamp timestamp) {
+            return timestamp.toInstant();
+        }
+        throw new IllegalStateException("Unexpected timestamp value.");
     }
 }

@@ -126,10 +126,9 @@ final class DemoSeedConfiguration {
     }
 
     @Bean
-    NotificationRegistration notificationRegistration() {
-        return intent -> {
-            throw new IllegalStateException("The demo seed does not emit notifications");
-        };
+    NotificationRegistration notificationRegistration(DemoContext context) {
+        return intent -> context.notify(intent.subjectType(), intent.subjectId(), intent.eventKey(),
+                intent.eventType(), intent.occurredAt(), intent.recipientIds(), intent.transferId());
     }
 
     @Bean

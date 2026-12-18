@@ -154,7 +154,12 @@ class CourseMaintenanceWorkflowTest {
         assertThat(item.assigneeId).isEqualTo(assignee);
         assertThat(transfer.status).isEqualTo("AUTO_CLOSED");
         assertThat(transfer.closeReason).isEqualTo("TARGET_INELIGIBLE");
-        verify(notifications, never()).register(any());
+        ArgumentCaptor<NotificationIntent> intentCaptor = ArgumentCaptor.forClass(NotificationIntent.class);
+        verify(notifications).register(intentCaptor.capture());
+        assertThat(intentCaptor.getValue().eventType()).isEqualTo(NotificationEvents.COURSE_TRANSFER_RESOLVED);
+        assertThat(intentCaptor.getValue().eventKey()).isEqualTo("history:2");
+        assertThat(intentCaptor.getValue().recipientIds()).containsExactly(assignee);
+        assertThat(intentCaptor.getValue().transferId()).isNull();
     }
 
     @Test

@@ -2239,34 +2239,28 @@
         "x-iteration": "I02"
       }
     },
-    "/me/learning-records": {
+    "/me/recent-browsing": {
       "get": {
-        "operationId": "getOwnLearningRecords",
-        "summary": "ST-01 read own course and material activity; I02 question lists stay empty",
+        "operationId": "getRecentBrowsing",
+        "summary": "Recent visible browsing grouped by Asia/Shanghai natural day",
         "security": [
           {
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
-            "name": "from",
+            "name": "cursor",
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "maxLength": 512
             },
             "required": false
           },
           {
-            "in": "query",
-            "name": "to",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            },
-            "required": false
+            "$ref": "#/components/parameters/PageItemLimit"
           }
         ],
         "responses": {
@@ -2280,13 +2274,49 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PersonalLearningRecords"
+                  "$ref": "#/components/schemas/RecentBrowsingPage"
                 }
               }
             }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/me/recent-courses": {
+      "get": {
+        "operationId": "getRecentCourses",
+        "summary": "Recent visible courses for continue learning",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentCourses"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -9557,18 +9587,21 @@
             "format": "uuid"
           },
           "subjectType": {
-            "type": "string"
+            "type": "string",
+            "description": "Opaque subject type. Known values: COURSE_MAINTENANCE_ITEM, COURSE_REVIEW_REQUEST, FEEDBACK."
           },
           "subjectId": {
             "type": "string",
             "format": "uuid"
           },
           "eventType": {
-            "type": "string"
+            "type": "string",
+            "description": "Opaque event type. Known values: COURSE_REVIEW_SUBMITTED, COURSE_POOL_AVAILABLE, COURSE_ADMIN_FALLBACK, COURSE_TRANSFER_REQUESTED, COURSE_ASSIGNED, COURSE_CLAIMED, COURSE_TRANSFER_RESOLVED, COURSE_PROGRESS_UPDATED, COURSE_COMPLETED, FEEDBACK_ADMIN_FALLBACK, FEEDBACK_DISPUTED, FEEDBACK_TRANSFER_REQUESTED, FEEDBACK_ASSIGNED, FEEDBACK_REPLIED."
           },
           "transferId": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "Original transfer request ID for COURSE_TRANSFER_REQUESTED only; omitted for all other events."
           },
           "summary": {
             "type": "string"
@@ -11773,93 +11806,23 @@
         ],
         "additionalProperties": false
       },
-      "PersonalSectionVisit": {
+      "RecentCourses": {
         "type": "object",
         "properties": {
-          "sectionId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "title": {
-            "type": "string"
-          },
-          "visitedAt": {
-            "type": "string",
-            "format": "date-time"
+          "items": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/components/schemas/RecentCourse"
+            }
           }
         },
         "required": [
-          "sectionId",
-          "title",
-          "visitedAt"
+          "items"
         ],
         "additionalProperties": false
       },
-      "PersonalMaterialVisit": {
-        "type": "object",
-        "properties": {
-          "materialId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "title": {
-            "type": "string"
-          },
-          "sectionId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "visitedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "materialId",
-          "title",
-          "sectionId",
-          "visitedAt"
-        ],
-        "additionalProperties": false
-      },
-      "PersonalUncategorizedMaterialVisit": {
-        "type": "object",
-        "properties": {
-          "materialId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "title": {
-            "type": "string"
-          },
-          "visitedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "PUBLIC_LINK",
-              "UNKNOWN"
-            ]
-          }
-        },
-        "required": [
-          "materialId",
-          "title",
-          "visitedAt",
-          "source"
-        ],
-        "additionalProperties": false
-      },
-      "PersonalCourseVisit": {
+      "RecentCourse": {
         "type": "object",
         "properties": {
           "courseId": {
@@ -11869,51 +11832,234 @@
           "title": {
             "type": "string"
           },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "visitedAt": {
             "type": "string",
             "format": "date-time"
           },
-          "sections": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PersonalSectionVisit"
-            }
+          "resumeSection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecentResumeSection"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
-          "materials": {
+          "visitedSectionIds": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PersonalMaterialVisit"
+              "type": "string",
+              "format": "uuid"
             }
           }
         },
         "required": [
           "courseId",
           "title",
+          "cover",
           "visitedAt",
-          "sections",
-          "materials"
+          "resumeSection",
+          "visitedSectionIds"
         ],
         "additionalProperties": false
       },
-      "PersonalLearningRecords": {
+      "RecentResumeSection": {
         "type": "object",
         "properties": {
-          "courses": {
+          "sectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "visitedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "sectionId",
+          "title",
+          "visitedAt"
+        ],
+        "additionalProperties": false
+      },
+      "RecentBrowsingPage": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PersonalCourseVisit"
+              "$ref": "#/components/schemas/BrowseDay"
             }
           },
-          "uncategorizedMaterials": {
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "asOf",
+          "items",
+          "nextCursor"
+        ],
+        "additionalProperties": false
+      },
+      "BrowseDay": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "period": {
+            "$ref": "#/components/schemas/BrowsePeriod"
+          },
+          "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PersonalUncategorizedMaterialVisit"
+              "$ref": "#/components/schemas/BrowseCourseItem"
             }
           }
         },
         "required": [
-          "courses",
-          "uncategorizedMaterials"
+          "date",
+          "period",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "BrowsePeriod": {
+        "type": "string",
+        "enum": [
+          "TODAY",
+          "YESTERDAY",
+          "LAST_WEEK"
+        ]
+      },
+      "BrowseCourseItem": {
+        "type": "object",
+        "properties": {
+          "itemType": {
+            "type": "string",
+            "const": "COURSE"
+          },
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visitedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrowseSectionVisit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrowseMaterialVisit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "itemType",
+          "courseId",
+          "title",
+          "cover",
+          "visitedAt",
+          "section",
+          "material"
+        ],
+        "additionalProperties": false
+      },
+      "BrowseSectionVisit": {
+        "type": "object",
+        "properties": {
+          "sectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "visitedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "sectionId",
+          "title",
+          "visitedAt"
+        ],
+        "additionalProperties": false
+      },
+      "BrowseMaterialVisit": {
+        "type": "object",
+        "properties": {
+          "materialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "visitedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "materialId",
+          "title",
+          "visitedAt"
         ],
         "additionalProperties": false
       },

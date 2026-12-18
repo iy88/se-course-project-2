@@ -3,9 +3,12 @@ package io.github.iy88.project2.notification.runtime;
 import static io.github.iy88.project2.notification.runtime.NotificationDatabaseFixture.withIsolatedDatabase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.GetResponse;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.core.async.consumer.ConsumerReceiptStore;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
@@ -14,7 +17,6 @@ import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.core.security.access.AccessLevel;
-import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.course.CourseAuthoringService;
 import io.github.iy88.project2.course.CourseFailure;
 import io.github.iy88.project2.course.CourseMaintenanceService;
@@ -125,6 +127,7 @@ class NotificationRabbitDeliveryIT {
         var reviews = session.context().getBean(CourseReviewService.class);
         var maintenance = session.context().getBean(CourseMaintenanceService.class);
         var sharedReview = submittedReview(authoring, reviews, actor(people.teacherA(), false), "共享池课程");
+        assertReviewSubmitted(session, epoch, sharedReview.requestId(), people);
         authoring.changeMaintainers(actor(people.adminA(), true), sharedReview.courseId(),
                 new CourseAuthoringService.MaintainerRequest(List.of(people.teacherB()), List.of()));
         var rejected = reviews.decide(actor(people.adminA(), true), sharedReview.requestId(),
@@ -137,14 +140,30 @@ class NotificationRabbitDeliveryIT {
         assertDelivered(jdbc, session.channel(), session.probe(), epoch, new ExpectedNotification(
                 NotificationEvents.COURSE_MAINTENANCE_ITEM, itemId, "history:1",
                 NotificationEvents.COURSE_POOL_AVAILABLE, null,
-                Set.of(people.teacherA(), people.teacherB()), "有课程维护事项等待接手"));
+                Set.of(people.teacherA(), people.teacherB(), people.adminA(), people.adminB()),
+                "有课程维护事项等待接手"));
         verifyMaintenanceLifecycle(session, epoch, maintenance, itemId, people);
         verifyAdministratorFallbackReview(session, epoch, authoring, reviews, maintenance, people);
-        assertThat(count(jdbc, "SELECT count(*) FROM public.notification_outbox")).isEqualTo(5);
-        assertThat(count(jdbc, "SELECT count(*) FROM public.notification")).isEqualTo(7);
+        assertThat(count(jdbc, "SELECT count(*) FROM public.notification_outbox")).isEqualTo(12);
+        assertThat(count(jdbc, "SELECT count(*) FROM public.notification")).isEqualTo(30);
         assertThat(count(jdbc, """
                 SELECT count(*) FROM public.async_outbox WHERE publish_state = 'CONFIRMED'
-                """)).isEqualTo(5);
+                """)).isEqualTo(12);
+    }
+
+    private static void assertReviewSubmitted(MessagingSession session, UUID epoch, UUID requestId,
+            CoursePeople people) throws Exception {
+        assertDelivered(session.jdbc(), session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.COURSE_REVIEW_REQUEST, requestId, "submitted",
+                NotificationEvents.COURSE_REVIEW_SUBMITTED, null, Set.of(people.adminA(), people.adminB()),
+                "有新的课程审核申请等待审核"));
+    }
+
+    private static void assertItemChange(MessagingSession session, UUID epoch, UUID itemId, int sequence,
+            String event, Set<UUID> recipients, String summary) throws Exception {
+        assertDelivered(session.jdbc(), session.channel(), session.probe(), epoch, new ExpectedNotification(
+                NotificationEvents.COURSE_MAINTENANCE_ITEM, itemId, "history:" + sequence, event,
+                null, recipients, summary));
     }
 
     private static void verifyMaintenanceLifecycle(MessagingSession session, UUID epoch,
@@ -155,6 +174,8 @@ class NotificationRabbitDeliveryIT {
         var claimed = maintenance.act(actorA, itemId, action("CLAIM", 1, null, null, null, null));
         assertThat(claimed.revision()).isEqualTo(2);
         assertThat(claimed.assignee().accountId()).isEqualTo(people.teacherA());
+        assertItemChange(session, epoch, itemId, 2, NotificationEvents.COURSE_CLAIMED,
+                Set.of(people.adminA(), people.adminB(), people.teacherA()), "有课程维护事项已被接手");
         var firstRequest = action("REQUEST_TRANSFER", 2, people.teacherB(), null, null, null);
         var firstTransfer = maintenance.act(actorA, itemId, "request-first-transfer", firstRequest);
         UUID firstTransferId = firstTransfer.pendingTransfer().transferId();
@@ -163,6 +184,9 @@ class NotificationRabbitDeliveryIT {
                 NotificationEvents.COURSE_TRANSFER_REQUESTED, firstTransferId, Set.of(people.teacherB()),
                 "收到课程维护事项移交请求"));
         maintenance.act(actorA, itemId, action("WITHDRAW_TRANSFER", 3, null, firstTransferId, null, null));
+        var transferParticipants = Set.of(people.adminA(), people.adminB(), people.teacherA(), people.teacherB());
+        assertItemChange(session, epoch, itemId, 4, NotificationEvents.COURSE_TRANSFER_RESOLVED,
+                transferParticipants, "课程维护事项移交已有结果");
         var secondTransfer = maintenance.act(actorA, itemId,
                 action("REQUEST_TRANSFER", 4, people.teacherB(), null, null, null));
         UUID secondTransferId = secondTransfer.pendingTransfer().transferId();
@@ -186,12 +210,19 @@ class NotificationRabbitDeliveryIT {
         assertThat(unchanged.assignee().accountId()).isEqualTo(people.teacherA());
         assertThat(unchanged.pendingTransfer().transferId()).isEqualTo(secondTransferId);
         maintenance.act(actorB, itemId, action("ACCEPT_TRANSFER", 5, null, secondTransferId, null, null));
+        assertItemChange(session, epoch, itemId, 6, NotificationEvents.COURSE_TRANSFER_RESOLVED,
+                transferParticipants, "课程维护事项移交已有结果");
         maintenance.act(actorB, itemId, action("UPDATE_PROGRESS", 6, null, null, "已按审核意见修改", null));
+        var responsibility = Set.of(people.adminA(), people.adminB(), people.teacherB());
+        assertItemChange(session, epoch, itemId, 7, NotificationEvents.COURSE_PROGRESS_UPDATED,
+                responsibility, "课程维护事项进展已更新");
         var completed = maintenance.act(actorB, itemId,
                 action("COMPLETE", 7, null, null, null, "修改完成"));
         assertThat(completed.status()).isEqualTo("CLOSED");
         assertThat(completed.conclusion()).isEqualTo("修改完成");
         assertThat(completed.closedAt()).isNotNull();
+        assertItemChange(session, epoch, itemId, 8, NotificationEvents.COURSE_COMPLETED,
+                responsibility, "课程维护事项已办结");
         var closed = maintenance.list(actorA, "CLOSED", null, 1, 20);
         assertThat(closed.total()).isEqualTo(1);
         assertThat(closed.items()).extracting(CourseViews.MaintenanceItem::itemId).containsExactly(itemId);
@@ -219,6 +250,7 @@ class NotificationRabbitDeliveryIT {
             CoursePeople people) throws Exception {
         var jdbc = session.jdbc();
         var fallbackReview = submittedReview(authoring, reviews, actor(people.teacherA(), false), "兜底课程");
+        assertReviewSubmitted(session, epoch, fallbackReview.requestId(), people);
         authoring.changeMaintainers(actor(people.adminA(), true), fallbackReview.courseId(),
                 new CourseAuthoringService.MaintainerRequest(List.of(), List.of(people.teacherA())));
         verifyReviewRollback(session, reviews, fallbackReview.requestId(), people.adminA());
@@ -794,8 +826,9 @@ class NotificationRabbitDeliveryIT {
         var context = new AnnotationConfigApplicationContext();
         context.registerBean(DataSource.class, () -> source);
         context.registerBean(NotificationAccountFixture.class, () -> accounts);
-        context.registerBean(FeedbackPorts.TargetEvidence.class, () -> evidence);
-        context.registerBean(FeedbackPorts.MaterialRevisions.class, () -> evidence);
+        context.registerBean(MaterialPorts.class, () -> mock(MaterialPorts.class));
+        context.registerBean(PublicationPort.class, () -> mock(PublicationPort.class));
+        context.registerBean(NotificationEvidenceFixture.class, () -> evidence);
         context.register(NotificationItConfiguration.class, BusinessItConfiguration.class);
         context.refresh();
         return context;
@@ -880,7 +913,8 @@ class NotificationRabbitDeliveryIT {
             excludeFilters = {
                 @ComponentScan.Filter(type = FilterType.ANNOTATION, classes = Configuration.class),
                 @ComponentScan.Filter(type = FilterType.REGEX,
-                        pattern = "io[.]github[.]iy88[.]project2[.](course[.](CoursePortsAdapter|web[.].*"
+                        pattern = "io[.]github[.]iy88[.]project2[.](course[.](CoursePortsAdapter|CourseCoverService"
+                                + "|CoursePublicationService|web[.].*"
                                 + "|publication[.].*)|feedback[.]web[.].*)")
             })
     static class BusinessItConfiguration {

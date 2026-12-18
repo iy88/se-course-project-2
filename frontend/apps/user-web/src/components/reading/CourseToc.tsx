@@ -8,15 +8,22 @@ type ListProps = {
   onNavigate?: () => void;
 };
 
+function numberedTitle(title: string, number: string) {
+  const existing = title.match(/^(?:第\s*(\d+)\s*章|(\d+(?:\.\d+)*)(?=\s|[、：:.)）]|$))/u);
+  return (existing?.[1] ?? existing?.[2]) === number ? title : `${number} ${title}`;
+}
+
 /** Chapter and section links shared by the sidebar column and the mobile drawer. */
 export function CourseTocList({ courseId, outline, currentSectionId, onNavigate }: ListProps) {
   return (
     <ol className="reading-toc-chapters">
-      {outline.chapters.map((chapter) => (
+      {outline.chapters.map((chapter, chapterIndex) => (
         <li key={chapter.chapterId}>
-          <p className="reading-toc-chapter">{chapter.title}</p>
+          <p className="reading-toc-chapter">
+            {numberedTitle(chapter.title, String(chapterIndex + 1))}
+          </p>
           <ul>
-            {chapter.sections.map((section) => {
+            {chapter.sections.map((section, sectionIndex) => {
               const current = section.sectionId === currentSectionId;
               return (
                 <li key={section.sectionId}>
@@ -27,7 +34,7 @@ export function CourseTocList({ courseId, outline, currentSectionId, onNavigate 
                     ariaCurrent={current ? "page" : undefined}
                     onNavigate={onNavigate}
                   >
-                    {section.title}
+                    {numberedTitle(section.title, `${chapterIndex + 1}.${sectionIndex + 1}`)}
                   </ReadingLink>
                 </li>
               );

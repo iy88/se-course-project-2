@@ -551,15 +551,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/me/learning-records": {
+    "/me/recent-browsing": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** ST-01 read own course and material activity; I02 question lists stay empty */
-        get: operations["getOwnLearningRecords"];
+        /** Recent visible browsing grouped by Asia/Shanghai natural day */
+        get: operations["getRecentBrowsing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/recent-courses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent visible courses for continue learning */
+        get: operations["getRecentCourses"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2071,11 +2088,16 @@ export interface components {
         SiteNotification: {
             /** Format: uuid */
             notificationId: string;
+            /** @description Opaque subject type. Known values: COURSE_MAINTENANCE_ITEM, COURSE_REVIEW_REQUEST, FEEDBACK. */
             subjectType: string;
             /** Format: uuid */
             subjectId: string;
+            /** @description Opaque event type. Known values: COURSE_REVIEW_SUBMITTED, COURSE_POOL_AVAILABLE, COURSE_ADMIN_FALLBACK, COURSE_TRANSFER_REQUESTED, COURSE_ASSIGNED, COURSE_CLAIMED, COURSE_TRANSFER_RESOLVED, COURSE_PROGRESS_UPDATED, COURSE_COMPLETED, FEEDBACK_ADMIN_FALLBACK, FEEDBACK_DISPUTED, FEEDBACK_TRANSFER_REQUESTED, FEEDBACK_ASSIGNED, FEEDBACK_REPLIED. */
             eventType: string;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Original transfer request ID for COURSE_TRANSFER_REQUESTED only; omitted for all other events.
+             */
             transferId?: string;
             summary: string;
             /** Format: date-time */
@@ -2557,42 +2579,65 @@ export interface components {
             /** Format: date-time */
             acceptedAt: string;
         };
-        PersonalSectionVisit: {
+        RecentCourses: {
+            items: components["schemas"]["RecentCourse"][];
+        };
+        RecentCourse: {
+            /** Format: uuid */
+            courseId: string;
+            title: string;
+            cover: string | null;
+            /** Format: date-time */
+            visitedAt: string;
+            resumeSection: components["schemas"]["RecentResumeSection"] | null;
+            visitedSectionIds: string[];
+        };
+        RecentResumeSection: {
             /** Format: uuid */
             sectionId: string;
             title: string;
             /** Format: date-time */
             visitedAt: string;
         };
-        PersonalMaterialVisit: {
-            /** Format: uuid */
-            materialId: string;
-            title: string;
-            sectionId: string | null;
+        RecentBrowsingPage: {
             /** Format: date-time */
-            visitedAt: string;
+            asOf: string;
+            items: components["schemas"]["BrowseDay"][];
+            nextCursor: string | null;
         };
-        PersonalUncategorizedMaterialVisit: {
-            /** Format: uuid */
-            materialId: string;
-            title: string;
-            /** Format: date-time */
-            visitedAt: string;
-            /** @enum {string} */
-            source: "PUBLIC_LINK" | "UNKNOWN";
+        BrowseDay: {
+            /** Format: date */
+            date: string;
+            period: components["schemas"]["BrowsePeriod"];
+            items: components["schemas"]["BrowseCourseItem"][];
         };
-        PersonalCourseVisit: {
+        /** @enum {string} */
+        BrowsePeriod: "TODAY" | "YESTERDAY" | "LAST_WEEK";
+        BrowseCourseItem: {
+            /** @constant */
+            itemType: "COURSE";
             /** Format: uuid */
             courseId: string;
             title: string;
+            cover: string | null;
             /** Format: date-time */
             visitedAt: string;
-            sections: components["schemas"]["PersonalSectionVisit"][];
-            materials: components["schemas"]["PersonalMaterialVisit"][];
+            section: components["schemas"]["BrowseSectionVisit"] | null;
+            material: components["schemas"]["BrowseMaterialVisit"] | null;
         };
-        PersonalLearningRecords: {
-            courses: components["schemas"]["PersonalCourseVisit"][];
-            uncategorizedMaterials: components["schemas"]["PersonalUncategorizedMaterialVisit"][];
+        BrowseSectionVisit: {
+            /** Format: uuid */
+            sectionId: string;
+            title: string;
+            /** Format: date-time */
+            visitedAt: string;
+        };
+        BrowseMaterialVisit: {
+            /** Format: uuid */
+            materialId: string;
+            title: string;
+            /** Format: date-time */
+            visitedAt: string;
         };
         AdminLearningStatistics: {
             activeStudents: number;
@@ -5003,11 +5048,12 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
-    getOwnLearningRecords: {
+    getRecentBrowsing: {
         parameters: {
             query?: {
-                from?: string;
-                to?: string;
+                cursor?: string;
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                limit?: components["parameters"]["PageItemLimit"];
             };
             header?: never;
             path?: never;
@@ -5022,10 +5068,33 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PersonalLearningRecords"];
+                    "application/json": components["schemas"]["RecentBrowsingPage"];
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getRecentCourses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentCourses"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             503: components["responses"]["Unavailable"];
         };

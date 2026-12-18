@@ -21,9 +21,14 @@ import io.github.iy88.project2.modelusage.ModelUsageController;
 import io.github.iy88.project2.modelusage.ModelUsageQueries;
 import io.github.iy88.project2.statistics.CourseStudentCounts;
 import io.github.iy88.project2.statistics.LearningVisits;
-import io.github.iy88.project2.statistics.PersonalLearningRecords;
+import io.github.iy88.project2.statistics.LearningViews;
+import io.github.iy88.project2.statistics.RecentBrowsing;
+import io.github.iy88.project2.statistics.RecentCourses;
 
 import jakarta.servlet.http.Cookie;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -40,6 +45,8 @@ class LearningHttpTest {
     private final SessionAccess sessions = mock(SessionAccess.class);
     private final LearningVisits visits = mock(LearningVisits.class);
     private final CourseStudentCounts counts = mock(CourseStudentCounts.class);
+    private final RecentCourses recentCourses = mock(RecentCourses.class);
+    private final RecentBrowsing recentBrowsing = mock(RecentBrowsing.class);
     private MockMvc mvc;
 
     @BeforeEach
@@ -48,7 +55,8 @@ class LearningHttpTest {
         beans.addBean("sessions", sessions);
         ModelUsageQueries queries = new ModelUsageQueries(mock(ModelUsagePort.class),
                 mock(ModelUsagePort.DailyAnalytics.class), new PaginationLimits(100));
-        mvc = MockMvcBuilders.standaloneSetup(new LearningController(visits, counts, mock(PersonalLearningRecords.class)),
+        mvc = MockMvcBuilders.standaloneSetup(new LearningController(visits, counts, recentCourses, recentBrowsing,
+                        new PaginationLimits(100)),
                         new ModelUsageController(queries))
                 .setControllerAdvice(new LearningErrorAdvice(), new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
@@ -176,6 +184,47 @@ class LearningHttpTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         verifyNoInteractions(analytics);
+    }
+
+    @Test
+    void recentCoursesAndBrowsingAreSessionOnlyAndKeepTheirContracts() throws Exception {
+        UUID course = UUID.fromString("00000000-0000-4000-8000-000000000101");
+        Instant now = Instant.parse("2026-12-17T04:00:00Z");
+        when(recentCourses.read(any())).thenReturn(new LearningViews.RecentCourses(List.of(
+                new LearningViews.RecentCourse(course, "Data structures", "/api/v1/public/course-covers/" + course,
+                        now, new LearningViews.RecentResumeSection(UUID.randomUUID(), "Section", now),
+                        List.of(UUID.randomUUID())))));
+        when(recentBrowsing.read(any(), any(Integer.class), any())).thenReturn(new LearningViews.RecentBrowsing(
+                now, List.of(new LearningViews.BrowseDay(LocalDate.parse("2026-12-17"),
+                        LearningViews.BrowsePeriod.TODAY,
+                        List.of(new LearningViews.BrowseCourseItem(course, "Data structures", null, now, null,
+                                new LearningViews.BrowseMaterialVisit(UUID.randomUUID(), "Material", now))))),
+                "next-cursor"));
+
+        mvc.perform(get("/api/v1/me/recent-courses")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/me/recent-browsing")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/me/recent-courses").cookie(session("student")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].courseId").value(course.toString()))
+                .andExpect(jsonPath("$.items[0].title").value("Data structures"))
+                .andExpect(jsonPath("$.items[0].resumeSection.title").value("Section"));
+        mvc.perform(get("/api/v1/me/recent-browsing").cookie(session("student"))
+                        .param("limit", "5").param("cursor", "abc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.asOf").value("2026-12-17T04:00:00Z"))
+                .andExpect(jsonPath("$.items[0].date").value("2026-12-17"))
+                .andExpect(jsonPath("$.items[0].period").value("TODAY"))
+                .andExpect(jsonPath("$.items[0].items[0].itemType").value("COURSE"))
+                .andExpect(jsonPath("$.nextCursor").value("next-cursor"));
+        verify(recentBrowsing).read(any(), any(Integer.class), any());
+    }
+
+    @Test
+    void recentBrowsingValidatesLimitAndOldRecordsRouteIsGone() throws Exception {
+        mvc.perform(get("/api/v1/me/recent-browsing").cookie(session("student")).param("limit", "101"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(get("/api/v1/me/learning-records").cookie(session("student")))
+                .andExpect(status().isNotFound());
     }
 
     private static String visitJson() {

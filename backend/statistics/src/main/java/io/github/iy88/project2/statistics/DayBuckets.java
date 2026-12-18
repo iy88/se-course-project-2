@@ -32,4 +32,16 @@ final class DayBuckets {
         }
         return ((java.sql.Timestamp) value).toInstant().atZone(BUSINESS_ZONE).toLocalDate();
     }
+
+    static LocalDate localDate(Instant instant) {
+        return instant.atZone(BUSINESS_ZONE).toLocalDate();
+    }
+
+    static Instant startOfDay(LocalDate day) {
+        return day.atStartOfDay(BUSINESS_ZONE).toInstant();
+    }
+
+    static Instant endOfDay(LocalDate day) {
+        return day.plusDays(1).atStartOfDay(BUSINESS_ZONE).toInstant();
+    }
 }

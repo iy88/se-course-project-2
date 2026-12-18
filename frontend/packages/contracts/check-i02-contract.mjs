@@ -98,6 +98,8 @@ for (const [name, schema] of [
   ["section", "CourseSectionResponse"],
   ["tooLarge", "CourseSectionResponse"],
   ["learningVisit", "LearningVisitRequest"],
+  ["recentCourses", "RecentCourses"],
+  ["recentBrowsing", "RecentBrowsingPage"],
   ["courseWithZero", "CourseDiscoveryItem"],
   ["courseUnknown", "CourseDiscoveryItem"],
   ["feedback", "SubmitFeedbackRequest"],
@@ -112,6 +114,31 @@ for (const [name, schema] of [
     `${name} does not match ${schema}`,
   );
 }
+
+assert.equal(spec.paths["/me/learning-records"], undefined);
+assert.equal(spec.components.schemas.PersonalLearningRecords, undefined);
+const recentCourses = spec.paths["/me/recent-courses"].get;
+assert.deepEqual(recentCourses.security, [{ session: [] }]);
+assert.equal(
+  recentCourses.responses[200].content["application/json"].schema.$ref,
+  "#/components/schemas/RecentCourses",
+);
+const recentBrowsing = spec.paths["/me/recent-browsing"].get;
+assert.deepEqual(recentBrowsing.security, [{ session: [] }]);
+assert.equal(
+  recentBrowsing.responses[200].content["application/json"].schema.$ref,
+  "#/components/schemas/RecentBrowsingPage",
+);
+assert.equal(operationParameter(recentBrowsing, "cursor").schema.maxLength, 512);
+assert.equal(operationParameter(recentBrowsing, "limit").name, "limit");
+assert.deepEqual(spec.components.schemas.BrowsePeriod.enum, ["TODAY", "YESTERDAY", "LAST_WEEK"]);
+assert.ok(
+  !matches(spec.components.schemas.RecentBrowsingPage, {
+    ...named.recentBrowsing,
+    items: [{ ...named.recentBrowsing.items[0], period: "OLDER" }],
+  }),
+);
+assert.ok(spec.components.schemas.RecentCourses.properties.items.maxItems === 4);
 
 for (const [name, fields] of [
   ["adminLearningStatistics", ["courseVisits", "sectionVisits", "materialVisits"]],

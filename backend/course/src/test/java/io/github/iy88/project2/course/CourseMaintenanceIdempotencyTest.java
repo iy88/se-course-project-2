@@ -141,7 +141,7 @@ class CourseMaintenanceIdempotencyTest {
         assertThat(item.revision).isEqualTo(2);
         assertThat(item.progress).isNull();
         assertThat(persisted).hasSize(persistedAfterOriginal);
-        verify(registration, never()).register(any());
+        verify(registration, times(1)).register(any());
     }
 
     @Test

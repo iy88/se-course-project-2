@@ -102,7 +102,7 @@ final class DemoActivitySeed {
         DemoContext.MaterialRef curve = ctx.materials.get("curve.png");
         DemoContext.MaterialRef guide = ctx.materials.get("guide.pdf");
 
-        new FeedbackBuilder(ctx, "feedback:main-course-field5", "field5", "COURSE", main.courseId(),
+        new FeedbackBuilder(ctx, "feedback:main-course-student", "student", "COURSE", main.courseId(),
                 main.courseId(), mainContent, "城市热岛调查：从校园出发", null, "course_metadata",
                 "课程简介里的 4.8 ℃ 是地面温度还是空气温度？可以标明观测高度吗？", List.of(), List.of())
                 .submit("field0", ctx.next())
@@ -329,7 +329,7 @@ final class DemoActivitySeed {
             addEvent("TRANSFER_REQUESTED", actorId, actorName, actorRole, fromStage, stage, reason,
                     revision, time);
             ctx.notify("FEEDBACK", id, "assignment:" + revision, "FEEDBACK_TRANSFER_REQUESTED", time,
-                    List.of(ctx.account("dean").id(), ctx.account("review").id()), null);
+                    ctx.activeAdministratorIds(), null);
             return this;
         }
 
@@ -421,7 +421,7 @@ final class DemoActivitySeed {
             addEvent("DISPUTED", submitterId, submitterName, submitterRole, fromStage, stage, reason,
                     revision, time);
             ctx.notify("FEEDBACK", id, "dispute:" + revision, "FEEDBACK_DISPUTED", time,
-                    List.of(ctx.account("dean").id(), ctx.account("review").id()), null);
+                    ctx.activeAdministratorIds(), null);
             return this;
         }
 
@@ -441,7 +441,7 @@ final class DemoActivitySeed {
             addEvent("ASSIGNED", previousId, previousName, previousRole, stage, stage, NO_MAINTAINER,
                     revision, time);
             ctx.notify("FEEDBACK", id, "assignment:" + revision, "FEEDBACK_ADMIN_FALLBACK", time,
-                    List.of(ctx.account("dean").id(), ctx.account("review").id()), null);
+                    ctx.activeAdministratorIds(), null);
             return this;
         }
 

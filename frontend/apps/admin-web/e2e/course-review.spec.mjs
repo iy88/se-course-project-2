@@ -175,6 +175,24 @@ test.describe("管理端课程审核与目录", () => {
   });
 });
 
+test("站内通知跳转到待审课程详情并保留查询参数", async ({ page }) => {
+  const reviews = createCourseReviewDouble();
+  const server = await mockAdminApi(page, { invitations: reviews });
+  server.signInAs("ADMIN");
+  await page.goto("/notifications");
+  const row = page.locator(".notification-item").filter({ hasText: "有新的课程审核申请等待审核" });
+  await expect(row).toContainText("课程审核申请");
+  await row.getByRole("button", { name: "查看课程审核详情" }).click();
+  await expect(page).toHaveURL(new RegExp(`/courses\\?reviewRequestId=${reviews.requestId}$`));
+  await expect(page.getByRole("heading", { name: "课程审核详情" })).toBeVisible();
+  await page.reload();
+  await expect(page).toHaveURL(new RegExp(`reviewRequestId=${reviews.requestId}`));
+  await expect(page.getByRole("heading", { name: "课程审核详情" })).toBeVisible();
+  await page.getByRole("button", { name: "返回" }).click();
+  await expect(page).toHaveURL(/\/courses$/);
+  await expect(page.getByRole("heading", { name: "课程审核" })).toBeVisible();
+});
+
 test.describe("管理端课程发布", () => {
   test("已知发布失败码仅管理员可重试且整页不泄露原始码", async ({ page }) => {
     const reviews = createCourseReviewDouble();

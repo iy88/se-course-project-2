@@ -11,6 +11,9 @@ export function notificationSourceHref(notification: NotificationSourceFields): 
       : "";
     return `/maintenance/${encodeURIComponent(source.itemId)}${suffix}`;
   }
+  if (source.kind === "course-review") {
+    return `/courses?reviewRequestId=${encodeURIComponent(source.requestId)}`;
+  }
   if (source.kind === "feedback") {
     return `/feedback/${encodeURIComponent(source.feedbackId)}`;
   }

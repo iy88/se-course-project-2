@@ -123,20 +123,35 @@ final class CourseMaintenanceWorkflow {
         } else {
             return;
         }
-        if (recipients == null || recipients.isEmpty()) {
+        registerHistory(item, event, eventType, recipients, null);
+    }
+
+    /** New open items notify active administrators and qualified maintainers as one audience. */
+    void notifyCreated(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
+            String disposition) {
+        if ("SHARED_POOL".equals(disposition)) {
+            Set<UUID> recipients = new TreeSet<>(activeAdministrators());
+            recipients.addAll(qualifiedMaintainerIds(item.courseId));
+            registerHistory(item, event, NotificationEvents.COURSE_POOL_AVAILABLE, recipients, null);
+        } else if ("ADMIN_PENDING".equals(disposition)) {
+            registerHistory(item, event, NotificationEvents.COURSE_ADMIN_FALLBACK, activeAdministrators(), null);
+        }
+    }
+
+    void notifyReviewSubmitted(UUID requestId, Instant occurredAt) {
+        Set<UUID> recipients = activeAdministrators();
+        if (recipients.isEmpty()) {
             return;
         }
-        notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
-                "history:" + event.seq, eventType, event.occurredAt, recipients, null));
+        notifications.register(new NotificationIntent(NotificationEvents.COURSE_REVIEW_REQUEST, requestId,
+                "submitted", NotificationEvents.COURSE_REVIEW_SUBMITTED, occurredAt, recipients, null));
     }
 
     void notifyAssigned(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event, UUID targetId) {
         if (targetId == null) {
             return;
         }
-        notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
-                "history:" + event.seq, NotificationEvents.COURSE_ASSIGNED, event.occurredAt,
-                Set.of(targetId), null));
+        registerHistory(item, event, NotificationEvents.COURSE_ASSIGNED, Set.of(targetId), null);
     }
 
     void notifyTransferRequested(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
@@ -144,9 +159,7 @@ final class CourseMaintenanceWorkflow {
         if (targetId == null) {
             return;
         }
-        notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
-                "history:" + event.seq, NotificationEvents.COURSE_TRANSFER_REQUESTED, event.occurredAt,
-                Set.of(targetId), transferId));
+        registerHistory(item, event, NotificationEvents.COURSE_TRANSFER_REQUESTED, Set.of(targetId), transferId);
     }
 
     void notifyPoolRecipientAdded(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
@@ -154,9 +167,43 @@ final class CourseMaintenanceWorkflow {
         if (newRecipients == null || newRecipients.isEmpty()) {
             return;
         }
+        registerHistory(item, event, NotificationEvents.COURSE_POOL_AVAILABLE, newRecipients, null);
+    }
+
+    /** Registers one item change for active administrators and each visible authorized participant. */
+    void notifyItemEvent(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event, String eventType,
+            UUID actorId, boolean actorAdmin, UUID... candidates) {
+        Set<UUID> administrative = new TreeSet<>(activeAdministrators());
+        if (actorAdmin && actorId != null) {
+            administrative.add(actorId);
+        }
+        Set<UUID> recipients = new TreeSet<>(administrative);
+        Set<UUID> qualified = null;
+        for (UUID candidate : candidates) {
+            if (candidate == null || recipients.contains(candidate)) {
+                continue;
+            }
+            if (candidate.equals(item.assigneeId) && isEligibleAccount(candidate)) {
+                recipients.add(candidate);
+                continue;
+            }
+            if (qualified == null) {
+                qualified = qualifiedMaintainerIds(item.courseId);
+            }
+            if (qualified.contains(candidate)) {
+                recipients.add(candidate);
+            }
+        }
+        registerHistory(item, event, eventType, recipients, null);
+    }
+
+    private void registerHistory(CourseMaintenanceItemEntity item, CourseMaintenanceEventEntity event,
+            String eventType, Set<UUID> recipients, UUID transferId) {
+        if (recipients == null || recipients.isEmpty()) {
+            return;
+        }
         notifications.register(new NotificationIntent(NotificationEvents.COURSE_MAINTENANCE_ITEM, item.id,
-                "history:" + event.seq, NotificationEvents.COURSE_POOL_AVAILABLE, event.occurredAt,
-                newRecipients, null));
+                "history:" + event.seq, eventType, event.occurredAt, recipients, transferId));
     }
 
     private Set<UUID> activeAdministrators() {
@@ -296,8 +343,11 @@ final class CourseMaintenanceWorkflow {
         pending.status = "AUTO_CLOSED";
         pending.resolvedAt = now;
         pending.closeReason = reason;
-        appendEvent(item.id, repo.nextMaintenanceSeq(item.id), "TRANSFER_AUTO_CLOSED", "SYSTEM", null,
+        CourseMaintenanceEventEntity event = appendEvent(item.id, repo.nextMaintenanceSeq(item.id),
+                "TRANSFER_AUTO_CLOSED", "SYSTEM", null,
                 pending.fromAccountId, pending.fromAccountId, pending.id, pending.targetAccountId, reason,
                 null, null, now);
+        notifyItemEvent(item, event, NotificationEvents.COURSE_TRANSFER_RESOLVED, null, false,
+                pending.fromAccountId, pending.targetAccountId);
     }
 }

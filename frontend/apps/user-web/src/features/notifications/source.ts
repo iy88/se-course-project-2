@@ -14,5 +14,6 @@ export function notificationSourceHref(notification: NotificationSourceFields): 
   if (source.kind === "feedback") {
     return `/feedback/${encodeURIComponent(source.feedbackId)}`;
   }
+  // Course reviews are administrator-only; the user SPA has no target for that source.
   return undefined;
 }

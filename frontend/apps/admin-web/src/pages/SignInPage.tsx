@@ -38,6 +38,9 @@ function useRestoreNavigation() {
       case "invite-teacher":
         await navigate({ to: "/invite-teacher", search: target.search });
         return;
+      case "courses":
+        await navigate({ to: "/courses", search: target.search });
+        return;
       case "feedback-detail":
         await navigate({
           to: "/feedback/$feedbackId",

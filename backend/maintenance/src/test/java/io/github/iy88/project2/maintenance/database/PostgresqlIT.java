@@ -76,7 +76,38 @@ class PostgresqlIT {
                     .thenReturn(client);
             assertAccountSetup(production, settings, jdbc, owner);
             assertSeededRows(jdbc);
+            assertSeededNotifications(jdbc);
         }
+    }
+
+    private static void assertSeededNotifications(JdbcTemplate jdbc) {
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*)
+                FROM public.course_review_request request
+                WHERE request.status = 'OPEN' AND NOT EXISTS (
+                    SELECT 1 FROM public.notification notification
+                    JOIN public.notification_outbox intent ON intent.id = notification.outbox_id
+                    JOIN public.account recipient ON recipient.id = notification.recipient_id
+                    WHERE intent.subject_type = 'COURSE_REVIEW_REQUEST' AND intent.subject_id = request.id
+                      AND intent.event_type = 'COURSE_REVIEW_SUBMITTED'
+                      AND recipient.email_normalized = 'admin@example.test')
+                """, Integer.class));
+        assertTrue(jdbc.queryForObject("""
+                SELECT count(*) FROM public.notification notification
+                JOIN public.notification_outbox intent ON intent.id = notification.outbox_id
+                JOIN public.account recipient ON recipient.id = notification.recipient_id
+                WHERE intent.subject_type = 'COURSE_MAINTENANCE_ITEM'
+                  AND recipient.email_normalized = 'admin@example.test'
+                """, Integer.class) > 0);
+        assertTrue(jdbc.queryForObject("""
+                SELECT count(*) FROM public.notification notification
+                JOIN public.notification_outbox intent ON intent.id = notification.outbox_id
+                JOIN public.feedback feedback ON feedback.feedback_id = intent.subject_id
+                JOIN public.account recipient ON recipient.id = notification.recipient_id
+                WHERE intent.event_type = 'FEEDBACK_REPLIED'
+                  AND recipient.email_normalized = 'student@example.test'
+                  AND notification.recipient_id = feedback.submitter_id
+                """, Integer.class) > 0);
     }
 
     private void assertSeededRows(JdbcTemplate jdbc) {

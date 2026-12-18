@@ -18,7 +18,13 @@ final class NotificationEventCatalog {
                     NotificationEvents.COURSE_POOL_AVAILABLE,
                     NotificationEvents.COURSE_ADMIN_FALLBACK,
                     NotificationEvents.COURSE_TRANSFER_REQUESTED,
-                    NotificationEvents.COURSE_ASSIGNED),
+                    NotificationEvents.COURSE_ASSIGNED,
+                    NotificationEvents.COURSE_CLAIMED,
+                    NotificationEvents.COURSE_TRANSFER_RESOLVED,
+                    NotificationEvents.COURSE_PROGRESS_UPDATED,
+                    NotificationEvents.COURSE_COMPLETED),
+            NotificationEvents.COURSE_REVIEW_REQUEST, Set.of(
+                    NotificationEvents.COURSE_REVIEW_SUBMITTED),
             NotificationEvents.FEEDBACK, Set.of(
                     NotificationEvents.FEEDBACK_ADMIN_FALLBACK,
                     NotificationEvents.FEEDBACK_DISPUTED,
@@ -26,16 +32,21 @@ final class NotificationEventCatalog {
                     NotificationEvents.FEEDBACK_ASSIGNED,
                     NotificationEvents.FEEDBACK_REPLIED));
 
-    private static final Map<String, String> SUMMARIES = Map.of(
-            NotificationEvents.COURSE_POOL_AVAILABLE, "有课程维护事项等待接手",
-            NotificationEvents.COURSE_ADMIN_FALLBACK, "有课程维护事项等待管理员处理",
-            NotificationEvents.COURSE_TRANSFER_REQUESTED, "收到课程维护事项移交请求",
-            NotificationEvents.COURSE_ASSIGNED, "有课程维护事项已指派给你",
-            NotificationEvents.FEEDBACK_ADMIN_FALLBACK, "有一条资料内容反馈交由管理员处理",
-            NotificationEvents.FEEDBACK_DISPUTED, "有反馈异议等待管理员处理",
-            NotificationEvents.FEEDBACK_TRANSFER_REQUESTED, "收到反馈移交申请",
-            NotificationEvents.FEEDBACK_ASSIGNED, "有一条反馈已分派给你处理",
-            NotificationEvents.FEEDBACK_REPLIED, "你的反馈已回复");
+    private static final Map<String, String> SUMMARIES = Map.ofEntries(
+            Map.entry(NotificationEvents.COURSE_REVIEW_SUBMITTED, "有新的课程审核申请等待审核"),
+            Map.entry(NotificationEvents.COURSE_POOL_AVAILABLE, "有课程维护事项等待接手"),
+            Map.entry(NotificationEvents.COURSE_ADMIN_FALLBACK, "有课程维护事项等待管理员处理"),
+            Map.entry(NotificationEvents.COURSE_TRANSFER_REQUESTED, "收到课程维护事项移交请求"),
+            Map.entry(NotificationEvents.COURSE_ASSIGNED, "有课程维护事项已指派给你"),
+            Map.entry(NotificationEvents.COURSE_CLAIMED, "有课程维护事项已被接手"),
+            Map.entry(NotificationEvents.COURSE_TRANSFER_RESOLVED, "课程维护事项移交已有结果"),
+            Map.entry(NotificationEvents.COURSE_PROGRESS_UPDATED, "课程维护事项进展已更新"),
+            Map.entry(NotificationEvents.COURSE_COMPLETED, "课程维护事项已办结"),
+            Map.entry(NotificationEvents.FEEDBACK_ADMIN_FALLBACK, "有一条资料内容反馈交由管理员处理"),
+            Map.entry(NotificationEvents.FEEDBACK_DISPUTED, "有反馈异议等待管理员处理"),
+            Map.entry(NotificationEvents.FEEDBACK_TRANSFER_REQUESTED, "收到反馈移交申请"),
+            Map.entry(NotificationEvents.FEEDBACK_ASSIGNED, "有一条反馈已分派给你处理"),
+            Map.entry(NotificationEvents.FEEDBACK_REPLIED, "你的反馈已回复"));
 
     private NotificationEventCatalog() {
     }

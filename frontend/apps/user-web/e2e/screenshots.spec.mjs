@@ -11,7 +11,7 @@ import {
   pagedKeyword,
 } from "./support/fake-discovery-api.mjs";
 import { accountMenuTrigger, openAccountMenu } from "./support/session.mjs";
-import { createLearningRecordsDouble } from "./support/fake-learning-records.mjs";
+import { createRecentLearningDouble } from "./support/fake-recent-learning.mjs";
 import { READING_IDS, createReadingDouble } from "./support/fake-reading-api.mjs";
 
 // Review evidence only: the PNG files stay in the git-ignored test-results directory.
@@ -134,7 +134,7 @@ test("captures the signed-in home and the account menu", async ({ page }) => {
 test("captures personal learning records on desktop and mobile", async ({ page }) => {
   const account = createAccountDouble();
   account.signInAs("student@example.test");
-  const learning = createLearningRecordsDouble();
+  const learning = createRecentLearningDouble();
   const reading = createReadingDouble();
   await account.attach(page);
   await learning.attach(page);
@@ -159,18 +159,30 @@ test("captures personal learning records on desktop and mobile", async ({ page }
     .toBe(true);
   await capture(page, "31-learning-records-desktop");
   await capture(page, "32-learning-records-mobile", narrow);
-  learning.state.failure = 503;
-  await page.reload();
-  await expect(panel.getByRole("alert")).toContainText("学习记录暂不可用");
+  await page.setViewportSize(desktop);
+  await page.goto("/recent-browsing");
+  await expect(page.getByRole("heading", { name: "最近浏览", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "近一周", level: 2 })).toBeVisible();
+  await expect(page.getByRole("link", { name: "概念速查.pdf" })).toBeVisible();
+  await capture(page, "37-recent-browsing-desktop");
+  await capture(page, "38-recent-browsing-mobile", narrow);
+  await page.setViewportSize(desktop);
+  learning.state.coursesFailure = 503;
+  learning.state.browsingFailure = 503;
+  await page.goto("/dashboard");
+  await expect(panel.getByRole("alert").first()).toContainText("学习记录暂不可用");
   await capture(page, "33-learning-records-unavailable", desktop);
-  learning.state.failure = null;
-  learning.state.records = { courses: [], uncategorizedMaterials: [], uncategorizedQuestions: [] };
-  await panel.getByRole("button", { name: "重试学习记录" }).click();
+  learning.state.coursesFailure = null;
+  learning.state.browsingFailure = null;
+  learning.state.courses = { items: [] };
+  learning.state.browsing = { asOf: "2026-12-15T13:00:00Z", items: [], nextCursor: null };
+  await page.reload();
   await expect(panel.getByText("暂无学习记录。")).toBeVisible();
   await capture(page, "35-learning-records-empty");
-  learning.state.failure = 403;
+  learning.state.coursesFailure = 403;
+  learning.state.browsingFailure = 403;
   await page.reload();
-  await expect(panel.getByRole("alert")).toContainText("当前账号无权查看学习记录");
+  await expect(panel.getByRole("alert").first()).toContainText("当前账号无权查看学习记录");
   await capture(page, "36-learning-records-forbidden");
 });
 
