@@ -24,15 +24,25 @@
 
 .learning-courses,
 .learning-recent {
-  padding: 0;
-  margin: 0;
   list-style: none;
 }
 
 .learning-courses {
+  padding: 0;
+  margin: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
   gap: 1rem;
+}
+
+.learning-recent {
+  display: grid;
+  gap: 1.15rem;
+  margin: 0;
+  margin-inline-start: 0.35rem;
+  padding: 0;
+  padding-inline-start: 1.4rem;
+  border-inline-start: 2px solid var(--line);
 }
 
 .learning-course {
@@ -63,12 +73,29 @@
 }
 
 .learning-recent-item {
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
+  align-items: start;
   gap: 0.8rem;
-  padding-block: 1rem;
-  border-block-end: 1px solid var(--line);
+}
+
+.learning-recent-item::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0.25rem;
+  inset-inline-start: calc(-1.4rem - 1px);
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 2px solid var(--brand);
+  border-radius: 50%;
+  background: var(--surface);
+  transform: translateX(-50%);
+}
+
+.learning-recent-item time {
+  padding-block-start: 0.1rem;
+  white-space: nowrap;
 }
 
 .learning-kind {
@@ -86,6 +113,7 @@
 
 .learning-recent + button {
   margin-block-start: 1rem;
+  margin-inline-start: 1.75rem;
 }
 
 .learning-records-error {

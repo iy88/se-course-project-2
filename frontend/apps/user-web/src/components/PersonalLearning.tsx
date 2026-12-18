@@ -84,6 +84,8 @@ function RecentItem({ item }: { item: RecentRecord }) {
   );
 }
 
+const recentPreviewLimit = 5;
+
 function LearningHistory({ records }: { records: PersonalRecords }) {
   const [expanded, setExpanded] = useState(false);
   const recent = recentRecords(records);
@@ -105,11 +107,11 @@ function LearningHistory({ records }: { records: PersonalRecords }) {
       <section aria-labelledby="recent-heading">
         <h3 id="recent-heading">最近浏览</h3>
         <ul className="learning-recent">
-          {(expanded ? recent : recent.slice(0, 8)).map((item) => (
+          {(expanded ? recent : recent.slice(0, recentPreviewLimit)).map((item) => (
             <RecentItem key={item.key} item={item} />
           ))}
         </ul>
-        {recent.length > 8 ? (
+        {recent.length > recentPreviewLimit ? (
           <button
             type="button"
             className="button secondary small"
