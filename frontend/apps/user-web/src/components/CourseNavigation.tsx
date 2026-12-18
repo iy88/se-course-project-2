@@ -109,8 +109,21 @@ function NavigationSearch({ close }: { close: () => void }) {
         placeholder="搜索课程"
         autoComplete="off"
       />
-      <button type="submit" className="site-search-button">
-        搜索
+      <button type="submit" className="site-search-button" aria-label="搜索">
+        <svg
+          viewBox="0 0 24 24"
+          width="20"
+          height="20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.4-3.4" />
+        </svg>
       </button>
     </form>
   );

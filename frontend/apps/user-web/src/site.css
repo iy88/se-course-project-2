@@ -700,15 +700,27 @@ section[id] {
 }
 
 .site-search-button {
+  display: inline-grid;
   flex: 0 0 auto;
-  padding: 0.4rem 0.6rem;
+  place-items: center;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--brand-50);
   color: var(--brand-strong);
-  font: inherit;
-  font-weight: 600;
   cursor: pointer;
+}
+
+.site-search-button:hover {
+  background: var(--brand);
+  color: var(--surface);
+}
+
+.site-search-button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 
 @media (max-width: 900px) {
