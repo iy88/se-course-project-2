@@ -169,6 +169,197 @@ test("草稿展示等待生效的共享资料版本并支持新建资料入口",
   await expect(page.getByRole("button", { name: "提交首次上线审核" })).toBeDisabled();
 });
 
+test("审核与发布按联合送审前置分组并展示等待与阻塞项", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  const [reused, joint, shared, occupied, unconfirmed] = courses.materials;
+  courses.bindAllMaterials();
+  courses.setMaterialStates([
+    {
+      materialId: shared.materialId,
+      materialName: shared.fileName,
+      targetVersionNo: 2,
+      targetVersionStatus: "PENDING_REVIEW",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "WAITING",
+      bindable: true,
+      maintainedByActor: true,
+      shared: true,
+      waitingForTargetVersion: true,
+    },
+    {
+      materialId: joint.materialId,
+      materialName: joint.fileName,
+      targetVersionNo: 2,
+      targetVersionStatus: "EDITING",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+    {
+      materialId: reused.materialId,
+      materialName: reused.fileName,
+      targetVersionNo: 1,
+      targetVersionStatus: "AVAILABLE",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+    {
+      materialId: occupied.materialId,
+      materialName: occupied.fileName,
+      targetVersionNo: 2,
+      targetVersionStatus: "PENDING_REVIEW",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+    {
+      materialId: unconfirmed.materialId,
+      materialName: unconfirmed.fileName,
+      targetVersionNo: 1,
+      targetVersionStatus: "EDITING",
+      targetFileUploadState: "ISSUED",
+      targetFileExtractionState: "WAITING",
+      bindable: false,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+  ]);
+  await courses.attach(page);
+  await signIn(page);
+  await openCourse(page, "示例课程");
+  await page.getByRole("tab", { name: "审核与发布" }).click();
+
+  const review = page.locator('section[aria-label="随课程送审的资料版本"]');
+  const jointGroup = review.locator('section[aria-label="本次随课程送审"]');
+  const reusedGroup = review.locator('section[aria-label="沿用已上线版本"]');
+  const blockedGroup = review.locator('section[aria-label="暂不能随课程送审"]');
+
+  await expect(jointGroup).toBeVisible();
+  await expect(reusedGroup).toBeVisible();
+  await expect(blockedGroup).toBeVisible();
+  await expect(jointGroup).toContainText("课程讲义.pdf");
+  await expect(jointGroup).toContainText("将随课程审核联合送审该资料版本。");
+  await expect(jointGroup).not.toContainText("示意图.png");
+  await expect(jointGroup).not.toContainText("练习数据.zip");
+  await expect(reusedGroup).toContainText("示意图.png");
+  await expect(reusedGroup).toContainText("复用当前已上线版本，不随本次课程重新审核。");
+  await expect(blockedGroup).toContainText("练习数据.zip");
+  await expect(blockedGroup).toContainText("共享资料《练习数据.zip》第 2 版正在等待生效");
+  await expect(blockedGroup).toContainText("独立审核");
+  await expect(blockedGroup).toContainText("不可用图片.png");
+  await expect(blockedGroup).toContainText("另一审核流程占用");
+  await expect(blockedGroup).toContainText("受限资料.pdf");
+  await expect(blockedGroup).toContainText("尚未完成上传确认");
+  await expect(page.getByRole("button", { name: "提交联合审核" })).toBeDisabled();
+
+  await page.getByRole("tab", { name: "资料绑定" }).click();
+  const manage = page.locator('section[aria-label="课程资料"]');
+  await expect(manage).toContainText("课程讲义.pdf");
+  await expect(manage).toContainText("示意图.png");
+  await expect(manage).toContainText("正在等待生效");
+  await expect(manage.locator('section[aria-label="本次随课程送审"]')).toHaveCount(0);
+});
+
+test("无阻塞时联合资料与沿用资料同屏分组并可提交联合审核", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  const [reused, joint, shared] = courses.materials;
+  courses.bindAllMaterials();
+  courses.setMaterialStates([
+    {
+      materialId: shared.materialId,
+      materialName: shared.fileName,
+      targetVersionNo: 1,
+      targetVersionStatus: "AVAILABLE",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: true,
+      waitingForTargetVersion: false,
+    },
+    {
+      materialId: joint.materialId,
+      materialName: joint.fileName,
+      targetVersionNo: 2,
+      targetVersionStatus: "EDITING",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+    {
+      materialId: reused.materialId,
+      materialName: reused.fileName,
+      targetVersionNo: 1,
+      targetVersionStatus: "AVAILABLE",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+    {
+      materialId: courses.materials[3].materialId,
+      materialName: courses.materials[3].fileName,
+      targetVersionNo: 1,
+      targetVersionStatus: "AVAILABLE",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+    {
+      materialId: courses.materials[4].materialId,
+      materialName: courses.materials[4].fileName,
+      targetVersionNo: 1,
+      targetVersionStatus: "AVAILABLE",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+  ]);
+  await courses.attach(page);
+  await signIn(page);
+  await openCourse(page, "示例课程");
+  await page.getByRole("tab", { name: "审核与发布" }).click();
+
+  const review = page.locator('section[aria-label="随课程送审的资料版本"]');
+  const jointGroup = review.locator('section[aria-label="本次随课程送审"]');
+  const reusedGroup = review.locator('section[aria-label="沿用已上线版本"]');
+  await expect(jointGroup).toContainText("课程讲义.pdf");
+  await expect(jointGroup).not.toContainText("示意图.png");
+  await expect(reusedGroup).toContainText("示意图.png");
+  await expect(reusedGroup).toContainText("练习数据.zip");
+  await expect(review.locator('section[aria-label="暂不能随课程送审"]')).toHaveCount(0);
+  const submit = page.getByRole("button", { name: "提交联合审核" });
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(page.getByText("审核申请已提交。")).toBeVisible();
+});
+
 test("未保存的正文和引用在切节与离开时确认", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);

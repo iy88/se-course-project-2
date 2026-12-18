@@ -538,6 +538,46 @@ a {
   gap: 0.65rem;
 }
 
+.review-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.review-section h3 {
+  font-size: 1rem;
+}
+
+.review-material-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.review-material-group h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.review-reference-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.review-reference-list > li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
 .course-row,
 .binding-row,
 .reference-row,

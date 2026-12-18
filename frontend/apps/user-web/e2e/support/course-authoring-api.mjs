@@ -804,6 +804,17 @@ export function createCourseAuthoringDouble() {
     setMaterialStates(states) {
       state.materialStates = new Map(states.map((item) => [item.materialId, clone(item)]));
     },
+    bindAllMaterials() {
+      const draft = state.drafts.get(COURSE_ID);
+      draft.bindings = MATERIALS.map((material, index) => ({
+        bindingId: `33333333-3333-4333-8333-33333333333${index + 1}`,
+        targetType: "COURSE",
+        targetId: null,
+        materialId: material.materialId,
+        materialName: material.fileName,
+        materialOpenable: true,
+      }));
+    },
     failNextSectionSave() {
       state.sectionSaveFailure = failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
     },

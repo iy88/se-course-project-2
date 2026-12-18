@@ -1,7 +1,14 @@
 import { useState } from "react";
 import { courseAuthoringApi, type CourseDraftMaterialView, type CourseDraftView } from "./api";
 import { createMaterialVersionAndUpload } from "./draftMaterialUpload";
+import {
+  draftMaterialBlockReason,
+  draftMaterialReviewGroup,
+  groupDraftMaterials,
+} from "./draftMaterialState";
 import { courseErrorMessage } from "./messages";
+
+export { draftMaterialBlockReason, draftMaterialSubmitState } from "./draftMaterialState";
 
 const versionStatusLabels: Record<string, string> = {
   EDITING: "草稿中",
@@ -30,55 +37,6 @@ const extractionStateLabels: Record<string, string> = {
   READY: "提取完成",
   FAILED: "提取失败",
 };
-
-export function draftMaterialBlockReason(material: CourseDraftMaterialView): string | null {
-  const versionLabel =
-    material.targetVersionNo === null
-      ? "资料"
-      : `资料《${material.materialName}》第 ${material.targetVersionNo} 版`;
-  if (material.waitingForTargetVersion) {
-    return `${versionLabel}正在等待生效，暂不能提交课程审核。`;
-  }
-  if (!material.bindable) {
-    return `资料《${material.materialName}》当前没有可用的已确认文件。`;
-  }
-  const status = material.targetVersionStatus;
-  if (status === "EDITING") {
-    if (!material.maintainedByActor) {
-      return `资料《${material.materialName}》由其他维护人更新，暂不能随课程联合送审。`;
-    }
-    if (material.targetFileUploadState !== "CONFIRMED") {
-      return `资料《${material.materialName}》的文件尚未完成上传确认。`;
-    }
-    return null;
-  }
-  if (
-    status === "PENDING_REVIEW" ||
-    status === "APPROVED_PENDING_PUBLICATION" ||
-    status === "PUBLICATION_FAILED"
-  ) {
-    return `资料《${material.materialName}》正在单独审核或发布，请等待生效后再提交课程审核。`;
-  }
-  return status === "AVAILABLE" ? null : `资料《${material.materialName}》当前不可用于送审。`;
-}
-
-export function draftMaterialSubmitState(draft: CourseDraftView): {
-  blockedReason: string | null;
-  joint: boolean;
-} {
-  const materials = draft.materials ?? [];
-  return {
-    blockedReason:
-      materials.map(draftMaterialBlockReason).find((reason) => reason !== null) ?? null,
-    joint: materials.some(
-      (material) =>
-        material.targetVersionStatus === "EDITING" &&
-        !material.shared &&
-        material.maintainedByActor &&
-        material.targetFileUploadState === "CONFIRMED",
-    ),
-  };
-}
 
 function MaterialStateText({ material }: { material: CourseDraftMaterialView }) {
   return (
@@ -232,6 +190,19 @@ function DraftMaterialManageActions({
   );
 }
 
+type DraftMaterialRowProps = {
+  material: CourseDraftMaterialView;
+  mode: "manage" | "review";
+  busyId: string | null;
+  updatingId: string | null;
+  onRefresh: (message: string) => Promise<void>;
+  onStartStandalone: (material: CourseDraftMaterialView) => Promise<void>;
+  onToggleUpdate: (materialId: string) => void;
+  onCancelUpdate: () => void;
+};
+
+type DraftMaterialRowContext = Omit<DraftMaterialRowProps, "material" | "mode">;
+
 function DraftMaterialRow({
   material,
   mode,
@@ -241,27 +212,16 @@ function DraftMaterialRow({
   onStartStandalone,
   onToggleUpdate,
   onCancelUpdate,
-}: {
-  material: CourseDraftMaterialView;
-  mode: "manage" | "review";
-  busyId: string | null;
-  updatingId: string | null;
-  onRefresh: (message: string) => Promise<void>;
-  onStartStandalone: (material: CourseDraftMaterialView) => Promise<void>;
-  onToggleUpdate: (materialId: string) => void;
-  onCancelUpdate: () => void;
-}) {
+}: DraftMaterialRowProps) {
   const blockReason = draftMaterialBlockReason(material);
+  const reviewGroup = draftMaterialReviewGroup(material);
   return (
     <li>
       <strong>{material.materialName}</strong>
       {material.shared ? "（多课程共享）" : ""}
       <MaterialStateText material={material} />
       {blockReason ? <p className="notice">{blockReason}</p> : null}
-      {mode === "review" &&
-      material.targetVersionStatus === "EDITING" &&
-      !material.shared &&
-      !blockReason ? (
+      {mode === "review" && reviewGroup === "joint" ? (
         <p className="muted">将随课程审核联合送审该资料版本。</p>
       ) : null}
       {mode === "manage" ? (
@@ -277,6 +237,77 @@ function DraftMaterialRow({
         <UpdateVersionForm material={material} onDone={onRefresh} onCancel={onCancelUpdate} />
       ) : null}
     </li>
+  );
+}
+
+function DraftMaterialList({
+  materials,
+  mode,
+  context,
+}: {
+  materials: readonly CourseDraftMaterialView[];
+  mode: "manage" | "review";
+  context: DraftMaterialRowContext;
+}) {
+  return (
+    <ul className="review-reference-list">
+      {materials.map((material) => (
+        <DraftMaterialRow key={material.materialId} material={material} mode={mode} {...context} />
+      ))}
+    </ul>
+  );
+}
+
+function ReviewMaterialGroup({
+  heading,
+  hint,
+  materials,
+  context,
+}: {
+  heading: string;
+  hint?: string;
+  materials: readonly CourseDraftMaterialView[];
+  context: DraftMaterialRowContext;
+}) {
+  return (
+    <section className="review-material-group" aria-label={heading}>
+      <h3>{heading}</h3>
+      {hint ? <p className="muted">{hint}</p> : null}
+      <DraftMaterialList materials={materials} mode="review" context={context} />
+    </section>
+  );
+}
+
+function ReviewMaterialGroups({
+  materials,
+  context,
+}: {
+  materials: readonly CourseDraftMaterialView[];
+  context: DraftMaterialRowContext;
+}) {
+  const groups = groupDraftMaterials(materials);
+  return (
+    <>
+      {groups.joint.length > 0 ? (
+        <ReviewMaterialGroup heading="本次随课程送审" materials={groups.joint} context={context} />
+      ) : null}
+      {groups.reused.length > 0 ? (
+        <ReviewMaterialGroup
+          heading="沿用已上线版本"
+          hint="复用当前已上线版本，不随本次课程重新审核。"
+          materials={groups.reused}
+          context={context}
+        />
+      ) : null}
+      {groups.blocked.length > 0 ? (
+        <ReviewMaterialGroup
+          heading="暂不能随课程送审"
+          hint="以下资料存在等待或阻塞项，处理完成前暂不能提交课程审核。"
+          materials={groups.blocked}
+          context={context}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -325,28 +356,25 @@ export function DraftMaterialsPanel({
     setUpdatingId(null);
   }
 
+  const context: DraftMaterialRowContext = {
+    busyId,
+    updatingId,
+    onRefresh: refreshWith,
+    onStartStandalone: submitStandalone,
+    onToggleUpdate: toggleUpdate,
+    onCancelUpdate: cancelUpdate,
+  };
+
   const heading = mode === "review" ? "随课程送审的资料版本" : "课程资料";
   return (
     <section className="review-section" aria-label={heading}>
-      <h3>{heading}</h3>
+      {mode === "manage" ? <h3>{heading}</h3> : null}
       {materials.length === 0 ? (
         <p className="muted">课程草稿尚未绑定资料。</p>
+      ) : mode === "manage" ? (
+        <DraftMaterialList materials={materials} mode="manage" context={context} />
       ) : (
-        <ul className="review-reference-list">
-          {materials.map((material) => (
-            <DraftMaterialRow
-              key={material.materialId}
-              material={material}
-              mode={mode}
-              busyId={busyId}
-              updatingId={updatingId}
-              onRefresh={refreshWith}
-              onStartStandalone={submitStandalone}
-              onToggleUpdate={toggleUpdate}
-              onCancelUpdate={cancelUpdate}
-            />
-          ))}
-        </ul>
+        <ReviewMaterialGroups materials={materials} context={context} />
       )}
       {error ? (
         <p className="notice notice-error" role="alert">

@@ -282,6 +282,97 @@ test("captures teacher course cover editing", async ({ page }) => {
   await capture(page, "33-teacher-course-cover-narrow", narrow);
 });
 
+function setGroupedMaterialScenario(courses) {
+  const [reused, joint, shared, occupied, unconfirmed] = courses.materials;
+  courses.bindAllMaterials();
+  courses.setMaterialStates([
+    {
+      materialId: reused.materialId,
+      materialName: reused.fileName,
+      targetVersionNo: 1,
+      targetVersionStatus: "AVAILABLE",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+    {
+      materialId: joint.materialId,
+      materialName: joint.fileName,
+      targetVersionNo: 2,
+      targetVersionStatus: "EDITING",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+    {
+      materialId: shared.materialId,
+      materialName: shared.fileName,
+      targetVersionNo: 2,
+      targetVersionStatus: "PENDING_REVIEW",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "WAITING",
+      bindable: true,
+      maintainedByActor: true,
+      shared: true,
+      waitingForTargetVersion: true,
+    },
+    {
+      materialId: occupied.materialId,
+      materialName: occupied.fileName,
+      targetVersionNo: 2,
+      targetVersionStatus: "PENDING_REVIEW",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "READY",
+      bindable: true,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+    {
+      materialId: unconfirmed.materialId,
+      materialName: unconfirmed.fileName,
+      targetVersionNo: 1,
+      targetVersionStatus: "EDITING",
+      targetFileUploadState: "ISSUED",
+      targetFileExtractionState: "WAITING",
+      bindable: false,
+      maintainedByActor: true,
+      shared: false,
+      waitingForTargetVersion: false,
+    },
+  ]);
+}
+
+test("captures teacher review material groups and blockers", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  setGroupedMaterialScenario(courses);
+  await courses.attach(page);
+  await signIn(page, "teacher@example.test");
+  await page.waitForURL(/\/dashboard$/);
+
+  await page.goto(`/teacher/courses/${courses.courseIds.draft}`);
+  await page.getByRole("tab", { name: "审核与发布" }).click();
+  const review = page.locator('section[aria-label="随课程送审的资料版本"]');
+  await expect(review.locator('section[aria-label="本次随课程送审"]')).toContainText(
+    "课程讲义.pdf",
+  );
+  await expect(review.locator('section[aria-label="沿用已上线版本"]')).toContainText("示意图.png");
+  await expect(review.locator('section[aria-label="暂不能随课程送审"]')).toContainText(
+    "共享资料《练习数据.zip》第 2 版正在等待生效",
+  );
+  await expect(page.getByRole("button", { name: "提交联合审核" })).toBeDisabled();
+  await capture(page, "35-teacher-review-material-groups");
+  await capture(page, "35-teacher-review-material-groups-narrow", narrow);
+});
+
 test("captures public course cards with image covers", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
