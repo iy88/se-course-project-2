@@ -52,7 +52,9 @@ test("explore searches, shows empty and retry states, and keeps the URL filter",
   await expect(page.locator(".course-card")).not.toHaveCount(0);
 });
 
-test("tag and category filters are applied together and remain removable", async ({ page }) => {
+test("tag and category filters combine, and switching category clears selected tags", async ({
+  page,
+}) => {
   const account = createAccountDouble();
   const discovery = createDiscoveryDouble();
   await account.attach(page);
@@ -71,10 +73,12 @@ test("tag and category filters are applied together and remain removable", async
 
   await page.getByRole("button", { name: "数学", exact: true }).click();
   await expect(page.getByRole("heading", { name: "数学", level: 1 })).toBeVisible();
-  await expect(page.getByRole("button", { name: "数据结构与算法" })).toHaveClass(
-    /filter-chip-selected/,
-  );
-  await page.getByRole("button", { name: "数据结构与算法" }).click();
+  await expect(page).not.toHaveURL(/tagIds=/);
+  await expect(page.getByText("已选条件")).toHaveCount(0);
+  await expect(page.locator(".course-card")).toHaveCount(2);
+  await page.getByRole("button", { name: "数学基础" }).click();
+  await expect(page).toHaveURL(/tagIds=/);
+  await page.getByRole("button", { name: "数学基础" }).click();
   await expect(page).not.toHaveURL(/tagIds=/);
 });
 

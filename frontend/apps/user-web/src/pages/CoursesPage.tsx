@@ -17,11 +17,13 @@ export function CoursesPage({ category, keyword, tagIds }: Props) {
   }, [keyword]);
 
   function updateSearch(next: { category?: string; keyword?: string; tagIds?: readonly string[] }) {
-    const selectedTags = next.tagIds ?? tagIds;
+    const nextCategory = "category" in next ? next.category : category;
+    // Selected tags belong to the current category's options, so a category switch starts clean.
+    const selectedTags = nextCategory === category ? (next.tagIds ?? tagIds) : [];
     void navigate({
       to: "/courses",
       search: {
-        category: "category" in next ? next.category : category,
+        category: nextCategory,
         keyword: "keyword" in next ? next.keyword : keyword,
         tagIds: selectedTags.length ? [...selectedTags] : undefined,
       },
