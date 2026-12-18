@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -52,7 +53,7 @@ public class CoursePublicationService extends CourseSupport {
         applyLockedReceipt(candidate, receipt.get());
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean applyLatestReceipt(PublicationPort.Candidate candidate) {
         if (candidate == null || candidate.kind() != PublicationPort.Kind.COURSE) {
             return false;
@@ -328,13 +329,9 @@ public class CoursePublicationService extends CourseSupport {
     }
 
     private void requireActivationEvidence(CourseContentEntity content) {
-        List<MaterialPorts.ActivationTarget> targets = activationTargets(content.id);
-        Optional<List<MaterialPorts.ActivationEvidence>> evidence = activations.lockAndValidate(targets);
+        Optional<List<MaterialPorts.ActivationEvidence>> evidence =
+                activations.lockAndValidate(activationTargets(content.id));
         if (evidence.isEmpty()) {
-            if (activations.hasPendingActivation(targets)) {
-                throw CourseFailure.conflict("BINDING_MATERIAL_PENDING",
-                        "A bound material is still pending publication.");
-            }
             throw CourseFailure.conflict("BINDING_MATERIAL_NOT_AVAILABLE",
                     "A bound material is not eligible for publication.");
         }

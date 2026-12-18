@@ -47,20 +47,6 @@ class CourseReceiptRecoveryTest {
     }
 
     @Test
-    void pendingMaterialDependencyStaysPendingForTheRecoveryScan() {
-        when(publications.pendingReceiptCandidates(2)).thenReturn(List.of(first, second));
-        doThrow(CourseFailure.conflict("BINDING_MATERIAL_PENDING", "pending"))
-                .when(publications).applyLatestReceipt(first);
-
-        recovery.recoverOnce();
-
-        verify(publications).applyLatestReceipt(first);
-        verify(publications).applyLatestReceipt(second);
-        verify(publications, never()).settleActivationConflict(eq(first), any());
-        verify(publications, never()).settleActivationConflict(eq(second), any());
-    }
-
-    @Test
     void providerWakeAppliesOnlyCourseCandidates() {
         recovery.receiptAvailable(new PublicationPort.ReceiptAvailable(first));
         verify(publications).applyLatestReceipt(first);

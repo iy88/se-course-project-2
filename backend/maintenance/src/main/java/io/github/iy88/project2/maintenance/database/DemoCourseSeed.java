@@ -56,6 +56,9 @@ final class DemoCourseSeed {
     private static final String MAP_INTRO_SUFFIX = " 第二版增加过街等待时间，请按每个路口等待 45 秒重新估算。";
     private static final String DEFAULT_REVIEW_NOTE = "已完成教学内容与课堂任务编排，请复核。";
     private static final Pattern MAIN_MARKER = Pattern.compile("@(\\d)");
+    private static final Pattern MATERIAL_REF_LINE = Pattern.compile(
+            "(?m)^::material\\{ref=\"[^\"]+\"\\}\\h*\\R?");
+    private static final Pattern EXTRA_BLANK_LINES = Pattern.compile("\\R{3,}");
 
     private DemoCourseSeed() { }
 
@@ -144,9 +147,12 @@ final class DemoCourseSeed {
                 main.refsBySection(), created);
         Instant submitted = ctx.next();
         UUID contentId = ctx.id("course-content:" + key + ":p1");
+        // KD-01 requires bound materials to be available before a course candidate activates. Materials in
+        // this seed enter their own first publication in the same transaction, so the auto-published main
+        // candidate starts without them; the draft keeps the links for a later normal review after they activate.
         DemoCourseRows.insertContent(ctx, key, "p1", contentId, courseId, "PUBLISHED", 7, COURSE_NAMES[0],
-                COURSE_INTROS[0], categoryId, tagIds, main.chapters(), DemoCourseRows.mainBindings(ctx, main, key),
-                main.refsBySection(), submitted);
+                COURSE_INTROS[0], categoryId, tagIds, publishedWithoutMaterialLinks(main.chapters()),
+                List.of(), Map.of(), submitted);
         UUID requestId = ctx.id("review-request:course0:r1");
         Instant decided = ctx.next();
         DemoCourseRows.insertReviewRequest(ctx, requestId, courseId, "FIRST_PUBLISH", "APPROVED", 7, "field0", "TEACHER",
@@ -158,6 +164,21 @@ final class DemoCourseSeed {
         if (courseNew) {
             DemoCourseRows.updateCourseActivity(ctx, courseId, null, 0L, "PENDING_PUBLICATION", null, decided);
         }
+    }
+
+    private static List<DemoCourseRows.ChapterData> publishedWithoutMaterialLinks(
+            List<DemoCourseRows.ChapterData> chapters) {
+        return chapters.stream()
+                .map(chapter -> new DemoCourseRows.ChapterData(chapter.title(), chapter.sections().stream()
+                        .map(section -> new DemoCourseRows.SectionData(section.title(),
+                                stripMaterialBlocks(section.markdown())))
+                        .toList()))
+                .toList();
+    }
+
+    private static String stripMaterialBlocks(String markdown) {
+        String withoutBlocks = MATERIAL_REF_LINE.matcher(markdown).replaceAll("");
+        return EXTRA_BLANK_LINES.matcher(withoutBlocks).replaceAll("\n\n").strip();
     }
 
     private static void seedBank(DemoContext ctx) {

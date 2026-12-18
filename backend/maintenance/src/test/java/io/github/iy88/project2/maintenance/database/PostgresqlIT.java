@@ -75,73 +75,92 @@ class PostgresqlIT {
             oss.when(() -> OssConnection.open("cn-test", "https://oss-cn-test.aliyuncs.com", "test", "test"))
                     .thenReturn(client);
             assertAccountSetup(production, settings, jdbc);
-            assertEquals(20, jdbc.queryForObject("SELECT count(*) FROM public.course_content", Integer.class));
-            assertEquals(9, jdbc.queryForObject("""
-                    SELECT count(DISTINCT cover_object_key) FROM public.course_content
-                    WHERE cover_object_key IS NOT NULL AND cover_media_type = 'image/jpeg'
-                    """, Integer.class));
-            assertEquals(20, jdbc.queryForObject("""
-                    SELECT count(*) FROM public.course_content
-                    WHERE cover_object_key LIKE 'test/demo/course-cover/%' AND cover_media_type = 'image/jpeg'
-                    """, Integer.class));
-            assertEquals(15, jdbc.queryForObject("SELECT count(*) FROM public.material_file", Integer.class));
-            assertEquals(15, jdbc.queryForObject(
-                    "SELECT count(*) FROM public.material_extraction WHERE extraction_status = 'READY'", Integer.class));
-            assertTrue(jdbc.queryForObject(
-                    "SELECT count(*) FROM public.material_extraction_block", Integer.class) > 0);
-            assertEquals(12, jdbc.queryForObject("SELECT count(*) FROM public.material_review", Integer.class));
-            assertEquals(9, jdbc.queryForObject("""
-                    SELECT count(*) FROM public.material_version version
-                    JOIN public.material_extraction extraction ON extraction.material_version_id = version.id
-                    WHERE version.version_status = 'APPROVED_PENDING_PUBLICATION'
-                      AND version.index_input_digest = extraction.content_hash
-                    """, Integer.class));
-            assertEquals(0, jdbc.queryForObject("""
-                    SELECT count(*) FROM public.material_version
-                    WHERE version_status = 'APPROVED_PENDING_PUBLICATION'
-                      AND (index_input_digest IS NULL OR btrim(index_input_digest) = '')
-                    """, Integer.class));
-            assertEquals(9, jdbc.queryForObject(
-                    "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'qa.index.write'", Integer.class));
-            assertEquals(3, jdbc.queryForObject(
-                    "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'course.search'", Integer.class));
-            assertEquals(0, jdbc.queryForObject(
-                    "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'material.extract'", Integer.class));
-            assertEquals(9, jdbc.queryForObject("""
-                    SELECT count(*) FROM public.search_index_attempt
-                    WHERE kind = 'MATERIAL' AND status = 'PENDING'
-                    """, Integer.class));
-            assertEquals(3, jdbc.queryForObject("""
-                    SELECT count(*) FROM public.search_index_attempt
-                    WHERE kind = 'COURSE' AND status = 'PENDING'
-                    """, Integer.class));
-            assertEquals(Boolean.TRUE, jdbc.queryForObject("""
-                    SELECT max(material.next_attempt_at) < min(course.next_attempt_at)
-                    FROM public.search_index_attempt material
-                    CROSS JOIN public.search_index_attempt course
-                    WHERE material.kind = 'MATERIAL' AND course.kind = 'COURSE'
-                    """, Boolean.class));
-            assertEquals(9, jdbc.queryForObject("""
-                    SELECT count(*) FROM public.material_version version
-                    JOIN public.material material ON material.id = version.material_id
-                    JOIN public.search_index_attempt attempt ON attempt.kind = 'MATERIAL'
-                      AND attempt.subject_id = material.id AND attempt.candidate_id = version.id
-                      AND attempt.publication_epoch = material.source_revision + 1
-                      AND attempt.input_digest = version.index_input_digest
-                      AND attempt.file_set_fingerprint = version.file_set_fingerprint
-                    WHERE version.version_status = 'APPROVED_PENDING_PUBLICATION'
-                    """, Integer.class));
-            assertEquals(3, jdbc.queryForObject("""
-                    SELECT count(*) FROM public.course_publication publication
-                    JOIN public.search_index_attempt attempt ON attempt.kind = 'COURSE'
-                      AND attempt.subject_id = publication.course_id
-                      AND attempt.candidate_id = publication.content_id
-                      AND attempt.publication_epoch = publication.publication_epoch
-                      AND attempt.input_digest = publication.input_digest
-                    WHERE publication.status = 'PENDING'
-                    """, Integer.class));
-            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
+            assertSeededRows(jdbc);
         }
+    }
+
+    private void assertSeededRows(JdbcTemplate jdbc) {
+        assertEquals(20, jdbc.queryForObject("SELECT count(*) FROM public.course_content", Integer.class));
+        assertEquals(9, jdbc.queryForObject("""
+                SELECT count(DISTINCT cover_object_key) FROM public.course_content
+                WHERE cover_object_key IS NOT NULL AND cover_media_type = 'image/jpeg'
+                """, Integer.class));
+        assertEquals(20, jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_content
+                WHERE cover_object_key LIKE 'test/demo/course-cover/%' AND cover_media_type = 'image/jpeg'
+                """, Integer.class));
+        assertEquals(15, jdbc.queryForObject("SELECT count(*) FROM public.material_file", Integer.class));
+        assertEquals(15, jdbc.queryForObject(
+                "SELECT count(*) FROM public.material_extraction WHERE extraction_status = 'READY'", Integer.class));
+        assertTrue(jdbc.queryForObject(
+                "SELECT count(*) FROM public.material_extraction_block", Integer.class) > 0);
+        assertEquals(12, jdbc.queryForObject("SELECT count(*) FROM public.material_review", Integer.class));
+        assertEquals(9, jdbc.queryForObject("""
+                SELECT count(*) FROM public.material_version version
+                JOIN public.material_extraction extraction ON extraction.material_version_id = version.id
+                WHERE version.version_status = 'APPROVED_PENDING_PUBLICATION'
+                  AND version.index_input_digest = extraction.content_hash
+                """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.material_version
+                WHERE version_status = 'APPROVED_PENDING_PUBLICATION'
+                  AND (index_input_digest IS NULL OR btrim(index_input_digest) = '')
+                """, Integer.class));
+        assertEquals(9, jdbc.queryForObject(
+                "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'qa.index.write'", Integer.class));
+        assertEquals(3, jdbc.queryForObject(
+                "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'course.search'", Integer.class));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'material.extract'", Integer.class));
+        assertEquals(9, jdbc.queryForObject("""
+                SELECT count(*) FROM public.search_index_attempt
+                WHERE kind = 'MATERIAL' AND status = 'PENDING'
+                """, Integer.class));
+        assertEquals(3, jdbc.queryForObject("""
+                SELECT count(*) FROM public.search_index_attempt
+                WHERE kind = 'COURSE' AND status = 'PENDING'
+                """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_publication publication
+                WHERE publication.status = 'PENDING'
+                  AND (EXISTS (SELECT 1 FROM public.course_binding binding
+                               WHERE binding.content_id = publication.content_id)
+                    OR EXISTS (SELECT 1 FROM public.course_section_reference reference
+                               WHERE reference.content_id = publication.content_id))
+                """, Integer.class));
+        UUID mainCourseId = jdbc.queryForObject("""
+                SELECT id FROM public.course WHERE name = '城市热岛调查：从校园出发'
+                """, UUID.class);
+        assertTrue(jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_binding binding
+                JOIN public.course_content content ON content.id = binding.content_id
+                WHERE content.course_id = ? AND content.kind = 'DRAFT'
+                """, Integer.class, mainCourseId) > 0);
+        assertTrue(jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_section_reference reference
+                JOIN public.course_content content ON content.id = reference.content_id
+                WHERE content.course_id = ? AND content.kind = 'DRAFT'
+                """, Integer.class, mainCourseId) > 0);
+        assertEquals(9, jdbc.queryForObject("""
+                SELECT count(*) FROM public.material_version version
+                JOIN public.material material ON material.id = version.material_id
+                JOIN public.search_index_attempt attempt ON attempt.kind = 'MATERIAL'
+                  AND attempt.subject_id = material.id AND attempt.candidate_id = version.id
+                  AND attempt.publication_epoch = material.source_revision + 1
+                  AND attempt.input_digest = version.index_input_digest
+                  AND attempt.file_set_fingerprint = version.file_set_fingerprint
+                WHERE version.version_status = 'APPROVED_PENDING_PUBLICATION'
+                """, Integer.class));
+        assertEquals(3, jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_publication publication
+                JOIN public.search_index_attempt attempt ON attempt.kind = 'COURSE'
+                  AND attempt.subject_id = publication.course_id
+                  AND attempt.candidate_id = publication.content_id
+                  AND attempt.publication_epoch = publication.publication_epoch
+                  AND attempt.input_digest = publication.input_digest
+                WHERE publication.status = 'PENDING'
+                """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
     }
 
     private void assertAsyncRuntimeInitialization(Path production, JdbcTemplate jdbc) throws Exception {

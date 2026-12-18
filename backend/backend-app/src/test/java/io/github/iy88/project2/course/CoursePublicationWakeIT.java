@@ -51,6 +51,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
@@ -152,7 +154,14 @@ class CoursePublicationWakeIT {
             port.latest(candidate, new PublicationPort.Receipt(new PublicationPort.ExecutionKey(candidate, 1),
                     PublicationPort.Outcome.VERIFIED, new PublicationPort.Verification("generation-1", 1024,
                             "scope-wake", 1, 1, "sha256:verified"), null));
-            context.publishEvent(new PublicationPort.ReceiptAvailable(candidate));
+            // IndexPostCommit emits the wake while the completed transaction's resources are still bound.
+            transactions.executeWithoutResult(status -> TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            context.publishEvent(new PublicationPort.ReceiptAvailable(candidate));
+                        }
+                    }));
 
             assertThat(jdbc.queryForObject("SELECT current_published_content_id FROM public.course WHERE id = ?",
                     UUID.class, courseId)).isEqualTo(candidateId);

@@ -20,6 +20,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 class CoursePublicationServiceTest {
     private final CourseRepository repo = mock(CourseRepository.class);
@@ -179,8 +181,6 @@ class CoursePublicationServiceTest {
                 .thenReturn(publication(PublicationPort.Outcome.VERIFIED, null));
         when(activation.lockAndValidate(any())).thenReturn(Optional.empty());
         assertFailure(() -> service.activateVerified(execution), "BINDING_MATERIAL_NOT_AVAILABLE");
-        when(activation.hasPendingActivation(any())).thenReturn(true);
-        assertFailure(() -> service.activateVerified(execution), "BINDING_MATERIAL_PENDING");
     }
 
     @Test
@@ -499,6 +499,12 @@ class CoursePublicationServiceTest {
                 CourseTestSupport.accountNames(), mock(MaterialPorts.class), publications, activation, indexOutbox);
         publication.status = "VERIFIED";
         assertThat(verified.applyLatestReceipt(candidate)).isFalse();
+    }
+
+    @Test
+    void wakeEntryRunsInItsOwnTransaction() throws Exception {
+        var wake = CoursePublicationService.class.getMethod("applyLatestReceipt", PublicationPort.Candidate.class);
+        assertThat(wake.getAnnotation(Transactional.class).propagation()).isEqualTo(Propagation.REQUIRES_NEW);
     }
 
     @Test

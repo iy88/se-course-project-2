@@ -180,23 +180,6 @@ class MaterialOpenPersistenceIT {
     }
 
     @Test
-    void pendingMaterialPublicationBlocksActivationUntilTheVersionBecomesAvailable() {
-        transactions.executeWithoutResult(status -> {
-            jdbc.update(
-                    "UPDATE public.material_version SET version_status = 'APPROVED_PENDING_PUBLICATION' WHERE id = ?",
-                    VERSION);
-            assertTrue(activation().lockAndValidate(targets()).isEmpty());
-            assertTrue(activation().hasPendingActivation(targets()));
-
-            jdbc.update("UPDATE public.material_version SET version_status = 'AVAILABLE' WHERE id = ?", VERSION);
-            assertFalse(activation().lockAndValidate(targets()).isEmpty());
-            assertFalse(activation().hasPendingActivation(targets()));
-        });
-        assertEquals("https://signed.example/object",
-                access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW));
-    }
-
-    @Test
     void aWithdrawCommittedDuringSigningRejectsTheOldOpenWithoutAFact() {
         when(uploads().signObject(anyString(), any())).thenAnswer(invocation -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());

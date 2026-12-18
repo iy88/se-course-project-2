@@ -71,10 +71,10 @@ final class DemoActivitySeed {
                 insertVisit(ctx, student, main.courseId(), mainContent, sectionId);
                 for (DemoContext.ReferenceRef reference : main.referencesBySection().get(sectionId)) {
                     feedSeq++;
-                    insertMaterialOpen(ctx, ctx.id("material-open:" + student + ":"
+                    insertDirectMaterialOpen(ctx, ctx.id("material-open:" + student + ":"
                                     + reference.referenceId()), ctx.id("visit:open:" + student + ":"
                                     + reference.referenceId()), ctx.account(student).id(),
-                            ctx.account(student).roleUpper(), main.courseId(), mainContent, sectionId,
+                            ctx.account(student).roleUpper(),
                             ctx.materials.get(MAIN_MATERIAL_FILES[reference.materialIndex()]), feedSeq,
                             ctx.next());
                 }
@@ -207,29 +207,26 @@ final class DemoActivitySeed {
                 sectionId, ctx.id("visit:" + key), DemoContext.ts(ctx.next()));
     }
 
-    private static void insertMaterialOpen(DemoContext ctx, UUID eventId, UUID visitId, UUID actorId,
-            String actorRole, UUID courseId, UUID contentId, UUID sectionId, DemoContext.MaterialRef material,
-            int feedSeq, Instant occurredAt) {
+    private static void insertDirectMaterialOpen(DemoContext ctx, UUID eventId, UUID visitId, UUID actorId,
+            String actorRole, DemoContext.MaterialRef material, int feedSeq, Instant occurredAt) {
         String digest = DemoContext.sha256Hex(material.materialId() + ":" + material.versionId() + ":"
-                + material.fileId() + ":REFERENCE:" + courseId + ":" + contentId + ":" + sectionId);
+                + material.fileId() + ":DIRECT_LINK");
         ctx.insert("""
                 INSERT INTO public.material_open_fact (
                     event_id, visit_id, actor_id, actor_role_snapshot, counts_as_student, occurred_at,
                     material_id, material_version_id, file_id, source, course_id, content_id, section_id,
                     feed_seq, target_digest
-                ) VALUES (?, ?, ?, ?, true, ?, ?, ?, ?, 'REFERENCE', ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, true, ?, ?, ?, ?, 'DIRECT_LINK', NULL, NULL, NULL, ?, ?)
                 ON CONFLICT DO NOTHING
                 """, eventId, visitId, actorId, actorRole, DemoContext.ts(occurredAt), material.materialId(),
-                material.versionId(), material.fileId(), courseId, contentId, sectionId, (long) feedSeq,
-                digest);
+                material.versionId(), material.fileId(), (long) feedSeq, digest);
         ctx.insert("""
                 INSERT INTO public.material_open_projection (
                     event_id, account_id, counts_as_student, occurred_at, material_id, course_id,
                     section_id, source
-                ) VALUES (?, ?, true, ?, ?, ?, ?, 'REFERENCE')
+                ) VALUES (?, ?, true, ?, ?, NULL, NULL, 'DIRECT_LINK')
                 ON CONFLICT DO NOTHING
-                """, eventId, actorId, DemoContext.ts(occurredAt), material.materialId(), courseId,
-                sectionId);
+                """, eventId, actorId, DemoContext.ts(occurredAt), material.materialId());
     }
 
     private record RelatedSpec(UUID materialId, UUID materialVersionId) { }

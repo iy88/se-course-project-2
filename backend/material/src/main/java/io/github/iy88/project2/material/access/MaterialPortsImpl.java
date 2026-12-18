@@ -204,46 +204,6 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
         return target.logicalFileId() == null || target.logicalFileId().equals(target.materialId());
     }
 
-    @Override
-    public boolean hasPendingActivation(List<ActivationTarget> targets) {
-        if (targets == null || targets.isEmpty()
-                || !targets.stream().allMatch(MaterialPortsImpl::validTargetShape)) {
-            return false;
-        }
-        List<ActivationTarget> ordered = new ArrayList<>(targets);
-        ordered.sort((left, right) -> left.materialId().compareTo(right.materialId()));
-        List<UUID> materialIds = ordered.stream().map(ActivationTarget::materialId).distinct().sorted().toList();
-        Map<UUID, MaterialActivationFact> available = uniqueFacts(files.activationFactsByMaterialIds(materialIds));
-        Map<UUID, MaterialActivationFact> pending = uniqueFacts(files.pendingActivationFacts(materialIds));
-        if (available == null || pending == null) {
-            return false;
-        }
-        for (ActivationTarget target : ordered) {
-            MaterialActivationFact active = available.get(target.materialId());
-            if (active != null) {
-                if (activation(target, active) == null) {
-                    return false;
-                }
-                continue;
-            }
-            MaterialActivationFact waiting = pending.get(target.materialId());
-            if (waiting == null || activation(target, waiting) == null) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static Map<UUID, MaterialActivationFact> uniqueFacts(List<MaterialActivationFact> rows) {
-        Map<UUID, MaterialActivationFact> facts = new HashMap<>();
-        for (MaterialActivationFact fact : rows) {
-            if (facts.put(fact.materialId(), fact) != null) {
-                return null;
-            }
-        }
-        return facts;
-    }
-
     private Map<UUID, MaterialActivationFact> lockForActivation(List<UUID> materialIds) {
         if (materials.lockByIds(materialIds).size() != materialIds.size()) {
             return Map.of();
