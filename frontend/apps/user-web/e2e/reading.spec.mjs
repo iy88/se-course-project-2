@@ -123,6 +123,9 @@ test("a section opens directly and moves to the next and previous section", asyn
   expect(firstOpen.contentId).toBe(READING_IDS.contentId);
   expect(firstOpen.visitId).toMatch(/^[a-f0-9-]{36}$/u);
 
+  await expect(
+    page.locator(`[data-reference-id="${downloadReferenceId}"] .reading-reference-label`),
+  ).toHaveText("模拟观测数据");
   const download = page.getByRole("link", { name: "打开资料（下载）" });
   await expect(download).toHaveAttribute(
     "href",

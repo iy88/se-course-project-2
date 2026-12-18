@@ -3549,6 +3549,7 @@ export interface components {
             logicalFileId: string;
             /** @enum {string} */
             displayMode: "IMAGE" | "PDF" | "DOWNLOAD";
+            materialName: string;
         };
         CourseSectionBody: {
             /** Format: uuid */

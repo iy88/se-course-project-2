@@ -239,14 +239,15 @@
         {
           "referenceId": "00000000-0000-4000-8000-000000000006",
           "logicalFileId": "00000000-0000-4000-8000-000000000005",
-          "displayMode": "PDF"
+          "displayMode": "PDF",
+          "materialName": "示例资料"
         }
       ],
-      "prefetchBytes": 220
+      "prefetchBytes": 250
     },
     "tooLarge": {
       "prefetchOutcome": "TOO_LARGE",
-      "requiredBytes": 220,
+      "requiredBytes": 250,
       "contentId": "00000000-0000-4000-8000-000000000002"
     },
     "learningVisit": {

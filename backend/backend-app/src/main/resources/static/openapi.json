@@ -15373,7 +15373,7 @@
       },
       "SectionMaterialReference": {
         "type": "object",
-        "required": ["referenceId", "logicalFileId", "displayMode"],
+        "required": ["referenceId", "logicalFileId", "displayMode", "materialName"],
         "properties": {
           "referenceId": {
             "type": "string",
@@ -15386,6 +15386,9 @@
           "displayMode": {
             "type": "string",
             "enum": ["IMAGE", "PDF", "DOWNLOAD"]
+          },
+          "materialName": {
+            "type": "string"
           }
         },
         "additionalProperties": false

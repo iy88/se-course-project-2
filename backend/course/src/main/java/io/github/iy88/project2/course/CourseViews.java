@@ -65,7 +65,8 @@ public final class CourseViews {
 
     public record DraftSectionBody(long draftRevision, String bodyMarkdown, List<SectionReferenceView> references) { }
 
-    public record SectionReferenceView(UUID referenceId, UUID logicalFileId, String displayMode) { }
+    public record SectionReferenceView(UUID referenceId, UUID logicalFileId, String displayMode,
+            String materialName) { }
 
     public record TaxonomyView(long draftRevision, TaxonomyEntry category, List<TaxonomyEntry> tags,
             RenameInput renameCategory, List<RenameInput> renameTags) { }

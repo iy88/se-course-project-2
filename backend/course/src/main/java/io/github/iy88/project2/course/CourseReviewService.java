@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -639,12 +640,14 @@ public class CourseReviewService extends CourseSupport {
     private CourseViews.FrozenContent frozenContent(CourseContentEntity content) {
         List<CourseViews.SnapshotChapter> chapters = repo.chapters(content.id).stream()
                 .map(value -> new CourseViews.SnapshotChapter(value.chapterId, value.seq, value.title)).toList();
+        Map<UUID, String> referenceNames = materialNames(repo.references(content.id).stream()
+                .map(value -> value.materialId).filter(Objects::nonNull).distinct().toList());
         List<CourseViews.SnapshotSection> sections = new ArrayList<>();
         for (CourseSectionEntity section : repo.sections(content.id)) {
             sections.add(new CourseViews.SnapshotSection(section.sectionId, section.chapterId, section.title,
                     section.seq, section.bodyMarkdown, repo.references(content.id, section.sectionId).stream()
                             .map(value -> new CourseViews.SectionReferenceView(value.referenceId, value.logicalFileId,
-                                    value.displayMode))
+                                    value.displayMode, referenceNames.getOrDefault(value.materialId, "")))
                             .toList()));
         }
         return new CourseViews.FrozenContent(content.name, content.intro,

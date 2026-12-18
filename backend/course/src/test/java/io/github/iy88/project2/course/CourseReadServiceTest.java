@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.MaterialPorts;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,8 +13,9 @@ import org.junit.jupiter.api.Test;
 
 class CourseReadServiceTest {
     private final CourseRepository repo = mock(CourseRepository.class);
+    private final MaterialPorts materials = mock(MaterialPorts.class);
     private final CourseReadService service = CourseTestSupport.reads(repo, CourseTestSupport.accountNames(),
-            mock(io.github.iy88.project2.contracts.course.MaterialPorts.class));
+            materials);
 
     @Test
     void sectionReadHonoursPrefetchBudgetAndValidateOnly() {
@@ -56,9 +58,14 @@ class CourseReadServiceTest {
         when(repo.chapters(contentId)).thenReturn(List.of(chapter));
         when(repo.sections(contentId)).thenReturn(List.of(section));
         when(repo.references(contentId, sectionId)).thenReturn(List.of(reference));
+        when(materials.activeProjection(List.of(reference.materialId))).thenReturn(List.of(
+                new MaterialPorts.ActiveMaterial(reference.materialId, UUID.randomUUID(), 1, 1, "fp", "观察数据表")));
 
         Object body = service.getSection(courseId, sectionId, null, 1000, false);
         assertThat(body).isInstanceOf(CourseViews.SectionBody.class);
+        assertThat(((CourseViews.SectionBody) body).references())
+                .extracting(CourseViews.SectionReferenceView::materialName)
+                .containsExactly("观察数据表");
         long required = ((CourseViews.SectionBody) body).prefetchBytes();
         assertThat(required).isPositive();
         assertThat(((CourseViews.SectionBody) body).bodyMarkdown()).startsWith("::material");

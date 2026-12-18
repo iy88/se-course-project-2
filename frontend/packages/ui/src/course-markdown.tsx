@@ -6,6 +6,7 @@ export interface CourseMarkdownReference {
   referenceId: string;
   logicalFileId: string;
   displayMode: CourseDisplayMode;
+  materialName: string;
 }
 
 export interface CourseMarkdownProps {

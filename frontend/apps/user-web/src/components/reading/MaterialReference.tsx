@@ -210,10 +210,12 @@ function PdfReference({
 function DownloadReference({
   reference,
   label,
+  title,
   href,
 }: {
   reference: SectionMaterialReference;
   label: string;
+  title: string;
   href: string;
 }) {
   return (
@@ -223,7 +225,7 @@ function DownloadReference({
       data-display-mode={reference.displayMode}
       data-reference-id={reference.referenceId}
     >
-      <span className="reading-reference-label">{label}</span>
+      <span className="reading-reference-label">{title}</span>
       <ReferenceOpenLink href={href} label={label} />
     </div>
   );
@@ -293,5 +295,8 @@ export function MaterialReference({ courseId, sectionId, contentId, reference, r
     );
   }
 
-  return <DownloadReference reference={reference} label={label} href={href} />;
+  const downloadTitle = reference.materialName?.trim() || label;
+  return (
+    <DownloadReference reference={reference} label={label} title={downloadTitle} href={href} />
+  );
 }

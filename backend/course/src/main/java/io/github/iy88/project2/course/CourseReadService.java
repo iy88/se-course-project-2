@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,9 +70,12 @@ public class CourseReadService extends CourseSupport {
         if (validateOnly) {
             return null;
         }
-        List<CourseViews.SectionReferenceView> references = repo.references(content.id, sectionId).stream()
+        List<CourseSectionReferenceEntity> referenceRows = repo.references(content.id, sectionId);
+        Map<UUID, String> referenceNames = materialNames(referenceRows.stream().map(value -> value.materialId)
+                .filter(Objects::nonNull).distinct().toList());
+        List<CourseViews.SectionReferenceView> references = referenceRows.stream()
                 .map(value -> new CourseViews.SectionReferenceView(value.referenceId, value.logicalFileId,
-                        value.displayMode))
+                        value.displayMode, referenceNames.getOrDefault(value.materialId, "")))
                 .toList();
         long required = prefetchBytes(target.section.bodyMarkdown, references);
         if (maxBytes != null && required > maxBytes) {

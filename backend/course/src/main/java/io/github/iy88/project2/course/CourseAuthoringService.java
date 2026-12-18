@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
@@ -235,7 +236,10 @@ public class CourseAuthoringService extends CourseSupport {
         }
         section.bodyMarkdown = body;
         repo.flush();
-        return new CourseViews.DraftSectionBody(request.draftRevision() + 1, body, referenceViews(references));
+        Map<UUID, String> names = draftMaterialNames(actor,
+                referenceMaterials.values().stream().filter(Objects::nonNull).distinct().toList());
+        return new CourseViews.DraftSectionBody(request.draftRevision() + 1, body,
+                referenceViews(references, referenceMaterials, names));
     }
 
     @Transactional(readOnly = true)
@@ -244,9 +248,12 @@ public class CourseAuthoringService extends CourseSupport {
         CourseContentEntity draft = draft(courseId);
         CourseSectionEntity section = repo.section(draft.id, sectionId).orElseThrow(() ->
                 CourseFailure.notFound("SECTION_NOT_FOUND", "Section not found in this draft."));
-        List<CourseViews.SectionReferenceView> references = repo.references(draft.id, sectionId).stream()
+        List<CourseSectionReferenceEntity> rows = repo.references(draft.id, sectionId);
+        Map<UUID, String> names = draftMaterialNames(actor, rows.stream().map(value -> value.materialId)
+                .filter(Objects::nonNull).distinct().toList());
+        List<CourseViews.SectionReferenceView> references = rows.stream()
                 .map(value -> new CourseViews.SectionReferenceView(value.referenceId, value.logicalFileId,
-                        value.displayMode))
+                        value.displayMode, names.getOrDefault(value.materialId, "")))
                 .toList();
         return new CourseViews.DraftSectionBody(course.draftRevision, section.bodyMarkdown, references);
     }
@@ -745,8 +752,26 @@ public class CourseAuthoringService extends CourseSupport {
         repo.persist(event);
     }
 
-    private static List<CourseViews.SectionReferenceView> referenceViews(List<ReferenceInput> references) {
+    private Map<UUID, String> draftMaterialNames(Actor actor, List<UUID> materialIds) {
+        if (materialIds.isEmpty()) {
+            return Map.of();
+        }
+        List<MaterialPorts.DraftMaterial> inspected = materials.inspectDraftMaterials(actor.accountId(),
+                actor.admin(), materialIds);
+        if (inspected == null) {
+            return Map.of();
+        }
+        Map<UUID, String> names = new HashMap<>();
+        for (MaterialPorts.DraftMaterial material : inspected) {
+            names.put(material.materialId(), material.materialName());
+        }
+        return names;
+    }
+
+    private static List<CourseViews.SectionReferenceView> referenceViews(List<ReferenceInput> references,
+            Map<UUID, UUID> referenceMaterials, Map<UUID, String> names) {
         return references.stream().map(value -> new CourseViews.SectionReferenceView(value.referenceId(),
-                value.logicalFileId(), value.displayMode())).toList();
+                value.logicalFileId(), value.displayMode(),
+                names.getOrDefault(referenceMaterials.get(value.referenceId()), ""))).toList();
     }
 }

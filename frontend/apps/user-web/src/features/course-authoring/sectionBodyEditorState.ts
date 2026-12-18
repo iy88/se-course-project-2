@@ -408,6 +408,7 @@ function insertNewReference(
     referenceId: crypto.randomUUID(),
     logicalFileId: material.logicalFileId,
     displayMode: defaultDisplayMode(material.mediaType),
+    materialName: material.fileName,
   };
   state.rememberReference(reference);
   state.setReferences((current) => [...current, reference]);
