@@ -92,7 +92,9 @@ function LearningHistory({ records }: { records: PersonalRecords }) {
     <>
       {records.courses.length > 0 ? (
         <section aria-labelledby="resume-heading">
-          <h3 id="resume-heading">继续学习</h3>
+          <h3 id="resume-heading" className="learning-resume-heading">
+            继续学习
+          </h3>
           <ul className="learning-courses">
             {records.courses.map((course) => (
               <ResumeCourse key={course.courseId} course={course} />
@@ -125,18 +127,7 @@ function LearningHistory({ records }: { records: PersonalRecords }) {
 export function PersonalLearning({ identity }: { identity: Identity }) {
   const records = useLearningRecords(identity);
   return (
-    <section className="panel personal-learning" aria-labelledby="learning-heading">
-      <header className="learning-section-head">
-        <h2 id="learning-heading">我的学习</h2>
-        <button
-          type="button"
-          className="button secondary small"
-          disabled={records.isFetching}
-          onClick={() => void records.refetch()}
-        >
-          刷新记录
-        </button>
-      </header>
+    <section className="panel personal-learning" aria-label="我的学习">
       {records.isPending ? (
         <p className="muted" role="status">
           正在读取学习记录…
