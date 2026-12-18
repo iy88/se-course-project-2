@@ -40,7 +40,7 @@ class MaterialWorkbenchTest {
         MaterialVersionEntity available = new MaterialVersionEntity(UUID.randomUUID(), material.id(), 2, "v2", ACTOR,
                 NOW);
         available.submit("fp", NOW);
-        available.approve();
+        available.approve("hash");
         available.activate(NOW);
         MaterialVersionEntity editing = new MaterialVersionEntity(UUID.randomUUID(), material.id(), 3, "v3", ACTOR,
                 NOW);

@@ -154,9 +154,9 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --en
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db migrate --env-file=backend/.env.maintenance
 ```
 
-`db init` 首次执行 Flyway 后初始化异步运行状态，并写入仅迁移账号可访问的完成标记。再次运行时遇到标记直接跳过初始化与内部 Flyway，不更改已有代次、拓扑或 `FENCED`。升级时仍明确运行 `db migrate`；不要用重复的 `db init` 代替升级。`db seed` 只写业务数据，本轮为演示账号。演示账号与正式管理员用不同入口：
+`db init` 首次执行 Flyway 后初始化异步运行状态，并写入仅迁移账号可访问的完成标记。再次运行时遇到标记直接跳过初始化与内部 Flyway，不更改已有代次、拓扑或 `FENCED`。升级时仍明确运行 `db migrate`；不要用重复的 `db init` 代替升级。`db seed` 只写演示与业务数据，不启动应用，也不依赖源码、Node 或 HTTP 后端。演示账号与正式管理员用不同入口：
 
-- **演示或本地真实登录：** 对指定的开发／演示库直接执行 `db seed --env-file=<专用文件>`。它为新建的 `student@example.test` 和 `admin@example.test` 各自生成随机密码，只写入环境文件旁的 `.project2/demo-accounts-*.json`。终端只输出路径；manifest 含明文密码，保持私有，不提交也不公开分享。重跑不改已有密码，不覆盖旧 manifest。本项目的 `APP_ENV=prod` 教学部署也需要演示账号：迁移完成后由运维手动运行 `db seed --env-file=backend/.env.maintenance`，在演示前备好即可，不绑定启动或切换流量。本地真实测试用同一入口。不把 manifest 内容写进日志，也不上传为 CI／发布产物或提交到 Git；演示管理员凭据只交给有权操作的人。
+- **演示或本地真实登录：** 应用停止时对已初始化、迁移完成且异步状态为 OPEN 的专用库执行 `db seed --env-file=<专用文件>`。它一次性创建原 `student@example.test`、`admin@example.test` 和完整课堂情景账号（管理员、教师、学生、受邀教师共 15 个），为新建账号各自生成随机密码，只写入环境文件旁的 `.project2/demo-accounts-*.json`。终端只输出路径；manifest 含明文密码，保持私有，不提交也不公开分享。已生成主课的库重跑会跳过。首次写入保留已有基础管理员与学生密码，其他情景账号重名会中止并回滚数据库操作。本项目的 `APP_ENV=prod` 教学部署也使用同一入口：迁移完成后由运维手动运行 `db seed --env-file=backend/.env.maintenance`，在演示前备好即可，不绑定启动或切换流量。注意 `db seed` 会按环境文件中的 `OSS_REGION`、`OSS_ENDPOINT`、`OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`、`OSS_MATERIAL_BUCKET` 和 `OSS_PREFIX` 向 OSS 真实上传演示文件。不把 manifest 内容写进日志，也不上传为 CI／发布产物或提交到 Git；演示管理员凭据只交给有权操作的人。
 - **正式管理员：** 迁移完成后，由受权操作员用已确认归属的邮箱登记管理员邀请。系统异步发送[管理端激活链接](docs/design/implementation-plan/iteration-01/00-public-contract.md#双端邀请激活)。收件人打开链接，填写显示名、密码和确认密码；激活成功后进入管理端登录页。重复登记同一待接受邀请返回原状态；已有启用管理员保持原凭据。
 
 ```sh
@@ -180,7 +180,32 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --en
 
 ### 完整课堂演示
 
-使用已迁移的开发库和运行中的 Project2 后端，在仓库根目录执行 `node scripts/demo/index.mjs`。该流程实际上传教学文件、推进审核并等待后台发布，会使用 OSS 和模型配额。详见[演示准备、账号分工和展示路线](scripts/demo/README.md)。
+校园微气候调查涵盖课程审核、资料修订、学生反馈和教研组移交。观测值为教学模拟数据，Markdown 和原件随维护 JAR 打包。准备阶段只需要数据库和 OSS，应用保持停止。教学部署使用[同一维护入口](scripts/deploy/README.md#教学演示数据)。
+
+使用当前版本从专用空环境初始化。原分支的 V48、V49 和延迟索引字段已归并到 V20，旧库不能原地迁移到本基线。若已用本版 `reset` 完成初始化，直接从 `db seed` 开始。首次使用还需按下文配置 RabbitMQ、Redis 和 Elasticsearch。
+
+```sh
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --interactive
+java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --env-file=backend/.env.dev --output-dir=backend/.project2
+./scripts/daemon.sh start --env-file=backend/.env.dev
+```
+
+- `--env-file` 指定目标数据库和 OSS。离线写入不连接 API。可选的 `--output-dir` 指定此次凭据目录，默认是配置文件同级的 `.project2`。私下保管 `demo-accounts-*.json`，不要提交或上传。
+- 进度以数据库中同一事务提交的主课为准。已完成的库重跑会跳过，换目录也不会重发密码。失败会回滚数据库写入，已上传的 OSS 对象可能保留，请使用同一专属前缀重试。
+- `db seed` 不伪造模型调用、向量快照、Elasticsearch 索引或发布回执。它把资料提取任务、课程发布意图和待提取/待发布状态持久化到数据库；正常应用启动后，由真实后台任务读取 OSS 原件完成提取，再按真实嵌入模型与索引结果发布资料；课程发布等待所绑定资料可用后自动激活，失败或依赖尚未就绪时由持久化兜底扫描重试。
+- 情景数据保持幂等，重复执行不新增重复账号、素材对象、课程、反馈、学习记录或通知；已由应用推进的发布与阅读状态不会被覆盖。
+- 需要真实模型、Elasticsearch、RabbitMQ、Redis 和 OSS 配额；若后台尚未发布，请先检查管理端的资料、课程审核、模型调用记录和本机开发日志。失败场景由实际依赖状态决定，不伪造失败或直接放行可见性。
+
+每个短名后接 `@example.test`。切换角色时使用独立浏览器上下文，同一主机的不同端口共享 Cookie。
+
+1. **学生韩舟（field5）** 登录[业务端](http://127.0.0.1:3000/login)，搜索“城市热岛”。第一章看样带 JPEG 和内嵌 PDF，下载 DOCX 记录单。第二章对照 XLSX 和 PNG 曲线，核算 14 时广场与林下相差 4.8 ℃，下载 PPTX 组织汇报。课程级资料另有高温安全简报。
+2. 在[我的反馈](http://127.0.0.1:3000/feedback)和[通知](http://127.0.0.1:3000/notifications)查看记录单修订。原表没有仪器偏差栏，新版增加复核人、偏差和校正公式。换江澄（field6）查看洒水干扰的异议，换叶芷（field7）看待处理的章节建议。
+3. **教师林知夏（field0）** 打开[教师工作区](http://127.0.0.1:3000/teacher)，进入主课节编辑器查看 Markdown、资料绑定和三种展示方式。周砚（field1）的[维护事项](http://127.0.0.1:3000/teacher/maintenance)中保留河岸步道的待接收移交。校园风场的历史中，周砚拒绝后由沈禾（field2）接手、补题、完成。随后课程复审通过，经历冬季暂停和更换点位后的重新上线。受邀教师郑雨青（guest）承接管理员指派的潮位复核。
+4. **管理员许明远（dean）和陈晓舟（review）** 登录[管理端](http://127.0.0.1:3001/sign-in)。先看[未读通知](http://127.0.0.1:3001/notifications)中的反馈异议和移交，风场课程中，原处理人退出课程后，未结的台阶选点问题回到管理员队列。再查[课程审核](http://127.0.0.1:3001/courses)中“地图上的十五分钟”的两版内容与下线申请。老街年轮已下线，样方课程待审，降雨课已撤回，噪声地图保留为草稿。
+5. 在[资料管理](http://127.0.0.1:3001/materials)查看记录单版本和下架影响。旧广场点位已下架，夜间值班表待决，风向记录卡经历撤回和驳回并限制新增绑定。再看[统计](http://127.0.0.1:3001/statistics)的访问、反馈和实际模型调用。
+6. [账号管理](http://127.0.0.1:3001/accounts)中，顾小满（field3）待审，许宁（field4）被驳回，方言（field8）已恢复，宋晓（field9）已停用。邀请页保留待接受、已接受、已取消和已过期四种记录。
+
+为便于重复演示，建议先查看详情与时间线，最后再处理待审事项。打开通知会改变已读状态。
 
 ### 统一重置 PostgreSQL、RabbitMQ、Redis、OSS 和 Elasticsearch
 

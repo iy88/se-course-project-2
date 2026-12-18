@@ -202,12 +202,12 @@ VALUES
      false, {sql_text(ids["teacherA"])}, now() - interval '2 minutes', 1, 1);""",
         f"""INSERT INTO public.material_version
     (id, material_id, version_no, version_status, version_note, submitted_at,
-     effective_at, file_set_fingerprint, withdrawn_at, withdraw_reason,
+     effective_at, file_set_fingerprint, index_input_digest, withdrawn_at, withdraw_reason,
      created_by, created_at, row_version)
 VALUES
     ({sql_text(ids["materialVersion"])}, {sql_text(ids["material"])}, 1, 'AVAILABLE',
      'Synthetic published material', now() - interval '2 minutes',
-     now() - interval '1 minute', {sql_text(file_set_fingerprint)}, NULL, NULL,
+     now() - interval '1 minute', {sql_text(file_set_fingerprint)}, 'content-hash', NULL, NULL,
      {sql_text(ids["teacherA"])}, now() - interval '2 minutes', 2);""",
         f"""INSERT INTO public.material_object
     (id, object_key, object_status, media_type, size_bytes, checksum,

@@ -328,9 +328,12 @@ public class CoursePublicationService extends CourseSupport {
     }
 
     private void requireActivationEvidence(CourseContentEntity content) {
-        Optional<List<MaterialPorts.ActivationEvidence>> evidence =
-                activations.lockAndValidate(activationTargets(content.id));
+        var targets = activationTargets(content.id);
+        Optional<List<MaterialPorts.ActivationEvidence>> evidence = activations.lockAndValidate(targets);
         if (evidence.isEmpty()) {
+            if (activations.awaitingFirstPublication(targets)) {
+                throw CourseFailure.unavailable();
+            }
             throw CourseFailure.conflict("BINDING_MATERIAL_NOT_AVAILABLE",
                     "A bound material is not eligible for publication.");
         }

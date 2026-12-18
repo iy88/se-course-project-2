@@ -25,6 +25,9 @@ import java.util.concurrent.TimeUnit;
 import io.github.iy88.project2.account.kernel.AccountPasswordHash;
 import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
 import io.github.iy88.project2.postgresql.PostgresNotificationListener;
+import com.aliyun.sdk.service.oss2.OSSClient;
+import io.github.iy88.project2.oss.OssConnection;
+import org.mockito.Mockito;
 import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -64,9 +67,18 @@ class PostgresqlIT {
         assertFlywayFailurePreservesPermissions(file, owner);
 
         Path production = writeProductionEnv(settings);
-        assertAccountSetup(production, settings, jdbc);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.async_runtime_state", Integer.class));
         assertAsyncRuntimeInitialization(production, jdbc);
+        jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
+        try (var oss = Mockito.mockStatic(OssConnection.class)) {
+            var client = Mockito.mock(OSSClient.class);
+            oss.when(() -> OssConnection.open("cn-test", "https://oss-cn-test.aliyuncs.com", "test", "test"))
+                    .thenReturn(client);
+            assertAccountSetup(production, settings, jdbc);
+            assertEquals(15, jdbc.queryForObject("SELECT count(*) FROM public.material_file", Integer.class));
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.search_index_attempt", Integer.class));
+            assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
+        }
     }
 
     private void assertAsyncRuntimeInitialization(Path production, JdbcTemplate jdbc) throws Exception {
@@ -128,11 +140,11 @@ class PostgresqlIT {
         assertDemoManifest(local, production, jdbc);
         assertEquals(List.of("ADMIN", "STUDENT"), jdbc.queryForList("""
                 SELECT role FROM public.account WHERE email_normalized IN (?, ?) ORDER BY role
-                """, String.class, AccountSetup.DEMO_ADMIN, AccountSetup.DEMO_STUDENT));
+                """, String.class, "admin@example.test", "student@example.test"));
         assertEquals(AccountSetup.AdminInvitationResult.ALREADY_ACTIVE,
-                AccountSetup.inviteAdministrator(settings, AccountSetup.DEMO_ADMIN));
+                AccountSetup.inviteAdministrator(settings, "admin@example.test"));
         assertThrows(IllegalArgumentException.class, () -> AccountSetup.inviteAdministrator(
-                settings, AccountSetup.DEMO_STUDENT));
+                settings, "student@example.test"));
     }
 
     private static String[] accountInviteArgs(Path file, String email) {
@@ -140,12 +152,18 @@ class PostgresqlIT {
     }
 
     private void assertDemoManifest(Path file, Path production, JdbcTemplate jdbc) throws Exception {
-        String result = runDemoSeed(file);
-        String prefix = "Demo accounts inserted: 2; credential manifest: ";
+        Path output = directory.resolve("run").resolve("credentials");
+        String[] args = {"db", "seed", "--env-file=" + file, "--output-dir=" + output};
+        assertThrows(IllegalArgumentException.class, () -> Maintenance.run(args,
+                Map.of("DATABASE_URL", "jdbc:postgresql://127.0.0.1:1/other")));
+        assertFalse(Files.exists(output));
+        String result = Maintenance.run(args, Map.of());
+        String prefix = "Demo accounts inserted: 15; credential manifest: ";
         assertTrue(result.startsWith(prefix));
         Path manifest = Path.of(result.substring(prefix.length()));
+        assertEquals(output, manifest.getParent());
         var accounts = JsonMapper.builder().build().readTree(Files.readString(manifest)).required("accounts");
-        assertEquals(2, accounts.size());
+        assertEquals(15, accounts.size());
         String first = accounts.get(0).required("password").asText();
         String second = accounts.get(1).required("password").asText();
         assertFalse(first.equals(second));
@@ -167,7 +185,7 @@ class PostgresqlIT {
 
     private static String runDemoSeed(Path file) throws Exception {
         return Maintenance.run(new String[]{"db", "seed", "--env-file=" + file},
-                Map.of("RABBITMQ_TOPOLOGY_VERSION", ""));
+                Map.of());
     }
 
     private Path writeProductionEnv(DatabaseSettings settings) throws Exception {
@@ -177,6 +195,13 @@ class PostgresqlIT {
         properties.setProperty("DATABASE_URL", settings.url());
         properties.setProperty("DATABASE_USERNAME", settings.username());
         properties.setProperty("DATABASE_PASSWORD", settings.password());
+        properties.setProperty("OSS_MATERIAL_BUCKET", "test-material");
+        properties.setProperty("OSS_QA_BUCKET", "test-qa");
+        properties.setProperty("OSS_PREFIX", "test/demo");
+        properties.setProperty("OSS_REGION", "cn-test");
+        properties.setProperty("OSS_ENDPOINT", "https://oss-cn-test.aliyuncs.com");
+        properties.setProperty("OSS_ACCESS_KEY_ID", "test");
+        properties.setProperty("OSS_ACCESS_KEY_SECRET", "test");
         Path file = directory.resolve(".env.maintenance");
         try (var writer = Files.newBufferedWriter(file)) {
             properties.store(writer, null);

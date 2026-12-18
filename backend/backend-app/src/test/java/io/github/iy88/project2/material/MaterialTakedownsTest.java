@@ -90,7 +90,7 @@ class MaterialTakedownsTest {
         MaterialEntity material = material();
         material.advanceSourceRevision();
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1,
-                "fingerprint");
+                "hash");
         var execution = new PublicationPort.ExecutionKey(candidate, 1);
         when(publicationPort.lockLatestReceipt(candidate)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.VERIFIED,
@@ -130,7 +130,7 @@ class MaterialTakedownsTest {
     private static MaterialVersionEntity version(UUID id, MaterialVersionStatus status) {
         var version = new MaterialVersionEntity(id, MATERIAL, 1, "v1", ACTOR, NOW);
         version.submit("fingerprint", NOW);
-        version.approve();
+        version.approve("hash");
         version.activate(NOW);
         if (status == MaterialVersionStatus.OFF_SHELF) {
             version.offShelf(NOW);

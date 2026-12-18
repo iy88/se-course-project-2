@@ -148,7 +148,7 @@ class MaterialTakedownBranchesTest {
         UUID next = UUID.randomUUID();
         MaterialVersionEntity nextVersion = new MaterialVersionEntity(next, MATERIAL, 2, "v2", ACTOR, NOW);
         nextVersion.submit("fp2", NOW);
-        nextVersion.approve();
+        nextVersion.approve("hash");
         nextVersion.activate(NOW);
         when(versions.available(MATERIAL, false)).thenReturn(Optional.of(nextVersion));
         assertEquals("TAKEDOWN_TARGET_CHANGED",
@@ -207,11 +207,11 @@ class MaterialTakedownBranchesTest {
         when(objects.find(objectId, true)).thenReturn(Optional.of(object));
         MaterialVersionEntity candidate = new MaterialVersionEntity(UUID.randomUUID(), MATERIAL, 2, "v2", ACTOR, NOW);
         candidate.submit("fp2", NOW);
-        candidate.approve();
+        candidate.approve("hash");
         when(versions.candidate(MATERIAL, true)).thenReturn(Optional.of(candidate));
         when(files.active(eq(candidate.id()), anyBoolean())).thenReturn(Optional.empty());
         var candidateKey = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, candidate.id(),
-                1, "fp2");
+                1, "hash");
         var execution = new PublicationPort.ExecutionKey(candidateKey, 1);
         when(publicationPort.lockLatestReceipt(candidateKey)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.VERIFIED,
@@ -287,7 +287,7 @@ class MaterialTakedownBranchesTest {
     private static MaterialVersionEntity version(MaterialVersionStatus status) {
         MaterialVersionEntity version = new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", ACTOR, NOW);
         version.submit("fp", NOW);
-        version.approve();
+        version.approve("hash");
         if (status == MaterialVersionStatus.AVAILABLE) {
             version.activate(NOW);
         }

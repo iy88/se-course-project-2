@@ -58,6 +58,7 @@ public class MaterialPublicationRecovery {
         }
         for (UUID versionId : pending) {
             try {
+                reviews.queueIndexIfReady(versionId, now);
                 reviews.recoverVerifiedReceipt(versionId, now);
             } catch (RuntimeException failure) {
                 LOG.warn("Material index receipt recovery failed ({})", failure.getClass().getSimpleName());

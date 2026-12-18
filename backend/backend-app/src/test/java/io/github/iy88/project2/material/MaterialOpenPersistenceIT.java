@@ -7,26 +7,35 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.material.access.MaterialAccess;
 import io.github.iy88.project2.material.access.MaterialOpenFactRepository;
 import io.github.iy88.project2.material.access.MaterialOpenFeedHeadRepository;
 import io.github.iy88.project2.material.access.MaterialPortsImpl;
 import io.github.iy88.project2.material.access.MaterialRecordTitlesAdapter;
+import io.github.iy88.project2.material.audit.MaterialChangeLogRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
+import io.github.iy88.project2.material.review.MaterialReviewRepository;
+import io.github.iy88.project2.material.review.MaterialReviews;
+import io.github.iy88.project2.material.tasks.MaterialTasks;
+import io.github.iy88.project2.material.upload.MaterialObjectRepository;
 import io.github.iy88.project2.material.upload.MaterialUploads;
 import io.github.iy88.project2.material.version.MaterialFileRepository;
 import io.github.iy88.project2.material.version.MaterialRepository;
 import io.github.iy88.project2.material.version.MaterialVersionRepository;
+import io.github.iy88.project2.material.version.MaterialVersions;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -37,6 +46,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -48,12 +58,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mockito.ArgumentCaptor;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -82,6 +94,9 @@ class MaterialOpenPersistenceIT {
     private static MaterialAccess access;
     private static TransactionTemplate transactions;
     private static CoursePorts ports;
+    private static MaterialReviews reviews;
+    private static MaterialTasks tasks;
+    private static PublicationPort publicationPort;
 
     @BeforeAll
     static void createIsolatedDatabase() throws IOException {
@@ -100,6 +115,9 @@ class MaterialOpenPersistenceIT {
         jdbc = new JdbcTemplate(appSource);
         context = materialContext(appSource);
         access = context.getBean(MaterialAccess.class);
+        reviews = context.getBean(MaterialReviews.class);
+        tasks = context.getBean(MaterialTasks.class);
+        publicationPort = context.getBean(PublicationPort.class);
         transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
     }
 
@@ -115,7 +133,7 @@ class MaterialOpenPersistenceIT {
         jdbc.update("INSERT INTO public.material_open_feed_head (id, last_seq) VALUES (1, 0)");
         seedMaterial(MATERIAL, VERSION, FILE);
         var uploads = context.getBean(MaterialUploads.class);
-        org.mockito.Mockito.reset(uploads);
+        org.mockito.Mockito.reset(uploads, tasks, publicationPort);
         when(uploads.objectKey(any())).thenReturn("object-key");
         when(uploads.signObject(anyString(), any())).thenReturn("https://signed.example/object");
         ports = context.getBean(CoursePorts.class);
@@ -269,6 +287,122 @@ class MaterialOpenPersistenceIT {
     }
 
     @Test
+    void approvalRetryAndVerifiedReceiptRequireTheFrozenIndexDigestOnFreshDatabase() {
+        UUID version = UUID.randomUUID();
+        UUID file = UUID.randomUUID();
+        UUID object = UUID.randomUUID();
+        String fingerprint = MaterialExtractions.sha256(file + ":" + object);
+        Timestamp timestamp = Timestamp.from(NOW);
+        jdbc.update("""
+                INSERT INTO public.material_version
+                (id, material_id, version_no, version_status, version_note, submitted_at, file_set_fingerprint,
+                 created_by, created_at, row_version)
+                VALUES (?, ?, 2, 'PENDING_REVIEW', 'v2', ?, ?, ?, ?, 2)
+                """, version, MATERIAL, timestamp, fingerprint, ACTOR, timestamp);
+        jdbc.update("""
+                INSERT INTO public.material_file
+                (id, version_id, upload_id, object_id, file_name, media_type, size_bytes, checksum,
+                 upload_status, extraction_status, created_at)
+                VALUES (?, ?, ?, ?, 'v2.pdf', 'application/pdf', 12, 'checksum', 'CONFIRMED', 'READY', ?)
+                """, file, version, UUID.randomUUID(), object, timestamp);
+        jdbc.update("""
+                INSERT INTO public.material_extraction
+                (id, material_version_id, material_id, source_file_set_fingerprint, attempt, extraction_status,
+                 content_hash, created_at)
+                VALUES (?, ?, ?, ?, 0, 'READY', 'real-content-hash', ?)
+                """, UUID.randomUUID(), version, MATERIAL, fingerprint, timestamp);
+
+        transactions.executeWithoutResult(status ->
+                reviews.decide(ACTOR, "ADMIN", version, "APPROVE", null, null, NOW));
+        assertEquals("APPROVED_PENDING_PUBLICATION", jdbc.queryForObject(
+                "SELECT version_status FROM public.material_version WHERE id = ?", String.class, version));
+        assertEquals("real-content-hash", jdbc.queryForObject(
+                "SELECT index_input_digest FROM public.material_version WHERE id = ?", String.class, version));
+        ArgumentCaptor<PublicationPort.Intent> intent = ArgumentCaptor.forClass(PublicationPort.Intent.class);
+        verify(tasks).indexWrite(intent.capture(), eq(NOW));
+        PublicationPort.Candidate candidate = intent.getValue().candidate();
+        assertEquals("real-content-hash", candidate.inputDigest());
+
+        when(publicationPort.lockLatestReceipt(candidate)).thenReturn(Optional.of(new PublicationPort.Receipt(
+                new PublicationPort.ExecutionKey(candidate, 1), PublicationPort.Outcome.RETRIES_EXHAUSTED,
+                null, "INDEX_DOWN")));
+        transactions.executeWithoutResult(status ->
+                assertTrue(reviews.recoverVerifiedReceipt(version, NOW)));
+        assertEquals("PUBLICATION_FAILED", jdbc.queryForObject(
+                "SELECT version_status FROM public.material_version WHERE id = ?", String.class, version));
+
+        when(publicationPort.requestRetry(candidate, "retry-key"))
+                .thenReturn(new PublicationPort.ExecutionKey(candidate, 2));
+        transactions.executeWithoutResult(status -> {
+            var accepted = reviews.requestRetry(version, "retry-key", NOW);
+            assertEquals(2, accepted.attempt());
+            assertEquals("real-content-hash", candidate.inputDigest());
+        });
+        assertEquals("APPROVED_PENDING_PUBLICATION", jdbc.queryForObject(
+                "SELECT version_status FROM public.material_version WHERE id = ?", String.class, version));
+
+        when(publicationPort.lockLatestReceipt(candidate)).thenReturn(Optional.of(new PublicationPort.Receipt(
+                new PublicationPort.ExecutionKey(candidate, 2), PublicationPort.Outcome.VERIFIED,
+                new PublicationPort.Verification("gen", 1024, "scope", 1, 1, "digest"), null)));
+        transactions.executeWithoutResult(status ->
+                assertTrue(reviews.recoverVerifiedReceipt(version, NOW)));
+        assertEquals("AVAILABLE", jdbc.queryForObject(
+                "SELECT version_status FROM public.material_version WHERE id = ?", String.class, version));
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT source_revision FROM public.material WHERE id = ?", Long.class, MATERIAL));
+        verify(publicationPort).visibilityChanged();
+    }
+
+    @Test
+    void databaseRequiresFrozenDigestForPublishedCandidateStates() {
+        Timestamp timestamp = Timestamp.from(NOW);
+        UUID availableMaterial = UUID.randomUUID();
+        UUID failedMaterial = UUID.randomUUID();
+        for (UUID id : List.of(availableMaterial, failedMaterial)) {
+            jdbc.update("""
+                    INSERT INTO public.material
+                    (id, name, current_maintainer_id, restrict_new_binding, created_by, created_at,
+                     row_version, source_revision)
+                    VALUES (?, 'Constraint notes', ?, false, ?, ?, 0, 0)
+                    """, id, ACTOR, ACTOR, timestamp);
+        }
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
+                INSERT INTO public.material_version
+                (id, material_id, version_no, version_status, version_note, file_set_fingerprint,
+                 created_by, created_at, row_version)
+                VALUES (?, ?, 1, 'AVAILABLE', 'v', 'fp', ?, ?, 0)
+                """, UUID.randomUUID(), availableMaterial, ACTOR, timestamp));
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
+                INSERT INTO public.material_version
+                (id, material_id, version_no, version_status, version_note, file_set_fingerprint,
+                 created_by, created_at, row_version)
+                VALUES (?, ?, 1, 'PUBLICATION_FAILED', 'v', 'fp', ?, ?, 0)
+                """, UUID.randomUUID(), failedMaterial, ACTOR, timestamp));
+
+        UUID seededMaterial = UUID.randomUUID();
+        UUID seededVersion = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO public.material
+                (id, name, current_maintainer_id, restrict_new_binding, created_by, created_at,
+                 row_version, source_revision)
+                VALUES (?, 'Seeded notes', ?, false, ?, ?, 0, 0)
+                """, seededMaterial, ACTOR, ACTOR, timestamp);
+        jdbc.update("""
+                INSERT INTO public.material_version
+                (id, material_id, version_no, version_status, version_note, file_set_fingerprint,
+                 awaiting_index_input, created_by, created_at, row_version)
+                VALUES (?, ?, 1, 'APPROVED_PENDING_PUBLICATION', 'v', 'fp', true, ?, ?, 0)
+                """, seededVersion, seededMaterial, ACTOR, timestamp);
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
+                "UPDATE public.material_version SET awaiting_index_input = false WHERE id = ?", seededVersion));
+        assertEquals(1, jdbc.update("""
+                UPDATE public.material_version
+                SET awaiting_index_input = false, index_input_digest = 'real-content-hash'
+                WHERE id = ?
+                """, seededVersion));
+    }
+
+    @Test
     void activationReadsOneAndEightMaterialsWithThreeStatementsEach() {
         List<MaterialPorts.ActivationTarget> batch = new ArrayList<>(targets());
         for (int index = 1; index < 8; index++) {
@@ -412,11 +546,24 @@ class MaterialOpenPersistenceIT {
         application.register(JpaConfiguration.class, MaterialRepository.class, MaterialVersionRepository.class,
                 MaterialFileRepository.class, MaterialOpenFactRepository.class, MaterialOpenFeedHeadRepository.class,
                 MaterialExtractionRepository.class, MaterialExtractionBlockRepository.class, MaterialPortsImpl.class,
-                MaterialRecordTitlesAdapter.class);
+                MaterialRecordTitlesAdapter.class, MaterialReviewRepository.class, MaterialChangeLogRepository.class,
+                MaterialObjectRepository.class);
         MaterialUploads uploads = mock(MaterialUploads.class);
         CoursePorts ports = mock(CoursePorts.class);
+        MaterialVersions versions = mock(MaterialVersions.class);
+        PublicationPort publications = mock(PublicationPort.class);
+        MaterialTasks materialTasks = mock(MaterialTasks.class);
         application.registerBean(CoursePorts.class, () -> ports);
         application.registerBean(MaterialUploads.class, () -> uploads);
+        application.registerBean(MaterialVersions.class, () -> versions);
+        application.registerBean(PublicationPort.class, () -> publications);
+        application.registerBean(MaterialTasks.class, () -> materialTasks);
+        application.registerBean(MaterialReviews.class, () -> new MaterialReviews(
+                application.getBean(MaterialRepository.class), application.getBean(MaterialVersionRepository.class),
+                application.getBean(MaterialFileRepository.class), application.getBean(MaterialReviewRepository.class),
+                application.getBean(MaterialExtractionRepository.class), versions,
+                application.getBean(MaterialChangeLogRepository.class), publications,
+                application.getBean(MaterialObjectRepository.class), materialTasks));
         application.registerBean(MaterialAccess.class, () -> new MaterialAccess(
                 application.getBean(MaterialRepository.class), application.getBean(MaterialVersionRepository.class),
                 application.getBean(MaterialFileRepository.class), application.getBean(MaterialOpenFactRepository.class),
@@ -454,9 +601,9 @@ class MaterialOpenPersistenceIT {
         String fingerprint = MaterialExtractions.sha256(fileId + ":" + objectId);
         jdbc.update("""
                 INSERT INTO public.material_version
-                (id, material_id, version_no, version_status, version_note, file_set_fingerprint,
+                (id, material_id, version_no, version_status, version_note, file_set_fingerprint, index_input_digest,
                  created_by, created_at, row_version)
-                VALUES (?, ?, ?, ?, 'v', ?, ?, ?, 0)
+                VALUES (?, ?, ?, ?, 'v', ?, 'content-hash', ?, ?, 0)
                 """, versionId, materialId, versionNo, versionStatus, fingerprint, ACTOR, timestamp);
         jdbc.update("""
                 INSERT INTO public.material_file

@@ -129,7 +129,9 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
         if (extraction.status() != MaterialExtractionState.READY) {
             throw MaterialFailure.conflict("EXTRACTION_NOT_READY", "Extraction has not finished.");
         }
-        if (!frozenFingerprint.equals(extraction.sourceFileSetFingerprint())) {
+        if (!frozenFingerprint.equals(extraction.sourceFileSetFingerprint())
+                || !version.indexInputDigest().equals(extraction.contentHash())
+                || !version.indexInputDigest().equals(execution.candidate().inputDigest())) {
             throw MaterialFailure.conflict("EXTRACTION_SOURCE_MISMATCH",
                     "The extraction result belongs to a different source.");
         }
@@ -190,6 +192,14 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
             evidence.add(item);
         }
         return Optional.of(List.copyOf(evidence));
+    }
+
+    @Override
+    public boolean awaitingFirstPublication(List<ActivationTarget> targets) {
+        return targets.stream().map(ActivationTarget::materialId).distinct()
+                .anyMatch(id -> versions.available(id, false).isEmpty()
+                        && versions.candidate(id, false).filter(version ->
+                                version.status() == MaterialVersionStatus.APPROVED_PENDING_PUBLICATION).isPresent());
     }
 
     private static boolean validTargetShape(ActivationTarget target) {

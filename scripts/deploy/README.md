@@ -90,7 +90,7 @@ java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --int
 | `project2.event` | `project2.event.identity.changed.feedback.0` | `identity.changed.feedback.0` |
 | — | `project2.dead.quarantine` | 隔离队列（`mq init` 创建，无绑定） |
 
-4. 用 ES 运行账号确认仅部署前缀内具备 `create_index`、`index`、`read`、`maintenance`、`view_index_metadata`、`delete`、`delete_index`。按需执行 db seed、恢复演示账号和素材，核对 OSS 对象与业务引用。需重建的投影在启动后由当前候选重新索引并核验。
+4. 用 ES 运行账号确认仅部署前缀内具备 `create_index`、`index`、`read`、`maintenance`、`view_index_metadata`、`delete`、`delete_index`。教学演示按下节手动准备。启动后核对 OSS 对象与业务引用、课程搜索和资料下载。需重建的投影在启动后由当前候选重新索引并核验。
 5. 由发布负责人手动触发候选 Jenkins 发布，确认迁移校验、新槽位健康和双站可用。检查上表全部队列的消费者和积压。用受控课程与资料走审核、自动投递、核验、上线、检索与退役，核对只移除退役范围。匿名与登录分别搜同一词并跳页，验证同版复用、同代更新后重搜、回填并返回第 1 页、过期后自动重建并继续翻页。失败时停止放量，保持维护态，按 [I02 发布前重建与恢复](#i02-发布前重建与恢复)使用同一恢复点恢复。
 
 ## 切换与回退
@@ -100,3 +100,17 @@ java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --int
 进入维护态前将切流前路由写入并 fsync 落盘到 `/srv/project2/recovery.conf`，成功切流后清理；首次空机部署没有旧槽，不生成该标记。未做真实主机掉电演练；掉电后先人工核对 `/srv/project2/slots`、`/etc/nginx/project2/active.conf` 与 `recovery.conf`，不要直接重跑发布。候选健康或 Nginx 加载失败时保持维护态，不自动启动旧槽或恢复公网路由。维护态下再次触发普通发布会被拒绝并保留恢复槽，需按恢复步骤还原匹配的数据与发布包、核验健康并恢复路由（恢复切回后删除 `recovery.conf`，下一次成功发布也会自动清理）后再发布。Flyway 不倒退。成功后，仅启用新槽位开机启动，保留旧包和 `/srv/project2/previous.conf` 供运维参考。硬中断后先核对 Nginx 指向、两个 unit 与迁移记录。
 
 上线前的独立运维验证：在非生产 Jenkins 证实 webhook 分支过滤、首次手动初始化、`db migrate` 校验和恢复流程；在实际 ESA 链路用两个公网来源核对真实 IP 及账户限流，确认客户端自填头不会改变计数来源。这些验证不属于 Jenkins 发布步骤。
+
+## 教学演示数据
+
+部署本版产物后，在首次启动应用前用维护账号执行。先按上文完成专用空环境的 `db init`、`mq init` 和 `es init`。使用同一版本的维护 JAR 与后端。已有旧基线的数据库按 I02 重建流程处理。
+
+```sh
+sudo -u project2-maintenance /opt/project2/java/bin/java -jar /path/to/maintenance.jar db seed \
+  --env-file=/etc/project2/maintenance.env \
+  --output-dir=/var/lib/project2-maintenance/demo
+```
+
+核对维护文件中的数据库、拓扑版本、资料桶和专属 OSS 前缀，确保与部署目标一致，并给维护账号提供可写的私有输出目录。命令离线运行，无需 API 地址或 Node。工具拒绝冲突的数据库地址、未开放或拓扑不符的运行状态、无效的桶和前缀，以及已有其他课程或资料的库。首次执行将随机凭据写入输出目录。数据库中的主课记录标记事务已完成，重跑跳过，保留首次凭据。
+
+启动应用，等待提取、索引和发布完成，再用学生账号搜索“城市热岛”、打开各节资料，切换教师和管理员查看事项与通知。按 [#76](https://github.com/iy88/se-course-project-2/issues/76) 记录目标环境实测，记录中不含凭据。

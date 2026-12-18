@@ -265,7 +265,7 @@ class MaterialAccessTest {
         UUID upgradedObject = UUID.randomUUID();
         MaterialVersionEntity v2 = new MaterialVersionEntity(upgradedVersion, MATERIAL, 2, "v2", ACTOR, NOW);
         v2.submit("fp2", NOW);
-        v2.approve();
+        v2.approve("hash");
         v2.activate(NOW);
         MaterialFileEntity v2File = new MaterialFileEntity(upgradedFile, upgradedVersion, UUID.randomUUID(),
                 "notes-v2.pdf", "application/pdf", 12, NOW);
@@ -346,7 +346,7 @@ class MaterialAccessTest {
         when(uploads.signObject("object-key", NOW)).thenAnswer(invocation -> {
             MaterialVersionEntity v2 = new MaterialVersionEntity(UUID.randomUUID(), MATERIAL, 2, "v2", ACTOR, NOW);
             v2.submit("fp2", NOW);
-            v2.approve();
+            v2.approve("hash");
             v2.activate(NOW);
             when(versions.available(MATERIAL, true)).thenReturn(Optional.of(v2));
             MaterialFileEntity v2File = new MaterialFileEntity(UUID.randomUUID(), v2.id(), UUID.randomUUID(),
@@ -402,7 +402,7 @@ class MaterialAccessTest {
         version.submit("fp", NOW);
         if (status == MaterialVersionStatus.AVAILABLE || status == MaterialVersionStatus.SUPERSEDED
                 || status == MaterialVersionStatus.OFF_SHELF) {
-            version.approve();
+            version.approve("hash");
             version.activate(NOW);
         }
         if (status == MaterialVersionStatus.SUPERSEDED) {
@@ -434,7 +434,7 @@ class MaterialAccessTest {
     private static MaterialVersionEntity version() {
         MaterialVersionEntity version = new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", ACTOR, NOW);
         version.submit("fp", NOW);
-        version.approve();
+        version.approve("hash");
         version.activate(NOW);
         return version;
     }

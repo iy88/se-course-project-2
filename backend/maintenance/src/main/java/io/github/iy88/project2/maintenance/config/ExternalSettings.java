@@ -24,7 +24,7 @@ public record ExternalSettings(Properties values) {
         }
         // Destructive targets must come from the explicitly selected file.
         environment.forEach((key, value) -> {
-            if (!key.startsWith("OSS_")
+            if ((!key.startsWith("OSS_") && !key.equals("DATABASE_URL"))
                     || key.equals("OSS_ACCESS_KEY_ID") || key.equals("OSS_ACCESS_KEY_SECRET")) {
                 values.setProperty(key, value);
             }

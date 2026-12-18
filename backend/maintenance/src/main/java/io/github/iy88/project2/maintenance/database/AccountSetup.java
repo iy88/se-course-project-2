@@ -2,11 +2,8 @@ package io.github.iy88.project2.maintenance.database;
 
 import io.github.iy88.project2.maintenance.config.DatabaseSettings;
 
-import java.io.IOException;
-import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Arrays;
 import java.util.List;
@@ -31,9 +28,6 @@ public final class AccountSetup {
      * ordinary table queries. Advisory locks, the ON CONFLICT duplicate-email behavior, invitation
      * expiry/update rules, and the demo manifest remain unchanged.
      */
-    static final String DEMO_ADMIN = "admin@example.test";
-    static final String DEMO_STUDENT = "student@example.test";
-
     private static final SecureRandom RANDOM = new SecureRandom();
     // Demo seeding relies on the database's duplicate-email constraint claim (ON CONFLICT).
     private static final String INSERT = """
@@ -104,49 +98,6 @@ public final class AccountSetup {
         // Advisory locks have no JPQL equivalent and must be acquired on the CLI transaction.
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
                 (ResultSetExtractor<Void>) row -> null, key);
-    }
-
-    public static String seedDemo(DatabaseSettings settings, Path envFile) throws IOException {
-        return seedAccounts(settings, envFile, false);
-    }
-
-    public static String seedShowcase(DatabaseSettings settings, Path envFile) throws IOException {
-        settings.requireLocalDevelopmentDatabase();
-        return seedAccounts(settings, envFile, true);
-    }
-
-    private static String seedAccounts(DatabaseSettings settings, Path envFile, boolean showcase) throws IOException {
-        var source = settings.dataSource();
-        var jdbc = new JdbcTemplate(source);
-        var transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
-        try (var manifest = new DemoAccountManifest(envFile)) {
-            Integer count = transactions.execute(status -> {
-                var accounts = new ArrayList<DemoAccountManifest.Credential>();
-                if (showcase) {
-                    insertShowcase(jdbc, accounts);
-                } else {
-                    insertDemo(jdbc, accounts, DEMO_STUDENT, "示例学生", "STUDENT", "NONE");
-                    insertDemo(jdbc, accounts, DEMO_ADMIN, "示例管理员", "ADMIN", "APPROVED");
-                }
-                if (!accounts.isEmpty()) {
-                    manifest.write(accounts);
-                }
-                return accounts.size();
-            });
-            return manifest.complete(count);
-        }
-    }
-
-    private static void insertShowcase(JdbcTemplate jdbc, List<DemoAccountManifest.Credential> accounts) {
-        insertDemo(jdbc, accounts, "dean@example.test", "许明远", "ADMIN", "APPROVED");
-        insertDemo(jdbc, accounts, "review@example.test", "陈晓舟", "ADMIN", "APPROVED");
-        var students = List.of("林知夏", "周砚", "沈禾", "顾小满", "许宁", "韩舟", "江澄", "叶芷", "方言", "宋晓");
-        for (int index = 0; index < students.size(); index++) {
-            insertDemo(jdbc, accounts, "field" + index + "@example.test", students.get(index), "STUDENT", "NONE");
-        }
-        if (accounts.size() != students.size() + 2) {
-            throw new IllegalStateException("Showcase accounts already exist. Resume with the original manifest.");
-        }
     }
 
     static void insertDemo(JdbcTemplate jdbc, List<DemoAccountManifest.Credential> accounts,

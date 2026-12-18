@@ -91,6 +91,16 @@ class MaterialPublishingTest {
     }
 
     @Test
+    void aFileFingerprintAloneNeverIdentifiesAnIndexCandidate() {
+        MaterialVersionEntity version = pendingVersion("file-only");
+        assertThrows(MaterialFailure.class, version::indexInputDigest);
+        assertThrows(MaterialFailure.class, () -> version.approve(" "));
+        assertEquals(MaterialVersionStatus.PENDING_REVIEW, version.status());
+        version.approve("content");
+        assertEquals("content", version.indexInputDigest());
+    }
+
+    @Test
     void approvalRegistersThePublicationIntentWithoutSwitchingThePointer() {
         MaterialVersionEntity version = pendingVersion();
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
@@ -164,7 +174,7 @@ class MaterialPublishingTest {
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
         MaterialVersionEntity candidate = pendingVersion(fingerprint);
-        candidate.approve();
+        candidate.approve("hash");
         MaterialVersionEntity current = availableVersion(OLD_VERSION, 1);
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
@@ -176,12 +186,12 @@ class MaterialPublishingTest {
         ready.ready(1, 10, "hash", NOW);
         when(extractionRepository.latest(VERSION)).thenReturn(Optional.of(ready));
         var candidateKey = new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, fingerprint);
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash");
         var execution = new PublicationPort.ExecutionKey(candidateKey, 1);
         when(publications.lockCurrentReceipt(execution)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.VERIFIED,
                 new PublicationPort.Verification("gen", 1024, "scope", 1, 1, "digest"), null)));
-        var oldKey = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, OLD_VERSION, 0, "fp");
+        var oldKey = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, OLD_VERSION, 0, "hash");
         var oldExecution = new PublicationPort.ExecutionKey(oldKey, 1);
         when(publications.lockLatestReceipt(oldKey)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 oldExecution, PublicationPort.Outcome.VERIFIED,
@@ -207,12 +217,12 @@ class MaterialPublishingTest {
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
         MaterialVersionEntity candidate = pendingVersion(fingerprint);
-        candidate.approve();
+        candidate.approve("hash");
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
         when(materials.require(MATERIAL, true)).thenReturn(material);
         var candidateKey = new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, fingerprint);
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash");
         var execution = new PublicationPort.ExecutionKey(candidateKey, 1);
         when(publications.lockCurrentReceipt(execution)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.RETRYABLE_FAILURE, null, "TIMEOUT")));
@@ -229,14 +239,13 @@ class MaterialPublishingTest {
     void aVerifiedReceiptThatNoLongerMatchesTheFrozenSourceInvalidatesTheCandidateAndCleansScope() {
         MaterialEntity material = material();
         MaterialVersionEntity candidate = pendingVersion();
-        candidate.approve();
+        candidate.approve("hash");
         MaterialVersionEntity current = availableVersion(OLD_VERSION, 1);
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
         when(materials.require(MATERIAL, true)).thenReturn(material);
         when(versions.available(MATERIAL, true)).thenReturn(Optional.of(current));
-        var candidateKey = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1,
-                "fp");
+        var candidateKey = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash");
         var execution = new PublicationPort.ExecutionKey(candidateKey, 1);
         when(publications.lockCurrentReceipt(execution)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.VERIFIED,
@@ -263,14 +272,14 @@ class MaterialPublishingTest {
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
         MaterialVersionEntity candidate = pendingVersion(fingerprint);
-        candidate.approve();
+        candidate.approve("hash");
         MaterialVersionEntity current = availableVersion(OLD_VERSION, 1);
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
         when(materials.require(MATERIAL, true)).thenReturn(material);
         when(versions.available(MATERIAL, true)).thenReturn(Optional.of(current));
         var candidateKey = new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, fingerprint);
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash");
         var execution = new PublicationPort.ExecutionKey(candidateKey, 3);
         when(publications.lockLatestReceipt(candidateKey)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.RETRIES_EXHAUSTED, null, "INDEX_DEPENDENCY_UNAVAILABLE")));
@@ -294,14 +303,14 @@ class MaterialPublishingTest {
     void supersededReceiptInvalidatesTheCandidateAndKeepsTheAvailableVersion() {
         MaterialEntity material = material();
         MaterialVersionEntity candidate = pendingVersion();
-        candidate.approve();
+        candidate.approve("hash");
         MaterialVersionEntity current = availableVersion(OLD_VERSION, 1);
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
         when(materials.require(MATERIAL, true)).thenReturn(material);
         when(versions.available(MATERIAL, true)).thenReturn(Optional.of(current));
         var candidateKey = new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "fp");
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash");
         var execution = new PublicationPort.ExecutionKey(candidateKey, 2);
         when(publications.lockLatestReceipt(candidateKey)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.SUPERSEDED, null, "STALE")));
@@ -386,14 +395,14 @@ class MaterialPublishingTest {
     void staleWakeCandidateIdentityIsIgnoredBeforeReadingAnyReceipt() {
         MaterialEntity material = material();
         MaterialVersionEntity candidate = pendingVersion();
-        candidate.approve();
+        candidate.approve("hash");
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
         when(materials.require(MATERIAL, true)).thenReturn(material);
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
                 versionService, changes, publications, objects, tasks);
         var stale = new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 2, "fp");
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 2, "hash");
 
         assertFalse(service.applyLatestReceipt(stale, NOW));
 
@@ -407,7 +416,7 @@ class MaterialPublishingTest {
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
         MaterialVersionEntity candidate = pendingVersion(fingerprint);
-        candidate.approve();
+        candidate.approve("hash");
         candidate.publicationFailed();
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
@@ -418,7 +427,7 @@ class MaterialPublishingTest {
         ready.ready(1, 10, "hash", NOW);
         when(extractionRepository.latest(VERSION)).thenReturn(Optional.of(ready));
         var candidateKey = new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, fingerprint);
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash");
         when(publications.requestRetry(candidateKey, "retry-key")).thenReturn(
                 new PublicationPort.ExecutionKey(candidateKey, 4));
         MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
@@ -437,7 +446,7 @@ class MaterialPublishingTest {
     void invalidatedCandidateCannotBeRetriedAndRequiresResubmission() {
         MaterialEntity material = material();
         MaterialVersionEntity candidate = pendingVersion();
-        candidate.approve();
+        candidate.approve("hash");
         candidate.publicationInvalidated();
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
@@ -457,7 +466,7 @@ class MaterialPublishingTest {
     void retryRejectsAFailedCandidateWithoutAFrozenFingerprint() {
         MaterialEntity material = material();
         MaterialVersionEntity candidate = pendingVersion(null);
-        candidate.approve();
+        candidate.approve("hash");
         candidate.publicationFailed();
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
@@ -478,12 +487,12 @@ class MaterialPublishingTest {
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
         MaterialVersionEntity candidate = pendingVersion(fingerprint);
-        candidate.approve();
+        candidate.approve("hash");
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
         when(materials.require(MATERIAL, true)).thenReturn(material);
         var candidateKey = new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, fingerprint);
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash");
         var expected = new PublicationPort.ExecutionKey(candidateKey, 1);
         var staleExecution = new PublicationPort.ExecutionKey(candidateKey, 2);
         when(publications.lockCurrentReceipt(expected)).thenReturn(Optional.of(new PublicationPort.Receipt(
@@ -506,7 +515,7 @@ class MaterialPublishingTest {
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
         MaterialVersionEntity candidate = pendingVersion(fingerprint);
-        candidate.approve();
+        candidate.approve("hash");
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
         when(materials.require(MATERIAL, true)).thenReturn(material);
@@ -517,7 +526,7 @@ class MaterialPublishingTest {
         ready.ready(1, 10, "hash", NOW);
         when(extractionRepository.latest(VERSION)).thenReturn(Optional.of(ready));
         var candidateKey = new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, fingerprint);
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash");
         var execution = new PublicationPort.ExecutionKey(candidateKey, 3);
         when(publications.lockLatestReceipt(candidateKey)).thenReturn(Optional.of(new PublicationPort.Receipt(
                 execution, PublicationPort.Outcome.VERIFIED,
@@ -540,7 +549,7 @@ class MaterialPublishingTest {
         when(versions.require(VERSION, false)).thenReturn(available);
         when(materials.require(MATERIAL, false)).thenReturn(material());
         var execution = new PublicationPort.ExecutionKey(new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "fp"), 1);
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash"), 1);
 
         MaterialFailure failure = assertThrows(MaterialFailure.class, () -> ports.frozenForIndex(execution));
         assertEquals("MATERIAL_VERSION_INELIGIBLE", failure.code());
@@ -552,7 +561,7 @@ class MaterialPublishingTest {
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
         MaterialVersionEntity candidate = pendingVersion(fingerprint);
-        candidate.approve();
+        candidate.approve("hash");
         when(versions.require(VERSION, false)).thenReturn(candidate);
         when(materials.require(MATERIAL, false)).thenReturn(material());
         when(files.active(VERSION, false)).thenReturn(Optional.of(file));
@@ -561,7 +570,7 @@ class MaterialPublishingTest {
         stale.ready(1, 1, "hash", NOW);
         when(extractionRepository.latest(VERSION)).thenReturn(Optional.of(stale));
         var execution = new PublicationPort.ExecutionKey(new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, fingerprint), 1);
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash"), 1);
 
         MaterialFailure failure = assertThrows(MaterialFailure.class, () -> ports.frozenForIndex(execution));
         assertEquals("EXTRACTION_SOURCE_MISMATCH", failure.code());
@@ -634,7 +643,7 @@ class MaterialPublishingTest {
         MaterialFileEntity file = confirmedFile();
         String fingerprint = MaterialExtractions.fingerprint(file);
         MaterialVersionEntity candidate = pendingVersion(fingerprint);
-        candidate.approve();
+        candidate.approve("hash");
         MaterialVersionEntity current = availableVersion(OLD_VERSION, 1);
         when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, true)).thenReturn(candidate);
@@ -646,11 +655,11 @@ class MaterialPublishingTest {
         ready.ready(1, 10, "hash", NOW);
         when(extractionRepository.latest(VERSION)).thenReturn(Optional.of(ready));
         var candidateKey = new PublicationPort.Candidate(
-                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, fingerprint);
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash");
         var candidateReceipt = new PublicationPort.Receipt(
                 new PublicationPort.ExecutionKey(candidateKey, 2), PublicationPort.Outcome.VERIFIED,
                 new PublicationPort.Verification("gen", 1024, "scope-wake", 1, 1, "digest"), null);
-        var oldKey = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, OLD_VERSION, 0, "fp");
+        var oldKey = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, MATERIAL, OLD_VERSION, 0, "hash");
         var oldReceipt = new PublicationPort.Receipt(
                 new PublicationPort.ExecutionKey(oldKey, 1), PublicationPort.Outcome.VERIFIED,
                 new PublicationPort.Verification("gen", 1024, "old-scope", 1, 1, "digest"), null);
@@ -695,7 +704,7 @@ class MaterialPublishingTest {
     private static MaterialVersionEntity availableVersion(UUID id, int number, String fingerprint) {
         var version = new MaterialVersionEntity(id, MATERIAL, number, "v" + number, REVIEWER, NOW);
         version.submit(fingerprint, NOW);
-        version.approve();
+        version.approve("hash");
         version.activate(NOW);
         return version;
     }

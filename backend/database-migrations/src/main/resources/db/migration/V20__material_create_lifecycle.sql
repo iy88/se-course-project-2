@@ -23,6 +23,14 @@ CREATE TABLE public.material_version (
     submitted_at timestamptz,
     effective_at timestamptz,
     file_set_fingerprint varchar(64),
+    index_input_digest text,
+    awaiting_index_input boolean NOT NULL DEFAULT false,
+    CONSTRAINT material_version_index_input CHECK (
+        (index_input_digest IS NULL OR btrim(index_input_digest) <> '')
+        AND (NOT awaiting_index_input OR index_input_digest IS NULL)
+        AND (version_status NOT IN ('APPROVED_PENDING_PUBLICATION', 'PUBLICATION_FAILED', 'AVAILABLE')
+            OR index_input_digest IS NOT NULL
+            OR (version_status = 'APPROVED_PENDING_PUBLICATION' AND awaiting_index_input))),
     withdrawn_at timestamptz,
     withdraw_reason text,
     created_by uuid NOT NULL,
@@ -212,7 +220,7 @@ CREATE TABLE public.material_takedown_request (
     requested_by uuid NOT NULL,
     takedown_status varchar(12) NOT NULL,
     reason text NOT NULL,
-    impact_fingerprint varchar(64),
+    impact_fingerprint varchar(71),
     impact_snapshot jsonb,
     impact_confirmed_version_id uuid REFERENCES public.material_version (id),
     impact_confirmed_at timestamptz,

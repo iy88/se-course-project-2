@@ -367,7 +367,7 @@ class MaterialVersionsTest {
             version.submit("fp", NOW);
         } else if (status == MaterialVersionStatus.AVAILABLE) {
             version.submit("fp", NOW);
-            version.approve();
+            version.approve("hash");
             version.activate(NOW);
         } else if (status == MaterialVersionStatus.WITHDRAWN) {
             version.withdraw("reason", NOW);

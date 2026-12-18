@@ -1,6 +1,7 @@
 package io.github.iy88.project2.material.version;
 
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
+import io.github.iy88.project2.material.kernel.MaterialFailure;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -41,6 +42,9 @@ public class MaterialVersionEntity {
 
     @Column(name = "index_input_digest")
     private String indexInputDigest;
+
+    @Column(name = "awaiting_index_input")
+    private boolean awaitingIndexInput;
 
     @Column(name = "withdrawn_at")
     private Instant withdrawnAt;
@@ -131,15 +135,28 @@ public class MaterialVersionEntity {
     }
 
     public String indexInputDigest() {
-        return indexInputDigest == null ? fileSetFingerprint : indexInputDigest;
+        return requireDigest(indexInputDigest);
+    }
+
+    private static String requireDigest(String digest) {
+        if (digest == null || digest.isBlank()) {
+            throw MaterialFailure.conflict("MATERIAL_VERSION_UNFROZEN", "Missing frozen index input digest.");
+        }
+        return digest;
+    }
+
+    public boolean awaitingIndexInput() {
+        return awaitingIndexInput;
+    }
+
+    /** Freezes the extraction content hash when a staged seed resumes publication after extraction. */
+    public void freezeIndexInput(String digest) {
+        indexInputDigest = requireDigest(digest);
+        awaitingIndexInput = false;
     }
 
     public void approve(String digest) {
-        indexInputDigest = java.util.Objects.requireNonNull(digest);
-        approve();
-    }
-
-    public void approve() {
+        freezeIndexInput(digest);
         versionStatus = MaterialVersionStatus.APPROVED_PENDING_PUBLICATION;
         rowVersion++;
     }

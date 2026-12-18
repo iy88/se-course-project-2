@@ -28,6 +28,10 @@ public interface MaterialPorts {
         // lock. Read current eligibility under those locks and hold them until caller completion.
         // Optional.empty means an ineligible target; an empty target list is valid and succeeds.
         Optional<List<ActivationEvidence>> lockAndValidate(List<ActivationTarget> targets);
+
+        default boolean awaitingFirstPublication(List<ActivationTarget> targets) {
+            return false;
+        }
     }
 
     LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId);

@@ -148,7 +148,7 @@ class MaterialFeedbackPortsTest {
     void anApprovedPendingCandidateKeepsTheCurrentAvailableVersion() {
         MaterialVersionEntity candidate = new MaterialVersionEntity(VERSION, MATERIAL, 2, "v2", ACTOR, NOW);
         candidate.submit("fp", NOW);
-        candidate.approve();
+        candidate.approve("hash");
         MaterialVersionEntity current = availableVersion(OLD_VERSION);
         when(feedbackRevisions.latest(FEEDBACK, MATERIAL)).thenReturn(Optional.of(
                 new MaterialFeedbackRevisionEntity(VERSION, FEEDBACK, MATERIAL, 1)));
@@ -174,7 +174,7 @@ class MaterialFeedbackPortsTest {
     private static MaterialVersionEntity availableVersion(UUID id) {
         MaterialVersionEntity version = new MaterialVersionEntity(id, MATERIAL, 1, "v1", ACTOR, NOW);
         version.submit("fp", NOW);
-        version.approve();
+        version.approve("hash");
         version.activate(NOW);
         return version;
     }
