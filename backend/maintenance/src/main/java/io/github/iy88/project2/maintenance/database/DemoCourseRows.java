@@ -237,19 +237,20 @@ final class DemoCourseRows {
             String status, long targetRevision, String applicantKey, String applicantRole,
             String reviewerKey, String reviewerRole, String reason, boolean requireModification,
             String modificationRequirement, Instant submittedAt, Instant decidedAt, UUID candidateContentId,
-            UUID publicationContentId, UUID snapshotId) {
+            UUID publicationContentId, UUID snapshotId, UUID previousSnapshotId) {
         ctx.insert("""
                 INSERT INTO public.course_review_request (
                     id, course_id, type, status, target_revision, applicant_id, applicant_role,
                     reviewer_id, reviewer_role, reason, require_modification, modification_requirement,
-                    submitted_at, decided_at, candidate_content_id, publication_content_id, snapshot_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    submitted_at, decided_at, candidate_content_id, publication_content_id, snapshot_id,
+                    previous_snapshot_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT DO NOTHING
                 """, requestId, courseId, type, status, targetRevision, ctx.account(applicantKey).id(),
                 applicantRole, reviewerKey == null ? null : ctx.account(reviewerKey).id(), reviewerRole,
                 reason, requireModification, modificationRequirement, DemoContext.ts(submittedAt),
                 decidedAt == null ? null : DemoContext.ts(decidedAt), candidateContentId,
-                publicationContentId, snapshotId);
+                publicationContentId, snapshotId, previousSnapshotId);
     }
 
     static void insertSnapshot(DemoContext ctx, UUID snapshotId, UUID courseId, String event,

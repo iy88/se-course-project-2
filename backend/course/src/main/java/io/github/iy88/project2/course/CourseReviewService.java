@@ -79,6 +79,7 @@ public class CourseReviewService extends CourseSupport {
         request.reason = input.note();
         request.submittedAt = now;
         request.candidateContentId = candidate.id;
+        request.previousSnapshotId = previousSnapshotId(courseId, type);
         repo.persist(request);
         for (CourseReviewMaterialEntity attachment : attachments) {
             repo.persist(attachment);
@@ -115,6 +116,8 @@ public class CourseReviewService extends CourseSupport {
         request.applicantRole = actor.role();
         request.reason = input.reason().trim();
         request.submittedAt = Instant.now();
+        request.previousSnapshotId = repo.latestPublishedSnapshot(courseId)
+                .map(snapshot -> snapshot.id).orElse(null);
         repo.persist(request);
         repo.flush();
         return view(request, List.of());
@@ -215,8 +218,9 @@ public class CourseReviewService extends CourseSupport {
             prechecks.add(new CourseViews.Precheck("BINDING_MATERIAL_CHECK_DEFERRED",
                     "Material eligibility is rechecked during publication."));
         }
-        CourseViews.SnapshotDetails previous = repo.latestSnapshot(request.courseId)
-                .map(snapshot -> snapshotDetails(snapshot.id, snapshot.courseId)).orElse(null);
+        CourseViews.SnapshotDetails previous = request.previousSnapshotId == null ? null
+                : repo.snapshot(request.previousSnapshotId)
+                        .map(snapshot -> snapshotDetails(snapshot.id, request.courseId)).orElse(null);
         return new CourseViews.FrozenReviewDetails(view(request, prechecks), candidate, previous, taxonomy,
                 joint.attachedMaterials(requestId, attachments));
     }
@@ -230,6 +234,11 @@ public class CourseReviewService extends CourseSupport {
                         value.takenAt))
                 .toList();
         return new CourseViews.SnapshotPage(items, page, size, repo.snapshotCount(courseId));
+    }
+
+    private UUID previousSnapshotId(UUID courseId, String type) {
+        return "FIRST_PUBLISH".equals(type) ? null
+                : repo.latestPublishedSnapshot(courseId).map(snapshot -> snapshot.id).orElse(null);
     }
 
     @Transactional(readOnly = true)

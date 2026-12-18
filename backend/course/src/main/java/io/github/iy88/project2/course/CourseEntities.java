@@ -306,6 +306,8 @@ class CourseReviewRequestEntity {
     UUID publicationContentId;
     @Column(name = "snapshot_id")
     UUID snapshotId;
+    @Column(name = "previous_snapshot_id")
+    UUID previousSnapshotId;
 }
 
 @Entity

@@ -182,7 +182,7 @@ final class DemoCourseSeed {
         Instant rejectedAt = ctx.next();
         UUID requestId = ctx.id("review-request:course1:r1");
         DemoCourseRows.insertReviewRequest(ctx, requestId, courseId, "FIRST_PUBLISH", "REJECTED", 3, "field0", "TEACHER",
-                "dean", "ADMIN", requirement, true, requirement, submitted, rejectedAt, contentId, null, null);
+                "dean", "ADMIN", requirement, true, requirement, submitted, rejectedAt, contentId, null, null, null);
         UUID itemId = ctx.id("maintenance-item:" + key);
         Instant claimedAt = ctx.next();
         Instant updatedAt = ctx.next();
@@ -258,7 +258,7 @@ final class DemoCourseSeed {
         Instant rejected1 = ctx.next();
         UUID r1 = ctx.id("review-request:course2:r1");
         DemoCourseRows.insertReviewRequest(ctx, r1, courseId, "FIRST_PUBLISH", "REJECTED", 3, "field0", "TEACHER",
-                "dean", "ADMIN", rejectReason, true, rejectReason, submitted1, rejected1, c1, null, null);
+                "dean", "ADMIN", rejectReason, true, rejectReason, submitted1, rejected1, c1, null, null, null);
         windMaintenance(ctx, key, courseId, r1, rejectReason, rejected1);
         Instant submitted2 = ctx.next();
         DemoCourseRows.insertContent(ctx, key, "p2", c2, courseId, "PUBLISHED", 4, COURSE_NAMES[2], COURSE_INTROS[2],
@@ -270,7 +270,7 @@ final class DemoCourseSeed {
         UUID snapshot1 = ctx.id("snapshot:course2:first");
         DemoCourseRows.insertReviewRequest(ctx, r2, courseId, "FIRST_PUBLISH", "APPROVED", 4, "field2", "TEACHER",
                 "dean", "ADMIN", "已按审查意见补充西风判读示例，请复核。", false, null, submitted2,
-                decided2, c2, c2, snapshot1);
+                decided2, c2, c2, snapshot1, null);
         DemoCourseRows.insertSnapshot(ctx, snapshot1, courseId, "FIRST_PUBLISH", c2, true, r2, decided2);
         Instant offlineSubmitted = ctx.next();
         UUID r3 = ctx.id("review-request:course2:r3");
@@ -278,7 +278,7 @@ final class DemoCourseSeed {
         UUID snapshot2 = ctx.id("snapshot:course2:offline");
         DemoCourseRows.insertReviewRequest(ctx, r3, courseId, "OFFLINE", "APPROVED", 4, "field2", "TEACHER",
                 "dean", "ADMIN", "观测楼冬季维修，暂时关闭楼角观测点。", false, null, offlineSubmitted,
-                offlineDecided, null, null, snapshot2);
+                offlineDecided, null, null, snapshot2, snapshot1);
         DemoCourseRows.insertSnapshot(ctx, snapshot2, courseId, "OFFLINE", c2, false, r3, offlineDecided);
         Instant submitted3 = ctx.next();
         DemoCourseRows.insertContent(ctx, key, "p3", c3, courseId, "PUBLISHED", 5, COURSE_NAMES[2], finalIntro,
@@ -289,7 +289,7 @@ final class DemoCourseSeed {
         Instant decided4 = ctx.next();
         DemoCourseRows.insertReviewRequest(ctx, r4, courseId, "REPUBLISH", "APPROVED", 5, "field2", "TEACHER",
                 "dean", "ADMIN", "图书馆新观测点已完成安全检查，恢复教学。", false, null, submitted3,
-                decided4, c3, c3, null);
+                decided4, c3, c3, null, snapshot1);
         String digest = DemoCourseRows.freezeDigest(ctx.jdbc, c3);
         DemoCourseRows.insertPublication(ctx, c3, courseId, null, 2, digest, decided4);
         DemoCourseRows.insertCourseSearchOutbox(ctx, courseId, c3, 2, digest, null, decided4);
@@ -325,7 +325,7 @@ final class DemoCourseSeed {
                 categoryId, tagIds, chapters, List.of(), Map.of(), submitted);
         DemoCourseRows.insertReviewRequest(ctx, ctx.id("review-request:course3:r1"), courseId, "FIRST_PUBLISH", "OPEN", 3,
                 "field0", "TEACHER", null, null, DEFAULT_REVIEW_NOTE, false, null, submitted, null,
-                contentId, null, null);
+                contentId, null, null, null);
         if (courseNew) {
             DemoCourseRows.updateCourseActivity(ctx, courseId, null, 0L, "NOT_PUBLISHED", null, submitted);
         }
@@ -359,7 +359,7 @@ final class DemoCourseSeed {
         Instant withdrawn = ctx.next();
         DemoCourseRows.insertReviewRequest(ctx, ctx.id("review-request:course4:r1"), courseId, "FIRST_PUBLISH", "WITHDRAWN",
                 3, "field0", "TEACHER", null, null, DEFAULT_REVIEW_NOTE, false, null, submitted, withdrawn,
-                contentId, null, null);
+                contentId, null, null, null);
         if (courseNew) {
             DemoCourseRows.updateCourseActivity(ctx, courseId, null, 0L, "NOT_PUBLISHED", null, withdrawn);
         }
@@ -395,7 +395,7 @@ final class DemoCourseSeed {
         UUID snapshot1 = ctx.id("snapshot:course5:first");
         DemoCourseRows.insertReviewRequest(ctx, r1, courseId, "FIRST_PUBLISH", "APPROVED", 3, "field0", "TEACHER",
                 "dean", "ADMIN", DEFAULT_REVIEW_NOTE, false, null, submitted, decided, contentId,
-                contentId, snapshot1);
+                contentId, snapshot1, null);
         DemoCourseRows.insertSnapshot(ctx, snapshot1, courseId, "FIRST_PUBLISH", contentId, true, r1, decided);
         Instant offlineSubmitted = ctx.next();
         Instant offlineDecided = ctx.next();
@@ -403,7 +403,7 @@ final class DemoCourseSeed {
         UUID snapshot2 = ctx.id("snapshot:course5:offline");
         DemoCourseRows.insertReviewRequest(ctx, r2, courseId, "OFFLINE", "APPROVED", 3, "field0", "TEACHER",
                 "dean", "ADMIN", "街道改造已经完成，旧观测路线封闭，归档本期课程。", false, null,
-                offlineSubmitted, offlineDecided, null, null, snapshot2);
+                offlineSubmitted, offlineDecided, null, null, snapshot2, snapshot1);
         DemoCourseRows.insertSnapshot(ctx, snapshot2, courseId, "OFFLINE", contentId, false, r2, offlineDecided);
         if (courseNew) {
             DemoCourseRows.updateCourseActivity(ctx, courseId, null, 2L, "OFFLINE", decided, offlineDecided);
@@ -442,7 +442,7 @@ final class DemoCourseSeed {
         UUID r1 = ctx.id("review-request:course6:r1");
         UUID snapshot1 = ctx.id("snapshot:course6:first");
         DemoCourseRows.insertReviewRequest(ctx, r1, courseId, "FIRST_PUBLISH", "APPROVED", 3, "field0", "TEACHER",
-                "dean", "ADMIN", DEFAULT_REVIEW_NOTE, false, null, submitted1, decided1, c1, c1, snapshot1);
+                "dean", "ADMIN", DEFAULT_REVIEW_NOTE, false, null, submitted1, decided1, c1, c1, snapshot1, null);
         DemoCourseRows.insertSnapshot(ctx, snapshot1, courseId, "FIRST_PUBLISH", c1, true, r1, decided1);
         Instant submitted2 = ctx.next();
         DemoCourseRows.insertContent(ctx, key, "p2", c2, courseId, "PUBLISHED", 4, COURSE_NAMES[6], updatedIntro,
@@ -451,14 +451,14 @@ final class DemoCourseSeed {
         UUID r2 = ctx.id("review-request:course6:r2");
         DemoCourseRows.insertReviewRequest(ctx, r2, courseId, "UPDATE_PUBLISH", "APPROVED", 4, "field0", "TEACHER",
                 "dean", "ADMIN", "加入路口等待时间，便于比较直线距离与实际通行成本。", false, null,
-                submitted2, decided2, c2, c2, null);
+                submitted2, decided2, c2, c2, null, snapshot1);
         String digest = DemoCourseRows.freezeDigest(ctx.jdbc, c2);
         DemoCourseRows.insertPublication(ctx, c2, courseId, c1, 1, digest, decided2);
         DemoCourseRows.insertCourseSearchOutbox(ctx, courseId, c2, 1, digest, c1, decided2);
         Instant offlineSubmitted = ctx.next();
         DemoCourseRows.insertReviewRequest(ctx, ctx.id("review-request:course6:r3"), courseId, "OFFLINE", "OPEN", 4,
                 "field0", "TEACHER", null, null, "新学期校门位置调整，申请暂停使用旧底图。", false, null,
-                offlineSubmitted, null, null, null, null);
+                offlineSubmitted, null, null, null, null, snapshot1);
         if (courseNew) {
             DemoCourseRows.updateCourseActivity(ctx, courseId, c1, 1L, "PENDING_PUBLICATION", decided1, decided2);
         }
@@ -525,7 +525,7 @@ final class DemoCourseSeed {
         Instant rejectedAt = ctx.next();
         UUID requestId = ctx.id("review-request:handoff:r1");
         DemoCourseRows.insertReviewRequest(ctx, requestId, courseId, "FIRST_PUBLISH", "REJECTED", 2, "field0", "TEACHER",
-                "dean", "ADMIN", requirement, true, requirement, submitted, rejectedAt, contentId, null, null);
+                "dean", "ADMIN", requirement, true, requirement, submitted, rejectedAt, contentId, null, null, null);
         UUID itemId = ctx.id("maintenance-item:" + key);
         Instant assignAt = ctx.next();
         DemoCourseRows.insertMaintenanceItem(ctx, itemId, courseId, requestId, requirement, "ASSIGNED", "OPEN", "guest",

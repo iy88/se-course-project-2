@@ -153,9 +153,6 @@ class CourseJointActivationTakedownIT {
     private static JointRace prepareScenario(AnnotationConfigApplicationContext context, JdbcTemplate jdbc) {
         assertThat(jdbc.queryForObject("SELECT to_regclass('public.material_version_joint_review') IS NOT NULL",
                 Boolean.class)).isTrue();
-        assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM public.flyway_schema_history WHERE version = '49'
-                """, Integer.class)).isZero();
         seedMaterial(jdbc, MATERIAL_A, VERSION_A, FILE_A, OBJECT_A, "旧资料", "AVAILABLE", "hash-a");
         seedMaterial(jdbc, MATERIAL_B, VERSION_B, FILE_B, OBJECT_B, "新资料", "EDITING", "hash-b");
         var authoring = context.getBean(CourseAuthoringService.class);

@@ -101,6 +101,13 @@ test.describe("管理端课程审核与目录", () => {
     const cover = page.locator('section[aria-label="课程封面对比"]');
     await expect(cover).toBeVisible();
     await expect(cover.getByAltText("本次送审封面课程封面")).toBeVisible();
+    await expect(cover.getByAltText("上一正式快照封面课程封面")).toHaveCount(0);
+    await expect(page.locator('section[aria-label="上一正式快照"]')).toContainText(
+      "首发申请没有上一正式快照。",
+    );
+    await expect(page.locator('section[aria-label="送审差异"]')).toContainText(
+      "首次上线或重新上线：「示例课程」",
+    );
     await page.getByRole("button", { name: "通过申请" }).click();
     await expect(page.getByText("已通过课程审核申请。")).toBeVisible();
 

@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -88,6 +89,182 @@ class CourseReviewServiceTest {
                 .filter(value -> !value.id.equals(draftId)).findFirst().orElseThrow();
         assertThat(candidate.coverObjectKey).isEqualTo(draft.coverObjectKey);
         assertThat(candidate.coverMediaType).isEqualTo("image/jpeg");
+    }
+
+    @Test
+    void submitUpdateFreezesLatestPublishedSnapshot() {
+        UUID courseId = UUID.randomUUID();
+        UUID draftId = UUID.randomUUID();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 1;
+        course.currentPublishedContentId = UUID.randomUUID();
+        course.firstPublishedAt = Instant.now();
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = draftId;
+        draft.courseId = courseId;
+        draft.kind = "DRAFT";
+        draft.revision = 0;
+        draft.name = "课程";
+        draft.intro = "简介";
+        CourseSnapshotEntity published = new CourseSnapshotEntity();
+        published.id = UUID.randomUUID();
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
+        when(repo.openRequest(courseId)).thenReturn(Optional.empty());
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.chapters(draftId)).thenReturn(List.of());
+        when(repo.sections(draftId)).thenReturn(List.of());
+        when(repo.bindings(draftId)).thenReturn(List.of());
+        when(repo.references(draftId)).thenReturn(List.of());
+        when(repo.contentTags(draftId)).thenReturn(List.of());
+        when(repo.categoryRenames(draftId)).thenReturn(List.of());
+        when(repo.tagRenames(draftId)).thenReturn(List.of());
+        when(repo.latestPublishedSnapshot(courseId)).thenReturn(Optional.of(published));
+        AtomicReference<CourseReviewRequestEntity> saved = new AtomicReference<>();
+        Mockito.doAnswer(call -> {
+            if (call.getArgument(0) instanceof CourseReviewRequestEntity request) {
+                saved.set(request);
+            }
+            return null;
+        }).when(repo).persist(any());
+
+        service.submit(teacher, courseId, new CourseReviewService.Submission("UPDATE_PUBLISH", 1, "更新"));
+        assertThat(saved.get().previousSnapshotId).isEqualTo(published.id);
+    }
+
+    @Test
+    void firstPublishSubmitKeepsPreviousSnapshotEmpty() {
+        UUID courseId = UUID.randomUUID();
+        UUID draftId = UUID.randomUUID();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 1;
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = draftId;
+        draft.courseId = courseId;
+        draft.kind = "DRAFT";
+        draft.revision = 0;
+        draft.name = "课程";
+        draft.intro = "简介";
+        CourseSnapshotEntity published = new CourseSnapshotEntity();
+        published.id = UUID.randomUUID();
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
+        when(repo.openRequest(courseId)).thenReturn(Optional.empty());
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.chapters(draftId)).thenReturn(List.of());
+        when(repo.sections(draftId)).thenReturn(List.of());
+        when(repo.bindings(draftId)).thenReturn(List.of());
+        when(repo.references(draftId)).thenReturn(List.of());
+        when(repo.contentTags(draftId)).thenReturn(List.of());
+        when(repo.categoryRenames(draftId)).thenReturn(List.of());
+        when(repo.tagRenames(draftId)).thenReturn(List.of());
+        when(repo.latestPublishedSnapshot(courseId)).thenReturn(Optional.of(published));
+        AtomicReference<CourseReviewRequestEntity> saved = new AtomicReference<>();
+        Mockito.doAnswer(call -> {
+            if (call.getArgument(0) instanceof CourseReviewRequestEntity request) {
+                saved.set(request);
+            }
+            return null;
+        }).when(repo).persist(any());
+
+        service.submit(teacher, courseId, new CourseReviewService.Submission("FIRST_PUBLISH", 1, "首发"));
+        assertThat(saved.get().previousSnapshotId).isNull();
+        verify(repo, never()).latestPublishedSnapshot(courseId);
+    }
+
+    @Test
+    void submitOfflineFreezesCurrentPublishedSnapshot() {
+        UUID courseId = UUID.randomUUID();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.currentPublishedContentId = UUID.randomUUID();
+        CourseSnapshotEntity published = new CourseSnapshotEntity();
+        published.id = UUID.randomUUID();
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
+        when(repo.openRequest(courseId)).thenReturn(Optional.empty());
+        when(repo.latestPublishedSnapshot(courseId)).thenReturn(Optional.of(published));
+        AtomicReference<CourseReviewRequestEntity> saved = new AtomicReference<>();
+        Mockito.doAnswer(call -> {
+            if (call.getArgument(0) instanceof CourseReviewRequestEntity request) {
+                saved.set(request);
+            }
+            return null;
+        }).when(repo).persist(any());
+
+        service.submitOffline(teacher, courseId, new CourseReviewService.OfflineSubmission("维护下线"));
+        assertThat(saved.get().type).isEqualTo("OFFLINE");
+        assertThat(saved.get().previousSnapshotId).isEqualTo(published.id);
+    }
+
+    @Test
+    void detailUsesPersistedPreviousSnapshotInsteadOfLatestSnapshot() {
+        UUID requestId = UUID.randomUUID();
+        UUID courseId = UUID.randomUUID();
+        UUID candidateId = UUID.randomUUID();
+        UUID previousContentId = UUID.randomUUID();
+        UUID previousSnapshotId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = courseId;
+        request.type = "UPDATE_PUBLISH";
+        request.status = "APPROVED";
+        request.targetRevision = 2;
+        request.applicantId = teacher.accountId();
+        request.candidateContentId = candidateId;
+        request.previousSnapshotId = previousSnapshotId;
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.name = "课程";
+        CourseContentEntity candidate = new CourseContentEntity();
+        candidate.id = candidateId;
+        candidate.courseId = courseId;
+        candidate.kind = "PUBLISHED";
+        candidate.revision = 2;
+        candidate.name = "新版本";
+        candidate.intro = "新简介";
+        CourseContentEntity previousContent = new CourseContentEntity();
+        previousContent.id = previousContentId;
+        previousContent.courseId = courseId;
+        previousContent.kind = "PUBLISHED";
+        previousContent.revision = 1;
+        previousContent.name = "旧版本";
+        previousContent.intro = "旧简介";
+        CourseSnapshotEntity previousSnapshot = new CourseSnapshotEntity();
+        previousSnapshot.id = previousSnapshotId;
+        previousSnapshot.courseId = courseId;
+        previousSnapshot.event = "FIRST_PUBLISH";
+        previousSnapshot.contentId = previousContentId;
+        previousSnapshot.publishedFlag = true;
+        previousSnapshot.takenAt = Instant.now();
+        CourseSnapshotEntity latestSnapshot = new CourseSnapshotEntity();
+        latestSnapshot.id = UUID.randomUUID();
+        latestSnapshot.courseId = courseId;
+        when(repo.request(requestId, false)).thenReturn(Optional.of(request));
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.snapshot(previousSnapshotId)).thenReturn(Optional.of(previousSnapshot));
+        when(repo.latestSnapshot(courseId)).thenReturn(Optional.of(latestSnapshot));
+        when(repo.content(candidateId)).thenReturn(Optional.of(candidate));
+        when(repo.content(previousContentId)).thenReturn(Optional.of(previousContent));
+        when(repo.chapters(any())).thenReturn(List.of());
+        when(repo.sections(any())).thenReturn(List.of());
+        when(repo.references(any())).thenReturn(List.of());
+        when(repo.bindings(any())).thenReturn(List.of());
+        when(repo.snapshotBindings(any())).thenReturn(List.of());
+        when(repo.contentTags(any())).thenReturn(List.of());
+        when(repo.categoryRenames(any())).thenReturn(List.of());
+        when(repo.tagRenames(any())).thenReturn(List.of());
+        when(repo.reviewMaterials(any())).thenReturn(List.of());
+        when(repo.maintenanceItemByRequest(requestId)).thenReturn(Optional.empty());
+
+        var detail = service.detail(requestId);
+
+        assertThat(detail.previous()).isNotNull();
+        assertThat(detail.previous().snapshotId()).isEqualTo(previousSnapshotId);
+        assertThat(detail.previous().content().name()).isEqualTo("旧版本");
+        verify(repo, never()).latestSnapshot(courseId);
     }
 
     @Test

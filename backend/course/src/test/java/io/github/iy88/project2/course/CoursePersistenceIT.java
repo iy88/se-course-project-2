@@ -18,6 +18,8 @@ import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -33,6 +35,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.postgresql.ds.PGSimpleDataSource;
@@ -81,6 +84,83 @@ class CoursePersistenceIT {
                         .isInstanceOf(JpaTransactionManager.class);
                 runFlow(context, new JdbcTemplate(appSource), appSource);
             }
+        } finally {
+            dropDatabase(adminJdbc, database, ownerRole, appRole);
+        }
+    }
+
+    @Test
+    void migratesExistingReviewRequestsWithFrozenPreviousPublishedSnapshots() throws Exception {
+        var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
+        assertThat(admin.database()).isEqualTo("postgres");
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        String database = "sk_i02_migration_" + suffix;
+        String ownerRole = "sk_i02_migration_owner_" + suffix;
+        String appRole = "sk_i02_migration_app_" + suffix;
+        String ownerPassword = UUID.randomUUID().toString();
+        String appPassword = UUID.randomUUID().toString();
+        var adminJdbc = new JdbcTemplate(admin.source(admin.database()));
+        try {
+            createDatabase(adminJdbc, database, ownerRole, ownerPassword, appRole, appPassword);
+            var ownerSource = admin.source(database, ownerRole, ownerPassword);
+            var owner = new JdbcTemplate(ownerSource);
+            new JdbcTemplate(admin.source(database)).execute("CREATE EXTENSION IF NOT EXISTS vector");
+            Flyway.configure().dataSource(ownerSource).defaultSchema("public")
+                    .target(MigrationVersion.fromVersion("48")).load().migrate();
+
+            UUID courseId = UUID.randomUUID();
+            UUID applicantId = UUID.randomUUID();
+            UUID reviewerId = UUID.randomUUID();
+            UUID contentOne = UUID.randomUUID();
+            UUID contentTwo = UUID.randomUUID();
+            UUID contentThree = UUID.randomUUID();
+            UUID contentFour = UUID.randomUUID();
+            UUID firstRequest = UUID.randomUUID();
+            UUID updateRequest = UUID.randomUUID();
+            UUID laterRequest = UUID.randomUUID();
+            UUID offlineRequest = UUID.randomUUID();
+            UUID republishRequest = UUID.randomUUID();
+            UUID firstSnapshot = UUID.randomUUID();
+            UUID updateSnapshot = UUID.randomUUID();
+            UUID laterSnapshot = UUID.randomUUID();
+            UUID offlineSnapshot = UUID.randomUUID();
+            Instant base = Instant.parse("2026-01-01T00:00:00Z");
+            owner.update("""
+                    INSERT INTO public.course (id, name, created_by, first_published_at, publication_status)
+                    VALUES (?, '迁移课程', ?, ?, 'PUBLISHED')
+                    """, courseId, applicantId, Timestamp.from(base.plusSeconds(120)));
+            for (UUID contentId : List.of(contentOne, contentTwo, contentThree, contentFour)) {
+                owner.update("""
+                        INSERT INTO public.course_content (id, course_id, kind, revision, name)
+                        VALUES (?, ?, 'PUBLISHED', 1, '迁移课程')
+                        """, contentId, courseId);
+            }
+            insertReviewRequest(owner, firstRequest, courseId, "FIRST_PUBLISH", applicantId, reviewerId,
+                    base.plusSeconds(10), base.plusSeconds(20), contentOne);
+            insertSnapshot(owner, firstSnapshot, courseId, "FIRST_PUBLISH", contentOne, true, firstRequest,
+                    reviewerId, base.plusSeconds(20));
+            insertReviewRequest(owner, updateRequest, courseId, "UPDATE_PUBLISH", applicantId, reviewerId,
+                    base.plusSeconds(30), base.plusSeconds(40), contentTwo);
+            insertSnapshot(owner, updateSnapshot, courseId, "UPDATE_PUBLISH", contentTwo, true, updateRequest,
+                    reviewerId, base.plusSeconds(40));
+            insertReviewRequest(owner, laterRequest, courseId, "UPDATE_PUBLISH", applicantId, reviewerId,
+                    base.plusSeconds(50), base.plusSeconds(60), contentThree);
+            insertSnapshot(owner, laterSnapshot, courseId, "UPDATE_PUBLISH", contentThree, true, laterRequest,
+                    reviewerId, base.plusSeconds(60));
+            insertReviewRequest(owner, offlineRequest, courseId, "OFFLINE", applicantId, reviewerId,
+                    base.plusSeconds(70), base.plusSeconds(80), null);
+            insertSnapshot(owner, offlineSnapshot, courseId, "OFFLINE", contentThree, false, offlineRequest,
+                    reviewerId, base.plusSeconds(80));
+            insertReviewRequest(owner, republishRequest, courseId, "REPUBLISH", applicantId, reviewerId,
+                    base.plusSeconds(90), base.plusSeconds(100), contentFour);
+
+            Flyway.configure().dataSource(ownerSource).defaultSchema("public").load().migrate();
+
+            assertThat(previousSnapshot(owner, firstRequest)).isNull();
+            assertThat(previousSnapshot(owner, updateRequest)).isEqualTo(firstSnapshot);
+            assertThat(previousSnapshot(owner, laterRequest)).isEqualTo(updateSnapshot);
+            assertThat(previousSnapshot(owner, offlineRequest)).isEqualTo(laterSnapshot);
+            assertThat(previousSnapshot(owner, republishRequest)).isEqualTo(laterSnapshot);
         } finally {
             dropDatabase(adminJdbc, database, ownerRole, appRole);
         }
@@ -194,6 +274,8 @@ class CoursePersistenceIT {
 
     private record DraftFlow(UUID courseId, UUID sectionId, String body) { }
 
+    private record SubmittedReview(UUID requestId, UUID candidateId) { }
+
     private static void runFlow(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
             PGSimpleDataSource appSource) throws Exception {
         var authoring = context.getBean(CourseAuthoringService.class);
@@ -214,10 +296,51 @@ class CoursePersistenceIT {
                 UPDATE public.course_content SET cover_object_key = ?, cover_media_type = 'image/jpeg'
                 WHERE id = ?
                 """, "test/course-cover/persisted.jpg", draftContentId);
-        UUID candidateId = submitAndApprove(reviews, reads, jdbc, users, draft);
-        verifyPublishedReads(publication, reads, ports, reviews, jdbc, users, draft, candidateId);
+        SubmittedReview published = submitAndApprove(reviews, reads, jdbc, users, draft);
+        verifyPublishedReads(publication, reads, ports, reviews, jdbc, users, draft, published.candidateId());
+        verifyReviewHistoryBaseline(authoring, reviews, publication, jdbc, users, published);
         verifyConcurrencyAndOffline(authoring, reviews, reads, ports, jdbc, appSource, users, draft);
         verifyFrozenCandidate(authoring, reviews, jdbc, users);
+    }
+
+    private static void verifyReviewHistoryBaseline(CourseAuthoringService authoring, CourseReviewService reviews,
+            CoursePublicationService publication, JdbcTemplate jdbc, FlowUsers users, SubmittedReview published) {
+        UUID courseId = jdbc.queryForObject("SELECT course_id FROM public.course_review_request WHERE id = ?",
+                UUID.class, published.requestId());
+        UUID firstSnapshotId = jdbc.queryForObject("""
+                SELECT id FROM public.course_snapshot
+                WHERE course_id = ? AND event = 'FIRST_PUBLISH'
+                ORDER BY taken_at DESC, id DESC LIMIT 1
+                """, UUID.class, courseId);
+        assertThat(reviews.detail(published.requestId()).previous()).isNull();
+
+        long revision = authoring.getDraft(users.teacher(), courseId).draftRevision();
+        var changed = authoring.saveMetadata(users.teacher(), courseId,
+                new CourseAuthoringService.MetadataRequest("示例课程更新", "更新后的课程介绍", revision));
+        var updateSubmitted = reviews.submit(users.teacher(), courseId,
+                new CourseReviewService.Submission("UPDATE_PUBLISH", changed.draftRevision(), "更新审核"));
+        assertThat(jdbc.queryForObject("""
+                SELECT previous_snapshot_id FROM public.course_review_request WHERE id = ?
+                """, UUID.class, updateSubmitted.requestId())).isEqualTo(firstSnapshotId);
+
+        var updateApproved = reviews.decide(users.admin(), updateSubmitted.requestId(),
+                new CourseReviewService.Decision("APPROVE", null, null, false, null));
+        UUID updateCandidateId = updateApproved.publishedContentId();
+        long epoch = jdbc.queryForObject("SELECT publication_epoch FROM public.course WHERE id = ?", Long.class,
+                courseId);
+        var execution = new PublicationPort.ExecutionKey(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
+                courseId, updateCandidateId, epoch, publicationDigest(jdbc, updateCandidateId)), 1L);
+        var activated = publication.activateVerified(execution);
+        assertThat(activated.event()).isEqualTo("UPDATE_PUBLISH");
+
+        assertThat(reviews.detail(published.requestId()).previous()).isNull();
+        var updateDetail = reviews.detail(updateSubmitted.requestId());
+        assertThat(updateDetail.previous()).isNotNull();
+        assertThat(updateDetail.previous().snapshotId())
+                .isEqualTo(firstSnapshotId)
+                .isNotEqualTo(activated.snapshotId());
+        assertThat(updateDetail.previous().event()).isEqualTo("FIRST_PUBLISH");
+        assertThat(updateDetail.previous().content().name()).isEqualTo("示例课程二");
     }
 
     private static void verifyFrozenCandidate(CourseAuthoringService authoring, CourseReviewService reviews,
@@ -313,7 +436,8 @@ class CoursePersistenceIT {
         return new DraftFlow(courseId, sectionId, body);
     }
 
-    private static UUID submitAndApprove(CourseReviewService reviews, CourseReadService reads, JdbcTemplate jdbc,
+    private static SubmittedReview submitAndApprove(CourseReviewService reviews, CourseReadService reads,
+            JdbcTemplate jdbc,
             FlowUsers users, DraftFlow draft) {
         UUID courseId = draft.courseId();
         var submitted = reviews.submit(users.teacher(), courseId,
@@ -340,7 +464,7 @@ class CoursePersistenceIT {
                 .satisfies(section -> assertThat(section.bodyMarkdown()).isEqualTo(draft.body()));
         assertThat(detail.candidate().content().cover())
                 .isEqualTo(CourseCoverUrls.authorizedUrl(courseId, candidateId, "test/course-cover/persisted.jpg"));
-        return candidateId;
+        return new SubmittedReview(submitted.requestId(), candidateId);
     }
 
     private static void verifyPublishedReads(CoursePublicationService publication, CourseReadService reads,
@@ -486,6 +610,31 @@ class CoursePersistenceIT {
         owner.execute("GRANT USAGE ON SCHEMA public TO " + appRole);
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO " + appRole);
         owner.execute("REVOKE ALL ON TABLE public.flyway_schema_history FROM " + appRole);
+    }
+
+    private static void insertReviewRequest(JdbcTemplate owner, UUID requestId, UUID courseId, String type,
+            UUID applicantId, UUID reviewerId, Instant submittedAt, Instant decidedAt, UUID candidateContentId) {
+        owner.update("""
+                INSERT INTO public.course_review_request (
+                    id, course_id, type, status, target_revision, applicant_id, applicant_role,
+                    reviewer_id, reviewer_role, submitted_at, decided_at, candidate_content_id
+                ) VALUES (?, ?, ?, 'APPROVED', 1, ?, 'TEACHER', ?, 'ADMIN', ?, ?, ?)
+                """, requestId, courseId, type, applicantId, reviewerId, Timestamp.from(submittedAt),
+                Timestamp.from(decidedAt), candidateContentId);
+    }
+
+    private static void insertSnapshot(JdbcTemplate owner, UUID snapshotId, UUID courseId, String event,
+            UUID contentId, boolean published, UUID requestId, UUID takenBy, Instant takenAt) {
+        owner.update("""
+                INSERT INTO public.course_snapshot (
+                    id, course_id, event, content_id, published_flag, review_request_id, taken_at, taken_by
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, snapshotId, courseId, event, contentId, published, requestId, Timestamp.from(takenAt), takenBy);
+    }
+
+    private static UUID previousSnapshot(JdbcTemplate owner, UUID requestId) {
+        return owner.queryForObject("SELECT previous_snapshot_id FROM public.course_review_request WHERE id = ?",
+                UUID.class, requestId);
     }
 
     static void dropDatabase(JdbcTemplate admin, String database, String ownerRole, String appRole) {

@@ -169,7 +169,49 @@ class PostgresqlIT {
                 WHERE publication.status = 'PENDING'
                 """, Integer.class));
         assertJointMainCourseSeed(jdbc);
+        assertReviewPreviousSnapshots(jdbc);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
+    }
+
+    private void assertReviewPreviousSnapshots(JdbcTemplate jdbc) {
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_review_request
+                WHERE type = 'FIRST_PUBLISH' AND previous_snapshot_id IS NOT NULL
+                """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_review_request
+                WHERE type <> 'FIRST_PUBLISH' AND previous_snapshot_id IS NULL
+                """, Integer.class));
+        UUID windCourse = jdbc.queryForObject("SELECT id FROM public.course WHERE name = ?", UUID.class,
+                "风从哪里来：校园风场");
+        UUID windFirstSnapshot = firstSnapshotFor(jdbc, windCourse);
+        assertEquals(windFirstSnapshot, jdbc.queryForObject("""
+                SELECT previous_snapshot_id FROM public.course_review_request
+                WHERE course_id = ? AND type = 'REPUBLISH'
+                """, UUID.class, windCourse));
+        assertEquals("FIRST_PUBLISH", jdbc.queryForObject("""
+                SELECT snapshot.event FROM public.course_review_request request
+                JOIN public.course_snapshot snapshot ON snapshot.id = request.previous_snapshot_id
+                WHERE request.course_id = ? AND request.type = 'REPUBLISH'
+                """, String.class, windCourse));
+        UUID mapCourse = jdbc.queryForObject("SELECT id FROM public.course WHERE name = ?", UUID.class,
+                "地图上的十五分钟");
+        UUID mapFirstSnapshot = firstSnapshotFor(jdbc, mapCourse);
+        assertEquals(mapFirstSnapshot, jdbc.queryForObject("""
+                SELECT previous_snapshot_id FROM public.course_review_request
+                WHERE course_id = ? AND type = 'UPDATE_PUBLISH'
+                """, UUID.class, mapCourse));
+        assertEquals(mapFirstSnapshot, jdbc.queryForObject("""
+                SELECT previous_snapshot_id FROM public.course_review_request
+                WHERE course_id = ? AND type = 'OFFLINE'
+                """, UUID.class, mapCourse));
+    }
+
+    private static UUID firstSnapshotFor(JdbcTemplate jdbc, UUID courseId) {
+        return jdbc.queryForObject("""
+                SELECT snapshot.id FROM public.course_snapshot snapshot
+                WHERE snapshot.course_id = ? AND snapshot.event = 'FIRST_PUBLISH'
+                """, UUID.class, courseId);
     }
 
     private void assertJointMainCourseSeed(JdbcTemplate jdbc) {

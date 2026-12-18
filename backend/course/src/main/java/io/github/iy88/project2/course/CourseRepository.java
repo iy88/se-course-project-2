@@ -343,6 +343,15 @@ class CourseRepository extends CourseCatalogRepository {
                 .setMaxResults(1).getResultList().stream().findFirst();
     }
 
+    Optional<CourseSnapshotEntity> latestPublishedSnapshot(UUID courseId) {
+        return em.createQuery("""
+                FROM CourseSnapshotEntity s
+                WHERE s.courseId = :courseId AND s.publishedFlag = true
+                ORDER BY s.takenAt DESC, s.id DESC
+                """, CourseSnapshotEntity.class).setParameter("courseId", courseId)
+                .setMaxResults(1).getResultList().stream().findFirst();
+    }
+
     List<CourseSnapshotEntity> snapshots(UUID courseId, int offset, int size) {
         return em.createQuery("""
                 FROM CourseSnapshotEntity s WHERE s.courseId = :courseId
