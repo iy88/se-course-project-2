@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { CourseSectionBody, SectionMaterialReference } from "../../reading/api";
 import type { MarkdownRenderer } from "../../reading/types";
+import { ReadingHeader } from "./ReadingHeader";
 import { ReadingLink } from "./ReadingLink";
 
 type Mode = "optimistic" | "direct" | "validated";
@@ -25,36 +26,40 @@ export function SectionArticle({
   onFeedbackSection,
   onFeedbackChapter,
 }: Props) {
+  const actions =
+    onFeedbackSection || onFeedbackChapter ? (
+      <>
+        {onFeedbackSection ? (
+          <button type="button" className="link-button" onClick={onFeedbackSection}>
+            反馈本节内容
+          </button>
+        ) : null}
+        {onFeedbackChapter ? (
+          <button type="button" className="link-button" onClick={onFeedbackChapter}>
+            反馈本章信息
+          </button>
+        ) : null}
+      </>
+    ) : undefined;
   return (
     <article className="reading-section" data-reading-state={mode}>
-      <header className="reading-section-head">
-        {body.chapterTitle ? <p className="reading-section-chapter">{body.chapterTitle}</p> : null}
-        <h1>{body.title}</h1>
-        {onFeedbackSection || onFeedbackChapter ? (
-          <div className="reading-section-actions">
-            {onFeedbackSection ? (
-              <button type="button" className="link-button" onClick={onFeedbackSection}>
-                反馈本节内容
-              </button>
-            ) : null}
-            {onFeedbackChapter ? (
-              <button type="button" className="link-button" onClick={onFeedbackChapter}>
-                反馈本章信息
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </header>
+      <ReadingHeader
+        eyebrow={body.chapterTitle || undefined}
+        title={body.title}
+        actions={actions}
+      />
       {mode === "optimistic" ? (
         <p className="notice" role="status">
           正在校验内容版本，资料暂不可用。
         </p>
       ) : null}
-      <MarkdownDisplay
-        markdown={body.bodyMarkdown}
-        references={body.references}
-        renderReference={renderReference}
-      />
+      <div className="reading-section-body">
+        <MarkdownDisplay
+          markdown={body.bodyMarkdown}
+          references={body.references}
+          renderReference={renderReference}
+        />
+      </div>
       <nav className="reading-section-nav" aria-label="相邻节">
         {body.prev ? (
           <ReadingLink

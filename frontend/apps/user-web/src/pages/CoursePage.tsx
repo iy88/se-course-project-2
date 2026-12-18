@@ -1,8 +1,10 @@
 import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { CourseCoverBanner } from "../components/reading/CourseCoverBanner";
 import { FeedbackForm } from "../components/reading/FeedbackForm";
 import { TocColumn } from "../components/reading/CourseToc";
+import { ReadingHeader } from "../components/reading/ReadingHeader";
 import { ReadingLink } from "../components/reading/ReadingLink";
 import { VisitNotice } from "../components/reading/VisitNotice";
 import { RetryPanel } from "../components/StatusPanel";
@@ -54,15 +56,37 @@ export function CoursePage({ courseId }: { courseId: string }) {
       <TocColumn
         courseId={courseId}
         outline={outline.data}
+        courseName={detail.data?.name}
         loading={outline.isPending}
         onRetry={() => void outline.refetch()}
       />
       <div className="reading-main">
-        <header className="reading-course-head">
-          <h1>{detail.data?.name ?? "课程学习"}</h1>
-          {detail.data ? <p className="lead">{detail.data.intro}</p> : null}
-          {detail.isError ? <p className="muted">课程简介暂不可用。</p> : null}
-        </header>
+        <CourseCoverBanner key={courseId} courseId={courseId} />
+        <ReadingHeader
+          title={detail.data?.name ?? "课程学习"}
+          lead={detail.data?.intro}
+          actions={
+            first || contentId ? (
+              <>
+                {first ? (
+                  <ReadingLink courseId={courseId} sectionId={first.sectionId} className="button">
+                    开始学习
+                  </ReadingLink>
+                ) : null}
+                {contentId ? (
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    onClick={() => setFeedbackOpen(true)}
+                  >
+                    反馈课程信息
+                  </button>
+                ) : null}
+              </>
+            ) : undefined
+          }
+        />
+        {detail.isError ? <p className="muted">课程简介暂不可用。</p> : null}
         {outline.isError ? (
           <RetryPanel
             title="无法加载课程目录"
@@ -71,22 +95,6 @@ export function CoursePage({ courseId }: { courseId: string }) {
             busy={outline.isFetching}
           />
         ) : null}
-        <div className="reading-course-actions">
-          {first ? (
-            <ReadingLink courseId={courseId} sectionId={first.sectionId} className="button">
-              开始学习
-            </ReadingLink>
-          ) : null}
-          {contentId ? (
-            <button
-              type="button"
-              className="button button-secondary"
-              onClick={() => setFeedbackOpen(true)}
-            >
-              反馈课程信息
-            </button>
-          ) : null}
-        </div>
         {first ? <p className="muted">从「{first.title}」开始。</p> : null}
         {contentId && feedbackOpen ? (
           <FeedbackForm

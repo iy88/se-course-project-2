@@ -29,7 +29,7 @@ export function AppHeader({ session, signOut }: Props) {
   return (
     <ProductHeader
       brand={<Brand signedIn={identity !== null} />}
-      mobileNavigation={<MobileNavigation teacher={teacher} />}
+      mobileNavigation={<MobileNavigation teacher={teacher} signedIn={identity !== null} />}
       navigation={<CourseNavigation teacher={teacher} />}
       actions={
         identity ? (

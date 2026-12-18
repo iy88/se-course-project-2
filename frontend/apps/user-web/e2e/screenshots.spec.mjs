@@ -187,6 +187,9 @@ test("captures the course reading and the section reading", async ({ page }) => 
   await expect(page.getByRole("heading", { name: "数据结构示例课", level: 1 })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "课程目录" })).toContainText("1.1 准备开始");
   await capture(page, "25-course-reading");
+  await page.setViewportSize(narrow);
+  await capture(page, "25-course-reading-narrow", narrow, false);
+  await page.setViewportSize(desktop);
 
   await page.goto(`${coursePath}/sections/${READING_IDS.sections.concept}`);
   await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
@@ -199,9 +202,11 @@ test("captures the course reading and the section reading", async ({ page }) => 
   await page.getByRole("button", { name: "取消" }).click();
 
   await page.setViewportSize(narrow);
-  await page.getByRole("button", { name: "展开课程目录" }).click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await capture(page, "28-section-reading-narrow-page", narrow, false);
+  await page.getByRole("button", { name: "打开导航" }).click();
   await expect(
-    page.getByRole("navigation", { name: "课程目录" }).getByRole("link", { name: "2.1 跨章进阶" }),
+    page.getByRole("dialog", { name: "导航" }).getByRole("link", { name: "2.1 跨章进阶" }),
   ).toBeVisible();
   await capture(page, "28-section-reading-narrow", narrow, false);
 });

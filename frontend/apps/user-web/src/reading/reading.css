@@ -2,9 +2,9 @@
   display: grid;
   width: min(calc(100% - 2rem), 1200px);
   margin: clamp(1.25rem, 3vw, 2rem) auto 0;
-  gap: 1.5rem;
+  gap: 2rem;
   align-items: start;
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: 240px minmax(0, 1fr);
 }
 
 .reading-main {
@@ -14,46 +14,16 @@
   min-width: 0;
 }
 
-.reading-section-page {
-  grid-template-areas:
-    ". hero"
-    "toc main";
-  grid-template-rows: auto 1fr;
-  row-gap: 0;
-}
-
-.reading-section-page > .reading-hero {
-  grid-area: hero;
-  margin-block-end: 1rem;
-}
-
-.reading-section-page > .reading-toc {
-  grid-area: toc;
-}
-
-.reading-section-page > .reading-main {
-  grid-area: main;
-}
-
-.reading-course-head {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.reading-course-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-}
-
 .reading-toc {
+  align-self: stretch;
+  min-width: 0;
+  padding-inline-end: 1.25rem;
+  border-inline-end: 1px solid var(--line);
+}
+
+.reading-toc-sticky {
   position: sticky;
-  top: calc(4rem + 1px);
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  top: calc(4rem + 1.25rem);
 }
 
 .reading-toc-status {
@@ -63,25 +33,21 @@
 }
 
 .reading-toc-course {
-  margin-block-end: 0.9rem;
-  font-size: 0.9rem;
+  margin-block-end: 1rem;
+  font-size: 1.05rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
 .reading-toc-course a {
   color: var(--brand-strong);
-  font-weight: 600;
+  font-weight: 700;
   text-decoration: none;
 }
 
 .reading-toc-course a:hover,
 .reading-toc-course a:focus-visible {
   text-decoration: underline;
-}
-
-.reading-toc-toggle {
-  display: none;
 }
 
 .reading-toc-chapters {
@@ -159,6 +125,11 @@
   display: flex;
   flex-direction: column;
   gap: 1rem;
+  min-width: 0;
+}
+
+.reading-section-body {
+  min-width: 0;
   padding: 1.5rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -425,46 +396,85 @@
   color: var(--brand-strong);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .reading-page {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .reading-section-page {
-    grid-template-areas:
-      "toc"
-      "hero"
-      "main";
-    grid-template-rows: none;
-  }
-
-  .reading-section-page > .reading-toc {
-    margin-block-end: 1rem;
-  }
-
   .reading-toc {
-    position: static;
-  }
-
-  .reading-toc-toggle {
-    display: inline-flex;
-    align-items: center;
-    min-height: 36px;
-    padding: 0.35rem 0.8rem;
-    border: 1px solid var(--line-strong);
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--ink-soft);
-    font: inherit;
-    font-size: 0.88rem;
-    cursor: pointer;
-  }
-
-  .reading-toc[data-open="false"] .reading-toc-body {
     display: none;
   }
+}
 
-  .reading-toc[data-open="true"] .reading-toc-body {
-    margin-top: 0.75rem;
-  }
+.mobile-course-toc {
+  margin-block-start: 0.25rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.mobile-course-toc-title {
+  margin: 0 0 0.35rem;
+  padding-inline: 0.75rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.mobile-course-toc .reading-toc-course {
+  margin: 0 0 0.5rem;
+  padding-inline: 0.75rem;
+  font-size: 1rem;
+}
+
+.mobile-course-toc .reading-toc-chapters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.mobile-course-toc .reading-toc-chapters::before {
+  display: none;
+}
+
+.mobile-course-toc .reading-toc-chapters > li {
+  padding-inline-start: 0;
+}
+
+.mobile-course-toc .reading-toc-chapters ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0;
+  margin: 0.35rem 0 0;
+  list-style: none;
+}
+
+.mobile-course-toc .reading-toc-chapter {
+  padding-inline-start: 0.75rem;
+  font-size: 0.8rem;
+}
+
+.mobile-course-toc .reading-toc-chapter::before {
+  display: none;
+}
+
+.mobile-course-toc .reading-toc-link {
+  display: flex;
+  align-items: center;
+  min-block-size: 2.5rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  font-weight: 400;
+  text-decoration: none;
+}
+
+.mobile-course-toc .reading-toc-link.is-current {
+  background: var(--brand-50);
+  color: var(--brand-strong);
+  font-weight: 650;
 }

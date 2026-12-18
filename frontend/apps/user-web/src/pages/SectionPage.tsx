@@ -83,7 +83,7 @@ export function SectionPage({ courseId, sectionId, MarkdownDisplay = ReadingMark
   if (!valid) return <InvalidSection />;
 
   return (
-    <div className="reading-page reading-section-page">
+    <div className="reading-page">
       <TocColumn
         courseId={courseId}
         outline={outline.data}

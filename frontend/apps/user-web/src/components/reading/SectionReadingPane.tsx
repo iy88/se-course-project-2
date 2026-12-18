@@ -6,6 +6,7 @@ import { readingErrorMessage } from "../../messages";
 import type { SectionMaterialReference } from "../../reading/api";
 import type { OutlineEntry } from "../../reading/prefetch-budget";
 import type { FeedbackTarget, MarkdownRenderer } from "../../reading/types";
+import { CourseCoverBanner } from "./CourseCoverBanner";
 import { FeedbackForm } from "./FeedbackForm";
 import { MaterialReference } from "./MaterialReference";
 import { ReadingLink } from "./ReadingLink";
@@ -150,21 +151,6 @@ function FeedbackPanel({
   );
 }
 
-function CourseCoverBanner({ courseId }: { courseId: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
-  return (
-    <div className="reading-hero">
-      <img
-        className="reading-hero-image"
-        src={`/api/v1/public/course-covers/${encodeURIComponent(courseId)}`}
-        alt=""
-        onError={() => setFailed(true)}
-      />
-    </div>
-  );
-}
-
 /** Right column of the section route: cover banner, body, neighbour entries and notices. */
 export function SectionReadingPane({
   courseId,
@@ -195,26 +181,24 @@ export function SectionReadingPane({
   );
 
   return (
-    <>
+    <div className="reading-main">
       <CourseCoverBanner key={courseId} courseId={courseId} />
-      <div className="reading-main">
-        <SectionStatusView courseId={courseId} state={state} onRetry={onRetry} />
-        <ActiveSectionArticle
-          courseId={courseId}
-          chapter={chapter}
-          state={state}
-          MarkdownDisplay={MarkdownDisplay}
-          renderReference={renderReference}
-          onFeedback={setFeedback}
-        />
-        <FeedbackPanel feedback={feedback} target={target} onDismiss={() => setFeedback(null)} />
-        <VisitNotice
-          state={visitState}
-          onRetry={() => {
-            if (readyBody) onRetryVisit(readyBody.contentId);
-          }}
-        />
-      </div>
-    </>
+      <SectionStatusView courseId={courseId} state={state} onRetry={onRetry} />
+      <ActiveSectionArticle
+        courseId={courseId}
+        chapter={chapter}
+        state={state}
+        MarkdownDisplay={MarkdownDisplay}
+        renderReference={renderReference}
+        onFeedback={setFeedback}
+      />
+      <FeedbackPanel feedback={feedback} target={target} onDismiss={() => setFeedback(null)} />
+      <VisitNotice
+        state={visitState}
+        onRetry={() => {
+          if (readyBody) onRetryVisit(readyBody.contentId);
+        }}
+      />
+    </div>
   );
 }

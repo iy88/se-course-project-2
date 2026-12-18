@@ -35,9 +35,24 @@ test("course home renders the outline and intro, and the narrow outline is a dra
   await expect(page.getByText("本课程用于验证课程阅读、预取与纠错入口。")).toBeVisible();
   await expect(toc(page).getByRole("link", { name: "1.1 准备开始" })).toBeVisible();
   await expect(toc(page).getByRole("link", { name: "2.2 附录" })).toBeVisible();
+  await expect(toc(page).getByRole("link", { name: "数据结构示例课" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page.locator(".reading-main > .reading-hero img")).toHaveAttribute(
+    "src",
+    `/api/v1/public/course-covers/${READING_IDS.courseId}`,
+  );
   await expect(page.getByRole("link", { name: "开始学习" })).toBeVisible();
   await expect(page.getByText("从「1.1 准备开始」开始。")).toBeVisible();
   await expect(page.getByRole("link", { name: "返回课程目录" })).toHaveCount(0);
+  expect(
+    await page.evaluate(() => {
+      const tocTop = document.querySelector(".reading-toc")?.getBoundingClientRect().top ?? NaN;
+      const mainTop = document.querySelector(".reading-main")?.getBoundingClientRect().top ?? NaN;
+      return Math.round(tocTop) === Math.round(mainTop);
+    }),
+  ).toBe(true);
 
   // The course home confirms the course only; a section confirmation belongs to the section route.
   await expect.poll(() => reading.visitCalls.length).toBe(1);
@@ -47,9 +62,12 @@ test("course home renders the outline and intro, and the narrow outline is a dra
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(toc(page).getByRole("link", { name: "1.1 准备开始" })).toBeHidden();
-  await page.getByRole("button", { name: "展开课程目录" }).click();
-  await expect(toc(page).getByRole("link", { name: "1.1 准备开始" })).toBeVisible();
-  await page.getByRole("button", { name: "收起课程目录" }).click();
+  await page.getByRole("button", { name: "打开导航" }).click();
+  const menu = page.getByRole("dialog", { name: "导航" });
+  await expect(menu.getByRole("navigation", { name: "课程目录" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "1.1 准备开始" })).toBeVisible();
+  await menu.getByRole("button", { name: "关闭导航" }).click();
+  await expect(menu).toBeHidden();
   await expect(toc(page).getByRole("link", { name: "1.1 准备开始" })).toBeHidden();
   expect(reading.visitCalls.length).toBe(1);
 });
@@ -67,18 +85,24 @@ test("a section opens directly and moves to the next and previous section", asyn
   );
   await expect(page.getByRole("button", { name: "刷新版本" })).toHaveCount(0);
   await expect(page.locator(".reading-section .reading-hero")).toHaveCount(0);
-  await expect(page.locator(".reading-page > .reading-hero")).toBeVisible();
+  await expect(page.locator(".reading-main > .reading-hero")).toBeVisible();
   await expect(toc(page).getByRole("link", { name: "数据结构示例课" })).toHaveAttribute(
     "href",
     coursePath,
   );
-  await expect(page.locator(".reading-toc")).toHaveCSS("position", "sticky");
+  await expect(page.locator(".reading-toc-sticky")).toHaveCSS("position", "sticky");
+  await expect(page.locator(".reading-section > .reading-section-head h1")).toHaveText(
+    "1.2 第一个概念",
+  );
+  await expect(
+    page.locator(".reading-section > .reading-section-body .reading-markdown"),
+  ).toBeVisible();
   expect(
     await page.evaluate(() => {
       const tocTop = document.querySelector(".reading-toc")?.getBoundingClientRect().top ?? NaN;
-      const sectionTop =
-        document.querySelector(".reading-section")?.getBoundingClientRect().top ?? NaN;
-      return Math.round(tocTop) === Math.round(sectionTop);
+      const heroTop =
+        document.querySelector(".reading-main > .reading-hero")?.getBoundingClientRect().top ?? NaN;
+      return Math.round(tocTop) === Math.round(heroTop);
     }),
   ).toBe(true);
   await expect(toc(page).getByRole("link", { name: "1.2 第一个概念" })).toHaveAttribute(
@@ -161,6 +185,19 @@ test("a section opens directly and moves to the next and previous section", asyn
     (row) => row.referenceId === imageReferenceId,
   );
   expect(new Set(conceptOpens.map(({ visitId }) => visitId)).size).toBe(2);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(toc(page).getByRole("link", { name: "1.2 第一个概念" })).toBeHidden();
+  await page.getByRole("button", { name: "打开导航" }).click();
+  const menu = page.getByRole("dialog", { name: "导航" });
+  await expect(toc(page).getByRole("link", { name: "1.2 第一个概念" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await menu.getByRole("link", { name: "2.1 跨章进阶" }).click();
+  await expect(page).toHaveURL(new RegExp(`/sections/${READING_IDS.sections.advanced}$`, "u"));
+  await expect(menu).toBeHidden();
+  await expect(page.getByRole("heading", { name: "2.1 跨章进阶", level: 1 })).toBeVisible();
 });
 
 test("material opening denial is explained and retry keeps the same visit id", async ({ page }) => {
