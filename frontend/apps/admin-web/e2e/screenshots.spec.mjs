@@ -554,3 +554,20 @@ test.describe("移动端管理界面", () => {
     await shot(page, "43-statistics-learning-mobile");
   });
 });
+
+test("captures reopened first publication without a previous snapshot", async ({ page }) => {
+  const reviews = createCourseReviewDouble();
+  Object.assign(reviews.state.request, {
+    status: "APPROVED",
+    publicationProgress: "PUBLISHED",
+  });
+  const server = await mockAdminApi(page, { invitations: reviews });
+  server.signInAs("ADMIN");
+  await page.goto("/courses");
+  await page.getByRole("button", { name: "详情" }).click();
+  await expect(page.locator('section[aria-label="上一正式快照"]')).toContainText(
+    "首发申请没有上一正式快照。",
+  );
+  await expect(page.getByText("已发布", { exact: true })).toBeVisible();
+  await shot(page, "49-admin-first-publication-history");
+});

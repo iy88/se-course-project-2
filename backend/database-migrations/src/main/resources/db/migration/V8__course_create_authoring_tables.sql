@@ -295,6 +295,17 @@ CREATE TABLE public.course_snapshot (
 
 CREATE INDEX course_snapshot_course ON public.course_snapshot (course_id, taken_at DESC, id DESC);
 
+ALTER TABLE public.course_review_request
+    ADD COLUMN previous_snapshot_id uuid,
+    ADD CONSTRAINT course_review_previous_snapshot_fk
+        FOREIGN KEY (previous_snapshot_id) REFERENCES public.course_snapshot(id) ON DELETE SET NULL,
+    ADD CONSTRAINT course_review_first_publish_no_previous_snapshot
+        CHECK (type <> 'FIRST_PUBLISH' OR previous_snapshot_id IS NULL);
+
+CREATE INDEX course_review_previous_snapshot
+    ON public.course_review_request (previous_snapshot_id)
+    WHERE previous_snapshot_id IS NOT NULL;
+
 CREATE TABLE public.course_snapshot_binding (
     id uuid PRIMARY KEY,
     snapshot_id uuid NOT NULL REFERENCES public.course_snapshot(id) ON DELETE CASCADE,
