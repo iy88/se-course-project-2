@@ -245,3 +245,38 @@ test.describe("课程维护工作台", () => {
     expect(calls.map((call) => call.body.expectedRevision)).toEqual([2, 3, 4, 5, 6, 7, 8]);
   });
 });
+
+test.describe("我的反馈列表", () => {
+  test("阶段改用选项卡筛选，刷新为图标按钮", async ({ page }) => {
+    const { activity } = await setup(page);
+    activity.state.feedbackList.push({
+      feedbackId: "dddddddd-2222-4222-8222-000000000002",
+      type: "course_metadata",
+      stage: "pending",
+      revision: 1,
+      targetType: "course",
+      targetLabel: "待处理的课程反馈",
+      updatedAt: "2026-12-03T01:00:00Z",
+      handler: null,
+    });
+    await page.goto("/feedback");
+    await expect(page.getByRole("heading", { name: "我的反馈", level: 1 })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "全部" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".course-row")).toHaveCount(2);
+
+    await page.getByRole("tab", { name: "待处理" }).click();
+    await expect(page.getByRole("tab", { name: "待处理" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByRole("tab", { name: "全部" })).toHaveAttribute("aria-selected", "false");
+    await expect(page.locator(".course-row")).toHaveCount(1);
+    await expect(page.locator(".course-row")).toContainText("待处理的课程反馈");
+
+    const refresh = page.getByRole("button", { name: "刷新" });
+    await expect(refresh).toBeVisible();
+    await refresh.click();
+    await expect(refresh).toBeEnabled();
+    await expect(page.locator(".course-row")).toHaveCount(1);
+  });
+});

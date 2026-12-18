@@ -13,37 +13,32 @@ import {
 
 const pageSize = 20;
 const stageValues: readonly FeedbackStage[] = ["pending", "in_progress", "replied"];
+const stageOptions: readonly { value: FeedbackStage | ""; label: string }[] = [
+  { value: "", label: "全部" },
+  ...stageValues.map((value) => ({ value, label: userFeedbackStageLabels[value] })),
+];
 
-function FeedbackListFilters({
+function FeedbackStageTabs({
   stage,
   onStageChange,
-  onClear,
 }: {
   stage: FeedbackStage | "";
   onStageChange: (stage: FeedbackStage | "") => void;
-  onClear: () => void;
 }) {
   return (
-    <div className="inline-form">
-      <label className="field">
-        <span>阶段</span>
-        <select
-          value={stage}
-          onChange={(event) => onStageChange(event.target.value as FeedbackStage | "")}
+    <div className="tab-bar" role="tablist" aria-label="反馈阶段">
+      {stageOptions.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="tab"
+          aria-selected={stage === option.value}
+          className={stage === option.value ? "tab-button is-active" : "tab-button"}
+          onClick={() => onStageChange(option.value)}
         >
-          <option value="">全部</option>
-          {stageValues.map((value) => (
-            <option key={value} value={value}>
-              {userFeedbackStageLabels[value]}
-            </option>
-          ))}
-        </select>
-      </label>
-      {stage !== "" ? (
-        <button type="button" className="button button-secondary" onClick={onClear}>
-          清除筛选
+          {option.label}
         </button>
-      ) : null}
+      ))}
     </div>
   );
 }
@@ -133,11 +128,6 @@ export function FeedbackListPage() {
     setPage(1);
   }
 
-  function clearStage() {
-    setStage("");
-    setPage(1);
-  }
-
   return (
     <section className="page">
       <header className="page-head">
@@ -149,14 +139,26 @@ export function FeedbackListPage() {
           <h2>反馈记录</h2>
           <button
             type="button"
-            className="button button-secondary button-sm"
+            className="button button-secondary icon-button"
+            aria-label="刷新"
+            title="刷新"
             disabled={refreshing}
             onClick={() => void list.refetch()}
           >
-            {refreshing ? "正在刷新…" : "刷新"}
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 11a8.1 8.1 0 0 0-15.5-3M4 4v4h4M4 13a8.1 8.1 0 0 0 15.5 3M20 20v-4h-4" />
+            </svg>
           </button>
         </div>
-        <FeedbackListFilters stage={stage} onStageChange={changeStage} onClear={clearStage} />
+        <FeedbackStageTabs stage={stage} onStageChange={changeStage} />
         {list.isPending ? (
           <p className="maintenance-status" role="status">
             正在加载我的反馈…
