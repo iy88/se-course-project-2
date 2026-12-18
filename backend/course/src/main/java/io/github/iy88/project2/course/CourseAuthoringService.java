@@ -481,7 +481,8 @@ public class CourseAuthoringService extends CourseSupport {
                 .map(value -> new CourseViews.PublicationInfo(value.contentId, value.status, value.failureCode,
                         value.attempt))
                 .orElse(null);
-        return new CourseViews.CourseDraftView(course.id, draft.id, draft.name, draft.intro, course.draftRevision,
+        return new CourseViews.CourseDraftView(course.id, draft.id, draft.name, draft.intro,
+                CourseCoverUrls.authorizedUrl(course.id, draft.id, draft.coverObjectKey), course.draftRevision,
                 accounts(repo.maintainers(course.id)), chapters, bindings, published, openInfo, offline, publication);
     }
 

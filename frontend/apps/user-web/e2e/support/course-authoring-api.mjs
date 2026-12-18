@@ -3,6 +3,7 @@
 // course taxonomy choices, review/offline requests and withdraw. State lives in memory only.
 
 import { randomUUID } from "node:crypto";
+import { handleCoverRequest } from "./course-cover-api.mjs";
 
 const TEACHER = {
   accountId: "00000000-0000-4000-8000-000000000002",
@@ -98,6 +99,7 @@ function createDraft(
     contentId: `00000000-0000-4000-8000-${courseId.slice(-12)}`,
     name,
     intro,
+    cover: null,
     draftRevision: revision,
     maintainers: [TEACHER],
     chapters,
@@ -148,6 +150,7 @@ function createState() {
     ],
     courses: new Map(),
     drafts: new Map(),
+    coverUploads: new Map(),
     bodies: new Map(),
     reviews: new Map(),
     submissionPrecheck: [{ code: "BINDING_CHECK", message: "资料绑定检查通过。" }],
@@ -208,6 +211,7 @@ function draftView(state, courseId) {
     contentId: draft.contentId,
     name: draft.name,
     intro: draft.intro,
+    cover: draft.cover,
     draftRevision: draft.draftRevision,
     maintainers: draft.maintainers,
     chapters: draft.chapters.map((chapter) => ({
@@ -681,6 +685,14 @@ const routeHandlers = [
       ? listTaxonomyChoices(state, request.query)
       : undefined,
   handleDraftRoot,
+  (state, request) =>
+    handleCoverRequest(state, request, {
+      failure,
+      courseNotFound,
+      revisionConflict,
+      now: NOW,
+      pngBytes: PNG_BYTES,
+    }),
   handleStructureUpdate,
   handleBindingsUpdate,
   handleMaterialOptions,
@@ -702,7 +714,7 @@ function handleRequest(state, request) {
 
 async function attachDouble(page, state, handle) {
   await page.route(
-    /\/api\/v1\/(?:me\/courses|courses(?:\/.*)?|course-taxonomy|review-requests\/[^/]+\/withdraw)(?:\?.*)?$/u,
+    /\/api\/v1\/(?:me\/courses|courses(?:\/.*)?|course-cover-upload\/[^/]+|course-taxonomy|review-requests\/[^/]+\/withdraw)(?:\?.*)?$/u,
     async (route) => {
       const request = route.request();
       const url = new URL(request.url());

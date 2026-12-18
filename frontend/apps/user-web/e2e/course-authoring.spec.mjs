@@ -92,6 +92,37 @@ test("列表、创建课程与草稿各编辑区可用", async ({ page }) => {
   await expect(page.getByText(/申请已撤回/)).toBeVisible();
 });
 
+test("课程封面可上传、预览并移除", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  await signIn(page);
+  const courseId = courses.courseIds.draft;
+  await page.goto(`/teacher/courses/${courseId}`);
+  await expect(page.getByText("尚未设置课程封面")).toBeVisible();
+
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  await page.getByLabel("课程封面文件").setInputFiles({
+    name: "cover.png",
+    mimeType: "image/png",
+    buffer: png,
+  });
+  await expect(page.getByText("课程封面已更新。")).toBeVisible();
+  await expect(page.getByAltText("当前课程封面")).toBeVisible();
+  expect(courses.state.drafts.get(courseId).cover).toMatch(/\/covers\//);
+  expect(courses.state.drafts.get(courseId).draftRevision).toBe(4);
+
+  await page.getByRole("button", { name: "移除封面" }).click();
+  await expect(page.getByText("课程封面已移除。")).toBeVisible();
+  await expect(page.getByAltText("当前课程封面")).toHaveCount(0);
+  expect(courses.state.drafts.get(courseId).cover).toBeNull();
+  expect(courses.state.drafts.get(courseId).draftRevision).toBe(5);
+});
+
 test("未保存的正文和引用在切节与离开时确认", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);

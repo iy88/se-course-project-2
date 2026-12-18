@@ -358,7 +358,8 @@ class MaterialOpenPersistenceIT {
         Timestamp timestamp = Timestamp.from(NOW);
         UUID availableMaterial = UUID.randomUUID();
         UUID failedMaterial = UUID.randomUUID();
-        for (UUID id : List.of(availableMaterial, failedMaterial)) {
+        UUID approvedMaterial = UUID.randomUUID();
+        for (UUID id : List.of(availableMaterial, failedMaterial, approvedMaterial)) {
             jdbc.update("""
                     INSERT INTO public.material
                     (id, name, current_maintainer_id, restrict_new_binding, created_by, created_at,
@@ -378,28 +379,18 @@ class MaterialOpenPersistenceIT {
                  created_by, created_at, row_version)
                 VALUES (?, ?, 1, 'PUBLICATION_FAILED', 'v', 'fp', ?, ?, 0)
                 """, UUID.randomUUID(), failedMaterial, ACTOR, timestamp));
-
-        UUID seededMaterial = UUID.randomUUID();
-        UUID seededVersion = UUID.randomUUID();
-        jdbc.update("""
-                INSERT INTO public.material
-                (id, name, current_maintainer_id, restrict_new_binding, created_by, created_at,
-                 row_version, source_revision)
-                VALUES (?, 'Seeded notes', ?, false, ?, ?, 0, 0)
-                """, seededMaterial, ACTOR, ACTOR, timestamp);
-        jdbc.update("""
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
                 INSERT INTO public.material_version
                 (id, material_id, version_no, version_status, version_note, file_set_fingerprint,
-                 awaiting_index_input, created_by, created_at, row_version)
-                VALUES (?, ?, 1, 'APPROVED_PENDING_PUBLICATION', 'v', 'fp', true, ?, ?, 0)
-                """, seededVersion, seededMaterial, ACTOR, timestamp);
-        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(
-                "UPDATE public.material_version SET awaiting_index_input = false WHERE id = ?", seededVersion));
+                 created_by, created_at, row_version)
+                VALUES (?, ?, 1, 'APPROVED_PENDING_PUBLICATION', 'v', 'fp', ?, ?, 0)
+                """, UUID.randomUUID(), approvedMaterial, ACTOR, timestamp));
         assertEquals(1, jdbc.update("""
-                UPDATE public.material_version
-                SET awaiting_index_input = false, index_input_digest = 'real-content-hash'
-                WHERE id = ?
-                """, seededVersion));
+                INSERT INTO public.material_version
+                (id, material_id, version_no, version_status, version_note, file_set_fingerprint,
+                 index_input_digest, created_by, created_at, row_version)
+                VALUES (?, ?, 1, 'APPROVED_PENDING_PUBLICATION', 'v', 'fp', 'real-content-hash', ?, ?, 0)
+                """, UUID.randomUUID(), approvedMaterial, ACTOR, timestamp));
     }
 
     @Test

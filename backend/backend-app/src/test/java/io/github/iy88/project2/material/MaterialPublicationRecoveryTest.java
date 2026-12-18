@@ -32,8 +32,6 @@ class MaterialPublicationRecoveryTest {
 
         recovery.recover();
 
-        verify(reviews).queueIndexIfReady(first, NOW);
-        verify(reviews).queueIndexIfReady(second, NOW);
         verify(reviews).recoverVerifiedReceipt(first, NOW);
         verify(reviews).recoverVerifiedReceipt(second, NOW);
     }

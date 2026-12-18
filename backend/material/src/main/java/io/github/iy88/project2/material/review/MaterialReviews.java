@@ -177,34 +177,6 @@ public class MaterialReviews {
         return versions.pendingApprovedVersionIds();
     }
 
-    /**
-     * Completes the staged approval chain for seeds that run while extraction is still pending.
-     * The candidate identity is frozen from the real extraction result before the index task exists.
-     */
-    @Transactional
-    public void queueIndexIfReady(UUID versionId, Instant now) {
-        UUID materialId = versions.materialIdOf(versionId);
-        MaterialEntity material = materials.require(materialId, true);
-        MaterialVersionEntity version = versions.require(versionId, true);
-        if (version.status() != MaterialVersionStatus.APPROVED_PENDING_PUBLICATION
-                || !version.awaitingIndexInput()) {
-            return;
-        }
-        MaterialFileEntity file = files.active(version.id(), false).orElse(null);
-        if (file == null || file.uploadState() != MaterialUploadState.CONFIRMED
-                || version.fileSetFingerprint() == null
-                || !version.fileSetFingerprint().equals(MaterialExtractions.fingerprint(file))) {
-            return;
-        }
-        MaterialExtractionEntity extraction = extractions.latest(version.id()).orElse(null);
-        if (extraction == null || extraction.status() != MaterialExtractionState.READY
-                || !version.fileSetFingerprint().equals(extraction.sourceFileSetFingerprint())) {
-            return;
-        }
-        version.freezeIndexInput(extraction.contentHash());
-        enqueueIndexWrite(material, version, now);
-    }
-
     /** Applies the receipt for the expected current attempt; stale or mismatched receipts are ignored. */
     @Transactional
     public boolean applyVerifiedReceipt(UUID versionId, long attempt, Instant now) {
@@ -242,7 +214,7 @@ public class MaterialReviews {
         UUID materialId = versions.materialIdOf(versionId);
         MaterialEntity material = materials.require(materialId, true);
         MaterialVersionEntity version = versions.require(versionId, true);
-        if (!pendingApproval(material, version) || version.awaitingIndexInput()) {
+        if (!pendingApproval(material, version)) {
             return false;
         }
         requireFingerprint(version);

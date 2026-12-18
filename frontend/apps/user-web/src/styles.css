@@ -492,6 +492,40 @@ a {
   gap: 1rem;
 }
 
+.cover-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.cover-editor-preview,
+.cover-editor-empty {
+  width: min(100%, 320px);
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+}
+
+.cover-editor-preview {
+  border: 1px solid var(--line);
+  object-fit: cover;
+  background: var(--brand-50);
+}
+
+.cover-editor-empty {
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.cover-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .course-list,
 .structure-sections,
 .reference-list,

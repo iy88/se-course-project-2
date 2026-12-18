@@ -18,10 +18,10 @@ public final class CourseViews {
 
     public record AccountSummary(UUID accountId, String displayName) { }
 
-    public record CourseDraftView(UUID courseId, UUID contentId, String name, String intro, long draftRevision,
-            List<AccountSummary> maintainers, List<DraftChapterView> chapters, List<DraftBindingView> bindings,
-            PublishedInfo published, OpenReviewInfo openReviewRequest, PendingOfflineInfo pendingOfflineRequest,
-            PublicationInfo publication) { }
+    public record CourseDraftView(UUID courseId, UUID contentId, String name, String intro, String cover,
+            long draftRevision, List<AccountSummary> maintainers, List<DraftChapterView> chapters,
+            List<DraftBindingView> bindings, PublishedInfo published, OpenReviewInfo openReviewRequest,
+            PendingOfflineInfo pendingOfflineRequest, PublicationInfo publication) { }
 
     public record PublishedInfo(UUID publishedContentId, Instant publishedAt) { }
 
@@ -81,7 +81,7 @@ public final class CourseViews {
 
     public record FrozenCandidate(FrozenContent content, List<SnapshotBinding> bindings) { }
 
-    public record FrozenContent(String name, String intro, List<SnapshotChapter> chapters,
+    public record FrozenContent(String name, String intro, String cover, List<SnapshotChapter> chapters,
             List<SnapshotSection> sections) { }
 
     public record SnapshotChapter(UUID chapterId, int seq, String title) { }

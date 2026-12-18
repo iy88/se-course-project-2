@@ -29,6 +29,7 @@ final class DemoContext {
     final Instant now;
     final Map<String, AccountInfo> accounts = new LinkedHashMap<>();
     final Map<String, MaterialRef> materials = new LinkedHashMap<>();
+    final Map<String, CoverRef> covers = new LinkedHashMap<>();
     final Map<String, CourseRef> courses = new LinkedHashMap<>();
     private final Map<String, PendingNotification> notifications = new LinkedHashMap<>();
     private final Instant timelineStart;
@@ -191,4 +192,6 @@ final class DemoContext {
 
     private record PendingNotification(String subjectType, UUID subjectId, String eventKey, String eventType,
             Instant occurredAt, List<UUID> recipientIds, UUID transferId) { }
+
+    record CoverRef(String objectKey, String mediaType) { }
 }

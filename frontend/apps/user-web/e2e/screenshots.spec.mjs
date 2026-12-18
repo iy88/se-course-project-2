@@ -1,10 +1,12 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { createCourseAuthoringDouble } from "./support/course-authoring-api.mjs";
 import {
-  createDiscoveryDouble,
   cataloguePages,
+  course,
+  createDiscoveryDouble,
   pagedCatalogue,
   pagedKeyword,
 } from "./support/fake-discovery-api.mjs";
@@ -254,6 +256,65 @@ test("captures optimistic blocked references and the usable validated reading", 
   await expect.poll(() => imageOpens().length).toBe(2);
   expect(reading.materialOpenRequests.length).toBe(opensBeforeValidation + 1);
   await capture(page, "30-section-revalidation-validated");
+});
+
+test("captures teacher course cover editing", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  await signIn(page, "teacher@example.test");
+  await page.waitForURL(/\/dashboard$/);
+
+  await page.goto(`/teacher/courses/${courses.courseIds.draft}`);
+  await expect(page.getByText("尚未设置课程封面")).toBeVisible();
+  const cover = readFileSync(
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-0.jpg"),
+  );
+  await page.getByLabel("课程封面文件").setInputFiles({
+    name: "course-cover-0.jpg",
+    mimeType: "image/jpeg",
+    buffer: cover,
+  });
+  await expect(page.getByText("课程封面已更新。")).toBeVisible();
+  await expect(page.getByAltText("当前课程封面")).toBeVisible();
+  await capture(page, "32-teacher-course-cover");
+  await capture(page, "33-teacher-course-cover-narrow", narrow);
+});
+
+test("captures public course cards with image covers", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const cover = readFileSync(
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-1.jpg"),
+  );
+  const discovery = createDiscoveryDouble({
+    catalogue: [
+      {
+        ...course(
+          "00000000-0000-4000-8000-000000000101",
+          "河岸步道的无障碍设计",
+          "沿一条从校门到水岸的路线，辨识坡度、转角与遮阴造成的出行障碍。",
+          { categoryId: "00000000-0000-4000-8000-000000001001", name: "计算机科学" },
+          [],
+          "2026-12-08T00:00:00Z",
+          18,
+        ),
+        cover: "/api/v1/public/course-covers/00000000-0000-4000-8000-000000000101",
+      },
+    ],
+  });
+  await discovery.attach(page);
+  await page.route("**/api/v1/public/course-covers/**", (route) =>
+    route.fulfill({ status: 200, contentType: "image/jpeg", body: cover }),
+  );
+  await page.goto("/");
+  const image = page.locator(".course-card-cover:not(.course-card-cover-empty)").first();
+  await expect(image).toBeVisible();
+  await expect
+    .poll(() => image.evaluate((element) => element.complete && element.naturalWidth > 0))
+    .toBe(true);
+  await capture(page, "34-home-course-cover");
 });
 
 test("captures the teacher navigation and workspace", async ({ page }) => {

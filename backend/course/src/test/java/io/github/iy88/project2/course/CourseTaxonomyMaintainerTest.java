@@ -401,6 +401,6 @@ class CourseTaxonomyMaintainerTest {
 
     private static CoursePublicRow row(UUID categoryId) {
         return new CoursePublicRow(UUID.randomUUID(), UUID.randomUUID(), 0, Instant.now(), "课程", "介绍",
-                categoryId);
+                categoryId, null);
     }
 }

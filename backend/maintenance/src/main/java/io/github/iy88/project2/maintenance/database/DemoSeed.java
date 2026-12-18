@@ -33,28 +33,30 @@ public final class DemoSeed {
             throw new IllegalStateException("Demo requires an initialized, open runtime");
         }
         DemoContext ctx = new DemoContext(settings, external, epochs.getFirst());
+        if (seeded(ctx)) {
+            return "No new demo accounts; existing credentials unchanged";
+        }
+        requireEmptyTeachingCatalog(ctx);
+        DemoMaterialSeed.Prepared prepared = DemoMaterialSeed.prepare(ctx);
+        DemoCoverSeed.Prepared covers = DemoCoverSeed.prepare(ctx);
+        DemoMaterialSeed.upload(ctx, prepared);
+        DemoCoverSeed.upload(ctx, covers);
         try (var manifest = new DemoAccountManifest(output)) {
-            int count = ctx.transactions.execute(status -> populate(ctx, manifest));
+            int count = ctx.transactions.execute(status -> populate(ctx, prepared, manifest));
             return manifest.complete(count);
         }
     }
 
-    private static int populate(DemoContext ctx, DemoAccountManifest manifest) {
+    private static int populate(DemoContext ctx, DemoMaterialSeed.Prepared prepared,
+            DemoAccountManifest manifest) {
         ctx.jdbc.execute("SELECT pg_advisory_xact_lock(hashtextextended('project2.demo.seed', 0))");
-        if (Boolean.TRUE.equals(ctx.jdbc.queryForObject(
-                "SELECT EXISTS (SELECT FROM public.course WHERE id = ?)", Boolean.class, ctx.id("course:course0")))) {
+        if (seeded(ctx)) {
             return 0;
         }
-        if (Boolean.TRUE.equals(ctx.jdbc.queryForObject("""
-                SELECT EXISTS (SELECT FROM public.course)
-                    OR EXISTS (SELECT FROM public.material)
-                    OR EXISTS (SELECT FROM public.material_open_feed_head WHERE last_seq > 0)
-                """, Boolean.class))) {
-            throw new IllegalStateException("Demo requires an empty teaching catalog");
-        }
+        requireEmptyTeachingCatalog(ctx);
         int count = DemoAccounts.seed(ctx, manifest);
+        DemoMaterialSeed.insert(ctx, prepared);
         try {
-            DemoMaterialSeed.seed(ctx);
             DemoCourseSeed.seed(ctx);
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
@@ -62,5 +64,20 @@ public final class DemoSeed {
         DemoActivitySeed.seed(ctx);
         ctx.insertNotifications();
         return count;
+    }
+
+    private static boolean seeded(DemoContext ctx) {
+        return Boolean.TRUE.equals(ctx.jdbc.queryForObject(
+                "SELECT EXISTS (SELECT FROM public.course WHERE id = ?)", Boolean.class, ctx.id("course:course0")));
+    }
+
+    private static void requireEmptyTeachingCatalog(DemoContext ctx) {
+        if (Boolean.TRUE.equals(ctx.jdbc.queryForObject("""
+                SELECT EXISTS (SELECT FROM public.course)
+                    OR EXISTS (SELECT FROM public.material)
+                    OR EXISTS (SELECT FROM public.material_open_feed_head WHERE last_seq > 0)
+                """, Boolean.class))) {
+            throw new IllegalStateException("Demo requires an empty teaching catalog");
+        }
     }
 }

@@ -171,6 +171,8 @@ public abstract class CourseSupport {
         parts.add(content.courseId.toString());
         parts.add(content.name);
         parts.add(content.intro == null ? "" : content.intro);
+        parts.add(content.coverObjectKey == null ? "" : content.coverObjectKey);
+        parts.add(content.coverMediaType == null ? "" : content.coverMediaType);
         parts.add(content.categoryId == null ? "" : content.categoryId.toString());
         for (CourseChapterEntity chapter : repo.chapters(content.id)) {
             parts.add("c:" + chapter.chapterId + ":" + chapter.seq + ":" + chapter.title);

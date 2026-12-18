@@ -4121,6 +4121,228 @@
         "x-iteration": "I02"
       }
     },
+    "/courses/{courseId}/draft/cover-uploads": {
+      "post": {
+        "operationId": "issueCourseCoverUpload",
+        "summary": "C-05a issue signed course cover upload",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CourseCoverUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseCoverUploadTicket"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/draft/cover": {
+      "put": {
+        "operationId": "saveCourseDraftCover",
+        "summary": "C-05b bind or clear course draft cover",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CourseCoverUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseDraftRevision"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/covers/{contentId}": {
+      "get": {
+        "operationId": "openCourseCover",
+        "summary": "C-05c open authorized course content cover",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "contentId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to a short-lived signed cover URL.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
     "/courses/{courseId}/draft/structure": {
       "put": {
         "operationId": "saveCourseDraftStructure",
@@ -6698,6 +6920,56 @@
         ]
       }
     },
+    "/public/course-covers/{courseId}": {
+      "get": {
+        "operationId": "openPublicCourseCover",
+        "summary": "Open published course cover",
+        "security": [],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to a short-lived signed cover URL.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "public, max-age=60"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
     "/public/course-discovery": {
       "get": {
         "operationId": "discoverCourses",
@@ -8695,6 +8967,7 @@
             "required": [
               "name",
               "intro",
+              "cover",
               "chapters",
               "sections"
             ],
@@ -8704,6 +8977,16 @@
               },
               "intro": {
                 "type": "string"
+              },
+              "cover": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "chapters": {
                 "type": "array",
@@ -9795,6 +10078,7 @@
             "required": [
               "name",
               "intro",
+              "cover",
               "chapters",
               "sections"
             ],
@@ -9804,6 +10088,16 @@
               },
               "intro": {
                 "type": "string"
+              },
+              "cover": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "chapters": {
                 "type": "array",
@@ -10273,6 +10567,16 @@
           "intro": {
             "type": "string"
           },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "draftRevision": {
             "type": "integer",
             "minimum": 0
@@ -10431,6 +10735,7 @@
           "contentId",
           "name",
           "intro",
+          "cover",
           "draftRevision",
           "maintainers",
           "chapters",
@@ -13082,6 +13387,106 @@
           "draftRevision": {
             "type": "integer",
             "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseCoverUploadRequest": {
+        "type": "object",
+        "required": [
+          "sizeBytes",
+          "mediaType"
+        ],
+        "properties": {
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5242880
+          },
+          "mediaType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseCoverUploadTicket": {
+        "type": "object",
+        "required": [
+          "uploadId",
+          "mediaType",
+          "putUrl",
+          "requiredHeaders",
+          "expiresAt"
+        ],
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mediaType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ]
+          },
+          "putUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "requiredHeaders": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseCoverUpdate": {
+        "type": "object",
+        "required": [
+          "draftRevision",
+          "uploadId",
+          "mediaType"
+        ],
+        "properties": {
+          "draftRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uploadId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mediaType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "image/jpeg",
+                  "image/png"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false

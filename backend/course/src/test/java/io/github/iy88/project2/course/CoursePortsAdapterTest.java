@@ -147,7 +147,12 @@ class CoursePortsAdapterTest {
     }
 
     private static CoursePublicRow row(UUID courseId, UUID contentId, UUID categoryId, String name, String intro) {
-        return new CoursePublicRow(courseId, contentId, 2L, NOW, name, intro, categoryId);
+        return row(courseId, contentId, categoryId, name, intro, null);
+    }
+
+    private static CoursePublicRow row(UUID courseId, UUID contentId, UUID categoryId, String name, String intro,
+            String coverObjectKey) {
+        return new CoursePublicRow(courseId, contentId, 2L, NOW, name, intro, categoryId, coverObjectKey);
     }
 
     private static CourseCategoryEntity category(UUID id, String name, String status) {
@@ -375,7 +380,7 @@ class CoursePortsAdapterTest {
         UUID tagOne = id(71);
         UUID tagTwo = id(72);
         when(repo.publishedCourses()).thenReturn(List.of(
-                row(courseOne, contentOne, categoryOne, "课程一", "介绍一"),
+                row(courseOne, contentOne, categoryOne, "课程一", "介绍一", "test/covers/one.jpg"),
                 row(courseTwo, contentTwo, categoryOne, "课程二", "介绍二"),
                 row(courseThree, contentThree, categoryTwo, "课程三", "介绍三")));
         when(repo.contentTags(contentOne)).thenReturn(List.of(contentTag(contentOne, tagOne)));
@@ -386,7 +391,7 @@ class CoursePortsAdapterTest {
         assertThat(filtered.items()).singleElement().satisfies(item -> {
             assertThat(item.name()).isEqualTo("课程一");
             assertThat(item.intro()).isEqualTo("介绍一");
-            assertThat(item.cover()).isNull();
+            assertThat(item.cover()).isEqualTo("/api/v1/public/course-covers/" + courseOne);
             assertThat(item.active().categoryId()).isEqualTo(categoryOne);
             assertThat(item.active().tagIds()).containsExactly(tagOne);
         });
@@ -395,6 +400,8 @@ class CoursePortsAdapterTest {
         BrowsePage firstPage = adapter().browse(new BrowseFilter(null, null, null, 2));
         assertThat(firstPage.items()).extracting(CoursePorts.BrowseCourse::name)
                 .containsExactly("课程一", "课程二");
+        assertThat(firstPage.items()).extracting(CoursePorts.BrowseCourse::cover)
+                .containsExactly("/api/v1/public/course-covers/" + courseOne, null);
         assertThat(firstPage.nextCursor()).isEqualTo(offsetCursor(2));
         BrowsePage secondPage = adapter().browse(new BrowseFilter(null, List.of(), firstPage.nextCursor(), 2));
         assertThat(secondPage.items()).extracting(CoursePorts.BrowseCourse::name).containsExactly("课程三");

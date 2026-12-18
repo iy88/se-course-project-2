@@ -43,9 +43,6 @@ public class MaterialVersionEntity {
     @Column(name = "index_input_digest")
     private String indexInputDigest;
 
-    @Column(name = "awaiting_index_input")
-    private boolean awaitingIndexInput;
-
     @Column(name = "withdrawn_at")
     private Instant withdrawnAt;
 
@@ -145,18 +142,8 @@ public class MaterialVersionEntity {
         return digest;
     }
 
-    public boolean awaitingIndexInput() {
-        return awaitingIndexInput;
-    }
-
-    /** Freezes the extraction content hash when a staged seed resumes publication after extraction. */
-    public void freezeIndexInput(String digest) {
-        indexInputDigest = requireDigest(digest);
-        awaitingIndexInput = false;
-    }
-
     public void approve(String digest) {
-        freezeIndexInput(digest);
+        indexInputDigest = requireDigest(digest);
         versionStatus = MaterialVersionStatus.APPROVED_PENDING_PUBLICATION;
         rowVersion++;
     }

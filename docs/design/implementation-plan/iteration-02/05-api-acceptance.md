@@ -2,7 +2,7 @@
 
 清单从[仓库 OpenAPI](../../../../backend/backend-app/src/main/resources/static/openapi.json)提取 I02 操作及与 PR 基准 `084380c` 相比新增或变更的操作。表中的 `session` 是登录会话，`entry` 是入口会话。两者只表示认证要求，管理员、教师资格、对象归属和来源可见性仍需单独核对。HTTP 状态列来自接口契约。
 
-交接说明：维护事项和纠错反馈的处理人头像接口已移除，发布验收不再单独请求这两个接口。下表按当前 OpenAPI 核对了 80 项操作。
+交接说明：维护事项和纠错反馈的处理人头像接口已移除，发布验收不再单独请求这两个接口。下表按当前 OpenAPI 核对了 84 项操作。
 
 ## 验收记录要求
 
@@ -70,6 +70,10 @@
 | `PUT /materials/{materialId}/restriction` | `setMaterialRestriction` | session | 200, 400, 401, 403, 404, 503 | I02 基线 |
 | `GET /courses/{courseId}/draft` | `getCourseDraft` | session | 200, 401, 403, 404, 503 | I02 基线 |
 | `PUT /courses/{courseId}/draft` | `saveCourseDraftMetadata` | session | 200, 400, 401, 403, 404, 409, 503 | I02 基线 |
+| `POST /courses/{courseId}/draft/cover-uploads` | `issueCourseCoverUpload` | session | 201, 400, 401, 403, 404, 422, 503 | I02 基线 |
+| `PUT /courses/{courseId}/draft/cover` | `saveCourseDraftCover` | session | 200, 400, 401, 403, 404, 409, 422, 503 | I02 基线 |
+| `GET /courses/{courseId}/covers/{contentId}` | `openCourseCover` | session | 302, 401, 403, 404, 503 | I02 基线 |
+| `GET /public/course-covers/{courseId}` | `openPublicCourseCover` | 公开 | 302, 404, 503 | I02 基线 |
 | `PUT /courses/{courseId}/draft/structure` | `saveCourseDraftStructure` | session | 200, 400, 401, 403, 404, 409, 503 | I02 基线 |
 | `PUT /courses/{courseId}/draft/bindings` | `saveCourseDraftBindings` | session | 200, 400, 401, 403, 404, 409, 503 | I02 基线 |
 | `GET /public/course-categories` | `listPublicCourseCategories` | 公开 | 200, 503 | 定义变更 |

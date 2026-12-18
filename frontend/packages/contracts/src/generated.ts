@@ -994,6 +994,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/courses/{courseId}/draft/cover-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** C-05a issue signed course cover upload */
+        post: operations["issueCourseCoverUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** C-05b bind or clear course draft cover */
+        put: operations["saveCourseDraftCover"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/covers/{contentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-05c open authorized course content cover */
+        get: operations["openCourseCover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/courses/{courseId}/draft/structure": {
         parameters: {
             query?: never;
@@ -1601,6 +1652,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/course-covers/{courseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Open published course cover */
+        get: operations["openPublicCourseCover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/course-discovery": {
         parameters: {
             query?: never;
@@ -1876,6 +1944,7 @@ export interface components {
             content: {
                 name: string;
                 intro: string;
+                cover: string | null;
                 chapters: {
                     /** Format: uuid */
                     chapterId: string;
@@ -2130,6 +2199,7 @@ export interface components {
             content: {
                 name: string;
                 intro: string;
+                cover: string | null;
                 chapters: {
                     /** Format: uuid */
                     chapterId: string;
@@ -2232,6 +2302,7 @@ export interface components {
             contentId: string;
             name: string;
             intro: string;
+            cover: string | null;
             draftRevision: number;
             maintainers: components["schemas"]["ContentAccountSummary"][];
             chapters: components["schemas"]["CourseDraftChapterView"][];
@@ -2883,6 +2954,29 @@ export interface components {
             /** Format: uuid */
             courseId: string;
             draftRevision: number;
+        };
+        CourseCoverUploadRequest: {
+            sizeBytes: number;
+            /** @enum {string} */
+            mediaType: "image/jpeg" | "image/png";
+        };
+        CourseCoverUploadTicket: {
+            /** Format: uuid */
+            uploadId: string;
+            /** @enum {string} */
+            mediaType: "image/jpeg" | "image/png";
+            /** Format: uri */
+            putUrl: string;
+            requiredHeaders: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        CourseCoverUpdate: {
+            draftRevision: number;
+            uploadId: string | null;
+            mediaType: ("image/jpeg" | "image/png") | null;
         };
         CourseDraftMetadataUpdate: {
             name: string;
@@ -5740,6 +5834,107 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    issueCourseCoverUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseCoverUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseCoverUploadTicket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveCourseDraftCover: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseCoverUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftRevision"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    openCourseCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+                contentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to a short-lived signed cover URL. */
+            302: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    Location: string;
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     saveCourseDraftStructure: {
         parameters: {
             query?: never;
@@ -7099,6 +7294,31 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    openPublicCourseCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to a short-lived signed cover URL. */
+            302: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    Location: string;
+                    "Cache-Control": "public, max-age=60";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
             503: components["responses"]["Unavailable"];
         };
     };

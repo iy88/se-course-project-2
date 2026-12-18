@@ -94,6 +94,10 @@ class CourseContentEntity {
     String name;
     @Column(name = "intro")
     String intro;
+    @Column(name = "cover_object_key")
+    String coverObjectKey;
+    @Column(name = "cover_media_type")
+    String coverMediaType;
     @Column(name = "category_id")
     UUID categoryId;
     @Column(name = "created_at")

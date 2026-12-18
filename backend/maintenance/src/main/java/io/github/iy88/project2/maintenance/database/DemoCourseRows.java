@@ -150,12 +150,18 @@ final class DemoCourseRows {
             UUID courseId, String kind, long revision, String name, String intro, UUID categoryId,
             List<UUID> tagIds, List<ChapterData> chapters, List<BindingSpec> bindings,
             Map<String, List<ReferenceSpec>> refsBySection, Instant createdAt) {
+        var cover = ctx.covers.get(courseKey);
+        if (cover == null) {
+            throw new IllegalStateException("Missing demo course cover: " + courseKey);
+        }
         ctx.insert("""
                 INSERT INTO public.course_content (
-                    id, course_id, kind, revision, name, intro, category_id, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    id, course_id, kind, revision, name, intro, cover_object_key, cover_media_type,
+                    category_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT DO NOTHING
-                """, contentId, courseId, kind, revision, name, intro, categoryId, DemoContext.ts(createdAt));
+                """, contentId, courseId, kind, revision, name, intro, cover.objectKey(), cover.mediaType(),
+                categoryId, DemoContext.ts(createdAt));
         for (int chapterIndex = 0; chapterIndex < chapters.size(); chapterIndex++) {
             ChapterData chapter = chapters.get(chapterIndex);
             UUID chapterId = ctx.id(courseKey + ":chapter:" + chapterIndex);
@@ -298,6 +304,15 @@ final class DemoCourseRows {
                 """, ctx.id("outbox:course-index:" + contentId), ctx.recoveryEpoch, courseId, publicationEpoch,
                 contentId, payloadRef, dedupe, DemoContext.ts(due), DemoContext.ts(due),
                 DemoContext.ts(due));
+        Instant attemptDue = ctx.now.minusSeconds(5);
+        ctx.insert("""
+                INSERT INTO public.search_index_attempt (
+                    kind, subject_id, candidate_id, publication_epoch, attempt, input_digest,
+                    expected_published_content_id, status, next_attempt_at, created_at, updated_at
+                ) VALUES ('COURSE', ?, ?, ?, 1, ?, ?, 'PENDING', ?, ?, ?)
+                ON CONFLICT DO NOTHING
+                """, courseId, contentId, publicationEpoch, inputDigest, expectedPublishedContentId,
+                DemoContext.ts(attemptDue), DemoContext.ts(attemptDue), DemoContext.ts(attemptDue));
     }
 
     static void insertMaintenanceItem(DemoContext ctx, UUID itemId, UUID courseId, UUID requestId,
@@ -365,12 +380,15 @@ final class DemoCourseRows {
 
     static String freezeDigest(org.springframework.jdbc.core.JdbcTemplate jdbc, UUID contentId) {
         Map<String, Object> content = jdbc.queryForMap("""
-                SELECT course_id, name, intro, category_id FROM public.course_content WHERE id = ?
+                SELECT course_id, name, intro, cover_object_key, cover_media_type, category_id
+                FROM public.course_content WHERE id = ?
                 """, contentId);
         List<String> parts = new ArrayList<>();
         parts.add(content.get("course_id").toString());
         parts.add((String) content.get("name"));
         parts.add(content.get("intro") == null ? "" : content.get("intro").toString());
+        parts.add(content.get("cover_object_key") == null ? "" : content.get("cover_object_key").toString());
+        parts.add(content.get("cover_media_type") == null ? "" : content.get("cover_media_type").toString());
         parts.add(content.get("category_id") == null ? "" : content.get("category_id").toString());
         jdbc.query("""
                 SELECT chapter_id, seq, title FROM public.course_chapter

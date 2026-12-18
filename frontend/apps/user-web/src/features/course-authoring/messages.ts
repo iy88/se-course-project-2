@@ -17,6 +17,10 @@ const messagesByCode: Record<string, string> = {
   FORBIDDEN: "当前账号没有此操作权限。",
   INPUT_INVALID: "填写内容不符合要求，请检查后重试。",
   INVALID_REQUEST: "请求内容无效，请检查后重试。",
+  INVALID_COVER_IMAGE: "请选择有效的 JPG 或 PNG 封面图片。",
+  INVALID_COVER_UPLOAD: "封面图片不能超过 5 MB。",
+  COVER_UPLOAD_NOT_FOUND: "封面图片上传未完成，请重新选择图片。",
+  COURSE_COVER_NOT_FOUND: "课程封面尚未设置或当前不可查看。",
   NETWORK_ERROR: "网络连接不稳定，请重试。",
 };
 

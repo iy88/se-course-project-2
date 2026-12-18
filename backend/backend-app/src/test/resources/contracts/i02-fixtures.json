@@ -789,7 +789,8 @@
             "requestId": "00000000-0000-4000-8000-000000000011",
             "submittedAt": "2026-12-11T04:00:00Z"
           },
-          "publication": null
+          "publication": null,
+          "cover": null
         }
       },
       {
@@ -1244,7 +1245,8 @@
             "name": "示例",
             "intro": "示例",
             "chapters": [],
-            "sections": []
+            "sections": [],
+            "cover": null
           },
           "bindings": [],
           "taxonomy": null
@@ -1702,12 +1704,63 @@
               "name": "示例",
               "intro": "示例",
               "chapters": [],
-              "sections": []
+              "sections": [],
+              "cover": null
             },
             "bindings": []
           },
           "previous": null,
           "taxonomy": null
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/courses/{courseId}/draft/cover-uploads",
+        "status": 201,
+        "request": {
+          "sizeBytes": 1024,
+          "mediaType": "image/png"
+        },
+        "response": {
+          "uploadId": "00000000-0000-4000-8000-000000000011",
+          "mediaType": "image/png",
+          "putUrl": "https://example.invalid/cover",
+          "requiredHeaders": {
+            "Content-Type": "image/png"
+          },
+          "expiresAt": "2026-12-11T04:00:00Z"
+        }
+      },
+      {
+        "method": "PUT",
+        "path": "/courses/{courseId}/draft/cover",
+        "status": 200,
+        "request": {
+          "draftRevision": 0,
+          "uploadId": "00000000-0000-4000-8000-000000000011",
+          "mediaType": "image/png"
+        },
+        "response": {
+          "draftRevision": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/covers/{contentId}",
+        "status": 302,
+        "headers": {
+          "Location": "https://example.invalid/signed-cover",
+          "Cache-Control": "private, no-store"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/public/course-covers/{courseId}",
+        "status": 302,
+        "public": true,
+        "headers": {
+          "Location": "https://example.invalid/signed-cover",
+          "Cache-Control": "public, max-age=60"
         }
       }
     ]

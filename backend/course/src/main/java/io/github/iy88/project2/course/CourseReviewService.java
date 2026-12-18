@@ -332,6 +332,8 @@ public class CourseReviewService extends CourseSupport {
         candidate.revision = targetRevision;
         candidate.name = draft.name;
         candidate.intro = draft.intro;
+        candidate.coverObjectKey = draft.coverObjectKey;
+        candidate.coverMediaType = draft.coverMediaType;
         candidate.categoryId = draft.categoryId;
         candidate.createdAt = now;
         repo.persist(candidate);
@@ -596,7 +598,8 @@ public class CourseReviewService extends CourseSupport {
                                     value.displayMode))
                             .toList()));
         }
-        return new CourseViews.FrozenContent(content.name, content.intro, chapters, sections);
+        return new CourseViews.FrozenContent(content.name, content.intro,
+                CourseCoverUrls.authorizedUrl(content.courseId, content.id, content.coverObjectKey), chapters, sections);
     }
 
     private List<CourseViews.SnapshotBinding> snapshotBindingViews(UUID contentId, UUID snapshotId) {

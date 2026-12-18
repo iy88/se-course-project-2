@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { courseAuthoringApi, type CourseDraftView } from "./api";
+import { CourseCoverEditor } from "./CourseCoverEditor";
 import { courseErrorMessage, isDraftConflict } from "./messages";
 
 function MetadataFields({
@@ -39,6 +40,41 @@ function MetadataFields({
   );
 }
 
+function MetadataNotices({
+  error,
+  conflict,
+  status,
+  onReload,
+}: {
+  error: string;
+  conflict: boolean;
+  status: string;
+  onReload: () => void;
+}) {
+  return (
+    <>
+      {error ? (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {conflict ? (
+        <div className="notice notice-error" role="alert">
+          <span>草稿已被其他编辑更新，你的未保存内容仍保留，请核对后再次保存。</span>
+          <button type="button" className="link-button" onClick={onReload}>
+            加载最新内容
+          </button>
+        </div>
+      ) : null}
+      {status ? (
+        <p className="notice" role="status">
+          {status}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 export function MetadataEditor({
   courseId,
   draft,
@@ -55,12 +91,13 @@ export function MetadataEditor({
   const [name, setName] = useState(draft.name);
   const [intro, setIntro] = useState(draft.intro);
   const [busy, setBusy] = useState(false);
+  const [coverBusy, setCoverBusy] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
   const [status, setStatus] = useState("");
 
   async function save() {
-    if (busy) return;
+    if (busy || coverBusy) return;
     const trimmedName = name.trim();
     if (trimmedName === "") {
       setError("请填写课程名称。");
@@ -92,9 +129,8 @@ export function MetadataEditor({
   }
 
   function reloadLatest() {
-    const latest = draft;
-    setName(latest.name);
-    setIntro(latest.intro);
+    setName(draft.name);
+    setIntro(draft.intro);
     setConflict(false);
     setError("");
   }
@@ -105,30 +141,27 @@ export function MetadataEditor({
       <MetadataFields
         name={name}
         intro={intro}
-        busy={busy}
+        busy={busy || coverBusy}
         onNameChange={setName}
         onIntroChange={setIntro}
       />
-      {error ? (
-        <p className="notice notice-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {conflict ? (
-        <div className="notice notice-error" role="alert">
-          <span>草稿已被其他编辑更新，你的未保存内容仍保留，请核对后再次保存。</span>
-          <button type="button" className="link-button" onClick={reloadLatest}>
-            加载最新内容
-          </button>
-        </div>
-      ) : null}
-      {status ? (
-        <p className="notice" role="status">
-          {status}
-        </p>
-      ) : null}
+      <CourseCoverEditor
+        courseId={courseId}
+        draft={draft}
+        revision={revision}
+        disabled={busy}
+        onBusyChange={setCoverBusy}
+        onSaved={onSaved}
+        onRefresh={onRefresh}
+      />
+      <MetadataNotices error={error} conflict={conflict} status={status} onReload={reloadLatest} />
       <div className="actions">
-        <button type="button" className="button" disabled={busy} onClick={() => void save()}>
+        <button
+          type="button"
+          className="button"
+          disabled={busy || coverBusy}
+          onClick={() => void save()}
+        >
           {busy ? "正在保存…" : "保存课程信息"}
         </button>
       </div>

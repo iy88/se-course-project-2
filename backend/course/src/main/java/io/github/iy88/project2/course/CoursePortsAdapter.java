@@ -126,7 +126,8 @@ public class CoursePortsAdapter extends CourseSupport
             }
             ActiveCourse active = new ActiveCourse(row.courseId(), row.contentId(), row.publicationEpoch(),
                     row.firstPublishedAt(), row.categoryId(), tagIds);
-            all.add(new BrowseCourse(active, row.name(), row.intro(), null));
+            all.add(new BrowseCourse(active, row.name(), row.intro(),
+                    CourseCoverUrls.publicUrl(row.courseId(), row.coverObjectKey())));
         }
         int offset = decodeCursor(filter.cursor());
         if (filter.limit() < 1) {

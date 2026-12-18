@@ -182,21 +182,6 @@ class CoursePublicationServiceTest {
     }
 
     @Test
-    void activateVerifiedDefersWhileTheFirstBoundMaterialIsAwaitingPublication() {
-        when(publications.lockCurrentReceipt(execution)).thenReturn(publication(PublicationPort.Outcome.VERIFIED, null));
-        when(activation.lockAndValidate(any())).thenReturn(Optional.empty());
-        when(activation.awaitingFirstPublication(any())).thenReturn(true);
-
-        assertThatThrownBy(() -> service.activateVerified(execution))
-                .isInstanceOfSatisfying(CourseFailure.class, failure -> {
-                    assertThat(failure.status()).isEqualTo(503);
-                    assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE");
-                });
-        assertThat(publication.status).isEqualTo("PENDING");
-        assertThat(course.currentPublishedContentId).isNull();
-    }
-
-    @Test
     void activateVerifiedRejectsStaleCourseAfterMaterialValidation() {
         when(publications.lockCurrentReceipt(execution)).thenReturn(publication(PublicationPort.Outcome.VERIFIED, null));
         when(activation.lockAndValidate(any())).thenReturn(Optional.of(List.of()));

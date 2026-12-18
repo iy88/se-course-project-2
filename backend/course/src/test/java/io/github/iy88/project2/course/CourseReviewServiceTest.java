@@ -45,6 +45,46 @@ class CourseReviewServiceTest {
     }
 
     @Test
+    void submitFreezesCoverReferenceIntoTheCandidate() {
+        UUID courseId = UUID.randomUUID();
+        UUID draftId = UUID.randomUUID();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 1;
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = draftId;
+        draft.courseId = courseId;
+        draft.kind = "DRAFT";
+        draft.revision = 0;
+        draft.name = "带封面课程";
+        draft.intro = "简介";
+        draft.coverObjectKey = "test/course-cover/course/upload.jpg";
+        draft.coverMediaType = "image/jpeg";
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
+        when(repo.openRequest(courseId)).thenReturn(Optional.empty());
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.chapters(draftId)).thenReturn(List.of());
+        when(repo.sections(draftId)).thenReturn(List.of());
+        when(repo.bindings(draftId)).thenReturn(List.of());
+        when(repo.references(draftId)).thenReturn(List.of());
+        when(repo.contentTags(draftId)).thenReturn(List.of());
+        when(repo.categoryRenames(draftId)).thenReturn(List.of());
+        when(repo.tagRenames(draftId)).thenReturn(List.of());
+
+        service.submit(teacher, courseId, new CourseReviewService.Submission("FIRST_PUBLISH", 1, "待审"));
+
+        ArgumentCaptor<Object> persisted = ArgumentCaptor.forClass(Object.class);
+        verify(repo, atLeastOnce()).persist(persisted.capture());
+        CourseContentEntity candidate = persisted.getAllValues().stream()
+                .filter(CourseContentEntity.class::isInstance)
+                .map(CourseContentEntity.class::cast)
+                .filter(value -> !value.id.equals(draftId)).findFirst().orElseThrow();
+        assertThat(candidate.coverObjectKey).isEqualTo(draft.coverObjectKey);
+        assertThat(candidate.coverMediaType).isEqualTo("image/jpeg");
+    }
+
+    @Test
     void approvePublishWithStaleRevisionKeepsRequestOpen() {
         UUID requestId = UUID.randomUUID();
         UUID courseId = UUID.randomUUID();

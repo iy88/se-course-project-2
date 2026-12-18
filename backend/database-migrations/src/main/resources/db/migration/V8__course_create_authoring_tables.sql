@@ -81,8 +81,12 @@ CREATE TABLE public.course_content (
     revision bigint NOT NULL CHECK (revision >= 0),
     name varchar(120) NOT NULL CHECK (btrim(name) <> ''),
     intro text NOT NULL DEFAULT '',
+    cover_object_key text,
+    cover_media_type text CHECK (cover_media_type IS NULL OR cover_media_type IN ('image/png', 'image/jpeg')),
     category_id uuid,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CHECK ((cover_object_key IS NULL) = (cover_media_type IS NULL)),
+    CHECK (cover_object_key IS NULL OR btrim(cover_object_key) <> '')
 );
 
 CREATE UNIQUE INDEX course_content_single_draft

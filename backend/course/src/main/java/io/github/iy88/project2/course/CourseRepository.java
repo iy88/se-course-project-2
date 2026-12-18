@@ -518,7 +518,7 @@ class CourseRepository {
         return em.createQuery("""
                 SELECT new io.github.iy88.project2.course.CoursePublicRow(
                     c.id, c.currentPublishedContentId, pub.publicationEpoch, c.firstPublishedAt,
-                    p.name, p.intro, p.categoryId)
+                    p.name, p.intro, p.categoryId, p.coverObjectKey)
                 FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
                 JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
                 WHERE c.currentPublishedContentId IS NOT NULL
@@ -533,7 +533,7 @@ class CourseRepository {
         return em.createQuery("""
                 SELECT new io.github.iy88.project2.course.CoursePublicRow(
                     c.id, c.currentPublishedContentId, pub.publicationEpoch, c.firstPublishedAt,
-                    p.name, p.intro, p.categoryId)
+                    p.name, p.intro, p.categoryId, p.coverObjectKey)
                 FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
                 JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
                 WHERE c.id IN :courseIds
@@ -548,7 +548,7 @@ class CourseRepository {
         return em.createQuery("""
                 SELECT new io.github.iy88.project2.course.CoursePublicRow(
                     c.id, c.currentPublishedContentId, pub.publicationEpoch, c.firstPublishedAt,
-                    p.name, p.intro, p.categoryId)
+                    p.name, p.intro, p.categoryId, p.coverObjectKey)
                 FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
                 JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
                 WHERE c.currentPublishedContentId IS NOT NULL

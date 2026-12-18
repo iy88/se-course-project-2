@@ -195,6 +195,13 @@ class CoursePersistenceIT {
                 new CourseSupport.Actor(teacherId, "TEACHER", false),
                 new CourseSupport.Actor(adminId, "ADMIN", true));
         DraftFlow draft = authorDraft(authoring, users.teacher());
+        UUID draftContentId = jdbc.queryForObject("""
+                SELECT id FROM public.course_content WHERE course_id = ? AND kind = 'DRAFT'
+                """, UUID.class, draft.courseId());
+        jdbc.update("""
+                UPDATE public.course_content SET cover_object_key = ?, cover_media_type = 'image/jpeg'
+                WHERE id = ?
+                """, "test/course-cover/persisted.jpg", draftContentId);
         UUID candidateId = submitAndApprove(reviews, reads, jdbc, users, draft);
         verifyPublishedReads(publication, reads, ports, reviews, jdbc, users, draft, candidateId);
         verifyConcurrencyAndOffline(authoring, reviews, reads, ports, jdbc, appSource, users, draft);
@@ -319,6 +326,8 @@ class CoursePersistenceIT {
         assertThat(detail.candidate()).isNotNull();
         assertThat(detail.candidate().content().sections()).singleElement()
                 .satisfies(section -> assertThat(section.bodyMarkdown()).isEqualTo(draft.body()));
+        assertThat(detail.candidate().content().cover())
+                .isEqualTo(CourseCoverUrls.authorizedUrl(courseId, candidateId, "test/course-cover/persisted.jpg"));
         return candidateId;
     }
 
@@ -332,6 +341,7 @@ class CoursePersistenceIT {
                 courseId);
         var execution = new PublicationPort.ExecutionKey(new PublicationPort.Candidate(PublicationPort.Kind.COURSE,
                 courseId, candidateId, epoch, publicationDigest(jdbc, candidateId)), 1L);
+        assertThat(ports.frozenForIndex(execution).inputDigest()).isEqualTo(execution.candidate().inputDigest());
         var activated = publication.activateVerified(execution);
         assertThat(activated.event()).isEqualTo("FIRST_PUBLISH");
         assertThat(activated.publicationEpoch()).isEqualTo(epoch + 1);
@@ -366,8 +376,13 @@ class CoursePersistenceIT {
                         failure -> assertThat(failure.code()).isEqualTo("COURSE_CONTENT_CHANGED"));
         assertThat(reviews.snapshots(users.teacher(), courseId, 1, 20).total()).isEqualTo(1);
         var snapshot = reviews.snapshots(users.teacher(), courseId, 1, 20).items().getFirst();
-        assertThat(reviews.snapshotDetails(users.teacher(), courseId, snapshot.snapshotId()).event())
-                .isEqualTo("FIRST_PUBLISH");
+        var snapshotDetails = reviews.snapshotDetails(users.teacher(), courseId, snapshot.snapshotId());
+        assertThat(snapshotDetails.event()).isEqualTo("FIRST_PUBLISH");
+        assertThat(snapshotDetails.content().cover())
+                .isEqualTo(CourseCoverUrls.authorizedUrl(courseId, candidateId, "test/course-cover/persisted.jpg"));
+        assertThat(ports.browse(new CoursePorts.BrowseFilter(null, null, null, 10)).items()).singleElement()
+                .satisfies(item -> assertThat(item.cover())
+                        .isEqualTo(CourseCoverUrls.publicUrl(courseId, "test/course-cover/persisted.jpg")));
         assertThat(ports.list(new PublicCourseTagPort.Filter(null, null, 10)).items()).hasSize(1);
         var projection = ports.activeProjection(List.of(courseId), List.of());
         assertThat(projection.courses()).hasSize(1);

@@ -12,6 +12,9 @@ export type CourseDraftBindingsUpdate = components["schemas"]["CourseDraftBindin
 export type CourseDraftSectionBody = components["schemas"]["CourseDraftSectionBody"];
 export type CourseDraftTaxonomyView = components["schemas"]["CourseDraftTaxonomyView"];
 export type CourseDraftTaxonomyUpdate = components["schemas"]["CourseDraftTaxonomyUpdate"];
+export type CourseCoverUploadRequest = components["schemas"]["CourseCoverUploadRequest"];
+export type CourseCoverUploadTicket = components["schemas"]["CourseCoverUploadTicket"];
+export type CourseCoverUpdate = components["schemas"]["CourseCoverUpdate"];
 export type CourseTaxonomyEntry = components["schemas"]["CourseTaxonomyEntry"];
 export type CourseTaxonomyEntryPage = components["schemas"]["CourseTaxonomyEntryPage"];
 export type CourseTaxonomyTarget = components["schemas"]["CourseTaxonomyTarget"];
@@ -41,6 +44,21 @@ export const courseAuthoringApi = {
   },
   saveDraftMetadata(courseId: string, body: components["schemas"]["CourseDraftMetadataUpdate"]) {
     return api.request<CourseDraftRevision>(`/courses/${segment(courseId)}/draft`, {
+      method: "PUT",
+      body,
+    });
+  },
+  beginCoverUpload(courseId: string, body: CourseCoverUploadRequest) {
+    return api.request<CourseCoverUploadTicket>(
+      `/courses/${segment(courseId)}/draft/cover-uploads`,
+      {
+        method: "POST",
+        body,
+      },
+    );
+  },
+  saveDraftCover(courseId: string, body: CourseCoverUpdate) {
+    return api.request<CourseDraftRevision>(`/courses/${segment(courseId)}/draft/cover`, {
       method: "PUT",
       body,
     });

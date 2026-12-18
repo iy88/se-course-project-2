@@ -194,14 +194,6 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
         return Optional.of(List.copyOf(evidence));
     }
 
-    @Override
-    public boolean awaitingFirstPublication(List<ActivationTarget> targets) {
-        return targets.stream().map(ActivationTarget::materialId).distinct()
-                .anyMatch(id -> versions.available(id, false).isEmpty()
-                        && versions.candidate(id, false).filter(version ->
-                                version.status() == MaterialVersionStatus.APPROVED_PENDING_PUBLICATION).isPresent());
-    }
-
     private static boolean validTargetShape(ActivationTarget target) {
         if (target == null || target.materialId() == null) {
             return false;

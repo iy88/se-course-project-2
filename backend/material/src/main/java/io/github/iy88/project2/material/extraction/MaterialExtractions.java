@@ -243,7 +243,8 @@ public class MaterialExtractions {
         return sha256(fileId + ":" + objectId);
     }
 
-    private static String contentHash(List<MaterialTextExtractor.Unit> units) {
+    /** Computes the exact digest frozen for the ordered extraction units. */
+    public static String contentHash(List<MaterialTextExtractor.Unit> units) {
         StringBuilder builder = new StringBuilder();
         for (MaterialTextExtractor.Unit unit : units) {
             builder.append(unit.unitType()).append('|').append(unit.unitRef()).append('|')

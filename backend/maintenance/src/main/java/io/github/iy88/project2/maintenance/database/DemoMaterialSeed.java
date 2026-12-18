@@ -1,12 +1,22 @@
 package io.github.iy88.project2.maintenance.database;
 
 import com.aliyun.sdk.service.oss2.OSSClient;
+import com.aliyun.sdk.service.oss2.exceptions.ServiceException;
+import com.aliyun.sdk.service.oss2.models.HeadObjectRequest;
 import com.aliyun.sdk.service.oss2.models.PutObjectRequest;
 import com.aliyun.sdk.service.oss2.transport.BinaryData;
+import io.github.iy88.project2.contracts.course.IndexMessageCodec;
+import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.material.extraction.DefaultMaterialTextExtractor;
+import io.github.iy88.project2.material.extraction.MaterialExtractionLimits;
+import io.github.iy88.project2.material.extraction.MaterialExtractions;
+import io.github.iy88.project2.material.extraction.MaterialTextExtractor;
+import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.oss.OssConnection;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -29,13 +39,24 @@ final class DemoMaterialSeed {
     };
     private static final String NORMAL_REVIEW_REASON = "已核对课堂使用范围、单位及文件内容。";
     private static final String NORMAL_APPROVE = "APPROVED";
+    private static final MaterialExtractionLimits EXTRACTION_LIMITS =
+            new MaterialExtractionLimits(104_857_600L, 268_435_456L, List.of());
+    private static final IndexMessageCodec INDEX_CODEC = new IndexMessageCodec();
 
     private DemoMaterialSeed() { }
 
-    static void seed(DemoContext ctx) throws IOException {
+    static Prepared prepare(DemoContext ctx) throws IOException {
         Map<String, byte[]> assets = new LinkedHashMap<>();
         for (String fileName : allFileNames()) {
             assets.put(fileName, readAsset(fileName));
+        }
+        MaterialTextExtractor extractor = new DefaultMaterialTextExtractor(EXTRACTION_LIMITS);
+        Map<String, PreparedExtraction> extractions = new LinkedHashMap<>();
+        for (var entry : assets.entrySet()) {
+            MaterialTextExtractor.Result result = extractor.extract(entry.getKey(), mediaType(entry.getKey()),
+                    entry.getValue());
+            extractions.put(entry.getKey(), new PreparedExtraction(result,
+                    MaterialExtractions.contentHash(result.units())));
         }
         List<MaterialPlan> plans = materialPlans();
         Map<String, Map<Integer, VersionRef>> refs = buildRefs(ctx, plans);
@@ -48,8 +69,15 @@ final class DemoMaterialSeed {
                         version.versionNo()));
             }
         }
-        uploadMissingObjects(ctx, assets, refs);
-        ctx.transactions.executeWithoutResult(status -> insertRows(ctx, plans, refs, assets));
+        return new Prepared(Map.copyOf(assets), List.copyOf(plans), refs, Map.copyOf(extractions));
+    }
+
+    static void upload(DemoContext ctx, Prepared prepared) throws IOException {
+        uploadMissingObjects(ctx, prepared.assets(), prepared.refs());
+    }
+
+    static void insert(DemoContext ctx, Prepared prepared) {
+        insertRows(ctx, prepared.plans(), prepared.refs(), prepared.assets(), prepared.extractions());
     }
 
     private static List<String> allFileNames() {
@@ -165,6 +193,9 @@ final class DemoMaterialSeed {
         String secret = ctx.external.required("OSS_ACCESS_KEY_SECRET");
         try (OSSClient client = OssConnection.open(region, endpoint, accessKey, secret)) {
             for (Upload upload : uploads) {
+                if (alreadyUploaded(client, bucket, upload)) {
+                    continue;
+                }
                 client.putObject(PutObjectRequest.newBuilder()
                         .bucket(bucket)
                         .key(upload.key())
@@ -178,8 +209,23 @@ final class DemoMaterialSeed {
         }
     }
 
+    private static boolean alreadyUploaded(OSSClient client, String bucket, Upload upload) {
+        try {
+            var head = client.headObject(HeadObjectRequest.newBuilder().bucket(bucket).key(upload.key()).build());
+            return head != null && head.contentLength() != null
+                    && head.contentLength() == upload.content().length;
+        } catch (RuntimeException failure) {
+            ServiceException missing = ServiceException.asCause(failure);
+            if (missing != null && missing.statusCode() == 404) {
+                return false;
+            }
+            throw failure;
+        }
+    }
+
     private static void insertRows(DemoContext ctx, List<MaterialPlan> plans,
-            Map<String, Map<Integer, VersionRef>> refs, Map<String, byte[]> assets) {
+            Map<String, Map<Integer, VersionRef>> refs, Map<String, byte[]> assets,
+            Map<String, PreparedExtraction> extractions) {
         UUID field0 = ctx.account("field0").id();
         UUID review = ctx.account("review").id();
         for (MaterialPlan plan : plans) {
@@ -200,7 +246,8 @@ final class DemoMaterialSeed {
                     DemoContext.ts(materialCreated), materialRowVersion, sourceRevision);
             for (VersionPlan version : plan.versions()) {
                 VersionRef ref = refs.get(plan.materialKey()).get(version.versionNo());
-                insertVersion(ctx, plan, version, ref, assets.get(version.fileName()));
+                insertVersion(ctx, plan, version, ref, assets.get(version.fileName()), sourceRevision,
+                        extractions.get(version.fileName()));
             }
         }
         insertTakedowns(ctx, refs, field0, review);
@@ -219,7 +266,7 @@ final class DemoMaterialSeed {
     }
 
     private static void insertVersion(DemoContext ctx, MaterialPlan plan, VersionPlan version,
-            VersionRef ref, byte[] bytes) {
+            VersionRef ref, byte[] bytes, long sourceRevision, PreparedExtraction preparedExtraction) {
         UUID field0 = ctx.account("field0").id();
         String prefix = ctx.external.required("OSS_PREFIX");
         String fileName = version.fileName();
@@ -240,17 +287,18 @@ final class DemoMaterialSeed {
             effective = ctx.next();
             withdrawn = ctx.next();
         }
+        boolean frozen = NORMAL_APPROVE.equals(version.reviewDecision());
         ctx.insert("""
                 INSERT INTO public.material_version (
                     id, material_id, version_no, version_status, version_note, submitted_at,
-                    effective_at, file_set_fingerprint, awaiting_index_input, withdrawn_at,
+                    effective_at, file_set_fingerprint, index_input_digest, withdrawn_at,
                     withdraw_reason, created_by, created_at, row_version
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT DO NOTHING
                 """, ref.versionId(), ref.materialId(), version.versionNo(), version.status(),
                 version.versionNote(), submitted == null ? null : DemoContext.ts(submitted),
                 effective == null ? null : DemoContext.ts(effective),
-                editable ? null : fingerprint, "APPROVED_PENDING_PUBLICATION".equals(version.status()),
+                editable ? null : fingerprint, frozen ? preparedExtraction.contentHash() : null,
                 withdrawn == null ? null : DemoContext.ts(withdrawn),
                 version.withdrawReason(), field0, DemoContext.ts(created), revision(version));
         ctx.insert("""
@@ -277,7 +325,7 @@ final class DemoMaterialSeed {
                 INSERT INTO public.material_file (
                     id, version_id, upload_id, object_id, file_name, media_type, size_bytes,
                     checksum, upload_status, extraction_status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', 'WAITING', ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', 'READY', ?)
                 ON CONFLICT DO NOTHING
                 """, ref.fileId(), ref.versionId(), ref.ticketId(), ref.objectId(), fileName, media,
                 (long) bytes.length, checksum, DemoContext.ts(created));
@@ -292,36 +340,9 @@ final class DemoMaterialSeed {
                     """, field0, requestId, DemoContext.sha256Hex(digestInput), ref.materialId(),
                     ref.versionId(), DemoContext.ts(created));
         }
-        queueExtraction(ctx, ref, fingerprint, created, version, decided);
-    }
-
-    private static void queueExtraction(DemoContext ctx, VersionRef ref, String fingerprint,
-            Instant created, VersionPlan version, Instant decided) {
-        UUID review = ctx.account("review").id();
-        UUID extractionId = ctx.id("material-extraction:" + ref.versionKey() + ":0");
-        ctx.insert("""
-                INSERT INTO public.material_extraction (
-                    id, material_version_id, material_id, source_file_set_fingerprint, attempt,
-                    extraction_status, next_attempt_at, created_at
-                ) VALUES (?, ?, ?, ?, 0, 'WAITING', ?, ?)
-                ON CONFLICT DO NOTHING
-                """, extractionId, ref.versionId(), ref.materialId(), fingerprint,
-                DemoContext.ts(ctx.now), DemoContext.ts(created));
-        UUID outboxMessage = ctx.id("outbox:material-extract:" + ref.versionId());
-        String payloadRef = ref.versionId() + ":0";
-        ctx.insert("""
-                INSERT INTO public.async_outbox (
-                    message_id, recovery_epoch, kind, schema_version, producer, source_type,
-                    source_id, source_version, event_or_task_id, destination, routing_key,
-                    dispatch_no, payload_ref, dedupe_digest, correlation_id, causation_id,
-                    created_at, available_at, publish_state, publish_attempts, next_publish_at
-                ) VALUES (?, ?, 'TASK', '1', 'material', 'material_extraction', ?, 1, ?,
-                    'project2.task', 'material.extract', 1, ?, ?, NULL, NULL, ?, ?, 'PENDING', 0, ?)
-                ON CONFLICT DO NOTHING
-                """, outboxMessage, ctx.recoveryEpoch, ref.versionId(), ref.versionId(), payloadRef,
-                DemoContext.sha256Hex(payloadRef + ":1"), DemoContext.ts(ctx.now),
-                DemoContext.ts(ctx.now), DemoContext.ts(ctx.now));
+        insertExtraction(ctx, ref, fingerprint, created, preparedExtraction);
         if (version.hasReview()) {
+            UUID review = ctx.account("review").id();
             ctx.insert("""
                     INSERT INTO public.material_review (
                         id, version_id, review_decision, reason, visible_reason_summary,
@@ -332,6 +353,74 @@ final class DemoMaterialSeed {
                     version.reviewDecision(), version.reviewReason(), review,
                     DemoContext.ts(decided));
         }
+        if ("APPROVED_PENDING_PUBLICATION".equals(version.status())) {
+            insertIndexTask(ctx, ref, sourceRevision, fingerprint, preparedExtraction, decided);
+        }
+    }
+
+    private static void insertExtraction(DemoContext ctx, VersionRef ref, String fingerprint, Instant created,
+            PreparedExtraction prepared) {
+        UUID extractionId = ctx.id("material-extraction:" + ref.versionKey() + ":0");
+        MaterialTextExtractor.Result result = prepared.result();
+        long chars = 0;
+        for (MaterialTextExtractor.Unit unit : result.units()) {
+            chars += unit.text().length();
+        }
+        ctx.insert("""
+                INSERT INTO public.material_extraction (
+                    id, material_version_id, material_id, source_file_set_fingerprint, attempt,
+                    extraction_status, extractor_name, extractor_version, block_count, char_count,
+                    content_hash, started_at, finished_at, next_attempt_at, created_at
+                ) VALUES (?, ?, ?, ?, 0, 'READY', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT DO NOTHING
+                """, extractionId, ref.versionId(), ref.materialId(), fingerprint,
+                result.extractorName(), result.extractorVersion(), result.units().size(),
+                (int) Math.min(Integer.MAX_VALUE, chars), prepared.contentHash(), DemoContext.ts(created),
+                DemoContext.ts(created), DemoContext.ts(ctx.now), DemoContext.ts(created));
+        int ordinal = 1;
+        for (MaterialTextExtractor.Unit unit : result.units()) {
+            ctx.insert("""
+                    INSERT INTO public.material_extraction_block (
+                        extraction_id, ordinal, unit_type, unit_ref, file_id, object_id, text
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT DO NOTHING
+                    """, extractionId, ordinal++, unit.unitType(), unit.unitRef(), ref.fileId(),
+                    ref.objectId(), unit.text());
+        }
+    }
+
+    private static void insertIndexTask(DemoContext ctx, VersionRef ref, long sourceRevision, String fingerprint,
+            PreparedExtraction prepared, Instant decided) {
+        var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, ref.materialId(), ref.versionId(),
+                sourceRevision + 1, prepared.contentHash());
+        var intent = new PublicationPort.Intent(candidate, null, sourceRevision, fingerprint);
+        var routed = INDEX_CODEC.encode(intent);
+        UUID taskId = UUID.nameUUIDFromBytes((MaterialTasks.INDEX_WRITE_TYPE + ":" + ref.versionId())
+                .getBytes(StandardCharsets.UTF_8));
+        String dedupe = DemoContext.sha256Hex(routed.routingKey() + ":" + routed.payloadRef());
+        Instant due = ctx.now.minusSeconds(1);
+        ctx.insert("""
+                INSERT INTO public.async_outbox (
+                    message_id, recovery_epoch, kind, schema_version, producer, source_type,
+                    source_id, source_version, event_or_task_id, destination, routing_key,
+                    dispatch_no, payload_ref, dedupe_digest, correlation_id, causation_id,
+                    created_at, available_at, publish_state, publish_attempts, next_publish_at
+                ) VALUES (?, ?, 'TASK', '1', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL, NULL, ?, ?, 'PENDING', 0, ?)
+                ON CONFLICT DO NOTHING
+                """, ctx.id("outbox:material-index:" + ref.versionId()), ctx.recoveryEpoch,
+                MaterialTasks.PRODUCER, MaterialTasks.INDEX_WRITE_TYPE, ref.materialId(),
+                candidate.publicationEpoch(), taskId, IndexMessageCodec.DESTINATION, routed.routingKey(),
+                routed.payloadRef(), dedupe, DemoContext.ts(due), DemoContext.ts(due), DemoContext.ts(due));
+        Instant attemptDue = ctx.now.minusSeconds(10);
+        ctx.insert("""
+                INSERT INTO public.search_index_attempt (
+                    kind, subject_id, candidate_id, publication_epoch, attempt, input_digest,
+                    source_revision, file_set_fingerprint, status, next_attempt_at, created_at, updated_at
+                ) VALUES ('MATERIAL', ?, ?, ?, 1, ?, ?, ?, 'PENDING', ?, ?, ?)
+                ON CONFLICT DO NOTHING
+                """, ref.materialId(), ref.versionId(), candidate.publicationEpoch(), candidate.inputDigest(),
+                sourceRevision, fingerprint, DemoContext.ts(attemptDue), DemoContext.ts(attemptDue),
+                DemoContext.ts(attemptDue));
     }
 
     private static void insertTakedowns(DemoContext ctx, Map<String, Map<Integer, VersionRef>> refs,
@@ -420,4 +509,9 @@ final class DemoMaterialSeed {
             UUID ticketId, UUID fileId) { }
 
     private record Upload(String key, String mediaType, byte[] content) { }
+
+    record Prepared(Map<String, byte[]> assets, List<MaterialPlan> plans,
+            Map<String, Map<Integer, VersionRef>> refs, Map<String, PreparedExtraction> extractions) { }
+
+    record PreparedExtraction(MaterialTextExtractor.Result result, String contentHash) { }
 }
