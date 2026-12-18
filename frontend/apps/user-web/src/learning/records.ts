@@ -1,9 +1,37 @@
 import type { components } from "@project2/api-client";
+import type { CourseOutline } from "../reading/api";
 
 export type PersonalRecords = components["schemas"]["PersonalLearningRecords"];
 export type CourseRecord = PersonalRecords["courses"][number];
 
 export const learningRecordsQueryKey = ["protected", "learning-records"] as const;
+
+export function recentCourses(records: PersonalRecords, limit: number): CourseRecord[] {
+  return [...records.courses]
+    .sort(
+      (left, right) =>
+        Date.parse(right.visitedAt) - Date.parse(left.visitedAt) ||
+        left.courseId.localeCompare(right.courseId),
+    )
+    .slice(0, limit);
+}
+
+export function courseSectionProgress(course: CourseRecord, outline: CourseOutline) {
+  const currentSections = new Set<string>();
+  let total = 0;
+  for (const chapter of outline.chapters) {
+    for (const section of chapter.sections) {
+      currentSections.add(section.sectionId);
+      total += 1;
+    }
+  }
+  const visited = new Set(
+    course.sections
+      .map((section) => section.sectionId)
+      .filter((sectionId) => currentSections.has(sectionId)),
+  ).size;
+  return { visited, total };
+}
 
 export function resumePosition(course: CourseRecord) {
   const positions = [

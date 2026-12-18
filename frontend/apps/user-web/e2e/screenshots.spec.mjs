@@ -135,8 +135,16 @@ test("captures personal learning records on desktop and mobile", async ({ page }
   const account = createAccountDouble();
   account.signInAs("student@example.test");
   const learning = createLearningRecordsDouble();
+  const reading = createReadingDouble();
   await account.attach(page);
   await learning.attach(page);
+  await reading.attach(page);
+  const coverImage = readFileSync(
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-1.jpg"),
+  );
+  await page.route("**/api/v1/public/course-covers/**", (route) =>
+    route.fulfill({ status: 200, contentType: "image/jpeg", body: coverImage }),
+  );
   const release = learning.holdNext();
   await page.goto("/dashboard");
   const panel = page.getByRole("region", { name: "我的学习" });
@@ -144,6 +152,11 @@ test("captures personal learning records on desktop and mobile", async ({ page }
   await capture(page, "34-learning-records-loading");
   release();
   await expect(panel.getByRole("region", { name: "最近浏览" })).toBeVisible();
+  await expect(panel.getByText("已浏览 2 / 4 节")).toBeVisible();
+  const cover = panel.locator(".learning-course-cover:not(.learning-course-cover-empty)").first();
+  await expect
+    .poll(() => cover.evaluate((image) => image.complete && image.naturalWidth > 0))
+    .toBe(true);
   await capture(page, "31-learning-records-desktop");
   await capture(page, "32-learning-records-mobile", narrow);
   learning.state.failure = 503;

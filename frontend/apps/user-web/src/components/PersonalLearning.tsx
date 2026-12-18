@@ -1,14 +1,19 @@
 import { ApiError } from "@project2/api-client";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Identity } from "../identity";
 import { useLearningRecords } from "../hooks/use-learning-records";
+import { courseOutlineQuery } from "../hooks/use-course-reading";
 import {
+  courseSectionProgress,
+  recentCourses,
   recentRecords,
   resumePosition,
   type CourseRecord,
   type PersonalRecords,
   type RecentRecord,
 } from "../learning/records";
+import type { CourseOutline } from "../reading/api";
 import { ReadingLink } from "./reading/ReadingLink";
 import "../learning/records.css";
 
@@ -23,19 +28,83 @@ function VisitTime({ value }: { value: string }) {
   return <time dateTime={value}>{dateFormat.format(new Date(value))}</time>;
 }
 
+function courseCoverUrl(courseId: string) {
+  return `/api/v1/public/course-covers/${encodeURIComponent(courseId)}`;
+}
+
+function CourseCover({ courseId, title }: { courseId: string; title: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <span className="learning-course-cover learning-course-cover-empty" aria-hidden="true">
+        {title.slice(0, 1)}
+      </span>
+    );
+  }
+  return (
+    <img
+      className="learning-course-cover"
+      src={courseCoverUrl(courseId)}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function CourseSectionProgress({
+  course,
+  outline,
+}: {
+  course: CourseRecord;
+  outline: CourseOutline;
+}) {
+  const { visited, total } = courseSectionProgress(course, outline);
+  if (total === 0) return null;
+  return (
+    <div className="learning-course-progress">
+      <p className="muted">
+        已浏览 {visited} / {total} 节
+      </p>
+      <div
+        className="learning-progress-track"
+        role="progressbar"
+        aria-label="章节进度"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={visited}
+      >
+        <span
+          className="learning-progress-fill"
+          style={{ inlineSize: `${Math.round((visited / total) * 100)}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
 function ResumeCourse({ course }: { course: CourseRecord }) {
   const position = resumePosition(course);
+  const outline = useQuery(courseOutlineQuery(course.courseId));
   return (
     <li className="learning-course">
-      <div>
-        <h4>{course.title}</h4>
-        <p className="muted">{position?.title ?? (position ? "上次浏览的章节" : "课程目录")}</p>
-      </div>
-      <div className="learning-course-action">
-        <VisitTime value={position?.visitedAt ?? course.visitedAt} />
-        <ReadingLink courseId={course.courseId} sectionId={position?.sectionId} className="button">
-          {position ? "继续学习" : "返回课程目录"}
-        </ReadingLink>
+      <CourseCover courseId={course.courseId} title={course.title} />
+      <div className="learning-course-body">
+        <div>
+          <h4>{course.title}</h4>
+          <p className="muted">{position?.title ?? (position ? "上次浏览的章节" : "课程目录")}</p>
+        </div>
+        {outline.data ? <CourseSectionProgress course={course} outline={outline.data} /> : null}
+        <div className="learning-course-action">
+          <VisitTime value={position?.visitedAt ?? course.visitedAt} />
+          <ReadingLink
+            courseId={course.courseId}
+            sectionId={position?.sectionId}
+            className="button"
+          >
+            {position ? "继续学习" : "返回课程目录"}
+          </ReadingLink>
+        </div>
       </div>
     </li>
   );
@@ -84,6 +153,7 @@ function RecentItem({ item }: { item: RecentRecord }) {
   );
 }
 
+const recentCourseLimit = 3;
 const recentPreviewLimit = 5;
 
 function LearningHistory({ records }: { records: PersonalRecords }) {
@@ -98,7 +168,7 @@ function LearningHistory({ records }: { records: PersonalRecords }) {
             继续学习
           </h3>
           <ul className="learning-courses">
-            {records.courses.map((course) => (
+            {recentCourses(records, recentCourseLimit).map((course) => (
               <ResumeCourse key={course.courseId} course={course} />
             ))}
           </ul>
