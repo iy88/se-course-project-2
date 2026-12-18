@@ -58,17 +58,6 @@ export function CoursePage({ courseId }: { courseId: string }) {
         onRetry={() => void outline.refetch()}
       />
       <div className="reading-main">
-        <p className="reading-breadcrumb">
-          <Link
-            to="/courses"
-            search={{}}
-            aria-label="返回课程目录"
-            title="返回课程目录"
-            className="navigation-icon-link"
-          >
-            <NavigationIcon name="back" />
-          </Link>
-        </p>
         <header className="reading-course-head">
           <h1>{detail.data?.name ?? "课程学习"}</h1>
           {detail.data ? <p className="lead">{detail.data.intro}</p> : null}

@@ -37,6 +37,7 @@ test("course home renders the outline and intro, and the narrow outline is a dra
   await expect(toc(page).getByRole("link", { name: "2.2 附录" })).toBeVisible();
   await expect(page.getByRole("link", { name: "开始学习" })).toBeVisible();
   await expect(page.getByText("从「1.1 准备开始」开始。")).toBeVisible();
+  await expect(page.getByRole("link", { name: "返回课程目录" })).toHaveCount(0);
 
   // The course home confirms the course only; a section confirmation belongs to the section route.
   await expect.poll(() => reading.visitCalls.length).toBe(1);
@@ -65,6 +66,21 @@ test("a section opens directly and moves to the next and previous section", asyn
     `/api/v1/public/course-covers/${READING_IDS.courseId}`,
   );
   await expect(page.getByRole("button", { name: "刷新版本" })).toHaveCount(0);
+  await expect(page.locator(".reading-section .reading-hero")).toHaveCount(0);
+  await expect(page.locator(".reading-page > .reading-hero")).toBeVisible();
+  await expect(toc(page).getByRole("link", { name: "数据结构示例课" })).toHaveAttribute(
+    "href",
+    coursePath,
+  );
+  await expect(page.locator(".reading-toc")).toHaveCSS("position", "sticky");
+  expect(
+    await page.evaluate(() => {
+      const tocTop = document.querySelector(".reading-toc")?.getBoundingClientRect().top ?? NaN;
+      const sectionTop =
+        document.querySelector(".reading-section")?.getBoundingClientRect().top ?? NaN;
+      return Math.round(tocTop) === Math.round(sectionTop);
+    }),
+  ).toBe(true);
   await expect(toc(page).getByRole("link", { name: "1.2 第一个概念" })).toHaveAttribute(
     "aria-current",
     "page",

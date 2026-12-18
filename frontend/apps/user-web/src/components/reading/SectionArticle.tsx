@@ -1,22 +1,7 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { CourseSectionBody, SectionMaterialReference } from "../../reading/api";
 import type { MarkdownRenderer } from "../../reading/types";
 import { ReadingLink } from "./ReadingLink";
-
-function CourseCoverBanner({ courseId }: { courseId: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
-  return (
-    <div className="reading-hero">
-      <img
-        className="reading-hero-image"
-        src={`/api/v1/public/course-covers/${encodeURIComponent(courseId)}`}
-        alt=""
-        onError={() => setFailed(true)}
-      />
-    </div>
-  );
-}
 
 type Mode = "optimistic" | "direct" | "validated";
 
@@ -42,7 +27,6 @@ export function SectionArticle({
 }: Props) {
   return (
     <article className="reading-section" data-reading-state={mode}>
-      <CourseCoverBanner key={courseId} courseId={courseId} />
       <header className="reading-section-head">
         {body.chapterTitle ? <p className="reading-section-chapter">{body.chapterTitle}</p> : null}
         <h1>{body.title}</h1>

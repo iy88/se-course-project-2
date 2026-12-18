@@ -83,18 +83,18 @@ export function SectionPage({ courseId, sectionId, MarkdownDisplay = ReadingMark
   if (!valid) return <InvalidSection />;
 
   return (
-    <div className="reading-page">
+    <div className="reading-page reading-section-page">
       <TocColumn
         courseId={courseId}
         outline={outline.data}
         currentSectionId={sectionId}
+        courseName={detail.data?.name}
         loading={outline.isPending}
         onRetry={() => void outline.refetch()}
       />
       <SectionReadingPane
         courseId={courseId}
         sectionId={sectionId}
-        courseName={detail.data?.name}
         chapter={chapter}
         state={state}
         MarkdownDisplay={MarkdownDisplay}
