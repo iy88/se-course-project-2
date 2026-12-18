@@ -1,5 +1,6 @@
 -- Material lifecycle owned by the material slice (I02-02).
 -- Status columns carry the object name: this slice never uses a bare status column.
+-- joint_review_request_id stores an opaque course review request reservation without a cross-module FK.
 
 CREATE TABLE public.material (
     id uuid PRIMARY KEY,
@@ -24,6 +25,7 @@ CREATE TABLE public.material_version (
     effective_at timestamptz,
     file_set_fingerprint varchar(64),
     index_input_digest text,
+    joint_review_request_id uuid,
     CONSTRAINT material_version_index_input CHECK (
         (index_input_digest IS NULL OR btrim(index_input_digest) <> '')
         AND (version_status NOT IN ('APPROVED_PENDING_PUBLICATION', 'PUBLICATION_FAILED', 'AVAILABLE')
@@ -50,6 +52,10 @@ CREATE UNIQUE INDEX material_version_single_candidate ON public.material_version
 
 CREATE UNIQUE INDEX material_version_single_available ON public.material_version (material_id)
     WHERE version_status = 'AVAILABLE';
+
+CREATE INDEX material_version_joint_review
+    ON public.material_version (joint_review_request_id)
+    WHERE joint_review_request_id IS NOT NULL;
 
 CREATE TABLE public.material_object (
     id uuid PRIMARY KEY,

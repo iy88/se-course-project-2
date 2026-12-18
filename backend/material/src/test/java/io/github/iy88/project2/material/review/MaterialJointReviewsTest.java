@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -36,6 +37,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 class MaterialJointReviewsTest {
     private static final UUID MATERIAL = UUID.randomUUID();
@@ -190,6 +192,57 @@ class MaterialJointReviewsTest {
         assertEquals(1, material.sourceRevision());
         verify(publications).visibilityChanged();
         verify(versions).flush();
+    }
+
+    @Test
+    void activationLocksBoundMaterialsAndRequiredVersionsInOneSortedPass() {
+        UUID boundMaterialId = UUID.fromString("00000000-0000-4000-8000-000000000001");
+        UUID jointMaterialId = UUID.fromString("00000000-0000-4000-8000-000000000002");
+        UUID jointVersionId = UUID.fromString("00000000-0000-4000-8000-000000000003");
+        UUID boundAvailableId = UUID.fromString("00000000-0000-4000-8000-000000000004");
+        UUID jointAvailableId = UUID.fromString("00000000-0000-4000-8000-000000000005");
+        MaterialEntity boundMaterial = new MaterialEntity(boundMaterialId, "已上线资料", ACTOR, NOW);
+        MaterialEntity jointMaterial = new MaterialEntity(jointMaterialId, "联合资料", ACTOR, NOW);
+        MaterialVersionEntity jointVersion = new MaterialVersionEntity(jointVersionId, jointMaterialId, 1, "说明",
+                ACTOR, NOW);
+        String fingerprint = MaterialExtractions.fingerprint(file);
+        UUID requestId = UUID.randomUUID();
+        jointVersion.submitForJoint(fingerprint, requestId, NOW);
+        jointVersion.approve("hash");
+        MaterialExtractionEntity ready = new MaterialExtractionEntity(UUID.randomUUID(), jointVersionId,
+                jointMaterialId, fingerprint, 0, NOW);
+        ready.ready(1, 10, "hash", NOW);
+        MaterialVersionEntity boundAvailable = new MaterialVersionEntity(boundAvailableId, boundMaterialId, 1,
+                "说明", ACTOR, NOW);
+        boundAvailable.submit(fingerprint, NOW);
+        boundAvailable.approve("hash-bound");
+        boundAvailable.activate(NOW);
+        MaterialVersionEntity jointAvailable = new MaterialVersionEntity(jointAvailableId, jointMaterialId, 1,
+                "说明", ACTOR, NOW);
+        jointAvailable.submit(fingerprint, NOW);
+        jointAvailable.approve("hash-joint");
+        jointAvailable.activate(NOW);
+        when(materials.lockByIds(List.of(boundMaterialId, jointMaterialId)))
+                .thenReturn(List.of(boundMaterial, jointMaterial));
+        when(versions.availableByMaterialIds(List.of(boundMaterialId, jointMaterialId)))
+                .thenReturn(List.of(jointAvailable, boundAvailable));
+        when(versions.find(jointVersionId, true)).thenReturn(Optional.of(jointVersion));
+        when(versions.find(boundAvailableId, true)).thenReturn(Optional.of(boundAvailable));
+        when(versions.find(jointAvailableId, true)).thenReturn(Optional.of(jointAvailable));
+        when(files.active(jointVersionId, false)).thenReturn(Optional.of(file));
+        when(extractions.latest(jointVersionId)).thenReturn(Optional.of(ready));
+
+        var check = service.lockJointMaterialsForActivation(requestId,
+                List.of(new MaterialPorts.JointMaterialRef(jointMaterialId, jointVersionId, FILE)),
+                List.of(new MaterialPorts.ActivationTarget(boundMaterialId, null, null)), NOW);
+
+        assertEquals(MaterialPorts.JointActivationOutcome.READY, check.outcome());
+        InOrder order = inOrder(materials, versions);
+        order.verify(materials).lockByIds(List.of(boundMaterialId, jointMaterialId));
+        order.verify(versions).availableByMaterialIds(List.of(boundMaterialId, jointMaterialId));
+        order.verify(versions).find(jointVersionId, true);
+        order.verify(versions).find(boundAvailableId, true);
+        order.verify(versions).find(jointAvailableId, true);
     }
 
     @Test

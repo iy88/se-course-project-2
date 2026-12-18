@@ -25,6 +25,7 @@ import io.github.iy88.project2.material.version.MaterialVersions;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -206,9 +207,21 @@ public class MaterialJointReviews {
     @Transactional
     public MaterialPorts.JointActivationCheck lockJointMaterialsForActivation(UUID reviewRequestId,
             List<MaterialPorts.JointMaterialRef> refs, Instant now) {
+        return lockJointMaterialsForActivation(reviewRequestId, refs, List.of(), now);
+    }
+
+    /**
+     * Locks all joint candidates and all bound activation target materials in the shared global
+     * order. The version pass includes the joint target versions and the current available
+     * versions of every bound material, including materials outside the joint review.
+     */
+    @Transactional
+    public MaterialPorts.JointActivationCheck lockJointMaterialsForActivation(UUID reviewRequestId,
+            List<MaterialPorts.JointMaterialRef> refs, List<MaterialPorts.ActivationTarget> activationTargets,
+            Instant now) {
         LockedGroup group;
         try {
-            group = lockGroup(reviewRequestId, refs, false);
+            group = lockGroup(reviewRequestId, refs, activationMaterialIds(activationTargets), false);
         } catch (MaterialFailure failure) {
             return new MaterialPorts.JointActivationCheck(MaterialPorts.JointActivationOutcome.INVALIDATED,
                     failure.code(), List.of());
@@ -346,19 +359,26 @@ public class MaterialJointReviews {
 
     private LockedGroup lockGroup(UUID reviewRequestId, List<MaterialPorts.JointMaterialRef> refs,
             boolean requireReservation) {
+        return lockGroup(reviewRequestId, refs, Set.of(), requireReservation);
+    }
+
+    private LockedGroup lockGroup(UUID reviewRequestId, List<MaterialPorts.JointMaterialRef> refs,
+            Collection<UUID> additionalMaterialIds, boolean requireReservation) {
         if (refs == null || refs.isEmpty()) {
             throw MaterialFailure.conflict("MATERIAL_CANDIDATE_MISMATCH", "The joint review has no material candidates.");
         }
-        Set<UUID> materialIds = new TreeSet<>();
+        Set<UUID> jointMaterialIds = new TreeSet<>();
         for (MaterialPorts.JointMaterialRef ref : refs) {
-            materialIds.add(ref.materialId());
+            jointMaterialIds.add(ref.materialId());
         }
+        Set<UUID> materialIds = new TreeSet<>(jointMaterialIds);
+        materialIds.addAll(additionalMaterialIds);
         List<MaterialEntity> lockedMaterials = materials.lockByIds(List.copyOf(materialIds));
         Map<UUID, MaterialEntity> byMaterial = new HashMap<>();
         for (MaterialEntity material : lockedMaterials) {
             byMaterial.put(material.id(), material);
         }
-        if (byMaterial.size() != materialIds.size()) {
+        if (!byMaterial.keySet().containsAll(jointMaterialIds)) {
             throw MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found.");
         }
         Set<UUID> versionIds = new TreeSet<>();
@@ -382,6 +402,19 @@ public class MaterialJointReviews {
             }
         }
         return new LockedGroup(byMaterial, byVersion);
+    }
+
+    private static Set<UUID> activationMaterialIds(List<MaterialPorts.ActivationTarget> activationTargets) {
+        Set<UUID> materialIds = new TreeSet<>();
+        if (activationTargets == null) {
+            return materialIds;
+        }
+        for (MaterialPorts.ActivationTarget target : activationTargets) {
+            if (target != null && target.materialId() != null) {
+                materialIds.add(target.materialId());
+            }
+        }
+        return materialIds;
     }
 
     private MaterialVersionEntity requireGroupCandidate(LockedGroup group, MaterialPorts.JointMaterialRef ref,

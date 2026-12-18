@@ -27,6 +27,7 @@ import io.github.iy88.project2.material.extraction.MaterialExtractionBlockReposi
 import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
+import io.github.iy88.project2.material.review.MaterialJointReviews;
 import io.github.iy88.project2.material.review.MaterialReviewRepository;
 import io.github.iy88.project2.material.review.MaterialReviews;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
@@ -542,6 +543,7 @@ class MaterialOpenPersistenceIT {
         MaterialUploads uploads = mock(MaterialUploads.class);
         CoursePorts ports = mock(CoursePorts.class);
         MaterialVersions versions = mock(MaterialVersions.class);
+        MaterialExtractions extractionTasks = mock(MaterialExtractions.class);
         PublicationPort publications = mock(PublicationPort.class);
         MaterialTasks materialTasks = mock(MaterialTasks.class);
         application.registerBean(CoursePorts.class, () -> ports);
@@ -549,6 +551,11 @@ class MaterialOpenPersistenceIT {
         application.registerBean(MaterialVersions.class, () -> versions);
         application.registerBean(PublicationPort.class, () -> publications);
         application.registerBean(MaterialTasks.class, () -> materialTasks);
+        application.registerBean(MaterialJointReviews.class, () -> new MaterialJointReviews(
+                application.getBean(MaterialRepository.class), application.getBean(MaterialVersionRepository.class),
+                application.getBean(MaterialFileRepository.class), application.getBean(MaterialReviewRepository.class),
+                application.getBean(MaterialExtractionRepository.class), extractionTasks,
+                application.getBean(MaterialObjectRepository.class), materialTasks, publications, versions));
         application.registerBean(MaterialReviews.class, () -> new MaterialReviews(
                 application.getBean(MaterialRepository.class), application.getBean(MaterialVersionRepository.class),
                 application.getBean(MaterialFileRepository.class), application.getBean(MaterialReviewRepository.class),

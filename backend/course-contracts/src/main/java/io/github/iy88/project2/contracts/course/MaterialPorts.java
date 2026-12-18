@@ -96,6 +96,13 @@ public interface MaterialPorts {
 
     default JointActivationCheck lockJointMaterialsForActivation(UUID reviewRequestId,
             List<JointMaterialRef> refs, Instant now) {
+        return lockJointMaterialsForActivation(reviewRequestId, refs, List.of(), now);
+    }
+
+    // Locks the joint candidates and every bound activation target material in one global-order
+    // pass before any course lock is taken, including targets that do not join the review.
+    default JointActivationCheck lockJointMaterialsForActivation(UUID reviewRequestId,
+            List<JointMaterialRef> refs, List<ActivationTarget> activationTargets, Instant now) {
         throw new UnsupportedOperationException("Joint material activation check is not available.");
     }
 

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -20,6 +21,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -141,7 +143,7 @@ class CoursePublicationServiceTest {
                 new MaterialPorts.JointMaterialState(materialId, versionId, fileId, 1, "资料", "a.pdf",
                         "application/pdf", 12, "CONFIRMED", "READY", materialCourseOutcome == null
                                 ? "APPROVED_PENDING_PUBLICATION" : "PUBLICATION_FAILED", 0L, digest)));
-        when(jointMaterials.lockJointMaterialsForActivation(eq(request.id), any(), any())).thenReturn(
+        when(jointMaterials.lockJointMaterialsForActivation(eq(request.id), any(), any(), any())).thenReturn(
                 new MaterialPorts.JointActivationCheck(MaterialPorts.JointActivationOutcome.READY, null, List.of(
                         new MaterialPorts.JointMaterialState(materialId, versionId, fileId, 1, "资料", "a.pdf",
                                 "application/pdf", 12, "CONFIRMED", "READY", "APPROVED_PENDING_PUBLICATION", 0L,
@@ -216,7 +218,7 @@ class CoursePublicationServiceTest {
     @Test
     void jointPublicationInvalidationMarksMaterialsInvalidated() {
         JointFixture fixture = jointFixture(null);
-        when(fixture.materials().lockJointMaterialsForActivation(eq(fixture.request().id), any(), any()))
+        when(fixture.materials().lockJointMaterialsForActivation(eq(fixture.request().id), any(), any(), any()))
                 .thenReturn(new MaterialPorts.JointActivationCheck(MaterialPorts.JointActivationOutcome.INVALIDATED,
                         "MATERIAL_SOURCE_CHANGED", List.of()));
 
@@ -229,6 +231,40 @@ class CoursePublicationServiceTest {
         assertThat(publication.status).isEqualTo("INVALIDATED");
         verify(fixture.materials()).invalidateJointMaterials(eq(fixture.request().id), any(),
                 eq("PUBLICATION_INVALIDATED"), any());
+    }
+
+    @Test
+    void jointActivationLocksEveryBoundTargetBeforeTheCourseLock() {
+        JointFixture fixture = jointFixture(null);
+        UUID existingMaterialId = UUID.randomUUID();
+        CourseBindingEntity existing = binding(existingMaterialId);
+        CourseBindingEntity joint = binding(fixture.ref().materialId());
+        when(repo.bindings(contentId)).thenReturn(List.of(existing, joint));
+        when(fixture.materials().activeProjection(any())).thenReturn(List.of());
+
+        assertThat(fixture.jointService().applyLatestReceipt(candidate)).isTrue();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<MaterialPorts.ActivationTarget>> targets = ArgumentCaptor.forClass(List.class);
+        verify(fixture.materials()).lockJointMaterialsForActivation(eq(fixture.request().id), any(),
+                targets.capture(), any());
+        assertThat(targets.getValue()).containsExactlyInAnyOrder(
+                new MaterialPorts.ActivationTarget(existingMaterialId, null, null),
+                new MaterialPorts.ActivationTarget(fixture.ref().materialId(), null, null));
+        InOrder order = inOrder(fixture.materials(), repo);
+        order.verify(fixture.materials()).lockJointMaterialsForActivation(eq(fixture.request().id), any(), any(),
+                any());
+        order.verify(repo).course(courseId, true);
+    }
+
+    private CourseBindingEntity binding(UUID materialId) {
+        CourseBindingEntity binding = new CourseBindingEntity();
+        binding.id = UUID.randomUUID();
+        binding.contentId = contentId;
+        binding.targetType = "COURSE";
+        binding.targetId = null;
+        binding.materialId = materialId;
+        return binding;
     }
 
     @Test

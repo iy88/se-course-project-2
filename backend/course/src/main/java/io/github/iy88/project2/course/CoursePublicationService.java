@@ -273,8 +273,9 @@ public class CoursePublicationService extends CourseSupport {
         CourseContentEntity content = repo.content(publication.contentId).orElseThrow(() ->
                 CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
         DirectoryLocks directories = lockDirectory(content);
+        List<MaterialPorts.ActivationTarget> activationTargets = activationTargets(content.id);
         MaterialPorts.JointActivationCheck check = materials.lockJointMaterialsForActivation(joint.request().id,
-                joint.refs(), now);
+                joint.refs(), activationTargets, now);
         if (check.outcome() == MaterialPorts.JointActivationOutcome.NOT_READY) {
             return false;
         }
@@ -308,7 +309,7 @@ public class CoursePublicationService extends CourseSupport {
                     Map.of("failureCode", materialFailure));
         }
         applyDirectory(checkedContent, directories);
-        requireActivationEvidence(checkedContent);
+        requireActivationEvidence(activationTargets);
         completeActivation(course, checkedContent, publication, activeExecution, indexScope);
         publications.visibilityChanged();
         return true;
@@ -491,7 +492,7 @@ public class CoursePublicationService extends CourseSupport {
         PublicationPort.Candidate candidate = execution.candidate();
         DirectoryLocks directories = lockDirectory(content);
         applyDirectory(content, directories);
-        requireActivationEvidence(content);
+        requireActivationEvidence(activationTargets(content.id));
         CourseEntity course = requireLockedCourse(content.courseId);
         CoursePublicationEntity publication = requireLockedPublication(content, course, candidate, execution);
         Activation activation = completeActivation(course, content, publication, execution, indexScope);
@@ -550,9 +551,9 @@ public class CoursePublicationService extends CourseSupport {
         return verification.indexScope();
     }
 
-    private void requireActivationEvidence(CourseContentEntity content) {
+    private void requireActivationEvidence(List<MaterialPorts.ActivationTarget> targets) {
         Optional<List<MaterialPorts.ActivationEvidence>> evidence =
-                activations.lockAndValidate(activationTargets(content.id));
+                activations.lockAndValidate(targets);
         if (evidence.isEmpty()) {
             throw CourseFailure.conflict("BINDING_MATERIAL_NOT_AVAILABLE",
                     "A bound material is not eligible for publication.");

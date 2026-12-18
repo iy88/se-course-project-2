@@ -107,8 +107,8 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
 
     @Override
     public JointActivationCheck lockJointMaterialsForActivation(UUID reviewRequestId,
-            List<JointMaterialRef> refs, Instant now) {
-        return jointReviews.lockJointMaterialsForActivation(reviewRequestId, refs, now);
+            List<JointMaterialRef> refs, List<ActivationTarget> activationTargets, Instant now) {
+        return jointReviews.lockJointMaterialsForActivation(reviewRequestId, refs, activationTargets, now);
     }
 
     @Override

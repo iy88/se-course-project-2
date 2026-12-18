@@ -182,7 +182,7 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --en
 
 校园微气候调查涵盖课程审核、资料修订、学生反馈和教研组移交。观测值为教学模拟数据，Markdown 和原件随维护 JAR 打包。准备阶段只需要数据库和 OSS，应用保持停止。教学部署使用[同一维护入口](scripts/deploy/README.md#教学演示数据)。
 
-使用当前版本从专用空环境初始化。原分支的 V48、V49 已归并到 V20，旧库不能原地迁移到本基线。若已用本版 `reset` 完成初始化，直接从 `db seed` 开始。首次使用还需按下文配置 RabbitMQ、Redis 和 Elasticsearch。
+使用当前版本从专用空环境初始化。原分支已归并的资料迁移与 `material_version.joint_review_request_id` 列、部分索引均定义在 V20；课程随附资料冻结表由 V48 创建，旧库不能原地迁移到本基线。若已用本版 `reset` 完成初始化，直接从 `db seed` 开始。首次使用还需按下文配置 RabbitMQ、Redis 和 Elasticsearch。
 
 ```sh
 java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db init --env-file=backend/.env.dev --interactive
