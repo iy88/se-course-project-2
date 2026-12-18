@@ -2,8 +2,6 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 
-const TAG_LIMIT = 4;
-
 type TagOption = { tagId: string; name?: string };
 
 export function SearchHeading({ name, keyword }: { name?: string; keyword: string }) {
@@ -101,8 +99,8 @@ function TagFilters({
   const [tagNames, setTagNames] = useState<Record<string, string>>({});
   const tags = useInfiniteQuery({
     queryKey: ["course-tags", category],
-    queryFn: ({ pageParam }) =>
-      api.courses.tags({ categoryId: category, cursor: pageParam, limit: TAG_LIMIT }),
+    // The backend's default page size fills the row; the remaining cursor pages stay one click away.
+    queryFn: ({ pageParam }) => api.courses.tags({ categoryId: category, cursor: pageParam }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     staleTime: 60_000,
@@ -179,8 +177,9 @@ function TagOptions(props: {
             empty={empty}
             onRetry={props.onRetryTags}
           />
-          <TagChips tags={props.tagOptions} onToggleTag={props.onToggleTag} />
-          <TagMoreState
+          <TagChips
+            tags={props.tagOptions}
+            onToggleTag={props.onToggleTag}
             fetchingMore={props.tagFetchingMore}
             moreError={props.tagMoreError}
             showMore={showMore}
@@ -226,11 +225,19 @@ function TagLoadState({
 function TagChips({
   tags,
   onToggleTag,
+  fetchingMore,
+  moreError,
+  showMore,
+  onLoadMore,
 }: {
   tags: TagOption[];
   onToggleTag: (tagId: string) => void;
+  fetchingMore: boolean;
+  moreError: boolean;
+  showMore: boolean;
+  onLoadMore: () => void;
 }) {
-  if (tags.length === 0) return null;
+  if (tags.length === 0 && !fetchingMore && !moreError && !showMore) return null;
   return (
     <div className="filter-chips">
       {tags.map((tag) => (
@@ -243,47 +250,20 @@ function TagChips({
           {tag.name}
         </button>
       ))}
-    </div>
-  );
-}
-
-function TagMoreState({
-  fetchingMore,
-  moreError,
-  showMore,
-  onLoadMore,
-}: {
-  fetchingMore: boolean;
-  moreError: boolean;
-  showMore: boolean;
-  onLoadMore: () => void;
-}) {
-  return (
-    <>
       {fetchingMore ? (
-        <p className="filter-status" aria-busy="true">
+        <button type="button" className="filter-chip filter-chip-more" disabled aria-busy="true">
           正在加载更多标签…
-        </p>
-      ) : null}
-      {moreError ? (
-        <div className="filter-status" role="alert">
-          <span>暂时无法加载更多标签。</span>
-          <button type="button" className="button button-secondary button-sm" onClick={onLoadMore}>
-            重试
-          </button>
-        </div>
-      ) : null}
-      {showMore ? (
-        <button
-          type="button"
-          className="button button-secondary button-sm filter-more"
-          disabled={fetchingMore}
-          onClick={onLoadMore}
-        >
+        </button>
+      ) : moreError ? (
+        <button type="button" className="filter-chip filter-chip-more" onClick={onLoadMore}>
+          重试加载更多标签
+        </button>
+      ) : showMore ? (
+        <button type="button" className="filter-chip filter-chip-more" onClick={onLoadMore}>
           加载更多标签
         </button>
       ) : null}
-    </>
+    </div>
   );
 }
 

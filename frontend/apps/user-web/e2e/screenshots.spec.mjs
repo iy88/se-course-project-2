@@ -542,7 +542,7 @@ test("captures discovery, explore results and failure states", async ({ page }) 
   await capture(page, "31-dashboard-discovery-narrow", narrow);
 });
 
-test("captures public tag paging, recovery and authorized results", async ({ page }) => {
+test("captures public tag recovery and authorized results", async ({ page }) => {
   const account = createAccountDouble();
   const discovery = createDiscoveryDouble();
   await account.attach(page);
@@ -555,7 +555,6 @@ test("captures public tag paging, recovery and authorized results", async ({ pag
   await capture(page, "32-tags-failure");
   discovery.clearFailures();
   await alert.getByRole("button", { name: "重试" }).click();
-  await page.getByRole("button", { name: "加载更多标签" }).click();
   await expect(page.getByRole("button", { name: "编译技术" })).toBeVisible();
   await capture(page, "33-tags-recovered");
   await page.getByRole("button", { name: "数据结构与算法" }).click();
