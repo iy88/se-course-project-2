@@ -179,6 +179,8 @@ class CoursePublicationServiceTest {
                 .thenReturn(publication(PublicationPort.Outcome.VERIFIED, null));
         when(activation.lockAndValidate(any())).thenReturn(Optional.empty());
         assertFailure(() -> service.activateVerified(execution), "BINDING_MATERIAL_NOT_AVAILABLE");
+        when(activation.hasPendingActivation(any())).thenReturn(true);
+        assertFailure(() -> service.activateVerified(execution), "BINDING_MATERIAL_PENDING");
     }
 
     @Test

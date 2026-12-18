@@ -12,6 +12,7 @@ import {
 } from "../features/course-review/ReviewDetailSections";
 import {
   ReviewCandidateContent,
+  ReviewCoverComparison,
   ReviewDiffSummary,
 } from "../features/course-review/ReviewDiffSections";
 import { computeReviewDiff } from "../features/course-review/courseDiff";
@@ -64,6 +65,7 @@ export function CourseReviewDetailPage({
       <ReviewRequestMeta request={request} courseName={courseName} />
       <PublicationStatusSection request={request} />
       <ReviewDiffSummary diff={diff} />
+      <ReviewCoverComparison candidate={value.candidate} previous={value.previous} />
       <TaxonomyView detail={value} />
       <ReviewCandidateContent candidate={value.candidate} diff={diff} />
       <PreviousSnapshotSection previous={value.previous} />

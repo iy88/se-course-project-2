@@ -117,6 +117,55 @@ function orderedSections(diff: ReviewDiff, candidate: FrozenCourseReviewDetails[
   });
 }
 
+function CoverCard({
+  title,
+  cover,
+  emptyText,
+}: {
+  title: string;
+  cover: string | null;
+  emptyText: string;
+}) {
+  return (
+    <figure className="review-cover-card">
+      <figcaption>{title}</figcaption>
+      {cover ? (
+        <img className="review-cover-image" src={cover} alt={`${title}课程封面`} />
+      ) : (
+        <div className="review-cover-empty">{emptyText}</div>
+      )}
+    </figure>
+  );
+}
+
+export function ReviewCoverComparison({
+  candidate,
+  previous,
+}: {
+  candidate: FrozenCourseReviewDetails["candidate"];
+  previous: FrozenCourseReviewDetails["previous"];
+}) {
+  if (!candidate) return null;
+  const current = candidate.content.cover ?? null;
+  const old = previous?.content.cover ?? null;
+  if (!old && !current) return null;
+  return (
+    <section className="review-section" aria-label="课程封面对比">
+      <h3>课程封面</h3>
+      <div className="review-cover-grid">
+        {previous ? (
+          <CoverCard title="上一正式快照封面" cover={old} emptyText="上一版未设置封面" />
+        ) : null}
+        <CoverCard
+          title="本次送审封面"
+          cover={current}
+          emptyText={previous && old ? "本次送审已移除封面" : "本次送审未设置封面"}
+        />
+      </div>
+    </section>
+  );
+}
+
 export function ReviewDiffSummary({ diff }: { diff: ReviewDiff }) {
   const changedSections = diff.sectionDiffs.filter((section) => section.kind !== "UNCHANGED");
   return (

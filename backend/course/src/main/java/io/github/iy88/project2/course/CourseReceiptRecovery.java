@@ -53,7 +53,9 @@ public class CourseReceiptRecovery {
         try {
             publications.applyLatestReceipt(candidate);
         } catch (CourseFailure failure) {
-            if (failure.status() >= 400 && failure.status() < 500) {
+            if ("BINDING_MATERIAL_PENDING".equals(failure.code())) {
+                LOGGER.debug("Course activation waiting for bound material {}", candidate.candidateId());
+            } else if (failure.status() >= 400 && failure.status() < 500) {
                 settleConflict(candidate, failure.code());
             } else {
                 LOGGER.warn("Course receipt recovery deferred for candidate {}", candidate.candidateId());

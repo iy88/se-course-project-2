@@ -337,11 +337,26 @@ function appendRenameNotes(taxonomy: ReviewTaxonomy, changes: string[]): void {
   }
 }
 
+function coverMarker(cover: string | null | undefined): string {
+  if (!cover) return "";
+  try {
+    const url = new URL(cover, "https://review.invalid");
+    return url.searchParams.get("v") ?? url.pathname;
+  } catch {
+    return cover;
+  }
+}
+
 function compareCourseMeta(
   previousContent: SnapshotContent | null,
   nextContent: SnapshotContent | null,
 ): string[] {
-  if (!previousContent && nextContent) return [`首次上线或重新上线：「${nextContent.name}」`];
+  if (!previousContent && nextContent) {
+    return [
+      `首次上线或重新上线：「${nextContent.name}」`,
+      ...(nextContent.cover ? ["已设置课程封面"] : []),
+    ];
+  }
   if (previousContent && !nextContent) return [`下线申请：移除「${previousContent.name}」`];
   if (!previousContent || !nextContent) return [];
   const changes: string[] = [];
@@ -353,7 +368,21 @@ function compareCourseMeta(
       `课程简介已修改：\n- ${previousContent.intro || "（空）"}\n+ ${nextContent.intro || "（空）"}`,
     );
   }
+  const coverChange = describeCoverChange(previousContent.cover, nextContent.cover);
+  if (coverChange) changes.push(coverChange);
   return changes;
+}
+
+function describeCoverChange(
+  previousCover: string | null | undefined,
+  nextCover: string | null | undefined,
+): string | null {
+  const before = coverMarker(previousCover);
+  const after = coverMarker(nextCover);
+  if (before === after) return null;
+  if (!before) return "新增课程封面";
+  if (!after) return "移除课程封面";
+  return "更换课程封面";
 }
 
 function hasAnyDiff(diff: ReviewDiff): boolean {

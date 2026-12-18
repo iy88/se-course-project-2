@@ -64,11 +64,28 @@ test.describe("管理端课程审核与目录", () => {
     await expect(page.getByRole("heading", { name: "课程审核详情" })).toBeVisible();
     await expect(page.getByText("送审冻结的课程简介。")).toBeVisible();
     await expect(page.getByText("示例讲义").first()).toBeVisible();
+    const cover = page.locator('section[aria-label="课程封面对比"]');
+    await expect(cover).toBeVisible();
+    await expect(cover.getByAltText("本次送审封面课程封面")).toBeVisible();
     await page.getByRole("button", { name: "通过申请" }).click();
     await expect(page.getByText("已通过课程审核申请。")).toBeVisible();
 
     await page.getByRole("button", { name: "返回" }).click();
     await expect(page.locator("tbody tr").first()).toContainText("已通过");
+  });
+
+  test("更新审核能辨认旧封面与移除", async ({ page }) => {
+    const reviews = createCourseReviewDouble();
+    reviews.setUpdateRemovesCover();
+    const server = await mockAdminApi(page, { invitations: reviews });
+    server.signInAs("ADMIN");
+    await page.goto("/courses");
+    await page.getByRole("button", { name: "详情" }).click();
+    const cover = page.locator('section[aria-label="课程封面对比"]');
+    await expect(cover.getByAltText("上一正式快照封面课程封面")).toBeVisible();
+    await expect(cover.getByText("本次送审已移除封面")).toBeVisible();
+    await expect(cover.getByAltText("本次送审封面课程封面")).toHaveCount(0);
+    await expect(page.locator('section[aria-label="送审差异"]')).toContainText("移除课程封面");
   });
 
   test("驳回并要求修改时校验修改要求", async ({ page }) => {
@@ -94,6 +111,10 @@ test.describe("管理端课程审核与目录", () => {
     await expect(page.locator("tbody tr").first()).toContainText("更新上线");
     await page.getByRole("button", { name: "详情" }).click();
     const diff = page.locator('section[aria-label="送审差异"]');
+    await expect(diff).toContainText("更换课程封面");
+    const cover = page.locator('section[aria-label="课程封面对比"]');
+    await expect(cover.getByAltText("上一正式快照封面课程封面")).toBeVisible();
+    await expect(cover.getByAltText("本次送审封面课程封面")).toBeVisible();
     await expect(diff).toContainText("新增章节「第二章（新增）」");
     await expect(diff).toContainText("新增小节");
     await expect(diff).toContainText("新增资料绑定");

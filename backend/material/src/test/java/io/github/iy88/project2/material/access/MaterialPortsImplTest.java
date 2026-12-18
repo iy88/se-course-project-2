@@ -1,6 +1,7 @@
 package io.github.iy88.project2.material.access;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -414,6 +415,28 @@ class MaterialPortsImplTest {
         when(files.activationFacts(List.of(VERSION)))
                 .thenReturn(List.of(fact(material(false), stale, file)));
         assertTrue(ports.lockAndValidate(List.of(target)).isEmpty());
+    }
+
+    @Test
+    void pendingActivationAllowsAvailableSiblingsButRequiresEveryMissingTargetToBePending() {
+        MaterialPorts.ActivationTarget first = new MaterialPorts.ActivationTarget(MATERIAL, null, null);
+        MaterialPorts.ActivationTarget second = new MaterialPorts.ActivationTarget(SECOND_MATERIAL, null, null);
+        MaterialVersionEntity pending = version(MaterialVersionStatus.APPROVED_PENDING_PUBLICATION);
+        MaterialVersionEntity available = availableVersion(SECOND_VERSION, SECOND_MATERIAL,
+                MaterialExtractions.fingerprint(confirmed(SECOND_FILE, SECOND_VERSION, "application/pdf")));
+        MaterialActivationFact pendingFact = fact(material(false), pending, file());
+        MaterialActivationFact availableFact = fact(material(SECOND_MATERIAL, "Second", ACTOR, false), available,
+                confirmed(SECOND_FILE, SECOND_VERSION, "application/pdf"));
+        when(files.pendingActivationFacts(List.of(MATERIAL, SECOND_MATERIAL))).thenReturn(List.of(pendingFact));
+        when(files.activationFactsByMaterialIds(List.of(MATERIAL, SECOND_MATERIAL)))
+                .thenReturn(List.of(availableFact));
+        assertTrue(ports.hasPendingActivation(List.of(first, second)));
+
+        when(files.pendingActivationFacts(List.of(MATERIAL, SECOND_MATERIAL))).thenReturn(List.of());
+        assertFalse(ports.hasPendingActivation(List.of(first, second)));
+        when(files.pendingActivationFacts(List.of(MATERIAL, SECOND_MATERIAL)))
+                .thenReturn(List.of(fact(material(true), pending, file())));
+        assertFalse(ports.hasPendingActivation(List.of(first, second)));
     }
 
     @Test

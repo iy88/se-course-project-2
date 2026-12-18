@@ -1657,6 +1657,46 @@ p {
   gap: 0.25rem;
 }
 
+.review-cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.review-cover-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.review-cover-card figcaption {
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.review-cover-image,
+.review-cover-empty {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.review-cover-image {
+  display: block;
+  object-fit: cover;
+}
+
+.review-cover-empty {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
 .diff-group {
   display: flex;
   flex-direction: column;

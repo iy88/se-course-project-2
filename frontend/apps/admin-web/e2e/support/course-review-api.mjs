@@ -17,6 +17,10 @@ const SECTION_TWO_ID = "cccccccc-cccc-4ccc-8ccc-ccccccccccc2";
 const ADMIN = { accountId: "11111111-1111-4111-8111-111111111111", displayName: "示例管理员" };
 const APPLICANT = { accountId: "33333333-3333-4333-8333-333333333333", displayName: "示例教师" };
 const NOW = "2026-12-10T02:00:00Z";
+const COVER_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -35,6 +39,7 @@ function updateCandidate() {
     content: {
       name: "示例课程",
       intro: "送审冻结的课程简介。",
+      cover: `/api/v1/courses/${COURSE_ID}/covers/${CANDIDATE_ID}?v=update`,
       chapters: [
         { chapterId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", seq: 1, title: "第一章" },
         { chapterId: CHAPTER_TWO_ID, seq: 2, title: "第二章（新增）" },
@@ -100,6 +105,7 @@ function updatePrevious() {
     content: {
       name: "示例课程",
       intro: "上一版课程简介。",
+      cover: `/api/v1/courses/${COURSE_ID}/covers/${CANDIDATE_ID}?v=previous`,
       chapters: [{ chapterId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", seq: 1, title: "第一章" }],
       sections: [
         {
@@ -171,6 +177,7 @@ function createState() {
       content: {
         name: "示例课程",
         intro: "送审冻结的课程简介。",
+        cover: `/api/v1/courses/${COURSE_ID}/covers/${CANDIDATE_ID}?v=initial`,
         chapters: [{ chapterId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", seq: 1, title: "第一章" }],
         sections: [
           {
@@ -230,6 +237,18 @@ function handleReviewList(state, method, path, query) {
     page: 1,
     size: 20,
   });
+}
+
+function handleCover(state, request) {
+  if (request.method !== "GET" || !/^\/courses\/[^/]+\/covers\/[^/]+$/.test(request.path)) {
+    return undefined;
+  }
+  const variant = request.query?.v ?? "";
+  return {
+    status: 200,
+    headers: { "content-type": state.coverMediaType ?? "image/png" },
+    body: state.coverImages?.[variant] ?? state.coverBytes ?? COVER_PNG,
+  };
 }
 
 function handleReviewDetail(state, method, match) {
@@ -390,8 +409,17 @@ function markPublicationInvalidated(scenario, state, failureCode) {
   state.publication = { attempt: 1, failed: false };
 }
 
-export function createCourseReviewDouble() {
-  const state = createState();
+function applyCoverOptions(state, { coverBytes, coverImages, coverMediaType }) {
+  if (coverBytes || coverImages) {
+    state.coverBytes = coverBytes;
+    state.coverImages = coverImages;
+    state.coverMediaType = coverMediaType ?? "image/png";
+  }
+  return state;
+}
+
+export function createCourseReviewDouble(options = {}) {
+  const state = applyCoverOptions(createState(), options);
 
   function handle(request, serverState) {
     if (!serverState?.session) {
@@ -399,6 +427,8 @@ export function createCourseReviewDouble() {
     }
     const review = handleReviewRoute(state, request, serverState);
     if (review) return review;
+    const cover = handleCover(state, request);
+    if (cover) return cover;
     return handleTaxonomyRoute(state, request);
   }
 
@@ -420,6 +450,11 @@ export function createCourseReviewDouble() {
       state.candidate = updateCandidate();
       state.previous = updatePrevious();
       state.taxonomy = updateTaxonomy();
+    },
+    /** Makes the update candidate explicitly remove the previous cover. */
+    setUpdateRemovesCover() {
+      this.setUpdateScenario();
+      state.candidate.content.cover = null;
     },
     /** Marks the approved update candidate as a failed publication with retry available. */
     setPublicationFailed(failureCode = "INDEX_EXECUTION_FAILED") {

@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
+import { createCourseReviewDouble } from "./support/course-review-api.mjs";
 import { DISABLED_EMAIL, signIn } from "./support/flow.mjs";
 import { MOCK_PASSWORD } from "./support/admin-server.mjs";
 import { ADMIN_TOKEN, INVITEE, createInvitationFlow } from "./support/invitation-flow.mjs";
@@ -428,6 +431,55 @@ test("管理端找回密码与邀请取消（桌面）", async ({ page }) => {
     .click();
   await row.getByText("已取消").waitFor();
   await shot(page, "30-invitation-cancel-result-desktop");
+});
+
+test("管理端课程审核封面差异", async ({ page }) => {
+  const previousCover = readFileSync(
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-0.jpg"),
+  );
+  const candidateCover = readFileSync(
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-1.jpg"),
+  );
+  const reviews = createCourseReviewDouble({
+    coverImages: { previous: previousCover, update: candidateCover },
+    coverMediaType: "image/jpeg",
+  });
+  reviews.setUpdateScenario();
+  const server = await mockAdminApi(page, { invitations: reviews });
+  server.signInAs("ADMIN");
+  await page.goto("/courses");
+  await page.getByRole("button", { name: "详情" }).click();
+  const comparison = page.locator('section[aria-label="课程封面对比"]');
+  await expect(comparison.getByAltText("上一正式快照封面课程封面")).toBeVisible();
+  await expect(comparison.getByAltText("本次送审封面课程封面")).toBeVisible();
+  await expect
+    .poll(async () =>
+      comparison
+        .locator("img")
+        .evaluateAll((images) => images.every((image) => image.complete && image.naturalWidth > 0)),
+    )
+    .toBe(true);
+  await shot(page, "47-admin-course-review-cover");
+});
+
+test("管理端课程审核封面移除", async ({ page }) => {
+  const previousCover = readFileSync(
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-0.jpg"),
+  );
+  const reviews = createCourseReviewDouble({
+    coverBytes: previousCover,
+    coverMediaType: "image/jpeg",
+  });
+  reviews.setUpdateRemovesCover();
+  const server = await mockAdminApi(page, { invitations: reviews });
+  server.signInAs("ADMIN");
+  await page.goto("/courses");
+  await page.getByRole("button", { name: "详情" }).click();
+  const comparison = page.locator('section[aria-label="课程封面对比"]');
+  await expect(comparison.getByAltText("上一正式快照封面课程封面")).toBeVisible();
+  await expect(comparison.getByText("本次送审已移除封面")).toBeVisible();
+  await expect(comparison.getByAltText("本次送审封面课程封面")).toHaveCount(0);
+  await shot(page, "48-admin-course-review-cover-removed");
 });
 
 test.describe("移动端管理界面", () => {

@@ -11,7 +11,7 @@ Version-Datetime: 2026-12-13T13:19:41+08:00
 
 首次搭环境按[开发环境初始化 SOP](docs/design/implementation-plan/development-environment/SOP.md)选择本机、WSL 或 Docker 依赖，并完成维护命令与连通性验证。
 
-安装 **JDK 27**、**Node.js 26.14.0**（以 [`.node-version`](.node-version) 为准）和 **pnpm 12.26.0**。从仓库根目录执行以下命令。Maven Wrapper 会自动获取 Maven 3.10.1，`verify` 会运行后端测试并打包启动脚本所需的 JAR。也可使用已安装的 Maven 3.10.1 执行相同目标。
+安装 **JDK 27**、**Node.js 26.15.1**（以 [`.node-version`](.node-version) 为准）和 **pnpm 12.26.0**。从仓库根目录执行以下命令。Maven Wrapper 会自动获取 Maven 3.10.1，`verify` 会运行后端测试并打包启动脚本所需的 JAR。也可使用已安装的 Maven 3.10.1 执行相同目标。
 
 ```sh
 ./backend/mvnw -f backend/pom.xml clean verify
@@ -193,7 +193,7 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --en
 - `--env-file` 指定目标数据库和 OSS。离线写入不连接 API。可选的 `--output-dir` 指定此次凭据目录，默认是配置文件同级的 `.project2`。私下保管 `demo-accounts-*.json`，不要提交或上传。
 - 命令先在数据库事务外把演示原件和 9 张真实课程封面 JPG 上传到专属 OSS 前缀，并用与运行时相同的提取器同步生成文本块和内容摘要；随后在同一笔 PostgreSQL 事务中写入演示账号、课程及其封面引用、资料、审核记录、`READY` 提取结果、冻结摘要和待执行的资料／课程索引任务。任一数据库写入失败都会整笔回滚；重跑按确定性对象键复用已上传的原件与封面，已完成的主课库会跳过。
 - 情景数据保持幂等，重复执行不新增重复账号、素材对象、课程、审核、提取块、索引任务、反馈、学习记录或通知；已由应用推进的发布与阅读状态不会被覆盖。
-- `db seed` 不调用嵌入模型、不写向量快照、Elasticsearch 索引或发布回执。应用启动后由原有后台任务发布索引任务、完成嵌入与核验，再按回执激活资料和课程；需要真实模型、Elasticsearch、RabbitMQ、Redis 和 OSS 配置。若发布尚未完成，请检查管理端的资料、课程审核、模型调用记录和本机开发日志，不伪造失败或直接放行可见性。
+- `db seed` 不调用嵌入模型、不写向量快照、Elasticsearch 索引或发布回执。应用启动后由原有后台任务发布索引任务、完成嵌入与核验，再按回执激活资料和课程；需要真实模型、Elasticsearch、RabbitMQ、Redis 和 OSS 配置。若课程核验回执先于绑定资料到达，仍待首次发布的资料会被视为暂态前置，课程保持待发布并由原回执扫描重试；资料永久不可用时仍按正式规则作废候选。若发布尚未完成，请检查管理端的资料、课程审核、模型调用记录和本机开发日志，不伪造失败或直接放行可见性。
 
 每个短名后接 `@example.test`。切换角色时使用独立浏览器上下文，同一主机的不同端口共享 Cookie。
 

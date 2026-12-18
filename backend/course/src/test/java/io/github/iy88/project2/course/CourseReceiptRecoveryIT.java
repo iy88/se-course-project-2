@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
+import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.IndexMessageCodec;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
@@ -167,6 +168,32 @@ class CourseReceiptRecoveryIT {
         assertCleanup(jdbc, c, "scope-c-1", 1L);
         assertThat(cleanupFor(jdbc, candidateD)).isEmpty();
 
+        verifyPendingMaterialDeferral(context, authoring, reviews, publicationService, port, activation,
+                recovery, jdbc, teacher, admin);
+    }
+
+    private static void verifyPendingMaterialDeferral(AnnotationConfigApplicationContext context,
+            CourseAuthoringService authoring, CourseReviewService reviews, CoursePublicationService publicationService,
+            ReceiptPort port, RecordingActivation activation, CourseReceiptRecovery recovery, JdbcTemplate jdbc,
+            CourseSupport.Actor teacher, CourseSupport.Actor admin) {
+        UUID courseId = createCourse(authoring, teacher, "等待资料课程 E");
+        UUID candidateId = approve(authoring, reviews, teacher, admin, courseId, "FIRST_PUBLISH");
+        PublicationPort.Candidate candidate = candidate(jdbc, candidateId);
+        port.latest(candidate, receipt(candidate, 1, PublicationPort.Outcome.VERIFIED, "scope-e-1"));
+        activation.pending = true;
+        recovery.recoverOnce();
+        assertThat(publicationStatus(jdbc, candidateId)).isEqualTo("PENDING");
+        assertThat(column(jdbc, "current_published_content_id", courseId)).isNull();
+        assertThat(publicationService.pendingReceiptCandidates(10))
+                .extracting(PublicationPort.Candidate::candidateId).contains(candidateId);
+
+        activation.pending = false;
+        recovery.recoverOnce();
+        assertThat(publicationStatus(jdbc, candidateId)).isEqualTo("VERIFIED");
+        assertThat(column(jdbc, "current_published_content_id", courseId)).isEqualTo(candidateId);
+        assertThat(context.getBean(CoursePortsAdapter.class)
+                .browse(new CoursePorts.BrowseFilter(null, null, null, 10)).items())
+                .extracting(CoursePorts.BrowseCourse::name).contains("等待资料课程 E");
     }
 
     private static UUID createCourse(CourseAuthoringService authoring, CourseSupport.Actor teacher, String name) {
@@ -354,11 +381,17 @@ class CourseReceiptRecoveryIT {
 
     static final class RecordingActivation implements MaterialPorts.CourseActivation {
         volatile boolean reject;
+        volatile boolean pending;
 
         @Override
         public Optional<List<MaterialPorts.ActivationEvidence>> lockAndValidate(
                 List<MaterialPorts.ActivationTarget> targets) {
-            return reject ? Optional.empty() : Optional.of(List.of());
+            return reject || pending ? Optional.empty() : Optional.of(List.of());
+        }
+
+        @Override
+        public boolean hasPendingActivation(List<MaterialPorts.ActivationTarget> targets) {
+            return pending;
         }
     }
 
@@ -373,7 +406,7 @@ class CourseReceiptRecoveryIT {
                 CourseReviewService.class, CoursePublicationService.class, CourseMaintenanceWorkflow.class,
                 JpaRuntimeStateStore.class,
                 PostgresOutboxNotification.class, JpaOutboxStore.class, CourseIndexOutbox.class,
-                ReceiptPort.class, RecordingActivation.class);
+                ReceiptPort.class, RecordingActivation.class, CoursePortsAdapter.class);
         context.registerBean(NotificationRegistration.class, () -> mock(NotificationRegistration.class));
         context.registerBean(ActiveAdministratorReader.class, () -> mock(ActiveAdministratorReader.class));
         context.registerBean(CourseAccountNames.class, () -> new CourseAccountNames() {
