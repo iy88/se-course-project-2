@@ -3,6 +3,8 @@ package io.github.iy88.project2.course;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -11,9 +13,13 @@ import static org.mockito.Mockito.when;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import org.mockito.Mockito;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -443,5 +449,228 @@ class CourseReviewServiceTest {
         assertThatThrownBy(() -> service.withdraw(teacher, requestId))
                 .isInstanceOfSatisfying(CourseFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("REVIEW_REQUEST_CLOSED"));
+    }
+
+    @Test
+    void submitFreezesJointMaterialsAndDetailExposesFrozenPreview() {
+        UUID courseId = UUID.randomUUID();
+        UUID draftId = UUID.randomUUID();
+        UUID materialId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        UUID fileId = UUID.randomUUID();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 2;
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = draftId;
+        draft.courseId = courseId;
+        draft.kind = "DRAFT";
+        draft.revision = 0;
+        draft.name = "联合课程";
+        draft.intro = "简介";
+        CourseBindingEntity binding = new CourseBindingEntity();
+        binding.id = UUID.randomUUID();
+        binding.contentId = draftId;
+        binding.targetType = "COURSE";
+        binding.materialId = materialId;
+        MaterialPorts jointMaterials = mock(MaterialPorts.class);
+        when(jointMaterials.inspectDraftMaterials(any(), anyBoolean(), any())).thenReturn(List.of(
+                new MaterialPorts.DraftMaterial(materialId, "资料", materialId, "a.pdf", "application/pdf",
+                        null, null, versionId, 1, "EDITING", fileId, "CONFIRMED", "RUNNING", true, true)));
+        when(jointMaterials.freezeForJointReview(any(), anyBoolean(), any(), any(), any())).thenAnswer(call -> {
+            MaterialPorts.JointMaterialRef ref = call.getArgument(3);
+            return new MaterialPorts.FrozenJointMaterial(ref.materialId(), ref.materialVersionId(),
+                    ref.materialFileId(), 1, "资料", "a.pdf", "application/pdf", 12, "CONFIRMED", "RUNNING");
+        });
+        AtomicReference<CourseReviewRequestEntity> savedRequest = new AtomicReference<>();
+        List<CourseReviewMaterialEntity> savedAttachments = new ArrayList<>();
+        org.mockito.Mockito.doAnswer(call -> {
+            Object entity = call.getArgument(0);
+            if (entity instanceof CourseReviewRequestEntity request) {
+                savedRequest.set(request);
+            } else if (entity instanceof CourseReviewMaterialEntity attachment) {
+                savedAttachments.add(attachment);
+            }
+            return null;
+        }).when(repo).persist(any());
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
+        when(repo.openRequest(courseId)).thenReturn(Optional.empty());
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.bindings(draftId)).thenReturn(List.of(binding));
+        when(repo.activeBindingCourseCount(materialId)).thenReturn(1L);
+        when(repo.chapters(any())).thenReturn(List.of());
+        when(repo.sections(any())).thenReturn(List.of());
+        when(repo.references(any())).thenReturn(List.of());
+        when(repo.contentTags(any())).thenReturn(List.of());
+        when(repo.categoryRenames(any())).thenReturn(List.of());
+        when(repo.tagRenames(any())).thenReturn(List.of());
+        when(repo.reviewMaterials(any())).thenAnswer(call -> savedAttachments);
+        when(repo.maintenanceItemByRequest(any())).thenReturn(Optional.empty());
+        when(repo.latestSnapshot(courseId)).thenReturn(Optional.empty());
+        var joint = CourseTestSupport.reviews(repo, CourseTestSupport.accountNames(), jointMaterials,
+                mock(PublicationPort.class), indexOutbox);
+
+        CourseViews.ReviewRequestView submitted = joint.submit(teacher, courseId,
+                new CourseReviewService.Submission("FIRST_PUBLISH", 2, "联合送审"));
+
+        assertThat(submitted.jointReview()).isTrue();
+        assertThat(submitted.publicationProgress()).isEqualTo("NOT_STARTED");
+        assertThat(savedAttachments).singleElement().satisfies(attachment -> {
+            assertThat(attachment.materialVersionId).isEqualTo(versionId);
+            assertThat(attachment.materialFileId).isEqualTo(fileId);
+            assertThat(attachment.materialExtractionState).isEqualTo("RUNNING");
+        });
+        CourseReviewRequestEntity request = savedRequest.get();
+        when(repo.request(request.id, false)).thenReturn(Optional.of(request));
+        when(repo.content(request.candidateContentId)).thenReturn(Optional.of(draft));
+        when(repo.content(draftId)).thenReturn(Optional.of(draft));
+        when(jointMaterials.inspectJointMaterials(eq(request.id), any())).thenReturn(List.of(
+                new MaterialPorts.JointMaterialState(materialId, versionId, fileId, 1, "资料", "a.pdf",
+                        "application/pdf", 12, "CONFIRMED", "READY", "PENDING_REVIEW", 0L, null)));
+
+        var detail = joint.detail(request.id);
+
+        assertThat(detail.attachedMaterials()).singleElement().satisfies(material -> {
+            assertThat(material.materialVersionId()).isEqualTo(versionId);
+            assertThat(material.materialFileId()).isEqualTo(fileId);
+            assertThat(material.materialExtractionState()).isEqualTo("READY");
+            assertThat(material.previewPath()).isEqualTo(
+                    "/api/v1/material-versions/" + versionId + "/preview?fileId=" + fileId);
+        });
+        assertThat(detail.request().jointReview()).isTrue();
+    }
+
+    @Test
+    void submitRejectsSharedMaterialPendingUpdateAndOccupiedIndependentCandidate() {
+        UUID courseId = UUID.randomUUID();
+        UUID draftId = UUID.randomUUID();
+        UUID materialId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 1;
+        course.currentPublishedContentId = UUID.randomUUID();
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = draftId;
+        draft.courseId = courseId;
+        draft.kind = "DRAFT";
+        CourseBindingEntity binding = new CourseBindingEntity();
+        binding.id = UUID.randomUUID();
+        binding.contentId = draftId;
+        binding.targetType = "COURSE";
+        binding.materialId = materialId;
+        MaterialPorts jointMaterials = mock(MaterialPorts.class);
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
+        when(repo.openRequest(courseId)).thenReturn(Optional.empty());
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.bindings(draftId)).thenReturn(List.of(binding));
+        when(jointMaterials.inspectDraftMaterials(any(), anyBoolean(), any())).thenReturn(List.of(
+                new MaterialPorts.DraftMaterial(materialId, "共享资料", materialId, "a.pdf", "application/pdf",
+                        versionId, 1, versionId, 2, "PENDING_REVIEW", UUID.randomUUID(), "CONFIRMED", "READY",
+                        true, true)));
+        when(repo.activeBindingCourseCount(materialId)).thenReturn(2L);
+        var joint = CourseTestSupport.reviews(repo, CourseTestSupport.accountNames(), jointMaterials,
+                mock(PublicationPort.class), indexOutbox);
+
+        assertThatThrownBy(() -> joint.submit(teacher, courseId,
+                new CourseReviewService.Submission("UPDATE_PUBLISH", 1, "待审")))
+                .isInstanceOfSatisfying(CourseFailure.class, failure -> {
+                    assertThat(failure.code()).isEqualTo("SHARED_MATERIAL_UPDATE_PENDING");
+                    assertThat(failure.details()).containsEntry("materialVersionId", versionId);
+                });
+
+        when(repo.activeBindingCourseCount(materialId)).thenReturn(1L);
+        assertThatThrownBy(() -> joint.submit(teacher, courseId,
+                new CourseReviewService.Submission("UPDATE_PUBLISH", 1, "待审")))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("MATERIAL_CANDIDATE_IN_REVIEW"));
+    }
+
+    @Test
+    void jointDecisionUsesOneActionForCoursesAndMaterials() {
+        UUID requestId = UUID.randomUUID();
+        UUID courseId = UUID.randomUUID();
+        UUID candidateId = UUID.randomUUID();
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = requestId;
+        request.courseId = courseId;
+        request.type = "FIRST_PUBLISH";
+        request.status = "OPEN";
+        request.targetRevision = 1;
+        request.applicantId = teacher.accountId();
+        request.candidateContentId = candidateId;
+        CourseReviewMaterialEntity attachment = new CourseReviewMaterialEntity();
+        attachment.id = UUID.randomUUID();
+        attachment.reviewRequestId = requestId;
+        attachment.materialId = UUID.randomUUID();
+        attachment.materialVersionId = UUID.randomUUID();
+        attachment.materialFileId = UUID.randomUUID();
+        CourseEntity course = new CourseEntity();
+        course.id = courseId;
+        course.draftRevision = 1;
+        course.publicationEpoch = 0;
+        CourseContentEntity candidate = new CourseContentEntity();
+        candidate.id = candidateId;
+        candidate.courseId = courseId;
+        candidate.kind = "PUBLISHED";
+        candidate.revision = 1;
+        candidate.name = "课程";
+        candidate.intro = "介绍";
+        MaterialPorts jointMaterials = mock(MaterialPorts.class);
+        when(repo.request(requestId, true)).thenReturn(Optional.of(request));
+        when(repo.reviewMaterials(requestId)).thenReturn(List.of(attachment));
+        when(repo.course(courseId, true)).thenReturn(Optional.of(course));
+        when(repo.content(candidateId)).thenReturn(Optional.of(candidate));
+        when(repo.maintenanceItemByRequest(requestId)).thenReturn(Optional.empty());
+        when(jointMaterials.inspectJointMaterials(eq(requestId), any())).thenReturn(List.of());
+        AtomicReference<CoursePublicationEntity> savedPublication = new AtomicReference<>();
+        Mockito.doAnswer(call -> {
+            if (call.getArgument(0) instanceof CoursePublicationEntity value) {
+                savedPublication.set(value);
+            }
+            return null;
+        }).when(repo).persist(any());
+        when(repo.publication(any())).thenAnswer(call -> Optional.ofNullable(savedPublication.get()));
+        var joint = CourseTestSupport.reviews(repo, CourseTestSupport.accountNames(), jointMaterials,
+                mock(PublicationPort.class), indexOutbox);
+
+        CourseViews.ReviewRequestView approved = joint.decide(admin, requestId,
+                new CourseReviewService.Decision("APPROVE", 1L, null, false, null));
+        assertThat(approved.status()).isEqualTo("APPROVED");
+        assertThat(approved.publicationProgress()).isEqualTo("PENDING");
+        verify(jointMaterials).approveJointMaterials(eq(requestId), any(), eq(admin.accountId()), eq("ADMIN"),
+                any(Instant.class));
+
+        CourseReviewRequestEntity rejectRequest = new CourseReviewRequestEntity();
+        rejectRequest.id = UUID.randomUUID();
+        rejectRequest.courseId = courseId;
+        rejectRequest.type = "FIRST_PUBLISH";
+        rejectRequest.status = "OPEN";
+        rejectRequest.targetRevision = 1;
+        rejectRequest.applicantId = teacher.accountId();
+        when(repo.request(rejectRequest.id, true)).thenReturn(Optional.of(rejectRequest));
+        when(repo.reviewMaterials(rejectRequest.id)).thenReturn(List.of(attachment));
+        when(repo.maintainers(courseId)).thenReturn(List.of());
+        when(repo.maintenanceItemByRequest(rejectRequest.id)).thenReturn(Optional.empty());
+        when(repo.reviewMaterials(any())).thenReturn(List.of(attachment));
+        when(jointMaterials.inspectJointMaterials(eq(rejectRequest.id), any())).thenReturn(List.of());
+        joint.decide(admin, rejectRequest.id,
+                new CourseReviewService.Decision("REJECT", null, "请补充说明", false, null));
+        verify(jointMaterials).rejectJointMaterials(eq(rejectRequest.id), any(), eq(admin.accountId()),
+                eq("ADMIN"), eq("请补充说明"), any(Instant.class));
+
+        CourseReviewRequestEntity withdrawRequest = new CourseReviewRequestEntity();
+        withdrawRequest.id = UUID.randomUUID();
+        withdrawRequest.courseId = courseId;
+        withdrawRequest.type = "UPDATE_PUBLISH";
+        withdrawRequest.status = "OPEN";
+        withdrawRequest.applicantId = teacher.accountId();
+        when(repo.request(withdrawRequest.id, true)).thenReturn(Optional.of(withdrawRequest));
+        when(repo.reviewMaterials(withdrawRequest.id)).thenReturn(List.of(attachment));
+        when(repo.maintenanceItemByRequest(withdrawRequest.id)).thenReturn(Optional.empty());
+        joint.withdraw(teacher, withdrawRequest.id);
+        verify(jointMaterials).withdrawJointMaterials(eq(withdrawRequest.id), any(), any(), any(Instant.class));
     }
 }

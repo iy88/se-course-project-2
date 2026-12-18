@@ -2,6 +2,7 @@ package io.github.iy88.project2.course;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** Wire projections for the I02-01 authoring, review and read endpoints. */
@@ -10,6 +11,11 @@ public final class CourseViews {
     }
 
     public record CreatedCourseDraft(UUID courseId, long draftRevision) { }
+
+    public record MaterialUploadTicket(UUID fileId, String fileName, UUID uploadId, String putUrl,
+            Map<String, String> requiredHeaders, Instant expiresAt) { }
+
+    public record CreatedDraftMaterial(UUID materialId, UUID versionId, MaterialUploadTicket upload) { }
 
     public record CourseAuthoringRow(UUID courseId, String name, long draftRevision, UUID publishedContentId,
             UUID openReviewRequestId, Instant updatedAt) { }
@@ -20,8 +26,15 @@ public final class CourseViews {
 
     public record CourseDraftView(UUID courseId, UUID contentId, String name, String intro, String cover,
             long draftRevision, List<AccountSummary> maintainers, List<DraftChapterView> chapters,
-            List<DraftBindingView> bindings, PublishedInfo published, OpenReviewInfo openReviewRequest,
-            PendingOfflineInfo pendingOfflineRequest, PublicationInfo publication) { }
+            List<DraftBindingView> bindings, List<DraftMaterialView> materials, PublishedInfo published,
+            OpenReviewInfo openReviewRequest, PendingOfflineInfo pendingOfflineRequest,
+            PublicationInfo publication) { }
+
+    public record DraftMaterialView(UUID materialId, String materialName, UUID logicalFileId, String fileName,
+            String mediaType, UUID availableVersionId, Integer availableVersionNo, UUID targetVersionId,
+            Integer targetVersionNo, String targetVersionStatus, UUID targetFileId,
+            String targetFileUploadState, String targetFileExtractionState, boolean bindable,
+            boolean maintainedByActor, boolean shared, boolean waitingForTargetVersion) { }
 
     public record PublishedInfo(UUID publishedContentId, Instant publishedAt) { }
 
@@ -66,7 +79,8 @@ public final class CourseViews {
     public record ReviewRequestView(UUID requestId, UUID courseId, String courseName, String type, String status,
             Long targetRevision, AccountSummary applicant, AccountSummary reviewer, String reason,
             boolean requireModification, String modificationRequirement, UUID maintenanceItemId, Instant submittedAt,
-            Instant decidedAt, UUID publishedContentId, UUID snapshotId, List<Precheck> precheck) { }
+            Instant decidedAt, UUID publishedContentId, UUID snapshotId, List<Precheck> precheck,
+            boolean jointReview, String publicationProgress) { }
 
     public record Precheck(String code, String message, String failureCode) {
         public Precheck(String code, String message) {
@@ -77,7 +91,12 @@ public final class CourseViews {
     public record ReviewQueuePage(List<ReviewRequestView> items, int page, int size, long total) { }
 
     public record FrozenReviewDetails(ReviewRequestView request, FrozenCandidate candidate, SnapshotDetails previous,
-            TaxonomyView taxonomy) { }
+            TaxonomyView taxonomy, List<FrozenReviewMaterial> attachedMaterials) { }
+
+    public record FrozenReviewMaterial(UUID materialId, UUID materialVersionId, UUID materialFileId,
+            String materialName, int versionNo, String fileName, String mediaType, long sizeBytes,
+            String materialUploadState, String materialExtractionState, String materialVersionStatus,
+            String previewPath) { }
 
     public record FrozenCandidate(FrozenContent content, List<SnapshotBinding> bindings) { }
 

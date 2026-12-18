@@ -46,6 +46,27 @@ public class CourseReceiptRecovery {
         PublicationPort.Candidate candidate = event.candidate();
         if (candidate.kind() == PublicationPort.Kind.COURSE) {
             recoverCandidate(candidate);
+        } else if (candidate.kind() == PublicationPort.Kind.MATERIAL) {
+            recoverJointMaterial(candidate);
+        }
+    }
+
+    private void recoverJointMaterial(PublicationPort.Candidate candidate) {
+        try {
+            publications.reconcileJointByMaterialVersion(candidate.candidateId());
+        } catch (CourseFailure failure) {
+            if (failure.status() >= 400 && failure.status() < 500) {
+                try {
+                    publications.settleJointConflictByMaterialVersion(candidate.candidateId(), failure.code());
+                } catch (RuntimeException settleFailure) {
+                    LOGGER.warn("Joint material receipt conflict settlement failed for candidate {}",
+                            candidate.candidateId());
+                }
+            } else {
+                LOGGER.warn("Joint material receipt recovery deferred for candidate {}", candidate.candidateId());
+            }
+        } catch (RuntimeException failure) {
+            LOGGER.warn("Joint material receipt recovery failed for candidate {}", candidate.candidateId());
         }
     }
 

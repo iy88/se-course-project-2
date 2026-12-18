@@ -27,6 +27,7 @@ import io.github.iy88.project2.material.version.MaterialVersions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -411,6 +412,36 @@ class MaterialPublishingTest {
     }
 
     @Test
+    void jointReservedCandidateVerificationWaitsForTheCourseCoordinator() {
+        MaterialEntity material = material();
+        MaterialFileEntity file = confirmedFile();
+        String fingerprint = MaterialExtractions.fingerprint(file);
+        MaterialVersionEntity candidate = pendingVersion(fingerprint);
+        candidate.submitForJoint(fingerprint, UUID.randomUUID(), NOW);
+        candidate.approve("hash");
+        when(files.active(VERSION, false)).thenReturn(Optional.of(file));
+        when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
+        when(versions.require(VERSION, true)).thenReturn(candidate);
+        when(materials.require(MATERIAL, true)).thenReturn(material);
+        var candidateKey = new PublicationPort.Candidate(
+                PublicationPort.Kind.MATERIAL, MATERIAL, VERSION, 1, "hash");
+        var execution = new PublicationPort.ExecutionKey(candidateKey, 1);
+        when(publications.lockLatestReceipt(candidateKey)).thenReturn(Optional.of(new PublicationPort.Receipt(
+                execution, PublicationPort.Outcome.VERIFIED,
+                new PublicationPort.Verification("gen", 1024, "scope", 1, 1, "digest"), null)));
+        MaterialReviews service = new MaterialReviews(materials, versions, files, reviews, extractionRepository,
+                versionService, changes, publications, objects, tasks);
+
+        assertTrue(service.applyLatestReceipt(candidateKey, NOW));
+
+        assertEquals(MaterialVersionStatus.APPROVED_PENDING_PUBLICATION, candidate.status());
+        assertNotNull(candidate.jointReviewRequestId());
+        verify(publications, never()).visibilityChanged();
+        verify(versions, never()).flush();
+        verify(tasks, never()).indexCleanup(any(), any());
+    }
+
+    @Test
     void adminRetryRevalidatesAFailedCandidateAndResumesPublication() {
         MaterialEntity material = material();
         MaterialFileEntity file = confirmedFile();
@@ -635,7 +666,8 @@ class MaterialPublishingTest {
 
     private MaterialPortsImpl ports() {
         return new MaterialPortsImpl(materials, versions, files, extractionRepository,
-                mock(MaterialExtractionBlockRepository.class));
+                mock(MaterialExtractionBlockRepository.class),
+                mock(io.github.iy88.project2.material.review.MaterialJointReviews.class));
     }
 
     private ActivationFixture successfulActivationFixture() {

@@ -151,6 +151,7 @@ function createState() {
     courses: new Map(),
     drafts: new Map(),
     coverUploads: new Map(),
+    materialStates: new Map(),
     bodies: new Map(),
     reviews: new Map(),
     submissionPrecheck: [{ code: "BINDING_CHECK", message: "资料绑定检查通过。" }],
@@ -226,6 +227,30 @@ function draftView(state, courseId) {
       })),
     })),
     bindings: draft.bindings,
+    materials: draft.bindings
+      .map((binding) => MATERIALS.find((material) => material.materialId === binding.materialId))
+      .filter(Boolean)
+      .filter((material, index, all) => all.indexOf(material) === index)
+      .map((material) => ({
+        materialId: material.materialId,
+        materialName: material.fileName,
+        logicalFileId: material.logicalFileId,
+        fileName: material.fileName,
+        mediaType: material.mediaType,
+        availableVersionId: material.logicalFileId,
+        availableVersionNo: 1,
+        targetVersionId: material.logicalFileId,
+        targetVersionNo: 1,
+        targetVersionStatus: "AVAILABLE",
+        targetFileId: material.logicalFileId,
+        targetFileUploadState: "CONFIRMED",
+        targetFileExtractionState: "READY",
+        bindable: true,
+        maintainedByActor: true,
+        shared: false,
+        waitingForTargetVersion: false,
+        ...state.materialStates.get(material.materialId),
+      })),
     published: draft.published,
     openReviewRequest: draft.openReviewRequest,
     pendingOfflineRequest: draft.pendingOfflineRequest,
@@ -775,6 +800,9 @@ export function createCourseAuthoringDouble() {
     },
     setSubmissionPrecheck(items) {
       state.submissionPrecheck = clone(items);
+    },
+    setMaterialStates(states) {
+      state.materialStates = new Map(states.map((item) => [item.materialId, clone(item)]));
     },
     failNextSectionSave() {
       state.sectionSaveFailure = failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { CourseDraftView } from "./api";
 import { useBindingsPanelActions } from "./bindingsPanelState";
+import { DraftMaterialsPanel } from "./DraftMaterialsPanel";
 import { MaterialPicker } from "./MaterialPicker";
 
 type Binding = CourseDraftView["bindings"][number];
@@ -110,6 +111,7 @@ export function BindingsPanel({
     <section className="panel" aria-labelledby="draft-bindings-heading">
       <h2 id="draft-bindings-heading">资料绑定</h2>
       <p className="muted">资料绑定整体替换；仍被小节正文引用的绑定不能移除。</p>
+      <DraftMaterialsPanel draft={draft} mode="manage" onRefresh={onRefresh} />
       <BindingTargetSelect
         draft={draft}
         target={target}

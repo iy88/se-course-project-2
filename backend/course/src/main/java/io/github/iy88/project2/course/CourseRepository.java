@@ -1,8 +1,6 @@
 package io.github.iy88.project2.course;
 
-import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
-import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
@@ -14,10 +12,7 @@ import org.springframework.stereotype.Repository;
 
 /** JPA access for the V8 course tables. Business rules stay in the services. */
 @Repository
-class CourseRepository {
-    @PersistenceContext
-    private EntityManager em;
-
+class CourseRepository extends CourseCatalogRepository {
     void persist(Object entity) {
         em.persist(entity);
     }
@@ -514,97 +509,36 @@ class CourseRepository {
                 .getResultList().stream().findFirst();
     }
 
-    List<CoursePublicRow> publishedCourses() {
+    List<CourseReviewMaterialEntity> reviewMaterials(UUID requestId) {
         return em.createQuery("""
-                SELECT new io.github.iy88.project2.course.CoursePublicRow(
-                    c.id, c.currentPublishedContentId, pub.publicationEpoch, c.firstPublishedAt,
-                    p.name, p.intro, p.categoryId, p.coverObjectKey)
-                FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
-                JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
-                WHERE c.currentPublishedContentId IS NOT NULL
-                ORDER BY c.firstPublishedAt DESC, c.id ASC
-                """, CoursePublicRow.class).getResultList();
+                FROM CourseReviewMaterialEntity m WHERE m.reviewRequestId = :requestId
+                ORDER BY m.materialId, m.id
+                """, CourseReviewMaterialEntity.class).setParameter("requestId", requestId).getResultList();
     }
 
-    List<CoursePublicRow> publishedCourses(List<UUID> courseIds) {
-        if (courseIds.isEmpty()) {
-            return List.of();
-        }
+    Optional<CourseReviewRequestEntity> requestByMaterialVersionId(UUID materialVersionId) {
         return em.createQuery("""
-                SELECT new io.github.iy88.project2.course.CoursePublicRow(
-                    c.id, c.currentPublishedContentId, pub.publicationEpoch, c.firstPublishedAt,
-                    p.name, p.intro, p.categoryId, p.coverObjectKey)
-                FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
-                JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
-                WHERE c.id IN :courseIds
-                ORDER BY c.firstPublishedAt DESC, c.id ASC
-                """, CoursePublicRow.class).setParameter("courseIds", courseIds).getResultList();
+                SELECT r FROM CourseReviewRequestEntity r, CourseReviewMaterialEntity m
+                WHERE m.reviewRequestId = r.id AND m.materialVersionId = :versionId
+                  AND r.status = 'APPROVED' AND r.publicationContentId IS NOT NULL
+                ORDER BY r.decidedAt DESC, r.id DESC
+                """, CourseReviewRequestEntity.class).setParameter("versionId", materialVersionId)
+                .setMaxResults(1).getResultList().stream().findFirst();
     }
 
-    List<CoursePublicRow> publishedCoursesByMaterials(java.util.Collection<UUID> materialIds) {
-        if (materialIds.isEmpty()) {
-            return List.of();
-        }
+    long activeBindingCourseCount(UUID materialId) {
         return em.createQuery("""
-                SELECT new io.github.iy88.project2.course.CoursePublicRow(
-                    c.id, c.currentPublishedContentId, pub.publicationEpoch, c.firstPublishedAt,
-                    p.name, p.intro, p.categoryId, p.coverObjectKey)
-                FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
-                JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
-                WHERE c.currentPublishedContentId IS NOT NULL
+                SELECT COUNT(DISTINCT c.id) FROM CourseEntity c, CourseContentEntity content
+                WHERE content.courseId = c.id
+                  AND (content.kind = 'DRAFT' OR c.currentPublishedContentId = content.id
+                       OR EXISTS (SELECT r.id FROM CourseReviewRequestEntity r
+                                  WHERE r.courseId = c.id AND r.status = 'OPEN'
+                                    AND r.candidateContentId = content.id)
+                       OR EXISTS (SELECT p.contentId FROM CoursePublicationEntity p
+                                  WHERE p.contentId = content.id AND p.status = 'PENDING'))
                   AND EXISTS (SELECT b.id FROM CourseBindingEntity b
-                              WHERE b.contentId = c.currentPublishedContentId
-                                AND b.materialId IN :materialIds)
-                ORDER BY c.firstPublishedAt DESC, c.id ASC
-                """, CoursePublicRow.class).setParameter("materialIds", materialIds).getResultList();
-    }
-
-    java.util.Collection<UUID> contentIdsOf(List<UUID> courseIds) {
-        if (courseIds.isEmpty()) {
-            return List.of();
-        }
-        return em.createQuery("""
-                SELECT c.currentPublishedContentId FROM CourseEntity c WHERE c.id IN :courseIds
-                  AND c.currentPublishedContentId IS NOT NULL
-                """, UUID.class).setParameter("courseIds", courseIds).getResultList();
-    }
-
-    List<CourseBindingEntity> bindingsForContents(java.util.Collection<UUID> contentIds) {
-        if (contentIds.isEmpty()) {
-            return List.of();
-        }
-        return em.createQuery("""
-                FROM CourseBindingEntity b WHERE b.contentId IN :contentIds ORDER BY b.contentId, b.createdAt, b.id
-                """, CourseBindingEntity.class).setParameter("contentIds", contentIds).getResultList();
-    }
-
-    List<CourseContentTagEntity> contentTagsForContents(java.util.Collection<UUID> contentIds) {
-        if (contentIds.isEmpty()) {
-            return List.of();
-        }
-        return em.createQuery("""
-                FROM CourseContentTagEntity t WHERE t.contentId IN :contentIds ORDER BY t.contentId, t.tagId
-                """, CourseContentTagEntity.class).setParameter("contentIds", contentIds).getResultList();
-    }
-
-    List<CourseCategoryEntity> activeCategories() {
-        return em.createQuery("""
-                FROM CourseCategoryEntity c WHERE c.status = 'ACTIVE' ORDER BY c.sortOrder, c.id
-                """, CourseCategoryEntity.class).getResultList();
-    }
-
-    List<CourseTagEntity> activeTags() {
-        return em.createQuery("""
-                FROM CourseTagEntity t WHERE t.status = 'ACTIVE' ORDER BY t.sortOrder, t.id
-                """, CourseTagEntity.class).getResultList();
-    }
-
-    List<CourseBindingEntity> publishedBindingsForMaterial(UUID materialId) {
-        return em.createQuery("""
-                SELECT b FROM CourseBindingEntity b, CourseEntity c
-                WHERE b.contentId = c.currentPublishedContentId AND b.materialId = :materialId
-                ORDER BY c.id, b.id
-                """, CourseBindingEntity.class).setParameter("materialId", materialId).getResultList();
+                              WHERE b.contentId = content.id AND b.materialId = :materialId)
+                """, Long.class).setParameter("materialId", materialId).getSingleResult();
     }
 
     int bumpDraftRevision(UUID courseId, long expectedRevision, Instant now) {

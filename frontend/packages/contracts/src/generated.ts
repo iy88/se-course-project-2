@@ -994,6 +994,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/courses/{courseId}/draft/materials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a material inside a course draft
+         * @description Teacher maintainer only. Creates the material and its editable first version through the material slice public contract while keeping the course draft revision unchanged; the existing upload confirmation flow continues with the returned ticket.
+         */
+        post: operations["createCourseDraftMaterial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/courses/{courseId}/draft/cover-uploads": {
         parameters: {
             query?: never;
@@ -1960,6 +1980,33 @@ export interface components {
             candidate: components["schemas"]["FrozenCourseCandidate"] | null;
             previous: components["schemas"]["CourseSnapshotDetails"] | null;
             taxonomy: components["schemas"]["CourseDraftTaxonomyView"] | null;
+            attachedMaterials?: components["schemas"]["FrozenReviewMaterial"][];
+        };
+        FrozenReviewMaterial: {
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            materialVersionId: string;
+            /** Format: uuid */
+            materialFileId: string;
+            materialName: string;
+            versionNo: number;
+            fileName: string;
+            mediaType: string;
+            sizeBytes: number;
+            materialUploadState: components["schemas"]["MaterialUploadState"];
+            materialExtractionState: components["schemas"]["MaterialExtractionState"];
+            materialVersionStatus: components["schemas"]["MaterialVersionStatus"];
+            previewPath: string;
+        };
+        /** @enum {string} */
+        CoursePublicationProgress: "NOT_STARTED" | "PENDING" | "PARTIAL_FAILURE" | "PUBLISHED" | "FAILED" | "SUPERSEDED" | "INVALIDATED" | "OFFLINE";
+        CreatedCourseDraftMaterial: {
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            versionId: string;
+            upload: components["schemas"]["MaterialUploadTicket"];
         };
         CourseAuthoringRow: {
             /** Format: uuid */
@@ -2307,6 +2354,7 @@ export interface components {
             maintainers: components["schemas"]["ContentAccountSummary"][];
             chapters: components["schemas"]["CourseDraftChapterView"][];
             bindings: components["schemas"]["CourseDraftBindingView"][];
+            materials?: components["schemas"]["CourseDraftMaterialView"][];
             published: {
                 /** Format: uuid */
                 publishedContentId: string;
@@ -2335,6 +2383,27 @@ export interface components {
                 failureCode: string | null;
                 attempt: number;
             } | null;
+        };
+        CourseDraftMaterialView: {
+            /** Format: uuid */
+            materialId: string;
+            materialName: string;
+            /** Format: uuid */
+            logicalFileId: string;
+            fileName: string | null;
+            mediaType: string | null;
+            availableVersionId: string | null;
+            availableVersionNo: number | null;
+            targetVersionId: string | null;
+            targetVersionNo: number | null;
+            targetVersionStatus: components["schemas"]["MaterialVersionStatus"] | null;
+            targetFileId: string | null;
+            targetFileUploadState: components["schemas"]["MaterialUploadState"] | null;
+            targetFileExtractionState: components["schemas"]["MaterialExtractionState"] | null;
+            bindable: boolean;
+            maintainedByActor: boolean;
+            shared: boolean;
+            waitingForTargetVersion: boolean;
         };
         CourseMaintainerChanges: {
             add: {
@@ -2645,6 +2714,8 @@ export interface components {
             /** Format: uuid */
             snapshotId?: string;
             precheck?: components["schemas"]["CourseReviewPrecheck"][];
+            jointReview?: boolean;
+            publicationProgress?: components["schemas"]["CoursePublicationProgress"] | null;
         };
         CourseReviewSubmission: {
             /** @enum {string} */
@@ -5822,6 +5893,52 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description DRAFT_REVISION_CONFLICT */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createCourseDraftMaterial: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key"?: string;
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedCourseDraftMaterial"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The upload or idempotency request conflicts. */
             409: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];

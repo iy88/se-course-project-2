@@ -90,6 +90,147 @@ class CoursePublicationServiceTest {
                         ? new PublicationPort.Verification("gen", 1024, "scope", 2, 2, "digest") : null, code);
     }
 
+    private record JointFixture(MaterialPorts materials, MaterialPorts.JointMaterialRef ref,
+            PublicationPort.Candidate materialCandidate, CourseReviewRequestEntity request,
+            CoursePublicationService jointService) { }
+
+    private JointFixture jointFixture(PublicationPort.Outcome materialCourseOutcome) {
+        UUID materialId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        UUID fileId = UUID.randomUUID();
+        String digest = "mat-digest";
+        MaterialPorts jointMaterials = mock(MaterialPorts.class);
+        MaterialPorts.JointMaterialRef ref = new MaterialPorts.JointMaterialRef(materialId, versionId, fileId);
+        PublicationPort.Candidate materialCandidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL,
+                materialId, versionId, 1L, digest);
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = UUID.randomUUID();
+        request.courseId = courseId;
+        request.status = "APPROVED";
+        request.type = "FIRST_PUBLISH";
+        request.publicationContentId = contentId;
+        CourseReviewMaterialEntity attachment = new CourseReviewMaterialEntity();
+        attachment.id = UUID.randomUUID();
+        attachment.reviewRequestId = request.id;
+        attachment.materialId = materialId;
+        attachment.materialVersionId = versionId;
+        attachment.materialFileId = fileId;
+        when(repo.requestByPublicationContent(contentId)).thenReturn(Optional.of(request));
+        when(repo.reviewMaterials(request.id)).thenReturn(List.of(attachment));
+        when(repo.publications(courseId)).thenReturn(List.of(publication));
+        var verified = new PublicationPort.Receipt(execution, PublicationPort.Outcome.VERIFIED,
+                new PublicationPort.Verification("gen", 1024, "scope", 1, 1, "digest"), null);
+        var materialReceipt = new PublicationPort.Receipt(new PublicationPort.ExecutionKey(materialCandidate, 1L),
+                PublicationPort.Outcome.VERIFIED,
+                new PublicationPort.Verification("gen", 1024, "material-scope", 1, 1, "mat-digest"), null);
+        when(publications.latestReceipt(any())).thenAnswer(call -> {
+            PublicationPort.Candidate value = call.getArgument(0);
+            if (value.kind() == PublicationPort.Kind.COURSE) {
+                return Optional.of(verified);
+            }
+            return value.equals(materialCandidate) ? Optional.of(materialReceipt) : Optional.empty();
+        });
+        when(publications.lockLatestReceipt(any())).thenAnswer(call -> {
+            PublicationPort.Candidate value = call.getArgument(0);
+            if (value.kind() == PublicationPort.Kind.COURSE) {
+                return Optional.of(verified);
+            }
+            return value.equals(materialCandidate) ? Optional.of(materialReceipt) : Optional.empty();
+        });
+        when(jointMaterials.inspectJointMaterials(eq(request.id), any())).thenReturn(List.of(
+                new MaterialPorts.JointMaterialState(materialId, versionId, fileId, 1, "资料", "a.pdf",
+                        "application/pdf", 12, "CONFIRMED", "READY", materialCourseOutcome == null
+                                ? "APPROVED_PENDING_PUBLICATION" : "PUBLICATION_FAILED", 0L, digest)));
+        when(jointMaterials.lockJointMaterialsForActivation(eq(request.id), any(), any())).thenReturn(
+                new MaterialPorts.JointActivationCheck(MaterialPorts.JointActivationOutcome.READY, null, List.of(
+                        new MaterialPorts.JointMaterialState(materialId, versionId, fileId, 1, "资料", "a.pdf",
+                                "application/pdf", 12, "CONFIRMED", "READY", "APPROVED_PENDING_PUBLICATION", 0L,
+                                digest))));
+        when(jointMaterials.activateJointMaterials(eq(request.id), any(), any())).thenReturn(null);
+        CoursePublicationService jointService = CourseTestSupport.publicationService(repo,
+                CourseTestSupport.accountNames(), jointMaterials, publications, activation, indexOutbox);
+        return new JointFixture(jointMaterials, ref, materialCandidate, request, jointService);
+    }
+
+    @Test
+    void jointPublicationWaitsForBothReceiptsAndActivationIsIdempotent() {
+        JointFixture fixture = jointFixture(null);
+        when(publications.latestReceipt(candidate)).thenReturn(Optional.empty());
+        when(publications.lockLatestReceipt(candidate)).thenReturn(Optional.of(receipt(execution,
+                PublicationPort.Outcome.VERIFIED, null)));
+        when(publications.latestReceipt(candidate)).thenReturn(Optional.of(receipt(execution,
+                PublicationPort.Outcome.VERIFIED, null)));
+        when(fixture.materials().inspectJointMaterials(eq(fixture.request().id), any())).thenReturn(List.of(
+                new MaterialPorts.JointMaterialState(fixture.ref().materialId(), fixture.ref().materialVersionId(),
+                        fixture.ref().materialFileId(), 1, "资料", "a.pdf", "application/pdf", 12, "CONFIRMED",
+                        "READY", "APPROVED_PENDING_PUBLICATION", 0L, "mat-digest")));
+        when(publications.latestReceipt(fixture.materialCandidate())).thenReturn(Optional.empty());
+
+        assertThat(fixture.jointService().applyLatestReceipt(candidate)).isFalse();
+        assertThat(course.currentPublishedContentId).isNull();
+        verify(fixture.materials(), org.mockito.Mockito.never()).activateJointMaterials(any(), any(), any());
+
+        when(publications.latestReceipt(fixture.materialCandidate())).thenReturn(Optional.of(
+                new PublicationPort.Receipt(new PublicationPort.ExecutionKey(fixture.materialCandidate(), 1L),
+                        PublicationPort.Outcome.VERIFIED,
+                        new PublicationPort.Verification("gen", 1024, "material-scope", 1, 1, "mat-digest"),
+                        null)));
+        assertThat(fixture.jointService().applyLatestReceipt(candidate)).isTrue();
+        assertThat(course.currentPublishedContentId).isEqualTo(contentId);
+        assertThat(publication.status).isEqualTo("VERIFIED");
+        assertThat(course.publicationEpoch).isEqualTo(1L);
+        verify(fixture.materials()).activateJointMaterials(eq(fixture.request().id), any(), any());
+
+        assertThat(fixture.jointService().applyLatestReceipt(candidate)).isFalse();
+        verify(fixture.materials(), org.mockito.Mockito.times(1)).activateJointMaterials(any(), any(), any());
+    }
+
+    @Test
+    void jointPublicationWaitsForMaterialVerificationAfterCourseReceipt() {
+        JointFixture fixture = jointFixture(null);
+        when(publications.latestReceipt(candidate)).thenReturn(Optional.of(receipt(execution,
+                PublicationPort.Outcome.VERIFIED, null)));
+        when(publications.latestReceipt(fixture.materialCandidate())).thenReturn(Optional.of(
+                new PublicationPort.Receipt(new PublicationPort.ExecutionKey(fixture.materialCandidate(), 1L),
+                        PublicationPort.Outcome.RETRYABLE_FAILURE, null, "INDEX_RETRY")));
+
+        assertThat(fixture.jointService().applyLatestReceipt(candidate)).isFalse();
+        assertThat(course.currentPublishedContentId).isNull();
+        verify(fixture.materials(), org.mockito.Mockito.never()).activateJointMaterials(any(), any(), any());
+    }
+
+    @Test
+    void jointPublicationKeepsOnlineVersionOnPartialMaterialFailureUntilRetryVerifies() {
+        JointFixture fixture = jointFixture(PublicationPort.Outcome.RETRIES_EXHAUSTED);
+        UUID oldPublished = UUID.randomUUID();
+        course.currentPublishedContentId = oldPublished;
+        course.firstPublishedAt = Instant.now();
+        publication.expectedPublishedContentId = oldPublished;
+
+        assertThat(fixture.jointService().applyLatestReceipt(candidate)).isFalse();
+        assertThat(course.currentPublishedContentId).isEqualTo(oldPublished);
+        assertThat(publication.status).isEqualTo("PENDING");
+        verify(fixture.materials(), org.mockito.Mockito.never()).activateJointMaterials(any(), any(), any());
+    }
+
+    @Test
+    void jointPublicationInvalidationMarksMaterialsInvalidated() {
+        JointFixture fixture = jointFixture(null);
+        when(fixture.materials().lockJointMaterialsForActivation(eq(fixture.request().id), any(), any()))
+                .thenReturn(new MaterialPorts.JointActivationCheck(MaterialPorts.JointActivationOutcome.INVALIDATED,
+                        "MATERIAL_SOURCE_CHANGED", List.of()));
+
+        assertThatThrownBy(() -> fixture.jointService().applyLatestReceipt(candidate))
+                .isInstanceOfSatisfying(CourseFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("PUBLICATION_INVALIDATED"));
+        publication.status = "PENDING";
+        assertThat(fixture.jointService().settleActivationConflict(candidate, "PUBLICATION_INVALIDATED"))
+                .isTrue();
+        assertThat(publication.status).isEqualTo("INVALIDATED");
+        verify(fixture.materials()).invalidateJointMaterials(eq(fixture.request().id), any(),
+                eq("PUBLICATION_INVALIDATED"), any());
+    }
+
     @Test
     void applyReceiptActivatesVerifiedCandidateAndSwitchesPointer() {
         when(publications.lockCurrentReceipt(execution)).thenReturn(publication(PublicationPort.Outcome.VERIFIED, null));

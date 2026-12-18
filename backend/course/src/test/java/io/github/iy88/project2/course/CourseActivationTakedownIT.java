@@ -17,6 +17,7 @@ import jakarta.persistence.PersistenceContext;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -441,6 +442,20 @@ class CourseActivationTakedownIT {
             @Override
             public LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId) {
                 return new LogicalFile(MATERIAL_ID, logicalFileId, "file.pdf", "application/pdf");
+            }
+
+            @Override
+            public List<DraftMaterial> inspectDraftMaterials(UUID actorId, boolean admin, List<UUID> materialIds) {
+                List<DraftMaterial> result = new ArrayList<>();
+                for (UUID materialId : materialIds) {
+                    UUID versionId = UUID.nameUUIDFromBytes(("version:" + materialId).getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8));
+                    UUID fileId = UUID.nameUUIDFromBytes(("file:" + materialId).getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8));
+                    result.add(new DraftMaterial(materialId, "示例资料", materialId, "file.pdf", "application/pdf",
+                            versionId, 1, versionId, 1, "AVAILABLE", fileId, "CONFIRMED", "READY", true, true));
+                }
+                return result;
             }
 
             @Override

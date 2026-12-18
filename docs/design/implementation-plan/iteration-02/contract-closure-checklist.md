@@ -110,6 +110,7 @@
 - List materials in the authoring workbench：`GET /materials/management`
 - List candidate versions for material review：`GET /admin/material-reviews`
 - List available choices for the current course draft：`GET /courses/{courseId}/draft/material-options`
+- Create a material inside a course draft through the material slice contract（Q-05 preview）：`POST /courses/{courseId}/draft/materials`
 - Preview a confirmed material version without recording a visit：`GET /material-versions/{versionId}/preview`
 - Preview a material referenced by the current authorized draft：`GET /courses/{courseId}/draft/sections/{sectionId}/references/{referenceId}/preview`
 - Retry an eligible failed course publication：`POST /admin/course-publications/{contentId}/retry`

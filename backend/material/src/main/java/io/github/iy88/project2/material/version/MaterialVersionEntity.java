@@ -43,6 +43,9 @@ public class MaterialVersionEntity {
     @Column(name = "index_input_digest")
     private String indexInputDigest;
 
+    @Column(name = "joint_review_request_id")
+    private UUID jointReviewRequestId;
+
     @Column(name = "withdrawn_at")
     private Instant withdrawnAt;
 
@@ -104,6 +107,10 @@ public class MaterialVersionEntity {
         return fileSetFingerprint;
     }
 
+    public UUID jointReviewRequestId() {
+        return jointReviewRequestId;
+    }
+
     public Instant withdrawnAt() {
         return withdrawnAt;
     }
@@ -131,8 +138,25 @@ public class MaterialVersionEntity {
         rowVersion++;
     }
 
+    /** Freezes this editing version into a joint course review request. */
+    public void submitForJoint(String fingerprint, UUID reviewRequestId, Instant now) {
+        versionStatus = MaterialVersionStatus.PENDING_REVIEW;
+        fileSetFingerprint = fingerprint;
+        submittedAt = now;
+        jointReviewRequestId = reviewRequestId;
+        rowVersion++;
+    }
+
+    public void clearJointReview() {
+        jointReviewRequestId = null;
+    }
+
     public String indexInputDigest() {
         return requireDigest(indexInputDigest);
+    }
+
+    public String indexInputDigestOrNull() {
+        return indexInputDigest;
     }
 
     private static String requireDigest(String digest) {
@@ -155,6 +179,7 @@ public class MaterialVersionEntity {
 
     public void publicationInvalidated() {
         versionStatus = MaterialVersionStatus.PUBLICATION_INVALIDATED;
+        jointReviewRequestId = null;
         rowVersion++;
     }
 

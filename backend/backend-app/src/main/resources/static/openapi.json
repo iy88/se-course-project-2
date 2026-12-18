@@ -4121,6 +4121,103 @@
         "x-iteration": "I02"
       }
     },
+    "/courses/{courseId}/draft/materials": {
+      "post": {
+        "operationId": "createCourseDraftMaterial",
+        "summary": "Create a material inside a course draft",
+        "description": "Teacher maintainer only. Creates the material and its editable first version through the material slice public contract while keeping the course draft revision unchanged; the existing upload confirmation flow continues with the returned ticket.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaterialCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedCourseDraftMaterial"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The upload or idempotency request conflicts.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
     "/courses/{courseId}/draft/cover-uploads": {
       "post": {
         "operationId": "issueCourseCoverUpload",
@@ -9072,6 +9169,108 @@
                 "type": "null"
               }
             ]
+          },
+          "attachedMaterials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FrozenReviewMaterial"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FrozenReviewMaterial": {
+        "type": "object",
+        "required": [
+          "materialId",
+          "materialVersionId",
+          "materialFileId",
+          "materialName",
+          "versionNo",
+          "fileName",
+          "mediaType",
+          "sizeBytes",
+          "materialUploadState",
+          "materialExtractionState",
+          "materialVersionStatus",
+          "previewPath"
+        ],
+        "properties": {
+          "materialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialFileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialName": {
+            "type": "string"
+          },
+          "versionNo": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "materialUploadState": {
+            "$ref": "#/components/schemas/MaterialUploadState"
+          },
+          "materialExtractionState": {
+            "$ref": "#/components/schemas/MaterialExtractionState"
+          },
+          "materialVersionStatus": {
+            "$ref": "#/components/schemas/MaterialVersionStatus"
+          },
+          "previewPath": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CoursePublicationProgress": {
+        "type": "string",
+        "enum": [
+          "NOT_STARTED",
+          "PENDING",
+          "PARTIAL_FAILURE",
+          "PUBLISHED",
+          "FAILED",
+          "SUPERSEDED",
+          "INVALIDATED",
+          "OFFLINE"
+        ]
+      },
+      "CreatedCourseDraftMaterial": {
+        "type": "object",
+        "required": [
+          "materialId",
+          "versionId",
+          "upload"
+        ],
+        "properties": {
+          "materialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "upload": {
+            "$ref": "#/components/schemas/MaterialUploadTicket"
           }
         },
         "additionalProperties": false
@@ -10599,6 +10798,12 @@
               "$ref": "#/components/schemas/CourseDraftBindingView"
             }
           },
+          "materials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CourseDraftMaterialView"
+            }
+          },
           "published": {
             "anyOf": [
               {
@@ -10744,6 +10949,157 @@
           "openReviewRequest",
           "pendingOfflineRequest"
         ],
+        "additionalProperties": false
+      },
+      "CourseDraftMaterialView": {
+        "type": "object",
+        "required": [
+          "materialId",
+          "materialName",
+          "logicalFileId",
+          "fileName",
+          "mediaType",
+          "availableVersionId",
+          "availableVersionNo",
+          "targetVersionId",
+          "targetVersionNo",
+          "targetVersionStatus",
+          "targetFileId",
+          "targetFileUploadState",
+          "targetFileExtractionState",
+          "bindable",
+          "maintainedByActor",
+          "shared",
+          "waitingForTargetVersion"
+        ],
+        "properties": {
+          "materialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialName": {
+            "type": "string"
+          },
+          "logicalFileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fileName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mediaType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "availableVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "availableVersionNo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetVersionNo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetVersionStatus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MaterialVersionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetFileId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetFileUploadState": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MaterialUploadState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetFileExtractionState": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MaterialExtractionState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bindable": {
+            "type": "boolean"
+          },
+          "maintainedByActor": {
+            "type": "boolean"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "waitingForTargetVersion": {
+            "type": "boolean"
+          }
+        },
         "additionalProperties": false
       },
       "CourseMaintainerChanges": {
@@ -12053,6 +12409,19 @@
             "items": {
               "$ref": "#/components/schemas/CourseReviewPrecheck"
             }
+          },
+          "jointReview": {
+            "type": "boolean"
+          },
+          "publicationProgress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoursePublicationProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false

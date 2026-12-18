@@ -37,7 +37,7 @@ I01-02 负责会话侧迁移和仓储（`session_guard`、`session_revocation`�
 
 两项使用同一份 I01-00 正式账号表。会话 SQL 版本排在账号表后是 Flyway 的执行顺序，不是两个子任务的合入顺序。I01-02 在隔离空库执行正式迁移，再从测试代码插入本用例所需账号数据；不依赖 I01-01 的实现，也不创建替代账号表。默认迁移、`db init` 和应用启动均不装载测试对象或数据；演示账号只由 `db seed` 创建，本地真实测试和教学部署的手动演示准备使用同一入口，流水线不自动运行；每个账号的密码只写入私有 manifest。
 
-I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `AccountSessionIdentity` Bean，由账号模块自行装配仓储和数据库访问。I01-02 通过 [AccountIdentityProvider](../../../../backend/backend-app/src/main/java/io/github/iy88/project2/account/session/AccountIdentityProvider.java) 按请求取得接口，不在启动或构造阶段强制解析，也不依赖具体类。A-02 和 A-03 在实际需要账号身份但 Bean 缺席或账号存储故障时返回 503 `DEPENDENCY_UNAVAILABLE`，不签发 Cookie、不返回身份；不依赖账号的入口／注销路径仍照各自规则执行。测试替身仅用于测试。两项合入并重新构建启动后由 Spring 自动装配，不需要第三个对接 PR。
+I01-01 在 `backend/account/` 提供唯一可被 Spring 注入的正式 `AccountSessionIdentity` Bean，由账号模块自行装配仓储和数据库访问。I01-02 通过 [AccountSessionIdentity](../../../../backend/account/src/main/java/io/github/iy88/project2/account/kernel/AccountSessionIdentity.java) 按请求取得接口，不在启动或构造阶段强制解析，也不依赖具体类。A-02 和 A-03 在实际需要账号身份但 Bean 缺席或账号存储故障时返回 503 `DEPENDENCY_UNAVAILABLE`，不签发 Cookie、不返回身份；不依赖账号的入口／注销路径仍照各自规则执行。测试替身仅用于测试。两项合入并重新构建启动后由 Spring 自动装配，不需要第三个对接 PR。
 
 跨边界的状态字段写明对象：数据库 `teacher_qualification_status`／`account_status` 对应 Java 和 JSON 的 `teacherQualificationStatus`／`accountStatus`；前者是该账号的教师资格，后者是账号启停。独立的教师申请状态用 `applicationStatus`，不与账号的教师资格复用字段。同一字段在接口、样例和测试中不使用裸 `status` 代称。
 

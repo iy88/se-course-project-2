@@ -51,6 +51,40 @@ async function expectPublicationFailure(page, reviews, failureCode, reason) {
   expectNonAdminRetryDenied(reviews);
 }
 
+async function expectJointMaterialPreview(page) {
+  const reviews = createCourseReviewDouble();
+  reviews.setJointMaterials([
+    {
+      materialId: "22222222-2222-4222-8222-222222222231",
+      materialVersionId: "44444444-4444-4444-8444-444444444431",
+      materialFileId: "55555555-5555-4555-8555-555555555531",
+      materialName: "联合审核资料",
+      versionNo: 1,
+      fileName: "joint.pdf",
+      mediaType: "application/pdf",
+      sizeBytes: 2048,
+      materialUploadState: "CONFIRMED",
+      materialExtractionState: "READY",
+      materialVersionStatus: "PENDING_REVIEW",
+      previewPath:
+        "/api/v1/material-versions/44444444-4444-4444-8444-444444444431/preview?fileId=55555555-5555-4555-8555-555555555531",
+    },
+  ]);
+  const server = await mockAdminApi(page, { invitations: reviews });
+  server.signInAs("ADMIN");
+  await page.goto("/courses");
+  await expect(page.locator("tbody tr").first()).toContainText("等待核验与发布");
+  await page.getByRole("button", { name: "详情" }).click();
+  const section = page.locator('section[aria-label="随附资料版本"]');
+  await expect(section).toContainText("联合审核资料");
+  await expect(section).toContainText("提取完成");
+  const preview = section.getByRole("link", { name: "预览冻结原件" });
+  await expect(preview).toHaveAttribute(
+    "href",
+    "/api/v1/material-versions/44444444-4444-4444-8444-444444444431/preview?fileId=55555555-5555-4555-8555-555555555531",
+  );
+}
+
 test.describe("管理端课程审核与目录", () => {
   test("审核列表、冻结详情与通过", async ({ page }) => {
     await openCourseAdmin(page);
@@ -127,6 +161,10 @@ test.describe("管理端课程审核与目录", () => {
       "更新后的正文。",
     );
     await expect(candidate.locator(".body-diff-row.is-removed").first()).toContainText("旧正文。");
+  });
+
+  test("联合审核详情展示冻结资料版本与托管原件预览", async ({ page }) => {
+    await expectJointMaterialPreview(page);
   });
 });
 

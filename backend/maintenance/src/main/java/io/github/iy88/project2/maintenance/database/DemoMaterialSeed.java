@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 final class DemoMaterialSeed {
@@ -39,6 +40,10 @@ final class DemoMaterialSeed {
     };
     private static final String NORMAL_REVIEW_REASON = "已核对课堂使用范围、单位及文件内容。";
     private static final String NORMAL_APPROVE = "APPROVED";
+    // The main course prepares these candidates as confirmed, READY inputs to the joint review flow.
+    private static final Set<String> JOINT_FIRST_PUBLISH_FILES = Set.of(
+            "guide.pdf", "sites.jpg", "field.docx", "observations.xlsx", "curve.png", "seminar.pptx",
+            "safety.pdf");
     private static final MaterialExtractionLimits EXTRACTION_LIMITS =
             new MaterialExtractionLimits(104_857_600L, 268_435_456L, List.of());
     private static final IndexMessageCodec INDEX_CODEC = new IndexMessageCodec();
@@ -118,9 +123,14 @@ final class DemoMaterialSeed {
                 VersionPlan first = new VersionPlan("field.docx", 1, note, "SUPERSEDED", true,
                         NORMAL_APPROVE, NORMAL_REVIEW_REASON, null, true);
                 VersionPlan revised = new VersionPlan("corrected.docx", 2,
-                        "根据学生反馈，新增基准读数、仪器偏差和复核人栏。", "APPROVED_PENDING_PUBLICATION", true,
-                        NORMAL_APPROVE, "校正公式与偏差示例一致，保留原始读数。", null, false);
+                        "根据学生反馈，新增基准读数、仪器偏差和复核人栏。", "EDITING", false,
+                        null, null, null, false);
                 plans.add(new MaterialPlan("field.docx", name, List.of(first, revised)));
+                continue;
+            }
+            if (JOINT_FIRST_PUBLISH_FILES.contains(fileName)) {
+                VersionPlan version = new VersionPlan(fileName, 1, note, "EDITING", false, null, null, null, true);
+                plans.add(new MaterialPlan(fileName, name, List.of(version)));
                 continue;
             }
             VersionPlan version = switch (fileName) {

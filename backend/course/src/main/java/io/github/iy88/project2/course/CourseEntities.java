@@ -309,6 +309,37 @@ class CourseReviewRequestEntity {
 }
 
 @Entity
+@Table(name = "course_review_material", schema = "public")
+class CourseReviewMaterialEntity {
+    @Id
+    UUID id;
+    @Column(name = "review_request_id")
+    UUID reviewRequestId;
+    @Column(name = "material_id")
+    UUID materialId;
+    @Column(name = "material_version_id")
+    UUID materialVersionId;
+    @Column(name = "material_file_id")
+    UUID materialFileId;
+    @Column(name = "material_version_no")
+    int materialVersionNo;
+    @Column(name = "material_name")
+    String materialName;
+    @Column(name = "file_name")
+    String fileName;
+    @Column(name = "media_type")
+    String mediaType;
+    @Column(name = "size_bytes")
+    long sizeBytes;
+    @Column(name = "material_upload_state")
+    String materialUploadState;
+    @Column(name = "material_extraction_state")
+    String materialExtractionState;
+    @Column(name = "created_at")
+    Instant createdAt;
+}
+
+@Entity
 @Table(name = "course_maintenance_item", schema = "public")
 class CourseMaintenanceItemEntity {
     @Id

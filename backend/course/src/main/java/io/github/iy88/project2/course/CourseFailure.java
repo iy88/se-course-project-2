@@ -39,6 +39,10 @@ public final class CourseFailure extends RuntimeException {
         return new CourseFailure(403, "FORBIDDEN", "Permission denied.", null);
     }
 
+    public static CourseFailure forbidden(String code, String message) {
+        return new CourseFailure(403, code, message, null);
+    }
+
     public static CourseFailure notFound(String code, String message) {
         return new CourseFailure(404, code, message, null);
     }

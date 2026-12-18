@@ -5,6 +5,7 @@ import { courseReviewApi } from "../features/course-review/api";
 import { courseReviewErrorMessage } from "../features/course-review/messages";
 import { PublicationStatusSection } from "../features/course-review/PublicationStatusSection";
 import {
+  AttachedMaterialsSection,
   PreviousSnapshotSection,
   ReviewBackLink,
   ReviewRequestMeta,
@@ -67,6 +68,7 @@ export function CourseReviewDetailPage({
       <ReviewDiffSummary diff={diff} />
       <ReviewCoverComparison candidate={value.candidate} previous={value.previous} />
       <TaxonomyView detail={value} />
+      <AttachedMaterialsSection materials={value.attachedMaterials} />
       <ReviewCandidateContent candidate={value.candidate} diff={diff} />
       <PreviousSnapshotSection previous={value.previous} />
       <DecisionForm

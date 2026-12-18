@@ -171,6 +171,21 @@ public class IndexExecutionStore implements PublicationPort, ActiveScopeReader {
         return replayableReceipt(attempts.getFirst(), candidate);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Receipt> latestReceipt(Candidate candidate) {
+        List<IndexAttempt> attempts = jdbc.query("""
+                SELECT * FROM search_index_attempt
+                WHERE kind = ? AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
+                ORDER BY attempt DESC LIMIT 1
+                """, IndexExecutionStore::map, candidate.kind().name(), candidate.subjectId(),
+                candidate.candidateId(), candidate.publicationEpoch());
+        if (attempts.isEmpty()) {
+            return Optional.empty();
+        }
+        return replayableReceipt(attempts.getFirst(), candidate);
+    }
+
     private Optional<Receipt> replayableReceipt(IndexAttempt latest, Candidate candidate) {
         if (!latest.inputDigest().equals(candidate.inputDigest())) {
             return Optional.empty();

@@ -134,6 +134,11 @@ test.describe("待审版本", () => {
     const ready = page.locator("tbody tr", { hasText: "待审讲义" });
     await ready.getByRole("button", { name: "审核" }).click();
     await expect(page.getByRole("button", { name: "通过" })).toBeEnabled();
+    const preview = page.getByRole("link", { name: "预览待审原件" });
+    await expect(preview).toHaveAttribute(
+      "href",
+      /\/api\/v1\/material-versions\/.+\/preview\?fileId=.+/u,
+    );
     await page.getByRole("button", { name: "驳回" }).click();
     await page.getByRole("button", { name: "确认驳回" }).click();
     await expect(page.getByRole("alert").filter({ hasText: "驳回必须填写理由。" })).toBeVisible();

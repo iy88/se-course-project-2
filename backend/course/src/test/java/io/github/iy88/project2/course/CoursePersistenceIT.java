@@ -23,9 +23,9 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.Optional;
 import java.util.Properties;
-import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -124,6 +124,18 @@ class CoursePersistenceIT {
             @Override
             public LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId) {
                 return new LogicalFile(MATERIAL_ID, logicalFileId, "file.pdf", "application/pdf");
+            }
+
+            @Override
+            public List<DraftMaterial> inspectDraftMaterials(UUID actorId, boolean admin, List<UUID> materialIds) {
+                if (!materialIds.contains(MATERIAL_ID)) {
+                    return List.of();
+                }
+                UUID versionId = UUID.fromString("00000000-0000-4000-8000-0000000000d1");
+                UUID fileId = UUID.fromString("00000000-0000-4000-8000-0000000000d2");
+                return List.of(new DraftMaterial(MATERIAL_ID, "示例资料", LOGICAL_FILE_ID, "file.pdf",
+                        "application/pdf", versionId, 1, versionId, 1, "AVAILABLE", fileId, "CONFIRMED", "READY",
+                        true, true));
             }
 
             @Override

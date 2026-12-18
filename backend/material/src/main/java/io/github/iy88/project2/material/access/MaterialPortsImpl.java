@@ -12,6 +12,7 @@ import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
+import io.github.iy88.project2.material.review.MaterialJointReviews;
 import io.github.iy88.project2.material.version.MaterialActivationFact;
 import io.github.iy88.project2.material.version.MaterialEntity;
 import io.github.iy88.project2.material.version.MaterialFileEntity;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
 import org.springframework.stereotype.Component;
 
 /**
@@ -39,15 +41,17 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
     private final MaterialFileRepository files;
     private final MaterialExtractionRepository extractions;
     private final MaterialExtractionBlockRepository blocks;
+    private final MaterialJointReviews jointReviews;
 
     public MaterialPortsImpl(MaterialRepository materials, MaterialVersionRepository versions,
             MaterialFileRepository files, MaterialExtractionRepository extractions,
-            MaterialExtractionBlockRepository blocks) {
+            MaterialExtractionBlockRepository blocks, MaterialJointReviews jointReviews) {
         this.materials = materials;
         this.versions = versions;
         this.files = files;
         this.extractions = extractions;
         this.blocks = blocks;
+        this.jointReviews = jointReviews;
     }
 
     @Override
@@ -59,6 +63,63 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
         }
         MaterialFileEntity file = bindableFile(material.id());
         return new LogicalFile(material.id(), material.id(), file.fileName(), file.mediaType());
+    }
+
+    @Override
+    public CreatedForDraft createForDraft(UUID actorId, boolean admin, String name, String versionNote,
+            FileInput file, UUID requestId, Instant now) {
+        return jointReviews.createForDraft(actorId, admin, name, versionNote, file, requestId, now);
+    }
+
+    @Override
+    public List<DraftMaterial> inspectDraftMaterials(UUID actorId, boolean admin, List<UUID> materialIds) {
+        return jointReviews.inspectDraftMaterials(actorId, admin, materialIds);
+    }
+
+    @Override
+    public FrozenJointMaterial freezeForJointReview(UUID actorId, boolean admin, UUID reviewRequestId,
+            JointMaterialRef ref, Instant now) {
+        return jointReviews.freezeForJointReview(actorId, admin, reviewRequestId, ref, now);
+    }
+
+    @Override
+    public List<JointMaterialState> inspectJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs) {
+        return jointReviews.inspectJointMaterials(reviewRequestId, refs);
+    }
+
+    @Override
+    public void approveJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, UUID reviewerId,
+            String reviewerRole, Instant now) {
+        jointReviews.approveJointMaterials(reviewRequestId, refs, reviewerId, reviewerRole, now);
+    }
+
+    @Override
+    public void rejectJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, UUID reviewerId,
+            String reviewerRole, String reason, Instant now) {
+        jointReviews.rejectJointMaterials(reviewRequestId, refs, reviewerId, reviewerRole, reason, now);
+    }
+
+    @Override
+    public void withdrawJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, String reason,
+            Instant now) {
+        jointReviews.withdrawJointMaterials(reviewRequestId, refs, reason, now);
+    }
+
+    @Override
+    public JointActivationCheck lockJointMaterialsForActivation(UUID reviewRequestId,
+            List<JointMaterialRef> refs, Instant now) {
+        return jointReviews.lockJointMaterialsForActivation(reviewRequestId, refs, now);
+    }
+
+    @Override
+    public String activateJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, Instant now) {
+        return jointReviews.activateJointMaterials(reviewRequestId, refs, now);
+    }
+
+    @Override
+    public void invalidateJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, String reason,
+            Instant now) {
+        jointReviews.invalidateJointMaterials(reviewRequestId, refs, reason, now);
     }
 
     @Override

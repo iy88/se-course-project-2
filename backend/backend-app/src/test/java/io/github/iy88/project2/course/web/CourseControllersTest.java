@@ -60,6 +60,12 @@ class CourseControllersTest {
         when(authoring.saveMetadata(any(), eq(courseId), any())).thenReturn(new CourseViews.DraftRevision(2));
         assertThat(controller.saveMetadata(identity, courseId,
                 new CourseAuthoringService.MetadataRequest("n", "i", 1)).draftRevision()).isEqualTo(2);
+        when(authoring.createDraftMaterial(any(), eq(courseId), any(), any())).thenReturn(null);
+        assertThat(controller.createDraftMaterial(identity, courseId, "00000000-0000-4000-8000-000000000001",
+                new CourseAuthoringService.DraftMaterialRequest("m", "note", null))).isNull();
+        assertThatThrownBy(() -> controller.createDraftMaterial(identity, courseId, "bad", null))
+                .isInstanceOfSatisfying(ApiFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("INVALID_REQUEST"));
         when(authoring.saveStructure(any(), eq(courseId), any())).thenReturn(null);
         assertThat(controller.saveStructure(identity, courseId,
                 new CourseAuthoringService.StructureRequest(2, List.of()))).isNull();

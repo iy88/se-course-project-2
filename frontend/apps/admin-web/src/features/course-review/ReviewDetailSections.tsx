@@ -1,8 +1,15 @@
 import { NavigationIcon } from "@project2/ui/shell";
 import { CourseMarkdown } from "@project2/ui/course-markdown";
 import type { CourseReviewRequestView, FrozenCourseReviewDetails } from "./api";
-import { reviewStatusLabels, reviewTypeLabels, taxonomyStatusLabels } from "./labels";
+import {
+  publicationProgressLabels,
+  reviewStatusLabels,
+  reviewTypeLabels,
+  taxonomyStatusLabels,
+} from "./labels";
 import { formatDateTime } from "../../labels";
+import { api } from "../../api";
+import { extractionStateLabels, formatFileSize, versionStatusLabels } from "../../material-labels";
 
 export function ReviewBackLink({ onBack }: { onBack: () => void }) {
   return (
@@ -47,6 +54,14 @@ export function ReviewRequestMeta({
         <dd>{reviewStatusLabels[request.status]}</dd>
       </div>
       <div className="detail-row">
+        <dt>发布进度</dt>
+        <dd>
+          {request.publicationProgress
+            ? publicationProgressLabels[request.publicationProgress]
+            : "尚未进入发布"}
+        </dd>
+      </div>
+      <div className="detail-row">
         <dt>目标版本</dt>
         <dd>{request.targetRevision ?? "—"}</dd>
       </div>
@@ -77,6 +92,52 @@ export function ReviewRequestMeta({
         </div>
       ) : null}
     </dl>
+  );
+}
+
+export function AttachedMaterialsSection({
+  materials,
+}: {
+  materials: FrozenCourseReviewDetails["attachedMaterials"] | undefined;
+}) {
+  if (!materials || materials.length === 0) {
+    return (
+      <section className="review-section" aria-label="随附资料版本">
+        <h3>随附资料版本</h3>
+        <p className="muted">该申请没有随附资料版本（仅课程变更）。</p>
+      </section>
+    );
+  }
+  return (
+    <section className="review-section" aria-label="随附资料版本">
+      <h3>随附资料版本</h3>
+      <ul className="review-reference-list">
+        {materials.map((material) => (
+          <li key={material.materialVersionId}>
+            <strong>{material.materialName}</strong>（第 {material.versionNo} 版 ·{" "}
+            {versionStatusLabels[material.materialVersionStatus]}）
+            <p className="muted">
+              {material.fileName} · {formatFileSize(material.sizeBytes)} ·{" "}
+              {extractionStateLabels[material.materialExtractionState]} · 版本{" "}
+              {material.materialVersionId.slice(0, 8)} · 文件 {material.materialFileId.slice(0, 8)}
+            </p>
+            {material.materialUploadState === "CONFIRMED" ? (
+              <a
+                className="button button-secondary button-sm"
+                href={api.materials.previewManagedMaterial(
+                  material.materialVersionId,
+                  material.materialFileId,
+                )}
+                target="_blank"
+                rel="noreferrer"
+              >
+                预览冻结原件
+              </a>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

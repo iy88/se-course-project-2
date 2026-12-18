@@ -235,6 +235,11 @@ class CoursePublicationOutboxIT {
         }
 
         @Override
+        public List<DraftMaterial> inspectDraftMaterials(UUID actorId, boolean admin, List<UUID> materialIds) {
+            return List.of();
+        }
+
+        @Override
         public ConfirmedOriginal resolvePublished(CoursePorts.Subject viewer,
                 CoursePorts.SectionReference reference) {
             throw new UnsupportedOperationException();

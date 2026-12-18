@@ -6,9 +6,11 @@ import io.github.iy88.project2.course.CourseAuthoringService;
 import io.github.iy88.project2.course.CourseReviewService;
 import io.github.iy88.project2.course.CourseViews;
 import io.github.iy88.project2.http.ApiAccess;
+import io.github.iy88.project2.http.ApiFailure;
 import io.github.iy88.project2.http.PaginationLimits;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -63,6 +65,28 @@ public class CourseAuthoringController {
     CourseViews.DraftRevision saveMetadata(@RequestAttribute(ApiAccess.IDENTITY) SessionAccess.Identity identity,
             @PathVariable UUID courseId, @RequestBody CourseAuthoringService.MetadataRequest request) {
         return authoring.saveMetadata(CourseWebSupport.actor(identity), courseId, request);
+    }
+
+    @PostMapping("/courses/{courseId}/draft/materials")
+    @ApiAccess(minimum = AccessLevel.TEACHER)
+    @ResponseStatus(HttpStatus.CREATED)
+    CourseViews.CreatedDraftMaterial createDraftMaterial(
+            @RequestAttribute(ApiAccess.IDENTITY) SessionAccess.Identity identity, @PathVariable UUID courseId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody CourseAuthoringService.DraftMaterialRequest request) {
+        return authoring.createDraftMaterial(CourseWebSupport.actor(identity), courseId, request,
+                optionalKey(idempotencyKey));
+    }
+
+    private static UUID optionalKey(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException invalid) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "The idempotency key is not valid.");
+        }
     }
 
     @PutMapping("/courses/{courseId}/draft/structure")

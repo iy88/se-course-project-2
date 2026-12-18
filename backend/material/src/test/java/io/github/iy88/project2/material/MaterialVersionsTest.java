@@ -81,6 +81,7 @@ class MaterialVersionsTest {
                 createRequests, uploads, extractions, accounts, scope, 200, 500);
         when(materials.require(MATERIAL, false)).thenReturn(material());
         when(materials.require(MATERIAL, true)).thenReturn(material());
+        when(versions.materialIdOf(VERSION)).thenReturn(MATERIAL);
         when(versions.require(VERSION, false)).thenReturn(version(MaterialVersionStatus.EDITING));
         when(versions.require(VERSION, true)).thenReturn(version(MaterialVersionStatus.EDITING));
         when(accounts.summary(any())).thenReturn(new MaterialViews.AccountSummary(ACTOR, "Teacher"));
@@ -275,6 +276,19 @@ class MaterialVersionsTest {
         when(versions.require(VERSION, true)).thenReturn(frozen);
         assertEquals("REVIEW_ALREADY_DECIDED", assertThrows(MaterialFailure.class,
                 () -> service.withdraw(ACTOR, true, VERSION, "r", NOW)).code());
+    }
+
+    @Test
+    void jointReservedCandidateRejectsStandaloneSubmitAndWithdraw() {
+        MaterialVersionEntity joint = version(MaterialVersionStatus.EDITING);
+        joint.submitForJoint("fp", UUID.randomUUID(), NOW);
+        when(versions.require(VERSION, true)).thenReturn(joint);
+        MaterialFailure submitFailure = assertThrows(MaterialFailure.class,
+                () -> service.submit(ACTOR, false, VERSION, null, NOW));
+        assertEquals("CANDIDATE_RESERVED_BY_JOINT_REVIEW", submitFailure.code());
+        MaterialFailure withdrawFailure = assertThrows(MaterialFailure.class,
+                () -> service.withdraw(ACTOR, false, VERSION, "reason", NOW));
+        assertEquals("CANDIDATE_RESERVED_BY_JOINT_REVIEW", withdrawFailure.code());
     }
 
     @Test

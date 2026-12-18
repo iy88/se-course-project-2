@@ -1,4 +1,5 @@
 import { createApiClient } from "@project2/api-client";
+import { materialMethods } from "@project2/api-client/material";
 import { maintenanceMethods } from "@project2/api-client/maintenance";
 
 // The shared client reports an expired session through this hook. The shell installs it once so
@@ -11,6 +12,7 @@ const client = createApiClient(() => {
 
 export const api = {
   ...client,
+  materials: materialMethods(client.request),
   maintenance: maintenanceMethods(client.request),
 };
 

@@ -18,12 +18,11 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
+import org.postgresql.ds.PGSimpleDataSource;
 
 final class DemoContext {
+    final PGSimpleDataSource dataSource;
     final JdbcTemplate jdbc;
-    final TransactionTemplate transactions;
     final ExternalSettings external;
     final UUID recoveryEpoch;
     final Instant now;
@@ -36,9 +35,8 @@ final class DemoContext {
     private long tick;
 
     DemoContext(DatabaseSettings settings, ExternalSettings external, UUID recoveryEpoch) {
-        var source = settings.dataSource();
-        this.jdbc = new JdbcTemplate(source);
-        this.transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
+        this.dataSource = settings.dataSource();
+        this.jdbc = new JdbcTemplate(dataSource);
         this.external = external;
         this.recoveryEpoch = recoveryEpoch;
         this.now = Instant.now();

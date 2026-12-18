@@ -43,6 +43,10 @@ public class CoursePublicationService extends CourseSupport {
         if (candidate.kind() != PublicationPort.Kind.COURSE) {
             return;
         }
+        if (jointContext(candidate.candidateId()) != null) {
+            reconcileJointCandidate(candidate);
+            return;
+        }
         Optional<PublicationPort.Receipt> receipt = publications.lockCurrentReceipt(execution);
         if (receipt.isEmpty()) {
             receipt = publications.lockLatestReceipt(candidate);
@@ -64,6 +68,10 @@ public class CoursePublicationService extends CourseSupport {
             return false;
         }
         publication.receiptCheckedAt = Instant.now();
+        JointContext joint = jointContext(candidate.candidateId());
+        if (joint != null) {
+            return reconcileJoint(candidate, publication, joint);
+        }
         return applyLatestLocked(candidate);
     }
 
@@ -74,7 +82,42 @@ public class CoursePublicationService extends CourseSupport {
             return false;
         }
         publication.receiptCheckedAt = Instant.now();
+        JointContext joint = jointContext(contentId);
+        if (joint != null) {
+            return reconcileJoint(candidateFor(publication), publication, joint);
+        }
         return applyLatestLocked(candidateFor(publication));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean reconcileJointByMaterialVersion(UUID materialVersionId) {
+        CourseReviewRequestEntity request = repo.requestByMaterialVersionId(materialVersionId).orElse(null);
+        if (request == null || request.publicationContentId == null) {
+            return false;
+        }
+        CoursePublicationEntity publication = repo.publication(request.publicationContentId).orElse(null);
+        if (publication == null || !"PENDING".equals(publication.status)) {
+            return false;
+        }
+        JointContext joint = jointContext(publication.contentId);
+        if (joint == null) {
+            return false;
+        }
+        publication.receiptCheckedAt = Instant.now();
+        return reconcileJoint(candidateFor(publication), publication, joint);
+    }
+
+    @Transactional
+    public boolean settleJointConflictByMaterialVersion(UUID materialVersionId, String failureCode) {
+        CourseReviewRequestEntity request = repo.requestByMaterialVersionId(materialVersionId).orElse(null);
+        if (request == null || request.publicationContentId == null) {
+            return false;
+        }
+        CoursePublicationEntity publication = repo.publication(request.publicationContentId).orElse(null);
+        if (publication == null) {
+            return false;
+        }
+        return settleActivationConflict(candidateFor(publication), failureCode);
     }
 
     @Transactional(readOnly = true)
@@ -101,6 +144,11 @@ public class CoursePublicationService extends CourseSupport {
         }
         Instant now = Instant.now();
         publication.receiptCheckedAt = now;
+        JointContext joint = jointContext(publication.contentId);
+        if (joint != null) {
+            materials.invalidateJointMaterials(joint.request().id, joint.refs(),
+                    failureCode == null ? "PUBLICATION_INVALIDATED" : failureCode, now);
+        }
         // Keep the shared receipt-before-course lock order even when rejecting a verified scope.
         String cleanupScope = verifiedScopeFor(candidate);
         if ("PUBLICATION_STALE".equals(failureCode) || "CANDIDATE_SUPERSEDED".equals(failureCode)
@@ -136,6 +184,176 @@ public class CoursePublicationService extends CourseSupport {
         applyLockedReceipt(candidate, receipt.get());
         return true;
     }
+
+    private void reconcileJointCandidate(PublicationPort.Candidate candidate) {
+        CoursePublicationEntity publication = repo.publication(candidate.candidateId()).orElse(null);
+        JointContext joint = jointContext(candidate.candidateId());
+        if (publication == null || joint == null || !"PENDING".equals(publication.status)
+                || !matchesPublication(publication, candidate)) {
+            return;
+        }
+        reconcileJoint(candidate, publication, joint);
+    }
+
+    private boolean reconcileJoint(PublicationPort.Candidate candidate, CoursePublicationEntity publication,
+            JointContext joint) {
+        if (!"PENDING".equals(publication.status) || !matchesPublication(publication, candidate)) {
+            return false;
+        }
+        Instant now = Instant.now();
+        Optional<PublicationPort.Receipt> courseReceipt = publications.latestReceipt(candidate);
+        if (courseReceipt.isEmpty()) {
+            return false;
+        }
+        PublicationPort.Receipt receipt = courseReceipt.get();
+        PublicationPort.ExecutionKey execution = validatedExecution(candidate, receipt.execution());
+        if (receipt.outcome() != PublicationPort.Outcome.VERIFIED) {
+            handleJointCourseOutcome(publication, candidate, execution, receipt, joint, now);
+            return true;
+        }
+        List<MaterialPorts.JointMaterialState> states = materials.inspectJointMaterials(joint.request().id,
+                joint.refs());
+        String problem = jointReadinessProblem(states, joint.refs(), now);
+        if (problem == null) {
+            return activateJointGroup(candidate, publication, joint, now);
+        }
+        if ("WAIT".equals(problem)) {
+            return false;
+        }
+        throw CourseFailure.conflict("PUBLICATION_INVALIDATED", "A joint publication candidate is invalid.",
+                Map.of("failureCode", problem));
+    }
+
+    private void handleJointCourseOutcome(CoursePublicationEntity publication, PublicationPort.Candidate candidate,
+            PublicationPort.ExecutionKey execution, PublicationPort.Receipt receipt, JointContext joint,
+            Instant now) {
+        switch (receipt.outcome()) {
+            case RETRYABLE_FAILURE -> recordRetryableAttempt(execution);
+            case RETRIES_EXHAUSTED -> applyExhaustedReceipt(execution, receipt.failureCode());
+            case SUPERSEDED -> {
+                materials.invalidateJointMaterials(joint.request().id, joint.refs(), "CANDIDATE_SUPERSEDED", now);
+                applySupersededReceipt(execution);
+            }
+            default -> throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "Unexpected receipt outcome.");
+        }
+    }
+
+    private String jointReadinessProblem(List<MaterialPorts.JointMaterialState> states,
+            List<MaterialPorts.JointMaterialRef> refs, Instant now) {
+        if (states == null || states.size() != refs.size()) {
+            return "MATERIAL_CANDIDATE_MISMATCH";
+        }
+        for (MaterialPorts.JointMaterialState state : states) {
+            String status = state.materialVersionStatus();
+            if ("AVAILABLE".equals(status)) {
+                continue;
+            }
+            if ("PUBLICATION_FAILED".equals(status)) {
+                return "WAIT";
+            }
+            if (!"APPROVED_PENDING_PUBLICATION".equals(status)) {
+                return "MATERIAL_CANDIDATE_STATE_CHANGED";
+            }
+            if (state.indexInputDigest() == null || state.indexInputDigest().isBlank()) {
+                return "MATERIAL_SOURCE_CHANGED";
+            }
+            var materialCandidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL,
+                    state.materialId(), state.materialVersionId(), state.sourceRevision() + 1,
+                    state.indexInputDigest());
+            Optional<PublicationPort.Receipt> materialReceipt = publications.latestReceipt(materialCandidate);
+            if (materialReceipt.isEmpty() || materialReceipt.get().outcome() != PublicationPort.Outcome.VERIFIED) {
+                return "WAIT";
+            }
+        }
+        return null;
+    }
+
+    private boolean activateJointGroup(PublicationPort.Candidate candidate, CoursePublicationEntity publication,
+            JointContext joint, Instant now) {
+        CourseContentEntity content = repo.content(publication.contentId).orElseThrow(() ->
+                CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
+        DirectoryLocks directories = lockDirectory(content);
+        MaterialPorts.JointActivationCheck check = materials.lockJointMaterialsForActivation(joint.request().id,
+                joint.refs(), now);
+        if (check.outcome() == MaterialPorts.JointActivationOutcome.NOT_READY) {
+            return false;
+        }
+        if (check.outcome() == MaterialPorts.JointActivationOutcome.INVALIDATED) {
+            throw CourseFailure.conflict("PUBLICATION_INVALIDATED", "A joint publication candidate is invalid.",
+                    Map.of("failureCode", check.failureCode() == null ? "MATERIAL_CANDIDATE_INVALIDATED"
+                            : check.failureCode()));
+        }
+        Optional<PublicationPort.Receipt> lockedCourse = publications.lockLatestReceipt(candidate);
+        if (lockedCourse.isEmpty() || lockedCourse.get().outcome() != PublicationPort.Outcome.VERIFIED
+                || lockedCourse.get().verification() == null) {
+            return false;
+        }
+        if (!lockedMaterialReceiptsVerified(check.materials())) {
+            return false;
+        }
+        PublicationPort.ExecutionKey activeExecution = validatedExecution(candidate,
+                lockedCourse.get().execution());
+        CourseContentEntity checkedContent = requireCandidateContent(activeExecution);
+        String indexScope = requireIndexScope(lockedCourse.get().verification());
+        CourseEntity course = requireLockedCourse(publication.courseId);
+        if (courseStale(course, publication, candidate, activeExecution)) {
+            materials.invalidateJointMaterials(joint.request().id, joint.refs(), "PUBLICATION_STALE", now);
+            markSuperseded(publication);
+            indexOutbox.recordCleanup(new PublicationPort.RetiredScope(candidate, indexScope), now);
+            return true;
+        }
+        String materialFailure = materials.activateJointMaterials(joint.request().id, joint.refs(), now);
+        if (materialFailure != null) {
+            throw CourseFailure.conflict("PUBLICATION_INVALIDATED", "A joint material candidate is invalid.",
+                    Map.of("failureCode", materialFailure));
+        }
+        applyDirectory(checkedContent, directories);
+        requireActivationEvidence(checkedContent);
+        completeActivation(course, checkedContent, publication, activeExecution, indexScope);
+        publications.visibilityChanged();
+        return true;
+    }
+
+    private boolean lockedMaterialReceiptsVerified(List<MaterialPorts.JointMaterialState> states) {
+        for (MaterialPorts.JointMaterialState state : states) {
+            if ("AVAILABLE".equals(state.materialVersionStatus())) {
+                continue;
+            }
+            if (state.indexInputDigest() == null) {
+                return false;
+            }
+            var materialCandidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL,
+                    state.materialId(), state.materialVersionId(), state.sourceRevision() + 1,
+                    state.indexInputDigest());
+            Optional<PublicationPort.Receipt> locked = publications.lockLatestReceipt(materialCandidate);
+            if (locked.isEmpty() || locked.get().outcome() != PublicationPort.Outcome.VERIFIED) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean courseStale(CourseEntity course, CoursePublicationEntity publication,
+            PublicationPort.Candidate candidate, PublicationPort.ExecutionKey execution) {
+        return course.publicationEpoch != candidate.publicationEpoch()
+                || !Objects.equals(course.currentPublishedContentId, publication.expectedPublishedContentId)
+                || !"PENDING".equals(publication.status) || publication.attempt != execution.attempt();
+    }
+
+    private JointContext jointContext(UUID contentId) {
+        CourseReviewRequestEntity request = repo.requestByPublicationContent(contentId).orElse(null);
+        if (request == null) {
+            return null;
+        }
+        List<CourseReviewMaterialEntity> rows = repo.reviewMaterials(request.id);
+        if (rows == null || rows.isEmpty()) {
+            return null;
+        }
+        return new JointContext(request, CourseJointReviewSupport.refs(rows));
+    }
+
+    private record JointContext(CourseReviewRequestEntity request,
+            List<MaterialPorts.JointMaterialRef> refs) { }
 
     private static boolean matchesPublication(CoursePublicationEntity publication,
             PublicationPort.Candidate candidate) {
@@ -192,6 +410,9 @@ public class CoursePublicationService extends CourseSupport {
 
     private void applyVerifiedReceipt(PublicationPort.ExecutionKey execution,
             PublicationPort.Verification verification) {
+        if (jointContext(execution.candidate().candidateId()) != null) {
+            return;
+        }
         CoursePublicationEntity publication = repo.publication(execution.candidate().candidateId()).orElse(null);
         if (publication != null) {
             if ("VERIFIED".equals(publication.status)) {
@@ -268,7 +489,8 @@ public class CoursePublicationService extends CourseSupport {
             PublicationPort.Verification verification) {
         String indexScope = requireIndexScope(verification);
         PublicationPort.Candidate candidate = execution.candidate();
-        prepareDirectory(content);
+        DirectoryLocks directories = lockDirectory(content);
+        applyDirectory(content, directories);
         requireActivationEvidence(content);
         CourseEntity course = requireLockedCourse(content.courseId);
         CoursePublicationEntity publication = requireLockedPublication(content, course, candidate, execution);
@@ -450,18 +672,26 @@ public class CoursePublicationService extends CourseSupport {
     }
 
     /** Locks directory rows by ID before any material, version or course lock is taken. */
-    private void prepareDirectory(CourseContentEntity content) {
+    private DirectoryLocks lockDirectory(CourseContentEntity content) {
         List<CourseCategoryRenameProposalEntity> categoryRenames = repo.categoryRenames(content.id);
         List<CourseTagRenameProposalEntity> tagRenames = repo.tagRenames(content.id);
         Set<UUID> categoryIds = categoryIds(content, categoryRenames);
         Set<UUID> tagIds = tagIds(content, tagRenames);
         List<CourseCategoryEntity> categories = lockCategories(categoryIds);
         List<CourseTagEntity> tags = lockTags(tagIds);
-        activateCategories(content.courseId, categories, categoryIds);
-        activateTags(content.courseId, tags);
-        applyCategoryRenames(categoryRenames, categories);
-        applyTagRenames(tagRenames, tags);
+        return new DirectoryLocks(categoryRenames, tagRenames, categoryIds, categories, tags);
     }
+
+    private void applyDirectory(CourseContentEntity content, DirectoryLocks directories) {
+        activateCategories(content.courseId, directories.categories(), directories.categoryIds());
+        activateTags(content.courseId, directories.tags());
+        applyCategoryRenames(directories.categoryRenames(), directories.categories());
+        applyTagRenames(directories.tagRenames(), directories.tags());
+    }
+
+    private record DirectoryLocks(List<CourseCategoryRenameProposalEntity> categoryRenames,
+            List<CourseTagRenameProposalEntity> tagRenames, Set<UUID> categoryIds,
+            List<CourseCategoryEntity> categories, List<CourseTagEntity> tags) { }
 
     private static Set<UUID> categoryIds(CourseContentEntity content,
             List<CourseCategoryRenameProposalEntity> renames) {

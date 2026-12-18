@@ -1,4 +1,10 @@
 import type { components } from "@project2/api-client";
+import type {
+  ConfirmedMaterialUpload,
+  MaterialCreated,
+  MaterialVersionCreated,
+  MaterialVersionView,
+} from "@project2/api-client/material";
 import { api } from "../../api";
 
 export type CourseAuthoringPage = components["schemas"]["CourseAuthoringPage"];
@@ -8,6 +14,8 @@ export type CourseDraftStructureView = components["schemas"]["CourseDraftStructu
 export type CourseDraftStructureUpdate = components["schemas"]["CourseDraftStructureUpdate"];
 export type CourseDraftChapterInput = components["schemas"]["CourseDraftChapterInput"];
 export type CourseDraftBindingView = components["schemas"]["CourseDraftBindingView"];
+export type CourseDraftMaterialView = components["schemas"]["CourseDraftMaterialView"];
+export type CreatedCourseDraftMaterial = components["schemas"]["CreatedCourseDraftMaterial"];
 export type CourseDraftBindingsUpdate = components["schemas"]["CourseDraftBindingsUpdate"];
 export type CourseDraftSectionBody = components["schemas"]["CourseDraftSectionBody"];
 export type CourseDraftTaxonomyView = components["schemas"]["CourseDraftTaxonomyView"];
@@ -27,6 +35,12 @@ export type CreatedCourseDraft = components["schemas"]["CreatedCourseDraft"];
 export type PickerMaterialRow = components["schemas"]["PickerMaterialRow"];
 export type PickerMaterialPage = components["schemas"]["PickerMaterialPage"];
 export type CourseTaxonomyKind = "category" | "tag";
+export type {
+  ConfirmedMaterialUpload,
+  MaterialCreated,
+  MaterialVersionCreated,
+  MaterialVersionView,
+};
 
 function segment(value: string): string {
   return encodeURIComponent(value);
@@ -46,6 +60,38 @@ export const courseAuthoringApi = {
     return api.request<CourseDraftRevision>(`/courses/${segment(courseId)}/draft`, {
       method: "PUT",
       body,
+    });
+  },
+  createDraftMaterial(
+    courseId: string,
+    body: components["schemas"]["MaterialCreateRequest"],
+    idempotencyKey: string,
+  ) {
+    return api.request<MaterialCreated>(`/courses/${segment(courseId)}/draft/materials`, {
+      method: "POST",
+      body,
+      headers: { "Idempotency-Key": idempotencyKey },
+    });
+  },
+  confirmMaterialUpload(fileId: string, uploadId: string) {
+    return api.request<ConfirmedMaterialUpload>(`/material-files/${segment(fileId)}/confirm`, {
+      method: "POST",
+      body: { uploadId },
+    });
+  },
+  createMaterialVersion(
+    materialId: string,
+    body: components["schemas"]["MaterialVersionCreateRequest"],
+  ) {
+    return api.request<MaterialVersionCreated>(`/materials/${segment(materialId)}/versions`, {
+      method: "POST",
+      body,
+    });
+  },
+  submitMaterialVersion(versionId: string, idempotencyKey: string) {
+    return api.request<MaterialVersionView>(`/material-versions/${segment(versionId)}/submit`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
     });
   },
   beginCoverUpload(courseId: string, body: CourseCoverUploadRequest) {

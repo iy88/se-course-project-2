@@ -41,14 +41,14 @@ public final class DemoSeed {
         DemoCoverSeed.Prepared covers = DemoCoverSeed.prepare(ctx);
         DemoMaterialSeed.upload(ctx, prepared);
         DemoCoverSeed.upload(ctx, covers);
-        try (var manifest = new DemoAccountManifest(output)) {
-            int count = ctx.transactions.execute(status -> populate(ctx, prepared, manifest));
+        try (var manifest = new DemoAccountManifest(output); var runtime = DemoSeedRuntime.open(ctx)) {
+            int count = runtime.transactions().execute(status -> populate(ctx, prepared, manifest, runtime));
             return manifest.complete(count);
         }
     }
 
     private static int populate(DemoContext ctx, DemoMaterialSeed.Prepared prepared,
-            DemoAccountManifest manifest) {
+            DemoAccountManifest manifest, DemoSeedRuntime runtime) {
         ctx.jdbc.execute("SELECT pg_advisory_xact_lock(hashtextextended('project2.demo.seed', 0))");
         if (seeded(ctx)) {
             return 0;
@@ -57,7 +57,7 @@ public final class DemoSeed {
         int count = DemoAccounts.seed(ctx, manifest);
         DemoMaterialSeed.insert(ctx, prepared);
         try {
-            DemoCourseSeed.seed(ctx);
+            DemoCourseSeed.seed(ctx, runtime.reviews());
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }

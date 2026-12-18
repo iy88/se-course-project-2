@@ -1,5 +1,8 @@
 package io.github.iy88.project2.maintenance.database;
 
+import io.github.iy88.project2.course.CourseReviewService;
+import io.github.iy88.project2.course.CourseSupport;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -56,15 +59,12 @@ final class DemoCourseSeed {
     private static final String MAP_INTRO_SUFFIX = " 第二版增加过街等待时间，请按每个路口等待 45 秒重新估算。";
     private static final String DEFAULT_REVIEW_NOTE = "已完成教学内容与课堂任务编排，请复核。";
     private static final Pattern MAIN_MARKER = Pattern.compile("@(\\d)");
-    private static final Pattern MATERIAL_REF_LINE = Pattern.compile(
-            "(?m)^::material\\{ref=\"[^\"]+\"\\}\\h*\\R?");
-    private static final Pattern EXTRA_BLANK_LINES = Pattern.compile("\\R{3,}");
 
     private DemoCourseSeed() { }
 
-    static void seed(DemoContext ctx) throws IOException {
+    static void seed(DemoContext ctx, CourseReviewService reviews) throws IOException {
         DemoCourseRows.MainContent main = prepareMainContent(ctx);
-        seedMain(ctx, main);
+        seedMain(ctx, main, reviews);
         seedBank(ctx);
         seedWind(ctx);
         seedEcology(ctx);
@@ -110,7 +110,7 @@ final class DemoCourseSeed {
         return new DemoCourseRows.MainContent(List.copyOf(chapters), Map.copyOf(refsBySection));
     }
 
-    private static void seedMain(DemoContext ctx, DemoCourseRows.MainContent main) {
+    private static void seedMain(DemoContext ctx, DemoCourseRows.MainContent main, CourseReviewService reviews) {
         String key = "course0";
         UUID courseId = ctx.id("course:" + key);
         Instant created = ctx.next();
@@ -126,16 +126,13 @@ final class DemoCourseSeed {
                 mainRefs.put(sectionId, List.copyOf(converted));
             }
         }
-        ctx.courses.put(key, new DemoContext.CourseRef(courseId, ctx.id("course-content:" + key + ":draft"),
-                Map.of("draft", ctx.id("course-content:" + key + ":draft"),
-                        "c0", ctx.id("course-content:" + key + ":p1")),
-                List.of(new DemoContext.ChapterRef(ctx.id(key + ":chapter:0"),
-                                List.of(ctx.id(key + ":section:0:0"), ctx.id(key + ":section:0:1"))),
-                        new DemoContext.ChapterRef(ctx.id(key + ":chapter:1"),
-                                List.of(ctx.id(key + ":section:1:0"), ctx.id(key + ":section:1:1")))),
-                mainRefs));
-        boolean courseNew = DemoCourseRows.insertCourse(ctx, courseId, COURSE_NAMES[0], created, 7, 7L, null, null, 0L,
-                "PENDING_PUBLICATION", null);
+        List<DemoContext.ChapterRef> chapterRefs = List.of(
+                new DemoContext.ChapterRef(ctx.id(key + ":chapter:0"),
+                        List.of(ctx.id(key + ":section:0:0"), ctx.id(key + ":section:0:1"))),
+                new DemoContext.ChapterRef(ctx.id(key + ":chapter:1"),
+                        List.of(ctx.id(key + ":section:1:0"), ctx.id(key + ":section:1:1"))));
+        DemoCourseRows.insertCourse(ctx, courseId, COURSE_NAMES[0], created, 7, 7L, null, null, 0L,
+                "NOT_PUBLISHED", null);
         UUID categoryId = ctx.id("category:" + key);
         List<UUID> tagIds = DemoCourseRows.insertDirectories(ctx, key, courseId, COURSE_CATEGORIES[0], COURSE_TAGS[0],
                 false, created);
@@ -145,40 +142,15 @@ final class DemoCourseSeed {
         DemoCourseRows.insertContent(ctx, key, "draft", draftId, courseId, "DRAFT", 0, COURSE_NAMES[0],
                 COURSE_INTROS[0], categoryId, tagIds, main.chapters(), DemoCourseRows.mainBindings(ctx, main, key),
                 main.refsBySection(), created);
-        Instant submitted = ctx.next();
-        UUID contentId = ctx.id("course-content:" + key + ":p1");
-        // KD-01 requires bound materials to be available before a course candidate activates. Materials in
-        // this seed enter their own first publication in the same transaction, so the auto-published main
-        // candidate starts without them; the draft keeps the links for a later normal review after they activate.
-        DemoCourseRows.insertContent(ctx, key, "p1", contentId, courseId, "PUBLISHED", 7, COURSE_NAMES[0],
-                COURSE_INTROS[0], categoryId, tagIds, publishedWithoutMaterialLinks(main.chapters()),
-                List.of(), Map.of(), submitted);
-        UUID requestId = ctx.id("review-request:course0:r1");
-        Instant decided = ctx.next();
-        DemoCourseRows.insertReviewRequest(ctx, requestId, courseId, "FIRST_PUBLISH", "APPROVED", 7, "field0", "TEACHER",
-                "dean", "ADMIN", DEFAULT_REVIEW_NOTE, false, null, submitted, decided, contentId, contentId,
-                null);
-        String inputDigest = DemoCourseRows.freezeDigest(ctx.jdbc, contentId);
-        DemoCourseRows.insertPublication(ctx, contentId, courseId, null, 0, inputDigest, decided);
-        DemoCourseRows.insertCourseSearchOutbox(ctx, courseId, contentId, 0, inputDigest, null, decided);
-        if (courseNew) {
-            DemoCourseRows.updateCourseActivity(ctx, courseId, null, 0L, "PENDING_PUBLICATION", null, decided);
+        var submitted = reviews.submit(new CourseSupport.Actor(ctx.account("field0").id(), "TEACHER", false),
+                courseId, new CourseReviewService.Submission("FIRST_PUBLISH", 7L, DEFAULT_REVIEW_NOTE));
+        var decided = reviews.decide(new CourseSupport.Actor(ctx.account("dean").id(), "ADMIN", true),
+                submitted.requestId(), new CourseReviewService.Decision("APPROVE", 7L, null, false, null));
+        if (decided.publishedContentId() == null) {
+            throw new IllegalStateException("The first joint review did not create a publication candidate");
         }
-    }
-
-    private static List<DemoCourseRows.ChapterData> publishedWithoutMaterialLinks(
-            List<DemoCourseRows.ChapterData> chapters) {
-        return chapters.stream()
-                .map(chapter -> new DemoCourseRows.ChapterData(chapter.title(), chapter.sections().stream()
-                        .map(section -> new DemoCourseRows.SectionData(section.title(),
-                                stripMaterialBlocks(section.markdown())))
-                        .toList()))
-                .toList();
-    }
-
-    private static String stripMaterialBlocks(String markdown) {
-        String withoutBlocks = MATERIAL_REF_LINE.matcher(markdown).replaceAll("");
-        return EXTRA_BLANK_LINES.matcher(withoutBlocks).replaceAll("\n\n").strip();
+        ctx.courses.put(key, new DemoContext.CourseRef(courseId, draftId,
+                Map.of("draft", draftId, "c0", decided.publishedContentId()), chapterRefs, mainRefs));
     }
 
     private static void seedBank(DemoContext ctx) {

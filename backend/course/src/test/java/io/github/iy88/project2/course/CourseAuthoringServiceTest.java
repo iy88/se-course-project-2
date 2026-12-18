@@ -13,6 +13,8 @@ import io.github.iy88.project2.contracts.course.MaterialPorts;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -173,6 +175,69 @@ class CourseAuthoringServiceTest {
         assertThat(view.publication().failureCode()).isEqualTo("INDEX_FAILED");
         failed.status = "VERIFIED";
         assertThat(service.getDraft(teacher, courseId).publication()).isNull();
+    }
+
+    @Test
+    void draftMaterialCreationUsesMaterialContractAndKeepsDraftRevision() {
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 3);
+        UUID materialId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        UUID fileId = UUID.randomUUID();
+        UUID uploadId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        when(materials.createForDraft(eq(teacher.accountId()), eq(false), eq("新资料"), eq("说明"),
+                any(MaterialPorts.FileInput.class), eq(requestId), any(Instant.class)))
+                .thenReturn(new MaterialPorts.CreatedForDraft(materialId, versionId, fileId, uploadId, "a.pdf",
+                        "https://example.invalid/put", Map.of("Content-Type", "application/pdf"),
+                        Instant.parse("2026-12-11T04:00:00Z")));
+
+        CourseViews.CreatedDraftMaterial created = service.createDraftMaterial(teacher, courseId,
+                new CourseAuthoringService.DraftMaterialRequest("新资料", "说明",
+                        new CourseAuthoringService.MaterialFileInput("a.pdf", "application/pdf", 12, "SHA-256",
+                                "checksum")),
+                requestId);
+
+        assertThat(created.materialId()).isEqualTo(materialId);
+        assertThat(created.versionId()).isEqualTo(versionId);
+        assertThat(created.upload().fileId()).isEqualTo(fileId);
+        assertThat(created.upload().uploadId()).isEqualTo(uploadId);
+        verify(repo, org.mockito.Mockito.never()).bumpDraftRevision(any(), org.mockito.ArgumentMatchers.anyLong(),
+                any());
+    }
+
+    @Test
+    void draftViewShowsSharedMaterialWaitingForTargetVersion() {
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 2);
+        CourseContentEntity draft = new CourseContentEntity();
+        draft.id = UUID.randomUUID();
+        draft.courseId = courseId;
+        draft.name = "课程";
+        draft.intro = "介绍";
+        UUID materialId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        CourseBindingEntity binding = new CourseBindingEntity();
+        binding.id = UUID.randomUUID();
+        binding.contentId = draft.id;
+        binding.targetType = "COURSE";
+        binding.materialId = materialId;
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.bindings(draft.id)).thenReturn(List.of(binding));
+        when(repo.activeBindingCourseCount(materialId)).thenReturn(2L);
+        when(materials.inspectDraftMaterials(eq(teacher.accountId()), eq(false), eq(List.of(materialId))))
+                .thenReturn(List.of(new MaterialPorts.DraftMaterial(materialId, "共享资料", materialId,
+                        "a.pdf", "application/pdf", UUID.randomUUID(), 1, versionId, 2, "APPROVED_PENDING_PUBLICATION",
+                        UUID.randomUUID(), "CONFIRMED", "READY", false, true)));
+
+        var view = service.getDraft(teacher, courseId);
+
+        assertThat(view.materials()).singleElement().satisfies(material -> {
+            assertThat(material.materialId()).isEqualTo(materialId);
+            assertThat(material.shared()).isTrue();
+            assertThat(material.waitingForTargetVersion()).isTrue();
+            assertThat(material.targetVersionStatus()).isEqualTo("APPROVED_PENDING_PUBLICATION");
+        });
     }
 
 }

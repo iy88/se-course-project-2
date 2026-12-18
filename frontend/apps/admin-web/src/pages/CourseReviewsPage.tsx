@@ -11,7 +11,11 @@ import {
   type CourseReviewStatus,
   type CourseReviewType,
 } from "../features/course-review/api";
-import { reviewStatusLabels, reviewTypeLabels } from "../features/course-review/labels";
+import {
+  publicationProgressLabels,
+  reviewStatusLabels,
+  reviewTypeLabels,
+} from "../features/course-review/labels";
 import { courseReviewErrorMessage } from "../features/course-review/messages";
 import { protectedQueryKey } from "../identity";
 import { formatDateTime } from "../labels";
@@ -89,6 +93,7 @@ function ReviewTable({
             <th scope="col">课程</th>
             <th scope="col">类型</th>
             <th scope="col">状态</th>
+            <th scope="col">发布进度</th>
             <th scope="col">申请人</th>
             <th scope="col">目标版本</th>
             <th scope="col">提交时间</th>
@@ -103,6 +108,11 @@ function ReviewTable({
               </td>
               <td>{reviewTypeLabels[request.type]}</td>
               <td>{reviewStatusLabels[request.status]}</td>
+              <td>
+                {request.publicationProgress
+                  ? publicationProgressLabels[request.publicationProgress]
+                  : "尚未进入发布"}
+              </td>
               <td>{request.applicant.displayName}</td>
               <td>{request.targetRevision ?? "—"}</td>
               <td>{formatDateTime(request.submittedAt)}</td>

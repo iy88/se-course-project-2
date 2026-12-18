@@ -225,6 +225,7 @@ function createState() {
       },
     ],
     tags: [{ id: TAG_ID, name: "算法", status: "ACTIVE", directoryRevision: 1 }],
+    attachedMaterials: [],
     decisions: [],
   };
 }
@@ -261,6 +262,7 @@ function handleReviewDetail(state, method, match) {
     candidate: clone(state.candidate),
     previous: state.previous ? clone(state.previous) : null,
     taxonomy: clone(state.taxonomy),
+    attachedMaterials: clone(state.attachedMaterials),
   });
 }
 
@@ -418,26 +420,8 @@ function applyCoverOptions(state, { coverBytes, coverImages, coverMediaType }) {
   return state;
 }
 
-export function createCourseReviewDouble(options = {}) {
-  const state = applyCoverOptions(createState(), options);
-
-  function handle(request, serverState) {
-    if (!serverState?.session) {
-      return failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
-    }
-    const review = handleReviewRoute(state, request, serverState);
-    if (review) return review;
-    const cover = handleCover(state, request);
-    if (cover) return cover;
-    return handleTaxonomyRoute(state, request);
-  }
-
+function reviewScenarioControls(state) {
   return {
-    state,
-    handle,
-    requestId: REQUEST_ID,
-    courseId: COURSE_ID,
-    candidateId: CANDIDATE_ID,
     /** Switches the queue to an update-publish request with previous snapshot and taxonomy. */
     setUpdateScenario() {
       state.request = {
@@ -456,6 +440,22 @@ export function createCourseReviewDouble(options = {}) {
       this.setUpdateScenario();
       state.candidate.content.cover = null;
     },
+    setPrecheck(items) {
+      state.request = { ...state.request, precheck: clone(items) };
+    },
+    setJointMaterials(materials) {
+      state.attachedMaterials = clone(materials);
+      state.request = {
+        ...state.request,
+        jointReview: true,
+        publicationProgress: state.request.publicationProgress ?? "PENDING",
+      };
+    },
+  };
+}
+
+function publicationScenarioControls(state) {
+  return {
     /** Marks the approved update candidate as a failed publication with retry available. */
     setPublicationFailed(failureCode = "INDEX_EXECUTION_FAILED") {
       this.setUpdateScenario();
@@ -515,8 +515,30 @@ export function createCourseReviewDouble(options = {}) {
       };
       state.publication = { attempt: 1, failed: false };
     },
-    setPrecheck(items) {
-      state.request = { ...state.request, precheck: clone(items) };
-    },
+  };
+}
+
+export function createCourseReviewDouble(options = {}) {
+  const state = applyCoverOptions(createState(), options);
+
+  function handle(request, serverState) {
+    if (!serverState?.session) {
+      return failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
+    }
+    const review = handleReviewRoute(state, request, serverState);
+    if (review) return review;
+    const cover = handleCover(state, request);
+    if (cover) return cover;
+    return handleTaxonomyRoute(state, request);
+  }
+
+  return {
+    state,
+    handle,
+    requestId: REQUEST_ID,
+    courseId: COURSE_ID,
+    candidateId: CANDIDATE_ID,
+    ...reviewScenarioControls(state),
+    ...publicationScenarioControls(state),
   };
 }

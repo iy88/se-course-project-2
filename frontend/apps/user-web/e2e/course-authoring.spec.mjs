@@ -123,6 +123,52 @@ test("课程封面可上传、预览并移除", async ({ page }) => {
   expect(courses.state.drafts.get(courseId).draftRevision).toBe(5);
 });
 
+test("草稿展示等待生效的共享资料版本并支持新建资料入口", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  const sample = courses.materials[0];
+  courses.setMaterialStates([
+    {
+      materialId: sample.materialId,
+      materialName: sample.fileName,
+      targetVersionNo: 2,
+      targetVersionStatus: "PENDING_REVIEW",
+      targetFileUploadState: "CONFIRMED",
+      targetFileExtractionState: "WAITING",
+      bindable: true,
+      maintainedByActor: true,
+      shared: true,
+      waitingForTargetVersion: true,
+    },
+  ]);
+  await courses.attach(page);
+  await signIn(page);
+  await openCourse(page, "示例课程");
+
+  await page.getByRole("tab", { name: "资料绑定" }).click();
+  const panel = page.locator('section[aria-label="课程资料"]');
+  await expect(panel).toContainText("多课程共享");
+  await expect(panel).toContainText("第 2 版");
+  await expect(panel).toContainText("等待提取");
+  await expect(panel).toContainText("正在等待生效");
+
+  await page.getByRole("button", { name: "添加资料" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: "新建资料并上传" }).click();
+  await dialog.getByRole("button", { name: "上传并确认" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("请填写资料名称。");
+  await dialog.getByLabel("资料名称").fill("新上传讲义");
+  await dialog.getByRole("button", { name: "上传并确认" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("请选择要上传的文件。");
+  await dialog.getByRole("button", { name: "关闭" }).click();
+
+  await page.getByRole("tab", { name: "审核与发布" }).click();
+  const review = page.locator('section[aria-label="随课程送审的资料版本"]');
+  await expect(review).toContainText("正在等待生效");
+  await expect(page.getByRole("button", { name: "提交首次上线审核" })).toBeDisabled();
+});
+
 test("未保存的正文和引用在切节与离开时确认", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);

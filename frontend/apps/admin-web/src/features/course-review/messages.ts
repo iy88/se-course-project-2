@@ -18,6 +18,10 @@ const messagesByCode: Record<string, string> = {
   FORBIDDEN: "当前账号没有此操作权限。",
   INPUT_INVALID: "填写内容不符合要求，请检查后重试。",
   INVALID_REQUEST: "请求内容无效，请检查后重试。",
+  EXTRACTION_NOT_READY: "随附资料尚未完成提取，暂不能联合通过。",
+  MATERIAL_EXTRACTION_NOT_READY: "随附资料尚未完成提取，暂不能联合通过。",
+  CANDIDATE_RESERVED_BY_JOINT_REVIEW: "该资料版本已随课程联合审核冻结，不能由独立资料入口处理。",
+  REVIEW_FORBIDDEN: "当前账号没有审核权限。",
   NETWORK_ERROR: "网络连接不稳定，请重试。",
 };
 

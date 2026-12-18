@@ -158,15 +158,19 @@ public class MaterialVersions {
 
     @Transactional
     public MaterialViews.Version submit(UUID actorId, boolean admin, UUID versionId, UUID feedbackId, Instant now) {
+        UUID materialId = versions.materialIdOf(versionId);
+        MaterialEntity material = requireManageLocked(materialId, actorId, admin);
         MaterialVersionEntity version = versions.require(versionId, true);
-        MaterialEntity material = requireManage(version.materialId(), actorId, admin);
         if (version.status() == MaterialVersionStatus.PENDING_REVIEW) {
+            requireNotReservedByJointReview(version);
             return replaySubmission(version, feedbackId);
         }
         if (!version.status().editable()) {
             throw MaterialFailure.conflict("VERSION_FROZEN", "The version can no longer be submitted.");
         }
-        if (versions.candidate(version.materialId(), false).isPresent()) {
+        var candidate = versions.candidate(version.materialId(), false);
+        if (candidate.isPresent()) {
+            requireNotReservedByJointReview(candidate.get());
             throw MaterialFailure.conflict("CANDIDATE_ALREADY_SUBMITTED",
                     "The material already has a candidate under review.");
         }
@@ -227,11 +231,13 @@ public class MaterialVersions {
 
     @Transactional
     public MaterialViews.Version withdraw(UUID actorId, boolean admin, UUID versionId, String reason, Instant now) {
+        UUID materialId = versions.materialIdOf(versionId);
+        requireManageLocked(materialId, actorId, admin);
         MaterialVersionEntity version = versions.require(versionId, true);
-        requireManage(version.materialId(), actorId, admin);
         if (version.status() == MaterialVersionStatus.WITHDRAWN) {
             return versionView(version);
         }
+        requireNotReservedByJointReview(version);
         if (!version.status().candidate()) {
             throw MaterialFailure.conflict("REVIEW_ALREADY_DECIDED", "The version has already been decided.");
         }
@@ -272,10 +278,29 @@ public class MaterialVersions {
 
     public MaterialEntity requireManage(UUID materialId, UUID actorId, boolean admin) {
         MaterialEntity material = materials.require(materialId, false);
+        requireManagingActor(material, actorId, admin);
+        return material;
+    }
+
+    private MaterialEntity requireManageLocked(UUID materialId, UUID actorId, boolean admin) {
+        MaterialEntity material = materials.require(materialId, true);
+        requireManagingActor(material, actorId, admin);
+        return material;
+    }
+
+    private static void requireManagingActor(MaterialEntity material, UUID actorId, boolean admin) {
         if (!admin && !material.currentMaintainerId().equals(actorId)) {
             throw MaterialFailure.forbidden("MATERIAL_NOT_MAINTAINED", "You do not maintain this material.");
         }
-        return material;
+    }
+
+    public static void requireNotReservedByJointReview(MaterialVersionEntity version) {
+        if (version.jointReviewRequestId() != null && (version.status() == MaterialVersionStatus.PENDING_REVIEW
+                || version.status() == MaterialVersionStatus.APPROVED_PENDING_PUBLICATION
+                || version.status() == MaterialVersionStatus.PUBLICATION_FAILED)) {
+            throw MaterialFailure.conflict("CANDIDATE_RESERVED_BY_JOINT_REVIEW",
+                    "The material candidate is reserved by a joint course review.");
+        }
     }
 
     private MaterialViews.ManagementVersion managementVersion(MaterialVersionEntity version) {

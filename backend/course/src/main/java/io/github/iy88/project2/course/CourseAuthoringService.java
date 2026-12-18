@@ -36,6 +36,11 @@ public class CourseAuthoringService extends CourseSupport {
 
     public record CreateRequest(String name, String intro) { }
 
+    public record MaterialFileInput(String fileName, String mediaType, long sizeBytes, String checksumAlgorithm,
+            String checksum) { }
+
+    public record DraftMaterialRequest(String name, String versionNote, MaterialFileInput file) { }
+
     public record MetadataRequest(String name, String intro, long draftRevision) { }
 
     public record ChapterInput(UUID chapterId, int seq, String title, List<SectionInput> sections) { }
@@ -123,7 +128,25 @@ public class CourseAuthoringService extends CourseSupport {
     public CourseViews.CourseDraftView getDraft(Actor actor, UUID courseId) {
         CourseEntity course = requireEditor(courseId, actor);
         CourseContentEntity draft = draft(courseId);
-        return draftView(course, draft);
+        return draftView(actor, course, draft);
+    }
+
+    @Transactional
+    public CourseViews.CreatedDraftMaterial createDraftMaterial(Actor actor, UUID courseId,
+            DraftMaterialRequest request, UUID requestId) {
+        requireEditor(courseId, actor);
+        if (request == null || request.file() == null) {
+            throw CourseFailure.badRequest("INVALID_REQUEST", "A material file is required.");
+        }
+        MaterialFileInput file = request.file();
+        MaterialPorts.CreatedForDraft created = materials.createForDraft(actor.accountId(), actor.admin(),
+                request.name(), request.versionNote(),
+                new MaterialPorts.FileInput(file.fileName(), file.mediaType(), file.sizeBytes(),
+                        file.checksumAlgorithm(), file.checksum()),
+                requestId, Instant.now());
+        return new CourseViews.CreatedDraftMaterial(created.materialId(), created.versionId(),
+                new CourseViews.MaterialUploadTicket(created.fileId(), created.fileName(), created.uploadId(),
+                        created.putUrl(), created.requiredHeaders(), created.expiresAt()));
     }
 
     @Transactional
@@ -440,7 +463,7 @@ public class CourseAuthoringService extends CourseSupport {
         return file.materialId();
     }
 
-    private CourseViews.CourseDraftView draftView(CourseEntity course, CourseContentEntity draft) {
+    private CourseViews.CourseDraftView draftView(Actor actor, CourseEntity course, CourseContentEntity draft) {
         List<CourseSectionEntity> sections = repo.sections(draft.id);
         Map<UUID, List<CourseSectionEntity>> byChapter = new HashMap<>();
         for (CourseSectionEntity section : sections) {
@@ -465,6 +488,7 @@ public class CourseAuthoringService extends CourseSupport {
                         names.getOrDefault(binding.materialId, binding.materialId.toString()),
                         names.containsKey(binding.materialId)))
                 .toList();
+        List<CourseViews.DraftMaterialView> materials = draftMaterials(actor, draft);
         CourseViews.PublishedInfo published = null;
         if (course.currentPublishedContentId != null) {
             CourseContentEntity content = repo.content(course.currentPublishedContentId).orElse(null);
@@ -483,7 +507,43 @@ public class CourseAuthoringService extends CourseSupport {
                 .orElse(null);
         return new CourseViews.CourseDraftView(course.id, draft.id, draft.name, draft.intro,
                 CourseCoverUrls.authorizedUrl(course.id, draft.id, draft.coverObjectKey), course.draftRevision,
-                accounts(repo.maintainers(course.id)), chapters, bindings, published, openInfo, offline, publication);
+                accounts(repo.maintainers(course.id)), chapters, bindings, materials, published, openInfo, offline,
+                publication);
+    }
+
+    private List<CourseViews.DraftMaterialView> draftMaterials(Actor actor, CourseContentEntity draft) {
+        List<UUID> materialIds = repo.bindings(draft.id).stream().map(binding -> binding.materialId).distinct()
+                .toList();
+        if (materialIds.isEmpty()) {
+            return List.of();
+        }
+        List<MaterialPorts.DraftMaterial> inspected = materials.inspectDraftMaterials(actor.accountId(),
+                actor.admin(), materialIds);
+        Map<UUID, MaterialPorts.DraftMaterial> byId = new HashMap<>();
+        for (MaterialPorts.DraftMaterial material : inspected == null ? List.<MaterialPorts.DraftMaterial>of() : inspected) {
+            byId.put(material.materialId(), material);
+        }
+        List<CourseViews.DraftMaterialView> result = new ArrayList<>();
+        for (UUID materialId : materialIds) {
+            MaterialPorts.DraftMaterial material = byId.get(materialId);
+            if (material == null) {
+                continue;
+            }
+            boolean shared = repo.activeBindingCourseCount(materialId) > 1;
+            boolean waiting = shared && isWaitingVersionStatus(material.targetVersionStatus());
+            result.add(new CourseViews.DraftMaterialView(material.materialId(), material.materialName(),
+                    material.logicalFileId(), material.fileName(), material.mediaType(), material.availableVersionId(),
+                    material.availableVersionNo(), material.targetVersionId(), material.targetVersionNo(),
+                    material.targetVersionStatus(), material.targetFileId(), material.targetFileUploadState(),
+                    material.targetFileExtractionState(), material.bindable(), material.maintainedByActor(), shared,
+                    waiting));
+        }
+        return result;
+    }
+
+    private static boolean isWaitingVersionStatus(String status) {
+        return "EDITING".equals(status) || "PENDING_REVIEW".equals(status)
+                || "APPROVED_PENDING_PUBLICATION".equals(status) || "PUBLICATION_FAILED".equals(status);
     }
 
     private List<CourseViews.DraftChapterNode> structureView(UUID contentId) {

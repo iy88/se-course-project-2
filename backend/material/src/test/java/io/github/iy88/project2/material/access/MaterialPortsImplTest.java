@@ -21,6 +21,7 @@ import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
+import io.github.iy88.project2.material.review.MaterialJointReviews;
 import io.github.iy88.project2.material.version.MaterialActivationFact;
 import io.github.iy88.project2.material.version.MaterialEntity;
 import io.github.iy88.project2.material.version.MaterialFileEntity;
@@ -56,7 +57,8 @@ class MaterialPortsImplTest {
     private final MaterialFileRepository files = mock(MaterialFileRepository.class);
     private final MaterialExtractionRepository extractions = mock(MaterialExtractionRepository.class);
     private final MaterialExtractionBlockRepository blocks = mock(MaterialExtractionBlockRepository.class);
-    private final MaterialPortsImpl ports = new MaterialPortsImpl(materials, versions, files, extractions, blocks);
+    private final MaterialPortsImpl ports = new MaterialPortsImpl(materials, versions, files, extractions, blocks,
+            mock(MaterialJointReviews.class));
 
     @BeforeEach
     void setup() {

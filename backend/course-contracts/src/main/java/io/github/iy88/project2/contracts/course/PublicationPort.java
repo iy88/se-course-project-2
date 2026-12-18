@@ -47,6 +47,11 @@ public interface PublicationPort {
     // SUPERSEDED receipt; an expired verification remains inaccessible.
     Optional<Receipt> lockLatestReceipt(Candidate candidate);
 
+    // Read-only observation for coordination; callers must replay the locked receipt before changing state.
+    default Optional<Receipt> latestReceipt(Candidate candidate) {
+        return lockLatestReceipt(candidate);
+    }
+
     // Advance the searchable index revision inside the caller's business transaction. Business
     // visibility can change after verification, so callers use this as the final invalidation.
     void visibilityChanged();

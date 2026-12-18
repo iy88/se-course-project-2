@@ -14,6 +14,17 @@ export const reviewStatusLabels: Record<CourseReviewStatus, string> = {
   WITHDRAWN: "已撤回",
 };
 
+export const publicationProgressLabels = {
+  NOT_STARTED: "尚未进入发布",
+  PENDING: "等待核验与发布",
+  PARTIAL_FAILURE: "随附资料核验失败",
+  PUBLISHED: "已发布",
+  FAILED: "发布失败",
+  SUPERSEDED: "候选已作废",
+  INVALIDATED: "候选已失效",
+  OFFLINE: "已下线",
+} as const;
+
 export const taxonomyStatusLabels: Record<CourseTaxonomyEntry["status"], string> = {
   ACTIVE: "已启用",
   PROPOSED: "待审核",

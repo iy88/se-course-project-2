@@ -74,7 +74,7 @@ class PostgresqlIT {
             var client = Mockito.mock(OSSClient.class);
             oss.when(() -> OssConnection.open("cn-test", "https://oss-cn-test.aliyuncs.com", "test", "test"))
                     .thenReturn(client);
-            assertAccountSetup(production, settings, jdbc);
+            assertAccountSetup(production, settings, jdbc, owner);
             assertSeededRows(jdbc);
         }
     }
@@ -112,15 +112,15 @@ class PostgresqlIT {
                 "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'course.search'", Integer.class));
         assertEquals(0, jdbc.queryForObject(
                 "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'material.extract'", Integer.class));
-        assertEquals(9, jdbc.queryForObject("""
+        assertEquals(2, jdbc.queryForObject("""
                 SELECT count(*) FROM public.search_index_attempt
                 WHERE kind = 'MATERIAL' AND status = 'PENDING'
                 """, Integer.class));
-        assertEquals(3, jdbc.queryForObject("""
+        assertEquals(2, jdbc.queryForObject("""
                 SELECT count(*) FROM public.search_index_attempt
                 WHERE kind = 'COURSE' AND status = 'PENDING'
                 """, Integer.class));
-        assertEquals(0, jdbc.queryForObject("""
+        assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM public.course_publication publication
                 WHERE publication.status = 'PENDING'
                   AND (EXISTS (SELECT 1 FROM public.course_binding binding
@@ -128,6 +128,51 @@ class PostgresqlIT {
                     OR EXISTS (SELECT 1 FROM public.course_section_reference reference
                                WHERE reference.content_id = publication.content_id))
                 """, Integer.class));
+        assertEquals(7, jdbc.queryForObject("SELECT count(*) FROM public.course_review_material", Integer.class));
+        assertEquals(7, jdbc.queryForObject("""
+                SELECT count(*) FROM public.material_version
+                WHERE joint_review_request_id IS NOT NULL
+                """, Integer.class));
+        assertEquals(7, jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_review_material material
+                JOIN public.course_review_request request ON request.id = material.review_request_id
+                JOIN public.course_content candidate ON candidate.id = request.candidate_content_id
+                WHERE request.status = 'APPROVED' AND request.type = 'FIRST_PUBLISH'
+                  AND candidate.kind = 'PUBLISHED'
+                """, Integer.class));
+        assertTrue(jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_review_request request
+                JOIN public.course_content candidate ON candidate.id = request.publication_content_id
+                WHERE request.status = 'APPROVED' AND candidate.kind = 'PUBLISHED'
+                  AND EXISTS (SELECT 1 FROM public.course_binding binding
+                              WHERE binding.content_id = candidate.id)
+                  AND EXISTS (SELECT 1 FROM public.course_section_reference reference
+                              WHERE reference.content_id = candidate.id)
+                """, Integer.class) >= 1);
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT count(*) FROM public.material_version version
+                JOIN public.material material ON material.id = version.material_id
+                JOIN public.search_index_attempt attempt ON attempt.kind = 'MATERIAL'
+                  AND attempt.subject_id = material.id AND attempt.candidate_id = version.id
+                  AND attempt.publication_epoch = material.source_revision + 1
+                  AND attempt.input_digest = version.index_input_digest
+                  AND attempt.file_set_fingerprint = version.file_set_fingerprint
+                WHERE version.version_status = 'APPROVED_PENDING_PUBLICATION'
+                """, Integer.class));
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_publication publication
+                JOIN public.search_index_attempt attempt ON attempt.kind = 'COURSE'
+                  AND attempt.subject_id = publication.course_id
+                  AND attempt.candidate_id = publication.content_id
+                  AND attempt.publication_epoch = publication.publication_epoch
+                  AND attempt.input_digest = publication.input_digest
+                WHERE publication.status = 'PENDING'
+                """, Integer.class));
+        assertJointMainCourseSeed(jdbc);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
+    }
+
+    private void assertJointMainCourseSeed(JdbcTemplate jdbc) {
         UUID mainCourseId = jdbc.queryForObject("""
                 SELECT id FROM public.course WHERE name = '城市热岛调查：从校园出发'
                 """, UUID.class);
@@ -141,26 +186,52 @@ class PostgresqlIT {
                 JOIN public.course_content content ON content.id = reference.content_id
                 WHERE content.course_id = ? AND content.kind = 'DRAFT'
                 """, Integer.class, mainCourseId) > 0);
-        assertEquals(9, jdbc.queryForObject("""
-                SELECT count(*) FROM public.material_version version
-                JOIN public.material material ON material.id = version.material_id
-                JOIN public.search_index_attempt attempt ON attempt.kind = 'MATERIAL'
-                  AND attempt.subject_id = material.id AND attempt.candidate_id = version.id
-                  AND attempt.publication_epoch = material.source_revision + 1
-                  AND attempt.input_digest = version.index_input_digest
-                  AND attempt.file_set_fingerprint = version.file_set_fingerprint
-                WHERE version.version_status = 'APPROVED_PENDING_PUBLICATION'
-                """, Integer.class));
-        assertEquals(3, jdbc.queryForObject("""
-                SELECT count(*) FROM public.course_publication publication
-                JOIN public.search_index_attempt attempt ON attempt.kind = 'COURSE'
-                  AND attempt.subject_id = publication.course_id
-                  AND attempt.candidate_id = publication.content_id
-                  AND attempt.publication_epoch = publication.publication_epoch
-                  AND attempt.input_digest = publication.input_digest
-                WHERE publication.status = 'PENDING'
-                """, Integer.class));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
+        UUID field0 = jdbc.queryForObject("""
+                SELECT id FROM public.account WHERE email_normalized = 'field0@example.test'
+                """, UUID.class);
+        UUID dean = jdbc.queryForObject("""
+                SELECT id FROM public.account WHERE email_normalized = 'dean@example.test'
+                """, UUID.class);
+        var review = jdbc.queryForMap("""
+                SELECT request.id, request.applicant_id, request.reviewer_id, request.status,
+                       request.candidate_content_id, request.publication_content_id
+                FROM public.course_review_request request
+                WHERE request.course_id = ? AND request.type = 'FIRST_PUBLISH'
+                """, mainCourseId);
+        assertEquals("APPROVED", review.get("status"));
+        assertEquals(field0, review.get("applicant_id"));
+        assertEquals(dean, review.get("reviewer_id"));
+        assertEquals(review.get("candidate_content_id"), review.get("publication_content_id"));
+        UUID requestId = (UUID) review.get("id");
+        assertEquals(7, jdbc.queryForObject("""
+                SELECT count(*) FROM public.course_review_material material
+                JOIN public.material_version version ON version.id = material.material_version_id
+                JOIN public.material_review review ON review.version_id = version.id
+                WHERE material.review_request_id = ? AND version.joint_review_request_id = material.review_request_id
+                  AND version.version_status = 'APPROVED_PENDING_PUBLICATION'
+                  AND review.review_decision = 'APPROVED' AND review.reviewer_id = ? AND review.reason IS NULL
+                  AND version.index_input_digest IS NOT NULL AND version.file_set_fingerprint IS NOT NULL
+                """, Integer.class, requestId, dean));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.search_index_attempt attempt
+                JOIN public.course_publication publication ON publication.course_id = attempt.subject_id
+                WHERE attempt.kind = 'COURSE' AND publication.course_id = ?
+                """, Integer.class, mainCourseId));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.search_index_attempt attempt
+                JOIN public.course_review_material material ON material.material_id = attempt.subject_id
+                WHERE attempt.kind = 'MATERIAL' AND material.review_request_id = ?
+                """, Integer.class, requestId));
+        assertEquals(7, jdbc.queryForObject("""
+                SELECT count(*) FROM public.async_outbox outbox
+                JOIN public.course_review_material material ON material.material_id = outbox.source_id
+                WHERE material.review_request_id = ? AND outbox.routing_key = 'qa.index.write'
+                  AND outbox.publish_state = 'PENDING'
+                """, Integer.class, requestId));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.async_outbox
+                WHERE source_id = ? AND routing_key = 'course.search' AND publish_state = 'PENDING'
+                """, Integer.class, mainCourseId));
     }
 
     private void assertAsyncRuntimeInitialization(Path production, JdbcTemplate jdbc) throws Exception {
@@ -175,7 +246,8 @@ class PostgresqlIT {
                 jdbc.queryForMap("SELECT gate_state, recovery_epoch, topology_version FROM public.async_runtime_state"));
     }
 
-    private void assertAccountSetup(Path production, DatabaseSettings settings, JdbcTemplate jdbc) throws Exception {
+    private void assertAccountSetup(Path production, DatabaseSettings settings, JdbcTemplate jdbc,
+            JdbcTemplate owner) throws Exception {
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
         Path outputDirectory = production.getParent().resolve(".project2");
         Files.writeString(outputDirectory, "not a directory");
@@ -222,7 +294,7 @@ class PostgresqlIT {
 
         Path local = production.resolveSibling(".env.local-demo");
         Files.writeString(local, Files.readString(production).replace("APP_ENV=prod", "APP_ENV=dev"));
-        assertDemoManifest(local, production, jdbc);
+        assertDemoManifest(local, production, jdbc, owner);
         assertEquals(List.of("ADMIN", "STUDENT"), jdbc.queryForList("""
                 SELECT role FROM public.account WHERE email_normalized IN (?, ?) ORDER BY role
                 """, String.class, "admin@example.test", "student@example.test"));
@@ -236,12 +308,14 @@ class PostgresqlIT {
         return new String[]{"account", "create-admin", "--env-file=" + file, "--email", email};
     }
 
-    private void assertDemoManifest(Path file, Path production, JdbcTemplate jdbc) throws Exception {
+    private void assertDemoManifest(Path file, Path production, JdbcTemplate jdbc, JdbcTemplate owner)
+            throws Exception {
         Path output = directory.resolve("run").resolve("credentials");
         String[] args = {"db", "seed", "--env-file=" + file, "--output-dir=" + output};
         assertThrows(IllegalArgumentException.class, () -> Maintenance.run(args,
                 Map.of("DATABASE_URL", "jdbc:postgresql://127.0.0.1:1/other")));
         assertFalse(Files.exists(output));
+        assertFailedSeedRollsBack(owner, file);
         String result = Maintenance.run(args, Map.of());
         String prefix = "Demo accounts inserted: 15; credential manifest: ";
         assertTrue(result.startsWith(prefix));
@@ -275,6 +349,40 @@ class PostgresqlIT {
                 countByState(jdbc, "public.search_index_attempt", "kind")));
         try (var files = Files.list(manifest.getParent())) {
             assertEquals(List.of(manifest), files.toList());
+        }
+    }
+
+    private void assertFailedSeedRollsBack(JdbcTemplate owner, Path file) throws Exception {
+        owner.execute("""
+                CREATE OR REPLACE FUNCTION public.project2_test_fail_notify() RETURNS trigger AS $$
+                BEGIN
+                    RAISE EXCEPTION 'interrupted demo seed';
+                END;
+                $$ LANGUAGE plpgsql
+                """);
+        owner.execute("""
+                CREATE TRIGGER project2_test_fail_notify BEFORE INSERT ON public.notification_outbox
+                FOR EACH ROW EXECUTE FUNCTION public.project2_test_fail_notify()
+                """);
+        try {
+            assertThrows(RuntimeException.class, () -> Maintenance.run(new String[]{"db", "seed",
+                    "--env-file=" + file, "--output-dir=" + directory.resolve("rollback")}, Map.of()));
+        } finally {
+            owner.execute("DROP TRIGGER IF EXISTS project2_test_fail_notify ON public.notification_outbox");
+            owner.execute("DROP FUNCTION IF EXISTS public.project2_test_fail_notify()");
+        }
+        for (String table : List.of("account", "course", "course_content", "course_review_request",
+                "course_review_material", "course_publication", "material", "material_version", "material_review",
+                "material_extraction", "async_outbox", "search_index_attempt", "notification_outbox",
+                "notification")) {
+            assertEquals(0, owner.queryForObject("SELECT count(*) FROM public." + table, Integer.class),
+                    "A failed seed must roll back " + table);
+        }
+        Path rollback = directory.resolve("rollback");
+        if (Files.exists(rollback)) {
+            try (var files = Files.list(rollback)) {
+                assertEquals(0, files.count());
+            }
         }
     }
 

@@ -109,6 +109,18 @@ function DecisionPanel({
           ? ` · ${version.file.fileName}（${formatFileSize(version.file.sizeBytes)}）`
           : ""}
       </p>
+      {version.file && version.file.uploadState === "CONFIRMED" ? (
+        <div className="actions">
+          <a
+            className="button button-secondary"
+            href={api.materials.previewManagedMaterial(version.versionId, version.file.fileId)}
+            target="_blank"
+            rel="noreferrer"
+          >
+            预览待审原件
+          </a>
+        </div>
+      ) : null}
       {extraction === "FAILED" ? (
         <div className="actions">
           <button type="button" className="button" disabled={action.busy} onClick={retryExtraction}>

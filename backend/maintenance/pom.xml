@@ -24,8 +24,25 @@
         </dependency>
         <dependency>
             <groupId>io.github.iy88.project2</groupId>
+            <artifactId>course</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.iy88.project2</groupId>
             <artifactId>material</artifactId>
             <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.iy88.project2</groupId>
+            <artifactId>search</artifactId>
+            <version>${project.version}</version>
+            <exclusions>
+                <!-- Seed wiring only uses the JDBC publication receipt adapter from this module. -->
+                <exclusion>
+                    <groupId>io.github.iy88.project2</groupId>
+                    <artifactId>adapter-llm</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>io.github.iy88.project2</groupId>

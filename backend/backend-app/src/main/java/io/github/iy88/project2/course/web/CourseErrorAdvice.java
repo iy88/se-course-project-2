@@ -2,6 +2,8 @@ package io.github.iy88.project2.course.web;
 
 import io.github.iy88.project2.course.CourseFailure;
 import io.github.iy88.project2.http.ApiErrorAdvice;
+import io.github.iy88.project2.material.kernel.MaterialFailure;
+import org.springframework.http.HttpStatus;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.ResponseEntity;
@@ -25,5 +27,15 @@ class CourseErrorAdvice {
     ResponseEntity<ApiErrorAdvice.ErrorBody> courseFailure(CourseFailure failure, WebRequest request) {
         return ResponseEntity.status(failure.status()).body(new ApiErrorAdvice.ErrorBody(failure.code(),
                 failure.getMessage(), failure.details(), ApiErrorAdvice.traceId(request)));
+    }
+
+    @ExceptionHandler(MaterialFailure.class)
+    ResponseEntity<ApiErrorAdvice.ErrorBody> materialFailure(MaterialFailure failure, WebRequest request) {
+        HttpStatus status = HttpStatus.resolve(failure.statusCode());
+        if (status == null) {
+            status = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        return ResponseEntity.status(status).body(new ApiErrorAdvice.ErrorBody(failure.code(),
+                failure.getMessage(), null, ApiErrorAdvice.traceId(request)));
     }
 }

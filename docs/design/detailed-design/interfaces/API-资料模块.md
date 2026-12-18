@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.23
-Version-Datetime: 2026-12-05T18:00:00+08:00
+Version: 0.1.24
+Version-Datetime: 2026-12-18T17:40:00+08:00
 -->
 
 # 资料模块接口契约
@@ -30,7 +30,7 @@ Version-Datetime: 2026-12-05T18:00:00+08:00
 | 编号 | 方法 与路径 | 调用者及权限 | 请求 | 成功响应 | 失败 | 并发与幂等 | 事务 | 测试 |
 |---|---|---|---|---|---|---|---|---|
 | M-01 | `POST /materials` | 获批教师、管理员 | `{name,versionNote,file:{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?}}` | 201 `{materialId,versionId,upload:UploadTicket}` | 401、403、409 `UNSUPPORTED_FILE_TYPE`、503 `STORAGE_UNAVAILABLE` | 同请求键同负载复用原资料与版本，异负载返回 409；票据按 OSS-01 续签 | 插 `material` + `version(EDITING)` + `file(ISSUED)`；OSS-01 签发票据 | TC-09 |
-| M-02 | `POST /materials/{materialId}/versions` | 当前维护人、管理员 | `{versionNote,file:{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?}}` | 201 `MaterialVersionView` + 单张 `upload` 票据 | 401、403、409 `CANDIDATE_ALREADY_EXISTS`（已有 `EDITING` 候选时拒绝） | 业务键：同资料仅允许一个 `EDITING` 候选 | 插版本与文件 | TC-09 |
+| M-02 | `POST /materials/{materialId}/versions` | 当前维护人、管理员 | `{versionNote,file:{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?}}` | 201 `MaterialVersionView` + 单张 `upload` 票据 | 401、403、409 `CANDIDATE_ALREADY_EXISTS`（已有 `EDITING` 候选时拒绝） | 业务键：同资料仅允许一个 `EDITING` 候选；资料已有联合占用的在审候选时独立送审返回 409 `CANDIDATE_RESERVED_BY_JOINT_REVIEW` | 插版本与文件 | TC-09、TC-29 |
 | M-03 | `POST /material-versions/{versionId}/files` | 当前维护人、管理员 | `{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?,replaceFileId?}` | 201 `UploadTicket` | 401、403、404、409 `VERSION_FROZEN`／`FILE_ALREADY_EXISTS`／`FILE_BINDING_CHANGED`／`UNSUPPORTED_FILE_TYPE` | 仅 `EDITING`。替换时须指定当前活动文件的 `replaceFileId`，锁内将旧行置 `REPLACED` 并登记清理。不得追加第二个文件；替换目标已变化返回 `FILE_BINDING_CHANGED` | 旧行退出活动状态、新活动行和清理意图同事务写入 | TC-09、TC-16 |
 | M-04 | `POST /material-files/{fileId}/confirm` | 当前维护人、管理员 | `{uploadId}` | 200 `{fileId,objectId,uploadState:"CONFIRMED",extractionState}` | 401、403、409 `UPLOAD_NOT_FOUND`／`UPLOAD_MISMATCH`／`VERSION_FROZEN`、503 `STORAGE_UNAVAILABLE` | 幂等：重复确认返回同一回执 | OSS-02 核验对象后同库事务写回执与绑定标记；提交后投递提取 | TC-09 |
 | M-05 | 保留编号 | — | — | — | — | 资料编辑时可用 M-03 替换文件 | — | — |
@@ -98,12 +98,14 @@ Version-Datetime: 2026-12-05T18:00:00+08:00
 | 调用者及权限 | 仅管理员；可审核本人提交，须审计（BR-05） |
 | 请求 | `decision` ∈ `APPROVE`／`REJECT`；`REJECT` 时内部 `reason` 必填；有关联反馈的候选可另填可选的 `visibleReasonSummary`，供反馈提交者查看 |
 | 成功响应 | 200 `MaterialManagementView`；通过时 `currentAvailableVersionId` 为新版本，原版本 `SUPERSEDED` |
-| 失败响应 | 403 `REVIEW_FORBIDDEN`；404；409 `REVIEW_ALREADY_DECIDED`、`EXTRACTION_NOT_READY`（附未就绪 `fileId`，D-06）、`VERSION_NOT_PENDING` |
+| 失败响应 | 403 `REVIEW_FORBIDDEN`；404；409 `REVIEW_ALREADY_DECIDED`、`EXTRACTION_NOT_READY`（附未就绪 `fileId`，D-06）、`VERSION_NOT_PENDING`、`CANDIDATE_RESERVED_BY_JOINT_REVIEW`（候选被课程联合审核占用） |
 | 前置与后置 | 前置：版本 `PENDING_REVIEW`；通过还需唯一文件 `extraction_state='READY'` 且提取结果指纹等于送审冻结绑定；驳回只要求 `PENDING_REVIEW` 与理由。后置：通过→版本 `APPROVED_PENDING_PUBLICATION`、写审核记录与审计，当前可用版继续服务；驳回→`REJECTED`、原可用版不变 |
 | 并发与幂等 | 锁资料与版本行；幂等键 `(versionId,decision)`；重复同结果 200 |
 | 事务 | 单个 PostgreSQL 事务完成状态迁移与记录；批准时登记待发布任务及预期/目标源修订，登记失败一并回滚。PG 快照和 ES 投影核验后，另一个 PostgreSQL 事务同时切换版本状态、活动源修订和索引指针。构建失败或重试期间旧版保持可用。驳回不推进修订 |
 | 隐私 | 审核原文与审计仅内部可查；学生仅经 FB-03 读取单独保存的可见摘要 |
 | 测试关联 | TC-10、TC-11、TC-18、TC-19 |
+
+**Q-05 联合审核公开契约（预览实现，待归属人与袁尚峰复核）：** 课程模块通过 `MaterialPorts` 调用资料模块完成联合冻结、批准、驳回、撤回与核验后的统一激活。联合冻结占用资料版本并在独立资料入口（提交、撤回、决定）冲突时返回 409 `CANDIDATE_RESERVED_BY_JOINT_REVIEW`；联合批准与独立批准同样要求提取 `READY` 且指纹一致，但版本保持 `APPROVED_PENDING_PUBLICATION` 等待课程协调事务在双方最新回执均核验后统一切换。联合审核期间失败的候选仍可通过既有发布重试入口登记新尝试。管理端独立资料审核面板与课程联合审核详情都复用 `GET /material-versions/{versionId}/preview?fileId={fileId}` 托管预览待审或冻结原件；联合详情只使用提交时冻结的 `materialVersionId` 与 `materialFileId`。共享资料更新不随课程联合审核，须先按独立流程核验生效。部分失败、撤回、重放和共享判定语义见 [Q-05](../../decisions/questions/Q-05-课程与资料联合审核.md) 待确认项。
 
 ### M-09 撤下申请与影响检查
 

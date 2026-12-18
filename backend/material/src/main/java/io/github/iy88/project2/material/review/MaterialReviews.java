@@ -71,6 +71,7 @@ public class MaterialReviews {
         UUID materialId = versions.materialIdOf(versionId);
         MaterialEntity material = materials.require(materialId, true);
         MaterialVersionEntity version = versions.require(versionId, true);
+        MaterialVersions.requireNotReservedByJointReview(version);
         MaterialReviewEntity existing = reviews.byVersion(versionId).orElse(null);
         if (existing != null) {
             boolean same = existing.decision() == toStored(decision);
@@ -265,6 +266,10 @@ public class MaterialReviews {
             Instant now) {
         if (!verifiedReceipt(receipt, candidate)) {
             return false;
+        }
+        // Joint review candidates switch pointers only in the course publication transaction.
+        if (version.jointReviewRequestId() != null) {
+            return true;
         }
         if (!eligibleForActivation(version)) {
             version.publicationInvalidated();

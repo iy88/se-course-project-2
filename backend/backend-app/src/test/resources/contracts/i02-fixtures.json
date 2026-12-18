@@ -1762,6 +1762,32 @@
           "Location": "https://example.invalid/signed-cover",
           "Cache-Control": "public, max-age=60"
         }
+      },
+      {
+        "method": "POST",
+        "path": "/courses/{courseId}/draft/materials",
+        "status": 201,
+        "request": {
+          "name": "示例资料",
+          "versionNote": "示例",
+          "file": {
+            "fileName": "example.pdf",
+            "mediaType": "application/pdf",
+            "sizeBytes": 12
+          }
+        },
+        "response": {
+          "materialId": "00000000-0000-4000-8000-000000000033",
+          "versionId": "00000000-0000-4000-8000-000000000034",
+          "upload": {
+            "fileId": "00000000-0000-4000-8000-000000000035",
+            "fileName": "example.pdf",
+            "uploadId": "00000000-0000-4000-8000-000000000036",
+            "putUrl": "https://example.invalid/object",
+            "requiredHeaders": {},
+            "expiresAt": "2026-12-11T04:00:00Z"
+          }
+        }
       }
     ]
   },

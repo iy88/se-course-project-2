@@ -17,6 +17,7 @@ public class CourseReviewService extends CourseSupport {
     private final PublicationPort publications;
     private final CourseIndexOutbox indexOutbox;
     private final CourseMaintenanceWorkflow maintenanceWorkflow;
+    private final CourseJointReviewSupport joint;
 
     public CourseReviewService(CourseRepository repo, CourseAccountNames accountNames, MaterialPorts materials,
             PublicationPort publications, CourseIndexOutbox indexOutbox,
@@ -25,6 +26,7 @@ public class CourseReviewService extends CourseSupport {
         this.publications = publications;
         this.indexOutbox = indexOutbox;
         this.maintenanceWorkflow = maintenanceWorkflow;
+        this.joint = new CourseJointReviewSupport(repo, accountNames, materials);
     }
 
     public record Submission(String type, long draftRevision, String note) { }
@@ -62,9 +64,12 @@ public class CourseReviewService extends CourseSupport {
                     Map.of("requestId", existing.id));
         });
         Instant now = Instant.now();
-        CourseContentEntity candidate = freezeCandidate(courseId, draft(courseId), course.draftRevision, now);
+        UUID requestId = UUID.randomUUID();
+        CourseContentEntity draftContent = draft(courseId);
+        List<CourseReviewMaterialEntity> attachments = joint.freezeMaterials(actor, requestId, draftContent, now);
+        CourseContentEntity candidate = freezeCandidate(courseId, draftContent, course.draftRevision, now);
         CourseReviewRequestEntity request = new CourseReviewRequestEntity();
-        request.id = UUID.randomUUID();
+        request.id = requestId;
         request.courseId = courseId;
         request.type = type;
         request.status = OPEN;
@@ -75,6 +80,9 @@ public class CourseReviewService extends CourseSupport {
         request.submittedAt = now;
         request.candidateContentId = candidate.id;
         repo.persist(request);
+        for (CourseReviewMaterialEntity attachment : attachments) {
+            repo.persist(attachment);
+        }
         try {
             repo.flush();
         } catch (jakarta.persistence.PersistenceException failure) {
@@ -131,6 +139,16 @@ public class CourseReviewService extends CourseSupport {
         if (!OPEN.equals(request.status)) {
             throw CourseFailure.conflict("REVIEW_REQUEST_CLOSED", "The review request is already closed.");
         }
+        if (!"OFFLINE".equals(request.type) && input.targetRevision() != null
+                && input.targetRevision() != request.targetRevision) {
+            throw CourseFailure.conflict("DRAFT_REVISION_STALE", "The review target changed after submission.",
+                    Map.of("draftRevision", request.targetRevision));
+        }
+        List<CourseReviewMaterialEntity> attachments = attachments(request.id);
+        if (!"OFFLINE".equals(request.type) && !attachments.isEmpty()) {
+            materials.approveJointMaterials(request.id, CourseJointReviewSupport.refs(attachments),
+                    actor.accountId(), actor.role(), Instant.now());
+        }
         CourseEntity course = repo.course(request.courseId, true).orElseThrow(() ->
                 CourseFailure.notFound("COURSE_NOT_FOUND", "Course not found."));
         if ("OFFLINE".equals(request.type)) {
@@ -152,8 +170,14 @@ public class CourseReviewService extends CourseSupport {
         if (!OPEN.equals(request.status)) {
             throw CourseFailure.conflict("REVIEW_REQUEST_CLOSED", "The review request is already closed.");
         }
+        Instant now = Instant.now();
+        List<CourseReviewMaterialEntity> attachments = attachments(request.id);
+        if (!attachments.isEmpty()) {
+            materials.withdrawJointMaterials(request.id, CourseJointReviewSupport.refs(attachments),
+                    "课程联合审核申请已撤回。", now);
+        }
         request.status = "WITHDRAWN";
-        request.decidedAt = Instant.now();
+        request.decidedAt = now;
         repo.flush();
         return view(request, List.of());
     }
@@ -181,7 +205,9 @@ public class CourseReviewService extends CourseSupport {
                 CourseFailure.notFound("REVIEW_REQUEST_NOT_FOUND", "Review request not found."));
         CourseViews.FrozenCandidate candidate = null;
         CourseViews.TaxonomyView taxonomy = null;
+        List<CourseReviewMaterialEntity> attachments = attachments(requestId);
         List<CourseViews.Precheck> prechecks = publicationPrechecks(request);
+        prechecks.addAll(joint.jointPrechecks(request, attachments));
         if (!"OFFLINE".equals(request.type)) {
             CourseContentEntity content = requireFrozenCandidate(request);
             candidate = new CourseViews.FrozenCandidate(frozenContent(content), snapshotBindingViews(content.id, null));
@@ -191,7 +217,8 @@ public class CourseReviewService extends CourseSupport {
         }
         CourseViews.SnapshotDetails previous = repo.latestSnapshot(request.courseId)
                 .map(snapshot -> snapshotDetails(snapshot.id, snapshot.courseId)).orElse(null);
-        return new CourseViews.FrozenReviewDetails(view(request, prechecks), candidate, previous, taxonomy);
+        return new CourseViews.FrozenReviewDetails(view(request, prechecks), candidate, previous, taxonomy,
+                joint.attachedMaterials(requestId, attachments));
     }
 
     @Transactional(readOnly = true)
@@ -459,6 +486,11 @@ public class CourseReviewService extends CourseSupport {
                     "The modification requirement is required.");
         }
         Instant now = Instant.now();
+        List<CourseReviewMaterialEntity> attachments = attachments(request.id);
+        if (!attachments.isEmpty()) {
+            materials.rejectJointMaterials(request.id, CourseJointReviewSupport.refs(attachments),
+                    actor.accountId(), actor.role(), input.reason().trim(), now);
+        }
         request.status = "REJECTED";
         request.reason = input.reason().trim();
         request.reviewerId = actor.accountId();
@@ -549,10 +581,17 @@ public class CourseReviewService extends CourseSupport {
     private CourseViews.ReviewRequestView view(CourseReviewRequestEntity request, List<CourseViews.Precheck> prechecks,
             String courseName) {
         UUID maintenanceItemId = repo.maintenanceItemByRequest(request.id).map(item -> item.id).orElse(null);
+        List<CourseReviewMaterialEntity> attachments = attachments(request.id);
         return new CourseViews.ReviewRequestView(request.id, request.courseId, courseName, request.type, request.status,
                 request.targetRevision, account(request.applicantId), account(request.reviewerId), request.reason,
                 request.requireModification, request.modificationRequirement, maintenanceItemId, request.submittedAt,
-                request.decidedAt, request.publicationContentId, request.snapshotId, prechecks);
+                request.decidedAt, request.publicationContentId, request.snapshotId, prechecks, !attachments.isEmpty(),
+                joint.publicationProgress(request, attachments));
+    }
+
+    private List<CourseReviewMaterialEntity> attachments(UUID requestId) {
+        List<CourseReviewMaterialEntity> rows = repo.reviewMaterials(requestId);
+        return rows == null ? List.of() : rows;
     }
 
     private CourseViews.SnapshotDetails snapshotDetails(UUID snapshotId, UUID courseId) {
