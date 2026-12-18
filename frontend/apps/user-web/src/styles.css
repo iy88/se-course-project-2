@@ -497,6 +497,9 @@ a {
 .tab-button.is-active {
   color: var(--brand-strong);
   border-bottom-color: var(--brand);
+  background: var(--brand-50);
+  border-radius: 8px 8px 0 0;
+  font-weight: 700;
 }
 
 .draft-editor {

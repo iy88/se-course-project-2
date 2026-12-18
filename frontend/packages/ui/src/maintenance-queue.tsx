@@ -112,11 +112,24 @@ function QueueRefreshButton({
   return (
     <button
       type="button"
-      className="button button-secondary button-sm"
+      className="button button-secondary icon-button"
+      aria-label="刷新"
+      title="刷新"
+      aria-busy={refreshing || undefined}
       disabled={refreshing}
       onClick={onRefresh}
     >
-      {refreshing ? "正在刷新…" : "刷新"}
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M20 11a8.1 8.1 0 0 0-15.5-3M4 4v4h4M4 13a8.1 8.1 0 0 0 15.5 3M20 20v-4h-4" />
+      </svg>
     </button>
   );
 }
