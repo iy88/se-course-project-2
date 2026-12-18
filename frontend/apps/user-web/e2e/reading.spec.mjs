@@ -105,6 +105,45 @@ test("course home renders the outline and intro, and the narrow outline is a dra
   expect(reading.visitCalls.length).toBe(1);
 });
 
+async function expectSectionMaterialReferences(page, reading) {
+  const image = page.locator(`[data-reference-id="${imageReferenceId}"] img`);
+  await expect(image).toHaveAttribute(
+    "src",
+    new RegExp(
+      `/api/v1/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.concept}/references/${imageReferenceId}/open\\?contentId=${READING_IDS.contentId}&visitId=`,
+      "u",
+    ),
+  );
+  await expect
+    .poll(
+      () =>
+        reading.materialOpenRequests.filter((row) => row.referenceId === imageReferenceId).length,
+    )
+    .toBe(1);
+  const firstOpen = reading.materialOpenRequests.find(
+    (row) => row.referenceId === imageReferenceId,
+  );
+  expect(firstOpen.courseId).toBe(READING_IDS.courseId);
+  expect(firstOpen.sectionId).toBe(READING_IDS.sections.concept);
+  expect(firstOpen.contentId).toBe(READING_IDS.contentId);
+  expect(firstOpen.visitId).toMatch(/^[a-f0-9-]{36}$/u);
+
+  await expect(
+    page.locator(`[data-reference-id="${downloadReferenceId}"] .reading-reference-label`),
+  ).toHaveText("模拟观测数据");
+  const download = page.getByRole("link", { name: "打开资料（下载）" });
+  await expect(download).toHaveAttribute(
+    "href",
+    new RegExp(
+      `/api/v1/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.concept}/references/${downloadReferenceId}/open\\?contentId=${READING_IDS.contentId}&visitId=`,
+      "u",
+    ),
+  );
+  expect(reading.materialOpenRequests.some((row) => row.referenceId === downloadReferenceId)).toBe(
+    false,
+  );
+}
+
 test("a section opens directly and moves to the next and previous section", async ({ page }) => {
   const { reading } = await startReading(page);
   await page.goto(sectionPath(READING_IDS.sections.concept));
@@ -158,42 +197,7 @@ test("a section opens directly and moves to the next and previous section", asyn
     '::material{ref="eeeeeeee-eeee-4eee-8eee-000000000001"}',
   );
 
-  const image = page.locator(`[data-reference-id="${imageReferenceId}"] img`);
-  await expect(image).toHaveAttribute(
-    "src",
-    new RegExp(
-      `/api/v1/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.concept}/references/${imageReferenceId}/open\\?contentId=${READING_IDS.contentId}&visitId=`,
-      "u",
-    ),
-  );
-  await expect
-    .poll(
-      () =>
-        reading.materialOpenRequests.filter((row) => row.referenceId === imageReferenceId).length,
-    )
-    .toBe(1);
-  const firstOpen = reading.materialOpenRequests.find(
-    (row) => row.referenceId === imageReferenceId,
-  );
-  expect(firstOpen.courseId).toBe(READING_IDS.courseId);
-  expect(firstOpen.sectionId).toBe(READING_IDS.sections.concept);
-  expect(firstOpen.contentId).toBe(READING_IDS.contentId);
-  expect(firstOpen.visitId).toMatch(/^[a-f0-9-]{36}$/u);
-
-  await expect(
-    page.locator(`[data-reference-id="${downloadReferenceId}"] .reading-reference-label`),
-  ).toHaveText("模拟观测数据");
-  const download = page.getByRole("link", { name: "打开资料（下载）" });
-  await expect(download).toHaveAttribute(
-    "href",
-    new RegExp(
-      `/api/v1/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.concept}/references/${downloadReferenceId}/open\\?contentId=${READING_IDS.contentId}&visitId=`,
-      "u",
-    ),
-  );
-  expect(reading.materialOpenRequests.some((row) => row.referenceId === downloadReferenceId)).toBe(
-    false,
-  );
+  await expectSectionMaterialReferences(page, reading);
 
   await page.getByRole("link", { name: /下一节：2\.1 跨章进阶/u }).click();
   await expect(page).toHaveURL(new RegExp(`/sections/${READING_IDS.sections.advanced}$`, "u"));
