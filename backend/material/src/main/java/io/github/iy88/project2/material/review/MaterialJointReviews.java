@@ -374,6 +374,7 @@ public class MaterialJointReviews {
         Set<UUID> materialIds = new TreeSet<>(jointMaterialIds);
         materialIds.addAll(additionalMaterialIds);
         List<MaterialEntity> lockedMaterials = materials.lockByIds(List.copyOf(materialIds));
+        materials.refreshLocked(lockedMaterials);
         Map<UUID, MaterialEntity> byMaterial = new HashMap<>();
         for (MaterialEntity material : lockedMaterials) {
             byMaterial.put(material.id(), material);

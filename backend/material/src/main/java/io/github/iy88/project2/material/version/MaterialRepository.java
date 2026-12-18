@@ -20,8 +20,12 @@ public class MaterialRepository {
     }
 
     public Optional<MaterialEntity> find(UUID id, boolean lock) {
-        return Optional.ofNullable(em.find(MaterialEntity.class, id,
-                lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
+        MaterialEntity material = em.find(MaterialEntity.class, id,
+                lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE);
+        if (material != null && lock) {
+            em.refresh(material, LockModeType.PESSIMISTIC_WRITE);
+        }
+        return Optional.ofNullable(material);
     }
 
     public MaterialEntity require(UUID id, boolean lock) {
@@ -80,5 +84,12 @@ public class MaterialRepository {
                 .setParameter("ids", ids)
                 .setLockMode(LockModeType.PESSIMISTIC_WRITE)
                 .getResultList();
+    }
+
+    /** Reloads rows already locked by {@link #lockByIds(List)} so stale managed state is not reused. */
+    public void refreshLocked(List<MaterialEntity> locked) {
+        for (MaterialEntity material : locked) {
+            em.refresh(material, LockModeType.PESSIMISTIC_WRITE);
+        }
     }
 }

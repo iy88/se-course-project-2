@@ -102,7 +102,9 @@ class MaterialRepositoryTest {
         stubQuery(List.of(version), null);
         assertTrue(repository.find(id, false).isEmpty());
         when(em.find(MaterialVersionEntity.class, id, LockModeType.NONE)).thenReturn(version);
+        when(em.find(MaterialVersionEntity.class, id, LockModeType.PESSIMISTIC_WRITE)).thenReturn(version);
         assertEquals(version, repository.require(id, false));
+        assertEquals(version, repository.find(id, true).orElseThrow());
         assertEquals(List.of(version), repository.byMaterial(id));
         assertEquals(version, repository.available(id, true).orElseThrow());
         assertEquals(version, repository.candidate(id, true).orElseThrow());
@@ -115,7 +117,7 @@ class MaterialRepositoryTest {
         assertEquals(List.of(), repository.availableByMaterialIds(List.of()));
         assertEquals(List.of(version), repository.availableByMaterialIds(List.of(id)));
         assertEquals(List.of(version), repository.lockAvailableByMaterialIds(List.of(id)));
-        verify(em, never()).refresh(any(), any(LockModeType.class));
+        verify(em, org.mockito.Mockito.times(3)).refresh(version, LockModeType.PESSIMISTIC_WRITE);
         assertEquals(List.of(), repository.lockAvailableByMaterialIds(List.of()));
     }
 
@@ -145,8 +147,10 @@ class MaterialRepositoryTest {
         MaterialEntity material = new MaterialEntity(id, "Notes", id, NOW);
         when(em.find(MaterialFileEntity.class, id, LockModeType.NONE)).thenReturn(file);
         when(em.find(MaterialEntity.class, id, LockModeType.NONE)).thenReturn(material);
+        when(em.find(MaterialEntity.class, id, LockModeType.PESSIMISTIC_WRITE)).thenReturn(material);
         assertEquals(file, files.require(id, false));
         assertEquals(material, materials.require(id, false));
+        assertEquals(material, materials.find(id, true).orElseThrow());
         assertTrue(files.find(UUID.randomUUID(), false).isEmpty());
         assertTrue(materials.find(UUID.randomUUID(), false).isEmpty());
         files.persist(file);
@@ -171,7 +175,8 @@ class MaterialRepositoryTest {
         assertEquals(List.of(), materials.lockByIds(List.of()));
         stubQuery(List.of(material), null);
         assertEquals(List.of(material), materials.lockByIds(List.of(id)));
-        verify(em, never()).refresh(any(), any(LockModeType.class));
+        materials.refreshLocked(List.of(material));
+        verify(em, org.mockito.Mockito.times(2)).refresh(material, LockModeType.PESSIMISTIC_WRITE);
     }
 
     @Test

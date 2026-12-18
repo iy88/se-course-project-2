@@ -245,6 +245,9 @@ public class CourseReviewService extends CourseSupport {
         }
         CoursePublicationEntity publication = repo.publication(contentId).orElseThrow(() ->
                 CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
+        CourseEntity course = repo.course(publication.courseId, true).orElseThrow(() ->
+                CourseFailure.notFound("COURSE_NOT_FOUND", "Course not found."));
+        repo.refreshPublication(publication);
         if ("SUPERSEDED".equals(publication.status)) {
             throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The candidate is superseded.");
         }
@@ -252,8 +255,6 @@ public class CourseReviewService extends CourseSupport {
             throw CourseFailure.conflict("CANDIDATE_INVALIDATED",
                     "The candidate failed a business check and requires resubmission.");
         }
-        CourseEntity course = repo.course(publication.courseId, true).orElseThrow(() ->
-                CourseFailure.notFound("COURSE_NOT_FOUND", "Course not found."));
         if (course.publicationEpoch != publication.publicationEpoch) {
             throw CourseFailure.conflict("CANDIDATE_SUPERSEDED", "The candidate is no longer current.");
         }

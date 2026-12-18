@@ -21,8 +21,12 @@ public class MaterialVersionRepository {
     }
 
     public Optional<MaterialVersionEntity> find(UUID id, boolean lock) {
-        return Optional.ofNullable(em.find(MaterialVersionEntity.class, id,
-                lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
+        MaterialVersionEntity version = em.find(MaterialVersionEntity.class, id,
+                lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE);
+        if (version != null && lock) {
+            em.refresh(version, LockModeType.PESSIMISTIC_WRITE);
+        }
+        return Optional.ofNullable(version);
     }
 
     public MaterialVersionEntity require(UUID id, boolean lock) {
@@ -71,18 +75,22 @@ public class MaterialVersionRepository {
     }
 
     public Optional<MaterialVersionEntity> available(UUID materialId, boolean lock) {
-        return em.createQuery("""
+        List<MaterialVersionEntity> rows = em.createQuery("""
                 FROM MaterialVersionEntity v
                 WHERE v.materialId = :materialId AND v.versionStatus = :status
                 """, MaterialVersionEntity.class)
                 .setParameter("materialId", materialId)
                 .setParameter("status", MaterialVersionStatus.AVAILABLE)
                 .setLockMode(lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE)
-                .getResultList().stream().findFirst();
+                .getResultList();
+        if (lock) {
+            rows.forEach(row -> em.refresh(row, LockModeType.PESSIMISTIC_WRITE));
+        }
+        return rows.stream().findFirst();
     }
 
     public Optional<MaterialVersionEntity> candidate(UUID materialId, boolean lock) {
-        return em.createQuery("""
+        List<MaterialVersionEntity> rows = em.createQuery("""
                 FROM MaterialVersionEntity v
                 WHERE v.materialId = :materialId
                   AND v.versionStatus IN :statuses
@@ -92,7 +100,11 @@ public class MaterialVersionRepository {
                         MaterialVersionStatus.APPROVED_PENDING_PUBLICATION,
                         MaterialVersionStatus.PUBLICATION_FAILED))
                 .setLockMode(lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE)
-                .getResultList().stream().findFirst();
+                .getResultList();
+        if (lock) {
+            rows.forEach(row -> em.refresh(row, LockModeType.PESSIMISTIC_WRITE));
+        }
+        return rows.stream().findFirst();
     }
 
     public Optional<MaterialVersionEntity> editing(UUID materialId) {

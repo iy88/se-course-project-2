@@ -30,8 +30,13 @@ class CourseRepository extends CourseCatalogRepository {
     }
 
     Optional<CourseEntity> course(UUID id, boolean lock) {
-        return Optional.ofNullable(em.find(CourseEntity.class, id,
-                lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
+        CourseEntity course = em.find(CourseEntity.class, id,
+                lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE);
+        if (course != null && lock) {
+            // A managed entity may predate the lock wait; reload the committed row under the lock.
+            em.refresh(course, LockModeType.PESSIMISTIC_WRITE);
+        }
+        return Optional.ofNullable(course);
     }
 
     Map<UUID, String> courseNames(Collection<UUID> ids) {
@@ -479,6 +484,11 @@ class CourseRepository extends CourseCatalogRepository {
 
     Optional<CoursePublicationEntity> publication(UUID contentId) {
         return Optional.ofNullable(em.find(CoursePublicationEntity.class, contentId));
+    }
+
+    /** Reloads the publication after all earlier locks are held so stale managed state is never used. */
+    void refreshPublication(CoursePublicationEntity publication) {
+        em.refresh(publication, LockModeType.PESSIMISTIC_WRITE);
     }
 
     List<CoursePublicationEntity> publications(UUID courseId) {

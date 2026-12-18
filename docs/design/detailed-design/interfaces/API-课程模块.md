@@ -77,7 +77,7 @@ C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合�
 
 课程草稿读写与审核视图须携带主分类、标签集合及新建／改名提案，统一用 `draftRevision` 控制；现有审核决定与发布就绪状态分开，详见[分类和标签审核](../key-designs/课程分类与公开发现.md#创建编辑与送审)。手动或级联下线仍立即取消可见性，并在同一事务推进课程发布代、作废待发布候选；不等待索引清理。见[下线与待发布候选的并发](../key-designs/课程与关联资料混合检索.md#下线与待发布候选的并发)。
 
-Q-05 预览实现：`GET /admin/course-review-requests/{requestId}` 返回 `attachedMaterials[]`（冻结的 `materialVersionId`、`materialFileId` 与 `previewPath`），管理端复用 `GET /material-versions/{versionId}/preview?fileId={fileId}` 校验并预览原件；列表与详情分别返回审核结果和 `publicationProgress`。联合通过后索引与 Embedding 异步执行，课程与资料双方最新回执均核验后才在同一发布事务切换公开指针；部分失败、撤回与重放规则仍待 [Q-05](../../decisions/questions/Q-05-课程与资料联合审核.md) 归属人确认。
+Q-05：`GET /admin/course-review-requests/{requestId}` 返回 `attachedMaterials[]`（冻结的 `materialVersionId`、`materialFileId` 与 `previewPath`），管理端复用 `GET /material-versions/{versionId}/preview?fileId={fileId}` 校验并预览原件；列表与详情分别返回审核结果和 `publicationProgress`。联合通过后索引与 Embedding 异步执行，课程与资料双方最新回执均核验后才在同一发布事务切换公开指针；部分失败、撤回与重放遵循 [Q-05](../../decisions/questions/Q-05-课程与资料联合审核.md)。
 
 C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料嵌入设计](../key-designs/课程节正文编辑与资料嵌入.md)扩展。正文读取与 TOC 分开，TOC 不回正文；节正文和引用统一按草稿修订保存，正式资料引用使用鉴权后跳转至 OSS 短签的读取入口。端点与字段的线格式在 OpenAPI 契约中单独落定。
 

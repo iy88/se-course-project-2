@@ -105,7 +105,7 @@ Version-Datetime: 2026-12-18T17:40:00+08:00
 | 隐私 | 审核原文与审计仅内部可查；学生仅经 FB-03 读取单独保存的可见摘要 |
 | 测试关联 | TC-10、TC-11、TC-18、TC-19 |
 
-**Q-05 联合审核公开契约（预览实现，待归属人与袁尚峰复核）：** 课程模块通过 `MaterialPorts` 调用资料模块完成联合冻结、批准、驳回、撤回与核验后的统一激活。联合冻结占用资料版本并在独立资料入口（提交、撤回、决定）冲突时返回 409 `CANDIDATE_RESERVED_BY_JOINT_REVIEW`；联合批准与独立批准同样要求提取 `READY` 且指纹一致，但版本保持 `APPROVED_PENDING_PUBLICATION` 等待课程协调事务在双方最新回执均核验后统一切换。联合审核期间失败的候选仍可通过既有发布重试入口登记新尝试。管理端独立资料审核面板与课程联合审核详情都复用 `GET /material-versions/{versionId}/preview?fileId={fileId}` 托管预览待审或冻结原件；联合详情只使用提交时冻结的 `materialVersionId` 与 `materialFileId`。共享资料更新不随课程联合审核，须先按独立流程核验生效。部分失败、撤回、重放和共享判定语义见 [Q-05](../../decisions/questions/Q-05-课程与资料联合审核.md) 待确认项。
+**Q-05 联合审核公开契约（组长已确认）：** 课程模块通过 `MaterialPorts` 调用资料模块完成联合冻结、批准、驳回、撤回与核验后的统一激活。联合冻结占用资料版本并在独立资料入口（提交、撤回、决定）冲突时返回 409 `CANDIDATE_RESERVED_BY_JOINT_REVIEW`；联合批准与独立批准同样要求提取 `READY` 且指纹一致，但版本保持 `APPROVED_PENDING_PUBLICATION` 等待课程协调事务在双方最新回执均核验后统一切换。联合审核期间失败的候选仍可通过既有发布重试入口登记新尝试。管理端独立资料审核面板与课程联合审核详情都复用 `GET /material-versions/{versionId}/preview?fileId={fileId}` 托管预览待审或冻结原件；联合详情只使用提交时冻结的 `materialVersionId` 与 `materialFileId`。共享资料更新不随课程联合审核，须先按独立流程核验生效。部分失败、撤回、重放和共享判定语义见 [Q-05](../../decisions/questions/Q-05-课程与资料联合审核.md) 的确认规则。
 
 ### M-09 撤下申请与影响检查
 
