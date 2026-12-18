@@ -199,7 +199,8 @@ public final class CourseSearchService {
         List<UUID> materialIds = candidates.stream().map(SearchCandidate::evidence)
                 .filter(Objects::nonNull).map(PathCandidate::materialId).filter(Objects::nonNull).distinct()
                 .toList();
-        CoursePorts.ActiveProjection current = activeProjection(courseIds, materialIds);
+        // Filtering by material would also discard courses matched only by title or outline.
+        CoursePorts.ActiveProjection current = activeProjection(courseIds, List.of());
         Map<UUID, CoursePorts.ActiveCourse> active = new HashMap<>();
         for (CoursePorts.ActiveCourse course : current.courses()) {
             active.put(course.courseId(), course);

@@ -139,7 +139,9 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
                     java.nio.charset.StandardCharsets.UTF_8)), block.fileId(), block.ordinal(), block.unitRef(),
                     block.text()));
         }
-        return new FrozenMaterial(active(material, version, file), extraction.attempt(), extraction.contentHash(),
+        var source = new ActiveMaterial(material.id(), version.id(), material.sourceRevision(),
+                execution.candidate().publicationEpoch(), frozenFingerprint, material.name());
+        return new FrozenMaterial(source, extraction.attempt(), extraction.contentHash(),
                 result);
     }
 

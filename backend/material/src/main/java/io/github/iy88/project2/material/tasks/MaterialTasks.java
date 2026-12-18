@@ -82,9 +82,12 @@ public class MaterialTasks {
                 "Index publication is temporarily unavailable."));
         IndexMessageCodec.RoutedPayload routed = INDEX_CODEC.encode(intent);
         PublicationPort.Candidate candidate = intent.candidate();
+        // Extraction already uses the version ID on the same exchange and dispatch number.
+        UUID taskId = UUID.nameUUIDFromBytes((INDEX_WRITE_TYPE + ":" + candidate.candidateId())
+                .getBytes(StandardCharsets.UTF_8));
         var envelope = new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.TASK,
                 IndexMessageCodec.SCHEMA_VERSION, PRODUCER, INDEX_WRITE_TYPE, candidate.subjectId(),
-                candidate.publicationEpoch(), candidate.candidateId(), IndexMessageCodec.DESTINATION,
+                candidate.publicationEpoch(), taskId, IndexMessageCodec.DESTINATION,
                 routed.routingKey(), 1, routed.payloadRef(), null, null);
         store.persist(new MessageIntent(envelope,
                 digest(routed.routingKey() + ":" + routed.payloadRef()), when));

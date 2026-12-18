@@ -2,6 +2,8 @@
 
 清单从[仓库 OpenAPI](../../../../backend/backend-app/src/main/resources/static/openapi.json)提取 I02 操作及与 PR 基准 `084380c` 相比新增或变更的操作。表中的 `session` 是登录会话，`entry` 是入口会话。两者只表示认证要求，管理员、教师资格、对象归属和来源可见性仍需单独核对。HTTP 状态列来自接口契约。
 
+交接说明：维护事项和纠错反馈的处理人头像接口已移除，发布验收不再单独请求这两个接口。下表按当前 OpenAPI 核对了 80 项操作。
+
 ## 验收记录要求
 
 - 读取操作使用有权限和无权限身份分别发送。记录候选、身份、HTTP 状态和返回范围，包含缺失会话、对象不存在或不可见、非法参数和依赖失败等适用分支。
@@ -29,8 +31,6 @@
 | `GET /maintenance-items/{itemId}/history` | `listCourseMaintenanceHistory` | session | 200, 400, 401, 403, 404, 503 | I02 基线 |
 | `GET /courses/{courseId}/snapshots` | `listCourseSnapshots` | session | 200, 400, 401, 403, 404, 503 | I02 基线 |
 | `GET /courses/{courseId}/snapshots/{snapshotId}` | `getCourseSnapshot` | session | 200, 400, 401, 403, 404, 503 | I02 基线 |
-| `GET /maintenance-items/{itemId}/assignee/avatar` | `getMaintenanceAssigneeAvatar` | session | 200, 400, 401, 403, 404, 503 | I02 基线 |
-| `GET /feedbacks/{feedbackId}/assignee/avatar` | `getFeedbackAssigneeAvatar` | session | 200, 400, 401, 403, 404, 503 | I02 基线 |
 | `GET /courses/{courseId}/draft/taxonomy` | `getCourseDraftTaxonomy` | session | 200, 400, 401, 403, 404, 503 | I02 基线 |
 | `PUT /courses/{courseId}/draft/taxonomy` | `saveCourseDraftTaxonomy` | session | 200, 400, 401, 403, 404, 409, 503 | I02 基线 |
 | `GET /course-taxonomy` | `listCourseTaxonomy` | session | 200, 400, 401, 403, 404, 503 | I02 基线 |

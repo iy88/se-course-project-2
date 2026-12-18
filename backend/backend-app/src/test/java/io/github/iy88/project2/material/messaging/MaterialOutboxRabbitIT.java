@@ -132,7 +132,7 @@ class MaterialOutboxRabbitIT {
                 UUID extract = UUID.randomUUID();
                 UUID cleanup = UUID.randomUUID();
                 UUID material = UUID.randomUUID();
-                UUID version = UUID.randomUUID();
+                UUID version = extract;
                 var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material, version, 2,
                         "fp-index");
                 var intent = new PublicationPort.Intent(candidate, null, 1L, "fp-index");

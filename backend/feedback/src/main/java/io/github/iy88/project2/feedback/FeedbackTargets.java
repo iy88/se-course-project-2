@@ -29,7 +29,8 @@ class FeedbackTargets {
 
     FeedbackPorts.Evidence resolve(UUID actorId, FeedbackType type, UUID targetId, UUID courseId, UUID contentId,
             List<FeedbackPorts.RelatedMaterial> requestedMaterials) {
-        var requested = new FeedbackPorts.Target(type.targetType(), targetId, courseId, contentId);
+        UUID course = type == FeedbackType.COURSE_METADATA ? targetId : courseId;
+        var requested = new FeedbackPorts.Target(type.targetType(), targetId, course, contentId);
         FeedbackPorts.Evidence resolved;
         try {
             resolved = evidence.resolve(new CoursePorts.Subject(actorId), requested,

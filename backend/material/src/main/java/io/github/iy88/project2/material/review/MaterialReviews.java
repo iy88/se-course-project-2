@@ -86,13 +86,11 @@ public class MaterialReviews {
         if (stored == MaterialReviewDecision.REJECTED && (reason == null || reason.isBlank())) {
             throw new MaterialFailure(400, "INVALID_REQUEST", "A rejection reason is required.");
         }
-        if (stored == MaterialReviewDecision.APPROVED) {
-            requireReadyExtraction(version);
-        }
+        String digest = stored == MaterialReviewDecision.APPROVED ? requireReadyExtraction(version) : null;
         reviews.persist(new MaterialReviewEntity(UUID.randomUUID(), versionId, stored, reason, visibleReasonSummary,
                 reviewerId, reviewerRole, now));
         if (stored == MaterialReviewDecision.APPROVED) {
-            version.approve();
+            version.approve(digest);
             enqueueIndexWrite(material, version, now);
         } else {
             version.reject();
@@ -100,7 +98,7 @@ public class MaterialReviews {
         return materialVersions.management(reviewerId, true, material.id());
     }
 
-    private void requireReadyExtraction(MaterialVersionEntity version) {
+    private String requireReadyExtraction(MaterialVersionEntity version) {
         MaterialFileEntity file = files.active(version.id(), false)
                 .orElseThrow(() -> MaterialFailure.conflict("EXTRACTION_NOT_READY", "The file is not ready."));
         if (file.uploadState() != MaterialUploadState.CONFIRMED) {
@@ -112,6 +110,7 @@ public class MaterialReviews {
             throw MaterialFailure.conflict("EXTRACTION_NOT_READY",
                     "Extraction must finish for the submitted file before approval.");
         }
+        return extraction.contentHash();
     }
 
     private void enqueueIndexWrite(MaterialEntity material, MaterialVersionEntity version, Instant now) {
@@ -121,7 +120,7 @@ public class MaterialReviews {
         }
         long sourceRevision = material.sourceRevision();
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(), version.id(),
-                sourceRevision + 1, fingerprint);
+                sourceRevision + 1, version.indexInputDigest());
         tasks.indexWrite(new PublicationPort.Intent(candidate, null, sourceRevision, fingerprint), now);
     }
 
@@ -131,14 +130,14 @@ public class MaterialReviews {
         MaterialEntity material = materials.require(materialId, true);
         MaterialVersionEntity version = versions.require(versionId, true);
         requireRetryableStatus(version);
-        String fingerprint = requireFingerprint(version);
+        requireFingerprint(version);
         if (!eligibleForActivation(version)) {
             throw MaterialFailure.conflict("CANDIDATE_INVALIDATED",
                     "The candidate failed a business check and requires resubmission.");
         }
         long publicationEpoch = material.sourceRevision() + 1;
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(), version.id(),
-                publicationEpoch, fingerprint);
+                publicationEpoch, version.indexInputDigest());
         PublicationPort.ExecutionKey key = publications.requestRetry(candidate,
                 idempotencyKey == null || idempotencyKey.isBlank()
                         ? UUID.randomUUID().toString() : idempotencyKey);
@@ -164,13 +163,12 @@ public class MaterialReviews {
         }
     }
 
-    private static String requireFingerprint(MaterialVersionEntity version) {
+    private static void requireFingerprint(MaterialVersionEntity version) {
         String fingerprint = version.fileSetFingerprint();
         if (fingerprint == null || fingerprint.isBlank()) {
             throw MaterialFailure.conflict("CANDIDATE_INVALIDATED",
                     "The candidate failed a business check and requires resubmission.");
         }
-        return fingerprint;
     }
 
     /** Lists pending approved candidates without preloading managed entities into the sweep transactions. */
@@ -219,17 +217,17 @@ public class MaterialReviews {
         if (!pendingApproval(material, version)) {
             return false;
         }
-        String fingerprint = requireFingerprint(version);
+        requireFingerprint(version);
         long publicationEpoch = material.sourceRevision() + 1;
         if (expectedCandidate != null
                 && (!expectedCandidate.subjectId().equals(material.id())
                         || expectedCandidate.publicationEpoch() != publicationEpoch
-                        || !fingerprint.equals(expectedCandidate.inputDigest()))) {
+                        || !version.indexInputDigest().equals(expectedCandidate.inputDigest()))) {
             return false;
         }
         var candidate = expectedCandidate != null ? expectedCandidate
                 : new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(), version.id(),
-                        publicationEpoch, fingerprint);
+                        publicationEpoch, version.indexInputDigest());
         PublicationPort.Receipt receipt = expectedAttempt == null
                 ? publications.lockLatestReceipt(candidate).orElse(null)
                 : publications.lockCurrentReceipt(new PublicationPort.ExecutionKey(candidate, expectedAttempt))
@@ -327,9 +325,9 @@ public class MaterialReviews {
         if (publishedVersion.status() != MaterialVersionStatus.AVAILABLE) {
             return;
         }
-        String fingerprint = requireFingerprint(publishedVersion);
+        requireFingerprint(publishedVersion);
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(),
-                publishedVersion.id(), publishedEpoch, fingerprint);
+                publishedVersion.id(), publishedEpoch, publishedVersion.indexInputDigest());
         port.lockLatestReceipt(candidate).ifPresent(receipt -> enqueueIndexCleanup(candidate, receipt, now));
     }
 

@@ -114,7 +114,7 @@ class MaterialPublishingTest {
         assertEquals(MATERIAL, intent.candidate().subjectId());
         assertEquals(VERSION, intent.candidate().candidateId());
         assertEquals(1, intent.candidate().publicationEpoch());
-        assertEquals("fp", intent.candidate().inputDigest());
+        assertEquals("hash", intent.candidate().inputDigest());
         assertEquals(0L, intent.sourceRevision());
         assertEquals("fp", intent.fileSetFingerprint());
         verify(publications, never()).register(any());

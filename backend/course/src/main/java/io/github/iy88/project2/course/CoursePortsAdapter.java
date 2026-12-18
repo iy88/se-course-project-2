@@ -339,9 +339,8 @@ public class CoursePortsAdapter extends CourseSupport
     public Evidence resolve(Subject actor, Target target, List<RelatedMaterial> requestedMaterials) {
         CourseEntity course = requireFeedbackCourse(target);
         CourseContentEntity content = requireFeedbackContent(course, target);
-        Map<UUID, List<RelatedMaterial>> related = new HashMap<>();
         Set<UUID> authorized = new HashSet<>();
-        String label = resolveTargetLabel(content, target, related, authorized);
+        String label = resolveTargetLabel(content, target, authorized);
         List<RelatedMaterial> materials = requestedMaterials(requestedMaterials, authorized);
         List<UUID> maintainers = repo.maintainers(course.id).stream()
                 .map(value -> value.accountId)
@@ -372,26 +371,24 @@ public class CoursePortsAdapter extends CourseSupport
     }
 
     private String resolveTargetLabel(CourseContentEntity content, Target target,
-            Map<UUID, List<RelatedMaterial>> related, Set<UUID> authorized) {
+            Set<UUID> authorized) {
         return switch (target.type()) {
-            case COURSE -> courseLabel(content, related, authorized);
-            case CHAPTER -> chapterLabel(content, target.targetId(), related, authorized);
-            case SECTION -> sectionLabel(content, target.targetId(), related, authorized);
+            case COURSE -> courseLabel(content, authorized);
+            case CHAPTER -> chapterLabel(content, target.targetId(), authorized);
+            case SECTION -> sectionLabel(content, target.targetId(), authorized);
             default -> throw CourseFailure.notFound("FEEDBACK_TARGET_NOT_FOUND", "Feedback target not found.");
         };
     }
 
-    private String courseLabel(CourseContentEntity content, Map<UUID, List<RelatedMaterial>> related,
-            Set<UUID> authorized) {
+    private String courseLabel(CourseContentEntity content, Set<UUID> authorized) {
         for (CourseBindingEntity binding : repo.bindings(content.id, "COURSE", null)) {
-            addRelated(related, binding.materialId, null);
             authorized.add(binding.materialId);
         }
         return content.name;
     }
 
     private String chapterLabel(CourseContentEntity content, UUID chapterId,
-            Map<UUID, List<RelatedMaterial>> related, Set<UUID> authorized) {
+            Set<UUID> authorized) {
         CourseChapterEntity chapter = repo.chapters(content.id).stream()
                 .filter(value -> value.chapterId.equals(chapterId)).findFirst()
                 .orElseThrow(() -> CourseFailure.notFound("FEEDBACK_TARGET_NOT_FOUND",
@@ -401,7 +398,6 @@ public class CoursePortsAdapter extends CourseSupport
                 continue;
             }
             for (CourseBindingEntity binding : repo.bindings(content.id, "SECTION", section.sectionId)) {
-                addRelated(related, binding.materialId, null);
                 authorized.add(binding.materialId);
             }
         }
@@ -409,31 +405,25 @@ public class CoursePortsAdapter extends CourseSupport
     }
 
     private String sectionLabel(CourseContentEntity content, UUID sectionId,
-            Map<UUID, List<RelatedMaterial>> related, Set<UUID> authorized) {
+            Set<UUID> authorized) {
         CourseSectionEntity section = repo.section(content.id, sectionId).orElseThrow(() ->
                 CourseFailure.notFound("FEEDBACK_TARGET_NOT_FOUND", "Feedback target not found."));
         for (CourseBindingEntity binding : repo.bindings(content.id, "SECTION", section.sectionId)) {
-            addRelated(related, binding.materialId, null);
             authorized.add(binding.materialId);
         }
         return section.title;
     }
 
-    private static List<RelatedMaterial> requestedMaterials(List<RelatedMaterial> requestedMaterials,
+    private List<RelatedMaterial> requestedMaterials(List<RelatedMaterial> requestedMaterials,
             Set<UUID> authorized) {
-        List<RelatedMaterial> materials = new ArrayList<>();
-        if (requestedMaterials != null) {
-            for (RelatedMaterial requested : requestedMaterials) {
-                if (requested != null && authorized.contains(requested.materialId())) {
-                    materials.add(new RelatedMaterial(requested.materialId(), null));
-                }
-            }
+        if (requestedMaterials == null || requestedMaterials.isEmpty()) {
+            return List.of();
         }
-        return materials;
-    }
-
-    private static void addRelated(Map<UUID, List<RelatedMaterial>> related, UUID materialId, UUID versionId) {
-        related.computeIfAbsent(materialId, key -> new ArrayList<>()).add(new RelatedMaterial(materialId, versionId));
+        List<UUID> requestedIds = requestedMaterials.stream().filter(java.util.Objects::nonNull)
+                .map(RelatedMaterial::materialId).filter(authorized::contains).distinct().toList();
+        // Only the material owner can identify the available version of a bound file.
+        return materials.activeProjection(requestedIds).stream()
+                .map(active -> new RelatedMaterial(active.materialId(), active.materialVersionId())).toList();
     }
 
     private TakedownImpact impact(UUID materialId) {

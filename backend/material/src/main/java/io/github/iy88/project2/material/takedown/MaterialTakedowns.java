@@ -192,7 +192,7 @@ public class MaterialTakedowns {
                     "The material version has no frozen source fingerprint.");
         }
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material.id(), version.id(),
-                publicationEpoch, fingerprint);
+                publicationEpoch, version.indexInputDigest());
         Optional<PublicationPort.Receipt> locked = port.lockLatestReceipt(candidate);
         if (locked.isEmpty()) {
             return;

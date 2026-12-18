@@ -517,9 +517,10 @@ class CourseRepository {
     List<CoursePublicRow> publishedCourses() {
         return em.createQuery("""
                 SELECT new io.github.iy88.project2.course.CoursePublicRow(
-                    c.id, c.currentPublishedContentId, c.publicationEpoch, c.firstPublishedAt,
+                    c.id, c.currentPublishedContentId, pub.publicationEpoch, c.firstPublishedAt,
                     p.name, p.intro, p.categoryId)
                 FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
+                JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
                 WHERE c.currentPublishedContentId IS NOT NULL
                 ORDER BY c.firstPublishedAt DESC, c.id ASC
                 """, CoursePublicRow.class).getResultList();
@@ -531,9 +532,10 @@ class CourseRepository {
         }
         return em.createQuery("""
                 SELECT new io.github.iy88.project2.course.CoursePublicRow(
-                    c.id, c.currentPublishedContentId, c.publicationEpoch, c.firstPublishedAt,
+                    c.id, c.currentPublishedContentId, pub.publicationEpoch, c.firstPublishedAt,
                     p.name, p.intro, p.categoryId)
                 FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
+                JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
                 WHERE c.id IN :courseIds
                 ORDER BY c.firstPublishedAt DESC, c.id ASC
                 """, CoursePublicRow.class).setParameter("courseIds", courseIds).getResultList();
@@ -545,9 +547,10 @@ class CourseRepository {
         }
         return em.createQuery("""
                 SELECT new io.github.iy88.project2.course.CoursePublicRow(
-                    c.id, c.currentPublishedContentId, c.publicationEpoch, c.firstPublishedAt,
+                    c.id, c.currentPublishedContentId, pub.publicationEpoch, c.firstPublishedAt,
                     p.name, p.intro, p.categoryId)
                 FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
+                JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
                 WHERE c.currentPublishedContentId IS NOT NULL
                   AND EXISTS (SELECT b.id FROM CourseBindingEntity b
                               WHERE b.contentId = c.currentPublishedContentId

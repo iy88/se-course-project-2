@@ -59,7 +59,7 @@ public class FeedbackSubmissions {
             String fingerprint, FeedbackType type) {
         var stored = store.findSubmission(actorId, key).or(() -> store.findByBusinessKey(actorId, fingerprint, type));
         if (stored.isEmpty()) {
-            throw new FeedbackFailure(409, "FEEDBACK_ALREADY_SUBMITTED", "你已提交过同一反馈，可查看原反馈记录。");
+            throw FeedbackFailure.unavailable();
         }
         return FeedbackSubmissionResolution.resolve(stored.get(), key, payloadHash);
     }

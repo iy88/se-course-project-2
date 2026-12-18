@@ -3,6 +3,7 @@ package io.github.iy88.project2.maintenance.cli;
 import io.github.iy88.project2.maintenance.config.DatabaseSettings;
 import io.github.iy88.project2.maintenance.config.MessagingSettings;
 import io.github.iy88.project2.maintenance.database.AccountSetup;
+import io.github.iy88.project2.maintenance.database.ShowcaseInvitations;
 import io.github.iy88.project2.maintenance.database.PostgresMaintenance;
 import io.github.iy88.project2.maintenance.messaging.MessagingProbe;
 import io.github.iy88.project2.maintenance.messaging.RabbitMqProvisioner;
@@ -25,7 +26,7 @@ public final class Maintenance {
     private static final String INTERACTIVE = "--interactive";
     private static final String INIT_ADMIN = " (--interactive | --admin-user <login>)";
     private static final String USAGE = "Usage: db init --env-file=<path>" + INIT_ADMIN
-            + " | db migrate|seed --env-file=<path>"
+            + " | db migrate|seed|showcase-accounts|showcase-invitations --env-file=<path>"
             + " | account create-admin --env-file=<path> --email <email>"
             + " | mq init|provision --env-file=<path>" + INIT_ADMIN
             + " | es init --env-file=<path>" + INIT_ADMIN
@@ -172,6 +173,8 @@ public final class Maintenance {
         return switch (args[1]) {
             case "init" -> initializeDatabase(settings, admin, environment.get("POSTGRES_INIT_ADMIN_PASSWORD"));
             case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
+            case "showcase-accounts" -> AccountSetup.seedShowcase(settings, file);
+            case "showcase-invitations" -> ShowcaseInvitations.seed(settings, file);
             case "seed" -> AccountSetup.seedDemo(settings, file);
             default -> throw new IllegalArgumentException(USAGE);
         };

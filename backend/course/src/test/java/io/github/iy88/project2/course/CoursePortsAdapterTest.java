@@ -850,6 +850,9 @@ class CoursePortsAdapterTest {
                 binding(contentId, "COURSE", null, materialOne), binding(contentId, "COURSE", null, materialTwo)));
         when(repo.maintainers(courseId)).thenReturn(List.of(maintainer(courseId, TEACHER)));
 
+        when(materials.activeProjection(List.of(materialOne, materialTwo))).thenReturn(List.of(
+                new MaterialPorts.ActiveMaterial(materialOne, id(50), 1, 1, "fp", "讲义"),
+                new MaterialPorts.ActiveMaterial(materialTwo, id(51), 1, 1, "fp", "讲义")));
         FeedbackPorts.Evidence evidence = adapter().resolve(new Subject(ADMIN), target, java.util.Arrays.asList(
                 new RelatedMaterial(materialOne, id(40)), null, new RelatedMaterial(id(99), null),
                 new RelatedMaterial(materialTwo, null)));
@@ -858,7 +861,7 @@ class CoursePortsAdapterTest {
         assertThat(evidence.label()).isEqualTo("课程名");
         assertThat(evidence.fileId()).isNull();
         assertThat(evidence.authorizedMaterials()).containsExactly(
-                new RelatedMaterial(materialOne, null), new RelatedMaterial(materialTwo, null));
+                new RelatedMaterial(materialOne, id(50)), new RelatedMaterial(materialTwo, id(51)));
         assertThat(evidence.currentMaintainerIds()).containsExactly(TEACHER);
 
         FeedbackPorts.Evidence withoutRequested = adapter().resolve(new Subject(ADMIN), target, null);
@@ -910,13 +913,16 @@ class CoursePortsAdapterTest {
         when(repo.bindings(contentId, "SECTION", sectionThree))
                 .thenReturn(List.of(binding(contentId, "SECTION", sectionThree, materialThree)));
 
+        when(materials.activeProjection(List.of(materialOne, materialTwo))).thenReturn(List.of(
+                new MaterialPorts.ActiveMaterial(materialOne, id(50), 1, 1, "fp", "讲义"),
+                new MaterialPorts.ActiveMaterial(materialTwo, id(51), 1, 1, "fp", "讲义")));
         FeedbackPorts.Evidence evidence = adapter().resolve(new Subject(ADMIN), target, List.of(
                 new RelatedMaterial(materialOne, null), new RelatedMaterial(materialThree, null),
                 new RelatedMaterial(materialTwo, null)));
 
         assertThat(evidence.label()).isEqualTo("第一章");
         assertThat(evidence.authorizedMaterials()).containsExactly(
-                new RelatedMaterial(materialOne, null), new RelatedMaterial(materialTwo, null));
+                new RelatedMaterial(materialOne, id(50)), new RelatedMaterial(materialTwo, id(51)));
     }
 
     @Test
@@ -934,11 +940,13 @@ class CoursePortsAdapterTest {
                 .thenReturn(List.of(binding(contentId, "SECTION", sectionId, materialId)));
         when(repo.maintainers(courseId)).thenReturn(List.of());
 
+        when(materials.activeProjection(List.of(materialId))).thenReturn(List.of(
+                new MaterialPorts.ActiveMaterial(materialId, id(50), 1, 1, "fp", "讲义")));
         FeedbackPorts.Evidence evidence = adapter().resolve(new Subject(TEACHER), target,
                 List.of(new RelatedMaterial(materialId, id(40))));
 
         assertThat(evidence.label()).isEqualTo("第一节");
-        assertThat(evidence.authorizedMaterials()).containsExactly(new RelatedMaterial(materialId, null));
+        assertThat(evidence.authorizedMaterials()).containsExactly(new RelatedMaterial(materialId, id(50)));
         assertThat(evidence.currentMaintainerIds()).isEmpty();
     }
 

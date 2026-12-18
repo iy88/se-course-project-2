@@ -90,17 +90,22 @@ class MaterialTasksTest {
                 "fingerprint");
         var intent = new PublicationPort.Intent(candidate, null, 1L, "fingerprint");
 
+        tasks.extraction(version, 1, 1, NOW);
+        tasks.indexWrite(intent, NOW);
         tasks.indexWrite(intent, NOW);
 
         ArgumentCaptor<MessageIntent> captor = ArgumentCaptor.forClass(MessageIntent.class);
-        verify(store).persist(captor.capture());
+        verify(store, times(3)).persist(captor.capture());
         var envelope = captor.getValue().envelope();
+        var messages = captor.getAllValues();
+        assertNotEquals(messages.getFirst().envelope().eventOrTaskId(), envelope.eventOrTaskId());
+        assertEquals(messages.get(1).envelope().eventOrTaskId(), envelope.eventOrTaskId());
         assertEquals(IndexMessageCodec.MATERIAL_ROUTING_KEY, envelope.routingKey());
         assertEquals(IndexMessageCodec.DESTINATION, envelope.destination());
         assertEquals(IndexMessageCodec.SCHEMA_VERSION, envelope.schemaVersion());
         assertEquals("material", envelope.producer());
         assertEquals(material, envelope.sourceId());
-        assertEquals(version, envelope.eventOrTaskId());
+        assertNotEquals(version, envelope.eventOrTaskId());
         assertEquals(new IndexMessageCodec().encode(intent).payloadRef(), envelope.payloadRef());
         assertEquals(intent, new IndexMessageCodec().decodeIntent(envelope));
         assertEquals(NOW, captor.getValue().availableAt());

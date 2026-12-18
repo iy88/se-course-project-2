@@ -39,6 +39,9 @@ public class MaterialVersionEntity {
     @Column(name = "file_set_fingerprint")
     private String fileSetFingerprint;
 
+    @Column(name = "index_input_digest")
+    private String indexInputDigest;
+
     @Column(name = "withdrawn_at")
     private Instant withdrawnAt;
 
@@ -125,6 +128,15 @@ public class MaterialVersionEntity {
         fileSetFingerprint = fingerprint;
         submittedAt = now;
         rowVersion++;
+    }
+
+    public String indexInputDigest() {
+        return indexInputDigest == null ? fileSetFingerprint : indexInputDigest;
+    }
+
+    public void approve(String digest) {
+        indexInputDigest = java.util.Objects.requireNonNull(digest);
+        approve();
     }
 
     public void approve() {

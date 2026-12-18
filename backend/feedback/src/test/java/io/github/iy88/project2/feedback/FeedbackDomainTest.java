@@ -5,9 +5,24 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 
+import java.util.List;
+import java.util.UUID;
+
 import org.junit.jupiter.api.Test;
 
 class FeedbackDomainTest {
+
+    @Test
+    void courseMetadataResolvesTheCourseFromItsTargetId() {
+        var course = UUID.randomUUID();
+        var content = UUID.randomUUID();
+        var targets = new FeedbackTargets((subject, target, materials) ->
+                new FeedbackPorts.Evidence(target, "Climate", null, List.of(), List.of()), null);
+        var evidence = targets.resolve(UUID.randomUUID(), FeedbackType.COURSE_METADATA,
+                course, null, content, List.of());
+        assertThat(evidence.target().courseId()).isEqualTo(course);
+        assertThat(evidence.target().contentId()).isEqualTo(content);
+    }
 
     @Test
     void parsesWireStagesTypesAndAssignmentActions() {

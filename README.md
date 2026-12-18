@@ -178,6 +178,10 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --en
 
 变更 `DASHSCOPE_EMBEDDING_MODEL` 或 `EMBEDDING_DIMENSIONS` 后重启应用。构建期间保留旧模型访问权限。应用核验新索引后自动切换，失败时继续使用旧代。切换后等待两分钟，再由应用定期清理旧索引。整个活动索引丢失时，应用从 PostgreSQL 向量快照恢复并核验，恢复不调用模型。详见[模型换代与旧索引清理](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md#模型换代与旧索引清理)。
 
+### 完整课堂演示
+
+使用已迁移的开发库和运行中的 Project2 后端，在仓库根目录执行 `node scripts/demo/index.mjs`。该流程实际上传教学文件、推进审核并等待后台发布，会使用 OSS 和模型配额。详见[演示准备、账号分工和展示路线](scripts/demo/README.md)。
+
 ### 统一重置 PostgreSQL、RabbitMQ、Redis、OSS 和 Elasticsearch
 
 `reset` 使用一份环境文件，先检查 PostgreSQL 登录与活动会话、RabbitMQ vhost 与账号权限、Redis 连通性、两个 OSS 桶的私有 ACL、版本状态和列举权限，以及 Elasticsearch 集群、索引名称范围和删除权限。任一 OSS 桶已开启或挂起版本控制，或返回未知状态时，预检会在清空任何组件前停止。省略确认参数只预演。使用 `--interactive` 时在同一次命令内预演并输入完整确认值。开发的确认值以 `RESET_DEV-` 开头，PostgreSQL、RabbitMQ、Redis 和 Elasticsearch 须指向本机。生产的确认值以 `RESET_PROD-` 开头，目标从 `.env.maintenance` 读取。确认值绑定预演显示的目标清单，执行时复制预演输出的完整值。运行账号密码和 OSS 凭据可由进程环境提供。使用 `--interactive` 可在终端依次输入 PostgreSQL、RabbitMQ 和 Elasticsearch 各自的管理员账号与密码。工具先验证上一项凭据，再询问下一项。也可用对应的 `--*-admin-user` 参数显式传入用户名。PostgreSQL 超级用户通过 postgres 库核对集群和目标库标识、所有者与活动连接。确认后删除并重建整个专用库，保留集群登录角色，安装 vector，由所有者从头执行 Flyway 并重新授权。旧迁移历史和所有自定义 schema 都会清除。有连接时停止，不强制断开。删库后中断可重新预演。ES 管理员须有 manage_security，确认后按 es init 规则配置运行角色。所有组件清理完成后生成新 recovery_epoch 并写入初始化标记。跨组件操作不能整体回滚。开发和生产均须显式传入 `--oss-mode=prefix` 或 `--oss-mode=bucket`。前者只清理两个目标桶中以 `OSS_PREFIX/` 开头的对象，后者清理两个目标桶中的全部对象。模式和前缀都写入预演并绑定确认值。

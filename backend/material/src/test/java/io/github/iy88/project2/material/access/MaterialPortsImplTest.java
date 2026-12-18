@@ -196,6 +196,7 @@ class MaterialPortsImplTest {
         assertEquals("hash", material.contentHash());
         assertEquals("p=1", material.blocks().getFirst().unitRef());
         assertEquals(VERSION, material.source().materialVersionId());
+        assertEquals(key.candidate().publicationEpoch(), material.source().publicationEpoch());
     }
 
     @Test
