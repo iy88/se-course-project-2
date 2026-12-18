@@ -60,6 +60,11 @@ test("a section opens directly and moves to the next and previous section", asyn
   await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
   await expect(page.getByText("第一个概念：预取只读取与当前节相邻的正文。")).toBeVisible();
   await expect(page.locator(".reading-section-chapter")).toHaveText("第 1 章 基础");
+  await expect(page.locator(".reading-hero img")).toHaveAttribute(
+    "src",
+    `/api/v1/public/course-covers/${READING_IDS.courseId}`,
+  );
+  await expect(page.getByRole("button", { name: "刷新版本" })).toHaveCount(0);
   await expect(toc(page).getByRole("link", { name: "1.2 第一个概念" })).toHaveAttribute(
     "aria-current",
     "page",

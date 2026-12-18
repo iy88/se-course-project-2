@@ -75,7 +75,6 @@ type Props = {
   state: SectionReadingState;
   MarkdownDisplay: MarkdownRenderer;
   visitState: VisitState;
-  onRefresh: () => void;
   onRetry: () => void;
   onRetryVisit: (contentId: string) => void;
 };
@@ -161,7 +160,6 @@ export function SectionReadingPane({
   state,
   MarkdownDisplay,
   visitState,
-  onRefresh,
   onRetry,
   onRetryVisit,
 }: Props) {
@@ -188,11 +186,6 @@ export function SectionReadingPane({
       <p className="reading-breadcrumb">
         <ReadingLink courseId={courseId}>{courseName ?? "返回课程"}</ReadingLink>
       </p>
-      <div className="reading-main-actions">
-        <button type="button" className="button button-secondary button-sm" onClick={onRefresh}>
-          刷新版本
-        </button>
-      </div>
       <SectionStatusView courseId={courseId} state={state} onRetry={onRetry} />
       <ActiveSectionArticle
         courseId={courseId}

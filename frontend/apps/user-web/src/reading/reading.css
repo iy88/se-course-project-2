@@ -28,8 +28,7 @@
   gap: 0.5rem;
 }
 
-.reading-course-actions,
-.reading-main-actions {
+.reading-course-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.6rem;
@@ -73,9 +72,12 @@
 }
 
 .reading-toc-chapter {
-  color: var(--muted);
+  padding-inline-start: 0.55rem;
+  border-inline-start: 3px solid var(--brand);
+  color: var(--ink-soft);
   font-size: 0.82rem;
   font-weight: 650;
+  line-height: 1.4;
 }
 
 .reading-toc-link {
@@ -106,6 +108,20 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+}
+
+.reading-hero {
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--brand-50);
+}
+
+.reading-hero-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  max-block-size: 15rem;
+  object-fit: cover;
 }
 
 .reading-section-head {

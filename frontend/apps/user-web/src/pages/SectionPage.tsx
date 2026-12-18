@@ -99,10 +99,6 @@ export function SectionPage({ courseId, sectionId, MarkdownDisplay = ReadingMark
         state={state}
         MarkdownDisplay={MarkdownDisplay}
         visitState={visit.state}
-        onRefresh={() => {
-          void queryClient.invalidateQueries({ queryKey: courseOutlineQueryKey(courseId) });
-          retry();
-        }}
         onRetry={retry}
         onRetryVisit={(visitContentId) => {
           void visit.retry({ courseId, contentId: visitContentId, sectionId });

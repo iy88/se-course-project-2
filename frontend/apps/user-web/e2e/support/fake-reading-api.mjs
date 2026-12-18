@@ -372,7 +372,18 @@ function recordFeedback(state, payload, idempotencyKey) {
   };
 }
 
+const coverSvg =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400"><rect width="1200" height="400" fill="#eaf3ff"/></svg>';
+
 async function attachRoutes(page, state) {
+  await page.route(/\/api\/v1\/public\/course-covers\/[0-9a-f-]+$/u, (route) =>
+    respond(route, {
+      status: 200,
+      headers: { "Content-Type": "image/svg+xml" },
+      body: coverSvg,
+    }),
+  );
+
   await page.route(/\/api\/v1\/courses\/[0-9a-f-]+\/toc$/u, (route) => {
     state.tocCalls += 1;
     if (state.tocFailure) {

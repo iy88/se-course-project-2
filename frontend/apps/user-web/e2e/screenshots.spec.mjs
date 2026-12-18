@@ -242,7 +242,9 @@ test("captures optimistic blocked references and the usable validated reading", 
   await expect(article).toHaveAttribute("data-reading-state", "optimistic");
   await expect(page.getByText("正在校验内容版本，资料暂不可用。")).toBeVisible();
   await expect(article.locator('[data-reference-state="placeholder"]')).toHaveCount(2);
-  await expect(article.locator("img, iframe, a.reading-reference-open")).toHaveCount(0);
+  await expect(
+    article.locator(".reading-markdown img, .reading-markdown iframe, a.reading-reference-open"),
+  ).toHaveCount(0);
   await expect.poll(() => validations().length).toBe(validationsBefore + 1);
   expect(validations().at(-1).contentId).toBe(READING_IDS.contentId);
   // Optimistic references are blocked placeholders; no material open request may start before 204.
