@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
+import { TeacherWorkspaceTabs } from "../../components/TeacherWorkspaceTabs";
 import { courseAuthoringApi, type CourseAuthoringPage } from "./api";
 import { courseErrorMessage } from "./messages";
 
@@ -226,13 +227,9 @@ export function CourseWorkbench() {
   return (
     <section className="page">
       <header className="page-head">
-        <div className="panel-heading">
-          <h1>教师工作区</h1>
-          <Link to="/teacher/maintenance" className="button button-secondary button-sm">
-            维护待办
-          </Link>
-        </div>
+        <h1>教师工作区</h1>
         <p className="lead">管理你负责的课程。</p>
+        <TeacherWorkspaceTabs active="courses" />
       </header>
 
       <section className="panel" aria-labelledby="my-courses-heading">

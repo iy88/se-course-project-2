@@ -52,6 +52,22 @@ test("a teacher inherits student access and may open the teacher area", async ({
   await page.goto("/teacher");
   await expect(page.getByRole("heading", { name: "教师工作区", level: 1 })).toBeVisible();
   await expect(page.getByText("暂无可管理的课程。")).toBeVisible();
+
+  const workspaceTabs = page.getByRole("navigation", { name: "教师工作区" });
+  await expect(workspaceTabs.getByRole("link", { name: "课程", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await workspaceTabs.getByRole("link", { name: "维护待办" }).click();
+  await expect(page).toHaveURL(/\/teacher\/maintenance$/);
+  await expect(page.getByRole("heading", { name: "课程维护", level: 1 })).toBeVisible();
+  await expect(workspaceTabs.getByRole("link", { name: "维护待办" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await workspaceTabs.getByRole("link", { name: "课程", exact: true }).click();
+  await expect(page).toHaveURL(/\/teacher$/);
+  await expect(page.getByRole("heading", { name: "教师工作区", level: 1 })).toBeVisible();
 });
 
 test("a pending teacher reaches the dashboard but not the teacher area", async ({ page }) => {
