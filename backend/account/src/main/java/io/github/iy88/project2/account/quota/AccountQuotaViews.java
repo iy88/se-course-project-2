@@ -10,7 +10,7 @@ public final class AccountQuotaViews {
 
     public record SelfView(UUID accountId, String quotaMode, String costUnit, Window sevenDay, Window fiveHour) { }
 
-    public record Window(BigDecimal limit, BigDecimal reservedCost, BigDecimal settledCost,
+    public record Window(BigDecimal limit, BigDecimal settledCost,
             BigDecimal remainingCost, Instant windowStartedAt, Instant windowEndsAt,
             QuotaWindowState quotaWindowState) { }
 

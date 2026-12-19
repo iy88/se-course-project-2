@@ -19,6 +19,7 @@ const shanghaiTime = new Intl.DateTimeFormat("zh-CN", {
   hour12: false,
 });
 const credits = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12 });
+const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
 const stateLabels: Record<string, string> = {
   UNSTARTED: "尚未开始",
   ACTIVE: "使用中",
@@ -28,6 +29,22 @@ const stateLabels: Record<string, string> = {
 export function creditText(value: unknown): string {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "未知";
   return `${credits.format(value)} credits`;
+}
+
+function remainingFraction(window: QuotaWindow | null | undefined): number | null {
+  const limit = window?.limit;
+  const remaining = window?.remainingCost;
+  if (
+    typeof limit !== "number" ||
+    typeof remaining !== "number" ||
+    !Number.isFinite(limit) ||
+    !Number.isFinite(remaining) ||
+    limit <= 0 ||
+    remaining < 0
+  ) {
+    return null;
+  }
+  return Math.min(1, remaining / limit);
 }
 
 function validDate(value: unknown): Date | null {
@@ -115,6 +132,8 @@ function QuotaWindowCard({ label, window }: { label: string; window?: QuotaWindo
   const stateLabel = stateLabels[state ?? ""] ?? "未知";
   const showsReset = state === "ACTIVE" || state === "EXHAUSTED";
   const resetAt = showsReset ? validDate(window?.windowEndsAt) : null;
+  const remaining = remainingFraction(window);
+  const remainingLabel = remaining === null ? "剩余比例未知" : `剩余 ${percent.format(remaining)}`;
 
   return (
     <article className={`quota-window quota-window-${stateKey}`} aria-labelledby={titleId}>
@@ -122,11 +141,38 @@ function QuotaWindowCard({ label, window }: { label: string; window?: QuotaWindo
         <h3 id={titleId}>{label}</h3>
         <span className={`tag quota-status quota-status-${stateKey}`}>{stateLabel}</span>
       </div>
-      <p className="quota-available">
-        <span className="quota-available-label">当前可用</span>
-        <strong>{creditText(window?.remainingCost)}</strong>
-      </p>
+      <div className="quota-meter">
+        <div className="quota-meter-caption">
+          {showsReset ? (
+            <span>
+              重置时间{" "}
+              {resetAt ? (
+                <time dateTime={resetAt.toISOString()}>{shanghaiTime.format(resetAt)}</time>
+              ) : (
+                "未知"
+              )}
+              {resetAt ? <span className="quota-timezone">（Asia/Shanghai）</span> : null}
+            </span>
+          ) : null}
+          <span className="quota-remaining-label">{remainingLabel}</span>
+        </div>
+        {remaining !== null ? (
+          <progress
+            className="quota-progress"
+            aria-label={`${label}剩余比例`}
+            aria-valuetext={remainingLabel}
+            value={remaining}
+            max={1}
+          />
+        ) : null}
+      </div>
       <dl className="quota-details">
+        <div className="quota-available">
+          <dt>当前可用</dt>
+          <dd>
+            <strong>{creditText(window?.remainingCost)}</strong>
+          </dd>
+        </div>
         <div>
           <dt>额度上限</dt>
           <dd>{creditText(window?.limit)}</dd>
@@ -135,25 +181,6 @@ function QuotaWindowCard({ label, window }: { label: string; window?: QuotaWindo
           <dt>已结算</dt>
           <dd>{creditText(window?.settledCost)}</dd>
         </div>
-        <div>
-          <dt>在途占用</dt>
-          <dd>{creditText(window?.reservedCost)}</dd>
-        </div>
-        {showsReset ? (
-          <div>
-            <dt>重置时间</dt>
-            <dd>
-              {resetAt ? (
-                <>
-                  <time dateTime={resetAt.toISOString()}>{shanghaiTime.format(resetAt)}</time>
-                  <span className="quota-timezone">（Asia/Shanghai）</span>
-                </>
-              ) : (
-                "未知"
-              )}
-            </dd>
-          </div>
-        ) : null}
       </dl>
       {state === "UNSTARTED" ? (
         <p className="muted account-note">

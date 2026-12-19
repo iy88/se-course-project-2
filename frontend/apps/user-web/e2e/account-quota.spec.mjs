@@ -9,7 +9,6 @@ const teacherId = accounts["teacher@example.test"].identity.accountId;
 function windowView(overrides) {
   return {
     limit: 10,
-    reservedCost: 0,
     settledCost: 0,
     remainingCost: 10,
     windowStartedAt: null,
@@ -52,7 +51,6 @@ test("shows independent rolling windows, exhausted state, Shanghai reset time, a
       version === 1
         ? windowView({
             limit: 10,
-            reservedCost: 0,
             settledCost: 10,
             remainingCost: 0,
             windowStartedAt: "2026-12-10T01:00:00Z",
@@ -61,7 +59,6 @@ test("shows independent rolling windows, exhausted state, Shanghai reset time, a
           })
         : windowView({
             limit: 10,
-            reservedCost: 1,
             settledCost: 4,
             remainingCost: 5,
             windowStartedAt: "2026-12-17T01:00:00Z",
@@ -70,7 +67,6 @@ test("shows independent rolling windows, exhausted state, Shanghai reset time, a
           });
     const fiveHour = windowView({
       limit: 5,
-      reservedCost: 1,
       settledCost: 4,
       remainingCost: 0,
       windowStartedAt: "2026-12-11T01:00:00Z",
@@ -86,6 +82,9 @@ test("shows independent rolling windows, exhausted state, Shanghai reset time, a
   const fiveHour = windowCard(page, "5 小时滚动额度");
   await expect(sevenDay.getByText("已用完", { exact: true })).toBeVisible();
   await expect(sevenDay.locator(".quota-available strong")).toHaveText("0 credits");
+  await expect(sevenDay.getByRole("progressbar")).toHaveAttribute("value", "0");
+  await expect(sevenDay).toContainText("剩余 0%");
+  await expect(sevenDay).not.toContainText("在途占用");
   await expect(sevenDay).toContainText("额度上限");
   await expect(sevenDay).toContainText("10 credits");
   await expect(sevenDay.locator("time")).toHaveAttribute("datetime", "2026-12-17T01:00:00.000Z");
@@ -103,6 +102,8 @@ test("shows independent rolling windows, exhausted state, Shanghai reset time, a
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect(sevenDay.getByText("使用中", { exact: true })).toBeVisible();
   await expect(sevenDay.locator(".quota-available strong")).toHaveText("5 credits");
+  await expect(sevenDay.getByRole("progressbar")).toHaveAttribute("value", "0.5");
+  await expect(sevenDay).toContainText("剩余 50%");
   await expect(sevenDay.locator("time")).toHaveText("2026年12月24日 09:00");
   expect(requests).toHaveLength(2);
 });

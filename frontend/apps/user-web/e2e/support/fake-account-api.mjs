@@ -82,7 +82,6 @@ export const csrfToken = "entry-csrf-token";
 function defaultQuota(accountId) {
   const window = (limit) => ({
     limit,
-    reservedCost: 0,
     settledCost: 0,
     remainingCost: limit,
     windowStartedAt: null,

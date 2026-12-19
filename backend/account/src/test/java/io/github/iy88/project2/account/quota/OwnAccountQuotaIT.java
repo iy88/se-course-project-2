@@ -95,9 +95,9 @@ class OwnAccountQuotaIT {
         SelfView loadedStudent = quota.get(student);
         SelfView unaffectedTeacher = quota.get(teacher);
         assertThat(loadedStudent.accountId()).isEqualTo(student);
-        assertWindow(loadedStudent.sevenDay(), "10.000000", "0.000000", "2.000000", "8.000000",
+        assertWindow(loadedStudent.sevenDay(), "10.000000", "2.000000", "8.000000",
                 QuotaWindowState.ACTIVE);
-        assertWindow(loadedStudent.fiveHour(), "5.000000", "0.000000", "2.000000", "3.000000",
+        assertWindow(loadedStudent.fiveHour(), "5.000000", "2.000000", "3.000000",
                 QuotaWindowState.ACTIVE);
         assertThat(unaffectedTeacher.accountId()).isEqualTo(teacher);
         assertUnstarted(unaffectedTeacher, "10.000000", "5.000000");
@@ -123,9 +123,9 @@ class OwnAccountQuotaIT {
                 .isInstanceOf(ModelBudgetPort.Authorized.class);
 
         SelfView active = quota.get(student);
-        assertWindow(active.sevenDay(), "10.000000", "1.000000", "4.000000", "5.000000",
+        assertWindow(active.sevenDay(), "10.000000", "4.000000", "5.000000",
                 QuotaWindowState.ACTIVE);
-        assertWindow(active.fiveHour(), "5.000000", "1.000000", "4.000000", "0.000000",
+        assertWindow(active.fiveHour(), "5.000000", "4.000000", "0.000000",
                 QuotaWindowState.ACTIVE);
         assertThat(active.sevenDay().windowStartedAt()).isNotNull();
         assertThat(active.sevenDay().windowEndsAt()).isNotNull();
@@ -141,7 +141,7 @@ class OwnAccountQuotaIT {
                 WHERE window_id = (SELECT five_hour_window_id FROM public.account_llm_quota_state WHERE account_id = ?)
                 """, student);
         SelfView shortExpired = quota.get(student);
-        assertWindow(shortExpired.sevenDay(), "10.000000", "1.000000", "4.000000", "5.000000",
+        assertWindow(shortExpired.sevenDay(), "10.000000", "4.000000", "5.000000",
                 QuotaWindowState.ACTIVE);
         assertThat(shortExpired.sevenDay().windowEndsAt()).isNotNull();
         assertUnstartedWindow(shortExpired.fiveHour(), "5.000000");
@@ -184,9 +184,9 @@ class OwnAccountQuotaIT {
 
         settleAuthorized(student, ModelBudgetPort.Actor.account(student), "2.000000");
         SelfView renewedStudent = quota.get(student);
-        assertWindow(renewedStudent.sevenDay(), "20.000000", "0.000000", "2.000000", "18.000000",
+        assertWindow(renewedStudent.sevenDay(), "20.000000", "2.000000", "18.000000",
                 QuotaWindowState.ACTIVE);
-        assertWindow(renewedStudent.fiveHour(), "8.000000", "0.000000", "2.000000", "6.000000",
+        assertWindow(renewedStudent.fiveHour(), "8.000000", "2.000000", "6.000000",
                 QuotaWindowState.ACTIVE);
         assertThat(renewedStudent.sevenDay().windowEndsAt()).isNotNull();
         assertThat(quota.get(other).sevenDay().quotaWindowState()).isEqualTo(QuotaWindowState.UNSTARTED);
@@ -196,7 +196,7 @@ class OwnAccountQuotaIT {
         SelfView resetStudent = quota.get(student);
         SelfView activeOther = quota.get(other);
         assertUnstarted(resetStudent, "20.000000", "8.000000");
-        assertWindow(activeOther.sevenDay(), "20.000000", "0.000000", "1.000000", "19.000000",
+        assertWindow(activeOther.sevenDay(), "20.000000", "1.000000", "19.000000",
                 QuotaWindowState.ACTIVE);
         assertThat(activeOther.sevenDay().windowEndsAt()).isNotNull();
     }
@@ -219,18 +219,18 @@ class OwnAccountQuotaIT {
             try (ExecutorService reader = Executors.newSingleThreadExecutor()) {
                 Future<SelfView> pending = reader.submit(() -> quota.get(student));
                 SelfView beforeCommit = pending.get(5, TimeUnit.SECONDS);
-                assertWindow(beforeCommit.sevenDay(), "10.000000", "0.000000", "4.000000", "6.000000",
+                assertWindow(beforeCommit.sevenDay(), "10.000000", "4.000000", "6.000000",
                         QuotaWindowState.ACTIVE);
-                assertWindow(beforeCommit.fiveHour(), "5.000000", "0.000000", "4.000000", "1.000000",
+                assertWindow(beforeCommit.fiveHour(), "5.000000", "4.000000", "1.000000",
                         QuotaWindowState.ACTIVE);
             }
             writer.commit();
         }
 
         SelfView afterCommit = quota.get(student);
-        assertWindow(afterCommit.sevenDay(), "10.000000", "1.000000", "4.000000", "5.000000",
+        assertWindow(afterCommit.sevenDay(), "10.000000", "4.000000", "5.000000",
                 QuotaWindowState.ACTIVE);
-        assertWindow(afterCommit.fiveHour(), "5.000000", "1.000000", "4.000000", "0.000000",
+        assertWindow(afterCommit.fiveHour(), "5.000000", "4.000000", "0.000000",
                 QuotaWindowState.ACTIVE);
     }
 
@@ -272,7 +272,6 @@ class OwnAccountQuotaIT {
 
     private static void assertUnstartedWindow(Window window, String limit) {
         assertThat(window.limit()).isEqualByComparingTo(limit);
-        assertThat(window.reservedCost()).isEqualByComparingTo("0.000000");
         assertThat(window.settledCost()).isEqualByComparingTo("0.000000");
         assertThat(window.remainingCost()).isEqualByComparingTo(limit);
         assertThat(window.windowStartedAt()).isNull();
@@ -280,10 +279,9 @@ class OwnAccountQuotaIT {
         assertThat(window.quotaWindowState()).isEqualTo(QuotaWindowState.UNSTARTED);
     }
 
-    private static void assertWindow(Window window, String limit, String reserved, String settled,
+    private static void assertWindow(Window window, String limit, String settled,
             String remaining, QuotaWindowState state) {
         assertThat(window.limit()).isEqualByComparingTo(limit);
-        assertThat(window.reservedCost()).isEqualByComparingTo(reserved);
         assertThat(window.settledCost()).isEqualByComparingTo(settled);
         assertThat(window.remainingCost()).isEqualByComparingTo(remaining);
         assertThat(window.quotaWindowState()).isEqualTo(state);

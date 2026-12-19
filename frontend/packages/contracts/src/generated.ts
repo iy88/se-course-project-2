@@ -3281,13 +3281,11 @@ export interface components {
         /** @enum {string} */
         QuotaWindowState: "UNSTARTED" | "ACTIVE" | "EXHAUSTED";
         QuotaWindow: {
-            /** @description Current policy cost-point limit for this rolling window. */
+            /** @description Current policy limit in credits for this rolling window. */
             limit: number;
-            /** @description In-flight reserved cost points in the current active window. */
-            reservedCost: number;
-            /** @description Settled cost points in the current active window. */
+            /** @description Settled credits in the current active window. */
             settledCost: number;
-            /** @description Currently available cost points: max(0, limit - settledCost - reservedCost). */
+            /** @description Credits currently available for this rolling window. */
             remainingCost: number;
             /** @description Null when the window is unstarted, expired or from an old generation. */
             windowStartedAt: string | null;

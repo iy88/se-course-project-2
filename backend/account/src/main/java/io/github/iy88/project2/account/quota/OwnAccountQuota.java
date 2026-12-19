@@ -109,14 +109,14 @@ public class OwnAccountQuota {
                 || window.globalResetEpoch() != policy.globalResetEpoch()
                 || window.accountResetEpoch() != state.accountResetEpoch()
                 || observedAt.isBefore(window.start()) || !observedAt.isBefore(window.end())) {
-            return new Window(limit, ZERO, ZERO, limit, null, null, QuotaWindowState.UNSTARTED);
+            return new Window(limit, ZERO, limit, null, null, QuotaWindowState.UNSTARTED);
         }
         BigDecimal reserved = window.reservedCost();
         BigDecimal settled = window.settledCost();
         BigDecimal remaining = limit.subtract(settled).subtract(reserved).max(ZERO);
         QuotaWindowState quotaWindowState = settled.compareTo(limit) >= 0
                 ? QuotaWindowState.EXHAUSTED : QuotaWindowState.ACTIVE;
-        return new Window(limit, reserved, settled, remaining, window.start(), window.end(), quotaWindowState);
+        return new Window(limit, settled, remaining, window.start(), window.end(), quotaWindowState);
     }
 
     private static Snapshot map(ResultSet rs, int rowNum) throws SQLException {

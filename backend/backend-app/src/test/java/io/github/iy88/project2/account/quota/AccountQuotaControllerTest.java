@@ -83,6 +83,8 @@ class AccountQuotaControllerTest {
                 .andExpect(jsonPath("$.accountId").value(STUDENT.toString()))
                 .andExpect(jsonPath("$.quotaMode").value("STUDENT_OR_TEACHER"))
                 .andExpect(jsonPath("$.costUnit").value("CREDIT"))
+                .andExpect(jsonPath("$.sevenDay.reservedCost").doesNotExist())
+                .andExpect(jsonPath("$.fiveHour.reservedCost").doesNotExist())
                 .andExpect(jsonPath("$.sevenDay.quotaWindowState").value("ACTIVE"))
                 .andExpect(jsonPath("$.sevenDay.windowStartedAt").value(START.toString()))
                 .andExpect(jsonPath("$.sevenDay.windowEndsAt").value(END.toString()))
@@ -136,12 +138,11 @@ class AccountQuotaControllerTest {
     private static SelfView view(UUID accountId, Instant start, Instant end, QuotaWindowState weeklyState,
             QuotaWindowState fiveState) {
         boolean unstarted = start == null;
-        BigDecimal weeklyReserved = unstarted ? BigDecimal.ZERO : new BigDecimal("1.000000");
         BigDecimal weeklySettled = unstarted ? BigDecimal.ZERO : new BigDecimal("3.000000");
         BigDecimal weeklyRemaining = unstarted ? new BigDecimal("10.000000") : new BigDecimal("6.000000");
-        Window weekly = new Window(new BigDecimal("10.000000"), weeklyReserved, weeklySettled,
+        Window weekly = new Window(new BigDecimal("10.000000"), weeklySettled,
                 weeklyRemaining, start, end, weeklyState);
-        Window five = new Window(new BigDecimal("5.000000"), unstarted ? BigDecimal.ZERO : BigDecimal.ZERO,
+        Window five = new Window(new BigDecimal("5.000000"),
                 unstarted ? BigDecimal.ZERO : new BigDecimal("5.000000"),
                 unstarted ? new BigDecimal("5.000000") : BigDecimal.ZERO, start, end, fiveState);
         return new SelfView(accountId, "STUDENT_OR_TEACHER", "CREDIT", weekly, five);

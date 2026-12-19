@@ -85,7 +85,6 @@ assert.deepEqual(contract.components.schemas.QuotaWindowState.enum, [
 ]);
 assert.deepEqual(contract.components.schemas.QuotaWindow.required, [
   "limit",
-  "reservedCost",
   "settledCost",
   "remainingCost",
   "windowStartedAt",

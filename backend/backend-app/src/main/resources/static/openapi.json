@@ -14599,22 +14599,17 @@
           "limit": {
             "type": "number",
             "minimum": 0,
-            "description": "Current policy cost-point limit for this rolling window."
-          },
-          "reservedCost": {
-            "type": "number",
-            "minimum": 0,
-            "description": "In-flight reserved cost points in the current active window."
+            "description": "Current policy limit in credits for this rolling window."
           },
           "settledCost": {
             "type": "number",
             "minimum": 0,
-            "description": "Settled cost points in the current active window."
+            "description": "Settled credits in the current active window."
           },
           "remainingCost": {
             "type": "number",
             "minimum": 0,
-            "description": "Currently available cost points: max(0, limit - settledCost - reservedCost)."
+            "description": "Credits currently available for this rolling window."
           },
           "windowStartedAt": {
             "anyOf": [
@@ -14646,7 +14641,6 @@
         },
         "required": [
           "limit",
-          "reservedCost",
           "settledCost",
           "remainingCost",
           "windowStartedAt",

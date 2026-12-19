@@ -37,14 +37,14 @@ class OwnAccountQuotaTest {
         assertThat(view.accountId()).isEqualTo(ACCOUNT);
         assertThat(view.quotaMode()).isEqualTo("STUDENT_OR_TEACHER");
         assertThat(view.costUnit()).isEqualTo("CREDIT");
-        assertWindow(view.sevenDay(), TEN, ZERO, ZERO, TEN, null, null, QuotaWindowState.UNSTARTED);
-        assertWindow(view.fiveHour(), FIVE, ZERO, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
+        assertWindow(view.sevenDay(), TEN, ZERO, TEN, null, null, QuotaWindowState.UNSTARTED);
+        assertWindow(view.fiveHour(), FIVE, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
 
         SelfView teacher = OwnAccountQuota.project(snapshot(new AccountRow("TEACHER", "ENABLED"),
                 POLICY, STATE, null, null), NOW);
         assertThat(teacher.quotaMode()).isEqualTo("STUDENT_OR_TEACHER");
-        assertWindow(teacher.sevenDay(), TEN, ZERO, ZERO, TEN, null, null, QuotaWindowState.UNSTARTED);
-        assertWindow(teacher.fiveHour(), FIVE, ZERO, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
+        assertWindow(teacher.sevenDay(), TEN, ZERO, TEN, null, null, QuotaWindowState.UNSTARTED);
+        assertWindow(teacher.fiveHour(), FIVE, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
     }
 
     @Test
@@ -60,10 +60,10 @@ class OwnAccountQuotaTest {
 
         SelfView view = OwnAccountQuota.project(snapshot(STUDENT, POLICY, STATE, weekly, five), NOW);
 
-        assertWindow(view.sevenDay(), TEN, new BigDecimal("1.000000"), new BigDecimal("3.000000"),
+        assertWindow(view.sevenDay(), TEN, new BigDecimal("3.000000"),
                 new BigDecimal("6.000000"), weeklyStart, weeklyEnd, QuotaWindowState.ACTIVE);
         // Reserved in-flight cost counts against availability; settled remains below the limit.
-        assertWindow(view.fiveHour(), FIVE, new BigDecimal("2.000000"), new BigDecimal("4.000000"), ZERO,
+        assertWindow(view.fiveHour(), FIVE, new BigDecimal("4.000000"), ZERO,
                 fiveStart, fiveEnd, QuotaWindowState.ACTIVE);
     }
 
@@ -79,9 +79,9 @@ class OwnAccountQuotaTest {
 
         SelfView view = OwnAccountQuota.project(snapshot(STUDENT, POLICY, STATE, weekly, five), NOW);
 
-        assertWindow(view.sevenDay(), TEN, ZERO, new BigDecimal("12.000000"), ZERO,
+        assertWindow(view.sevenDay(), TEN, new BigDecimal("12.000000"), ZERO,
                 start, weeklyEnd, QuotaWindowState.EXHAUSTED);
-        assertWindow(view.fiveHour(), FIVE, BigDecimal.ONE, new BigDecimal("4.000000"), ZERO,
+        assertWindow(view.fiveHour(), FIVE, new BigDecimal("4.000000"), ZERO,
                 start, fiveEnd, QuotaWindowState.ACTIVE);
 
         WindowRow exhaustedFive = new WindowRow(1, 1, 1, "FIVE_HOUR", start, fiveEnd,
@@ -102,14 +102,14 @@ class OwnAccountQuotaTest {
 
         SelfView view = OwnAccountQuota.project(snapshot(STUDENT, POLICY, STATE, weekly, expiredFive), NOW);
 
-        assertWindow(view.sevenDay(), TEN, new BigDecimal("1.000000"), new BigDecimal("2.000000"),
+        assertWindow(view.sevenDay(), TEN, new BigDecimal("2.000000"),
                 new BigDecimal("7.000000"), weeklyStart, weeklyEnd, QuotaWindowState.ACTIVE);
-        assertWindow(view.fiveHour(), FIVE, ZERO, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
+        assertWindow(view.fiveHour(), FIVE, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
 
         WindowRow futureFive = new WindowRow(1, 1, 1, "FIVE_HOUR", NOW.plusSeconds(1), NOW.plus(Duration.ofHours(5)),
                 new BigDecimal("2.000000"), new BigDecimal("4.000000"));
         SelfView future = OwnAccountQuota.project(snapshot(STUDENT, POLICY, STATE, weekly, futureFive), NOW);
-        assertWindow(future.fiveHour(), FIVE, ZERO, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
+        assertWindow(future.fiveHour(), FIVE, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
     }
 
     @Test
@@ -135,12 +135,12 @@ class OwnAccountQuotaTest {
         SelfView staleAccount = OwnAccountQuota.project(snapshot(STUDENT, POLICY, STATE, weekly, staleAccountFive), NOW);
         assertThat(staleAccount.sevenDay().quotaWindowState()).isEqualTo(QuotaWindowState.ACTIVE);
         assertThat(staleAccount.sevenDay().windowEndsAt()).isEqualTo(weeklyEnd);
-        assertWindow(staleAccount.fiveHour(), FIVE, ZERO, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
+        assertWindow(staleAccount.fiveHour(), FIVE, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
 
         WindowRow mismatchedType = new WindowRow(1, 1, 1, "FIVE_HOUR", start, weeklyEnd,
                 new BigDecimal("1.000000"), new BigDecimal("2.000000"));
         SelfView wrongType = OwnAccountQuota.project(snapshot(STUDENT, POLICY, STATE, mismatchedType, five), NOW);
-        assertWindow(wrongType.sevenDay(), TEN, ZERO, ZERO, TEN, null, null, QuotaWindowState.UNSTARTED);
+        assertWindow(wrongType.sevenDay(), TEN, ZERO, TEN, null, null, QuotaWindowState.UNSTARTED);
         assertThat(wrongType.fiveHour().quotaWindowState()).isEqualTo(QuotaWindowState.ACTIVE);
 
         SelfView stalePolicyAndWindow = OwnAccountQuota.project(snapshot(STUDENT,
@@ -175,8 +175,8 @@ class OwnAccountQuotaTest {
     }
 
     private static void assertUnstarted(SelfView view) {
-        assertWindow(view.sevenDay(), TEN, ZERO, ZERO, TEN, null, null, QuotaWindowState.UNSTARTED);
-        assertWindow(view.fiveHour(), FIVE, ZERO, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
+        assertWindow(view.sevenDay(), TEN, ZERO, TEN, null, null, QuotaWindowState.UNSTARTED);
+        assertWindow(view.fiveHour(), FIVE, ZERO, FIVE, null, null, QuotaWindowState.UNSTARTED);
     }
 
     private static Snapshot snapshot(AccountRow account, PolicyRow policy, StateRow state,
@@ -184,10 +184,9 @@ class OwnAccountQuotaTest {
         return new Snapshot(ACCOUNT, account, policy, state, sevenDay, fiveHour, NOW);
     }
 
-    private static void assertWindow(Window window, BigDecimal limit, BigDecimal reserved, BigDecimal settled,
+    private static void assertWindow(Window window, BigDecimal limit, BigDecimal settled,
             BigDecimal remaining, Instant start, Instant end, QuotaWindowState state) {
         assertThat(window.limit()).isEqualByComparingTo(limit);
-        assertThat(window.reservedCost()).isEqualByComparingTo(reserved);
         assertThat(window.settledCost()).isEqualByComparingTo(settled);
         assertThat(window.remainingCost()).isEqualByComparingTo(remaining);
         assertThat(window.windowStartedAt()).isEqualTo(start);
