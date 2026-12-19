@@ -123,6 +123,7 @@ test("captures QA branch, failure, archive and attachment states", async ({ page
   await expect(failureBox).toContainText("回答生成失败，请稍后重试。");
   await expect(failureBox).not.toContainText("MODEL_FAILURE");
   await expect(failureBox.getByRole("button", { name: "重试" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "重新生成" })).toHaveCount(0);
   await capture(page, "58-qa-failed-answer");
   await page.getByRole("button", { name: "重试" }).click();
   await expect(page.getByText("正在生成回答…")).toBeVisible();

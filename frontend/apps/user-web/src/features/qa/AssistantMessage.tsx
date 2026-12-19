@@ -79,7 +79,8 @@ function AssistantActions({
           复制
         </button>
       ) : null}
-      {terminal && !archived && onRegenerate ? (
+      {/* Failed answers expose retry only in FailureBox. */}
+      {message.status === "COMPLETED" && !archived && onRegenerate ? (
         <button
           type="button"
           className="link-button"

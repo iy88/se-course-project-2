@@ -236,6 +236,7 @@ test("删除用户消息及归档只读和失败回答重试", async ({ page }) 
   await expect(failureAlert).toBeVisible();
   await expect(failureAlert).not.toContainText("MODEL_FAILURE");
   await expect(failureAlert.getByRole("button", { name: "重试" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "重新生成" })).toHaveCount(0);
   await page.getByRole("button", { name: "重试" }).click();
   await expect
     .poll(() =>
