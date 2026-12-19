@@ -320,6 +320,35 @@ class RagPipelineTest {
                 .hasMessageContaining("material replaced");
     }
 
+    @Test
+    void preparesRestoredCandidatesWithoutRecallAndPreservesMedia() {
+        List<EvidenceSearchPort.Query> searched = new ArrayList<>();
+        FakeMedia media = new FakeMedia();
+        media.evidence = new QaMediaPort.PreparedMedia(List.of(new QaMediaPort.InlineMedia(IMAGE_ONE,
+                null, MATERIAL, VERSION, FILE, "image/png", "p=1", new byte[] {1, 2, 3})), List.of(),
+                List.of());
+        EvidenceSearchPort.Evidence original = evidence("e1", "PG 证据 e1", "p=1", List.of(
+                new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE, "image/png",
+                        new EvidenceSearchPort.Locator("p=1", 0, 1))));
+        RagPipeline pipeline = new RagPipeline(query -> {
+            searched.add(query);
+            return List.of();
+        }, media, new ExactCounter());
+        RagPipeline.Outcome outcome = pipeline.prepareFromCandidates(
+                path(false, List.of(currentMessage("当前问题"))),
+                new RagPipeline.Request(SESSION, "系统", LIMITS), List.of(original),
+                (question, candidates) -> List.of(new RagPipeline.RerankScore("e1", 1.0)));
+
+        assertThat(searched).isEmpty();
+        assertThat(outcome.evidence()).extracting(RagEvidence::evidenceId).containsExactly("e1");
+        assertThat(outcome.evidence().getFirst().mediaRefs())
+                .extracting(EvidenceSearchPort.MediaRef::mediaId).containsExactly(IMAGE_ONE);
+        assertThat(outcome.images()).extracting(QaMediaPort.InlineMedia::imageId)
+                .containsExactly(IMAGE_ONE);
+        assertThat(outcome.messages().getLast().text()).contains("PG 证据 e1");
+        assertThat(media.evidenceCalls).isEqualTo(1);
+    }
+
     private static QaPorts.FrozenPath path(boolean attachment, List<QaPorts.FrozenMessage> messages) {
         return new QaPorts.FrozenPath(OWNER,
                 new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, TITLES),

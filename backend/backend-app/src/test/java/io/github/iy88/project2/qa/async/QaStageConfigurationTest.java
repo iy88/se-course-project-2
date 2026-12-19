@@ -150,12 +150,12 @@ class QaStageConfigurationTest {
 
     private static MockEnvironment validEnvironment() {
         return new MockEnvironment()
-                .withProperty("DASHSCOPE_GENERAL_MODEL", "qwen-test")
+                .withProperty("DASHSCOPE_GENERAL_MODEL", "qwen3.8-flash")
                 .withProperty("DASHSCOPE_RERANKER_MODEL", "rerank-test")
                 .withProperty("LLM_CONTEXT_LIMIT_TOKENS", "32000")
                 .withProperty("LLM_INPUT_LIMIT_TOKENS", "24000")
                 .withProperty("LLM_MAX_OUTPUT_TOKENS", "4000")
-                .withProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "1600")
+                .withProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "2562")
                 .withProperty("APP_LLM_QUOTA_PRICING_VERSION", "price-test");
     }
 }

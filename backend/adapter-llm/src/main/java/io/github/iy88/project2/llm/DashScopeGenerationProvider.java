@@ -40,6 +40,11 @@ import java.util.function.Consumer;
  * and classifies failures without retrying requests that may have reached the provider.
  */
 public final class DashScopeGenerationProvider implements GenerationProvider {
+    // DashScope Qwen3.8 uses 32x32 visual patches and two image boundary tokens.
+    // https://help.aliyun.com/zh/model-studio/vision/
+    public static final String VERIFIED_VISION_MODEL = "qwen3.8-flash";
+    private static final int MAX_PIXELS = 2_621_440;
+    public static final int IMAGE_TOKEN_BOUND = MAX_PIXELS / (32 * 32) + 2;
     private static final String PROVIDER_NAME = "dashscope";
     private static final String OPERATION_GENERATION = "GENERATION";
     private static final String OPERATION_RERANK = "RERANK";
@@ -164,7 +169,7 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
                 .model(request.model())
                 .incrementalOutput(true)
                 .maxTokens(request.maxOutputTokens())
-                .messages(messages(request.messages()))
+                .messages(messages(request.messages(), request.model()))
                 .build();
         if (request.temperature() != null) {
             param.setTemperature(request.temperature().floatValue());
@@ -178,13 +183,16 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
         return param;
     }
 
-    private static List<MultiModalMessage> messages(List<Message> messages) {
+    private static List<MultiModalMessage> messages(List<Message> messages, String model) {
         List<MultiModalMessage> result = new ArrayList<>(messages.size());
         for (Message message : messages) {
             List<Map<String, Object>> content = new ArrayList<>();
             for (Image image : message.images()) {
                 Map<String, Object> part = new LinkedHashMap<>();
                 part.put("image", dataUri(image));
+                if (VERIFIED_VISION_MODEL.equals(model)) {
+                    part.put("max_pixels", MAX_PIXELS);
+                }
                 content.add(part);
             }
             if (!message.text().isEmpty()) {

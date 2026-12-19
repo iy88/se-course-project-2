@@ -8,6 +8,7 @@ import io.github.iy88.project2.model.ModelCompletionReceipt;
 import io.github.iy88.project2.model.QaModelCalls;
 import io.github.iy88.project2.qa.generation.GenerationWorkContext;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
+import io.github.iy88.project2.qa.rag.ContextMeter;
 import io.github.iy88.project2.qa.rag.RagException;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
@@ -173,7 +174,9 @@ public final class QaModelCallGateway {
         Objects.requireNonNull(beforeProvider, "beforeProvider");
         Objects.requireNonNull(onDelta, "onDelta");
         Objects.requireNonNull(seal, "seal");
-        long estimatedTokens = Math.addExact(Math.max(0L, estimatedInputTokens),
+        long measuredInput = new ContextMeter(settings.tokenCounter())
+                .enforce(messages, settings.limits()).usedInputTokens();
+        long estimatedTokens = Math.addExact(Math.max(measuredInput, estimatedInputTokens),
                 settings.limits().maxOutputTokens());
         QaModelCalls.QaCall call = call(context, settings.generationModel(),
                 ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION,

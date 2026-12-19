@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationStage;
@@ -111,8 +112,14 @@ class QaStageResultsTest {
     @Test
     void loadRerankReturnsPersistedScoresAndQueriesSucceededRerankResult() {
         String fingerprint = "rerank-fp";
+        List<CandidateRef> candidates = List.of(
+                new CandidateRef("ev-1", UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                        "chunk-1", "scope-1", "gen-1", 2L, 3L, 1),
+                new CandidateRef("ev-2", UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                        "chunk-2", "scope-1", "gen-1", 2L, 4L, 2));
         List<Score> scores = List.of(new Score("ev-1", 0.75), new Score("ev-2", 0.25));
-        String payload = codec.encodeRerank(new Rerank(fingerprint, "embedding-fp", scores));
+        String payload = codec.encodeRerank(new Rerank(fingerprint, "embedding-fp", candidates,
+                scores));
         storeResult(GenerationStage.RERANK,
                 succeeded(GenerationStage.RERANK, fingerprint, payload));
 
@@ -120,6 +127,7 @@ class QaStageResultsTest {
 
         assertThat(loaded.fingerprint()).isEqualTo(fingerprint);
         assertThat(loaded.embeddingFingerprint()).isEqualTo("embedding-fp");
+        assertThat(loaded.candidates()).containsExactlyElementsOf(candidates);
         assertThat(loaded.scores()).containsExactlyElementsOf(scores);
         verify(stageStore).findFirstByGenerationIdAndStageAndTaskStateOrderByStageRevisionDesc(
                 generationId, GenerationStage.RERANK, TaskState.SUCCEEDED);

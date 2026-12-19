@@ -61,6 +61,85 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         }
     }
 
+    @Override
+    public List<Evidence> restore(List<CandidateRef> refs) {
+        if (refs == null) {
+            throw new Unavailable("EVIDENCE_RESTORE_UNAVAILABLE",
+                    "Evidence restoration requires candidate references");
+        }
+        if (refs.isEmpty()) {
+            return List.of();
+        }
+        try {
+            return restoreVerified(refs);
+        } catch (Unavailable unavailable) {
+            throw unavailable;
+        } catch (RuntimeException failure) {
+            throw new Unavailable("EVIDENCE_RESTORE_UNAVAILABLE", "Evidence restoration failed",
+                    failure);
+        }
+    }
+
+    private List<Evidence> restoreVerified(List<CandidateRef> refs) {
+        Checked<IndexGeneration> generation = activeGeneration();
+        if (generation.rejected()) {
+            throw new Unavailable("EVIDENCE_RESTORE_UNAVAILABLE", generation.failure().reason());
+        }
+        List<Evidence> restored = new ArrayList<>(refs.size());
+        for (CandidateRef ref : refs) {
+            if (ref == null) {
+                throw new Unavailable("EVIDENCE_SNAPSHOT_MISMATCH",
+                        "A candidate reference is missing");
+            }
+            if (!generation.value().generation().equals(ref.modelGeneration())) {
+                throw new Unavailable("EVIDENCE_SNAPSHOT_MISMATCH",
+                        "Evidence snapshot model generation is no longer active");
+            }
+            Optional<EvidenceSnapshotStore.Row> found = snapshots.findMaterialSnapshot(
+                    ref.materialId(), ref.materialVersionId(), ref.publicationEpoch(),
+                    ref.modelGeneration(), ref.chunkKey());
+            if (found == null || found.isEmpty()) {
+                throw new Unavailable("EVIDENCE_SNAPSHOT_MISSING",
+                        "A candidate reference has no PostgreSQL snapshot evidence");
+            }
+            EvidenceSnapshotStore.Row row = found.get();
+            if (!matchesRestoredSnapshot(row, ref)) {
+                throw new Unavailable("EVIDENCE_SNAPSHOT_MISMATCH",
+                        "PostgreSQL snapshot identity does not match the candidate reference");
+            }
+            Locator locator = new Locator(row.locator().unitRef(), row.locator().start(),
+                    row.locator().end());
+            restored.add(new Evidence(ref.evidenceId(), row.materialId(), row.materialVersionId(),
+                    row.materialFileId(), row.chunkKey(), ref.scopeKey(), ref.modelGeneration(),
+                    ref.publicationEpoch(), row.sourceRevision(), locator, row.text(),
+                    row.mediaRefs(), ref.rank(), row.title()));
+        }
+        return List.copyOf(restored);
+    }
+
+    private static boolean matchesRestoredSnapshot(EvidenceSnapshotStore.Row row,
+            CandidateRef ref) {
+        return row != null
+                && Objects.equals(row.materialId(), ref.materialId())
+                && Objects.equals(row.materialVersionId(), ref.materialVersionId())
+                && Objects.equals(row.materialFileId(), ref.materialFileId())
+                && Objects.equals(row.chunkKey(), ref.chunkKey())
+                && row.sourceRevision() == ref.sourceRevision()
+                && restoredMediaMatches(row.mediaRefs(), ref);
+    }
+
+    private static boolean restoredMediaMatches(List<MediaRef> mediaRefs, CandidateRef ref) {
+        for (MediaRef media : mediaRefs) {
+            if (media == null
+                    || !Objects.equals(media.materialId(), ref.materialId())
+                    || !Objects.equals(media.materialVersionId(), ref.materialVersionId())
+                    || !Objects.equals(media.materialFileId(), ref.materialFileId())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private List<Evidence> searchVerified(Query query) {
         IndexGeneration generation = generations.active().orElseThrow(() ->
                 new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE", "No active index generation"));

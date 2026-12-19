@@ -1,13 +1,22 @@
-package io.github.iy88.project2.llm;
+package io.github.iy88.project2.qa.bridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
+import io.github.iy88.project2.llm.DashScopeGenerationProvider;
+import io.github.iy88.project2.llm.DashScopeTextEmbeddingModel;
+import io.github.iy88.project2.llm.TextEmbeddingModel;
+import io.github.iy88.project2.qa.rag.ContextMeter;
+import io.github.iy88.project2.qa.rag.RagException;
+import io.github.iy88.project2.qa.rag.RagMessage;
+import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.rag.Utf8UpperBoundTokenCounter;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import org.springframework.mock.env.MockEnvironment;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -70,7 +79,16 @@ class DashScopeLiveIT {
 
     @Test
     void image() throws IOException {
-        var image = new BufferedImage(128, 128, BufferedImage.TYPE_INT_RGB);
+        checkImage(128, 128);
+    }
+
+    @Test
+    void wideImage() throws IOException {
+        checkImage(512, 128);
+    }
+
+    private static void checkImage(int width, int height) throws IOException {
+        var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         for (int row = 0; row < image.getHeight(); row++) {
             for (int col = 0; col < image.getWidth(); col++) {
                 image.setRGB(col, row, 0xff0000);
@@ -86,17 +104,29 @@ class DashScopeLiveIT {
         var message = new GenerationProvider.Message(GenerationProvider.Role.USER, text, images);
         var request = new GenerationProvider.GenerationRequest(List.of(message), setting("DASHSCOPE_GENERAL_MODEL"),
                 64, null, null, false);
-        var result = provider.stream(request, ignored -> { });
-        long bound = text.getBytes(StandardCharsets.UTF_8).length;
-        String configured = CONFIG.getProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "").strip();
-        if (!images.isEmpty() && !configured.isBlank()) {
-            bound += Long.parseLong(configured);
+        var env = new MockEnvironment().withProperty("DASHSCOPE_GENERAL_MODEL", request.model())
+                .withProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND",
+                        CONFIG.getProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", ""));
+        long imageBound = QaGenerationBridgeSettings.imageBound(env);
+        var meter = new ContextMeter(new Utf8UpperBoundTokenCounter(imageBound));
+        var parts = images.stream().map(image -> new RagMessage.ImagePart(UUID.randomUUID(),
+                UUID.randomUUID(), null, null, null, image.mediaType(), "fixture", image.data())).toList();
+        var messages = List.of(RagMessage.user(text, parts));
+        var limits = new RagPipeline.ModelLimits(32768, 28672, 4096);
+        long bound = meter.enforce(messages, limits).usedInputTokens();
+        if (!images.isEmpty()) {
+            var tooSmall = new RagPipeline.ModelLimits(32768, Math.toIntExact(bound - 1), 4096);
+            var failure = org.junit.jupiter.api.Assertions.assertThrows(RagException.class,
+                    () -> meter.enforce(messages, tooSmall));
+            assertEquals(RagException.CONTEXT_LIMIT_EXCEEDED, failure.code());
         }
-        System.out.printf("QA_LIVE images=%d usage=%s bound=%s%n", images.size(), result.usage(),
-                !images.isEmpty() && configured.isBlank() ? "unset" : Long.toString(bound));
+        var result = provider.stream(request, ignored -> { });
+        System.out.printf("QA_LIVE images=%d usage=%s bound=%d%n", images.size(), result.usage(), bound);
         assertTrue(result.text().contains(expected));
         assertTrue(result.usage().outputTokens() > 0);
-        assertTrue(images.isEmpty() || !configured.isBlank(), "Missing verified image token bound");
+        if (!images.isEmpty()) {
+            assertTrue(result.usage().imageInputTokens() <= imageBound);
+        }
         assertTrue(result.usage().inputTokens() <= bound);
     }
 }

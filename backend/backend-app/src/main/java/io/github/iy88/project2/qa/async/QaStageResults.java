@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.async;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import io.github.iy88.project2.qa.generation.GenerationStageResultCodec;
@@ -49,11 +50,17 @@ final class QaStageResults {
         if (!Objects.equals(decoded.fingerprint(), row.fingerprint())) {
             throw new GenerationWorkFailure(QaModelStageWorker.FINGERPRINT_MISMATCH, false);
         }
-        return new PersistedRerank(decoded.fingerprint(), decoded.embeddingFingerprint(), decoded.scores());
+        return new PersistedRerank(decoded.fingerprint(), decoded.embeddingFingerprint(),
+                decoded.candidates(), decoded.scores());
     }
 
     record PersistedEmbedding(String fingerprint, float[] vector) { }
 
     record PersistedRerank(String fingerprint, String embeddingFingerprint,
-            List<GenerationStageResultCodec.Score> scores) { }
+            List<CandidateRef> candidates, List<GenerationStageResultCodec.Score> scores) {
+        PersistedRerank(String fingerprint, String embeddingFingerprint,
+                List<GenerationStageResultCodec.Score> scores) {
+            this(fingerprint, embeddingFingerprint, List.of(), scores);
+        }
+    }
 }

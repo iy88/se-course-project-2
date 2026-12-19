@@ -17,7 +17,7 @@ class QaGenerationBridgeSettingsTest {
                 .withProperty("LLM_CONTEXT_LIMIT_TOKENS", "32000")
                 .withProperty("LLM_INPUT_LIMIT_TOKENS", "24000")
                 .withProperty("LLM_MAX_OUTPUT_TOKENS", "4000")
-                .withProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "1600")
+                .withProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "2562")
                 .withProperty("APP_LLM_QUOTA_PRICING_VERSION", "price-v1");
 
         QaGenerationBridgeSettings settings = QaGenerationBridgeSettings.fromEnvironment(environment);
@@ -30,7 +30,22 @@ class QaGenerationBridgeSettingsTest {
         assertThat(settings.tokenCounter().countText("abc").tokens()).isEqualTo(3);
         assertThat(settings.tokenCounter().countText("abc").kind()).isEqualTo(QaPorts.CountKind.UPPER_BOUND);
         assertThat(settings.tokenCounter().countImage("image/png", new byte[] {1}, "p1").tokens())
-                .isEqualTo(1600L);
+                .isEqualTo(2562L);
+    }
+
+    @Test
+    void derivesTheBoundOnlyForTheVerifiedTransportAndRejectsUnsafeOverrides() {
+        var env = new MockEnvironment().withProperty("DASHSCOPE_GENERAL_MODEL", "qwen3.8-flash");
+        assertThat(QaGenerationBridgeSettings.imageBound(env)).isEqualTo(2562L);
+        env.setProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "2561");
+        assertThatThrownBy(() -> QaGenerationBridgeSettings.imageBound(env))
+                .isInstanceOf(IllegalArgumentException.class);
+        env.setProperty("DASHSCOPE_GENERAL_MODEL", "unknown-model");
+        env.setProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "2562");
+        assertThatThrownBy(() -> QaGenerationBridgeSettings.imageBound(env))
+                .isInstanceOf(IllegalArgumentException.class);
+        env.setProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "");
+        assertThat(QaGenerationBridgeSettings.imageBound(env)).isEqualTo(Long.MAX_VALUE);
     }
 
     @Test

@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
@@ -33,6 +34,7 @@ import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.qa.rag.QaMediaPort;
+import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.Utf8UpperBoundTokenCounter;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
@@ -72,6 +74,7 @@ public class QaModelStageWorkerTest {
     private final GenerationOutbox outbox = mock(GenerationOutbox.class);
     private final TransactionRunner transactions = java.util.function.Supplier::get;
     private final Map<UUID, QaGenerationModelStageEntity> stageRows = new ConcurrentHashMap<>();
+    private final Map<String, EvidenceSearchPort.Evidence> evidenceById = new ConcurrentHashMap<>();
     private UUID sessionId;
     private UUID actorId;
     private UUID questionId;
@@ -84,6 +87,8 @@ public class QaModelStageWorkerTest {
     private QaQueryEmbedding embedding;
     private QaGenerationBridgeSettings settings;
     private RagPipeline ragPipeline;
+    private EvidenceSearchPort.Evidence evidenceOne;
+    private EvidenceSearchPort.Evidence evidenceTwo;
 
     @BeforeEach
     public void setUp() {
@@ -134,15 +139,21 @@ public class QaModelStageWorkerTest {
         when(dependencies.probe(any())).thenReturn(new QaPorts.ProbeStamp("stamp"));
         when(dependencies.validateLockedDependenciesInTx(any(), any()))
                 .thenReturn(QaPorts.DependencyResult.valid());
-        EvidenceSearchPort.Evidence evidenceOne = new EvidenceSearchPort.Evidence("ev-1",
+        evidenceOne = new EvidenceSearchPort.Evidence("ev-1",
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "chunk-1", "scope-1",
                 "gen-1", 3L, 7L, new EvidenceSearchPort.Locator("section-1", 0, 10),
                 "X is defined in the course material.", List.of(), 1, "Course material title");
-        EvidenceSearchPort.Evidence evidenceTwo = new EvidenceSearchPort.Evidence("ev-2",
+        evidenceTwo = new EvidenceSearchPort.Evidence("ev-2",
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "chunk-2", "scope-1",
                 "gen-1", 3L, 8L, new EvidenceSearchPort.Locator("section-2", 0, 12),
                 "Y is defined in another course material.", List.of(), 2, "Second material title");
+        evidenceById.put(evidenceOne.evidenceId(), evidenceOne);
+        evidenceById.put(evidenceTwo.evidenceId(), evidenceTwo);
         when(search.search(any())).thenReturn(List.of(evidenceOne, evidenceTwo));
+        when(search.restore(any())).thenAnswer(invocation -> {
+            List<CandidateRef> refs = invocation.getArgument(0);
+            return refs.stream().map(ref -> evidenceById.get(ref.evidenceId())).toList();
+        });
         when(search.lockEvidenceInTx(any())).thenReturn(EvidenceSearchPort.ValidationResult.valid());
         when(search.validateLockedEvidenceInTx(any()))
                 .thenReturn(EvidenceSearchPort.ValidationResult.valid());
@@ -303,6 +314,97 @@ public class QaModelStageWorkerTest {
         verify(stream, never()).appendTerminalInTx(any(), any(), any(), any(), any());
     }
 
+    @Test
+    void generationRestoresPersistedOriginalBatchWithoutRecallAndKeepsMedia() {
+        when(media.readForEvidence(any(), any(), any())).thenReturn(new QaMediaPort.PreparedMedia(
+                List.of(new QaMediaPort.InlineMedia(UUID.randomUUID(), null, evidenceOne.materialId(),
+                        evidenceOne.materialVersionId(), evidenceOne.materialFileId(), "image/png",
+                        evidenceOne.locator().unitRef(), new byte[] {1, 2, 3})), List.of(), List.of()));
+        worker.processModel(stage.route(), modelTask(stage));
+        worker.processCompleted(completedReceipt(stage));
+        QaGenerationModelStageEntity rerankStage = activeStage();
+        worker.processModel(rerankStage.route(), modelTask(rerankStage));
+        assertThat(rerankStage.resultPayload()).contains("ev-1", "ev-2")
+                .doesNotContain(evidenceOne.text(), evidenceOne.title(), evidenceTwo.text(),
+                        evidenceTwo.title());
+        when(search.search(any())).thenReturn(List.of(new EvidenceSearchPort.Evidence("ev-new",
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "chunk-new", "scope-1",
+                "gen-1", 3L, 9L, new EvidenceSearchPort.Locator("section-new", 0, 5),
+                "New index candidate text.", List.of(), 1, "New index title")));
+        worker.processCompleted(completedReceipt(rerankStage));
+        QaGenerationModelStageEntity generateStage = activeStage();
+        worker.processModel(generateStage.route(), modelTask(generateStage));
+
+        assertThat(generateStage.taskState()).isEqualTo(TaskState.SUCCEEDED);
+        verify(search, times(1)).search(any());
+        verify(search).restore(List.of(CandidateRef.from(evidenceOne), CandidateRef.from(evidenceTwo)));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<RagMessage>> sent = ArgumentCaptor.forClass(List.class);
+        verify(gateway).generate(any(), sent.capture(), anyLong(), any(), any(), any(), any(), any());
+        RagMessage current = sent.getValue().getLast();
+        assertThat(current.text()).contains(evidenceOne.text(), evidenceTwo.text())
+                .doesNotContain("New index candidate text.");
+        assertThat(current.images()).hasSize(1);
+        verify(media).readForEvidence(any(), any(), any());
+    }
+
+    @Test
+    void reorderedRestoredCandidatesFailBeforeGenerationProviderOrStreamWrites() {
+        org.mockito.Mockito.doReturn(List.of(evidenceTwo, evidenceOne)).when(search).restore(any());
+        QaGenerationModelStageEntity generateStage = advanceToGenerateStage();
+        worker.processModel(generateStage.route(), modelTask(generateStage));
+
+        assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
+        assertThat(generateStage.failureCode()).isEqualTo(QaModelStageWorker.FINGERPRINT_MISMATCH);
+        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any());
+        verify(streams, never()).sources(any(), any());
+    }
+
+    @Test
+    void reidentifiedRestoredCandidatesFailBeforeGenerationProviderOrStreamWrites() {
+        org.mockito.Mockito.doReturn(List.of(
+                changedEvidence(evidenceOne, UUID.randomUUID(), evidenceOne.text()), evidenceTwo)).when(search).restore(any());
+        QaGenerationModelStageEntity generateStage = advanceToGenerateStage();
+        worker.processModel(generateStage.route(), modelTask(generateStage));
+
+        assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
+        assertThat(generateStage.failureCode()).isEqualTo(QaModelStageWorker.FINGERPRINT_MISMATCH);
+        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any());
+        verify(streams, never()).sources(any(), any());
+    }
+
+    @Test
+    void changedRestoredCandidateTextFailsFingerprintBeforeGenerationOrStreamWrites() {
+        org.mockito.Mockito.doReturn(List.of(
+                changedEvidence(evidenceOne, evidenceOne.materialVersionId(), "Changed evidence text"),
+                evidenceTwo)).when(search).restore(any());
+        QaGenerationModelStageEntity generateStage = advanceToGenerateStage();
+        worker.processModel(generateStage.route(), modelTask(generateStage));
+
+        assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
+        assertThat(generateStage.failureCode()).isEqualTo(QaModelStageWorker.FINGERPRINT_MISMATCH);
+        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any());
+        verify(streams, never()).sources(any(), any());
+    }
+
+    private QaGenerationModelStageEntity advanceToGenerateStage() {
+        worker.processModel(stage.route(), modelTask(stage));
+        worker.processCompleted(completedReceipt(stage));
+        QaGenerationModelStageEntity rerankStage = activeStage();
+        worker.processModel(rerankStage.route(), modelTask(rerankStage));
+        assertThat(rerankStage.taskState()).isEqualTo(TaskState.SUCCEEDED);
+        worker.processCompleted(completedReceipt(rerankStage));
+        return activeStage();
+    }
+
+    private static EvidenceSearchPort.Evidence changedEvidence(EvidenceSearchPort.Evidence source,
+            UUID materialVersionId, String text) {
+        return new EvidenceSearchPort.Evidence(source.evidenceId(), source.materialId(),
+                materialVersionId, source.materialFileId(), source.chunkKey(), source.scopeKey(),
+                source.modelGeneration(), source.publicationEpoch(), source.sourceRevision(),
+                source.locator(), text, source.mediaRefs(), source.rank(), source.title());
+    }
+
     private QaGenerationModelStageEntity activeStage() {
         return stageRows.get(generation.activeModelTaskId());
     }
@@ -352,6 +454,14 @@ public class QaModelStageWorkerTest {
 
     public GenerationStreamPort stream() {
         return stream;
+    }
+
+    public QaModelStageWorker workerWithSearch(EvidenceSearchPort actualSearch) {
+        RagPipeline actualPipeline =
+                new RagPipeline(actualSearch, media, new Utf8UpperBoundTokenCounter(100L));
+        return new QaModelStageWorker(transactions, generations, contexts, stageStore, mutations, reads,
+                dependencies, actualSearch, actualPipeline, embedding, gateway, streams, batchPolicy,
+                stream, outbox, settings, CLOCK);
     }
 
     public static Instant fixtureNow() {

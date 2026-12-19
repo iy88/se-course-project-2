@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.rag;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import java.util.ArrayList;
@@ -156,6 +157,64 @@ public final class RagPipeline {
         List<EvidenceSearchPort.Evidence> ranked = found.isEmpty()
                 ? List.of() : rerank(question.isBlank() ? queries.getFirst() : question, found,
                         reranker, scope, rerankGate);
+        return complete(path, request, split, question, ranked);
+    }
+
+    /**
+     * Builds generation messages from the restored rerank batch without issuing another search.
+     * The persisted rerank fingerprint binds restored reference order, identity and content.
+     */
+    public Outcome prepareFromCandidates(QaPorts.FrozenPath path, Request request,
+            List<EvidenceSearchPort.Evidence> candidates, Reranker reranker) {
+        return prepareFromCandidates(path, request, candidates, reranker, evidence -> { });
+    }
+
+    public Outcome prepareFromCandidates(QaPorts.FrozenPath path, Request request,
+            List<EvidenceSearchPort.Evidence> candidates, Reranker reranker,
+            EvidenceGate rerankGate) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(candidates, "candidates");
+        Objects.requireNonNull(reranker, "reranker");
+        Objects.requireNonNull(rerankGate, "rerankGate");
+        SplitPath split = splitPath(path);
+        EvidenceSearchPort.Scope scope = scopeFor(path.origin());
+        String question = split.current().text() == null ? "" : split.current().text();
+        List<EvidenceSearchPort.Evidence> restored = List.copyOf(candidates);
+        String rerankQuestion = question;
+        if (rerankQuestion.isBlank() && !request.retrievalQueries().isEmpty()) {
+            rerankQuestion = request.retrievalQueries().getFirst();
+        }
+        List<EvidenceSearchPort.Evidence> ranked = restored.isEmpty()
+                ? List.of() : rerank(rerankQuestion, restored, reranker, scope, rerankGate);
+        return complete(path, request, split, question, ranked);
+    }
+
+    /** Restores the exact persisted rerank candidate batch from its identity references. */
+    public List<EvidenceSearchPort.Evidence> restoreCandidates(List<CandidateRef> refs) {
+        Objects.requireNonNull(refs, "refs");
+        if (refs.isEmpty()) {
+            return List.of();
+        }
+        List<EvidenceSearchPort.Evidence> restored;
+        try {
+            restored = evidenceSearch.restore(List.copyOf(refs));
+        } catch (EvidenceSearchPort.Unavailable failure) {
+            throw new RagException(RagException.SEARCH_UNAVAILABLE,
+                    failure.getMessage() == null ? "Evidence restore is unavailable"
+                            : failure.getMessage(), failure);
+        } catch (RuntimeException failure) {
+            throw new RagException(RagException.SEARCH_UNAVAILABLE,
+                    "Evidence restore is unavailable", failure);
+        }
+        if (restored == null) {
+            throw new RagException(RagException.SEARCH_UNAVAILABLE,
+                    "Evidence restore returned no result");
+        }
+        return List.copyOf(restored);
+    }
+
+    private Outcome complete(QaPorts.FrozenPath path, Request request, SplitPath split,
+            String question, List<EvidenceSearchPort.Evidence> ranked) {
         List<RagEvidence> selected = selectEvidence(ranked, request.budget());
         MediaResult media = prepareMedia(path, request, split.current(), selected);
         List<RagEvidence> sentEvidence = withSentMediaRefs(selected, media.images());

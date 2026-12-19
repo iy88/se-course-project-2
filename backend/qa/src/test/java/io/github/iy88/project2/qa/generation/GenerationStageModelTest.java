@@ -2,6 +2,7 @@ package io.github.iy88.project2.qa.generation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import java.time.Instant;
 import java.util.List;
@@ -55,10 +56,20 @@ class GenerationStageModelTest {
         assertThat(encoded).doesNotContain("Explain");
         assertThat(codec.decodeEmbedding(encoded).vector()).containsExactly(0.5f, 0.25f);
 
+        CandidateRef candidate = new CandidateRef("e1", UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), "chunk-e1", "scope-m", "gen-1", 2L, 3L, 1);
         GenerationStageResultCodec.Rerank rerank = new GenerationStageResultCodec.Rerank("rfp", "fp",
-                List.of(new GenerationStageResultCodec.Score("e1", 0.9)));
+                List.of(candidate), List.of(new GenerationStageResultCodec.Score("e1", 0.9)));
         String encodedRerank = codec.encodeRerank(rerank);
-        assertThat(codec.decodeRerank(encodedRerank).scores())
+        assertThat(encodedRerank).contains("candidates", "chunk-e1", "scope-m", "gen-1")
+                .doesNotContain("Title", "Material body");
+        GenerationStageResultCodec.Rerank decoded = codec.decodeRerank(encodedRerank);
+        assertThat(decoded.scores())
                 .containsExactly(new GenerationStageResultCodec.Score("e1", 0.9));
+        assertThat(decoded.candidates()).containsExactly(candidate);
+
+        GenerationStageResultCodec.Rerank legacy = new GenerationStageResultCodec.Rerank("rfp", "fp",
+                List.of(new GenerationStageResultCodec.Score("e1", 0.9)));
+        assertThat(codec.decodeRerank(codec.encodeRerank(legacy)).candidates()).isEmpty();
     }
 }

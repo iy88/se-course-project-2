@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
@@ -29,6 +31,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 class EvidenceSearchServiceTest {
     private static final UUID COURSE = UUID.fromString("20000000-0000-4000-8000-000000000001");
@@ -304,6 +307,149 @@ class EvidenceSearchServiceTest {
         assertThat(service.validateLockedEvidenceInTx(new EvidenceSearchPort.Revalidation(
                 EvidenceSearchPort.Scope.all(), List.of(withMedia))).state())
                 .isEqualTo(EvidenceSearchPort.ValidationState.INVALID);
+    }
+
+    @Test
+    void candidateReferenceCapturesStableIdentityAndDefaultRestoreFailsClosed() {
+        EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator("p=3", 0, 8);
+        EvidenceSearchPort.Evidence evidence = evidence(locator, "chunk-1", "PG 正文一");
+        EvidenceSearchPort.CandidateRef ref = EvidenceSearchPort.CandidateRef.from(evidence);
+
+        assertThat(ref.evidenceId()).isEqualTo(evidence.evidenceId());
+        assertThat(ref.materialId()).isEqualTo(evidence.materialId());
+        assertThat(ref.materialVersionId()).isEqualTo(evidence.materialVersionId());
+        assertThat(ref.materialFileId()).isEqualTo(evidence.materialFileId());
+        assertThat(ref.chunkKey()).isEqualTo(evidence.chunkKey());
+        assertThat(ref.scopeKey()).isEqualTo(evidence.scopeKey());
+        assertThat(ref.modelGeneration()).isEqualTo(evidence.modelGeneration());
+        assertThat(ref.publicationEpoch()).isEqualTo(evidence.publicationEpoch());
+        assertThat(ref.sourceRevision()).isEqualTo(evidence.sourceRevision());
+        assertThat(ref.rank()).isEqualTo(evidence.rank());
+
+        EvidenceSearchPort defaults = query -> List.of();
+        assertThat(defaults.restore(List.of())).isEmpty();
+        assertThatThrownBy(() -> defaults.restore(List.of(ref)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class);
+        assertThatThrownBy(() -> defaults.restore(null))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class);
+    }
+
+    @Test
+    void restoresEvidenceInRequestedOrderFromPgSnapshotWithoutSearchRecall() {
+        EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator("p=3", 0, 8);
+        UUID mediaId = UUID.randomUUID();
+        EvidenceSearchPort.MediaRef media = new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE,
+                mediaId, "image/png", locator);
+        EvidenceSearchPort.Evidence firstEvidence = new EvidenceSearchPort.Evidence(
+                SCOPE + ":chunk-1", MATERIAL, VERSION, FILE, "chunk-1", SCOPE, GENERATION, 2L, 3L,
+                locator, "旧正文一", List.of(media), 1, "旧标题一");
+        EvidenceSearchPort.Evidence secondEvidence = new EvidenceSearchPort.Evidence(
+                SCOPE + ":chunk-2", MATERIAL, VERSION, FILE, "chunk-2", SCOPE, GENERATION, 2L, 3L,
+                locator, "旧正文二", List.of(), 2, "旧标题二");
+        EvidenceSearchPort.CandidateRef firstRef = EvidenceSearchPort.CandidateRef.from(firstEvidence);
+        EvidenceSearchPort.CandidateRef secondRef = EvidenceSearchPort.CandidateRef.from(secondEvidence);
+        EvidenceSnapshotStore.Row secondRow = new EvidenceSnapshotStore.Row(MATERIAL, VERSION, FILE,
+                3L, "chunk-2", "快照标题二", "PG 正文二", locator, List.of());
+        EvidenceSnapshotStore.Row firstRow = new EvidenceSnapshotStore.Row(MATERIAL, VERSION, FILE,
+                3L, "chunk-1", "快照标题一", "PG 正文一", locator, List.of(media));
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenReturn(Optional.of(firstRow));
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-2"))
+                .thenReturn(Optional.of(secondRow));
+
+        List<EvidenceSearchPort.Evidence> restored = service.restore(List.of(secondRef, firstRef));
+
+        assertThat(restored).extracting(EvidenceSearchPort.Evidence::chunkKey)
+                .containsExactly("chunk-2", "chunk-1");
+        assertThat(restored).extracting(EvidenceSearchPort.Evidence::text)
+                .containsExactly("PG 正文二", "PG 正文一");
+        assertThat(restored).extracting(EvidenceSearchPort.Evidence::title)
+                .containsExactly("快照标题二", "快照标题一");
+        assertThat(restored).extracting(EvidenceSearchPort.Evidence::rank).containsExactly(2, 1);
+        assertThat(restored.get(1).mediaRefs()).containsExactly(media);
+        assertThat(restored.get(1).locator()).isEqualTo(locator);
+        assertThat(restored.get(1).evidenceId()).isEqualTo(firstRef.evidenceId());
+        assertThat(restored.get(1).scopeKey()).isEqualTo(SCOPE);
+        assertThat(restored.get(1).modelGeneration()).isEqualTo(GENERATION);
+        assertThat(restored.get(1).publicationEpoch()).isEqualTo(2L);
+        assertThat(restored.get(1).sourceRevision()).isEqualTo(3L);
+
+        InOrder order = inOrder(snapshots);
+        order.verify(snapshots).findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-2");
+        order.verify(snapshots).findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1");
+        verifyNoInteractions(projection, courses, materials);
+    }
+
+    @Test
+    void emptyRestoreReturnsEmptyWithoutSnapshotOrSearch() {
+        assertThat(service.restore(List.of())).isEmpty();
+        verifyNoInteractions(snapshots, projection);
+    }
+
+    @Test
+    void restoreFailsClosedWhenSnapshotIsMissingOrUnavailable() {
+        EvidenceSearchPort.CandidateRef ref = EvidenceSearchPort.CandidateRef.from(
+                evidence(new EvidenceSearchPort.Locator("p=3", 0, 8), "chunk-1", "PG 正文一"));
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.restore(List.of(ref)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class)
+                .hasMessageContaining("snapshot");
+
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenReturn(null);
+        assertThatThrownBy(() -> service.restore(List.of(ref)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class);
+
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenThrow(new IllegalStateException("snapshot db down"));
+        assertThatThrownBy(() -> service.restore(List.of(ref)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class);
+    }
+
+    @Test
+    void restoreRejectsSnapshotIdentityRevisionAndMediaMismatches() {
+        EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator("p=3", 0, 8);
+        EvidenceSearchPort.CandidateRef ref = EvidenceSearchPort.CandidateRef.from(
+                evidence(locator, "chunk-1", "正文"));
+        List<EvidenceSnapshotStore.Row> invalidRows = List.of(
+                new EvidenceSnapshotStore.Row(UUID.randomUUID(), VERSION, FILE, 3L, "chunk-1",
+                        "t", "正文", locator, List.of()),
+                new EvidenceSnapshotStore.Row(MATERIAL, UUID.randomUUID(), FILE, 3L, "chunk-1",
+                        "t", "正文", locator, List.of()),
+                new EvidenceSnapshotStore.Row(MATERIAL, VERSION, UUID.randomUUID(), 3L, "chunk-1",
+                        "t", "正文", locator, List.of()),
+                new EvidenceSnapshotStore.Row(MATERIAL, VERSION, FILE, 4L, "chunk-1",
+                        "t", "正文", locator, List.of()),
+                new EvidenceSnapshotStore.Row(MATERIAL, VERSION, FILE, 3L, "chunk-2",
+                        "t", "正文", locator, List.of()),
+                new EvidenceSnapshotStore.Row(MATERIAL, VERSION, FILE, 3L, "chunk-1",
+                        "t", "正文", locator, List.of(new EvidenceSearchPort.MediaRef(
+                                MATERIAL, VERSION, UUID.randomUUID(), UUID.randomUUID(),
+                                "image/png", locator))));
+        for (EvidenceSnapshotStore.Row row : invalidRows) {
+            when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                    .thenReturn(Optional.of(row));
+            assertThatThrownBy(() -> service.restore(List.of(ref)))
+                    .isInstanceOf(EvidenceSearchPort.Unavailable.class)
+                    .hasMessageContaining("snapshot");
+        }
+    }
+
+    @Test
+    void restoreRejectsRetiredGenerationAndNullCandidate() {
+        EvidenceSearchPort.CandidateRef ref = EvidenceSearchPort.CandidateRef.from(
+                evidence(new EvidenceSearchPort.Locator("p=3", 0, 8), "chunk-1", "正文"));
+        when(generations.active()).thenReturn(Optional.of(new IndexGeneration("gen-2", "embed-model", 3,
+                "idx-2", "ACTIVE")));
+        assertThatThrownBy(() -> service.restore(List.of(ref)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class);
+        verifyNoInteractions(snapshots, projection);
+
+        when(generations.active()).thenReturn(Optional.of(new IndexGeneration(GENERATION, "embed-model", 3,
+                "idx", "ACTIVE")));
+        assertThatThrownBy(() -> service.restore(java.util.Arrays.asList((EvidenceSearchPort.CandidateRef) null)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class);
     }
 
     private static EvidenceSearchPort.Evidence evidence(EvidenceSearchPort.Locator locator,

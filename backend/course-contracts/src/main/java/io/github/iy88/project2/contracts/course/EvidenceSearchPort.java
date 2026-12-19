@@ -1,6 +1,7 @@
 package io.github.iy88.project2.contracts.course;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -98,8 +99,55 @@ public interface EvidenceSearchPort {
         }
     }
 
+    /** Stable identity captured when evidence is selected for persistence or later restoration. */
+    record CandidateRef(String evidenceId, UUID materialId, UUID materialVersionId, UUID materialFileId,
+            String chunkKey, String scopeKey, String modelGeneration, long publicationEpoch,
+            long sourceRevision, int rank) {
+        public CandidateRef {
+            requireText(evidenceId, "A candidate reference requires its evidence ID");
+            if (materialId == null || materialVersionId == null) {
+                throw new IllegalArgumentException(
+                        "A candidate reference requires its material version identity");
+            }
+            if (chunkKey == null || chunkKey.isBlank() || scopeKey == null || scopeKey.isBlank()) {
+                throw new IllegalArgumentException(
+                        "A candidate reference requires its chunk and scope identity");
+            }
+            requireText(modelGeneration, "A candidate reference requires its model generation");
+            if (rank < 1) {
+                throw new IllegalArgumentException("A candidate reference rank starts at one");
+            }
+        }
+
+        public static CandidateRef from(Evidence evidence) {
+            Objects.requireNonNull(evidence, "evidence");
+            return new CandidateRef(evidence.evidenceId(), evidence.materialId(),
+                    evidence.materialVersionId(), evidence.materialFileId(), evidence.chunkKey(),
+                    evidence.scopeKey(), evidence.modelGeneration(), evidence.publicationEpoch(),
+                    evidence.sourceRevision(), evidence.rank());
+        }
+
+        private static void requireText(String value, String message) {
+            if (value == null || value.isBlank()) {
+                throw new IllegalArgumentException(message);
+            }
+        }
+    }
+
     /** Returns verified evidence for a query; failures throw {@link Unavailable} instead of empty. */
     List<Evidence> search(Query query);
+
+    /**
+     * Restores exact evidence from the authoritative PostgreSQL snapshot without searching
+     * Elasticsearch again. Empty references restore to empty; non-empty references fail closed
+     * when restoration is not supported.
+     */
+    default List<Evidence> restore(List<CandidateRef> refs) {
+        if (refs != null && refs.isEmpty()) {
+            return List.of();
+        }
+        throw new Unavailable("EVIDENCE_RESTORE_UNAVAILABLE", "Evidence restoration is unavailable");
+    }
 
     enum ValidationState { VALID, INVALID, UNAVAILABLE }
 

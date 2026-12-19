@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import java.util.List;
 import java.util.Objects;
 
@@ -26,11 +27,17 @@ public final class GenerationStageResultCodec {
 
     public record Score(String evidenceId, double score) { }
 
-    public record Rerank(String fingerprint, String embeddingFingerprint, List<Score> scores) {
+    public record Rerank(String fingerprint, String embeddingFingerprint,
+            List<CandidateRef> candidates, List<Score> scores) {
         public Rerank {
             Objects.requireNonNull(fingerprint, "fingerprint");
             Objects.requireNonNull(embeddingFingerprint, "embeddingFingerprint");
+            candidates = candidates == null ? List.of() : List.copyOf(candidates);
             scores = scores == null ? List.of() : List.copyOf(scores);
+        }
+
+        public Rerank(String fingerprint, String embeddingFingerprint, List<Score> scores) {
+            this(fingerprint, embeddingFingerprint, List.of(), scores);
         }
     }
 

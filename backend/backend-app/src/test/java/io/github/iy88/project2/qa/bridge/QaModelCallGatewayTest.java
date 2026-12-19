@@ -13,6 +13,7 @@ import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationWorkContext;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
+import io.github.iy88.project2.qa.rag.RagException;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import java.math.BigDecimal;
@@ -114,7 +115,7 @@ class QaModelCallGatewayTest {
         assertThat(call.purpose()).isEqualTo(ModelUsagePort.Purpose.QA_GENERATION);
         assertThat(call.model()).isEqualTo("general-model");
         assertThat(call.rates()).isEqualTo(ModelCosting.GENERATION);
-        assertThat(call.estimatedTokens()).isEqualTo(260L);
+        assertThat(call.estimatedTokens()).isEqualTo(350L);
         assertThat(calls.invocations.getFirst().callId()).isEqualTo(call.callId());
         assertThat(sealedBatch[0]).isEqualTo(4L);
         assertThat(calls.lastReply).isNotNull();
@@ -197,6 +198,26 @@ class QaModelCallGatewayTest {
                     assertThat(workFailure.retryable()).isFalse();
                 });
         assertThat(provider.rerankRequest).isNull();
+    }
+
+    @Test
+    void refusesImageOverInputLimitBeforeBudgetOrProviderEvenIfCallerUnderestimates() {
+        var settings = new QaGenerationBridgeSettings("qwen3.8-flash", "rerank-model",
+                new RagPipeline.ModelLimits(32768, 28672, 4096), RagPipeline.Budget.defaults(),
+                "price-v1", 2562L);
+        var calls = new RecordingCalls();
+        var provider = new FakeProvider();
+        var gateway = new QaModelCallGateway(provider, calls, settings);
+        var image = new RagMessage.ImagePart(UUID.randomUUID(), null, null, null, null,
+                "image/png", "fixture", new byte[] {1, 2});
+        // 24 protocol tokens plus the image and text exceed the configured input limit by one.
+        var messages = List.of(RagMessage.user("x".repeat(28672 - 2562 - 24 + 1), List.of(image)));
+        assertThatThrownBy(() -> gateway.generate(context(), messages, 1, DEADLINE,
+                () -> { }, ignored -> { }, ignored -> 1L))
+                .isInstanceOfSatisfying(RagException.class, ex ->
+                        assertThat(ex.code()).isEqualTo(RagException.CONTEXT_LIMIT_EXCEEDED));
+        assertThat(calls.calls).isEmpty();
+        assertThat(provider.generationRequest).isNull();
     }
 
     private static QaGenerationBridgeSettings settings() {

@@ -84,7 +84,7 @@ class DashScopeGenerationProviderTest {
                     Message.system("system prompt"),
                     Message.user("question", List.of(new Image("image/png", new byte[] {1, 2, 3}))),
                     Message.assistant("prior answer"),
-                    Message.user("follow up")), "qwen-vl-max", 512, 0.2, 0.8, true);
+                    Message.user("follow up")), "qwen3.8-flash", 512, 0.2, 0.8, true);
             List<GenerationDelta> deltas = new ArrayList<>();
             var result = provider.stream(request, deltas::add);
 
@@ -101,7 +101,7 @@ class DashScopeGenerationProviderTest {
             var captor = ArgumentCaptor.forClass(MultiModalConversationParam.class);
             verify(client).streamCall(captor.capture());
             var param = captor.getValue();
-            assertEquals("qwen-vl-max", param.getModel());
+            assertEquals("qwen3.8-flash", param.getModel());
             assertEquals(512, param.getMaxTokens().intValue());
             assertEquals(Boolean.TRUE, param.getIncrementalOutput());
             assertEquals(0.2f, param.getTemperature(), 0.0001f);
@@ -115,6 +115,7 @@ class DashScopeGenerationProviderTest {
             assertEquals("user", user.getRole());
             assertEquals(2, user.getContent().size());
             assertEquals("data:image/png;base64,AQID", user.getContent().get(0).get("image"));
+            assertEquals(2621440, user.getContent().get(0).get("max_pixels"));
             assertEquals("question", user.getContent().get(1).get("text"));
             var history = (MultiModalMessage) param.getMessages().get(2);
             assertEquals("assistant", history.getRole());

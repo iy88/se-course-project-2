@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.bridge;
 
+import io.github.iy88.project2.llm.DashScopeGenerationProvider;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.Utf8UpperBoundTokenCounter;
 import java.util.Objects;
@@ -15,8 +16,16 @@ public record QaGenerationBridgeSettings(
         long imageTokenUpperBound) {
     static long imageBound(Environment env) {
         String configured = env.getProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND");
-        return configured == null || configured.isBlank() ? Long.MAX_VALUE
-                : positiveInt(env, "LLM_VERIFIED_IMAGE_TOKEN_BOUND");
+        String model = env.getProperty("DASHSCOPE_GENERAL_MODEL", "").trim();
+        boolean verified = DashScopeGenerationProvider.VERIFIED_VISION_MODEL.equals(model);
+        if (configured == null || configured.isBlank()) {
+            return verified ? DashScopeGenerationProvider.IMAGE_TOKEN_BOUND : Long.MAX_VALUE;
+        }
+        int bound = positiveInt(env, "LLM_VERIFIED_IMAGE_TOKEN_BOUND");
+        if (!verified || bound < DashScopeGenerationProvider.IMAGE_TOKEN_BOUND) {
+            throw new IllegalArgumentException("LLM_VERIFIED_IMAGE_TOKEN_BOUND is unsafe for this model");
+        }
+        return bound;
     }
 
     public QaGenerationBridgeSettings {

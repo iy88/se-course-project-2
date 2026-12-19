@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.async;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.async.QaStageResults.PersistedEmbedding;
@@ -128,8 +129,11 @@ final class QaStageExecution {
                 scores.add(new GenerationStageResultCodec.Score(score.evidenceId(), score.score()));
             }
         }
+        List<CandidateRef> candidateRefs = evidence.evidence().stream()
+                .map(CandidateRef::from)
+                .toList();
         String payload = resultCodec.encodeRerank(new GenerationStageResultCodec.Rerank(fingerprint,
-                embedding.fingerprint(), scores));
+                embedding.fingerprint(), candidateRefs, scores));
         return QaStageOutcome.succeeded(fingerprint, fingerprint, payload);
     }
 
@@ -145,20 +149,17 @@ final class QaStageExecution {
             throw new GenerationWorkFailure(QaModelStageWorker.FINGERPRINT_MISMATCH, false);
         }
         RagPipeline.Request request = request(claim);
-        RagPipeline.Outcome outcome = ragPipeline.prepare(path, request, query -> {
-            if (!question.equals(query) || !embedding.fingerprint().equals(expectedEmbedding)) {
-                throw new GenerationWorkFailure(QaModelStageWorker.FINGERPRINT_MISMATCH, false);
-            }
-            return embedding.vector();
-        }, (query, candidates) -> {
-            String current = GenerationStageFingerprints.rerank(query, embedding.fingerprint(), candidates);
-            if (!current.equals(rerank.fingerprint())) {
-                throw new GenerationWorkFailure(QaModelStageWorker.FINGERPRINT_MISMATCH, false);
-            }
-            return rerank.scores().stream()
-                    .map(score -> new RagPipeline.RerankScore(score.evidenceId(), score.score()))
-                    .toList();
-        });
+        List<CandidateRef> references = rerank.candidates();
+        List<EvidenceSearchPort.Evidence> restored = ragPipeline.restoreCandidates(references);
+        if (!matchesCandidateReferences(references, restored)
+                || !GenerationStageFingerprints.rerank(question, embedding.fingerprint(),
+                        RagPipeline.candidatesForRerank(restored)).equals(rerank.fingerprint())) {
+            throw new GenerationWorkFailure(QaModelStageWorker.FINGERPRINT_MISMATCH, false);
+        }
+        RagPipeline.Outcome outcome = ragPipeline.prepareFromCandidates(path, request, restored,
+                (query, candidates) -> rerank.scores().stream()
+                        .map(score -> new RagPipeline.RerankScore(score.evidenceId(), score.score()))
+                        .toList());
         guard.checkDeadline(deadline);
         if (outcome.contextUsage() == null || outcome.contextUsage().usedInputTokens() == null) {
             throw new GenerationWorkFailure(RagException.CONTEXT_COUNT_UNAVAILABLE, false);
@@ -206,6 +207,20 @@ final class QaStageExecution {
     private RagPipeline.Request request(QaStageClaim claim) {
         return new RagPipeline.Request(claim.sessionId(), PathContextMeter.SYSTEM_PROMPT, settings.limits(),
                 settings.budget());
+    }
+
+    private static boolean matchesCandidateReferences(List<CandidateRef> refs,
+            List<EvidenceSearchPort.Evidence> restored) {
+        if (refs.size() != restored.size()) {
+            return false;
+        }
+        for (int index = 0; index < refs.size(); index++) {
+            EvidenceSearchPort.Evidence evidence = restored.get(index);
+            if (evidence == null || !refs.get(index).equals(CandidateRef.from(evidence))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static QaPorts.DependencySet dependencies(QaStageClaim claim, QaPorts.FrozenPath path) {
