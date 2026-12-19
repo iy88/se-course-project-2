@@ -28,28 +28,38 @@ type Runtime = {
   setEditing: (value: EditingDraft | null) => void;
 };
 
-type GenerationResult = { accepted: QaGenerationAccepted; requestId: string } | { error: unknown };
+type GenerationResult =
+  | { accepted: QaGenerationAccepted; requestId: string }
+  | { error: unknown; requestEpoch: number };
 
 async function executeRequest(
   requestId: string,
   request: Parameters<typeof acceptAndApply>[1],
   runtime: Runtime,
 ): Promise<GenerationResult> {
+  let requestEpoch = runtime.conversation.epoch();
   try {
     runtime.setActionError(null);
     runtime.setNotice(null);
     const sessionId = await runtime.ensureSession();
+    requestEpoch = runtime.conversation.epoch();
     const accepted = await acceptAndApply(sessionId, request, runtime.conversation);
     runtime.invalidateHistory();
     return { accepted, requestId };
   } catch (failure) {
-    return { error: failure };
+    return { error: failure, requestEpoch };
   }
 }
 
-function reportFailure(runtime: Runtime, error: unknown, setField: (message: string) => void) {
+function reportFailure(
+  runtime: Runtime,
+  error: unknown,
+  setField: (message: string) => void,
+  requestEpoch: number,
+) {
+  if (runtime.conversation.epoch() !== requestEpoch) return;
   const errorSnapshot = snapshotFromError(error);
-  if (errorSnapshot) runtime.conversation.applySnapshot(errorSnapshot);
+  if (errorSnapshot) runtime.conversation.applySnapshot(errorSnapshot, requestEpoch);
   setField(qaErrorMessage(error));
 }
 
@@ -74,7 +84,7 @@ export async function performSubmit(runtime: Runtime) {
   );
   const result = await executeRequest(request.requestId, request, runtime);
   if ("error" in result) {
-    reportFailure(runtime, result.error, runtime.setComposerError);
+    reportFailure(runtime, result.error, runtime.setComposerError, result.requestEpoch);
   } else {
     runtime.setDraft("");
     runtime.setAttachments([]);
@@ -99,7 +109,9 @@ export async function performRegenerate(runtime: Runtime, messageId: string) {
     targetMessageId: messageId,
   };
   const result = await executeRequest(request.requestId, request, runtime);
-  if ("error" in result) reportFailure(runtime, result.error, runtime.setActionError);
+  if ("error" in result) {
+    reportFailure(runtime, result.error, runtime.setActionError, result.requestEpoch);
+  }
   runtime.sendingRef.current = false;
   runtime.setSending(false);
 }

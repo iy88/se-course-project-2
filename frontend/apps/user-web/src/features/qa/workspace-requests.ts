@@ -7,7 +7,8 @@ import type {
 } from "./types";
 
 export type ConversationHandle = {
-  applySnapshot: (snapshot: QaSessionSnapshot) => boolean;
+  applySnapshot: (snapshot: QaSessionSnapshot, epoch?: number) => boolean;
+  epoch: () => number;
   reload: () => void;
 };
 
@@ -71,15 +72,16 @@ export async function acceptAndApply(
   request: QaGenerationRequest,
   conversation: ConversationHandle,
 ): Promise<QaGenerationAccepted> {
+  const requestEpoch = conversation.epoch();
   const accepted = await qaApi.acceptGeneration(sessionId, request);
   if (accepted.snapshot) {
-    conversation.applySnapshot(accepted.snapshot);
+    conversation.applySnapshot(accepted.snapshot, requestEpoch);
     return accepted;
   }
   try {
-    conversation.applySnapshot(await qaApi.getSession(sessionId));
+    conversation.applySnapshot(await qaApi.getSession(sessionId), requestEpoch);
   } catch {
-    conversation.reload();
+    if (conversation.epoch() === requestEpoch) conversation.reload();
   }
   return accepted;
 }

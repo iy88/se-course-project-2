@@ -53,10 +53,11 @@ export function useQaGateway(
 
   const refreshSnapshot = useCallback(async () => {
     if (!activeSessionId) return;
+    const requestEpoch = conversation.epoch();
     try {
-      conversation.applySnapshot(await qaApi.getSession(activeSessionId));
+      conversation.applySnapshot(await qaApi.getSession(activeSessionId), requestEpoch);
     } catch (failure) {
-      setActionError(qaErrorMessage(failure));
+      if (conversation.epoch() === requestEpoch) setActionError(qaErrorMessage(failure));
     }
   }, [activeSessionId, conversation, setActionError]);
 

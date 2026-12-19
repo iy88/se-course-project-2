@@ -639,3 +639,42 @@ test("已建立流收到关闭事件且身份失效时清空私有会话", async
   await page.waitForTimeout(200);
   await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toHaveCount(0);
 });
+
+test("关闭事件后丢弃关闭前发出的旧会话响应", async ({ page }) => {
+  const { account, qa } = await setup(page);
+  qa.seedSession(
+    completedSnapshot({
+      sourceSummaries: [citation(QA_IDS.citation, QA_IDS.answer, { availability: "UNKNOWN" })],
+    }),
+    { title: "旧响应" },
+  );
+  let release;
+  const closed = new Promise((resolve) => {
+    release = resolve;
+  });
+  qa.scriptStream(QA_IDS.session, async () => {
+    await closed;
+    return sseFrame(null, "subscription_closed", {});
+  });
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  const releaseGet = qa.holdGetSession();
+  await page.getByRole("button", { name: "查看引用 1" }).click();
+  await page.getByRole("button", { name: "重试" }).click();
+  await expect
+    .poll(
+      () =>
+        qa.state.requests.filter(
+          (item) =>
+            item.method === "GET" && item.pathname === `/api/v1/qa/sessions/${QA_IDS.session}`,
+        ).length,
+    )
+    .toBeGreaterThanOrEqual(2);
+  account.state.signedInEmail = null;
+  release();
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toHaveCount(0);
+  releaseGet();
+  await page.waitForTimeout(250);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "查看引用 1" })).toHaveCount(0);
+});

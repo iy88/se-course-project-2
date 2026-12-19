@@ -18,14 +18,16 @@ export function useConversationActions(
   const [citationPanel, setCitationPanel] = useState<CitationTarget | null>(null);
   const [feedbackTarget, setFeedbackTarget] = useState<FeedbackTarget | null>(null);
 
-  function applyFailure(failure: unknown) {
+  function applyFailure(failure: unknown, requestEpoch: number) {
+    if (gateway.conversation.epoch() !== requestEpoch) return;
     const errorSnapshot = snapshotFromError(failure);
-    if (errorSnapshot) gateway.conversation.applySnapshot(errorSnapshot);
+    if (errorSnapshot) gateway.conversation.applySnapshot(errorSnapshot, requestEpoch);
     setActionError(qaErrorMessage(failure));
   }
 
   async function activateAnswer(answerVersionId: string) {
     if (!gateway.activeSessionId || !gateway.snapshot) return;
+    const requestEpoch = gateway.conversation.epoch();
     setActionError(null);
     setNotice(null);
     try {
@@ -33,15 +35,16 @@ export function useConversationActions(
         answerVersionId,
         expectedHistoryRevision: gateway.snapshot.historyRevision,
       });
-      gateway.conversation.applySnapshot(updated);
+      if (!gateway.conversation.applySnapshot(updated, requestEpoch)) return;
       setCitationPanel(null);
     } catch (failure) {
-      applyFailure(failure);
+      applyFailure(failure, requestEpoch);
     }
   }
 
   async function confirmDeleteMessage() {
     if (!gateway.activeSessionId || !gateway.snapshot || !pendingDelete) return;
+    const requestEpoch = gateway.conversation.epoch();
     setActionError(null);
     setNotice(null);
     try {
@@ -50,13 +53,13 @@ export function useConversationActions(
         pendingDelete.messageId,
         gateway.snapshot.historyRevision,
       );
-      gateway.conversation.applySnapshot(updated);
+      if (!gateway.conversation.applySnapshot(updated, requestEpoch)) return;
       setPendingDelete(null);
       setCitationPanel(null);
       gateway.invalidateHistory();
     } catch (failure) {
       setPendingDelete(null);
-      applyFailure(failure);
+      applyFailure(failure, requestEpoch);
     }
   }
 

@@ -47,6 +47,7 @@ class QaFakeServer {
       failNextGeneration: null,
       failNextUpload: false,
       uploadGate: null,
+      getSessionGate: null,
       answerSwitch: {},
       historicalSnapshot: {},
       deletedSessions: new Set(),
@@ -249,11 +250,14 @@ class QaFakeServer {
     return json(route, 201, snapshot);
   }
 
-  getSession({ route, url, match }) {
+  async getSession({ route, url, match }) {
     const sessionId = match[1];
     const entry = this.findSession(sessionId);
+    if (this.state.getSessionGate) {
+      await this.state.getSessionGate.promise;
+    }
     if (!entry || this.state.deletedSessions.has(sessionId)) {
-      return json(route, 404, { code: "QA_NOT_FOUND", message: "对象不存在或不可见。" });
+      return json(route, 404, { code: "QA_NOT_FOUND", message: "会话不存在或不可见。" });
     }
     const viewAnswer = url.searchParams.get("answerVersionId");
     if (viewAnswer && this.state.historicalSnapshot[viewAnswer]) {
@@ -665,6 +669,17 @@ export function createQaDouble() {
       state.uploadGate = { promise };
       return () => {
         state.uploadGate = null;
+        release();
+      };
+    },
+    holdGetSession: () => {
+      let release;
+      const promise = new Promise((resolve) => {
+        release = resolve;
+      });
+      state.getSessionGate = { promise };
+      return () => {
+        state.getSessionGate = null;
         release();
       };
     },

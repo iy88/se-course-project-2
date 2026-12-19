@@ -1,226 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Identity } from "../../identity";
 import {
-  clearProtectedCaches,
-  identityQuery,
-  identityQueryKey,
-  protectedQueryKey,
-  type Identity,
-} from "../../identity";
-import { qaApi, qaErrorMessage } from "./api";
-import { connectQaStream, type QaStreamHandle } from "./sse-client";
-import { applyHttpSnapshot, applyStreamEvent, type QaConversationState } from "./stream";
+  beginConversation,
+  createReverifier,
+  createStreamCallbacks,
+  openSession,
+  resetIdleConversation,
+  type ConversationSetters,
+} from "./conversation-session";
+import { applyHttpSnapshot, type QaConversationState } from "./stream";
+import type { QaStreamHandle } from "./sse-client";
 import type { QaSessionSnapshot, QaSseStatus } from "./types";
-
-type Cancellation = { cancelled: boolean };
-
-type StreamCallbacks = {
-  update: (state: QaConversationState) => void;
-  setStatus: (status: QaSseStatus) => void;
-  setDeleted: (deleted: boolean) => void;
-  onUnauthorized: () => void;
-  onAccessLost: (message: string) => void;
-  onSubscriptionClosed: () => void;
-  onTerminal: () => void;
-  onDeleted: () => void;
-};
-
-function streamEventHandler(
-  callbacks: StreamCallbacks,
-  conversationRef: { current: QaConversationState | null },
-  streamRef: { current: QaStreamHandle | null },
-  cancellation: Cancellation,
-) {
-  return (
-    event: Parameters<NonNullable<Parameters<typeof connectQaStream>[2]["onEvent"]>>[0],
-    generation: number,
-  ) => {
-    if (cancellation.cancelled || streamRef.current?.generation() !== generation) {
-      return "continue" as const;
-    }
-    const current = conversationRef.current;
-    if (!current) return "continue" as const;
-    const result = applyStreamEvent(current, event);
-    if (result.result.effect === "reconnect") {
-      callbacks.setStatus("reconnecting");
-      return "reconnect" as const;
-    }
-    if (result.result.effect === "stop") {
-      callbacks.onSubscriptionClosed();
-      return "stop" as const;
-    }
-    callbacks.update(result.state);
-    if (event.event === "completed" || event.event === "failed") {
-      callbacks.onTerminal();
-    }
-    if (result.result.effect === "deleted") {
-      callbacks.setDeleted(true);
-    }
-    return "continue" as const;
-  };
-}
-
-async function openSession(
-  sessionId: string,
-  callbacks: StreamCallbacks,
-  conversationRef: { current: QaConversationState | null },
-  streamRef: { current: QaStreamHandle | null },
-  cancellation: Cancellation,
-) {
-  const snapshot = await qaApi.getSession(sessionId);
-  if (cancellation.cancelled) return;
-  const applied = applyHttpSnapshot(conversationRef.current, snapshot);
-  const initial = applied.state;
-  if (applied.applied || conversationRef.current === null) callbacks.update(initial);
-  const handle = connectQaStream(sessionId, initial.lastEventId, {
-    onStatus: (status) => {
-      if (!cancellation.cancelled) callbacks.setStatus(status);
-    },
-    onEvent: streamEventHandler(callbacks, conversationRef, streamRef, cancellation),
-    onUnauthorized: () => {
-      if (!cancellation.cancelled) callbacks.onUnauthorized();
-    },
-    onAccessLost: (message) => {
-      if (!cancellation.cancelled) callbacks.onAccessLost(message);
-    },
-    onDeleted: () => {
-      if (cancellation.cancelled) return;
-      callbacks.setDeleted(true);
-      callbacks.onDeleted();
-    },
-    onError: () => undefined,
-  });
-  if (cancellation.cancelled) handle.close();
-  else streamRef.current = handle;
-}
-
-type ConversationSetters = {
-  setConversation: (value: QaConversationState | null) => void;
-  setLoading: (value: boolean) => void;
-  setLoadError: (value: unknown) => void;
-  setStreamStatus: (value: QaSseStatus) => void;
-  setReconnectAvailable: (value: boolean) => void;
-  setDeleted: (value: boolean) => void;
-};
-
-type VerifyContext = {
-  queryClient: ReturnType<typeof useQueryClient>;
-  sessionId: string;
-  priorState: QaConversationState | null;
-  cancellation: Cancellation;
-  isCurrent: () => boolean;
-  onRestore: (state: QaConversationState) => void;
-  onLost: () => void;
-  onError: (error: Error) => void;
-};
-
-async function verifyAfterClose(context: VerifyContext) {
-  try {
-    const nextIdentity = await context.queryClient.fetchQuery({ ...identityQuery, staleTime: 0 });
-    if (context.cancellation.cancelled || !context.isCurrent()) return;
-    if (!nextIdentity) {
-      context.queryClient.setQueryData(identityQueryKey, null);
-      clearProtectedCaches(context.queryClient);
-      context.onLost();
-      return;
-    }
-    const snapshot = await qaApi.getSession(context.sessionId);
-    if (context.cancellation.cancelled || !context.isCurrent()) return;
-    const restored = applyHttpSnapshot(context.priorState, snapshot);
-    context.onRestore(
-      restored.applied || context.priorState === null ? restored.state : context.priorState,
-    );
-  } catch (failure) {
-    if (context.cancellation.cancelled || !context.isCurrent()) return;
-    context.onError(new Error(qaErrorMessage(failure)));
-  }
-}
-
-type ReverifyArgs = ConversationSetters & {
-  queryClient: ReturnType<typeof useQueryClient>;
-  sessionId: string;
-  conversationRef: { current: QaConversationState | null };
-  cancellation: Cancellation;
-  verification: { id: number };
-  updateConversation: (state: QaConversationState) => void;
-};
-
-function createReverifier(args: ReverifyArgs) {
-  return () => {
-    const token = ++args.verification.id;
-    const priorState = args.conversationRef.current;
-    args.conversationRef.current = null;
-    args.setConversation(null);
-    args.setLoading(true);
-    args.setLoadError(null);
-    args.setStreamStatus("reconnecting");
-    void verifyAfterClose({
-      queryClient: args.queryClient,
-      sessionId: args.sessionId,
-      priorState,
-      cancellation: args.cancellation,
-      isCurrent: () => token === args.verification.id,
-      onRestore: (next) => {
-        args.updateConversation(next);
-        args.setLoading(false);
-        args.setStreamStatus("closed");
-        args.setReconnectAvailable(true);
-      },
-      onLost: () => {
-        args.setLoading(false);
-        args.setReconnectAvailable(false);
-        args.setStreamStatus("closed");
-        args.setLoadError(new Error("登录状态已失效，请重新登录。"));
-      },
-      onError: (error) => {
-        args.conversationRef.current = null;
-        args.setConversation(null);
-        args.setLoading(false);
-        args.setReconnectAvailable(false);
-        args.setStreamStatus("closed");
-        args.setLoadError(error);
-      },
-    });
-  };
-}
-
-type CallbackArgs = ConversationSetters & {
-  queryClient: ReturnType<typeof useQueryClient>;
-  identity: Identity;
-  cancellation: Cancellation;
-  update: (state: QaConversationState) => void;
-  clearConversation: () => void;
-  onSubscriptionClosed: () => void;
-  onDeleted: () => void;
-};
-
-function createStreamCallbacks(args: CallbackArgs): StreamCallbacks {
-  return {
-    update: args.update,
-    setStatus: args.setStreamStatus,
-    setDeleted: args.setDeleted,
-    onUnauthorized: () => {
-      args.queryClient.setQueryData(identityQueryKey, null);
-      clearProtectedCaches(args.queryClient);
-      args.setReconnectAvailable(false);
-    },
-    onAccessLost: (message) => {
-      args.clearConversation();
-      args.setReconnectAvailable(false);
-      args.setStreamStatus("closed");
-      args.setLoadError(new Error(message));
-    },
-    onSubscriptionClosed: () => {
-      if (!args.cancellation.cancelled) args.onSubscriptionClosed();
-    },
-    onTerminal: () => {
-      void args.queryClient.invalidateQueries({
-        queryKey: protectedQueryKey(args.identity, "qa", "quota"),
-      });
-    },
-    onDeleted: args.onDeleted,
-  };
-}
 
 type ConnectionArgs = {
   queryClient: ReturnType<typeof useQueryClient>;
@@ -229,6 +20,7 @@ type ConnectionArgs = {
   reloadTick: number;
   conversationRef: { current: QaConversationState | null };
   streamRef: { current: QaStreamHandle | null };
+  epochRef: { current: number };
   onDeletedRef: { current: (() => void) | undefined };
   updateConversation: (state: QaConversationState) => void;
   setters: ConversationSetters;
@@ -242,54 +34,30 @@ function useConversationConnection(args: ConnectionArgs) {
     reloadTick,
     conversationRef,
     streamRef,
+    epochRef,
     onDeletedRef,
     updateConversation,
     setters,
   } = args;
-  const {
-    setConversation,
-    setLoading,
-    setLoadError,
-    setStreamStatus,
-    setReconnectAvailable,
-    setDeleted,
-  } = setters;
+  const { setLoading, setLoadError, setStreamStatus } = setters;
   useEffect(() => {
     if (!sessionId || !identity) {
-      streamRef.current?.close();
-      streamRef.current = null;
-      conversationRef.current = null;
-      setConversation(null);
-      setLoading(false);
-      setLoadError(null);
-      setReconnectAvailable(false);
-      setDeleted(false);
-      setStreamStatus("idle");
+      epochRef.current += 1;
+      resetIdleConversation({ streamRef, conversationRef, setters });
       return;
     }
     const activeSessionId = sessionId;
     const activeIdentity = identity;
-    const cancellation: Cancellation = { cancelled: false };
-    const verification = { id: 0 };
-    setDeleted(false);
-    setReconnectAvailable(false);
-    setLoading(true);
-    setLoadError(null);
-    setStreamStatus("connecting");
-    conversationRef.current = null;
-    setConversation(null);
-    streamRef.current?.close();
-    streamRef.current = null;
-    const clearConversation = () => {
-      conversationRef.current = null;
-      setConversation(null);
-    };
+    const started = beginConversation({ conversationRef, streamRef, epochRef, setters });
+    const { cancellation, verification, sessionEpoch, clearConversation, invalidateRequests } =
+      started;
     const reverifyAfterClose = createReverifier({
       queryClient,
       sessionId: activeSessionId,
       conversationRef,
       cancellation,
       verification,
+      epochRef,
       updateConversation,
       ...setters,
     });
@@ -299,11 +67,20 @@ function useConversationConnection(args: ConnectionArgs) {
       cancellation,
       update: updateConversation,
       clearConversation,
+      invalidateRequests,
       onSubscriptionClosed: reverifyAfterClose,
       onDeleted: () => onDeletedRef.current?.(),
       ...setters,
     });
-    void openSession(activeSessionId, callbacks, conversationRef, streamRef, cancellation)
+    void openSession(
+      activeSessionId,
+      callbacks,
+      conversationRef,
+      streamRef,
+      cancellation,
+      epochRef,
+      sessionEpoch,
+    )
       .catch((failure) => {
         if (cancellation.cancelled) return;
         setLoadError(failure);
@@ -315,6 +92,7 @@ function useConversationConnection(args: ConnectionArgs) {
     return () => {
       cancellation.cancelled = true;
       verification.id += 1;
+      epochRef.current += 1;
       streamRef.current?.close();
       streamRef.current = null;
     };
@@ -324,12 +102,9 @@ function useConversationConnection(args: ConnectionArgs) {
     sessionId,
     reloadTick,
     updateConversation,
-    setConversation,
     setLoading,
     setLoadError,
     setStreamStatus,
-    setReconnectAvailable,
-    setDeleted,
   ]);
 }
 
@@ -348,6 +123,9 @@ export function useQaConversation(
   const [reloadTick, setReloadTick] = useState(0);
   const conversationRef = useRef<QaConversationState | null>(null);
   const streamRef = useRef<QaStreamHandle | null>(null);
+  const epochRef = useRef(0);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
   const onDeletedRef = useRef(onDeleted);
   onDeletedRef.current = onDeleted;
 
@@ -357,7 +135,9 @@ export function useQaConversation(
   }, []);
 
   const applySnapshot = useCallback(
-    (incoming: QaSessionSnapshot): boolean => {
+    (incoming: QaSessionSnapshot, epoch?: number): boolean => {
+      if (epoch !== undefined && epoch !== epochRef.current) return false;
+      if (incoming.sessionId !== sessionIdRef.current) return false;
       const applied = applyHttpSnapshot(conversationRef.current, incoming);
       if (applied.applied) updateConversation(applied.state);
       return applied.applied;
@@ -365,6 +145,7 @@ export function useQaConversation(
     [updateConversation],
   );
 
+  const epoch = useCallback(() => epochRef.current, []);
   const setters: ConversationSetters = {
     setConversation,
     setLoading,
@@ -380,6 +161,7 @@ export function useQaConversation(
     reloadTick,
     conversationRef,
     streamRef,
+    epochRef,
     onDeletedRef,
     updateConversation,
     setters,
@@ -397,6 +179,7 @@ export function useQaConversation(
     reconnectAvailable,
     deleted,
     applySnapshot,
+    epoch,
     reload,
   };
 }
