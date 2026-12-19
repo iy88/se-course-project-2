@@ -38,7 +38,7 @@ body {
   border-radius: 12px;
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 14px 36px rgb(16 32 58 / 14%);
+  box-shadow: var(--menu-shadow);
 }
 
 .explore-panel h2 {
@@ -63,8 +63,10 @@ body {
   text-decoration: none;
 }
 
-.explore-panel li a:hover {
-  background: var(--bg);
+.explore-panel li a:hover,
+.explore-panel li a:focus-visible {
+  background: var(--brand-50);
+  color: var(--brand-strong);
 }
 
 .app-main {

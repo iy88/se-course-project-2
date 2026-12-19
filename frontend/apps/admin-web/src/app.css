@@ -147,7 +147,6 @@ p {
 }
 
 .field input,
-.field select,
 .field textarea {
   min-width: 0;
   padding: 0.55rem 0.75rem;
@@ -159,7 +158,6 @@ p {
 }
 
 .field input:focus,
-.field select:focus,
 .field textarea:focus {
   border-color: var(--brand);
   outline: none;
@@ -457,36 +455,8 @@ p {
 }
 
 .page-size select {
-  inline-size: 4.5rem;
-  min-block-size: 2.5rem;
-  padding-block: 0.45rem;
-  padding-inline: 0.7rem 1.8rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  appearance: none;
-  background-color: var(--surface);
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position:
-    calc(100% - 1rem) 52%,
-    calc(100% - 0.7rem) 52%;
-  background-repeat: no-repeat;
-  background-size: 0.32rem 0.32rem;
-  color: var(--ink);
-  font: inherit;
+  inline-size: 4.75rem;
   font-size: 1rem;
-  cursor: pointer;
-}
-
-.page-size select:hover {
-  border-color: var(--brand);
-}
-
-.page-size select:focus-visible {
-  border-color: var(--brand);
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
 }
 
 .detail {
@@ -1872,16 +1842,6 @@ p {
   padding: 0.35rem 0.5rem;
   border: 1px solid var(--line-strong);
   border-radius: 6px;
-  font: inherit;
-}
-
-.field select {
-  width: 100%;
-  padding: 0.55rem 0.75rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--ink);
   font: inherit;
 }
 

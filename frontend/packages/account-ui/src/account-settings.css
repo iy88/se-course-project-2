@@ -50,6 +50,11 @@
   color: var(--muted);
 }
 
+.account-trigger[aria-expanded="true"] .account-chevron {
+  transform: rotate(180deg);
+  color: var(--brand);
+}
+
 .account-chevron svg {
   width: 14px;
   height: 14px;
@@ -64,11 +69,13 @@
   flex-direction: column;
   gap: 0.6rem;
   width: min(19rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 6rem);
+  overflow-y: auto;
   padding: 1rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: 0 10px 24px -18px rgba(23, 25, 31, 0.45);
+  box-shadow: var(--menu-shadow);
 }
 
 .account-identity {
@@ -115,9 +122,10 @@
   text-decoration: none;
 }
 
-.account-link:hover {
-  background: var(--bg);
-  color: var(--ink);
+.account-link:hover,
+.account-link:focus-visible {
+  background: var(--brand-50);
+  color: var(--brand-strong);
 }
 
 .account-signout {

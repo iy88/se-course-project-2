@@ -446,7 +446,6 @@ a {
   min-width: 0;
 }
 
-.field select,
 .field textarea {
   width: 100%;
   padding: 0.55rem 0.75rem;
@@ -457,7 +456,6 @@ a {
   font: inherit;
 }
 
-.field select:focus-visible,
 .field textarea:focus-visible {
   outline: none;
   border-color: var(--brand);
