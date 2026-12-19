@@ -62,8 +62,8 @@ class CourseSearchCoalescenceTest {
         var backend = backend();
         var leaderModel = new ControllableModel(true);
         var followerModel = new ControllableModel(false);
-        var leader = backend.service(store(redis, Duration.ofMillis(500)), leaderModel, new FakeAdmission(NOW));
-        var follower = backend.service(store(redis, Duration.ofMillis(500)), followerModel,
+        var leader = backend.service(new RedisSearchSnapshotStore(redis.commands(), NAMESPACE), leaderModel, new FakeAdmission(NOW));
+        var follower = backend.service(new RedisSearchSnapshotStore(redis.commands(), NAMESPACE), followerModel,
                 new FakeAdmission(NOW));
 
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -73,6 +73,8 @@ class CourseSearchCoalescenceTest {
             Future<PublicSearchPage> second = executor.submit(
                     () -> follower.publicSearch(null, null, "图", 1, 1));
             assertThat(redis.awaitEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> second.get(2_100, TimeUnit.MILLISECONDS))
+                    .isInstanceOf(java.util.concurrent.TimeoutException.class);
             leaderModel.release.countDown();
 
             PublicSearchPage owner = first.get(5, TimeUnit.SECONDS);
@@ -188,7 +190,7 @@ class CourseSearchCoalescenceTest {
         CourseSearchService service(SearchSnapshotStore snapshots, TextEmbeddingModel model,
                 EmbeddingAdmissionPort admission) {
             var embedding = new EmbeddingService(model, admission, new FakeRepository(NOW),
-                    new EmbeddingSettings("dashscope", "pending-model", 4, 1000, "rag-chunks-gtest-", "pending",
+                    new EmbeddingSettings("dashscope", "pending-model", 4, 5000, "rag-chunks-gtest-", "pending",
                             "rag-chunks-gtest-pending"),
                     Clock.fixed(NOW, ZoneOffset.UTC));
             return new CourseSearchService(courses, materials, embedding, projection, scopes,
@@ -274,7 +276,7 @@ class CourseSearchCoalescenceTest {
         }
 
         synchronized int activeLeases() {
-            return leases.size();
+            return (int) leases.values().stream().filter(value -> !"FAILED".equals(value)).count();
         }
 
         private synchronized Object eval(String script, String[] keys, String[] values) {
@@ -301,15 +303,28 @@ class CourseSearchCoalescenceTest {
                 }
                 return "N";
             }
-            if (RedisSearchSnapshotStore.AWAIT_BUILD.equals(script)) {
-                awaitEntered.countDown();
-                String current = rankings.get(keys[0]);
-                if (current != null && matches(current, values[0], values[1])) {
-                    return "S" + current;
+            if (RedisSearchSnapshotStore.FAIL_BUILD.equals(script)) {
+                if (leases.replace(keys[0], values[0], "FAILED")) {
+                    return "R";
                 }
-                return leases.containsKey(keys[1]) ? "W" : "F";
+                return "N";
+            }
+            if (RedisSearchSnapshotStore.AWAIT_BUILD.equals(script)) {
+                return await(keys, values);
             }
             throw new IllegalArgumentException("Unexpected script");
+        }
+
+        private String await(String[] keys, String[] values) {
+        awaitEntered.countDown();
+        String current = rankings.get(keys[0]);
+        if (current != null && matches(current, values[0], values[1])) {
+            return "S" + current;
+        }
+        if ("FAILED".equals(leases.get(keys[1]))) {
+            return "E";
+        }
+        return leases.containsKey(keys[1]) ? "W" : "F";
         }
 
         private String publish(String key, String[] values) {

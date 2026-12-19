@@ -142,118 +142,124 @@ test.describe("模型用量明细与筛选", () => {
     await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
   });
 
-  test("相同模型 ID 的不同供应商作为独立选项筛选并重置分页", async ({ page }) => {
-    const usageRequests = [];
-    page.on("request", (request) => {
-      const url = new URL(request.url());
-      if (
-        url.pathname === "/api/v1/admin/llm-calls" ||
-        url.pathname === "/api/v1/admin/llm-calls/summary"
-      ) {
-        usageRequests.push(Object.fromEntries(url.searchParams));
-      }
-    });
-    const server = await mockAdminApi(page);
-    const now = Date.now();
-    server.state.modelCalls.push(
-      {
-        callId: "a3000000-0000-4000-8000-000000000001",
-        provider: "ProviderA",
-        model: "shared-model",
-        operation: "GENERATION",
-        purpose: "SEARCH_QUERY",
-        outcome: "SUCCEEDED",
-        latencyMs: 120,
-        inputCount: 1,
-        dimensions: null,
-        tokensIn: 11,
-        tokensOut: 2,
-        totalTokens: 13,
-        providerRequestId: "req-provider-a",
-        errorCode: null,
-        retryOfCallId: null,
-        startedAt: new Date(now - 60_000).toISOString(),
-      },
-      {
-        callId: "a3000000-0000-4000-8000-000000000002",
-        provider: "ProviderB",
-        model: "shared-model",
-        operation: "GENERATION",
-        purpose: "SEARCH_QUERY",
-        outcome: "SUCCEEDED",
-        latencyMs: 140,
-        inputCount: 1,
-        dimensions: null,
-        tokensIn: 21,
-        tokensOut: 3,
-        totalTokens: 24,
-        providerRequestId: "req-provider-b",
-        errorCode: null,
-        retryOfCallId: null,
-        startedAt: new Date(now - 90_000).toISOString(),
-      },
-    );
-    server.signInAs("ADMIN");
-    await page.goto(USAGE_BASE);
-    const calls = page.getByRole("table", { name: "模型调用明细" });
-    await expect(calls.locator("tbody tr")).toHaveCount(20);
-    await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
-    await page.getByRole("button", { name: "下一页" }).click();
-    await expect(page.getByText(/第 2 \/ 2 页/)).toBeVisible();
-
-    const modelSelect = page.getByRole("combobox", { name: /模型/ });
-    await expect(modelSelect.locator("option")).toHaveCount(6);
-    const sharedOptions = modelSelect.locator("option").filter({ hasText: "shared-model" });
-    await expect(sharedOptions).toHaveCount(2);
-    await expect(sharedOptions.nth(0)).toHaveText("shared-model（ProviderA）");
-    await expect(sharedOptions.nth(1)).toHaveText("shared-model（ProviderB）");
-
-    await modelSelect.selectOption({ label: "shared-model（ProviderA）" });
-    await page.getByRole("button", { name: "查询" }).click();
-    await expect(page.getByText(/第 1 \/ 1 页，共 1 条/)).toBeVisible();
-    await expect(rowByText(calls, "req-provider-a")).toHaveCount(1);
-    await expect(rowByText(calls, "req-provider-b")).toHaveCount(0);
-    await expect(metric(page, "已发送")).toHaveText("1");
-    await expect(metric(page, "总 Token")).toHaveText("13");
-    await expect(modelSelect.locator("option")).toHaveCount(6);
-
-    const pairRequests = usageRequests.filter(
-      (query) => query.provider === "ProviderA" && query.model === "shared-model",
-    );
-    expect(pairRequests.some((query) => query.includeDaily === "true")).toBe(true);
-    expect(pairRequests.some((query) => query.page === "1" && query.size === "20")).toBe(true);
-    expect(
-      pairRequests.some(
-        (query) =>
-          query.includeDaily === undefined && query.page === undefined && query.size === undefined,
-      ),
-    ).toBe(true);
-    expect(
-      usageRequests.some(
-        (query) =>
-          query.provider === undefined &&
-          query.model === undefined &&
-          query.purpose === undefined &&
-          query.outcome === undefined &&
-          query.page === undefined &&
-          query.includeDaily === undefined,
-      ),
-    ).toBe(true);
-
-    await modelSelect.selectOption({ label: "shared-model（ProviderB）" });
-    await page.getByRole("button", { name: "查询" }).click();
-    await expect(page.getByText(/第 1 \/ 1 页，共 1 条/)).toBeVisible();
-    await expect(rowByText(calls, "req-provider-b")).toHaveCount(1);
-    await expect(rowByText(calls, "req-provider-a")).toHaveCount(0);
-    await expect(metric(page, "总 Token")).toHaveText("24");
-    await expect(modelSelect.locator("option")).toHaveCount(6);
-
-    await page.getByRole("button", { name: "清除" }).click();
-    await expect(page.getByText(/第 1 \/ 2 页，共 28 条/)).toBeVisible();
-    await page.getByRole("button", { name: "下一页" }).click();
-    await expect(page.getByText(/第 2 \/ 2 页/)).toBeVisible();
-    await page.getByRole("button", { name: "清除" }).click();
-    await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
-    await expect(page.getByLabel("用途")).toHaveValue("");
-  });
+  test("相同模型 ID 的不同供应商作为独立选项筛选并重置分页", checkSharedModelFilters);
 });
+
+function sharedModelCalls() {
+  const now = Date.now();
+  return [
+    {
+      callId: "a3000000-0000-4000-8000-000000000001",
+      provider: "ProviderA",
+      model: "shared-model",
+      operation: "GENERATION",
+      purpose: "SEARCH_QUERY",
+      outcome: "SUCCEEDED",
+      latencyMs: 120,
+      inputCount: 1,
+      dimensions: null,
+      tokensIn: 11,
+      tokensOut: 2,
+      totalTokens: 13,
+      providerRequestId: "req-provider-a",
+      errorCode: null,
+      retryOfCallId: null,
+      startedAt: new Date(now - 60_000).toISOString(),
+    },
+    {
+      callId: "a3000000-0000-4000-8000-000000000002",
+      provider: "ProviderB",
+      model: "shared-model",
+      operation: "GENERATION",
+      purpose: "SEARCH_QUERY",
+      outcome: "SUCCEEDED",
+      latencyMs: 140,
+      inputCount: 1,
+      dimensions: null,
+      tokensIn: 21,
+      tokensOut: 3,
+      totalTokens: 24,
+      providerRequestId: "req-provider-b",
+      errorCode: null,
+      retryOfCallId: null,
+      startedAt: new Date(now - 90_000).toISOString(),
+    },
+  ];
+}
+
+async function checkSharedModelFilters({ page }) {
+  const usageRequests = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname === "/api/v1/admin/llm-calls" ||
+      url.pathname === "/api/v1/admin/llm-calls/summary"
+    ) {
+      usageRequests.push(Object.fromEntries(url.searchParams));
+    }
+  });
+  const server = await mockAdminApi(page);
+  server.state.modelCalls.push(...sharedModelCalls());
+  server.signInAs("ADMIN");
+  await page.goto(USAGE_BASE);
+  const calls = page.getByRole("table", { name: "模型调用明细" });
+  await expect(calls.locator("tbody tr")).toHaveCount(20);
+  await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByText(/第 2 \/ 2 页/)).toBeVisible();
+
+  const modelSelect = page.getByRole("combobox", { name: /模型/ });
+  await expect(modelSelect.locator("option")).toHaveCount(6);
+  const sharedOptions = modelSelect.locator("option").filter({ hasText: "shared-model" });
+  await expect(sharedOptions).toHaveCount(2);
+  await expect(sharedOptions.nth(0)).toHaveText("shared-model（ProviderA）");
+  await expect(sharedOptions.nth(1)).toHaveText("shared-model（ProviderB）");
+
+  await modelSelect.selectOption({ label: "shared-model（ProviderA）" });
+  await page.getByRole("button", { name: "查询" }).click();
+  await expect(page.getByText(/第 1 \/ 1 页，共 1 条/)).toBeVisible();
+  await expect(rowByText(calls, "req-provider-a")).toHaveCount(1);
+  await expect(rowByText(calls, "req-provider-b")).toHaveCount(0);
+  await expect(metric(page, "已发送")).toHaveText("1");
+  await expect(metric(page, "总 Token")).toHaveText("13");
+  await expect(modelSelect.locator("option")).toHaveCount(6);
+
+  const pairRequests = usageRequests.filter(
+    (query) => query.provider === "ProviderA" && query.model === "shared-model",
+  );
+  expect(pairRequests.some((query) => query.includeDaily === "true")).toBe(true);
+  expect(pairRequests.some((query) => query.page === "1" && query.size === "20")).toBe(true);
+  expect(
+    pairRequests.some(
+      (query) =>
+        query.includeDaily === undefined && query.page === undefined && query.size === undefined,
+    ),
+  ).toBe(true);
+  expect(
+    usageRequests.some(
+      (query) =>
+        query.provider === undefined &&
+        query.model === undefined &&
+        query.purpose === undefined &&
+        query.outcome === undefined &&
+        query.page === undefined &&
+        query.includeDaily === undefined,
+    ),
+  ).toBe(true);
+
+  await modelSelect.selectOption({ label: "shared-model（ProviderB）" });
+  await page.getByRole("button", { name: "查询" }).click();
+  await expect(page.getByText(/第 1 \/ 1 页，共 1 条/)).toBeVisible();
+  await expect(rowByText(calls, "req-provider-b")).toHaveCount(1);
+  await expect(rowByText(calls, "req-provider-a")).toHaveCount(0);
+  await expect(metric(page, "总 Token")).toHaveText("24");
+  await expect(modelSelect.locator("option")).toHaveCount(6);
+
+  await page.getByRole("button", { name: "清除" }).click();
+  await expect(page.getByText(/第 1 \/ 2 页，共 28 条/)).toBeVisible();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByText(/第 2 \/ 2 页/)).toBeVisible();
+  await page.getByRole("button", { name: "清除" }).click();
+  await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
+  await expect(page.getByLabel("用途")).toHaveValue("");
+}

@@ -6,7 +6,11 @@ import java.util.UUID;
 public interface FeedbackPorts {
     enum TargetType { COURSE, CHAPTER, SECTION, MATERIAL }
 
-    record Target(TargetType type, UUID targetId, UUID courseId, UUID contentId) { }
+    record Target(TargetType type, UUID targetId, UUID courseId, UUID contentId, UUID materialOpenVisitId) {
+        public Target(TargetType type, UUID targetId, UUID courseId, UUID contentId) {
+            this(type, targetId, courseId, contentId, null);
+        }
+    }
 
     record RelatedMaterial(UUID materialId, UUID materialVersionId) { }
 

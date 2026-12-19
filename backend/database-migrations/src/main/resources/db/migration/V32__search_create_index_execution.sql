@@ -180,6 +180,11 @@ CREATE TABLE public.model_attempt (
     CHECK (operation <> 'EMBEDDING' OR retry_of_call_id IS NULL OR retry_of_call_id <> call_id)
 );
 
+CREATE INDEX model_attempt_recovery
+    ON public.model_attempt (send_before, call_id)
+    WHERE operation = 'EMBEDDING' AND budget_reservation_id IS NOT NULL
+      AND outcome = 'PREPARED' AND error_code IS NULL;
+
 CREATE INDEX model_attempt_started
     ON public.model_attempt (started_at DESC, call_id DESC);
 

@@ -75,6 +75,29 @@ function MetadataNotices({
   );
 }
 
+function MetadataSaveActions({
+  busy,
+  disabled,
+  onSave,
+  revision,
+}: {
+  busy: boolean;
+  disabled: boolean;
+  onSave: () => Promise<void>;
+  revision: number;
+}) {
+  return (
+    <>
+      <div className="actions">
+        <button type="button" className="button" disabled={disabled} onClick={() => void onSave()}>
+          {busy ? "正在保存…" : "保存课程信息"}
+        </button>
+      </div>
+      <p className="muted">当前草稿版本：{revision}</p>
+    </>
+  );
+}
+
 export function MetadataEditor({
   courseId,
   draft,
@@ -168,17 +191,12 @@ export function MetadataEditor({
         onRefresh={onRefresh}
       />
       <MetadataNotices error={error} conflict={conflict} status={status} onReload={reloadLatest} />
-      <div className="actions">
-        <button
-          type="button"
-          className="button"
-          disabled={busy || coverBusy}
-          onClick={() => void save()}
-        >
-          {busy ? "正在保存…" : "保存课程信息"}
-        </button>
-      </div>
-      <p className="muted">当前草稿版本：{revision}</p>
+      <MetadataSaveActions
+        busy={busy}
+        disabled={busy || coverBusy}
+        onSave={save}
+        revision={revision}
+      />
     </section>
   );
 }

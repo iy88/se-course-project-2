@@ -91,11 +91,11 @@ test("shows independent rolling windows, exhausted state, Shanghai reset time, a
   await expect(sevenDay.locator("time")).toHaveText("2026年12月17日 09:00");
   await expect(sevenDay).toContainText("Asia/Shanghai");
 
-  await expect(fiveHour.getByText("使用中", { exact: true })).toBeVisible();
+  await expect(fiveHour.getByText("暂被占用", { exact: true })).toBeVisible();
   await expect(fiveHour.locator(".quota-available strong")).toHaveText("0 credits");
   await expect(fiveHour).toContainText("5 credits");
-  await expect(fiveHour.locator("time")).toHaveText("2026年12月11日 14:00");
-  await expect(fiveHour).toContainText("Asia/Shanghai");
+  await expect(fiveHour).toContainText("额度暂被占用，稍后重试。");
+  await expect(fiveHour.locator("time")).toHaveCount(0);
   expect(requests).toHaveLength(1);
 
   version = 2;

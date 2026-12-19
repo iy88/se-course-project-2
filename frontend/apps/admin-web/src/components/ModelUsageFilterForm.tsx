@@ -14,6 +14,16 @@ import {
 } from "../model-usage-window";
 import { RefreshButton } from "./RefreshButton";
 
+function selectedModelValue(applied: ModelUsageFilters, options: readonly ModelOption[]) {
+  return applied.model
+    ? (options.find(
+        (option) =>
+          option.model === applied.model &&
+          (applied.provider === undefined || option.provider === applied.provider),
+      )?.value ?? modelOptionValue(applied.provider ?? "", applied.model))
+    : "";
+}
+
 export function ModelUsageFilterForm({
   applied,
   options,
@@ -46,13 +56,7 @@ export function ModelUsageFilterForm({
     });
   }
 
-  const selectedModel = applied.model
-    ? (options.find(
-        (option) =>
-          option.model === applied.model &&
-          (applied.provider === undefined || option.provider === applied.provider),
-      )?.value ?? modelOptionValue(applied.provider ?? "", applied.model))
-    : "";
+  const selectedModel = selectedModelValue(applied, options);
 
   return (
     <form

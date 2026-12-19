@@ -16234,7 +16234,7 @@
         "oneOf": [
           {
             "type": "object",
-            "required": ["targetType", "targetId", "type", "description"],
+            "required": ["targetType", "targetId", "type", "description", "materialOpenVisitId"],
             "properties": {
               "targetType": {
                 "type": "string",
@@ -16247,6 +16247,11 @@
               "type": {
                 "type": "string",
                 "const": "material_content"
+              },
+              "materialOpenVisitId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Visit identifier from the successful formal section-reference open."
               },
               "description": {
                 "type": "string"

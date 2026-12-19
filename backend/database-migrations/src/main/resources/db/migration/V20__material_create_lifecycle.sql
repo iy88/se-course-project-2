@@ -269,6 +269,7 @@ CREATE TABLE public.material_open_fact (
     course_id uuid,
     content_id uuid,
     section_id uuid,
+    reference_id uuid,
     feed_seq bigint NOT NULL,
     target_digest varchar(64) NOT NULL,
     CONSTRAINT material_open_fact_actor_visit_unique UNIQUE (actor_id, visit_id),

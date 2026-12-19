@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -290,6 +291,8 @@ final class GenerationScenario {
         var admission = mock(EmbeddingAdmissionPort.class);
         when(admission.acquire(any(), anyLong())).thenReturn(new EmbeddingAdmissionPort.Allocated(
                 UUID.randomUUID(), Instant.now(), Instant.MAX, Instant.MAX));
+        var calls = mock(ModelCallRepository.class);
+        doCallRealMethod().when(calls).prepareAuthorized(any(), any(), any());
         return new EmbeddingService(request -> {
             last = request;
             if (holdOldQuery && request.textType() == TextEmbeddingModel.TextType.QUERY
@@ -307,7 +310,7 @@ final class GenerationScenario {
             return new TextEmbeddingModel.Result("req", 1L, 1L, java.util.stream.IntStream
                     .range(0, request.texts().size()).mapToObj(index -> new TextEmbeddingModel.Item(index, vector))
                     .toList());
-        }, admission, mock(ModelCallRepository.class), config, Clock.systemUTC());
+        }, admission, calls, config, Clock.systemUTC());
     }
 
     private void configureProjection() {

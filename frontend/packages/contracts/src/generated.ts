@@ -3804,6 +3804,11 @@ export interface components {
             targetId: string;
             /** @constant */
             type: "material_content";
+            /**
+             * Format: uuid
+             * @description Visit identifier from the successful formal section-reference open.
+             */
+            materialOpenVisitId: string;
             description: string;
         } | {
             /** @constant */

@@ -17,7 +17,6 @@ import tools.jackson.databind.json.JsonMapper;
 public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
     static final int TTL_SECONDS = 300;
     static final int BUILD_LEASE_TTL_SECONDS = 300;
-    static final long BUILD_WAIT_TIMEOUT_MILLIS = 2_000L;
     static final long BUILD_WAIT_POLL_MILLIS = 25L;
     // The record starts with revision and generation so the script can compare versions atomically.
     static final String PUBLISH = """
@@ -66,6 +65,11 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
             end
             return 'N'
             """;
+    static final String FAIL_BUILD = """
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 'N' end
+            redis.call('SET', KEYS[1], 'FAILED', 'PX', 2000)
+            return 'R'
+            """;
     static final String AWAIT_BUILD = """
             local current = redis.call('GET', KEYS[1])
             if current then
@@ -76,7 +80,9 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
                 return 'S' .. current
               end
             end
-            if redis.call('EXISTS', KEYS[2]) == 1 then return 'W' end
+            local lease = redis.call('GET', KEYS[2])
+            if lease == 'FAILED' then return 'E' end
+            if lease then return 'W' end
             return 'F'
             """;
     private static final String KEY_PREFIX = ":search:ranking:v2:";
@@ -89,7 +95,7 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
 
     public RedisSearchSnapshotStore(RedisCommands<String, String> redis, String namespace) {
         this(redis, namespace, Duration.ofSeconds(BUILD_LEASE_TTL_SECONDS),
-                Duration.ofMillis(BUILD_WAIT_TIMEOUT_MILLIS), Duration.ofMillis(BUILD_WAIT_POLL_MILLIS));
+                Duration.ofSeconds(BUILD_LEASE_TTL_SECONDS), Duration.ofMillis(BUILD_WAIT_POLL_MILLIS));
     }
 
     RedisSearchSnapshotStore(RedisCommands<String, String> redis, String namespace, Duration buildLeaseTtl,
@@ -169,9 +175,16 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
 
     @Override
     public Optional<Snapshot> awaitBuild(String fingerprint, long revision, String generation) {
+        return awaitBuild(fingerprint, revision, generation, System.nanoTime() + buildWaitTimeout.toNanos());
+    }
+
+    @Override
+    public Optional<Snapshot> awaitBuild(String fingerprint, long revision, String generation,
+            long searchDeadlineNanos) {
         String key = key(fingerprint);
         String leaseKey = leaseKey(fingerprint);
-        long deadline = System.nanoTime() + buildWaitTimeout.toNanos();
+        long deadline = System.nanoTime() + Math.min(buildWaitTimeout.toNanos(),
+                searchDeadlineNanos - System.nanoTime());
         long pollNanos = buildWaitPoll.toNanos();
         try {
             while (true) {
@@ -192,7 +205,7 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
                 }
                 long remaining = deadline - System.nanoTime();
                 if (remaining <= 0) {
-                    throw new SearchExceptions.SearchUnavailable();
+                    throw new SearchExceptions.RankingBuildTimeout();
                 }
                 TimeUnit.NANOSECONDS.sleep(Math.min(pollNanos, remaining));
             }
@@ -204,6 +217,11 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
         } catch (RuntimeException unavailable) {
             throw new SearchExceptions.SearchUnavailable(unavailable);
         }
+    }
+
+    @Override
+    public void failBuild(BuildLease lease) {
+        redis.eval(FAIL_BUILD, ScriptOutputType.VALUE, new String[] {leaseKey(lease.fingerprint())}, lease.owner());
     }
 
     @Override

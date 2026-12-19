@@ -37,7 +37,7 @@ public class FeedbackSubmissions {
         String key = requireIdempotencyKey(idempotencyKey);
         FeedbackDraft draft = parse(input);
         String payloadHash = targets.payloadHash(draft.type(), draft.targetId(), draft.description(),
-                draft.courseId(), draft.contentId(), input.relatedMaterials());
+                draft.courseId(), draft.contentId(), input.relatedMaterials(), input.materialOpenVisitId());
 
         var earlier = store.findSubmission(actorId, key);
         if (earlier.isPresent()) {
@@ -45,7 +45,7 @@ public class FeedbackSubmissions {
         }
 
         FeedbackPorts.Evidence evidence = targets.resolve(actorId, draft.type(), draft.targetId(), draft.courseId(),
-                draft.contentId(), targets.requestedMaterials(input));
+                draft.contentId(), targets.requestedMaterials(input), input.materialOpenVisitId());
         List<FeedbackViews.FeedbackRelatedMaterial> materials = targets.authorizedMaterials(evidence);
         String fingerprint = targets.evidenceFingerprint(draft.type(), evidence, materials);
         try {

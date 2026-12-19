@@ -139,7 +139,7 @@ public class MaterialAccess {
         String digest = digest(materialId, version.id(), file.id(), context.source(), context.courseId(),
                 context.contentId(), context.sectionId());
         return new Selection(materialId, version.id(), file, context.source(), context.courseId(),
-                context.contentId(), context.sectionId(), digest, uploads.objectKey(file.objectId()));
+                context.contentId(), context.sectionId(), null, digest, uploads.objectKey(file.objectId()));
     }
 
     private Selection readReference(UUID actorId, UUID courseId, UUID contentId, UUID sectionId, UUID referenceId,
@@ -157,7 +157,7 @@ public class MaterialAccess {
         }
         UUID content = reference.binding().section().contentId();
         String digest = digest(material.id(), version.id(), file.id(), "REFERENCE", courseId, content, sectionId);
-        return new Selection(material.id(), version.id(), file, "REFERENCE", courseId, content, sectionId, digest,
+        return new Selection(material.id(), version.id(), file, "REFERENCE", courseId, content, sectionId, referenceId, digest,
                 uploads.objectKey(file.objectId()));
     }
 
@@ -260,7 +260,7 @@ public class MaterialAccess {
     }
 
     private record Selection(UUID materialId, UUID versionId, MaterialFileEntity file, String source,
-            UUID courseId, UUID contentId, UUID sectionId, String digest, String objectKey) { }
+            UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, String digest, String objectKey) { }
 
     private MaterialFileEntity requireOpenableFile(MaterialVersionEntity version, UUID fileId, boolean lock) {
         MaterialFileEntity file = files.active(version.id(), lock).orElse(null);
@@ -287,12 +287,13 @@ public class MaterialAccess {
                 facts.persist(new MaterialOpenFactEntity(UUID.randomUUID(), visitId, actorId, level.name(),
                         countsAsStudent, now, selection.materialId(), selection.versionId(), selection.file().id(),
                         selection.source(), selection.courseId(), selection.contentId(), selection.sectionId(), seq,
-                        selection.digest()));
+                        selection.digest(), selection.referenceId()));
                 events.publishEvent(new LearningPorts.MaterialOpenWritten());
                 return;
             }
         }
-        if (!existing.targetDigest().equals(selection.digest())) {
+        if (!existing.targetDigest().equals(selection.digest())
+                || !Objects.equals(existing.referenceId(), selection.referenceId())) {
             throw MaterialFailure.conflict("VISIT_TARGET_CONFLICT",
                     "This visit already opened a different material.");
         }

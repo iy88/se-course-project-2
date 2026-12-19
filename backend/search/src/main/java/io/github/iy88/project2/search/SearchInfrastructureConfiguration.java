@@ -117,6 +117,12 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
+    EmbeddingReservationRecovery embeddingReservationRecovery(ModelCallRepository repository,
+            ObjectProvider<ModelBudgetPort> budget) {
+        return new EmbeddingReservationRecovery(repository, budget);
+    }
+
+    @Bean
     CourseSearchService courseSearchService(CoursePorts courses, MaterialPorts materials,
             EmbeddingService embeddings,
             SearchProjection projection, IndexExecutionStore scopes,

@@ -41,6 +41,7 @@ function requestBody(target: FeedbackTarget, description: string): FeedbackSubmi
         targetType: "material",
         type: "material_content",
         targetId: target.targetId,
+        materialOpenVisitId: target.materialOpenVisitId,
         description,
       };
     default:

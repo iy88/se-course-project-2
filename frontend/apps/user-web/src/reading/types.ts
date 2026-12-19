@@ -28,4 +28,5 @@ export type FeedbackTarget =
       targetType: "material";
       type: "material_content";
       targetId: string;
+      materialOpenVisitId: string;
     };

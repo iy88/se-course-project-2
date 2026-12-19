@@ -44,7 +44,7 @@ type Props = {
   /** Only an access-confirmed section may issue the same-origin opening request. */
   ready: boolean;
   /** Opens the shared FB-01 form for the exact material version bound to this reference. */
-  onFeedback?: () => void;
+  onFeedback?: (versionId: string, visitId: string) => void;
 };
 
 function ReferencePlaceholder({
@@ -249,6 +249,8 @@ export function MaterialReference({
     visitRef.current = { key: contextKey, visitId: crypto.randomUUID() };
   }
   const visitId = visitRef.current.visitId;
+  const versionId = reference.materialVersionId;
+  const startFeedback = onFeedback && versionId ? () => onFeedback(versionId, visitId) : undefined;
   const [attempt, setAttempt] = useState(0);
   const [failure, setFailure] = useState<string | undefined>(undefined);
 
@@ -290,7 +292,7 @@ export function MaterialReference({
         href={href}
         attempt={attempt}
         onError={() => setFailure("资料暂时无法打开，可能已撤下或当前版本已更新。")}
-        onFeedback={onFeedback}
+        onFeedback={startFeedback}
       />
     );
   }
@@ -303,7 +305,7 @@ export function MaterialReference({
         href={href}
         attempt={attempt}
         onFailure={setFailure}
-        onFeedback={onFeedback}
+        onFeedback={startFeedback}
       />
     );
   }
@@ -315,7 +317,7 @@ export function MaterialReference({
       label={label}
       title={downloadTitle}
       href={href}
-      onFeedback={onFeedback}
+      onFeedback={startFeedback}
     />
   );
 }

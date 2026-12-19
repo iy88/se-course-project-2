@@ -26,6 +26,10 @@ public interface ModelCallRepository {
         return authorized.authorization();
     }
 
+    default void recoverExpiredReservations(ModelBudgetPort budget) {
+        // Recovery is available only on the persistent repository.
+    }
+
     default void authorize(UUID callId, ModelBudgetPort.Authorization authorization, Instant sendBefore) {
         // Repository doubles without budget columns have nothing extra to persist.
     }

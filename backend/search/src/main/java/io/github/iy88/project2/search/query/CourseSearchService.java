@@ -31,11 +31,13 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /** Builds a verified keyword ranking per audience and query. Directory browsing is independent. */
 public final class CourseSearchService {
     private static final int SEARCH_ATTEMPTS = 2;
+    private static final long SEARCH_RECALL_ALLOWANCE_MILLIS = 10_000L;
     private final CoursePorts courses;
     private final EmbeddingService embeddings;
     private final SearchProjection projection;
@@ -137,12 +139,15 @@ public final class CourseSearchService {
             ModelBudgetPort.Actor actor) {
         String fingerprint = SearchFingerprint.of(query.categoryId(), query.tags(), query.keyword(),
                 query.authenticated());
+        long searchDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
+                (long) SEARCH_ATTEMPTS * embeddings.settings().callTimeoutMillis() + SEARCH_RECALL_ALLOWANCE_MILLIS);
         for (int attempt = 0; attempt < SEARCH_ATTEMPTS; attempt++) {
+            requireSearchTime(searchDeadline);
             Version current = version();
             Snapshot snapshot = snapshots.findAndRefresh(fingerprint, current.revision(),
                     current.generation().generation()).orElse(null);
             if (snapshot == null) {
-                snapshot = coalescedBuild(query, fingerprint, current, actor);
+                snapshot = coalescedBuild(query, fingerprint, current, actor, searchDeadline);
                 if (snapshot == null) {
                     continue;
                 }
@@ -162,25 +167,16 @@ public final class CourseSearchService {
      * owner's publication and never falls back to its own build on timeout.
      */
     private Snapshot coalescedBuild(SearchRequest query, String fingerprint, Version current,
-            ModelBudgetPort.Actor actor) {
+            ModelBudgetPort.Actor actor, long searchDeadline) {
         for (int attempt = 0; attempt < SEARCH_ATTEMPTS; attempt++) {
+            requireSearchTime(searchDeadline);
             Optional<BuildLease> lease = snapshots.tryAcquireBuild(fingerprint, current.revision(),
                     current.generation().generation());
             if (lease.isPresent()) {
-                try {
-                    // Another owner may have published between the first read and claiming the lease.
-                    Optional<Snapshot> published = snapshots.findAndRefresh(fingerprint, current.revision(),
-                            current.generation().generation());
-                    if (published.isPresent()) {
-                        return published.get();
-                    }
-                    return build(query, fingerprint, current, actor);
-                } finally {
-                    releaseBuild(lease.get());
-                }
+                return buildWithLease(query, fingerprint, current, actor, searchDeadline, lease.get());
             }
             Optional<Snapshot> published = snapshots.awaitBuild(fingerprint, current.revision(),
-                    current.generation().generation());
+                    current.generation().generation(), searchDeadline);
             if (published.isPresent()) {
                 return published.get();
             }
@@ -189,6 +185,40 @@ public final class CourseSearchService {
             }
         }
         throw new SearchExceptions.SearchUnavailable();
+    }
+
+    private Snapshot buildWithLease(SearchRequest query, String fingerprint, Version current,
+            ModelBudgetPort.Actor actor, long searchDeadline, BuildLease lease) {
+        try {
+            // Publication can win just before this request acquires the lease.
+            Optional<Snapshot> published = snapshots.findAndRefresh(fingerprint, current.revision(),
+                    current.generation().generation());
+            return published.isPresent() ? published.get() : build(query, fingerprint, current, actor, searchDeadline);
+        } catch (SearchExceptions.SearchUnavailable failure) {
+            if (!knownPreSendFailure(failure)) {
+                try {
+                    snapshots.failBuild(lease);
+                } catch (RuntimeException ignored) {
+                    // Preserve the original failure; the Redis lease owns its expiry.
+                }
+            }
+            throw failure;
+        } finally {
+            releaseBuild(lease);
+        }
+    }
+
+    private static boolean knownPreSendFailure(SearchExceptions.SearchUnavailable failure) {
+        return failure.getCause() instanceof EmbeddingUnavailable unavailable
+                && (unavailable.code().startsWith("EMBEDDING_ADMISSION_")
+                        || "EMBEDDING_SEND_WINDOW_EXPIRED".equals(unavailable.code())
+                        || "EMBEDDING_TRANSPORT_REJECTED".equals(unavailable.code()));
+    }
+
+    private static void requireSearchTime(long deadline) {
+        if (deadline - System.nanoTime() <= 0) {
+            throw new SearchExceptions.RankingBuildTimeout();
+        }
     }
 
     private void releaseBuild(BuildLease lease) {
@@ -207,10 +237,11 @@ public final class CourseSearchService {
     }
 
     private Snapshot build(SearchRequest query, String fingerprint, Version initial,
-            ModelBudgetPort.Actor actor) {
+            ModelBudgetPort.Actor actor, long searchDeadline) {
         IndexGeneration generation = initial.generation();
         EmbeddingService.Result embedded = embed(generation, query.keyword(), actor);
         for (int attempt = 1; attempt <= SEARCH_ATTEMPTS; attempt++) {
+            requireSearchTime(searchDeadline);
             Version current = version();
             if (!current.generation().generation().equals(generation.generation())) {
                 // Vectors and scopes of the previous generation are not comparable.
@@ -229,6 +260,7 @@ public final class CourseSearchService {
             if (!sameVersion(checked, current)) {
                 continue;
             }
+            requireSearchTime(searchDeadline);
             return publish(fingerprint, checked, verified.items());
         }
         throw new SearchExceptions.SearchUnavailable();

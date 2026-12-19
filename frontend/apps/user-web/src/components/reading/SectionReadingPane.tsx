@@ -34,7 +34,7 @@ function RemovedSection({ courseId }: { courseId: string }) {
 type FeedbackSelection =
   | { kind: "section" }
   | { kind: "chapter" }
-  | { kind: "material"; referenceId: string };
+  | { kind: "material"; target: FeedbackTarget };
 
 function feedbackTarget(
   selection: FeedbackSelection | null,
@@ -43,18 +43,8 @@ function feedbackTarget(
   sectionId: string,
   chapter: OutlineEntry | undefined,
 ): FeedbackTarget | undefined {
+  if (selection?.kind === "material") return selection.target;
   if (!selection || !readyBody) return undefined;
-  if (selection.kind === "material") {
-    const reference = readyBody.references.find(
-      (item) => item.referenceId === selection.referenceId,
-    );
-    if (!reference?.materialVersionId) return undefined;
-    return {
-      targetType: "material",
-      type: "material_content",
-      targetId: reference.materialVersionId,
-    };
-  }
   if (selection.kind === "section") {
     return {
       targetType: "section",
@@ -185,7 +175,7 @@ export function SectionReadingPane({
   const [feedback, setFeedback] = useState<FeedbackSelection | null>(null);
   useEffect(() => {
     setFeedback(null);
-  }, [sectionId, state.status === "ready" ? state.body.contentId : undefined]);
+  }, [courseId, sectionId]);
 
   const readyBody = readyBodyOf(state);
   const displayedBody = displayedBodyOf(state);
@@ -199,7 +189,16 @@ export function SectionReadingPane({
       ready={state.status === "ready"}
       onFeedback={
         state.status === "ready" && reference.materialVersionId
-          ? () => setFeedback({ kind: "material", referenceId: reference.referenceId })
+          ? (targetId, materialOpenVisitId) =>
+              setFeedback({
+                kind: "material",
+                target: {
+                  targetType: "material",
+                  type: "material_content",
+                  targetId,
+                  materialOpenVisitId,
+                },
+              })
           : undefined
       }
     />

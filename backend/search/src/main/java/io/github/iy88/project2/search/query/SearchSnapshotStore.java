@@ -81,6 +81,16 @@ public interface SearchSnapshotStore {
         return Optional.empty();
     }
 
+    default Optional<Snapshot> awaitBuild(String fingerprint, long revision, String generation,
+            long searchDeadlineNanos) {
+        return awaitBuild(fingerprint, revision, generation);
+    }
+
+    /** Publishes an owner failure so waiting requests do not repeat a possible provider call. */
+    default void failBuild(BuildLease lease) {
+        releaseBuild(lease);
+    }
+
     /** Releases the build lease only while the random owner token still matches. */
     default void releaseBuild(BuildLease lease) {
     }

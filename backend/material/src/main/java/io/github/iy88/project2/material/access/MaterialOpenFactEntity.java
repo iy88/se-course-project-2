@@ -49,6 +49,9 @@ public class MaterialOpenFactEntity {
     @Column(name = "section_id")
     private UUID sectionId;
 
+    @Column(name = "reference_id")
+    private UUID referenceId;
+
     @Column(name = "feed_seq")
     private long feedSeq;
 
@@ -60,6 +63,15 @@ public class MaterialOpenFactEntity {
     public MaterialOpenFactEntity(UUID eventId, UUID visitId, UUID actorId, String actorRoleSnapshot,
             boolean countsAsStudent, Instant occurredAt, UUID materialId, UUID materialVersionId, UUID fileId,
             String source, UUID courseId, UUID contentId, UUID sectionId, long feedSeq, String targetDigest) {
+        this(eventId, visitId, actorId, actorRoleSnapshot, countsAsStudent, occurredAt, materialId,
+                materialVersionId, fileId, source, courseId, contentId, sectionId, feedSeq, targetDigest, null);
+    }
+
+    public MaterialOpenFactEntity(UUID eventId, UUID visitId, UUID actorId, String actorRoleSnapshot,
+            boolean countsAsStudent, Instant occurredAt, UUID materialId, UUID materialVersionId, UUID fileId,
+            String source, UUID courseId, UUID contentId, UUID sectionId, long feedSeq, String targetDigest,
+            UUID referenceId) {
+        this.referenceId = referenceId;
         this.eventId = eventId;
         this.visitId = visitId;
         this.actorId = actorId;
@@ -75,6 +87,10 @@ public class MaterialOpenFactEntity {
         this.sectionId = sectionId;
         this.feedSeq = feedSeq;
         this.targetDigest = targetDigest;
+    }
+
+    public UUID referenceId() {
+        return referenceId;
     }
 
     public UUID eventId() {

@@ -190,6 +190,38 @@ class ModelCallBudgetIT {
                 null, null, null, null, null, null, null, null);
     }
 
+    @Test
+    void restartedRepositoryRecoversAnExpiredReservationOnceWithoutResending() {
+        var calls = context.getBean(ModelCallRepository.class);
+        var budget = context.getBean(AccountQuotaService.class);
+        UUID expired = UUID.randomUUID();
+        calls.prepareAuthorized(call(expired), request(expired, 5000), budget);
+        assertThatThrownBy(() -> {
+            UUID denied = UUID.randomUUID();
+            calls.prepareAuthorized(call(denied), request(denied, 1000), budget);
+        }).isInstanceOf(ModelBudgetDeniedException.class);
+        jdbc.update("""
+                UPDATE public.model_attempt SET send_before = clock_timestamp() - interval '61 seconds'
+                WHERE call_id = ?
+                """, expired);
+
+        calls.recoverExpiredReservations(budget);
+        calls.recoverExpiredReservations(budget);
+        assertThat(count("""
+                SELECT count(*) FROM public.model_attempt
+                WHERE outcome = 'UNKNOWN' AND error_code = 'EMBEDDING_RECOVERY_UNKNOWN'
+                """)).isOne();
+        assertThat(count("""
+                SELECT count(*) FROM public.account_llm_budget_reservation
+                WHERE reservation_status = 'RELEASED' AND usage_state = 'UNKNOWN'
+                """)).isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT sum(unknown_count) FROM public.account_llm_quota_usage
+                """, Long.class)).isEqualTo(2L);
+        UUID next = UUID.randomUUID();
+        assertThat(calls.prepareAuthorized(call(next), request(next, 1000), budget).reservationId()).isNotNull();
+    }
+
     private ModelBudgetPort.AuthorizationRequest request(UUID attemptId, long estimatedTokens) {
         return new ModelBudgetPort.AuthorizationRequest(attemptId, ModelBudgetPort.Actor.account(accountId),
                 "dashscope", "embedding-model", ModelUsagePort.Operation.EMBEDDING,

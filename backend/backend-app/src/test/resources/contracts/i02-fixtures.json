@@ -1578,6 +1578,7 @@
           "targetType": "material",
           "targetId": "00000000-0000-4000-8000-000000000011",
           "type": "material_content",
+          "materialOpenVisitId": "00000000-0000-4000-8000-000000000012",
           "description": "示例"
         },
         "response": {

@@ -278,12 +278,26 @@ public class AccountQuotaService implements ModelBudgetPort {
         }
         QuotaPolicy policy = policyRow.orElseThrow(
                 () -> new IllegalStateException("LLM quota policy is not initialized"));
-        StateRow state = lockState(actor.accountId(), policy.configRevision(), policy.globalResetEpoch());
         Instant now = time.get();
         Instant sendBefore = effectiveSendBefore(request);
         if (sendBefore != null && !now.isBefore(sendBefore)) {
             throw new IllegalStateException("Embedding send window expired before budget authorization");
         }
+        StateRow state = currentAuthorizationState(actor.accountId(), policy);
+        if (findReservation(request.attemptId()) != null) {
+            return new AlreadyAuthorized(request.attemptId());
+        }
+        WindowRow weekly = activeWindow(state.sevenDayWindowId(), state, WindowType.SEVEN_DAY, now);
+        WindowRow fiveHour = activeWindow(state.fiveHourWindowId(), state, WindowType.FIVE_HOUR, now);
+        Denied denial = checkWindows(policy, weekly, fiveHour, now);
+        if (denial != null) {
+            return denial;
+        }
+        return reserve(request, policy, state, weekly, fiveHour, now, sendBefore);
+    }
+
+    private StateRow currentAuthorizationState(UUID accountId, QuotaPolicy policy) {
+        StateRow state = lockState(accountId, policy.configRevision(), policy.globalResetEpoch());
         if (state.policyRevision() != policy.configRevision()
                 || state.globalResetEpoch() != policy.globalResetEpoch()) {
             long nextRow = state.rowVersion() + 1;
@@ -292,15 +306,14 @@ public class AccountQuotaService implements ModelBudgetPort {
                     SET policy_revision = ?, global_reset_epoch = ?, seven_day_window_id = NULL,
                         five_hour_window_id = NULL, row_version = ?
                     WHERE account_id = ?
-                    """, policy.configRevision(), policy.globalResetEpoch(), nextRow, actor.accountId());
-            state = new StateRow(actor.accountId(), policy.configRevision(), policy.globalResetEpoch(),
+                    """, policy.configRevision(), policy.globalResetEpoch(), nextRow, accountId);
+            state = new StateRow(accountId, policy.configRevision(), policy.globalResetEpoch(),
                     state.accountResetEpoch(), null, null, state.lastUsedAt(), nextRow);
         }
-        if (findReservation(request.attemptId()) != null) {
-            return new AlreadyAuthorized(request.attemptId());
-        }
-        WindowRow weekly = activeWindow(state.sevenDayWindowId(), state, WindowType.SEVEN_DAY, now);
-        WindowRow fiveHour = activeWindow(state.fiveHourWindowId(), state, WindowType.FIVE_HOUR, now);
+        return state;
+    }
+
+    private static Denied checkWindows(QuotaPolicy policy, WindowRow weekly, WindowRow fiveHour, Instant now) {
         BigDecimal weeklyBalance = balance(policy.sevenDayCostLimit(), weekly);
         BigDecimal fiveHourBalance = balance(policy.fiveHourCostLimit(), fiveHour);
         Set<WindowType> exhausted = EnumSet.noneOf(WindowType.class);
@@ -326,6 +339,12 @@ public class AccountQuotaService implements ModelBudgetPort {
         if (!blocked.isEmpty()) {
             return new Denied(DenialReason.BUDGET_CONCURRENCY_LIMITED, blocked, null, null);
         }
+        return null;
+    }
+
+    private Decision reserve(AuthorizationRequest request, QuotaPolicy policy, StateRow state,
+            WindowRow weekly, WindowRow fiveHour, Instant now, Instant sendBefore) {
+        Actor actor = request.actor();
         if (weekly == null) {
             weekly = createWindow(actor.accountId(), state, WindowType.SEVEN_DAY, now, Duration.ofDays(7),
                     policy.sevenDayCostLimit());

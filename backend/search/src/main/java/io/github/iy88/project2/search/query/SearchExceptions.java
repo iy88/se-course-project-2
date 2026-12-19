@@ -19,6 +19,11 @@ public final class SearchExceptions {
         }
     }
 
+    public static final class RankingBuildTimeout extends SearchUnavailable {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+    }
+
     public static class DiscoveryUnavailable extends RuntimeException {
         @java.io.Serial
         private static final long serialVersionUID = 1L;

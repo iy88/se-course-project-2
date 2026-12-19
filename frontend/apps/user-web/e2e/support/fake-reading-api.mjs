@@ -176,6 +176,7 @@ function initialState(options) {
     tocCalls: 0,
     sectionRequests: [],
     materialOpenRequests: [],
+    openedReferences: new Map(),
     visitCalls: [],
     feedbackCalls: [],
     replayedVisits: new Map(),
@@ -295,6 +296,19 @@ function readSection(state, url, sectionId) {
   return prefetchAnswer(state, sectionId, maxBytes);
 }
 
+function referenceVersionFailure(state, reference, record) {
+  if (record.versionId !== undefined) {
+    const currentVersion = state.referenceVersions.has(record.referenceId)
+      ? state.referenceVersions.get(record.referenceId)
+      : reference.materialVersionId;
+    if (currentVersion === null) return failure(403, "MATERIAL_OFF_SHELF", "资料已撤下。");
+    if (currentVersion !== record.versionId) {
+      return failure(403, "MATERIAL_VERSION_SUPERSEDED", "资料版本已更新。");
+    }
+  }
+  return null;
+}
+
 function openReference(state, url, courseId, sectionId, referenceId) {
   const record = {
     courseId,
@@ -320,15 +334,9 @@ function openReference(state, url, courseId, sectionId, referenceId) {
   const section = fixtureOf(sectionId);
   const reference = section?.references.find((entry) => entry.referenceId === referenceId);
   if (!reference) return failure(404, "MATERIAL_NOT_FOUND", "资料不存在或不可访问。");
-  if (record.versionId !== undefined) {
-    const currentVersion = state.referenceVersions.has(referenceId)
-      ? state.referenceVersions.get(referenceId)
-      : reference.materialVersionId;
-    if (currentVersion === null) return failure(403, "MATERIAL_OFF_SHELF", "资料已撤下。");
-    if (currentVersion !== record.versionId) {
-      return failure(403, "MATERIAL_VERSION_SUPERSEDED", "资料版本已更新。");
-    }
-  }
+  const versionFailure = referenceVersionFailure(state, reference, record);
+  if (versionFailure) return versionFailure;
+  state.openedReferences.set(record.visitId, record.versionId);
   // Playwright does not run page routes for redirects issued by another fulfilled route, so the
   // double answers with the object the production 302 would lead to.
   return {
@@ -379,6 +387,13 @@ function recordVisit(state, payload) {
 
 function recordFeedback(state, payload, idempotencyKey) {
   state.feedbackCalls.push({ body: payload, idempotencyKey });
+  if (
+    payload.type === "material_content" &&
+    (!payload.materialOpenVisitId ||
+      state.openedReferences.get(payload.materialOpenVisitId) !== payload.targetId)
+  ) {
+    return failure(404, "FEEDBACK_TARGET_NOT_FOUND", "请先打开正式资料。");
+  }
   if (state.feedbackFailure) {
     return failure(
       state.feedbackFailure.status,

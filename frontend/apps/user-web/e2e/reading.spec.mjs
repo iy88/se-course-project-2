@@ -402,6 +402,7 @@ test("a formal material reference submits material_content for its exact accesse
       targetType: "material",
       type: "material_content",
       targetId: READING_IDS.materialVersions.image,
+      materialOpenVisitId: expect.any(String),
       description: "示意图标注与正文不一致。",
     });
   }
@@ -421,12 +422,14 @@ test("material feedback follows the current version and stays hidden without one
   await imageCard.getByRole("button", { name: "反馈资料内容" }).click();
   const form = page.getByRole("region", { name: "反馈资料内容" });
   await form.getByLabel("反馈说明").fill("新版示意图需要核对。");
+  reading.setReferenceVersion(imageReferenceId, READING_IDS.materialVersions.image);
   await form.getByRole("button", { name: "提交反馈" }).click();
   await expect(form.getByRole("status")).toContainText("可在我的反馈中查看");
   expect(reading.feedbackCalls.at(-1).body).toEqual({
     targetType: "material",
     type: "material_content",
     targetId: replacementVersion,
+    materialOpenVisitId: expect.any(String),
     description: "新版示意图需要核对。",
   });
 

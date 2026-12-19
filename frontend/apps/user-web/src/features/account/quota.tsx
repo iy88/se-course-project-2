@@ -125,15 +125,60 @@ function QuotaWindows({ view }: { view: QuotaView }) {
   );
 }
 
+function QuotaMeter({
+  label,
+  window,
+  temporarilyOccupied,
+  showsReset,
+  resetAt,
+}: {
+  label: string;
+  window?: QuotaWindow | null;
+  temporarilyOccupied: boolean;
+  showsReset: boolean;
+  resetAt: Date | null;
+}) {
+  const remaining = remainingFraction(window);
+  const remainingLabel = remaining === null ? "剩余比例未知" : `剩余 ${percent.format(remaining)}`;
+  return (
+    <div className="quota-meter">
+      <div className="quota-meter-caption">
+        {temporarilyOccupied ? (
+          <span>额度暂被占用，稍后重试。</span>
+        ) : showsReset ? (
+          <span>
+            重置时间{" "}
+            {resetAt ? (
+              <time dateTime={resetAt.toISOString()}>{shanghaiTime.format(resetAt)}</time>
+            ) : (
+              "未知"
+            )}
+            {resetAt ? <span className="quota-timezone">（Asia/Shanghai）</span> : null}
+          </span>
+        ) : null}
+        <span className="quota-remaining-label">{remainingLabel}</span>
+      </div>
+      {remaining !== null ? (
+        <progress
+          className="quota-progress"
+          aria-label={`${label}剩余比例`}
+          aria-valuetext={remainingLabel}
+          value={remaining}
+          max={1}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 function QuotaWindowCard({ label, window }: { label: string; window?: QuotaWindow | null }) {
   const titleId = useId();
   const state = window?.quotaWindowState;
   const stateKey = typeof state === "string" ? state.toLowerCase() : "unknown";
-  const stateLabel = stateLabels[state ?? ""] ?? "未知";
+  const temporarilyOccupied = state === "ACTIVE" && window?.remainingCost === 0;
+  const stateLabel = temporarilyOccupied ? "暂被占用" : (stateLabels[state ?? ""] ?? "未知");
   const showsReset = state === "ACTIVE" || state === "EXHAUSTED";
   const resetAt = showsReset ? validDate(window?.windowEndsAt) : null;
-  const remaining = remainingFraction(window);
-  const remainingLabel = remaining === null ? "剩余比例未知" : `剩余 ${percent.format(remaining)}`;
 
   return (
     <article className={`quota-window quota-window-${stateKey}`} aria-labelledby={titleId}>
@@ -141,31 +186,13 @@ function QuotaWindowCard({ label, window }: { label: string; window?: QuotaWindo
         <h3 id={titleId}>{label}</h3>
         <span className={`tag quota-status quota-status-${stateKey}`}>{stateLabel}</span>
       </div>
-      <div className="quota-meter">
-        <div className="quota-meter-caption">
-          {showsReset ? (
-            <span>
-              重置时间{" "}
-              {resetAt ? (
-                <time dateTime={resetAt.toISOString()}>{shanghaiTime.format(resetAt)}</time>
-              ) : (
-                "未知"
-              )}
-              {resetAt ? <span className="quota-timezone">（Asia/Shanghai）</span> : null}
-            </span>
-          ) : null}
-          <span className="quota-remaining-label">{remainingLabel}</span>
-        </div>
-        {remaining !== null ? (
-          <progress
-            className="quota-progress"
-            aria-label={`${label}剩余比例`}
-            aria-valuetext={remainingLabel}
-            value={remaining}
-            max={1}
-          />
-        ) : null}
-      </div>
+      <QuotaMeter
+        label={label}
+        window={window}
+        temporarilyOccupied={temporarilyOccupied}
+        showsReset={showsReset}
+        resetAt={resetAt}
+      />
       <dl className="quota-details">
         <div className="quota-available">
           <dt>当前可用</dt>

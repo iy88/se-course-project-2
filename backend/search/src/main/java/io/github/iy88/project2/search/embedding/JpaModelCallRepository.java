@@ -22,11 +22,12 @@ public class JpaModelCallRepository implements ModelCallRepository {
     // cannot express the Asia/Shanghai timezone conversion used for daily buckets.
     private static final String AGGREGATES = """
             count(*) FILTER (WHERE outcome = 'PREPARED') AS prepared_count,
-            count(*) FILTER (WHERE outcome <> 'PREPARED') AS sent_count,
+            count(*) FILTER (WHERE outcome <> 'PREPARED' AND error_code IS DISTINCT FROM 'EMBEDDING_RECOVERY_UNKNOWN') AS sent_count,
             count(*) FILTER (WHERE outcome = 'SUCCEEDED') AS succeeded_count,
             count(*) FILTER (WHERE outcome = 'FAILED') AS failed_count,
             count(*) FILTER (WHERE outcome = 'UNKNOWN') AS unknown_outcome_count,
-            count(*) FILTER (WHERE outcome <> 'PREPARED' AND retry_of_call_id IS NOT NULL) AS retry_count,
+            count(*) FILTER (WHERE outcome <> 'PREPARED' AND error_code IS DISTINCT FROM 'EMBEDDING_RECOVERY_UNKNOWN'
+                AND retry_of_call_id IS NOT NULL) AS retry_count,
             COALESCE(SUM(COALESCE(tokens_in, 0))
                 FILTER (WHERE outcome <> 'PREPARED'), 0)::bigint AS tokens_in,
             COALESCE(SUM(COALESCE(tokens_out, 0))
@@ -92,9 +93,8 @@ public class JpaModelCallRepository implements ModelCallRepository {
             Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
             String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
             ModelBudgetPort.Settlement settlement) {
-        finishRow(callId, outcome, latencyMs, dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
-                errorCode, actualCost, true);
-        if (settlement != null) {
+        if (finishRow(callId, outcome, latencyMs, dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
+                errorCode, actualCost, true) && settlement != null) {
             budget.settle(settlement);
         }
     }
@@ -105,14 +105,13 @@ public class JpaModelCallRepository implements ModelCallRepository {
             Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
             String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
             ModelBudgetPort.ReleaseBasis basis) {
-        finishRow(callId, outcome, latencyMs, dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
-                errorCode, actualCost, true);
-        if (basis != null) {
+        if (finishRow(callId, outcome, latencyMs, dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
+                errorCode, actualCost, true) && basis != null) {
             budget.release(callId, basis);
         }
     }
 
-    private void finishRow(UUID callId, ModelUsagePort.Outcome outcome, Long latencyMs,
+    private boolean finishRow(UUID callId, ModelUsagePort.Outcome outcome, Long latencyMs,
             Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
             String errorCode, BigDecimal actualCost, boolean updateActualCost) {
         String actualCostClause = updateActualCost ? ", call.actualCost = :actualCost" : "";
@@ -132,7 +131,28 @@ public class JpaModelCallRepository implements ModelCallRepository {
         if (updateActualCost) {
             query.setParameter("actualCost", actualCost);
         }
-        query.executeUpdate();
+        return query.executeUpdate() > 0;
+    }
+
+    @Override
+    @Transactional
+    public void recoverExpiredReservations(ModelBudgetPort budget) {
+        // A queued send has until send_before, then the maximum configured transport timeout.
+        // Usage on this path is only written together with a normal terminal state.
+        var abandoned = entities.createNativeQuery("""
+                SELECT call_id FROM public.model_attempt
+                WHERE operation = 'EMBEDDING' AND budget_reservation_id IS NOT NULL
+                  AND outcome = 'PREPARED' AND error_code IS NULL
+                  AND send_before < clock_timestamp() - INTERVAL '60 seconds'
+                ORDER BY send_before, call_id LIMIT 100 FOR UPDATE SKIP LOCKED
+                """, UUID.class).getResultList();
+        for (Object row : abandoned) {
+            UUID callId = (UUID) row;
+            finishRow(callId, ModelUsagePort.Outcome.UNKNOWN, null, null, null, null, null,
+                    null, "EMBEDDING_RECOVERY_UNKNOWN", null, true);
+            budget.release(callId, new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.RECOVERY_FAILURE,
+                    "EXPIRED_EXECUTION", "EMBEDDING_RECOVERY_UNKNOWN"));
+        }
     }
 
     @Override

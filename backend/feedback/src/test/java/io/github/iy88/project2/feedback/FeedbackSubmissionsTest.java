@@ -113,7 +113,7 @@ class FeedbackSubmissionsTest {
     @Test
     void replaysTheStoredReceiptForTheSameIdempotencyKeyAndPayload() {
         String payloadHash = new FeedbackTargets(evidence, actors).payloadHash(
-                FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT, List.of());
+                FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT, List.of(), null);
         var stored = FeedbackEntity.create(UUID.randomUUID(),
                 new FeedbackEntity.Draft(ACTOR, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT, DESCRIPTION,
                         Instant.now()),
@@ -153,7 +153,7 @@ class FeedbackSubmissionsTest {
         var resolved = evidence(List.of(MAINTAINER));
         when(evidence.resolve(any(), any(), any())).thenReturn(resolved);
         String payloadHash = targets.payloadHash(FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT,
-                List.of());
+                List.of(), null);
         String fingerprint = targets.evidenceFingerprint(FeedbackType.SECTION_CONTENT, resolved, List.of());
         var stored = storedSubmission(IDEMPOTENCY_KEY, payloadHash, fingerprint);
         when(feedbacks.findSubmission(ACTOR, IDEMPOTENCY_KEY)).thenReturn(Optional.empty());
@@ -195,7 +195,7 @@ class FeedbackSubmissionsTest {
         var resolved = evidence(List.of(MAINTAINER));
         when(evidence.resolve(any(), any(), any())).thenReturn(resolved);
         String payloadHash = targets.payloadHash(FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT,
-                List.of());
+                List.of(), null);
         String fingerprint = targets.evidenceFingerprint(FeedbackType.SECTION_CONTENT, resolved, List.of());
         var stored = storedSubmission("earlier-key-1", payloadHash, fingerprint);
         when(feedbacks.findSubmission(ACTOR, IDEMPOTENCY_KEY)).thenReturn(Optional.empty());
@@ -218,7 +218,7 @@ class FeedbackSubmissionsTest {
         var resolved = evidence(List.of(MAINTAINER));
         when(evidence.resolve(any(), any(), any())).thenReturn(resolved);
         String payloadHash = targets.payloadHash(FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT,
-                List.of());
+                List.of(), null);
         String fingerprint = targets.evidenceFingerprint(FeedbackType.SECTION_CONTENT, resolved, List.of());
         var stored = storedSubmission(IDEMPOTENCY_KEY, payloadHash, fingerprint);
         when(feedbacks.findSubmission(ACTOR, IDEMPOTENCY_KEY)).thenReturn(Optional.empty(), Optional.of(stored));
