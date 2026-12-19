@@ -385,6 +385,12 @@
   font-size: 0.78rem;
 }
 
+.qa-workspace .link-button:disabled,
+.qa-workspace .button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .qa-danger-link,
 .qa-danger-button {
   color: var(--danger);

@@ -17,7 +17,7 @@ export function QaBanners({
     <>
       {reconnectAvailable ? (
         <div className="qa-banner qa-banner-info" role="status">
-          <span>连接已关闭，当前内容已重新核验。</span>
+          <span>当前仅可查看，重新连接后可继续操作。</span>
           <button type="button" className="button button-secondary button-sm" onClick={onReconnect}>
             重新连接
           </button>
