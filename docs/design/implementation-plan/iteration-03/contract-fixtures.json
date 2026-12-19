@@ -189,7 +189,7 @@
             "revision": 8,
             "sevenDayCostLimit": 100,
             "fiveHourCostLimit": 20,
-            "costUnit": "COST_POINT",
+            "costUnit": "CREDIT",
             "pricingVersion": "fixture-v1",
             "globalResetEpoch": 4,
             "updatedAt": "2026-12-19T00:00:00Z",
