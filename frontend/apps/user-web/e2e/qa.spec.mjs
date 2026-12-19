@@ -262,6 +262,10 @@ test("删除用户消息及归档只读和失败回答重试", async ({ page }) 
   const archivedMessages = page.locator(".qa-message-list");
   await expect(archivedMessages.getByRole("button", { name: "编辑" })).toHaveCount(0);
   await expect(archivedMessages.getByRole("button", { name: "删除" })).toHaveCount(0);
+  await page.getByRole("button", { name: "查看引用 1" }).click();
+  const archivedCitation = page.getByRole("complementary", { name: "引用来源" });
+  await expect(archivedCitation).toBeVisible();
+  await expect(archivedCitation.getByRole("button", { name: "反馈引用" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "新建问答" }).first()).toBeVisible();
 });
 

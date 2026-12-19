@@ -262,6 +262,10 @@ class QaGuardsIT {
                 archived4.historyRevision()))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("SESSION_ARCHIVED"));
+        assertThatThrownBy(() -> service.deleteMessage(OWNER, id4, ask4.questionVersionId(),
+                archived4.historyRevision()))
+                .isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("SESSION_ARCHIVED"));
         assertThatThrownBy(() -> ask(id4, "归档后", ask4.answerVersionId(),
                 archived4.historyRevision()))
                 .isInstanceOfSatisfying(QaFailure.class,
@@ -325,6 +329,16 @@ class QaGuardsIT {
         var tx5 = new TransactionTemplate(fixture.context.getBean(PlatformTransactionManager.class));
         tx5.executeWithoutResult(status -> ports.validateOwnerAndPath(id5, UUID.randomUUID(),
                 answer5));
+        assertThatThrownBy(() -> tx5.executeWithoutResult(status -> ports.validateOwnerAndPath(
+                id5, null, answer5))).isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("STALE"));
+        assertThatThrownBy(() -> tx5.executeWithoutResult(status -> ports.lockForGeneration(
+                id5, UUID.randomUUID(), UUID.randomUUID()))).isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("STALE"));
+        assertThatThrownBy(() -> tx5.executeWithoutResult(status -> ports.completeInTx(
+                null, answer5, "COMPLETED", null, Instant.now())))
+                .isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("STALE"));
         assertThatThrownBy(() -> tx5.executeWithoutResult(status -> ports.completeInTx(
                 UUID.randomUUID(), answer5, "RUNNING", null, Instant.now())))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -375,16 +389,21 @@ class QaGuardsIT {
         UUID sessionId = session.sessionId();
         QaViews.GenerationAccepted first = ask(sessionId, "引用反馈问题", null, "0");
         UUID citationId = UUID.randomUUID();
+        UUID secondCitationId = UUID.randomUUID();
         fixture.content.put(first.answerVersionId(),
                 List.of(new QaPorts.AnswerPart(UUID.randomUUID(), QaPorts.PartKind.GENERAL, "回答正文",
-                        List.of(citationId))),
-                List.of(citation(first.answerVersionId(), citationId)));
+                        List.of(citationId, secondCitationId))),
+                List.of(citation(first.answerVersionId(), citationId),
+                        citation(first.answerVersionId(), secondCitationId)));
         fixture.complete(sessionId, first.answerVersionId(), "COMPLETED", null);
         UUID feedbackId = UUID.randomUUID();
         fixture.authorizer.allow(feedbackId, OWNER);
         QaPorts.EvidenceBinding binding = fixture.bind(feedbackId, OWNER, "citation", citationId);
         assertThat(binding.citationIds()).containsExactly(citationId);
         assertThat(binding.relatedMaterialIds()).hasSize(1);
+        assertThatThrownBy(() -> fixture.bind(feedbackId, OWNER, "citation", secondCitationId))
+                .isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("FEEDBACK_EVIDENCE_CONFLICT"));
         assertThat(feedback.readFeedbackEvidence(feedbackId, OWNER).answerText())
                 .isEqualTo("回答正文");
         assertThat(feedback.readFeedbackEvidence(feedbackId, OTHER).contentAuthorized()).isFalse();

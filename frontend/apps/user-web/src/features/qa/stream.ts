@@ -143,7 +143,14 @@ export function applyHttpSnapshot(
   if (current === null) {
     return { state: initialConversation(incoming), applied: true };
   }
-  if (seq(incoming.throughSeq) < seq(current.watermark)) {
+  const incomingSeq = seq(incoming.throughSeq);
+  const currentSeq = seq(current.watermark);
+  const incomingRevision = seq(incoming.historyRevision);
+  const currentRevision = seq(current.snapshot.historyRevision);
+  if (
+    incomingSeq < currentSeq ||
+    (incomingSeq === currentSeq && incomingRevision < currentRevision)
+  ) {
     return { state: current, applied: false };
   }
   const next = {
@@ -182,17 +189,19 @@ function updateAssistant(
   return found ? next : null;
 }
 
-function mergeCitations(
+function replaceAnswerCitations(
   current: readonly QaCitationView[],
+  answerVersionId: string,
   incoming: readonly QaCitationView[],
 ): QaCitationView[] {
-  const byId = new Map(current.map((citation) => [citation.citationId, citation]));
+  const kept = current.filter((citation) => citation.answerVersionId !== answerVersionId);
+  const replacements = new Map<string, QaCitationView>();
   for (const citation of incoming) {
     if (citation && typeof citation.citationId === "string") {
-      byId.set(citation.citationId, citation);
+      replacements.set(citation.citationId, citation);
     }
   }
-  return [...byId.values()];
+  return [...kept, ...replacements.values()];
 }
 
 type Applied = { state: QaConversationState; result: QaEventEffect };
@@ -292,7 +301,11 @@ function delta(current: QaConversationState, event: QaStreamEvent, watermark: st
 function sources(current: QaConversationState, event: QaStreamEvent, watermark: string): Applied {
   if (!isSources(event.data)) return reconnectFrom(current);
   const sourceSummaries = event.data.sourceSummaries
-    ? mergeCitations(current.snapshot.sourceSummaries, event.data.sourceSummaries)
+    ? replaceAnswerCitations(
+        current.snapshot.sourceSummaries,
+        event.data.answerVersionId,
+        event.data.sourceSummaries,
+      )
     : current.snapshot.sourceSummaries;
   return advance(current, { ...current.snapshot, sourceSummaries }, watermark);
 }
@@ -310,7 +323,11 @@ function terminal(current: QaConversationState, event: QaStreamEvent, watermark:
   }));
   if (messages === null) return reconnectFrom(current);
   const sourceSummaries = data.finalCitations
-    ? mergeCitations(current.snapshot.sourceSummaries, data.finalCitations)
+    ? replaceAnswerCitations(
+        current.snapshot.sourceSummaries,
+        data.answerVersionId,
+        data.finalCitations,
+      )
     : current.snapshot.sourceSummaries;
   const answerNotices = {
     ...current.answerNotices,
@@ -389,7 +406,7 @@ function isDelta(value: unknown): value is QaDeltaEventData {
   );
 }
 
-function isSources(value: unknown): value is SnapshotEventPayload {
+function isSources(value: unknown): value is SnapshotEventPayload & { answerVersionId: string } {
   if (typeof value !== "object" || value === null) return false;
   return typeof (value as SnapshotEventPayload).answerVersionId === "string";
 }

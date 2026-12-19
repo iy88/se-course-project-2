@@ -130,6 +130,16 @@ class QaRepository {
         return Optional.ofNullable(em.find(QaAnswerVersionEntity.class, answerVersionId));
     }
 
+    Optional<UUID> findAnswerSessionId(UUID answerVersionId) {
+        if (answerVersionId == null) {
+            return Optional.empty();
+        }
+        return em.createQuery("SELECT a.sessionId FROM QaAnswerVersionEntity a WHERE a.id = :id",
+                        UUID.class)
+                .setParameter("id", answerVersionId)
+                .getResultList().stream().findFirst();
+    }
+
     Optional<QaAnswerVersionEntity> findAnswerIncludingDeleted(UUID sessionId, UUID answerVersionId) {
         QaAnswerVersionEntity answer = em.find(QaAnswerVersionEntity.class, answerVersionId);
         return answer != null && answer.sessionId.equals(sessionId)

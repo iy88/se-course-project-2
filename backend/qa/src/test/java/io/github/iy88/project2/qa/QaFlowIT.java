@@ -158,10 +158,35 @@ class QaFlowIT {
         assertThat(replay.questionVersionId()).isEqualTo(first.questionVersionId());
         assertThat(replay.answerVersionId()).isEqualTo(first.answerVersionId());
         assertThat(replay.sync()).isEqualTo("CURRENT");
+        QaViews.GenerationAccepted canonicalReplay = service.acceptGeneration(OWNER,
+                AccessLevel.STUDENT, session.sessionId(), new GenerationCommand(requestId, "ASK",
+                        "解释低通滤波", List.of(attachment), new GenerationBase(null, "00"), null));
+        assertThat(canonicalReplay.answerVersionId()).isEqualTo(first.answerVersionId());
         assertThat(fixture.count("qa_question_version")).isEqualTo(1);
         assertThat(fixture.count("qa_question_activity")).isEqualTo(1);
         assertThat(fixture.count("async_outbox")).isEqualTo(1);
         assertThat(fixture.events.events()).hasSize(1);
+        assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "带目标的问题",
+                        null, base, first.questionVersionId())))
+                .isInstanceOfSatisfying(QaFailure.class, failure -> {
+                    assertThat(failure.status()).isEqualTo(422);
+                    assertThat(failure.details().get("fields")).isEqualTo(List.of("targetMessageId"));
+                });
+        assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "EDIT", "带基准的编辑",
+                        null, base, first.questionVersionId())))
+                .isInstanceOfSatisfying(QaFailure.class, failure -> {
+                    assertThat(failure.status()).isEqualTo(422);
+                    assertThat(failure.details().get("fields")).isEqualTo(List.of("base"));
+                });
+        assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "REGENERATE", null,
+                        null, base, first.answerVersionId())))
+                .isInstanceOfSatisfying(QaFailure.class, failure -> {
+                    assertThat(failure.status()).isEqualTo(422);
+                    assertThat(failure.details().get("fields")).isEqualTo(List.of("base"));
+                });
         assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
                 session.sessionId(), new GenerationCommand(requestId, "ASK", "另一个问题",
                         List.of(attachment), base, null)))
@@ -335,6 +360,11 @@ class QaFlowIT {
                 session.sessionId());
         assertThat(deletion.confirmation()).isEqualTo("CONFIRMED");
         assertThat(deletion.recoveryOperationId()).isNotNull();
+        QaSessionService.SessionDeletion repeatedDeletion = service.deleteSession(OWNER,
+                session.sessionId());
+        assertThat(repeatedDeletion.confirmation()).isEqualTo("CONFIRMED");
+        assertThat(repeatedDeletion.recoveryOperationId())
+                .isEqualTo(deletion.recoveryOperationId());
         assertThatThrownBy(() -> service.getSession(OWNER, session.sessionId(), null))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.status()).isEqualTo(404));

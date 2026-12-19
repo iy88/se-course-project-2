@@ -24,6 +24,8 @@ export function QaWorkspaceOverlays({
 }) {
   const CitationPanel = components.CitationPanel;
   const AnswerFeedbackAction = components.AnswerFeedbackAction;
+  const archived =
+    gateway.snapshot?.archivedAt !== null && gateway.snapshot?.archivedAt !== undefined;
   return (
     <>
       <QaCitationOverlay
@@ -39,8 +41,14 @@ export function QaWorkspaceOverlays({
             answerVersionId: actions.citationPanel.answerVersionId,
           })
         }
-        onFeedback={(citation) =>
-          actions.setFeedbackTarget({ targetType: "citation", targetId: citation.citationId })
+        onFeedback={
+          archived
+            ? undefined
+            : (citation) =>
+                actions.setFeedbackTarget({
+                  targetType: "citation",
+                  targetId: citation.citationId,
+                })
         }
         onRetry={() => void gateway.refreshSnapshot()}
         CitationPanel={CitationPanel}
@@ -52,7 +60,7 @@ export function QaWorkspaceOverlays({
       />
       <QaFeedbackDialog
         feedbackTarget={actions.feedbackTarget}
-        disabled={generating || composer.sending}
+        disabled={archived || generating || composer.sending}
         onClose={() => actions.setFeedbackTarget(null)}
         onSubmitted={() => onNotice("反馈已提交。")}
         AnswerFeedbackAction={AnswerFeedbackAction}

@@ -55,10 +55,13 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
     @Transactional(propagation = Propagation.MANDATORY)
     public QaPorts.LockedQa lockForGeneration(UUID sessionId, UUID generationId,
             UUID answerVersionId) {
+        if (generationId == null) {
+            throw QaSessionPorts.stale();
+        }
         QaSessionEntity session = repo.findSessionForUpdate(sessionId)
                 .filter(item -> item.deletedAt == null && item.archivedAt == null)
                 .orElseThrow(QaSessionPorts::stale);
-        requireLiveAnswer(session, answerVersionId);
+        requireActiveAnswer(session, answerVersionId);
         return new QaPorts.LockedQa(session.historyRevision, session.lastMessageDeleteRevision,
                 session.activeAnswerId);
     }
@@ -66,29 +69,37 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void validateOwnerAndPath(UUID sessionId, UUID generationId, UUID answerVersionId) {
+        if (generationId == null) {
+            throw QaSessionPorts.stale();
+        }
         QaSessionEntity session = repo.findSessionForUpdate(sessionId)
                 .filter(item -> item.deletedAt == null && item.archivedAt == null)
                 .orElseThrow(QaSessionPorts::stale);
-        requireLiveAnswer(session, answerVersionId);
+        requireActiveAnswer(session, answerVersionId);
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void completeInTx(UUID generationId, UUID answerVersionId, String terminalState,
             String failureCode, Instant endedAt) {
+        if (generationId == null) {
+            throw QaSessionPorts.stale();
+        }
         if (!"COMPLETED".equals(terminalState) && !"FAILED".equals(terminalState)) {
             throw new IllegalArgumentException("QA terminal state must be COMPLETED or FAILED");
         }
-        QaAnswerVersionEntity answer = repo.findAnswerById(answerVersionId)
+        UUID sessionId = repo.findAnswerSessionId(answerVersionId)
                 .orElseThrow(QaSessionPorts::stale);
-        QaSessionEntity session = repo.findSessionForUpdate(answer.sessionId)
+        QaSessionEntity session = repo.findSessionForUpdate(sessionId)
                 .filter(item -> item.deletedAt == null)
                 .orElseThrow(QaSessionPorts::stale);
-        if (answer.deleted()) {
-            throw QaSessionPorts.stale();
-        }
+        QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(session.id, answerVersionId)
+                .filter(item -> !item.deleted()).orElseThrow(QaSessionPorts::stale);
         if (answer.terminal()) {
             return;
+        }
+        if (!java.util.Objects.equals(session.activeAnswerId, answerVersionId)) {
+            throw QaSessionPorts.stale();
         }
         if ("FAILED".equals(terminalState) && (failureCode == null || failureCode.isBlank())) {
             throw new IllegalArgumentException("Failed QA answers require a failure code");
@@ -124,6 +135,9 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
     @Transactional(readOnly = true)
     public QaPorts.FrozenPath readFrozenPath(UUID generationId, UUID sessionId,
             List<QaPorts.MessageRef> orderedRefs) {
+        if (generationId == null) {
+            throw QaSessionPorts.stale();
+        }
         QaSessionEntity session = repo.findSession(sessionId)
                 .filter(item -> item.deletedAt == null && item.archivedAt == null)
                 .orElseThrow(QaSessionPorts::stale);
@@ -160,8 +174,9 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
                 session.historyRevision, messages, attachmentIds, refs);
     }
 
-    private void requireLiveAnswer(QaSessionEntity session, UUID answerVersionId) {
-        if (answerVersionId == null) {
+    private void requireActiveAnswer(QaSessionEntity session, UUID answerVersionId) {
+        if (answerVersionId == null
+                || !java.util.Objects.equals(session.activeAnswerId, answerVersionId)) {
             throw QaSessionPorts.stale();
         }
         QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(session.id, answerVersionId)
@@ -176,8 +191,11 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
 
     private List<QaPorts.AttachmentRef> attachmentViews(QaSessionEntity session,
             List<UUID> attachmentIds) {
-        if (attachmentIds.isEmpty() || attachments == null) {
+        if (attachmentIds.isEmpty()) {
             return List.of();
+        }
+        if (attachments == null) {
+            throw QaFailure.unavailable();
         }
         List<QaPorts.AttachmentRef> refs = attachments.readForSnapshot(session.ownerId,
                 session.id, attachmentIds);

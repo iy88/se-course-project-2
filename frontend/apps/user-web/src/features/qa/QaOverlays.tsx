@@ -19,7 +19,7 @@ export function QaCitationOverlay({
   isMobile: boolean;
   onClose: () => void;
   onSelect: (citationId: string) => void;
-  onFeedback: (citation: { citationId: string }) => void;
+  onFeedback?: (citation: { citationId: string }) => void;
   onRetry: () => void;
   CitationPanel: QaComponents["CitationPanel"];
 }) {
@@ -40,7 +40,7 @@ export function QaCitationOverlay({
       <CitationPanel
         sessionId={activeSessionId}
         answerVersionId={citationPanel.answerVersionId}
-        citations={matching.length > 0 ? matching : (snapshot?.sourceSummaries ?? [])}
+        citations={matching}
         selectedCitationId={citationPanel.citationId}
         onSelect={onSelect}
         onClose={onClose}

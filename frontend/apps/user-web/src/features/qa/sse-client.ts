@@ -5,6 +5,7 @@ export type QaStreamHandlers = {
   onStatus?: (status: QaSseStatus) => void;
   onEvent?: (event: QaStreamEvent, generation: number) => QaStreamDecision | void;
   onUnauthorized?: () => void;
+  onAccessLost?: (message: string) => void;
   onDeleted?: () => void;
   onError?: (message: string) => void;
 };
@@ -165,7 +166,7 @@ async function handleResponse(
   }
   if ([403, 404, 410].includes(status)) {
     context.closed = true;
-    context.handlers.onError?.("会话不可用或已失效。");
+    context.handlers.onAccessLost?.("会话不可用或已失效。");
     context.handlers.onStatus?.("closed");
     return "stop";
   }
@@ -231,6 +232,7 @@ function handleDecision(
 ): boolean {
   if (decision === "reconnect") {
     context.controller?.abort();
+    context.generation += 1;
     scheduleReconnect(context, 120);
     return true;
   }

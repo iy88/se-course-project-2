@@ -1,6 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clearProtectedCaches, identityQueryKey, type Identity } from "../../identity";
+import {
+  clearProtectedCaches,
+  identityQueryKey,
+  protectedQueryKey,
+  type Identity,
+} from "../../identity";
 import { qaApi } from "./api";
 import { connectQaStream, type QaStreamHandle } from "./sse-client";
 import { applyHttpSnapshot, applyStreamEvent, type QaConversationState } from "./stream";
@@ -13,6 +18,8 @@ type StreamCallbacks = {
   setStatus: (status: QaSseStatus) => void;
   setDeleted: (deleted: boolean) => void;
   onUnauthorized: () => void;
+  onAccessLost: (message: string) => void;
+  onTerminal: () => void;
   onDeleted: () => void;
 };
 
@@ -41,9 +48,11 @@ function streamEventHandler(
       return "stop" as const;
     }
     callbacks.update(result.state);
+    if (event.event === "completed" || event.event === "failed") {
+      callbacks.onTerminal();
+    }
     if (result.result.effect === "deleted") {
       callbacks.setDeleted(true);
-      callbacks.onDeleted();
     }
     return "continue" as const;
   };
@@ -68,6 +77,9 @@ async function openSession(
     onEvent: streamEventHandler(callbacks, conversationRef, streamRef, cancellation),
     onUnauthorized: () => {
       if (!cancellation.cancelled) callbacks.onUnauthorized();
+    },
+    onAccessLost: (message) => {
+      if (!cancellation.cancelled) callbacks.onAccessLost(message);
     },
     onDeleted: () => {
       if (cancellation.cancelled) return;
@@ -139,6 +151,18 @@ export function useQaConversation(
       onUnauthorized: () => {
         queryClient.setQueryData(identityQueryKey, null);
         clearProtectedCaches(queryClient);
+      },
+      onAccessLost: (message) => {
+        conversationRef.current = null;
+        setConversation(null);
+        setLoadError(new Error(message));
+        setStreamStatus("closed");
+      },
+      onTerminal: () => {
+        if (!identity) return;
+        void queryClient.invalidateQueries({
+          queryKey: protectedQueryKey(identity, "qa", "quota"),
+        });
       },
       onDeleted: () => onDeletedRef.current?.(),
     };

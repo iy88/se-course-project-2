@@ -7,7 +7,11 @@ import {
   initialConversation,
   normalizeSeq,
 } from "../../../apps/user-web/src/features/qa/stream.ts";
-import { completedSnapshot, knownUsage } from "../../../apps/user-web/e2e/support/fake-qa-api.mjs";
+import {
+  citation,
+  completedSnapshot,
+  knownUsage,
+} from "../../../apps/user-web/e2e/support/fake-qa-api.mjs";
 
 const frame = (id, event, data) =>
   `${id === null ? "" : `id: ${id}\n`}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -85,6 +89,47 @@ test("HTTP snapshots cannot roll back a newer SSE watermark", () => {
   const equal = applyHttpSnapshot(state, { ...base, historyRevision: "13" });
   assert.equal(equal.applied, true);
   assert.equal(equal.state.snapshot.historyRevision, "13");
+  const newerRevision = applyHttpSnapshot(equal.state, { ...base, historyRevision: "14" });
+  assert.equal(newerRevision.applied, true);
+  const staleTie = applyHttpSnapshot(newerRevision.state, { ...base, historyRevision: "13" });
+  assert.equal(staleTie.applied, false);
+  assert.equal(staleTie.state.snapshot.historyRevision, "14");
+});
+
+test("sources and terminal citations replace only the target answer's citations", () => {
+  const oldCitation = citation("55555555-5555-4555-8555-555555555551", answerId);
+  const replacement = citation("55555555-5555-4555-8555-555555555552", answerId);
+  const initial = initialConversation(
+    completedSnapshot({
+      throughSeq: "10",
+      historyRevision: "10",
+      sourceSummaries: [oldCitation],
+    }),
+  );
+  const changed = applyStreamEvent(initial, {
+    id: "11",
+    event: "sources",
+    data: {
+      answerVersionId: answerId,
+      basisChanged: true,
+      addedVersionIds: [],
+      removedVersionIds: [],
+      sourceSummaries: [replacement],
+    },
+  });
+  assert.equal(changed.result.effect, "continue");
+  assert.deepEqual(changed.state.snapshot.sourceSummaries, [replacement]);
+  const terminal = applyStreamEvent(changed.state, {
+    id: "12",
+    event: "completed",
+    data: {
+      answerVersionId: answerId,
+      state: "COMPLETED",
+      historyRevision: "12",
+      finalCitations: [],
+    },
+  });
+  assert.deepEqual(terminal.state.snapshot.sourceSummaries, []);
 });
 
 test("stream deltas are idempotent, advance the watermark and reject cursor gaps", () => {

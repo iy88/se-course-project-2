@@ -88,9 +88,9 @@ public class QaFeedbackService implements QaPorts.FeedbackEvidencePort {
     }
 
     private Target lockAndValidateTarget(UUID answerVersionId, UUID actorId) {
-        QaAnswerVersionEntity answer = repo.findAnswerById(answerVersionId)
+        UUID sessionId = repo.findAnswerSessionId(answerVersionId)
                 .orElseThrow(QaFailure::notFound);
-        QaSessionEntity session = repo.findSessionForUpdate(answer.sessionId)
+        QaSessionEntity session = repo.findSessionForUpdate(sessionId)
                 .orElseThrow(QaFailure::notFound);
         if (!session.ownedBy(actorId)) {
             throw QaFailure.notFound();
@@ -98,9 +98,8 @@ public class QaFeedbackService implements QaPorts.FeedbackEvidencePort {
         if (session.deletedAt != null) {
             throw QaFailure.sessionDeleted();
         }
-        if (answer.deleted()) {
-            throw QaFailure.notFound();
-        }
+        QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(session.id, answerVersionId)
+                .filter(item -> !item.deleted()).orElseThrow(QaFailure::notFound);
         QaQuestionVersionEntity question = repo.findQuestionIncludingDeleted(session.id,
                 answer.questionVersionId).filter(item -> !item.deleted())
                 .orElseThrow(QaFailure::notFound);
@@ -135,13 +134,15 @@ public class QaFeedbackService implements QaPorts.FeedbackEvidencePort {
         var existing = repo.findEvidence(feedbackId);
         if (existing.isPresent()) {
             QaFeedbackEvidenceEntity row = existing.get();
+            List<UUID> existingCitationIds = parseCitationIds(row.citationIds);
             if (!row.sessionId.equals(target.session().id)
                     || !row.questionVersionId.equals(target.question().id)
-                    || !row.answerVersionId.equals(answerId)) {
+                    || !row.answerVersionId.equals(answerId)
+                    || !Set.copyOf(existingCitationIds).equals(Set.copyOf(citationIds))) {
                 throw new QaFailure(409, "FEEDBACK_EVIDENCE_CONFLICT", "反馈证据与已有绑定不一致。");
             }
             return new QaPorts.EvidenceBinding(fingerprint, target.question().id, answerId,
-                    parseCitationIds(row.citationIds), materialIds);
+                    existingCitationIds, materialIds);
         }
         repo.addEvidence(QaFeedbackEvidenceEntity.create(feedbackId, target.session().id,
                 target.question().id, answerId, encodeCitationIds(citationIds), Instant.now()));

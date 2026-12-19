@@ -30,6 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
@@ -273,6 +274,53 @@ class QaPersistenceIT {
         }
     }
 
+
+    @Test
+    void rejectsFeedbackBindingWhenMessageDeleteCommitsFirst() throws Exception {
+        QaSessionService service = fixture.service;
+        QaViews.SessionSnapshot session = service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null));
+        UUID sessionId = session.sessionId();
+        QaViews.GenerationAccepted accepted = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
+                sessionId, new GenerationCommand(UUID.randomUUID(), "ASK", "删除竞争", null,
+                        new GenerationBase(null, "0"), null));
+        fixture.complete(sessionId, accepted.answerVersionId(), "COMPLETED", null);
+        UUID feedbackId = UUID.randomUUID();
+        fixture.authorizer.allow(feedbackId, OWNER);
+        String revision = String.valueOf(fixture.sessionRevision(sessionId));
+        var tx = new TransactionTemplate(fixture.context.getBean(PlatformTransactionManager.class));
+        AtomicReference<Future<Throwable>> bind = new AtomicReference<>();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            tx.executeWithoutResult(status -> {
+                fixture.context.getBean(QaRepository.class).findSessionForUpdate(sessionId)
+                        .orElseThrow();
+                bind.set(pool.submit(() -> {
+                    try {
+                        fixture.bind(feedbackId, OWNER, "answer", accepted.answerVersionId());
+                        return null;
+                    } catch (Throwable failure) {
+                        return failure;
+                    }
+                }));
+                try {
+                    Thread.sleep(300);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+                service.deleteMessage(OWNER, sessionId, accepted.questionVersionId(), revision);
+            });
+            assertThat(bind.get().get(10, TimeUnit.SECONDS))
+                    .isInstanceOfSatisfying(QaFailure.class,
+                            failure -> assertThat(failure.status()).isEqualTo(404));
+            assertThat(fixture.jdbc.queryForObject(
+                    "SELECT count(*) FROM qa_feedback_evidence WHERE feedback_id = ?", Integer.class,
+                    feedbackId)).isZero();
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 
     @Test
     void probesOutsideTransactionAndLocksSourcesBeforeSession() throws Exception {

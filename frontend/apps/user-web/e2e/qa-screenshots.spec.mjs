@@ -139,6 +139,11 @@ test("captures QA branch, failure, archive and attachment states", async ({ page
   await page.goto(`/qa/${QA_IDS.earlierSession}`);
   await expect(page.getByText("会话已归档，仅可继续阅读。").first()).toBeVisible();
   await capture(page, "60-qa-archived");
+  await page.getByRole("button", { name: "查看引用 1" }).click();
+  const archivedCitation = page.getByRole("complementary", { name: "引用来源" });
+  await expect(archivedCitation).toBeVisible();
+  await expect(archivedCitation.getByRole("button", { name: "反馈引用" })).toHaveCount(0);
+  await capture(page, "66-qa-archived-citation");
 });
 
 test("captures QA attachment error and expired states", async ({ page }) => {

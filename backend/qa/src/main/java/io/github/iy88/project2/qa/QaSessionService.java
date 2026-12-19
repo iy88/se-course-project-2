@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -146,7 +147,7 @@ public class QaSessionService {
         if (!session.ownedBy(actorId)) {
             throw QaFailure.notFound();
         }
-        UUID operationId = UUID.randomUUID();
+        UUID operationId = deletionOperationId(session.id);
         if (session.deletedAt != null) {
             return new SessionDeletion(operationId, "CONFIRMED");
         }
@@ -171,6 +172,9 @@ public class QaSessionService {
         }
         long expected = parseRevision(expectedHistoryRevision, "expectedHistoryRevision");
         QaSessionEntity session = lockOwned(actorId, sessionId);
+        if (session.archivedAt != null) {
+            throw QaFailure.sessionArchived(snapshots.snapshot(session, null, actorId));
+        }
         Optional<QaQuestionVersionEntity> question = repo.findQuestionIncludingDeleted(sessionId,
                 messageId);
         if (question.isPresent()) {
@@ -277,9 +281,15 @@ public class QaSessionService {
 
     private void appendEvent(QaSessionEntity session, UUID answerVersionId, String eventType,
             Object payload) {
-        if (eventPort != null) {
-            eventPort.appendInTx(session.id, answerVersionId, eventType, payload);
+        if (eventPort == null) {
+            throw QaFailure.unavailable();
         }
+        eventPort.appendInTx(session.id, answerVersionId, eventType, payload);
+    }
+
+    private static UUID deletionOperationId(UUID sessionId) {
+        return UUID.nameUUIDFromBytes(("qa.session.delete:" + sessionId)
+                .getBytes(StandardCharsets.UTF_8));
     }
 
     private boolean busy(QaSessionEntity session) {

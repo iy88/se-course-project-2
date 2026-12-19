@@ -4,6 +4,7 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.qa.QaGenerationPlanner.AskPlan;
 import io.github.iy88.project2.qa.QaGenerationPlanner.EditPlan;
 import io.github.iy88.project2.qa.QaGenerationPlanner.RegeneratePlan;
+import io.github.iy88.project2.qa.QaSessionService.GenerationBase;
 import io.github.iy88.project2.qa.QaSessionService.GenerationCommand;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -78,6 +79,7 @@ class QaGenerationService {
             throw QaFailure.input("requestId");
         }
         Operation operation = parseOperation(command.operation());
+        validateVariant(command, operation);
         String payloadHash = payloadHash(command, operation);
         for (int attempt = 0; attempt < 2; attempt++) {
             Preflight preflight = preparePreflight(actorId, sessionId, command, operation);
@@ -509,28 +511,58 @@ class QaGenerationService {
         }
     }
 
+    private static void validateVariant(GenerationCommand command, Operation operation) {
+        switch (operation) {
+            case ASK -> {
+                if (command.targetMessageId() != null) {
+                    throw QaFailure.input("targetMessageId");
+                }
+                if (command.base() == null) {
+                    throw QaFailure.input("base");
+                }
+            }
+            case EDIT -> {
+                if (command.base() != null) {
+                    throw QaFailure.input("base");
+                }
+                if (command.targetMessageId() == null) {
+                    throw QaFailure.input("targetMessageId");
+                }
+            }
+            case REGENERATE -> {
+                if (command.base() != null) {
+                    throw QaFailure.input("base");
+                }
+                if (command.targetMessageId() == null) {
+                    throw QaFailure.input("targetMessageId");
+                }
+                if (command.text() != null || command.attachmentIds() != null) {
+                    throw QaFailure.input("targetMessageId");
+                }
+            }
+        }
+    }
+
     private static String payloadHash(GenerationCommand command, Operation operation) {
         StringBuilder canonical = new StringBuilder();
         appendField(canonical, operation.name());
-        appendField(canonical, command.targetMessageId() == null
-                ? "" : command.targetMessageId().toString());
-        appendField(canonical, command.text() == null ? "\u0000" : command.text());
-        if (command.attachmentIds() == null) {
-            appendField(canonical, "\u0000");
-        } else {
-            appendField(canonical, "LIST");
-            for (UUID id : command.attachmentIds()) {
-                appendField(canonical, id == null ? "\u0000" : id.toString());
+        switch (operation) {
+            case ASK -> {
+                appendField(canonical, command.text() == null ? "" : command.text());
+                appendAttachments(canonical,
+                        command.attachmentIds() == null ? List.of() : command.attachmentIds());
+                appendBase(canonical, command.base());
             }
-        }
-        if (command.base() == null) {
-            appendField(canonical, "\u0000");
-        } else {
-            appendField(canonical, "BASE");
-            appendField(canonical, command.base().tailAnswerVersionId() == null ? "\u0000"
-                    : command.base().tailAnswerVersionId().toString());
-            appendField(canonical, command.base().historyRevision() == null ? "\u0000"
-                    : command.base().historyRevision());
+            case EDIT -> {
+                appendField(canonical, command.targetMessageId().toString());
+                appendField(canonical, command.text() == null ? "" : command.text());
+                if (command.attachmentIds() == null) {
+                    appendField(canonical, "\u0000");
+                } else {
+                    appendAttachments(canonical, command.attachmentIds());
+                }
+            }
+            case REGENERATE -> appendField(canonical, command.targetMessageId().toString());
         }
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -539,6 +571,34 @@ class QaGenerationService {
         } catch (NoSuchAlgorithmException failure) {
             throw new IllegalStateException("SHA-256 is unavailable", failure);
         }
+    }
+
+    private static void appendAttachments(StringBuilder canonical, List<UUID> attachmentIds) {
+        appendField(canonical, "LIST");
+        for (UUID id : attachmentIds) {
+            appendField(canonical, id == null ? "\u0000" : id.toString());
+        }
+    }
+
+    private static void appendBase(StringBuilder canonical, GenerationBase base) {
+        if (base == null) {
+            appendField(canonical, "\u0000");
+            return;
+        }
+        appendField(canonical, "BASE");
+        appendField(canonical, base.tailAnswerVersionId() == null ? "\u0000"
+                : base.tailAnswerVersionId().toString());
+        appendField(canonical, canonicalRevision(base.historyRevision()));
+    }
+
+    private static String canonicalRevision(String raw) {
+        if (raw == null) {
+            return "\u0000";
+        }
+        if (raw.matches("[0-9]{1,18}")) {
+            return Long.toString(Long.parseLong(raw));
+        }
+        return raw;
     }
 
     private static void appendField(StringBuilder target, String value) {
