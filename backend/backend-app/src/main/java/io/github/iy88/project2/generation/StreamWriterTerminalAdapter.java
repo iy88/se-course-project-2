@@ -30,20 +30,17 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
     private static final String DEFAULT_FAILURE_CODE = "QA_GENERATION_FAILED";
 
     private final StreamWriter writer;
+    private final GenerationCompletionReceipt.Reader receipts;
     private final QaGenerationRepository generations;
     private final QaPorts.QaMutationPort mutations;
     private final QaPorts.ContentReader content;
     private final QaPorts.UsageProjection usage;
 
     public StreamWriterTerminalAdapter(StreamWriter writer, QaGenerationRepository generations,
-            QaPorts.QaMutationPort mutations) {
-        this(writer, generations, mutations, null, null);
-    }
-
-    public StreamWriterTerminalAdapter(StreamWriter writer, QaGenerationRepository generations,
             QaPorts.QaMutationPort mutations, QaPorts.ContentReader content,
-            QaPorts.UsageProjection usage) {
+            QaPorts.UsageProjection usage, GenerationCompletionReceipt.Reader receipts) {
         this.writer = Objects.requireNonNull(writer, "writer");
+        this.receipts = Objects.requireNonNull(receipts);
         this.generations = Objects.requireNonNull(generations, "generations");
         this.mutations = Objects.requireNonNull(mutations, "mutations");
         this.content = content;
@@ -156,8 +153,8 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
 
     private GenerationCompletionReceipt resolveReceipt(QaGenerationEntity generation) {
         Optional<GenerationCompletionReceipt> found = generation.activeModelTaskId() != null
-                ? generations.findCompletionReceiptByTaskId(generation.activeModelTaskId())
-                : generations.findLatestCompletionReceipt(generation.id());
+                ? receipts.findCompletionReceiptByTaskId(generation.activeModelTaskId())
+                : receipts.findLatestCompletionReceipt(generation.id());
         if (found == null || found.isEmpty()) {
             throw new MissingCompletionCredentialException(
                     "immutable model completion receipt is missing");

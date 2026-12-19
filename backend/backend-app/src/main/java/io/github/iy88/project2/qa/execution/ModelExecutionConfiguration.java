@@ -3,7 +3,6 @@ package io.github.iy88.project2.qa.execution;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.llm.DashScopeGenerationProvider;
-import io.github.iy88.project2.model.JpaModelAttemptStore;
 import io.github.iy88.project2.model.JpaModelTaskStore;
 import io.github.iy88.project2.model.ModelAttemptStore;
 import io.github.iy88.project2.model.ModelTaskService;
@@ -30,11 +29,6 @@ class ModelExecutionConfiguration {
         return new DashScopeGenerationProvider(env.getRequiredProperty("DASHSCOPE_BASE_URL"),
                 env.getRequiredProperty("DASHSCOPE_API_KEY"),
                 env.getRequiredProperty("MODEL_CALL_TIMEOUT_MS", Integer.class));
-    }
-
-    @Bean
-    ModelAttemptStore modelAttemptStore(EntityManager entities) {
-        return new JpaModelAttemptStore(entities);
     }
 
     @Bean

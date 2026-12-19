@@ -12,6 +12,7 @@ import io.github.iy88.project2.qa.generation.GenerationWork;
 import io.github.iy88.project2.qa.generation.GenerationWorker;
 import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
+import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import java.time.Clock;
@@ -54,14 +55,14 @@ public class QaGenerationConfiguration {
     GenerationStreamPort generationStreamPort(ObjectProvider<StreamWriter> writers,
             QaGenerationRepository generations, ObjectProvider<QaPorts.QaMutationPort> mutations,
             ObjectProvider<QaPorts.ContentReader> content,
-            ObjectProvider<QaPorts.UsageProjection> usage) {
+            ObjectProvider<QaPorts.UsageProjection> usage, GenerationCompletionReceipt.Reader receipts) {
         StreamWriter writer = writers.getIfAvailable();
         QaPorts.QaMutationPort mutationPort = mutations.getIfAvailable();
         if (writer == null || mutationPort == null) {
             return null;
         }
         return new StreamWriterTerminalAdapter(writer, generations, mutationPort,
-                content.getIfAvailable(), usage.getIfAvailable());
+                content.getIfAvailable(), usage.getIfAvailable(), receipts);
     }
 
     @Bean

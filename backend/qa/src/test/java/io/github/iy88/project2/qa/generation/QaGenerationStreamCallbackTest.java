@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class QaGenerationStreamCallbackTest {
+    private final GenerationCompletionReceipt.Reader receipts = mock(GenerationCompletionReceipt.Reader.class);
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
 
     @Test
@@ -27,7 +28,7 @@ class QaGenerationStreamCallbackTest {
         assertThat(entity.startExecution(0, 1, NOW, NOW.plusSeconds(30))).isTrue();
         UUID attempt = entity.streamAttemptId();
         when(repository.findLockedById(entity.id())).thenReturn(Optional.of(entity));
-        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository);
+        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository, receipts);
 
         var lock = callback.lockStreamStateInTx(session, entity.id(), answer);
         assertThat(lock.state()).isEqualTo("RUNNING");
@@ -41,10 +42,10 @@ class QaGenerationStreamCallbackTest {
                 attempt, 1, 1);
         assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
                 taskId, attempt, 1, 1))).isFalse();
-        when(repository.findCompletionReceiptByTaskId(taskId)).thenReturn(Optional.of(receipt));
+        when(receipts.findCompletionReceiptByTaskId(taskId)).thenReturn(Optional.of(receipt));
         assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
                 taskId, attempt, 1, 1))).isTrue();
-        when(repository.findLatestCompletionReceipt(entity.id())).thenReturn(Optional.of(receipt));
+        when(receipts.findLatestCompletionReceipt(entity.id())).thenReturn(Optional.of(receipt));
         assertThatThrownBy(() -> callback.updateCommittedBatchInTx(entity.id(), attempt, 1, 2))
                 .isInstanceOf(StreamException.class);
         callback.markTerminalInTx(entity.id(), answer, "COMPLETED", null, NOW.plusSeconds(2));
@@ -60,7 +61,7 @@ class QaGenerationStreamCallbackTest {
                 UUID.randomUUID(), "hash", NOW.plusSeconds(60), NOW);
         entity.startExecution(0, 1, NOW, NOW.plusSeconds(30));
         when(repository.findLockedById(entity.id())).thenReturn(Optional.of(entity));
-        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository);
+        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository, receipts);
 
         assertThatThrownBy(() -> callback.updateCommittedBatchInTx(entity.id(), UUID.randomUUID(), 1, 1))
                 .isInstanceOf(StreamException.class);
@@ -80,8 +81,8 @@ class QaGenerationStreamCallbackTest {
         entity.startExecution(0, 1, NOW, NOW.plusSeconds(30));
         UUID attempt = entity.streamAttemptId();
         when(repository.findLockedById(entity.id())).thenReturn(Optional.of(entity));
-        when(repository.findLatestCompletionReceipt(entity.id())).thenReturn(Optional.empty());
-        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository);
+        when(receipts.findLatestCompletionReceipt(entity.id())).thenReturn(Optional.empty());
+        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository, receipts);
         UUID taskId = UUID.randomUUID();
 
         assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
@@ -89,13 +90,13 @@ class QaGenerationStreamCallbackTest {
 
         assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
                 taskId, attempt, 1, 1))).isFalse();
-        when(repository.findCompletionReceiptByTaskId(taskId)).thenReturn(Optional.of(
+        when(receipts.findCompletionReceiptByTaskId(taskId)).thenReturn(Optional.of(
                 new GenerationCompletionReceipt(entity.id(), taskId, attempt, 1, 1)));
         assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
                 taskId, attempt, 1, 0))).isFalse();
         assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
                 taskId, attempt, 1, 1))).isFalse();
-        when(repository.findCompletionReceiptByTaskId(taskId)).thenReturn(Optional.of(
+        when(receipts.findCompletionReceiptByTaskId(taskId)).thenReturn(Optional.of(
                 new GenerationCompletionReceipt(entity.id(), taskId, attempt, 1, 0)));
         assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
                 taskId, attempt, 1, 0))).isTrue();

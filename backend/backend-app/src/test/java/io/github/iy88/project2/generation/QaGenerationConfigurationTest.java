@@ -35,7 +35,8 @@ class QaGenerationConfigurationTest {
         assertThat(configuration.generationStreamPort(beans.getBeanProvider(StreamWriter.class), generations,
                 beans.getBeanProvider(QaPorts.QaMutationPort.class),
                 beans.getBeanProvider(QaPorts.ContentReader.class),
-                beans.getBeanProvider(QaPorts.UsageProjection.class))).isNull();
+                beans.getBeanProvider(QaPorts.UsageProjection.class),
+                mock(io.github.iy88.project2.qa.generation.GenerationCompletionReceipt.Reader.class))).isNull();
         assertThat(configuration.generationWorker(beans.getBeanProvider(TransactionRunner.class), generations,
                 contexts, outbox, beans.getBeanProvider(QaPorts.QaMutationPort.class),
                 beans.getBeanProvider(GenerationStreamPort.class),
@@ -60,7 +61,8 @@ class QaGenerationConfigurationTest {
                 beans.getBeanProvider(StreamWriter.class), generations,
                 beans.getBeanProvider(QaPorts.QaMutationPort.class),
                 beans.getBeanProvider(QaPorts.ContentReader.class),
-                beans.getBeanProvider(QaPorts.UsageProjection.class));
+                beans.getBeanProvider(QaPorts.UsageProjection.class),
+                mock(io.github.iy88.project2.qa.generation.GenerationCompletionReceipt.Reader.class));
         assertThat(adapter).isNotNull();
         beans.addBean("streamPort", adapter);
         GenerationWorker worker = configuration.generationWorker(

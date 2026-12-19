@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 class StreamWriterTerminalAdapterTest {
+    private final GenerationCompletionReceipt.Reader receipts = mock(GenerationCompletionReceipt.Reader.class);
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private final StreamWriter writer = mock(StreamWriter.class);
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
@@ -53,13 +54,13 @@ class StreamWriterTerminalAdapterTest {
                 .thenReturn(new QaPorts.LockedQa(7, 0, null));
         when(content.citationsByAnswer(answer)).thenReturn(List.of());
         when(usage.readAnswerUsage(answer)).thenReturn(QaViews.QueryTokenUsage.unknown());
-        adapter = new StreamWriterTerminalAdapter(writer, generations, mutations, content, usage);
+        adapter = new StreamWriterTerminalAdapter(writer, generations, mutations, content, usage, receipts);
     }
 
     @Test
     void completionUsesImmutableReceiptAndWritesTerminalOnce() {
         UUID attempt = entity.streamAttemptId();
-        when(generations.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
                 new GenerationCompletionReceipt(entity.id(), task, attempt, 1, 0)));
 
         adapter.appendTerminalInTx(session, answer, "COMPLETED", null, NOW);
@@ -78,11 +79,11 @@ class StreamWriterTerminalAdapterTest {
 
     @Test
     void completionRejectsMissingOrWatermarkMismatchedReceiptInsteadOfGuessing() {
-        when(generations.findCompletionReceiptByTaskId(task)).thenReturn(Optional.empty());
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> adapter.appendTerminalInTx(session, answer, "COMPLETED", null, NOW))
                 .isInstanceOf(GenerationStreamPort.MissingCompletionCredentialException.class);
 
-        when(generations.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
                 new GenerationCompletionReceipt(entity.id(), task, entity.streamAttemptId(), 1, 5)));
         assertThatThrownBy(() -> adapter.appendTerminalInTx(session, answer, "COMPLETED", null, NOW))
                 .isInstanceOf(GenerationStreamPort.MissingCompletionCredentialException.class);
@@ -112,7 +113,7 @@ class StreamWriterTerminalAdapterTest {
     @Test
     void timeoutReceiptCheckAndCommittedTerminalRespectIdentity() {
         UUID attempt = entity.streamAttemptId();
-        when(generations.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
                 new GenerationCompletionReceipt(entity.id(), task, attempt, 1, 0)));
         assertThat(adapter.canCompleteFromReceiptInTx(entity.id(), answer)).isTrue();
         assertThat(adapter.canCompleteFromReceiptInTx(entity.id(), UUID.randomUUID())).isFalse();

@@ -51,37 +51,6 @@ public interface QaGenerationRepository extends JpaRepository<QaGenerationEntity
             @Param("now") Instant now, Pageable pageable);
 
     @Query(value = """
-            SELECT generation_id, task_id, attempt_id, producer_execution_epoch, final_batch_no
-            FROM public.model_completion_receipt WHERE task_id = :taskId
-            """, nativeQuery = true)
-    List<Object[]> findCompletionReceiptRowsByTaskId(@Param("taskId") UUID taskId);
-
-    default Optional<GenerationCompletionReceipt> findCompletionReceiptByTaskId(UUID taskId) {
-        if (taskId == null) {
-            return Optional.empty();
-        }
-        List<Object[]> rows = findCompletionReceiptRowsByTaskId(taskId);
-        return rows == null || rows.isEmpty() ? Optional.empty()
-                : Optional.of(toCompletionReceipt(rows.getFirst()));
-    }
-
-    @Query(value = """
-            SELECT generation_id, task_id, attempt_id, producer_execution_epoch, final_batch_no
-            FROM public.model_completion_receipt WHERE generation_id = :generationId
-            ORDER BY created_at DESC, task_id DESC LIMIT 1
-            """, nativeQuery = true)
-    List<Object[]> findLatestCompletionReceiptRows(@Param("generationId") UUID generationId);
-
-    default Optional<GenerationCompletionReceipt> findLatestCompletionReceipt(UUID generationId) {
-        if (generationId == null) {
-            return Optional.empty();
-        }
-        List<Object[]> rows = findLatestCompletionReceiptRows(generationId);
-        return rows == null || rows.isEmpty() ? Optional.empty()
-                : Optional.of(toCompletionReceipt(rows.getFirst()));
-    }
-
-    @Query(value = """
             SELECT event_type, payload->>'code', created_at
             FROM public.qa_stream_event
             WHERE session_id = :sessionId AND answer_version_id = :answerVersionId
@@ -107,11 +76,6 @@ public interface QaGenerationRepository extends JpaRepository<QaGenerationEntity
             return Optional.empty();
         }
         return Optional.of(new CommittedStreamTerminal(state, failureCode, endedAt));
-    }
-
-    private static GenerationCompletionReceipt toCompletionReceipt(Object[] row) {
-        return new GenerationCompletionReceipt((UUID) row[0], (UUID) row[1], (UUID) row[2],
-                ((Number) row[3]).longValue(), ((Number) row[4]).longValue());
     }
 
     private static Instant toInstant(Object value) {

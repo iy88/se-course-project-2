@@ -2,6 +2,7 @@ package io.github.iy88.project2.stream;
 
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
+import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.QaGenerationStreamCallback;
 import io.github.iy88.project2.qa.stream.AfterCommitStreamWake;
 import io.github.iy88.project2.qa.stream.GenerationStreamCallback;
@@ -103,9 +104,10 @@ public class StreamConfiguration {
     }
 
     @Bean
-    GenerationStreamCallback generationStreamCallback(ObjectProvider<QaGenerationRepository> generations) {
+    GenerationStreamCallback generationStreamCallback(ObjectProvider<QaGenerationRepository> generations,
+            GenerationCompletionReceipt.Reader receipts) {
         QaGenerationRepository repository = generations.getIfAvailable();
-        return repository == null ? null : new QaGenerationStreamCallback(repository);
+        return repository == null ? null : new QaGenerationStreamCallback(repository, receipts);
     }
 
     @Bean

@@ -13,9 +13,11 @@ import java.util.UUID;
  * already acquired the session lock through QaMutationPort before entering these methods.
  */
 public final class QaGenerationStreamCallback implements GenerationStreamCallback {
+    private final GenerationCompletionReceipt.Reader receipts;
     private final QaGenerationRepository generations;
 
-    public QaGenerationStreamCallback(QaGenerationRepository generations) {
+    public QaGenerationStreamCallback(QaGenerationRepository generations, GenerationCompletionReceipt.Reader receipts) {
+        this.receipts = Objects.requireNonNull(receipts);
         this.generations = Objects.requireNonNull(generations);
     }
 
@@ -36,7 +38,7 @@ public final class QaGenerationStreamCallback implements GenerationStreamCallbac
             long producerExecutionEpoch, long batchNo) {
         QaGenerationEntity generation = generations.findLockedById(generationId)
                 .orElseThrow(() -> stale("generation does not exist"));
-        Optional<GenerationCompletionReceipt> sealed = generations.findLatestCompletionReceipt(generationId);
+        Optional<GenerationCompletionReceipt> sealed = receipts.findLatestCompletionReceipt(generationId);
         if (sealed != null && sealed.isPresent()) {
             throw stale("stream attempt is sealed by a completion receipt");
         }
@@ -61,10 +63,10 @@ public final class QaGenerationStreamCallback implements GenerationStreamCallbac
                 || generation.committedBatchNo() != credential.finalBatchNo()) {
             return false;
         }
-        Optional<GenerationCompletionReceipt> found = generations
+        Optional<GenerationCompletionReceipt> found = receipts
                 .findCompletionReceiptByTaskId(credential.taskId());
         if (found == null || found.isEmpty()) {
-            found = generations.findLatestCompletionReceipt(credential.generationId());
+            found = receipts.findLatestCompletionReceipt(credential.generationId());
         }
         if (found == null || found.isEmpty()) {
             return false;
