@@ -218,6 +218,13 @@ class ModelCallBudgetIT {
         assertThat(jdbc.queryForObject("""
                 SELECT sum(unknown_count) FROM public.account_llm_quota_usage
                 """, Long.class)).isEqualTo(2L);
+        var filter = new ModelUsagePort.Filter(clock.instant().minusSeconds(1), clock.instant().plusSeconds(1),
+                "dashscope", null, ModelUsagePort.Purpose.SEARCH_QUERY, null);
+        assertThat(calls.totals(filter).sentCount()).isZero();
+        assertThat(calls.daily(filter)).singleElement().satisfies(bucket -> {
+            assertThat(bucket.totals().sentCount()).isZero();
+            assertThat(bucket.totals().unknownOutcomeCount()).isOne();
+        });
         UUID next = UUID.randomUUID();
         assertThat(calls.prepareAuthorized(call(next), request(next, 1000), budget).reservationId()).isNotNull();
     }

@@ -36,6 +36,8 @@
 3. FRP 只透传 TCP 字节流。FRPS 转发业务端口须隔离为 ECS 本机可访问（绑定回环，或用防火墙达到同样效果）；复用 Project1 v2 的 FRPC 路由到 `ubuntu-pve` Nginx 的 `80`，无需新建隧道。课笺只新增两个虚拟主机，沿用已有默认站点。
 4. [Ubuntu 站点模板](nginx/project2-sites.conf.example)复用已有 HTTP 80 监听，按 Host 提供两套静态资源并代理至 `project2_api` 上游。课笺虚拟主机只信任 FRPC 最后一跳提供的内部 IP 头；同机用回环，跨主机只加实际 FRPC 的单个地址（当前为 `192.168.3.125/32`），其余来源拒绝。随后再覆盖发往 Spring 的 XFF 与 `X-Real-IP`，并按两个公开 HTTPS 站点设置转发 Host、scheme、port。Spring 只处理同机 Nginx 的转发头，`Secure` Cookie 和 origin 校验仍使用公网 HTTPS。Project1 v2 现场 ECS 配置使用 `ali-real-client-ip` 并保留 Host；课笺也用该 ESA 头，先验证回源密钥，再由 Ubuntu 重建 XFF。
 
+课程关键词搜索（`/api/v1/public/courses` 和 `/api/v1/courses` 带 `keyword`）的应用排名期限最多 24 秒，浏览器等待 28 秒。ESA 对这两条路径的关键词请求保留至少 30 秒的回源 HTTP 请求超时，Nginx 两跳模板的 300 秒读超时已覆盖该期限。发布时核对 ESA 是否有更短的匹配规则，并用实际回源链路验证超过 10 秒的同词并发。[ESA 回源规则](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/back-to-source-rule-overview/) · [ESA 回源超时说明](https://help.aliyun.com/zh/edge-security-acceleration/esa/support/http-status-code-description)
+
 ## ubuntu-pve 发布准备
 
 1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd Nginx、curl。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755）；sudoers 只允许部署账号非交互运行这一固定入口。应用和数据库维护分别使用非 root 身份。

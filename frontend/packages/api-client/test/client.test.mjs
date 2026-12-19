@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import { accountLifecycleFixtures, invitationActivationFixtures } from "./account-fixtures.ts";
 import { test } from "node:test";
 import axios, { AxiosError } from "axios";
@@ -307,6 +309,7 @@ test("course keyword search keeps filter shape and carries the query version", a
     size: 12,
   });
   assert.equal(keyword.url, "/public/courses");
+  assert.equal(keyword.timeout, 28_000);
   assert.deepEqual(Object.keys(keyword.params).sort(), [
     "categoryId",
     "keyword",
@@ -359,6 +362,7 @@ test("course keyword search keeps filter shape and carries the query version", a
     { indexVersion: "gtest:8" },
   );
   assert.equal(signedIn.url, "/courses");
+  assert.equal(signedIn.timeout, 28_000);
   assert.deepEqual(Object.keys(signedIn.params).sort(), [
     "categoryId",
     "keyword",
@@ -376,6 +380,49 @@ test("course keyword search keeps filter shape and carries the query version", a
   assert.throws(() => courses.searchPublic({ keyword: "图" }, { indexVersion: "" }), TypeError);
 });
 
+test("anonymous and signed-in keyword clients tolerate coalesced HTTP responses past ten seconds", async (t) => {
+  const response = {
+    items: [],
+    page: 1,
+    size: 12,
+    total: 0,
+    hasNext: false,
+    indexVersion: "test:1",
+  };
+  const builds = new Map();
+  const requests = [];
+  const server = createServer(async (request, reply) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    const scope = url.pathname + "?" + url.searchParams.get("keyword");
+    requests.push(scope);
+    if (!builds.has(scope)) builds.set(scope, delay(10_200, response));
+    reply.writeHead(200, { "Content-Type": "application/json" });
+    reply.end(JSON.stringify(await builds.get(scope)));
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const create = axios.create.bind(axios);
+  const baseURL = `http://127.0.0.1:${server.address().port}/api/v1`;
+  t.mock.method(axios, "create", (config) => create({ ...config, baseURL, proxy: false }));
+  const { courses } = createApiClient();
+  const query = { keyword: "同词", page: 1, size: 12 };
+  const results = await Promise.all([
+    courses.searchPublic(query),
+    courses.searchPublic(query),
+    courses.search(query),
+    courses.search(query),
+  ]);
+  assert.deepEqual(results, Array(4).fill(response));
+  assert.equal(requests.length, 4);
+  assert.equal(builds.size, 2);
+});
+
 test("course directory paging stays keyword-free and omits the query version", async (t) => {
   const { courses, categoryId, tagA, tagB } = createCourseSearchContext(t);
 
@@ -390,6 +437,7 @@ test("course directory paging stays keyword-free and omits the query version", a
     { indexVersion: "gtest:7" },
   );
   assert.equal(directory.url, "/public/courses");
+  assert.equal(directory.timeout, 10_000);
   assert.deepEqual(Object.keys(directory.params).sort(), [
     "categoryId",
     "cursor",

@@ -31,13 +31,17 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
 
 /** Builds a verified keyword ranking per audience and query. Directory browsing is independent. */
 public final class CourseSearchService {
     private static final int SEARCH_ATTEMPTS = 2;
     private static final long SEARCH_RECALL_ALLOWANCE_MILLIS = 10_000L;
+    private static final long MAX_SEARCH_MILLIS = 24_000L;
     private final CoursePorts courses;
     private final EmbeddingService embeddings;
     private final SearchProjection projection;
@@ -137,10 +141,36 @@ public final class CourseSearchService {
 
     private PageData page(SearchRequest query, String requestedIndexVersion, int page, int size,
             ModelBudgetPort.Actor actor) {
+        long timeoutMillis = Math.min(MAX_SEARCH_MILLIS,
+                (long) SEARCH_ATTEMPTS * embeddings.settings().callTimeoutMillis() + SEARCH_RECALL_ALLOWANCE_MILLIS);
+        long searchDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        var ranking = new FutureTask<>(() -> pageBeforeDeadline(query, requestedIndexVersion, page, size, actor,
+                searchDeadline));
+        Thread.startVirtualThread(ranking);
+        try {
+            return ranking.get(searchDeadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException timedOut) {
+            throw new SearchExceptions.RankingBuildTimeout();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new SearchExceptions.SearchUnavailable(interrupted);
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof RuntimeException failure) {
+                throw failure;
+            }
+            if (failed.getCause() instanceof Error error) {
+                throw error;
+            }
+            throw new SearchExceptions.SearchUnavailable(failed.getCause());
+        } finally {
+            ranking.cancel(true);
+        }
+    }
+
+    private PageData pageBeforeDeadline(SearchRequest query, String requestedIndexVersion, int page, int size,
+            ModelBudgetPort.Actor actor, long searchDeadline) {
         String fingerprint = SearchFingerprint.of(query.categoryId(), query.tags(), query.keyword(),
                 query.authenticated());
-        long searchDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
-                (long) SEARCH_ATTEMPTS * embeddings.settings().callTimeoutMillis() + SEARCH_RECALL_ALLOWANCE_MILLIS);
         for (int attempt = 0; attempt < SEARCH_ATTEMPTS; attempt++) {
             requireSearchTime(searchDeadline);
             Version current = version();

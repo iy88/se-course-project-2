@@ -115,6 +115,9 @@ export function FeedbackForm({ target, title, onDismiss }: Props) {
     <section className="feedback-panel" aria-labelledby={titleId}>
       <h3 id={titleId}>{title}</h3>
       <form className="form feedback-form" onSubmit={handleSubmit}>
+        {target.targetType === "material" ? (
+          <p className="muted">请先打开资料，再提交纠错。</p>
+        ) : null}
         <div className="field feedback-field">
           <label htmlFor={`${titleId}-description`}>反馈说明</label>
           <textarea

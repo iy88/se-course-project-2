@@ -436,6 +436,9 @@ function requestUnlessAborted<T>(
   });
 }
 
+// Allow the server's 24-second ranking deadline plus network overhead.
+const KEYWORD_SEARCH_TIMEOUT_MS = 28_000;
+
 function publicCourseSearch(request: AccountRequest) {
   function searchPublic(
     query: KeywordCourseSearchQuery,
@@ -461,6 +464,7 @@ function publicCourseSearch(request: AccountRequest) {
       return requestUnlessAborted(options?.signal, () =>
         request<KeywordCourseSearchPage<Schemas["PublicCourse"]>>("/public/courses", {
           query: params,
+          timeout: KEYWORD_SEARCH_TIMEOUT_MS,
           signal: options?.signal,
           ...(headers === undefined ? {} : { headers }),
         }),
@@ -501,6 +505,7 @@ function sessionCourseSearch(request: AccountRequest) {
       return requestUnlessAborted(options?.signal, () =>
         request<KeywordCourseSearchPage<Schemas["CourseSearchResult"]>>("/courses", {
           query: params,
+          timeout: KEYWORD_SEARCH_TIMEOUT_MS,
           signal: options?.signal,
           ...(headers === undefined ? {} : { headers }),
         }),

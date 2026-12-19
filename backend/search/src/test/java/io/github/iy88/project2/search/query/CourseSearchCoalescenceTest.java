@@ -73,7 +73,7 @@ class CourseSearchCoalescenceTest {
             Future<PublicSearchPage> second = executor.submit(
                     () -> follower.publicSearch(null, null, "图", 1, 1));
             assertThat(redis.awaitEntered.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThatThrownBy(() -> second.get(2_100, TimeUnit.MILLISECONDS))
+            assertThatThrownBy(() -> second.get(10_200, TimeUnit.MILLISECONDS))
                     .isInstanceOf(java.util.concurrent.TimeoutException.class);
             leaderModel.release.countDown();
 
@@ -190,7 +190,7 @@ class CourseSearchCoalescenceTest {
         CourseSearchService service(SearchSnapshotStore snapshots, TextEmbeddingModel model,
                 EmbeddingAdmissionPort admission) {
             var embedding = new EmbeddingService(model, admission, new FakeRepository(NOW),
-                    new EmbeddingSettings("dashscope", "pending-model", 4, 5000, "rag-chunks-gtest-", "pending",
+                    new EmbeddingSettings("dashscope", "pending-model", 4, 15_000, "rag-chunks-gtest-", "pending",
                             "rag-chunks-gtest-pending"),
                     Clock.fixed(NOW, ZoneOffset.UTC));
             return new CourseSearchService(courses, materials, embedding, projection, scopes,
@@ -214,7 +214,7 @@ class CourseSearchCoalescenceTest {
             entered.countDown();
             if (block) {
                 try {
-                    if (!release.await(5, TimeUnit.SECONDS)) {
+                    if (!release.await(14, TimeUnit.SECONDS)) {
                         throw new AssertionError("The model call was not released");
                     }
                 } catch (InterruptedException interrupted) {
@@ -241,7 +241,7 @@ class CourseSearchCoalescenceTest {
         public Admission acquire(UUID attemptId, long inputUnits) {
             entered.countDown();
             try {
-                if (!release.await(5, TimeUnit.SECONDS)) {
+                if (!release.await(14, TimeUnit.SECONDS)) {
                     throw new AssertionError("The admission call was not released");
                 }
             } catch (InterruptedException interrupted) {

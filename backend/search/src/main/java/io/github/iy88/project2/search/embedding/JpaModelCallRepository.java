@@ -234,7 +234,7 @@ public class JpaModelCallRepository implements ModelCallRepository {
                 WITH filtered AS (
                     SELECT
                         date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AS local_day,
-                        outcome, retry_of_call_id, tokens_in, tokens_out, total_tokens
+                        outcome, error_code, retry_of_call_id, tokens_in, tokens_out, total_tokens
                     FROM public.model_attempt
                     WHERE %s
                 )
