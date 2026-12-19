@@ -31,17 +31,31 @@ function RemovedSection({ courseId }: { courseId: string }) {
   );
 }
 
-type FeedbackMode = "section" | "chapter";
+type FeedbackSelection =
+  | { kind: "section" }
+  | { kind: "chapter" }
+  | { kind: "material"; referenceId: string };
 
 function feedbackTarget(
-  mode: FeedbackMode | null,
-  readyBody: { contentId: string } | undefined,
+  selection: FeedbackSelection | null,
+  readyBody: { contentId: string; references: SectionMaterialReference[] } | undefined,
   courseId: string,
   sectionId: string,
   chapter: OutlineEntry | undefined,
 ): FeedbackTarget | undefined {
-  if (!mode || !readyBody) return undefined;
-  if (mode === "section") {
+  if (!selection || !readyBody) return undefined;
+  if (selection.kind === "material") {
+    const reference = readyBody.references.find(
+      (item) => item.referenceId === selection.referenceId,
+    );
+    if (!reference?.materialVersionId) return undefined;
+    return {
+      targetType: "material",
+      type: "material_content",
+      targetId: reference.materialVersionId,
+    };
+  }
+  if (selection.kind === "section") {
     return {
       targetType: "section",
       type: "section_content",
@@ -115,7 +129,7 @@ function ActiveSectionArticle({
   state: SectionReadingState;
   MarkdownDisplay: MarkdownRenderer;
   renderReference: (reference: SectionMaterialReference) => ReactNode;
-  onFeedback: (mode: FeedbackMode) => void;
+  onFeedback: (selection: FeedbackSelection) => void;
 }) {
   if (state.status !== "optimistic" && state.status !== "ready") return null;
   const readyBody = state.status === "ready" ? state.body : undefined;
@@ -126,8 +140,8 @@ function ActiveSectionArticle({
       mode={state.status === "optimistic" ? "optimistic" : state.source}
       MarkdownDisplay={MarkdownDisplay}
       renderReference={renderReference}
-      onFeedbackSection={readyBody ? () => onFeedback("section") : undefined}
-      onFeedbackChapter={readyBody && chapter ? () => onFeedback("chapter") : undefined}
+      onFeedbackSection={readyBody ? () => onFeedback({ kind: "section" }) : undefined}
+      onFeedbackChapter={readyBody && chapter ? () => onFeedback({ kind: "chapter" }) : undefined}
     />
   );
 }
@@ -137,7 +151,7 @@ function FeedbackPanel({
   target,
   onDismiss,
 }: {
-  feedback: FeedbackMode | null;
+  feedback: FeedbackSelection | null;
   target: FeedbackTarget | undefined;
   onDismiss: () => void;
 }) {
@@ -145,7 +159,13 @@ function FeedbackPanel({
   return (
     <FeedbackForm
       target={target}
-      title={feedback === "chapter" ? "反馈本章信息" : "反馈本节内容"}
+      title={
+        feedback?.kind === "chapter"
+          ? "反馈本章信息"
+          : feedback?.kind === "material"
+            ? "反馈资料内容"
+            : "反馈本节内容"
+      }
       onDismiss={onDismiss}
     />
   );
@@ -162,10 +182,10 @@ export function SectionReadingPane({
   onRetry,
   onRetryVisit,
 }: Props) {
-  const [feedback, setFeedback] = useState<FeedbackMode | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackSelection | null>(null);
   useEffect(() => {
     setFeedback(null);
-  }, [sectionId]);
+  }, [sectionId, state.status === "ready" ? state.body.contentId : undefined]);
 
   const readyBody = readyBodyOf(state);
   const displayedBody = displayedBodyOf(state);
@@ -177,6 +197,11 @@ export function SectionReadingPane({
       contentId={displayedBody?.contentId ?? ""}
       reference={reference}
       ready={state.status === "ready"}
+      onFeedback={
+        state.status === "ready" && reference.materialVersionId
+          ? () => setFeedback({ kind: "material", referenceId: reference.referenceId })
+          : undefined
+      }
     />
   );
 

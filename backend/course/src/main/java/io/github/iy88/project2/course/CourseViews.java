@@ -1,5 +1,7 @@
 package io.github.iy88.project2.course;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -65,8 +67,14 @@ public final class CourseViews {
 
     public record DraftSectionBody(long draftRevision, String bodyMarkdown, List<SectionReferenceView> references) { }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record SectionReferenceView(UUID referenceId, UUID logicalFileId, String displayMode,
-            String materialName) { }
+            String materialName, UUID materialVersionId) {
+        public SectionReferenceView(UUID referenceId, UUID logicalFileId, String displayMode,
+                String materialName) {
+            this(referenceId, logicalFileId, displayMode, materialName, null);
+        }
+    }
 
     public record TaxonomyView(long draftRevision, TaxonomyEntry category, List<TaxonomyEntry> tags,
             RenameInput renameCategory, List<RenameInput> renameTags) { }

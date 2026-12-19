@@ -145,6 +145,63 @@ class MaterialAccessTest {
     }
 
     @Test
+    void aPinnedReferenceOpenUsesTheDisplayedVersion() {
+        when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(reference());
+
+        String url = access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE,
+                VERSION, null, NOW);
+
+        assertEquals(SIGNED, url);
+        verify(uploads).signObject("object-key", NOW);
+        ArgumentCaptor<MaterialOpenFactEntity> fact = ArgumentCaptor.forClass(MaterialOpenFactEntity.class);
+        verify(facts).persist(fact.capture());
+        assertEquals(VERSION, fact.getValue().materialVersionId());
+        assertEquals(FILE, fact.getValue().fileId());
+    }
+
+    @Test
+    void aPinnedReferenceOpenRejectsAStaleDisplayedVersionWithoutSigningOrRecording() {
+        when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(reference());
+        UUID upgradedVersion = UUID.randomUUID();
+        UUID upgradedFile = UUID.randomUUID();
+        MaterialVersionEntity v2 = version(upgradedVersion, MaterialVersionStatus.AVAILABLE);
+        MaterialFileEntity v2File = new MaterialFileEntity(upgradedFile, upgradedVersion, UUID.randomUUID(),
+                "notes-v2.pdf", "application/pdf", 12, NOW);
+        v2File.confirm(UUID.randomUUID(), 12, "checksum-v2");
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.SUPERSEDED)));
+        when(versions.find(VERSION, true)).thenReturn(Optional.of(version(MaterialVersionStatus.SUPERSEDED)));
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.of(v2));
+        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(v2));
+        when(files.active(upgradedVersion, false)).thenReturn(Optional.of(v2File));
+        when(files.active(upgradedVersion, true)).thenReturn(Optional.of(v2File));
+
+        MaterialFailure failure = assertThrows(MaterialFailure.class, () -> access.openReference(ACTOR,
+                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, VERSION, null, NOW));
+
+        assertEquals("MATERIAL_VERSION_SUPERSEDED", failure.code());
+        verify(uploads, never()).signObject(any(), any());
+        verify(facts, never()).persist(any());
+    }
+
+    @Test
+    void aPinnedReferenceOpenRejectsAnUpgradeCommittedDuringSigningWithoutSigningAnotherVersion() {
+        when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(reference());
+        when(uploads.signObject("object-key", NOW)).thenAnswer(invocation -> {
+            MaterialVersionEntity v2 = version(UUID.randomUUID(), MaterialVersionStatus.AVAILABLE);
+            when(versions.find(VERSION, true)).thenReturn(Optional.of(version(MaterialVersionStatus.SUPERSEDED)));
+            when(versions.available(MATERIAL, true)).thenReturn(Optional.of(v2));
+            return SIGNED;
+        });
+
+        MaterialFailure failure = assertThrows(MaterialFailure.class, () -> access.openReference(ACTOR,
+                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, VERSION, null, NOW));
+
+        assertEquals("MATERIAL_VERSION_SUPERSEDED", failure.code());
+        verify(uploads).signObject("object-key", NOW);
+        verify(facts, never()).persist(any());
+    }
+
+    @Test
     void aReferenceOpenRejectsAStaleContentVersion() {
         when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenThrow(
                 new IllegalArgumentException("stale content"));
@@ -395,7 +452,11 @@ class MaterialAccessTest {
     }
 
     private static MaterialVersionEntity version(MaterialVersionStatus status) {
-        MaterialVersionEntity version = new MaterialVersionEntity(VERSION, MATERIAL, 1, "v1", ACTOR, NOW);
+        return version(VERSION, status);
+    }
+
+    private static MaterialVersionEntity version(UUID id, MaterialVersionStatus status) {
+        MaterialVersionEntity version = new MaterialVersionEntity(id, MATERIAL, 1, "v1", ACTOR, NOW);
         if (status == MaterialVersionStatus.EDITING) {
             return version;
         }

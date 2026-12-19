@@ -69,22 +69,26 @@ public class FeedbackQueries {
         return new FeedbackViews.StudentFeedbackDetail(feedback.id(), feedback.type().wireValue(),
                 feedback.stage().wireValue(), feedback.revision(), FeedbackType.wire(feedback.targetType()),
                 feedback.assignee(), feedback.transferReason(), feedback.conclusion(),
-                FeedbackViews.evidenceSummary(feedback, materials.size()), feedback.targetContentId(),
+                FeedbackViews.evidenceSummary(feedback, materials.size()), targetVersion(feedback),
                 feedback.description(), FeedbackViews.disputes(feedbacks.events(feedback.id())),
                 feedback.stage() == FeedbackStage.REPLIED, materialRevisions(feedback.id(), materials));
     }
 
     private FeedbackViews.HandlerFeedbackDetail handlerDetail(FeedbackEntity feedback) {
         List<FeedbackViews.FeedbackRelatedMaterial> materials = feedbacks.relatedMaterials(feedback.id());
-        var evidence = new FeedbackViews.FeedbackEvidence(feedback.targetContentId(),
+        var evidence = new FeedbackViews.FeedbackEvidence(targetVersion(feedback),
                 FeedbackType.wire(feedback.targetType()), feedback.targetId(), feedback.targetLabel(),
                 feedback.targetFileId(), materials);
         return new FeedbackViews.HandlerFeedbackDetail(feedback.id(), feedback.type().wireValue(),
                 feedback.stage().wireValue(), feedback.revision(), FeedbackType.wire(feedback.targetType()),
                 feedback.assignee(), feedback.transferReason(), feedback.conclusion(),
-                FeedbackViews.evidenceSummary(feedback, materials.size()), feedback.targetContentId(),
+                FeedbackViews.evidenceSummary(feedback, materials.size()), targetVersion(feedback),
                 feedback.description(), FeedbackViews.disputes(feedbacks.events(feedback.id())),
                 feedback.stage() == FeedbackStage.REPLIED, List.of(evidence));
+    }
+
+    private static UUID targetVersion(FeedbackEntity feedback) {
+        return feedback.targetContentId() != null ? feedback.targetContentId() : feedback.targetId();
     }
 
     private FeedbackViews.AdminFeedbackDetail adminDetail(FeedbackEntity feedback) {

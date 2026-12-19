@@ -171,6 +171,8 @@ Version-Datetime: 2026-12-18T17:40:00+08:00
 | 隐私 | 响应不返回维护人、审核信息；日志不记录正文内容；被拒绝时不透露候选版本是否存在 |
 | 测试关联 | TC-02、TC-14、TC-15 |
 
+正式节引用打开入口复用上述校验、签发和访问事实，并额外要求 `contentId`；引用提供页面展示的 `materialVersionId` 时以可选 `versionId` 锁定该版本。锁定版本已被替换返回 403 `MATERIAL_VERSION_SUPERSEDED` 且不签发或登记另一版本；省略时旧调用方沿用当前可用版解析。草稿预览不适用该参数且不记访问。
+
 M-18 的块字段、编号和顺序与 [资料提取读取契约](../key-designs/KD-03-资料提取检索资格与访问事件.md#文件来源定位与图文对接输入) 一致，页内按 `ordinal` 升序。重复分页请求以 `attempt`、`fileSetFingerprint` 识别同一代结果，代次变更后从首页重读。WAITING、RUNNING 或 FAILED 仍返回管理视图与状态，块为空。问答使用内部 `readBlocks`。
 
 M-18 的图像关联投影含 `fileId, unitRef, kind, relationType` 及提取告警；图文消费所需的对象绑定仅经 KD-03 内部提取契约读取。M-16 仅签发授权原件的短期 OSS GET 链接。

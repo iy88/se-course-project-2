@@ -29,10 +29,11 @@ public class ModelUsageController {
     @GetMapping("/summary")
     SummaryView summary(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
-            @RequestParam(required = false) String model, @RequestParam(required = false) String purpose,
-            @RequestParam(required = false) String outcome,
+            @RequestParam(required = false) String provider, @RequestParam(required = false) String model,
+            @RequestParam(required = false) String purpose, @RequestParam(required = false) String outcome,
             @RequestParam(required = false) Boolean includeDaily) {
-        ModelUsageQueries.Window window = ModelUsageQueries.Window.of(from, to, model, purpose, outcome);
+        ModelUsageQueries.Window window = ModelUsageQueries.Window.of(
+                from, to, provider, model, purpose, outcome);
         if (Boolean.TRUE.equals(includeDaily)) {
             ModelUsagePort.SummaryWithDaily snapshot = queries.summaryWithDaily(window);
             return summaryView(snapshot.summary(), snapshot.daily());
@@ -52,11 +53,11 @@ public class ModelUsageController {
     @GetMapping
     AttemptsView attempts(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
-            @RequestParam(required = false) String model, @RequestParam(required = false) String purpose,
-            @RequestParam(required = false) String outcome, @RequestParam(required = false) Integer page,
-            @RequestParam(required = false) Integer size) {
+            @RequestParam(required = false) String provider, @RequestParam(required = false) String model,
+            @RequestParam(required = false) String purpose, @RequestParam(required = false) String outcome,
+            @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
         ModelUsageQueries.Attempts attempts = queries.attempts(
-                ModelUsageQueries.Window.of(from, to, model, purpose, outcome), page, size);
+                ModelUsageQueries.Window.of(from, to, provider, model, purpose, outcome), page, size);
         return new AttemptsView(attempts.items().stream().map(AttemptView::of).toList(), attempts.page(),
                 attempts.size(), attempts.total(), attempts.hasNext(), attempts.asOf());
     }

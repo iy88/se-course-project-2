@@ -2,9 +2,12 @@ package io.github.iy88.project2.search.query;
 
 import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.api.sync.RedisCommands;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -13,6 +16,9 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
     static final int TTL_SECONDS = 300;
+    static final int BUILD_LEASE_TTL_SECONDS = 300;
+    static final long BUILD_WAIT_TIMEOUT_MILLIS = 2_000L;
+    static final long BUILD_WAIT_POLL_MILLIS = 25L;
     // The record starts with revision and generation so the script can compare versions atomically.
     static final String PUBLISH = """
             local function validRevision(value)
@@ -47,17 +53,60 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
             redis.call('EXPIRE', KEYS[1], ARGV[3])
             return current
             """;
+    static final String ACQUIRE_BUILD = """
+            if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then
+              return 'A'
+            end
+            return 'B'
+            """;
+    static final String RELEASE_BUILD = """
+            if redis.call('GET', KEYS[1]) == ARGV[1] then
+              redis.call('DEL', KEYS[1])
+              return 'R'
+            end
+            return 'N'
+            """;
+    static final String AWAIT_BUILD = """
+            local current = redis.call('GET', KEYS[1])
+            if current then
+              local revision, generation = string.match(current, '^(%d+)\\n([^\\n]+)\\n')
+              if not revision then return redis.error_reply('Malformed ranking version') end
+              if revision == ARGV[1] and generation == ARGV[2] then
+                redis.call('EXPIRE', KEYS[1], ARGV[3])
+                return 'S' .. current
+              end
+            end
+            if redis.call('EXISTS', KEYS[2]) == 1 then return 'W' end
+            return 'F'
+            """;
     private static final String KEY_PREFIX = ":search:ranking:v2:";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final RedisCommands<String, String> redis;
     private final String namespace;
+    private final Duration buildLeaseTtl;
+    private final Duration buildWaitTimeout;
+    private final Duration buildWaitPoll;
 
     public RedisSearchSnapshotStore(RedisCommands<String, String> redis, String namespace) {
+        this(redis, namespace, Duration.ofSeconds(BUILD_LEASE_TTL_SECONDS),
+                Duration.ofMillis(BUILD_WAIT_TIMEOUT_MILLIS), Duration.ofMillis(BUILD_WAIT_POLL_MILLIS));
+    }
+
+    RedisSearchSnapshotStore(RedisCommands<String, String> redis, String namespace, Duration buildLeaseTtl,
+            Duration buildWaitTimeout, Duration buildWaitPoll) {
         this.redis = Objects.requireNonNull(redis, "redis");
         if (namespace == null || namespace.isBlank()) {
             throw new IllegalArgumentException("namespace is required");
         }
         this.namespace = namespace;
+        if (buildLeaseTtl == null || buildLeaseTtl.isNegative() || buildLeaseTtl.isZero()
+                || buildWaitTimeout == null || buildWaitTimeout.isNegative() || buildWaitTimeout.isZero()
+                || buildWaitPoll == null || buildWaitPoll.isNegative() || buildWaitPoll.isZero()) {
+            throw new IllegalArgumentException("build lease and wait durations must be positive");
+        }
+        this.buildLeaseTtl = buildLeaseTtl;
+        this.buildWaitTimeout = buildWaitTimeout;
+        this.buildWaitPoll = buildWaitPoll;
     }
 
     @Override
@@ -97,8 +146,87 @@ public final class RedisSearchSnapshotStore implements SearchSnapshotStore {
         }
     }
 
+    @Override
+    public Optional<BuildLease> tryAcquireBuild(String fingerprint, long revision, String generation) {
+        BuildLease lease = new BuildLease(fingerprint, revision, generation, UUID.randomUUID().toString());
+        String leaseKey = leaseKey(fingerprint);
+        try {
+            String outcome = redis.eval(ACQUIRE_BUILD, ScriptOutputType.VALUE, new String[] {leaseKey}, lease.owner(),
+                    Long.toString(buildLeaseTtl.toMillis()));
+            if ("A".equals(outcome)) {
+                return Optional.of(lease);
+            }
+            if ("B".equals(outcome)) {
+                return Optional.empty();
+            }
+            throw new SearchExceptions.SearchUnavailable();
+        } catch (SearchExceptions.SearchUnavailable unavailable) {
+            throw unavailable;
+        } catch (RuntimeException unavailable) {
+            throw new SearchExceptions.SearchUnavailable(unavailable);
+        }
+    }
+
+    @Override
+    public Optional<Snapshot> awaitBuild(String fingerprint, long revision, String generation) {
+        String key = key(fingerprint);
+        String leaseKey = leaseKey(fingerprint);
+        long deadline = System.nanoTime() + buildWaitTimeout.toNanos();
+        long pollNanos = buildWaitPoll.toNanos();
+        try {
+            while (true) {
+                String outcome = redis.eval(AWAIT_BUILD, ScriptOutputType.VALUE, new String[] {key, leaseKey},
+                        Long.toString(revision), generation, Integer.toString(TTL_SECONDS));
+                if (outcome == null || outcome.isEmpty()) {
+                    throw new SearchExceptions.SearchUnavailable();
+                }
+                char kind = outcome.charAt(0);
+                if (kind == 'S') {
+                    return Optional.of(decode(outcome.substring(1)));
+                }
+                if (kind == 'F') {
+                    return Optional.empty();
+                }
+                if (kind != 'W') {
+                    throw new SearchExceptions.SearchUnavailable();
+                }
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    throw new SearchExceptions.SearchUnavailable();
+                }
+                TimeUnit.NANOSECONDS.sleep(Math.min(pollNanos, remaining));
+            }
+        } catch (SearchExceptions.SearchUnavailable unavailable) {
+            throw unavailable;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new SearchExceptions.SearchUnavailable(interrupted);
+        } catch (RuntimeException unavailable) {
+            throw new SearchExceptions.SearchUnavailable(unavailable);
+        }
+    }
+
+    @Override
+    public void releaseBuild(BuildLease lease) {
+        if (lease == null) {
+            throw new IllegalArgumentException("build lease is required");
+        }
+        String leaseKey = leaseKey(lease.fingerprint());
+        try {
+            redis.eval(RELEASE_BUILD, ScriptOutputType.VALUE, new String[] {leaseKey}, lease.owner());
+        } catch (SearchExceptions.SearchUnavailable unavailable) {
+            throw unavailable;
+        } catch (RuntimeException unavailable) {
+            throw new SearchExceptions.SearchUnavailable(unavailable);
+        }
+    }
+
     private String key(String fingerprint) {
         return namespace + KEY_PREFIX + "{" + fingerprint(fingerprint) + "}";
+    }
+
+    private String leaseKey(String fingerprint) {
+        return key(fingerprint) + ":build";
     }
 
     private static String fingerprint(String fingerprint) {

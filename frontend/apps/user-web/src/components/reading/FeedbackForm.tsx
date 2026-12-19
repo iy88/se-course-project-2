@@ -36,6 +36,13 @@ function requestBody(target: FeedbackTarget, description: string): FeedbackSubmi
         courseId: target.courseId,
         description,
       };
+    case "material":
+      return {
+        targetType: "material",
+        type: "material_content",
+        targetId: target.targetId,
+        description,
+      };
     default:
       return {
         targetType: "section",
@@ -49,8 +56,8 @@ function requestBody(target: FeedbackTarget, description: string): FeedbackSubmi
 }
 
 /**
- * Course/chapter/section correction form. The idempotency key is created when the form opens and
- * reused by a retry, so a retried submit returns the same feedback receipt.
+ * Shared FB-01 correction form for course/chapter/section/material targets. The idempotency key is
+ * created when the form opens and reused by a retry, so a retried submit returns the same receipt.
  */
 export function FeedbackForm({ target, title, onDismiss }: Props) {
   const titleId = useId();

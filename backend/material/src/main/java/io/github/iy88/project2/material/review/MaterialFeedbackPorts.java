@@ -51,7 +51,8 @@ public class MaterialFeedbackPorts implements FeedbackPorts.TargetEvidence, Feed
     @Transactional(readOnly = true)
     public FeedbackPorts.Evidence resolve(CoursePorts.Subject actor, FeedbackPorts.Target target,
             List<FeedbackPorts.RelatedMaterial> requestedMaterials) {
-        if (target == null || target.type() != FeedbackPorts.TargetType.MATERIAL || target.targetId() == null) {
+        if (actor == null || actor.accountId() == null || target == null
+                || target.type() != FeedbackPorts.TargetType.MATERIAL || target.targetId() == null) {
             throw MaterialFailure.notFound("FEEDBACK_TARGET_NOT_FOUND", "Feedback target not found.");
         }
         MaterialVersionEntity version = versions.find(target.targetId(), false)
@@ -59,20 +60,40 @@ public class MaterialFeedbackPorts implements FeedbackPorts.TargetEvidence, Feed
                         "Material version not found."));
         MaterialEntity material = materials.find(version.materialId(), false)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
+        if (isExistingEvidence(version, requestedMaterials)) {
+            UUID fileId = files.active(version.id(), false).map(MaterialFileEntity::id).orElse(null);
+            return new FeedbackPorts.Evidence(target, material.name(), fileId,
+                    List.of(new FeedbackPorts.RelatedMaterial(material.id(), version.id())), maintainers(material));
+        }
         if (version.status() != MaterialVersionStatus.AVAILABLE) {
-            throw MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "The material is not public.");
+            throw MaterialFailure.unprocessable("FEEDBACK_TARGET_NOT_FEEDBACKABLE",
+                    "The material version cannot receive feedback.");
         }
         MaterialFileEntity file = files.active(version.id(), false)
                 .filter(candidate -> candidate.uploadState() == MaterialUploadState.CONFIRMED)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "The material is not public."));
         requirePublicBinding(material.id());
+        return new FeedbackPorts.Evidence(target, material.name(), file.id(),
+                List.of(new FeedbackPorts.RelatedMaterial(material.id(), version.id())), maintainers(material));
+    }
+
+    private static boolean isExistingEvidence(MaterialVersionEntity version,
+            List<FeedbackPorts.RelatedMaterial> requestedMaterials) {
+        if (requestedMaterials == null || requestedMaterials.isEmpty()) {
+            return false;
+        }
+        return requestedMaterials.stream().anyMatch(material -> material != null
+                && version.materialId().equals(material.materialId())
+                && version.id().equals(material.materialVersionId()));
+    }
+
+    private List<UUID> maintainers(MaterialEntity material) {
         List<UUID> maintainers = new ArrayList<>();
         UUID maintainerId = material.currentMaintainerId();
         if (maintainerId != null && accounts.eligibleMaintainer(maintainerId)) {
             maintainers.add(maintainerId);
         }
-        return new FeedbackPorts.Evidence(target, material.name(), file.id(),
-                List.of(new FeedbackPorts.RelatedMaterial(material.id(), version.id())), List.copyOf(maintainers));
+        return List.copyOf(maintainers);
     }
 
     private void requirePublicBinding(UUID materialId) {

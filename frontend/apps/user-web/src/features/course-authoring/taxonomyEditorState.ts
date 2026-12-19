@@ -11,8 +11,16 @@ import { courseErrorMessage, isDraftConflict } from "./messages";
 
 export type NewTag = { clientRef: string; name: string };
 
+export type TaxonomyBaseline = {
+  selectedCategoryId: string;
+  selectedTagIds: string[];
+  renameCategoryName: string;
+  renameTags: Record<string, string>;
+};
+
 export type TaxonomySelections = {
   initialized: boolean;
+  dirty: boolean;
   selectedCategoryId: string;
   setSelectedCategoryId: (value: string) => void;
   selectedTagIds: string[];
@@ -32,6 +40,42 @@ export type TaxonomySelections = {
   removeNewTag: (clientRef: string) => void;
   clearNewDrafts: () => void;
 };
+
+function sameIdSet(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  const sortedLeft = [...left].sort();
+  const sortedRight = [...right].sort();
+  return sortedLeft.every((value, index) => value === sortedRight[index]);
+}
+
+function sameRenameValues(left: Record<string, string>, right: Record<string, string>): boolean {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  for (const key of keys) {
+    if ((left[key] ?? "") !== (right[key] ?? "")) return false;
+  }
+  return true;
+}
+
+export function isTaxonomyDirty(state: {
+  initialized: boolean;
+  selectedCategoryId: string;
+  selectedTagIds: string[];
+  newCategoryName: string;
+  newTags: NewTag[];
+  tagDraftName: string;
+  renameCategoryName: string;
+  renameTags: Record<string, string>;
+  baseline: TaxonomyBaseline;
+}): boolean {
+  if (!state.initialized) return false;
+  if (state.selectedCategoryId !== state.baseline.selectedCategoryId) return true;
+  if (!sameIdSet(state.selectedTagIds, state.baseline.selectedTagIds)) return true;
+  if (state.newCategoryName !== "" || state.newTags.length > 0 || state.tagDraftName !== "") {
+    return true;
+  }
+  if (state.renameCategoryName !== state.baseline.renameCategoryName) return true;
+  return !sameRenameValues(state.renameTags, state.baseline.renameTags);
+}
 
 export type TaxonomyChoices = {
   categoryChoices: CourseTaxonomyEntry[];
@@ -205,14 +249,30 @@ export function useTaxonomySelections(viewQuery: ViewQueryLike): TaxonomySelecti
   const [renameCategoryName, setRenameCategoryName] = useState("");
   const [renameTags, setRenameTags] = useState<Record<string, string>>({});
   const [viewEntries, setViewEntries] = useState<CourseTaxonomyEntry[]>([]);
+  const [baseline, setBaseline] = useState<TaxonomyBaseline>({
+    selectedCategoryId: "",
+    selectedTagIds: [],
+    renameCategoryName: "",
+    renameTags: {},
+  });
 
   function applyView(view: CourseDraftTaxonomyView) {
-    setSelectedCategoryId(view.category?.id ?? "");
-    setSelectedTagIds(view.tags.map((tag) => tag.id));
-    setRenameCategoryName(view.renameCategory?.name ?? "");
-    setRenameTags(
-      Object.fromEntries(view.renameTags.map((rename) => [rename.directoryId, rename.name])),
+    const selectedCategoryId = view.category?.id ?? "";
+    const selectedTagIds = view.tags.map((tag) => tag.id);
+    const renameCategoryName = view.renameCategory?.name ?? "";
+    const nextRenameTags = Object.fromEntries(
+      view.renameTags.map((rename) => [rename.directoryId, rename.name]),
     );
+    setSelectedCategoryId(selectedCategoryId);
+    setSelectedTagIds(selectedTagIds);
+    setRenameCategoryName(renameCategoryName);
+    setRenameTags(nextRenameTags);
+    setBaseline({
+      selectedCategoryId,
+      selectedTagIds,
+      renameCategoryName,
+      renameTags: nextRenameTags,
+    });
     setViewEntries([...(view.category ? [view.category] : []), ...view.tags]);
     setInitialized(true);
   }
@@ -250,8 +310,21 @@ export function useTaxonomySelections(viewQuery: ViewQueryLike): TaxonomySelecti
     setTagDraftName("");
   }
 
+  const dirty = isTaxonomyDirty({
+    initialized,
+    selectedCategoryId,
+    selectedTagIds,
+    newCategoryName,
+    newTags,
+    tagDraftName,
+    renameCategoryName,
+    renameTags,
+    baseline,
+  });
+
   return {
     initialized,
+    dirty,
     selectedCategoryId,
     setSelectedCategoryId,
     selectedTagIds,
@@ -343,7 +416,10 @@ export function useTaxonomyPersistence({
 
   async function reloadLatest() {
     const [view] = await Promise.all([viewQuery.refetch(), onRefresh()]);
-    if (view.data) selections.applyView(view.data);
+    if (view.data) {
+      selections.applyView(view.data);
+      selections.clearNewDrafts();
+    }
     setConflict(false);
     setError("");
   }

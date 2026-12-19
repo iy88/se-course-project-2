@@ -598,6 +598,40 @@ class CourseSearchServiceTest {
     }
 
     @Test
+    void leaseFailureAfterColdMissIsUnavailableWithoutStartingABuild() {
+        var fixture = fixture();
+        fixture.snapshots.onTryAcquire = () -> {
+            throw new SearchExceptions.SearchUnavailable();
+        };
+
+        assertThatThrownBy(() -> fixture.service.publicSearch(null, null, "图", 1, 10))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        assertThat(fixture.model.calls).isZero();
+        assertThat(fixture.projection.queries).isEmpty();
+    }
+
+    @Test
+    void aSecondSnapshotReadWhileOwningTheLeasePreventsADuplicateBuild() {
+        var fixture = fixture();
+        var first = fixture.service.publicSearch(null, null, "图", 1, 10);
+        var fingerprint = SearchFingerprint.of(null, List.of(), "图", false);
+        var existing = fixture.snapshots.snapshot(fingerprint);
+        int queries = fixture.projection.queries.size();
+        fixture.snapshots.expireAll();
+        fixture.snapshots.onTryAcquire = () -> {
+            fixture.snapshots.onTryAcquire = () -> { };
+            fixture.snapshots.publish(fingerprint, existing);
+        };
+
+        var second = fixture.service.publicSearch(null, null, "图", 1, 10);
+
+        assertThat(second).isEqualTo(first);
+        assertThat(fixture.model.calls).isEqualTo(1);
+        assertThat(fixture.projection.queries).hasSize(queries);
+        assertThat(fixture.snapshots.activeLeases()).isZero();
+    }
+
+    @Test
     void visibilityChangesAdvanceTheRevisionAndRebuildOnce() {
         var courseFixture = fixture();
         courseFixture.service.publicSearch(null, null, "图", 1, 10);

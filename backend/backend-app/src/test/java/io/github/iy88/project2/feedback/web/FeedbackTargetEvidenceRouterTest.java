@@ -1,6 +1,7 @@
 package io.github.iy88.project2.feedback.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -9,6 +10,8 @@ import static org.mockito.Mockito.when;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.course.CoursePortsAdapter;
+import io.github.iy88.project2.feedback.FeedbackFailure;
+import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.review.MaterialFeedbackPorts;
 
 import java.util.List;
@@ -65,5 +68,31 @@ class FeedbackTargetEvidenceRouterTest {
             verify(courses).resolve(actor, target, materialsRequest);
         }
         verifyNoInteractions(materials);
+    }
+
+    @Test
+    void translatesHiddenAndUnfeedbackableMaterialTargets() {
+        UUID materialVersionId = UUID.randomUUID();
+        FeedbackPorts.Target target = new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL,
+                materialVersionId, null, null);
+        when(materials.resolve(actor, target, materialsRequest)).thenThrow(
+                MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "not public"));
+
+        assertThatThrownBy(() -> router.resolve(actor, target, materialsRequest))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
+                    assertThat(failure.status()).isEqualTo(404);
+                    assertThat(failure.code()).isEqualTo("FEEDBACK_TARGET_NOT_FOUND");
+                });
+
+        UUID unavailableVersionId = UUID.randomUUID();
+        FeedbackPorts.Target unavailable = new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL,
+                unavailableVersionId, null, null);
+        when(materials.resolve(actor, unavailable, materialsRequest)).thenThrow(
+                MaterialFailure.unprocessable("FEEDBACK_TARGET_NOT_FEEDBACKABLE", "not feedbackable"));
+        assertThatThrownBy(() -> router.resolve(actor, unavailable, materialsRequest))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
+                    assertThat(failure.status()).isEqualTo(422);
+                    assertThat(failure.code()).isEqualTo("FEEDBACK_TARGET_NOT_FEEDBACKABLE");
+                });
     }
 }

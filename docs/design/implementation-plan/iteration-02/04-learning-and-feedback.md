@@ -12,9 +12,9 @@
 
 04 端到端负责聚合、查询 API、管理页面和权限测试，模型用量通过 03 的 `ModelUsagePort.summarize(Filter)` 与 `read` 消费权威全窗口汇总和分页明细；04 负责授权、HTTP 映射与展示，不扫明细页拼汇总、不重复写入。共用字段和聚合口径见[公共契约](00-public-contract.md#9-模型调用用量契约)。
 
-- 统计左栏「模型用量」（`/statistics/model-usage`），页面顶部横排时间、模型 ID、用途、结果。模型下拉取已登记的实际模型 ID（多供应商以 provider+model 分组），明细随筛选刷新并回第 1 页；支持清除。模型号与供应商请求号分别显示，不混称。
+- 统计左栏「模型用量」（`/statistics/model-usage`），页面顶部横排时间、模型 ID、用途、结果。模型下拉以 `(provider, model)` 对为选项身份，同一模型 ID 在不同供应商下分别列出；明细随筛选刷新并回第 1 页；支持清除。模型号与供应商请求号分别显示，不混称。
 - 同一筛选下上方显示已发送、成功、失败、结果不明、重试、已知总 Token、用量未知条数及按模型汇总。下方分页明细：时间、模型 ID、用途、状态、耗时、输入条数、Token、供应商请求号。明细和汇总分开呈现输入、输出、总量：数值缺失显示「未知」，Embedding／重排的输出显示「不适用」，供应商报告的 0 照实显示。展开查看内部调用号、是否重试、维度、稳定错误码；不回显正文、向量、API Key、签名 URL 或原始供应商报错。
-- 复用 ST-06 `GET /api/v1/admin/llm-calls/summary`；ST-07 `GET /api/v1/admin/llm-calls` 查询逐请求明细。两者共用半开窗口 `[from,to)`、`model?`（精确模型 ID）、`purpose?`、`outcome?`。明细沿用 `page,size` 和约定的全站分页上限，按时间和内部调用 ID 倒序，返回 `{items,page,size,total,hasNext,asOf}`。401/403 不读；无数据与查询失败分别显示。模型下拉的选项取同一时间窗的未过滤 `byModel`，切换当前模型时仍保留其他选项。
+- 复用 ST-06 `GET /api/v1/admin/llm-calls/summary`；ST-07 `GET /api/v1/admin/llm-calls` 查询逐请求明细。两者共用半开窗口 `[from,to)`、`provider?`（精确供应商）、`model?`（精确模型 ID；无 `provider` 时跨供应商匹配）、`purpose?`、`outcome?`。明细沿用 `page,size` 和约定的全站分页上限，按时间和内部调用 ID 倒序，返回 `{items,page,size,total,hasNext,asOf}`。401/403 不读；无数据与查询失败分别显示。模型下拉的选项取同一时间窗的未过滤 `byModel`，切换当前筛选时仍保留其他选项。
 
 ## 统计布局与学习记录
 

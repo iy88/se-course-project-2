@@ -79,6 +79,25 @@ export const accounts = {
 
 export const csrfToken = "entry-csrf-token";
 
+function defaultQuota(accountId) {
+  const window = (limit) => ({
+    limit,
+    reservedCost: 0,
+    settledCost: 0,
+    remainingCost: limit,
+    windowStartedAt: null,
+    windowEndsAt: null,
+    quotaWindowState: "UNSTARTED",
+  });
+  return {
+    accountId,
+    quotaMode: "STUDENT_OR_TEACHER",
+    costUnit: "CREDIT",
+    sevenDay: window(6250),
+    fiveHour: window(1250),
+  };
+}
+
 async function attachProfileRoutes(page, state) {
   await page.route("**/api/v1/account/profile", (route) => {
     const identity = accounts[state.signedInEmail]?.identity;
@@ -95,6 +114,16 @@ async function attachProfileRoutes(page, state) {
         emailVerifiedAt: session.issuedAt,
       },
     });
+  });
+  await page.route("**/api/v1/account/llm-quota", (route) => {
+    const identity = accounts[state.signedInEmail]?.identity;
+    if (!identity) {
+      return fail(route, { status: 401, code: "AUTHENTICATION_REQUIRED", message: "需要登录。" });
+    }
+    if (identity.accessLevel === "ADMIN") {
+      return fail(route, { status: 403, code: "FORBIDDEN", message: "Permission denied." });
+    }
+    return route.fulfill({ json: defaultQuota(identity.accountId) });
   });
   await page.route("**/api/v1/account/teacher-applications?**", (route) =>
     route.fulfill({ json: { items: [], page: 1, size: 10, total: 0 } }),

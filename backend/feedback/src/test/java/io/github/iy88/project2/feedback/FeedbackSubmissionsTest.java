@@ -88,6 +88,29 @@ class FeedbackSubmissionsTest {
     }
 
     @Test
+    void materialFeedbackKeepsTheExactVersionEvidenceAndAdminFallback() {
+        UUID materialId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        FeedbackPorts.Target materialTarget = new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL,
+                versionId, null, null);
+        var related = List.of(new FeedbackPorts.RelatedMaterial(materialId, versionId));
+        when(evidence.resolve(any(), any(), any())).thenReturn(
+                new FeedbackPorts.Evidence(materialTarget, "资料", UUID.randomUUID(), related, List.of()));
+
+        var result = submissions.submit(ACTOR, AccessLevel.STUDENT, "material-key-1",
+                new FeedbackCommands.SubmitFeedback("material", versionId, "material_content", "资料内容有误", null, null,
+                        List.of()));
+
+        assertThat(result.assignee()).isNull();
+        assertThat(result.transferReason()).isEqualTo("NO_ELIGIBLE_MAINTAINER");
+        var feedback = ArgumentCaptor.forClass(FeedbackEntity.class);
+        verify(feedbacks).add(feedback.capture());
+        verify(feedbacks).addRelatedMaterials(feedback.getValue().id(),
+                List.of(new FeedbackViews.FeedbackRelatedMaterial(materialId, versionId)));
+        verify(feedbacks).addEvent(any());
+    }
+
+    @Test
     void replaysTheStoredReceiptForTheSameIdempotencyKeyAndPayload() {
         String payloadHash = new FeedbackTargets(evidence, actors).payloadHash(
                 FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT, List.of());

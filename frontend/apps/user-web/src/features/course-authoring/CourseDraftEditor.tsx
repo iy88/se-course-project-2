@@ -1,11 +1,13 @@
 import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
+import { useCallback, useState } from "react";
 import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
 import type { CourseDraftView } from "./api";
 import { BindingsPanel } from "./BindingsPanel";
 import { courseErrorMessage } from "./messages";
 import { MetadataEditor } from "./MetadataEditor";
 import { ReviewPanel } from "./ReviewPanel";
+import { UnsavedChangesDialog, useUnsavedSectionGuard } from "./sectionNavigationGuard";
 import { StructureEditor } from "./StructureEditor";
 import { TaxonomyEditor } from "./TaxonomyEditor";
 import { useCourseDraft } from "./useCourseDraft";
@@ -109,46 +111,60 @@ function DraftPanels({
   revision,
   currentRevision,
   tab,
+  resetToken,
   onSaved,
   onRefresh,
+  onMetadataDirtyChange,
+  onStructureDirtyChange,
+  onTaxonomyDirtyChange,
 }: {
   courseId: string;
   draft: CourseDraftView;
   revision: number | null;
   currentRevision: number;
   tab: DraftTab;
+  resetToken: number;
   onSaved: (revision: number) => void;
   onRefresh: () => Promise<unknown>;
+  onMetadataDirtyChange: (dirty: boolean) => void;
+  onStructureDirtyChange: (dirty: boolean) => void;
+  onTaxonomyDirtyChange: (dirty: boolean) => void;
 }) {
   return (
     <>
       <div role="tabpanel" hidden={tab !== "metadata"}>
         {tab === "metadata" || revision !== null ? (
           <MetadataEditor
+            key={`metadata-${resetToken}`}
             courseId={courseId}
             draft={draft}
             revision={currentRevision}
             onSaved={onSaved}
             onRefresh={onRefresh}
+            onDirtyChange={onMetadataDirtyChange}
           />
         ) : null}
       </div>
       <div role="tabpanel" hidden={tab !== "structure"}>
         <StructureEditor
+          key={`structure-${resetToken}`}
           courseId={courseId}
           draft={draft}
           revision={currentRevision}
           onSaved={onSaved}
           onRefresh={onRefresh}
+          onDirtyChange={onStructureDirtyChange}
         />
       </div>
       <div role="tabpanel" hidden={tab !== "taxonomy"}>
         <TaxonomyEditor
+          key={`taxonomy-${resetToken}`}
           courseId={courseId}
           revision={currentRevision}
           active={tab === "taxonomy"}
           onSaved={onSaved}
           onRefresh={onRefresh}
+          onDirtyChange={onTaxonomyDirtyChange}
         />
       </div>
       <div role="tabpanel" hidden={tab !== "bindings"}>
@@ -184,6 +200,29 @@ export function CourseDraftEditor({
   onBack?: () => void;
 }) {
   const { draftQuery, revision, refreshDraft, saved } = useCourseDraft(courseId);
+  const [dirtyTabs, setDirtyTabs] = useState({
+    metadata: false,
+    structure: false,
+    taxonomy: false,
+  });
+  const [resetToken, setResetToken] = useState(0);
+  const reportDirty = useCallback((tab: keyof typeof dirtyTabs, dirty: boolean) => {
+    setDirtyTabs((current) => (current[tab] === dirty ? current : { ...current, [tab]: dirty }));
+  }, []);
+  const onMetadataDirtyChange = useCallback(
+    (dirty: boolean) => reportDirty("metadata", dirty),
+    [reportDirty],
+  );
+  const onStructureDirtyChange = useCallback(
+    (dirty: boolean) => reportDirty("structure", dirty),
+    [reportDirty],
+  );
+  const onTaxonomyDirtyChange = useCallback(
+    (dirty: boolean) => reportDirty("taxonomy", dirty),
+    [reportDirty],
+  );
+  const anyDirty = dirtyTabs.metadata || dirtyTabs.structure || dirtyTabs.taxonomy;
+  const blocker = useUnsavedSectionGuard(anyDirty);
   const firstSectionId = draftQuery.data?.chapters
     .flatMap((chapter) => chapter.sections)
     .map((section) => section.sectionId)[0];
@@ -221,9 +260,23 @@ export function CourseDraftEditor({
         revision={revision}
         currentRevision={currentRevision}
         tab={tab}
+        resetToken={resetToken}
         onSaved={saved}
         onRefresh={refreshDraft}
+        onMetadataDirtyChange={onMetadataDirtyChange}
+        onStructureDirtyChange={onStructureDirtyChange}
+        onTaxonomyDirtyChange={onTaxonomyDirtyChange}
       />
+      {blocker.status === "blocked" ? (
+        <UnsavedChangesDialog
+          description="离开页面后，未保存的课程信息、目录结构或分类标签将丢失。"
+          onCancel={blocker.reset}
+          onConfirm={() => {
+            setResetToken((current) => current + 1);
+            blocker.proceed();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

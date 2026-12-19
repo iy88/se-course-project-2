@@ -90,6 +90,7 @@ public final class FeedbackViews {
     }
 
     static FeedbackEvidenceSummary evidenceSummary(FeedbackEntity feedback, int relatedMaterialCount) {
-        return new FeedbackEvidenceSummary(1L + relatedMaterialCount, feedback.targetContentId());
+        UUID versionId = feedback.targetContentId() != null ? feedback.targetContentId() : feedback.targetId();
+        return new FeedbackEvidenceSummary(1L + relatedMaterialCount, versionId);
     }
 }

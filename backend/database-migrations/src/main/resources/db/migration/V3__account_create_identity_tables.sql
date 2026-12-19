@@ -198,3 +198,134 @@ CREATE UNIQUE INDEX account_verification_current_invitation_digest
     ON public.account_email_verification (code_digest)
     WHERE purpose IN ('INVITE_TEACHER', 'INVITE_ADMIN')
       AND consumed_at IS NULL AND revoked_at IS NULL;
+
+CREATE TABLE public.llm_quota_policy (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    seven_day_cost_limit numeric(38, 12) NOT NULL CHECK (seven_day_cost_limit > 0),
+    five_hour_cost_limit numeric(38, 12) NOT NULL CHECK (five_hour_cost_limit > 0),
+    cost_unit text NOT NULL DEFAULT 'CREDIT' CHECK (cost_unit = 'CREDIT'),
+    pricing_version text NOT NULL CHECK (btrim(pricing_version) <> ''),
+    config_revision bigint NOT NULL DEFAULT 1 CHECK (config_revision >= 1),
+    global_reset_epoch bigint NOT NULL DEFAULT 1 CHECK (global_reset_epoch >= 1),
+    updated_by uuid,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE public.llm_quota_policy_change (
+    change_id uuid PRIMARY KEY,
+    change_source text NOT NULL CHECK (change_source IN ('BOOTSTRAP_ENV', 'ADMIN_POLICY', 'RESET_ALL')),
+    previous_config_revision bigint NOT NULL,
+    new_config_revision bigint NOT NULL,
+    previous_global_reset_epoch bigint NOT NULL,
+    new_global_reset_epoch bigint NOT NULL,
+    previous_seven_day_cost_limit numeric(38, 12),
+    new_seven_day_cost_limit numeric(38, 12) NOT NULL CHECK (new_seven_day_cost_limit > 0),
+    previous_five_hour_cost_limit numeric(38, 12),
+    new_five_hour_cost_limit numeric(38, 12) NOT NULL CHECK (new_five_hour_cost_limit > 0),
+    previous_pricing_version text,
+    new_pricing_version text NOT NULL CHECK (btrim(new_pricing_version) <> ''),
+    reason text NOT NULL CHECK (btrim(reason) <> ''),
+    actor_id uuid,
+    occurred_at timestamptz NOT NULL
+);
+
+CREATE TABLE public.account_llm_quota_window (
+    window_id uuid PRIMARY KEY,
+    account_id uuid NOT NULL REFERENCES public.account (id),
+    policy_revision bigint NOT NULL CHECK (policy_revision >= 1),
+    global_reset_epoch bigint NOT NULL CHECK (global_reset_epoch >= 1),
+    account_reset_epoch bigint NOT NULL CHECK (account_reset_epoch >= 1),
+    window_type text NOT NULL CHECK (window_type IN ('SEVEN_DAY', 'FIVE_HOUR')),
+    window_start timestamptz NOT NULL,
+    window_end timestamptz NOT NULL,
+    cost_limit numeric(38, 12) NOT NULL CHECK (cost_limit > 0),
+    reserved_cost numeric(38, 12) NOT NULL DEFAULT 0 CHECK (reserved_cost >= 0),
+    settled_cost numeric(38, 12) NOT NULL DEFAULT 0 CHECK (settled_cost >= 0),
+    created_at timestamptz NOT NULL,
+    CHECK (window_end = window_start
+        + CASE WHEN window_type = 'SEVEN_DAY' THEN interval '168 hours' ELSE interval '5 hours' END)
+);
+
+CREATE INDEX account_llm_quota_window_account
+    ON public.account_llm_quota_window (account_id, window_type, window_start DESC);
+
+CREATE TABLE public.account_llm_quota_state (
+    account_id uuid PRIMARY KEY REFERENCES public.account (id),
+    policy_revision bigint NOT NULL CHECK (policy_revision >= 1),
+    global_reset_epoch bigint NOT NULL CHECK (global_reset_epoch >= 1),
+    account_reset_epoch bigint NOT NULL DEFAULT 1 CHECK (account_reset_epoch >= 1),
+    seven_day_window_id uuid REFERENCES public.account_llm_quota_window (window_id),
+    five_hour_window_id uuid REFERENCES public.account_llm_quota_window (window_id),
+    last_used_at timestamptz,
+    row_version bigint NOT NULL DEFAULT 1 CHECK (row_version >= 1)
+);
+
+CREATE TABLE public.account_llm_budget_reservation (
+    attempt_id uuid PRIMARY KEY,
+    reservation_id uuid NOT NULL UNIQUE,
+    account_id uuid NOT NULL REFERENCES public.account (id),
+    policy_revision bigint NOT NULL CHECK (policy_revision >= 1),
+    global_reset_epoch bigint NOT NULL CHECK (global_reset_epoch >= 1),
+    account_reset_epoch bigint NOT NULL CHECK (account_reset_epoch >= 1),
+    pricing_version text NOT NULL CHECK (btrim(pricing_version) <> ''),
+    seven_day_window_id uuid NOT NULL REFERENCES public.account_llm_quota_window (window_id),
+    five_hour_window_id uuid NOT NULL REFERENCES public.account_llm_quota_window (window_id),
+    budget_mode text NOT NULL CHECK (budget_mode = 'STUDENT_OR_TEACHER'),
+    provider text NOT NULL CHECK (btrim(provider) <> ''),
+    model_id text NOT NULL CHECK (btrim(model_id) <> ''),
+    operation text NOT NULL CHECK (operation IN ('EMBEDDING', 'GENERATION', 'RERANK')),
+    stage text NOT NULL CHECK (btrim(stage) <> ''),
+    input_credit_rate numeric(18, 6) NOT NULL DEFAULT 1 CHECK (input_credit_rate >= 0),
+    output_credit_rate numeric(18, 6) CHECK (output_credit_rate >= 0),
+    cache_hit_credit_rate numeric(18, 6) CHECK (cache_hit_credit_rate >= 0),
+    estimated_cost numeric(38, 12) NOT NULL CHECK (estimated_cost >= 0),
+    reserved_cost numeric(38, 12) NOT NULL CHECK (reserved_cost >= 0),
+    settled_cost numeric(38, 12) NOT NULL DEFAULT 0 CHECK (settled_cost >= 0),
+    released_cost numeric(38, 12) NOT NULL DEFAULT 0 CHECK (released_cost >= 0),
+    reservation_status text NOT NULL CHECK (reservation_status IN ('RESERVED', 'SETTLED', 'RELEASED')),
+    authorized_at timestamptz NOT NULL,
+    send_before timestamptz,
+    provider_request_id text,
+    usage_state text CHECK (usage_state IN ('ACTUAL', 'PARTIAL', 'UNKNOWN')),
+    settled_at timestamptz,
+    released_at timestamptz,
+    CHECK ((reservation_status = 'RESERVED') = (settled_at IS NULL AND released_at IS NULL)),
+    CHECK (reservation_status <> 'SETTLED' OR settled_at IS NOT NULL),
+    CHECK (reservation_status <> 'RELEASED' OR released_at IS NOT NULL)
+);
+
+CREATE INDEX account_llm_budget_reservation_account
+    ON public.account_llm_budget_reservation (account_id, authorized_at DESC, attempt_id);
+
+CREATE TABLE public.account_llm_quota_usage (
+    window_id uuid NOT NULL REFERENCES public.account_llm_quota_window (window_id),
+    stage text NOT NULL CHECK (btrim(stage) <> ''),
+    model_id text NOT NULL CHECK (btrim(model_id) <> ''),
+    pricing_version text NOT NULL CHECK (btrim(pricing_version) <> ''),
+    attempts bigint NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    cost_points numeric(38, 12) NOT NULL DEFAULT 0 CHECK (cost_points >= 0),
+    tokens_in bigint NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
+    tokens_out bigint NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
+    total_tokens bigint NOT NULL DEFAULT 0 CHECK (total_tokens >= 0),
+    cached_input_tokens bigint NOT NULL DEFAULT 0 CHECK (cached_input_tokens >= 0),
+    embedding_tokens bigint NOT NULL DEFAULT 0 CHECK (embedding_tokens >= 0),
+    image_input_tokens bigint NOT NULL DEFAULT 0 CHECK (image_input_tokens >= 0),
+    rerank_query_units bigint NOT NULL DEFAULT 0 CHECK (rerank_query_units >= 0),
+    rerank_document_units bigint NOT NULL DEFAULT 0 CHECK (rerank_document_units >= 0),
+    unknown_count bigint NOT NULL DEFAULT 0 CHECK (unknown_count >= 0),
+    PRIMARY KEY (window_id, stage, model_id, pricing_version)
+);
+
+CREATE TABLE public.account_llm_quota_reset_event (
+    reset_id uuid PRIMARY KEY,
+    reset_scope text NOT NULL CHECK (reset_scope IN ('SELECTED', 'ALL', 'POLICY')),
+    account_id uuid,
+    old_global_reset_epoch bigint NOT NULL,
+    new_global_reset_epoch bigint NOT NULL,
+    old_account_reset_epoch bigint,
+    new_account_reset_epoch bigint,
+    actor_id uuid,
+    reason text NOT NULL CHECK (btrim(reason) <> ''),
+    occurred_at timestamptz NOT NULL,
+    CHECK ((reset_scope = 'SELECTED') = (account_id IS NOT NULL))
+);

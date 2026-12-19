@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { CourseDraftView } from "./api";
 import { ChapterEditor, StructureHeader } from "./StructureEditorParts";
 import { useStructureEditing, useStructurePersistence } from "./structureEditorModel";
@@ -8,24 +9,32 @@ export function StructureEditor({
   revision,
   onSaved,
   onRefresh,
+  onDirtyChange,
 }: {
   courseId: string;
   draft: CourseDraftView;
   revision: number;
   onSaved: (revision: number) => void;
   onRefresh: () => Promise<unknown>;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const editing = useStructureEditing(draft);
   const persistence = useStructurePersistence({
     courseId,
     revision,
     chapters: editing.chapters,
-    setChapters: editing.setChapters,
+    markSaved: editing.markSaved,
     reloadFromDraft: editing.reloadFromDraft,
     onSaved,
     onRefresh,
   });
   const { chapters, handlers } = editing;
+
+  useEffect(() => {
+    onDirtyChange?.(editing.dirty);
+  }, [editing.dirty, onDirtyChange]);
+
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   return (
     <section className="panel" aria-labelledby="draft-structure-heading">

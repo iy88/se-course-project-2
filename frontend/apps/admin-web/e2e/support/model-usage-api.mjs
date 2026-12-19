@@ -183,6 +183,7 @@ function filterModelCalls(rows, query) {
   return rows.filter((row) => {
     const startedAt = Date.parse(row.startedAt);
     if (!(startedAt >= window.from && startedAt < window.to)) return false;
+    if (query.provider && row.provider !== query.provider) return false;
     if (query.model && row.model !== query.model) return false;
     if (query.purpose && row.purpose !== query.purpose) return false;
     if (query.outcome && row.outcome !== query.outcome) return false;

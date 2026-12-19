@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
@@ -86,6 +88,54 @@ class MaterialFeedbackPortsTest {
                         new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL, VERSION, null, null),
                         List.of()));
         assertEquals("MATERIAL_NOT_PUBLIC", failure.code());
+    }
+
+    @Test
+    void aSupersededOrWithdrawnVersionIsKnownButNotFeedbackable() {
+        MaterialVersionEntity superseded = availableVersion(VERSION);
+        superseded.supersede();
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(superseded));
+        when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material()));
+
+        MaterialFailure failure = assertThrows(MaterialFailure.class,
+                () -> service.resolve(new CoursePorts.Subject(ACTOR),
+                        new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL, VERSION, null, null), List.of()));
+        assertEquals(422, failure.statusCode());
+        assertEquals("FEEDBACK_TARGET_NOT_FEEDBACKABLE", failure.code());
+        verify(ports, never()).activeProjection(any(), any());
+    }
+
+    @Test
+    void anUnknownVersionOrMissingActorIsNotVisible() {
+        when(versions.find(VERSION, false)).thenReturn(Optional.empty());
+        MaterialFailure missing = assertThrows(MaterialFailure.class,
+                () -> service.resolve(new CoursePorts.Subject(ACTOR),
+                        new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL, VERSION, null, null), List.of()));
+        assertEquals(404, missing.statusCode());
+
+        MaterialFailure anonymous = assertThrows(MaterialFailure.class,
+                () -> service.resolve(null,
+                        new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL, VERSION, null, null), List.of()));
+        assertEquals(404, anonymous.statusCode());
+    }
+
+    @Test
+    void existingFeedbackEvidenceStillResolvesCurrentMaintainerAfterTakedown() {
+        MaterialVersionEntity offShelf = availableVersion(VERSION);
+        offShelf.offShelf(NOW);
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(offShelf));
+        when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material()));
+        when(files.active(VERSION, false)).thenReturn(Optional.empty());
+        when(accounts.eligibleMaintainer(ACTOR)).thenReturn(true);
+
+        FeedbackPorts.Evidence evidence = service.resolve(new CoursePorts.Subject(ACTOR),
+                new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL, VERSION, null, null),
+                List.of(new FeedbackPorts.RelatedMaterial(MATERIAL, VERSION)));
+
+        assertEquals(List.of(new FeedbackPorts.RelatedMaterial(MATERIAL, VERSION)),
+                evidence.authorizedMaterials());
+        assertEquals(List.of(ACTOR), evidence.currentMaintainerIds());
+        verify(ports, never()).activeProjection(any(), any());
     }
 
     @Test

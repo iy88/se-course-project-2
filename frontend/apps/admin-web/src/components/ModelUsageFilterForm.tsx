@@ -8,6 +8,7 @@ import {
   textField,
   windowInputIso,
   windowInputValue,
+  modelOptionValue,
   type FilterInput,
   type ModelOption,
 } from "../model-usage-window";
@@ -33,14 +34,25 @@ export function ModelUsageFilterForm({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const selectedValue = data.get("model");
+    const selected = options.find((option) => option.value === selectedValue);
     onSubmit({
       from: windowInputIso(data.get("from")),
       to: windowInputIso(data.get("to")),
-      model: textField(data.get("model")),
+      provider: selected && selected.provider !== "" ? selected.provider : undefined,
+      model: selected ? selected.model : textField(selectedValue),
       purpose: selectField(data.get("purpose"), purposeOptions),
       outcome: selectField(data.get("outcome"), outcomeOptions),
     });
   }
+
+  const selectedModel = applied.model
+    ? (options.find(
+        (option) =>
+          option.model === applied.model &&
+          (applied.provider === undefined || option.provider === applied.provider),
+      )?.value ?? modelOptionValue(applied.provider ?? "", applied.model))
+    : "";
 
   return (
     <form
@@ -59,7 +71,7 @@ export function ModelUsageFilterForm({
       </label>
       <label className="field">
         <span>模型</span>
-        <select name="model" defaultValue={applied.model ?? ""}>
+        <select name="model" defaultValue={selectedModel}>
           <option value="">全部</option>
           {options.map((option) => (
             <option key={option.value} value={option.value}>

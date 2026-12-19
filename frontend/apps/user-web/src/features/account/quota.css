@@ -1,0 +1,132 @@
+.quota-panel {
+  gap: 1rem;
+}
+
+.quota-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.quota-heading h2 {
+  color: var(--ink);
+  font-size: 1.08rem;
+}
+
+.quota-heading .account-note {
+  margin-top: 0.2rem;
+}
+
+.quota-window-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.quota-window {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.quota-window-exhausted {
+  border-color: var(--danger-line);
+}
+
+.quota-window-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.quota-window-head h3 {
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+
+.quota-status-active {
+  background: var(--brand-50);
+  color: var(--brand-strong);
+}
+
+.quota-status-exhausted {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.quota-status-unstarted,
+.quota-status-unknown {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.quota-available {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.quota-available-label {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.quota-available strong {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.quota-details {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.quota-details > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.quota-details dt {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.quota-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: right;
+}
+
+.quota-timezone {
+  display: block;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.quota-panel .notice-error {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+@media (max-width: 720px) {
+  .quota-window-grid {
+    grid-template-columns: 1fr;
+  }
+}

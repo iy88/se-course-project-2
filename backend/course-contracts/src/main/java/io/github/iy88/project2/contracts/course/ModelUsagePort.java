@@ -18,7 +18,15 @@ public interface ModelUsagePort {
     /** Maximum filter span accepted for daily buckets; summary and detail reads are not bounded by it. */
     Duration MAX_DAILY_WINDOW = Duration.ofDays(31);
 
-    record Filter(Instant from, Instant to, String model, Purpose purpose, Outcome outcome) { }
+    /**
+     * Exact-match filter over the half-open window {@code [from, to)}. Model-only filters keep
+     * exact model ID semantics across every provider; provider and model together select one pair.
+     */
+    record Filter(Instant from, Instant to, String provider, String model, Purpose purpose, Outcome outcome) {
+        public Filter(Instant from, Instant to, String model, Purpose purpose, Outcome outcome) {
+            this(from, to, null, model, purpose, outcome);
+        }
+    }
 
     record Attempt(UUID callId, String provider, String model, Operation operation, Purpose purpose,
             Instant startedAt, Outcome outcome, Long latencyMs, Integer inputCount, Integer dimensions,

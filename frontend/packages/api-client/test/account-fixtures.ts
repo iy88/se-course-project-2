@@ -26,6 +26,29 @@ const profile = {
   hasAvatar: false,
   revision: 1,
 } satisfies Schema["AccountProfile"];
+const quotaWindow = {
+  limit: 10,
+  reservedCost: 1,
+  settledCost: 3,
+  remainingCost: 6,
+  windowStartedAt: "2026-12-11T01:00:00Z",
+  windowEndsAt: "2026-12-18T01:00:00Z",
+  quotaWindowState: "ACTIVE",
+} satisfies Schema["QuotaWindow"];
+const llmQuota = {
+  accountId,
+  quotaMode: "STUDENT_OR_TEACHER",
+  costUnit: "CREDIT",
+  sevenDay: quotaWindow,
+  fiveHour: {
+    ...quotaWindow,
+    limit: 5,
+    reservedCost: 0,
+    settledCost: 5,
+    remainingCost: 0,
+    quotaWindowState: "EXHAUSTED",
+  },
+} satisfies Schema["MyLlmQuotaView"];
 const application = {
   applicationId,
   applicationStatus: "PENDING",
@@ -81,6 +104,7 @@ export const invitationActivationFixtures = {
 export const accountLifecycleFixtures = {
   registered: account,
   profile,
+  llmQuota,
   profileEtag: '"1"',
   pendingApplication: application,
   myApplications: {

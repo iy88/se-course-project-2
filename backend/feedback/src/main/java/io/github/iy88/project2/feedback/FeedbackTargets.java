@@ -35,6 +35,8 @@ class FeedbackTargets {
         try {
             resolved = evidence.resolve(new CoursePorts.Subject(actorId), requested,
                     requestedMaterials == null ? List.of() : requestedMaterials);
+        } catch (FeedbackFailure failure) {
+            throw failure;
         } catch (RuntimeException failure) {
             throw FeedbackFailure.unavailable();
         }

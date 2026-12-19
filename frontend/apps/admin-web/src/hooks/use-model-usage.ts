@@ -2,13 +2,20 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ModelCallQuery, type ModelUsageFilters, type ModelUsageSummary } from "../api";
 import { protectedQueryKey } from "../identity";
-import { defaultWindow, type FilterInput, type ModelOption } from "../model-usage-window";
+import {
+  defaultWindow,
+  modelOptionLabel,
+  modelOptionValue,
+  type FilterInput,
+  type ModelOption,
+} from "../model-usage-window";
 
 /** Drops blank filters so the request carries only what the operator selected. */
 export function submittedModelUsageFilters(filters: ModelUsageFilters) {
   return {
     from: filters.from,
     to: filters.to,
+    ...(filters.provider ? { provider: filters.provider } : {}),
     ...(filters.model ? { model: filters.model } : {}),
     ...(filters.purpose ? { purpose: filters.purpose } : {}),
     ...(filters.outcome ? { outcome: filters.outcome } : {}),
@@ -61,7 +68,7 @@ export function useModelCalls(query: ModelCallQuery, requestRevision: number) {
 
 /**
  * The model options come from an unfiltered summary of the same window, so switching the current
- * model keeps every model that actually ran. `byModel` is grouped by provider and model.
+ * filter keeps every provider+model pair that actually ran. `byModel` is grouped by pair.
  */
 export function useModelOptions(filters: ModelUsageFilters, requestRevision: number) {
   const window = { from: filters.from, to: filters.to };
@@ -75,23 +82,36 @@ export function useModelOptions(filters: ModelUsageFilters, requestRevision: num
 function useModelSelectOptions(applied: ModelUsageFilters, requestRevision: number): ModelOption[] {
   const models = useModelOptions(applied, requestRevision);
   return useMemo(() => {
-    const providersByModel = new Map<string, string[]>();
+    const byPair = new Map<string, ModelOption>();
     for (const row of models.data?.byModel ?? []) {
-      const providers = providersByModel.get(row.model) ?? [];
-      if (!providers.includes(row.provider)) providers.push(row.provider);
-      providersByModel.set(row.model, providers);
+      const value = modelOptionValue(row.provider, row.model);
+      if (!byPair.has(value)) {
+        byPair.set(value, {
+          value,
+          provider: row.provider,
+          model: row.model,
+          label: modelOptionLabel(row.provider, row.model),
+        });
+      }
     }
-    const options: ModelOption[] = [...providersByModel.entries()]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([model, providers]) => ({
-        value: model,
-        label: providers.length > 1 ? `${model}（${providers.join(" / ")}）` : model,
-      }));
-    if (applied.model && !providersByModel.has(applied.model)) {
-      options.unshift({ value: applied.model, label: applied.model });
+    const options = [...byPair.values()].sort(
+      (left, right) =>
+        left.model.localeCompare(right.model) || left.provider.localeCompare(right.provider),
+    );
+    if (applied.model) {
+      const appliedProvider = applied.provider ?? "";
+      const selectedValue = modelOptionValue(appliedProvider, applied.model);
+      if (!byPair.has(selectedValue)) {
+        options.unshift({
+          value: selectedValue,
+          provider: appliedProvider,
+          model: applied.model,
+          label: appliedProvider ? modelOptionLabel(appliedProvider, applied.model) : applied.model,
+        });
+      }
     }
     return options;
-  }, [models.data, applied.model]);
+  }, [models.data, applied.provider, applied.model]);
 }
 
 /**
@@ -118,6 +138,7 @@ export function useModelUsageFilters() {
     setApplied({
       from: values.from,
       to: values.to,
+      ...(values.provider ? { provider: values.provider } : {}),
       ...(values.model ? { model: values.model } : {}),
       ...(values.purpose ? { purpose: values.purpose } : {}),
       ...(values.outcome ? { outcome: values.outcome } : {}),

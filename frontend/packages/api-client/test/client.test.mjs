@@ -56,6 +56,30 @@ test("routes browser requests through the same API prefix and selects CSRF mode"
   assert.equal(adapter.mock.callCount(), 4);
 });
 
+test("reads the current account quota from its read-only session route", async (t) => {
+  const adapter = t.mock.fn(async (config) => ({
+    data: accountLifecycleFixtures.llmQuota,
+    status: 200,
+    headers: {},
+    config,
+  }));
+  t.mock.method(
+    axios,
+    "create",
+    (config) => new axios.Axios({ ...axios.defaults, ...config, adapter }),
+  );
+
+  const { account } = createApiClient();
+  const result = await account.llmQuota();
+  assert.equal(result.accountId, accountLifecycleFixtures.llmQuota.accountId);
+  const request = adapter.mock.calls[0].arguments[0];
+  assert.equal(request.url, "/account/llm-quota");
+  assert.equal(request.method?.toLowerCase(), "get");
+  assert.equal(request.params, undefined);
+  assert.equal(request.data, undefined);
+  assert.equal(request.withXSRFToken, false);
+});
+
 test("normalizes flat API errors and reports only protected 401s to the caller", async (t) => {
   let status = 401;
   const adapter = async (config) => {
@@ -417,7 +441,7 @@ test("course search skips the network when a mount signal aborts synchronously",
   assert.equal(adapter.mock.callCount(), 1);
 });
 
-test("the published lifecycle contract covers I01 without quota or internal handoff routes", () => {
+test("the published lifecycle contract covers I01 with only the read-only self quota route", () => {
   const doc = JSON.parse(
     readFileSync(
       new URL(
@@ -444,7 +468,7 @@ test("the published lifecycle contract covers I01 without quota or internal hand
 
   const allOperations = Object.values(doc.paths).flatMap((item) => Object.values(item));
   const operations = allOperations.filter((operation) => operation["x-iteration"] !== "I02");
-  assert.equal(operations.length, 33);
+  assert.equal(operations.length, 34);
   assert.equal(
     new Set(allOperations.map((operation) => operation.operationId)).size,
     allOperations.length,
@@ -480,10 +504,11 @@ test("the published lifecycle contract covers I01 without quota or internal hand
       id,
     );
   }
-  assert.equal(
-    Object.keys(doc.paths).some((path) => path.includes("llm-quota")),
-    false,
+  assert.deepEqual(
+    Object.keys(doc.paths).filter((path) => path.includes("llm-quota")),
+    ["/account/llm-quota"],
   );
+  assert.deepEqual(Object.keys(doc.paths["/account/llm-quota"]), ["get"]);
   assert.equal(
     Object.hasOwn(accountLifecycleFixtures.adminAccounts.items[0], "quotaSummary"),
     false,
@@ -504,6 +529,7 @@ test("I02 navigation uses stable course IDs and a same-origin authorized referen
       sectionId: id(2),
       contentId: id(3),
       referenceId: id(4),
+      materialVersionId: id(6),
     },
     id(5),
   );
@@ -511,6 +537,17 @@ test("I02 navigation uses stable course IDs and a same-origin authorized referen
   const { searchParams } = new URL(url, "https://test.invalid");
   assert.equal(searchParams.get("contentId"), id(3));
   assert.equal(searchParams.get("visitId"), id(5));
+  assert.equal(searchParams.get("versionId"), id(6));
+  const legacy = sectionReferenceHref(
+    {
+      courseId: id(1),
+      sectionId: id(2),
+      contentId: id(3),
+      referenceId: id(4),
+    },
+    id(5),
+  );
+  assert.equal(new URL(legacy, "https://test.invalid").searchParams.has("versionId"), false);
   assert.throws(() => courseHref("//other.invalid"), TypeError);
   assert.deepEqual(parseCourseReadingPath(courseHref(id(1), id(2))), {
     courseId: id(1),

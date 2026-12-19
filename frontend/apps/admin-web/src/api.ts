@@ -25,6 +25,7 @@ export type ModelCallPurpose = Schemas["ModelCallPurpose"];
 export type ModelUsageFilters = {
   from: string;
   to: string;
+  provider?: string;
   model?: string;
   purpose?: ModelCallPurpose;
   outcome?: ModelCallOutcome;

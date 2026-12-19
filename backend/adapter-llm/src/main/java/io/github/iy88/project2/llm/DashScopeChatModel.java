@@ -76,6 +76,7 @@ public final class DashScopeChatModel implements ChatModel {
         private String finishReason;
         private Integer inputTokens;
         private Integer outputTokens;
+        private Integer cacheHitTokens;
 
         StreamResult(Consumer<String> onText) {
             this.onText = onText;
@@ -90,6 +91,11 @@ public final class DashScopeChatModel implements ChatModel {
             if (usage != null && usage.getInputTokens() != null && usage.getOutputTokens() != null) {
                 inputTokens = usage.getInputTokens();
                 outputTokens = usage.getOutputTokens();
+                var details = usage.getPromptTokensDetails();
+                if (details == null || details.getCachedTokens() == null) {
+                    details = usage.getInputTokensDetails();
+                }
+                cacheHitTokens = details == null ? null : details.getCachedTokens();
             }
             var output = result.getOutput();
             if (output != null && output.getChoices() != null) {
@@ -117,7 +123,7 @@ public final class DashScopeChatModel implements ChatModel {
                     || inputTokens < 0 || outputTokens < 0) {
                 throw new IllegalStateException("DashScope stream ended without completion and usage");
             }
-            return new Completion(finishReason, inputTokens, outputTokens);
+            return new Completion(finishReason, inputTokens, outputTokens, cacheHitTokens);
         }
     }
 }

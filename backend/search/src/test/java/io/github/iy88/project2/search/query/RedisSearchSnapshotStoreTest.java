@@ -13,13 +13,16 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.search.query.SearchDtos.CourseCategory;
+import io.github.iy88.project2.search.query.SearchSnapshotStore.BuildLease;
 import io.github.iy88.project2.search.query.SearchSnapshotStore.Snapshot;
 import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.api.sync.RedisCommands;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,7 +31,9 @@ class RedisSearchSnapshotStoreTest {
     private static final String NAMESPACE = "project2";
     private static final String FINGERPRINT = "f3a1c2d4e5b6a7c8d9e0f1a2b3c4d5e6";
     private static final String KEY = NAMESPACE + ":search:ranking:v2:{" + FINGERPRINT + "}";
+    private static final String LEASE_KEY = KEY + ":build";
     private static final String TTL = Integer.toString(RedisSearchSnapshotStore.TTL_SECONDS);
+    private static final String LEASE_TTL = Long.toString(RedisSearchSnapshotStore.BUILD_LEASE_TTL_SECONDS * 1000L);
     private static final Instant PUBLISHED = Instant.parse("2026-12-11T01:00:00Z");
 
     private RedisCommands<String, String> redis;
@@ -67,7 +72,90 @@ class RedisSearchSnapshotStoreTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> store.publish(FINGERPRINT, null))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.tryAcquireBuild(" ", 1L, "gen-a"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.tryAcquireBuild(FINGERPRINT, -1L, "gen-a"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.tryAcquireBuild(FINGERPRINT, 1L, "gen\na"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.awaitBuild(" ", 1L, "gen-a"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.releaseBuild(null))
+                .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(redis);
+    }
+
+    @Test
+    void acquiresARandomOwnerLeaseForTheFingerprintWithBoundedTtl() {
+        when(redis.eval(eq(RedisSearchSnapshotStore.ACQUIRE_BUILD), eq(ScriptOutputType.VALUE),
+                any(String[].class), anyString(), anyString())).thenReturn("A");
+
+        BuildLease first = store.tryAcquireBuild(FINGERPRINT, 7L, "gen-7").orElseThrow();
+        BuildLease second = store.tryAcquireBuild(FINGERPRINT, 7L, "gen-7").orElseThrow();
+
+        assertThat(first.fingerprint()).isEqualTo(FINGERPRINT);
+        assertThat(first.revision()).isEqualTo(7L);
+        assertThat(first.generation()).isEqualTo("gen-7");
+        assertThat(first.owner()).isNotBlank().isNotEqualTo(second.owner());
+        verify(redis).eval(eq(RedisSearchSnapshotStore.ACQUIRE_BUILD), eq(ScriptOutputType.VALUE),
+                aryEq(new String[] {LEASE_KEY}), eq(first.owner()), eq(LEASE_TTL));
+    }
+
+    @Test
+    void busyLeaseReturnsEmptyWithoutCreatingALeaseToken() {
+        when(redis.eval(eq(RedisSearchSnapshotStore.ACQUIRE_BUILD), eq(ScriptOutputType.VALUE),
+                any(String[].class), anyString(), anyString())).thenReturn("B");
+
+        assertThat(store.tryAcquireBuild(FINGERPRINT, 7L, "gen-7")).isEmpty();
+    }
+
+    @Test
+    void releasesOnlyTheRandomOwnerLeaseWithCompareAndDelete() {
+        BuildLease lease = new BuildLease(FINGERPRINT, 7L, "gen-7", "owner-a");
+
+        store.releaseBuild(lease);
+
+        verify(redis).eval(eq(RedisSearchSnapshotStore.RELEASE_BUILD), eq(ScriptOutputType.VALUE),
+                aryEq(new String[] {LEASE_KEY}), eq("owner-a"));
+        assertThat(RedisSearchSnapshotStore.RELEASE_BUILD).contains("GET", "DEL", "ARGV[1]");
+    }
+
+    @Test
+    void awaitBuildReturnsThePublishedMatchEmptyWhenReleasedAndFailsOnTimeout() {
+        Snapshot snapshot = new Snapshot(List.of(materialCandidate(15)), 7L, "gen-7");
+        String encoded = RedisSearchSnapshotStore.encode(snapshot);
+        AtomicReference<String> outcome = new AtomicReference<>("S" + encoded);
+        when(redis.eval(eq(RedisSearchSnapshotStore.AWAIT_BUILD), eq(ScriptOutputType.VALUE),
+                any(String[].class), anyString(), anyString(), anyString()))
+                .thenAnswer(invocation -> outcome.get());
+
+        assertThat(store.awaitBuild(FINGERPRINT, 7L, "gen-7")).contains(snapshot);
+        verify(redis).eval(eq(RedisSearchSnapshotStore.AWAIT_BUILD), eq(ScriptOutputType.VALUE),
+                aryEq(new String[] {KEY, LEASE_KEY}), eq("7"), eq("gen-7"), eq(TTL));
+
+        outcome.set("F");
+        assertThat(store.awaitBuild(FINGERPRINT, 7L, "gen-7")).isEmpty();
+
+        outcome.set("W");
+        var shortStore = new RedisSearchSnapshotStore(redis, NAMESPACE, Duration.ofSeconds(300),
+                Duration.ofMillis(30), Duration.ofMillis(2));
+        assertThatThrownBy(() -> shortStore.awaitBuild(FINGERPRINT, 7L, "gen-7"))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+    }
+
+    @Test
+    void leaseRedisOutagesAreUnavailable() {
+        RedisCommands<String, String> down = mock(RedisCommands.class,
+                invocation -> { throw new IllegalStateException("synthetic outage"); });
+        var failing = new RedisSearchSnapshotStore(down, NAMESPACE);
+        BuildLease lease = new BuildLease(FINGERPRINT, 7L, "gen-7", "owner-a");
+
+        assertThatThrownBy(() -> failing.tryAcquireBuild(FINGERPRINT, 7L, "gen-7"))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        assertThatThrownBy(() -> failing.awaitBuild(FINGERPRINT, 7L, "gen-7"))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        assertThatThrownBy(() -> failing.releaseBuild(lease))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
     }
 
     @Test

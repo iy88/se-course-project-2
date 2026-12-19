@@ -206,4 +206,37 @@ class CourseSearchControllerTest {
                 .andExpect(jsonPath("$.searchId").doesNotExist());
         verify(search).sessionSearch(any(), any(), any(), anyInt(), anyInt(), eq("gtest:0"));
     }
+
+    @Test
+    void sessionBudgetExhaustionIsABusiness429WithReadableMessageAndRetryAfter() throws Exception {
+        UUID account = UUID.randomUUID();
+        when(sessions.resolve("session-token")).thenReturn(java.util.Optional.of(
+                new SessionAccess.Identity(account, AccessLevel.STUDENT)));
+        when(search.sessionSearch(any(), any(), any(), anyInt(), anyInt(), any()))
+                .thenThrow(new SearchExceptions.ModelBudgetExceeded(
+                        java.time.Instant.now().plusSeconds(30), 30L));
+
+        mvc.perform(get("/api/v1/courses").cookie(new jakarta.servlet.http.Cookie(
+                        SessionAccess.SESSION_COOKIE, "session-token")).param("keyword", "图"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Retry-After", "30"))
+                .andExpect(jsonPath("$.code").value("MODEL_BUDGET_EXCEEDED"))
+                .andExpect(jsonPath("$.message").value("模型调用额度已用完，请稍后重试。"));
+    }
+
+    @Test
+    void sessionBudgetConcurrencyLimitIsABusiness429() throws Exception {
+        UUID account = UUID.randomUUID();
+        when(sessions.resolve("session-token")).thenReturn(java.util.Optional.of(
+                new SessionAccess.Identity(account, AccessLevel.STUDENT)));
+        when(search.sessionSearch(any(), any(), any(), anyInt(), anyInt(), any()))
+                .thenThrow(new SearchExceptions.ModelBudgetConcurrencyLimited());
+
+        mvc.perform(get("/api/v1/courses").cookie(new jakarta.servlet.http.Cookie(
+                        SessionAccess.SESSION_COOKIE, "session-token")).param("keyword", "图"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("MODEL_BUDGET_CONCURRENCY_LIMITED"))
+                .andExpect(jsonPath("$.message").value("模型调用并发额度已满，请稍后重试。"));
+    }
 }

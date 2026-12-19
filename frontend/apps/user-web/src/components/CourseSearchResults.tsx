@@ -1,5 +1,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { CourseSearchResponse } from "../hooks/use-course-search";
+import { courseSearchErrorMessage, isQuotaSearchError } from "../messages";
 import type { SessionState } from "../session";
 import { CourseCard, type CourseCardModel } from "./CourseCard";
 
@@ -30,7 +32,7 @@ export function CourseSearchResults({
     );
   }
   if (results.isError) {
-    return <SearchError onRetry={results.refetch} />;
+    return <SearchError error={results.error} onRetry={results.refetch} />;
   }
   const notice =
     results.data?.pageResetReason === "INDEX_VERSION_CHANGED" ? (
@@ -65,13 +67,20 @@ export function CourseSearchResults({
   );
 }
 
-function SearchError({ onRetry }: { onRetry: () => void }) {
+function SearchError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
     <div className="section-empty" role="alert">
-      <p>暂时无法加载课程，请稍后重试。</p>
-      <button type="button" className="button button-secondary button-sm" onClick={onRetry}>
-        重试
-      </button>
+      <p>{courseSearchErrorMessage(error)}</p>
+      <div className="search-error-actions">
+        {isQuotaSearchError(error) ? (
+          <Link to="/account" className="link-button">
+            查看我的额度
+          </Link>
+        ) : null}
+        <button type="button" className="button button-secondary button-sm" onClick={onRetry}>
+          重试
+        </button>
+      </div>
     </div>
   );
 }

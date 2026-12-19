@@ -334,6 +334,7 @@ function accountLifecycleMethods(request: AccountRequest) {
       }),
     listTeacherApplications: (query?: PageQuery) =>
       request<Schemas["MyTeacherApplicationViewPage"]>("/account/teacher-applications", { query }),
+    llmQuota: () => request<Schemas["MyLlmQuotaView"]>("/account/llm-quota"),
     profile: () => request<Schemas["AccountProfile"]>("/account/profile"),
     updateProfile: (body: Schemas["ChangeProfileRequest"]) =>
       request<Schemas["AccountProfile"]>("/account/profile", { method: "PATCH", body }),

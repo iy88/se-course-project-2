@@ -6936,6 +6936,51 @@
         }
       }
     },
+    "/account/llm-quota": {
+      "get": {
+        "operationId": "getMyLlmQuota",
+        "summary": "Current account LLM quota",
+        "description": "Read-only 7-day and 5-hour rolling cost-point quota for the current student or teacher session account. Uses only the trusted session account, never creates windows or state rows, excludes administrators, and must not be cached across accounts.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyLlmQuotaView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/public/course-categories": {
       "get": {
         "operationId": "listPublicCourseCategories",
@@ -7312,6 +7357,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/ModelBudgetDenied"
+          },
           "500": {
             "description": "COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking.",
             "headers": {
@@ -7525,6 +7573,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/ModelBudgetDenied"
           },
           "500": {
             "description": "COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking.",
@@ -8075,6 +8126,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "in": "query",
+            "name": "versionId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Displayed material version to pin; omitted resolves the current available version."
           },
           {
             "$ref": "#/components/parameters/MaterialVisitId"
@@ -8720,6 +8780,13 @@
           },
           {
             "in": "query",
+            "name": "provider",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "model",
             "schema": {
               "type": "string"
@@ -8957,6 +9024,13 @@
             "schema": {
               "type": "string",
               "format": "date-time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -14515,6 +14589,101 @@
           "revision"
         ]
       },
+      "QuotaWindowState": {
+        "type": "string",
+        "enum": ["UNSTARTED", "ACTIVE", "EXHAUSTED"]
+      },
+      "QuotaWindow": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Current policy cost-point limit for this rolling window."
+          },
+          "reservedCost": {
+            "type": "number",
+            "minimum": 0,
+            "description": "In-flight reserved cost points in the current active window."
+          },
+          "settledCost": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Settled cost points in the current active window."
+          },
+          "remainingCost": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Currently available cost points: max(0, limit - settledCost - reservedCost)."
+          },
+          "windowStartedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the window is unstarted, expired or from an old generation."
+          },
+          "windowEndsAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reset time of the current active window; null when there is no active window."
+          },
+          "quotaWindowState": {
+            "$ref": "#/components/schemas/QuotaWindowState"
+          }
+        },
+        "required": [
+          "limit",
+          "reservedCost",
+          "settledCost",
+          "remainingCost",
+          "windowStartedAt",
+          "windowEndsAt",
+          "quotaWindowState"
+        ]
+      },
+      "MyLlmQuotaView": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quotaMode": {
+            "type": "string",
+            "enum": ["STUDENT_OR_TEACHER"]
+          },
+          "costUnit": {
+            "type": "string",
+            "enum": ["CREDIT"]
+          },
+          "sevenDay": {
+            "$ref": "#/components/schemas/QuotaWindow"
+          },
+          "fiveHour": {
+            "$ref": "#/components/schemas/QuotaWindow"
+          }
+        },
+        "required": [
+          "accountId",
+          "quotaMode",
+          "costUnit",
+          "sevenDay",
+          "fiveHour"
+        ]
+      },
       "RegisterAccountRequest": {
         "type": "object",
         "properties": {
@@ -15528,6 +15697,11 @@
           },
           "materialName": {
             "type": "string"
+          },
+          "materialVersionId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Current available material version for this reference; omitted when no active version exists."
           }
         },
         "additionalProperties": false
@@ -16746,6 +16920,24 @@
           },
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
+          },
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "ModelBudgetDenied": {
+        "description": "MODEL_BUDGET_EXCEEDED when either personal rolling quota window is exhausted (Retry-After is the exhausted window end; the later end when both are exhausted), or MODEL_BUDGET_CONCURRENCY_LIMITED when existing in-flight reservations fill a window. Only a signed-in student or teacher shared-cache miss owner is charged; blank, cached, paginated, admin, anonymous and system calls are exempt. Provider and Elasticsearch failures remain 500 COURSE_SEARCH_UNAVAILABLE.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
           },
           "Retry-After": {
             "$ref": "#/components/headers/RetryAfter"

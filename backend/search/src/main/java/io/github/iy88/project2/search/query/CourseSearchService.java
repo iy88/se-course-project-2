@@ -2,10 +2,12 @@ package io.github.iy88.project2.search.query;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingUnavailable;
+import io.github.iy88.project2.search.embedding.ModelBudgetDeniedException;
 import io.github.iy88.project2.search.index.ActiveScopeReader;
 import io.github.iy88.project2.search.index.GenerationReader;
 import io.github.iy88.project2.search.index.IndexGeneration;
@@ -17,6 +19,7 @@ import io.github.iy88.project2.search.query.SearchDtos.PublicCourse;
 import io.github.iy88.project2.search.query.SearchDtos.PublicPage;
 import io.github.iy88.project2.search.query.SearchDtos.PublicSearchPage;
 import io.github.iy88.project2.search.query.SearchDtos.SessionPage;
+import io.github.iy88.project2.search.query.SearchSnapshotStore.BuildLease;
 import io.github.iy88.project2.search.query.SearchSnapshotStore.Snapshot;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import java.util.ArrayList;
@@ -25,6 +28,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongSupplier;
@@ -77,7 +81,7 @@ public final class CourseSearchService {
     public PublicSearchPage publicSearch(UUID categoryId, List<UUID> tagIds, String keyword, int page, int size,
             String requestedIndexVersion) {
         SearchRequest query = request(categoryId, tagIds, keyword, false, page, size);
-        PageData data = page(query, requestedIndexVersion, page, size);
+        PageData data = page(query, requestedIndexVersion, page, size, ModelBudgetPort.Actor.anonymous());
         List<PublicCourse> items = data.window().slice(data.snapshot().items()).stream()
                 .map(CourseSearchService::publicCourse).toList();
         return new PublicSearchPage(items, data.window().page(), size, data.window().total(), data.window().hasNext(),
@@ -107,8 +111,14 @@ public final class CourseSearchService {
     /** Keyword search for signed-in callers; the audience is part of the snapshot scope. */
     public SessionPage sessionSearch(UUID categoryId, List<UUID> tagIds, String keyword, int page, int size,
             String requestedIndexVersion) {
+        return sessionSearch(categoryId, tagIds, keyword, page, size, requestedIndexVersion,
+                SearchActorContext.currentOrDefault());
+    }
+
+    public SessionPage sessionSearch(UUID categoryId, List<UUID> tagIds, String keyword, int page, int size,
+            String requestedIndexVersion, ModelBudgetPort.Actor actor) {
         SearchRequest query = request(categoryId, tagIds, keyword, true, page, size);
-        PageData data = page(query, requestedIndexVersion, page, size);
+        PageData data = page(query, requestedIndexVersion, page, size, actor);
         List<CourseSearchResult> items = data.window().slice(data.snapshot().items()).stream()
                 .map(candidate -> sessionCourse(candidate, candidate.category(),
                         match(candidate.evidence(), candidate.authenticated()))).toList();
@@ -123,13 +133,20 @@ public final class CourseSearchService {
                 authenticated);
     }
 
-    private PageData page(SearchRequest query, String requestedIndexVersion, int page, int size) {
+    private PageData page(SearchRequest query, String requestedIndexVersion, int page, int size,
+            ModelBudgetPort.Actor actor) {
         String fingerprint = SearchFingerprint.of(query.categoryId(), query.tags(), query.keyword(),
                 query.authenticated());
         for (int attempt = 0; attempt < SEARCH_ATTEMPTS; attempt++) {
             Version current = version();
             Snapshot snapshot = snapshots.findAndRefresh(fingerprint, current.revision(),
-                    current.generation().generation()).orElseGet(() -> build(query, fingerprint, current));
+                    current.generation().generation()).orElse(null);
+            if (snapshot == null) {
+                snapshot = coalescedBuild(query, fingerprint, current, actor);
+                if (snapshot == null) {
+                    continue;
+                }
+            }
             // Detect a concurrent publication before applying page bounds, even on a warm hit.
             if (matches(snapshot, version())) {
                 PageResetReason reason = resetReason(requestedIndexVersion, snapshot);
@@ -140,6 +157,48 @@ public final class CourseSearchService {
         throw new SearchExceptions.SearchUnavailable();
     }
 
+    /**
+     * Serializes builds for the same fingerprint through the snapshot store. A follower waits for the
+     * owner's publication and never falls back to its own build on timeout.
+     */
+    private Snapshot coalescedBuild(SearchRequest query, String fingerprint, Version current,
+            ModelBudgetPort.Actor actor) {
+        for (int attempt = 0; attempt < SEARCH_ATTEMPTS; attempt++) {
+            Optional<BuildLease> lease = snapshots.tryAcquireBuild(fingerprint, current.revision(),
+                    current.generation().generation());
+            if (lease.isPresent()) {
+                try {
+                    // Another owner may have published between the first read and claiming the lease.
+                    Optional<Snapshot> published = snapshots.findAndRefresh(fingerprint, current.revision(),
+                            current.generation().generation());
+                    if (published.isPresent()) {
+                        return published.get();
+                    }
+                    return build(query, fingerprint, current, actor);
+                } finally {
+                    releaseBuild(lease.get());
+                }
+            }
+            Optional<Snapshot> published = snapshots.awaitBuild(fingerprint, current.revision(),
+                    current.generation().generation());
+            if (published.isPresent()) {
+                return published.get();
+            }
+            if (!sameVersion(version(), current)) {
+                return null;
+            }
+        }
+        throw new SearchExceptions.SearchUnavailable();
+    }
+
+    private void releaseBuild(BuildLease lease) {
+        try {
+            snapshots.releaseBuild(lease);
+        } catch (RuntimeException ignored) {
+            // The lease expires by TTL; a release failure must not mask the build result or failure.
+        }
+    }
+
     private static PageResetReason resetReason(String requestedIndexVersion, Snapshot snapshot) {
         if (requestedIndexVersion == null || requestedIndexVersion.isBlank()) {
             return PageResetReason.MISSING_INDEX_VERSION;
@@ -147,15 +206,16 @@ public final class CourseSearchService {
         return requestedIndexVersion.equals(indexVersion(snapshot)) ? null : PageResetReason.INDEX_VERSION_CHANGED;
     }
 
-    private Snapshot build(SearchRequest query, String fingerprint, Version initial) {
+    private Snapshot build(SearchRequest query, String fingerprint, Version initial,
+            ModelBudgetPort.Actor actor) {
         IndexGeneration generation = initial.generation();
-        EmbeddingService.Result embedded = embed(generation, query.keyword());
+        EmbeddingService.Result embedded = embed(generation, query.keyword(), actor);
         for (int attempt = 1; attempt <= SEARCH_ATTEMPTS; attempt++) {
             Version current = version();
             if (!current.generation().generation().equals(generation.generation())) {
                 // Vectors and scopes of the previous generation are not comparable.
                 generation = current.generation();
-                embedded = embed(generation, query.keyword());
+                embedded = embed(generation, query.keyword(), actor);
             }
             CourseRecall.Query recallQuery = new CourseRecall.Query(query.categoryId(), query.tags(),
                     query.keyword(), query.authenticated());
@@ -181,10 +241,21 @@ public final class CourseSearchService {
                 version.generation().generation()));
     }
 
-    private EmbeddingService.Result embed(IndexGeneration generation, String keyword) {
+    private EmbeddingService.Result embed(IndexGeneration generation, String keyword,
+            ModelBudgetPort.Actor actor) {
         try {
             return embeddings.forActiveGeneration(generation).embed(UUID.randomUUID(), UUID.randomUUID(), null,
-                    ModelUsagePort.Purpose.SEARCH_QUERY, TextEmbeddingModel.TextType.QUERY, List.of(keyword));
+                    ModelUsagePort.Purpose.SEARCH_QUERY, TextEmbeddingModel.TextType.QUERY, List.of(keyword), actor);
+        } catch (ModelBudgetDeniedException denied) {
+            if (denied.decision() instanceof ModelBudgetPort.Denied rejected
+                    && rejected.reason() == ModelBudgetPort.DenialReason.BUDGET_EXCEEDED) {
+                throw new SearchExceptions.ModelBudgetExceeded(rejected.retryAt(), rejected.retryAfterSeconds());
+            }
+            if (denied.decision() instanceof ModelBudgetPort.Denied rejected
+                    && rejected.reason() == ModelBudgetPort.DenialReason.BUDGET_CONCURRENCY_LIMITED) {
+                throw new SearchExceptions.ModelBudgetConcurrencyLimited();
+            }
+            throw new SearchExceptions.SearchUnavailable(denied);
         } catch (EmbeddingUnavailable | IllegalArgumentException unavailable) {
             throw new SearchExceptions.SearchUnavailable(unavailable);
         }

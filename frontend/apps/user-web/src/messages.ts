@@ -125,3 +125,39 @@ export function feedbackErrorMessage(error: unknown): string {
       return error.message || "反馈未能提交，请重试。";
   }
 }
+
+/** Copy for keyword search failures; quota denials stay readable instead of showing a generic error. */
+export function courseSearchErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return "暂时无法加载课程，请稍后重试。";
+  }
+  switch (error.code) {
+    case "MODEL_BUDGET_EXCEEDED":
+      return "模型调用额度已用完，请稍后重试或联系管理员。";
+    case "MODEL_BUDGET_CONCURRENCY_LIMITED":
+      return "当前模型调用较繁忙，请稍后重试。";
+    default:
+      return "暂时无法加载课程，请稍后重试。";
+  }
+}
+
+/** True when a keyword search failed because the current account's model budget denied it. */
+export function isQuotaSearchError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === "MODEL_BUDGET_EXCEEDED" || error.code === "MODEL_BUDGET_CONCURRENCY_LIMITED")
+  );
+}
+
+/** Copy for a failed self quota read; the caller keeps its retry control visible. */
+export function llmQuotaErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return "暂时无法加载模型调用额度，请稍后重试。";
+  }
+  if (error.status === 401) return "登录状态已失效，请重新登录后查看。";
+  if (error.status === 403) return "当前账号不适用模型调用额度。";
+  if (error.status === 503 || error.status === undefined) {
+    return "模型调用额度暂不可用，请稍后重试。";
+  }
+  return "暂时无法加载模型调用额度，请稍后重试。";
+}

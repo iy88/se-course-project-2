@@ -14,14 +14,23 @@ export function courseHref(courseId: string, sectionId?: string): string {
 }
 
 export function sectionReferenceHref(
-  target: { courseId: string; contentId: string; sectionId: string; referenceId: string },
+  target: {
+    courseId: string;
+    contentId: string;
+    sectionId: string;
+    referenceId: string;
+    materialVersionId?: string;
+  },
   visitId: string,
+  materialVersionId?: string,
 ): string {
   const route = courseHref(target.courseId, target.sectionId);
   const query = new URLSearchParams({
     contentId: resourceId(target.contentId),
     visitId: resourceId(visitId),
   });
+  const versionId = target.materialVersionId ?? materialVersionId;
+  if (versionId !== undefined) query.set("versionId", resourceId(versionId));
   return `/api/v1${route}/references/${resourceId(target.referenceId)}/open?${query}`;
 }
 
