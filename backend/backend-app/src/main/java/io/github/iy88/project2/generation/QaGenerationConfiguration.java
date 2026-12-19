@@ -1,0 +1,116 @@
+package io.github.iy88.project2.generation;
+
+import io.github.iy88.project2.core.async.outbox.OutboxStore;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.core.async.transaction.TransactionRunner;
+import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.generation.GenerationOutbox;
+import io.github.iy88.project2.qa.generation.GenerationIntake;
+import io.github.iy88.project2.qa.generation.GenerationStreamPort;
+import io.github.iy88.project2.qa.generation.GenerationTimeoutScanner;
+import io.github.iy88.project2.qa.generation.GenerationWork;
+import io.github.iy88.project2.qa.generation.GenerationWorker;
+import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
+import io.github.iy88.project2.qa.generation.QaGenerationRepository;
+import io.github.iy88.project2.qa.generation.QaGenerationTopology;
+import io.github.iy88.project2.qa.stream.StreamWriter;
+import java.time.Clock;
+import java.time.Duration;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+
+/** Shared QA generation topology, intake and outbox wiring. */
+@Configuration(proxyBeanMethods = false)
+public class QaGenerationConfiguration {
+    @Bean
+    QaGenerationTopology qaGenerationTopology(Environment environment) {
+        int shards = environment.getProperty("QA_MQ_SHARD_COUNT", Integer.class, 1);
+        if (shards < 1) {
+            throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be positive");
+        }
+        return new QaGenerationTopology(shards);
+    }
+
+    @Bean
+    QaPorts.ActivityRouter qaActivityRouter(QaGenerationTopology topology) {
+        return new QaActivityRouter(topology);
+    }
+
+    @Bean
+    GenerationOutbox generationOutbox(RuntimeStateStore runtime, OutboxStore outbox,
+            QaGenerationTopology topology) {
+        return new GenerationOutbox(runtime, outbox, topology);
+    }
+
+    @Bean
+    GenerationIntake generationIntake(QaGenerationRepository generations,
+            QaGenerationContextRepository contexts, GenerationOutbox outbox) {
+        return new GenerationIntake(generations, contexts, outbox, Clock.systemUTC());
+    }
+
+    @Bean
+    GenerationStreamPort generationStreamPort(ObjectProvider<StreamWriter> writers,
+            QaGenerationRepository generations, ObjectProvider<QaPorts.QaMutationPort> mutations,
+            ObjectProvider<QaPorts.ContentReader> content,
+            ObjectProvider<QaPorts.UsageProjection> usage) {
+        StreamWriter writer = writers.getIfAvailable();
+        QaPorts.QaMutationPort mutationPort = mutations.getIfAvailable();
+        if (writer == null || mutationPort == null) {
+            return null;
+        }
+        return new StreamWriterTerminalAdapter(writer, generations, mutationPort,
+                content.getIfAvailable(), usage.getIfAvailable());
+    }
+
+    @Bean
+    GenerationWorker generationWorker(ObjectProvider<TransactionRunner> transactions,
+            QaGenerationRepository generations, QaGenerationContextRepository contexts,
+            GenerationOutbox outbox, ObjectProvider<QaPorts.QaMutationPort> mutations,
+            ObjectProvider<GenerationStreamPort> stream, ObjectProvider<GenerationWork> work,
+            ObjectProvider<Clock> clock, Environment environment) {
+        TransactionRunner runner = transactions.getIfAvailable();
+        QaPorts.QaMutationPort mutationPort = mutations.getIfAvailable();
+        GenerationStreamPort streamPort = stream.getIfAvailable();
+        GenerationWork generationWork = work.getIfAvailable();
+        if (runner == null || mutationPort == null || streamPort == null || generationWork == null) {
+            return null;
+        }
+        return new GenerationWorker(runner, generations, contexts, outbox, mutationPort, streamPort,
+                generationWork, clock.getIfAvailable(() -> Clock.systemUTC()),
+                Duration.ofMillis(positiveLong(environment, "QA_GENERATION_DEADLINE_MS", 120_000L)),
+                Duration.ofSeconds(1),
+                positiveInt(environment, "MODEL_MAX_ATTEMPTS", 1));
+    }
+
+    @Bean
+    GenerationTimeoutScanner generationTimeoutScanner(ObjectProvider<GenerationWorker> worker) {
+        GenerationWorker available = worker.getIfAvailable();
+        return available == null ? null : new GenerationTimeoutScanner(available);
+    }
+
+    private static int positiveInt(Environment environment, String key, int fallback) {
+        long value = positiveLong(environment, key, fallback);
+        if (value > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException(key + " is too large");
+        }
+        return (int) value;
+    }
+
+    private static long positiveLong(Environment environment, String key, long fallback) {
+        String raw = environment.getProperty(key);
+        long value = fallback;
+        if (raw != null && !raw.isBlank()) {
+            try {
+                value = Long.parseLong(raw.trim());
+            } catch (NumberFormatException failure) {
+                throw new IllegalArgumentException(key + " must be an integer", failure);
+            }
+        }
+        if (value < 1) {
+            throw new IllegalArgumentException(key + " must be positive");
+        }
+        return value;
+    }
+}

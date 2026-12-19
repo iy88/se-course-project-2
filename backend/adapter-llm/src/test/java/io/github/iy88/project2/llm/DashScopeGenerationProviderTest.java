@@ -1,0 +1,430 @@
+package io.github.iy88.project2.llm;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.alibaba.dashscope.aigc.multimodalconversation.MultiModalConversation;
+import com.alibaba.dashscope.aigc.multimodalconversation.MultiModalConversationOutput;
+import com.alibaba.dashscope.aigc.multimodalconversation.MultiModalConversationParam;
+import com.alibaba.dashscope.aigc.multimodalconversation.MultiModalConversationResult;
+import com.alibaba.dashscope.aigc.multimodalconversation.MultiModalConversationTokensDetails;
+import com.alibaba.dashscope.aigc.multimodalconversation.MultiModalConversationUsage;
+import com.alibaba.dashscope.common.MultiModalMessage;
+import com.alibaba.dashscope.common.Status;
+import com.alibaba.dashscope.exception.ApiException;
+import com.alibaba.dashscope.exception.NoApiKeyException;
+import com.alibaba.dashscope.rerank.TextReRank;
+import com.alibaba.dashscope.rerank.TextReRankOutput;
+import com.alibaba.dashscope.rerank.TextReRankParam;
+import com.alibaba.dashscope.rerank.TextReRankResult;
+import com.alibaba.dashscope.rerank.TextReRankUsage;
+import com.google.gson.JsonObject;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.CallFailure;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.DeltaKind;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.GenerationDelta;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.GenerationRequest;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.Image;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.Message;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.RerankItem;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.RerankRequest;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.Usage;
+import io.reactivex.Flowable;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+class DashScopeGenerationProviderTest {
+    private static final String ENDPOINT = "https://dashscope.aliyuncs.com/api/v1";
+
+    @Test
+    void validatesEndpointCredentialsAndTimeoutBeforeConstructingClients() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            for (String invalid : List.of("http://dashscope.aliyuncs.com/api/v1", "/api/v1",
+                    "https://example.org/api/v1", "https://dashscope.aliyuncs.com/other",
+                    "https://user@dashscope.aliyuncs.com/api/v1",
+                    "https://dashscope.aliyuncs.com:443/api/v1", ENDPOINT + "?mode=test",
+                    ENDPOINT + "#fragment")) {
+                assertThrows(IllegalArgumentException.class,
+                        () -> new DashScopeGenerationProvider(invalid, "fixture", 5000));
+            }
+            assertThrows(IllegalArgumentException.class,
+                    () -> new DashScopeGenerationProvider(ENDPOINT, " ", 5000));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new DashScopeGenerationProvider(ENDPOINT, "fixture", 0));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new DashScopeGenerationProvider(ENDPOINT, "fixture", 600_001));
+            assertTrue(conversations.constructed().isEmpty());
+            assertTrue(rerankers.constructed().isEmpty());
+        }
+    }
+
+    @Test
+    void streamsReasoningAndTextWithInlineImagesAndReportsFullUsage() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture-key", 5000);
+            assertEquals(1, rerankers.constructed().size());
+            var client = conversations.constructed().getFirst();
+            var first = chunk("req-1", null, "plan ", null, null);
+            var second = chunk("req-1", "Answer", null, null, null);
+            var last = chunk("req-1", "!", null, "stop", usage(100, 20, 120, 40, 7, 5));
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(first, second, last));
+            var request = new GenerationRequest(List.of(
+                    Message.system("system prompt"),
+                    Message.user("question", List.of(new Image("image/png", new byte[] {1, 2, 3}))),
+                    Message.assistant("prior answer"),
+                    Message.user("follow up")), "qwen-vl-max", 512, 0.2, 0.8, true);
+            List<GenerationDelta> deltas = new ArrayList<>();
+            var result = provider.stream(request, deltas::add);
+
+            assertEquals(List.of(new GenerationDelta(DeltaKind.REASONING_SUMMARY, "plan "),
+                    new GenerationDelta(DeltaKind.TEXT, "Answer"),
+                    new GenerationDelta(DeltaKind.TEXT, "!")), deltas);
+            assertEquals("dashscope", provider.provider());
+            assertEquals("req-1", result.providerRequestId());
+            assertEquals("stop", result.finishReason());
+            assertEquals("Answer!", result.text());
+            assertEquals("plan ", result.reasoningSummary());
+            assertEquals(new Usage(100L, 20L, 120L, 40L, 7L, 5L), result.usage());
+
+            var captor = ArgumentCaptor.forClass(MultiModalConversationParam.class);
+            verify(client).streamCall(captor.capture());
+            var param = captor.getValue();
+            assertEquals("qwen-vl-max", param.getModel());
+            assertEquals(512, param.getMaxTokens().intValue());
+            assertEquals(Boolean.TRUE, param.getIncrementalOutput());
+            assertEquals(0.2f, param.getTemperature(), 0.0001f);
+            assertEquals(0.8, param.getTopP(), 0.0001);
+            assertEquals(Boolean.TRUE, param.getEnableThinking());
+            assertEquals(4, param.getMessages().size());
+            var system = (MultiModalMessage) param.getMessages().get(0);
+            assertEquals("system", system.getRole());
+            assertEquals(List.of(Map.of("text", "system prompt")), system.getContent());
+            var user = (MultiModalMessage) param.getMessages().get(1);
+            assertEquals("user", user.getRole());
+            assertEquals(2, user.getContent().size());
+            assertEquals("data:image/png;base64,AQID", user.getContent().get(0).get("image"));
+            assertEquals("question", user.getContent().get(1).get("text"));
+            var history = (MultiModalMessage) param.getMessages().get(2);
+            assertEquals("assistant", history.getRole());
+            assertEquals("prior answer", history.getContent().get(0).get("text"));
+            var followUp = (MultiModalMessage) param.getMessages().get(3);
+            assertEquals("follow up", followUp.getContent().get(0).get("text"));
+        }
+    }
+
+    @Test
+    void keepsMissingUsageUnknownAndRejectsIncompleteStreams() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            assertEquals(1, rerankers.constructed().size());
+            var client = conversations.constructed().getFirst();
+            var complete = Flowable.just(chunk("req-no-usage", "ok", null, "stop", null));
+            var incomplete = Flowable.just(chunk("req-incomplete", "partial", null, null, null));
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(complete)
+                    .thenReturn(incomplete);
+
+            var result = provider.stream(request(), ignored -> { });
+            assertEquals(Usage.EMPTY, result.usage());
+            assertFalse(result.usage().hasReportedUsage());
+            assertEquals("stop", result.finishReason());
+
+            var missing = assertThrows(CallFailure.class, () -> provider.stream(request(), ignored -> { }));
+            assertEquals("GENERATION_RESPONSE_INVALID", missing.errorCode());
+            assertTrue(missing.sent());
+            assertFalse(missing.unknownOutcome());
+            assertFalse(missing.retryable());
+            assertEquals("req-incomplete", missing.providerRequestId());
+        }
+    }
+
+    @Test
+    void mapsProviderFailuresAndPreservesReportedRequestMetadata() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            assertEquals(1, rerankers.constructed().size());
+            var client = conversations.constructed().getFirst();
+            var throttledUsage = new JsonObject();
+            throttledUsage.addProperty("input_tokens", 30);
+            throttledUsage.addProperty("output_tokens", 5);
+            throttledUsage.addProperty("total_tokens", 35);
+            throttledUsage.addProperty("image_tokens", 4);
+            var auth = Status.builder().statusCode(401).code("InvalidApiKey")
+                    .message("secret auth detail").requestId("req-auth").build();
+            var throttled = Status.builder().statusCode(429).code("Throttling.RateQuota")
+                    .message("secret quota detail").requestId("req-rate")
+                    .usage(throttledUsage).build();
+            var unavailable = Status.builder().statusCode(503).code("ServiceUnavailable")
+                    .message("down").requestId("req-down").build();
+            var bad = Status.builder().statusCode(400).code("InvalidParameter")
+                    .message("provider secret detail").requestId("req-bad").build();
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenThrow(new ApiException(auth))
+                    .thenThrow(new ApiException(throttled))
+                    .thenThrow(new ApiException(unavailable))
+                    .thenThrow(new ApiException(bad))
+                    .thenThrow(new ApiException((Status) null))
+                    .thenThrow(new NoApiKeyException());
+
+            var authFailure = assertThrows(CallFailure.class,
+                    () -> provider.stream(request(), ignored -> { }));
+            assertEquals("GENERATION_AUTHENTICATION", authFailure.errorCode());
+            assertTrue(authFailure.sent());
+            assertFalse(authFailure.unknownOutcome());
+            assertFalse(authFailure.retryable());
+            assertEquals("req-auth", authFailure.providerRequestId());
+            assertEquals(401, authFailure.httpStatusCode().intValue());
+            assertFalse(authFailure.getMessage().contains("secret auth detail"));
+
+            var rateFailure = assertThrows(CallFailure.class,
+                    () -> provider.stream(request(), ignored -> { }));
+            assertEquals("GENERATION_RATE_LIMITED", rateFailure.errorCode());
+            assertTrue(rateFailure.retryable());
+            assertTrue(rateFailure.sent());
+            assertFalse(rateFailure.unknownOutcome());
+            assertEquals("req-rate", rateFailure.providerRequestId());
+            assertEquals(429, rateFailure.httpStatusCode().intValue());
+            assertEquals(new Usage(30L, 5L, 35L, null, 4L, null), rateFailure.usage());
+
+            var downFailure = assertThrows(CallFailure.class,
+                    () -> provider.stream(request(), ignored -> { }));
+            assertEquals("GENERATION_UNAVAILABLE", downFailure.errorCode());
+            assertTrue(downFailure.retryable());
+            assertEquals(503, downFailure.httpStatusCode().intValue());
+
+            var badFailure = assertThrows(CallFailure.class,
+                    () -> provider.stream(request(), ignored -> { }));
+            assertEquals("GENERATION_PROVIDER_INVALIDPARAMETER", badFailure.errorCode());
+            assertFalse(badFailure.retryable());
+            assertEquals(400, badFailure.httpStatusCode().intValue());
+            assertFalse(badFailure.getMessage().contains("provider secret detail"));
+
+            var unknown = assertThrows(CallFailure.class,
+                    () -> provider.stream(request(), ignored -> { }));
+            assertEquals("GENERATION_RESULT_UNKNOWN", unknown.errorCode());
+            assertTrue(unknown.sent());
+            assertTrue(unknown.unknownOutcome());
+            assertFalse(unknown.retryable());
+
+            var missingKey = assertThrows(CallFailure.class,
+                    () -> provider.stream(request(), ignored -> { }));
+            assertEquals("GENERATION_AUTHENTICATION", missingKey.errorCode());
+            assertFalse(missingKey.sent());
+            assertFalse(missingKey.unknownOutcome());
+            assertFalse(missingKey.retryable());
+        }
+    }
+
+    @Test
+    void failsMidStreamAfterDeliveringEarlierDeltasAndReportsUsage() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            assertEquals(1, rerankers.constructed().size());
+            var client = conversations.constructed().getFirst();
+            var partial = chunk("req-mid", "visible", null, null, null);
+            var failure = mock(MultiModalConversationResult.class);
+            when(failure.getRequestId()).thenReturn("req-mid");
+            when(failure.getStatusCode()).thenReturn(429);
+            when(failure.getCode()).thenReturn("Throttling");
+            when(failure.getUsage()).thenReturn(usage(50, 10, 60, 0, 0, 0));
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(partial, failure));
+            List<GenerationDelta> deltas = new ArrayList<>();
+
+            var thrown = assertThrows(CallFailure.class, () -> provider.stream(request(), deltas::add));
+            assertEquals(List.of(new GenerationDelta(DeltaKind.TEXT, "visible")), deltas);
+            assertEquals("GENERATION_RATE_LIMITED", thrown.errorCode());
+            assertTrue(thrown.retryable());
+            assertEquals(new Usage(50L, 10L, 60L, 0L, 0L, 0L), thrown.usage());
+            assertEquals("req-mid", thrown.providerRequestId());
+            assertEquals(429, thrown.httpStatusCode().intValue());
+        }
+    }
+
+    @Test
+    void treatsStreamTransportErrorsAsUnknownOutcome() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            assertEquals(1, rerankers.constructed().size());
+            var client = conversations.constructed().getFirst();
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.<MultiModalConversationResult>error(
+                            new IllegalStateException("socket closed")));
+
+            var failure = assertThrows(CallFailure.class, () -> provider.stream(request(), ignored -> { }));
+            assertEquals("GENERATION_RESULT_UNKNOWN", failure.errorCode());
+            assertTrue(failure.sent());
+            assertTrue(failure.unknownOutcome());
+            assertFalse(failure.retryable());
+            assertFalse(failure.getMessage().contains("socket closed"));
+        }
+    }
+
+    @Test
+    void reranksDocumentsAndMapsTotalTokensAsInputUsage() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture-key", 5000);
+            assertEquals(1, conversations.constructed().size());
+            var client = rerankers.constructed().getFirst();
+            var output = new TextReRankOutput();
+            var first = new TextReRankOutput.Result();
+            first.setIndex(1);
+            first.setRelevanceScore(0.9);
+            var second = new TextReRankOutput.Result();
+            second.setIndex(0);
+            second.setRelevanceScore(0.2);
+            output.setResults(List.of(first, second));
+            var usage = new TextReRankUsage();
+            usage.setTotalTokens(321);
+            var result = mock(TextReRankResult.class);
+            when(result.getRequestId()).thenReturn("req-rerank");
+            when(result.getUsage()).thenReturn(usage);
+            when(result.getOutput()).thenReturn(output);
+            when(client.call(any(TextReRankParam.class))).thenReturn(result);
+
+            var reranked = provider.rerank(new RerankRequest("gte-rerank-v2", "query text",
+                    List.of("doc a", "doc b"), 2, true, "focus"));
+            assertEquals("req-rerank", reranked.providerRequestId());
+            assertEquals(List.of(new RerankItem(1, 0.9), new RerankItem(0, 0.2)), reranked.items());
+            assertEquals(new Usage(321L, null, 321L, null, null, null), reranked.usage());
+
+            var captor = ArgumentCaptor.forClass(TextReRankParam.class);
+            verify(client).call(captor.capture());
+            var param = captor.getValue();
+            assertEquals("gte-rerank-v2", param.getModel());
+            assertEquals("query text", param.getQuery());
+            assertEquals(List.of("doc a", "doc b"), param.getDocuments());
+            assertEquals(2, param.getTopN().intValue());
+            assertEquals(Boolean.TRUE, param.getReturnDocuments());
+            assertEquals("focus", param.getInstruct());
+        }
+    }
+
+    @Test
+    void mapsRerankFailures() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            assertEquals(1, conversations.constructed().size());
+            var client = rerankers.constructed().getFirst();
+            var request = new RerankRequest("gte-rerank-v2", "query", List.of("a", "b"), 1);
+            when(client.call(any(TextReRankParam.class)))
+                    .thenThrow(new ApiException(Status.builder().statusCode(429).code("Throttling")
+                            .requestId("req-rerank-rate").build()))
+                    .thenThrow(new NoApiKeyException())
+                    .thenThrow(new IllegalStateException("socket closed"));
+
+            var rate = assertThrows(CallFailure.class, () -> provider.rerank(request));
+            assertEquals("RERANK_RATE_LIMITED", rate.errorCode());
+            assertTrue(rate.retryable());
+            assertTrue(rate.sent());
+            assertEquals("req-rerank-rate", rate.providerRequestId());
+
+            var auth = assertThrows(CallFailure.class, () -> provider.rerank(request));
+            assertEquals("RERANK_AUTHENTICATION", auth.errorCode());
+            assertFalse(auth.sent());
+            assertFalse(auth.retryable());
+
+            var unknown = assertThrows(CallFailure.class, () -> provider.rerank(request));
+            assertEquals("RERANK_RESULT_UNKNOWN", unknown.errorCode());
+            assertTrue(unknown.sent());
+            assertTrue(unknown.unknownOutcome());
+            assertFalse(unknown.retryable());
+            assertFalse(unknown.getMessage().contains("socket closed"));
+        }
+    }
+
+    @Test
+    void rejectsMalformedRerankResponses() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            assertEquals(1, conversations.constructed().size());
+            var client = rerankers.constructed().getFirst();
+            var request = new RerankRequest("gte-rerank-v2", "query", List.of("a", "b"), 1);
+            var output = new TextReRankOutput();
+            var first = new TextReRankOutput.Result();
+            first.setIndex(0);
+            first.setRelevanceScore(0.5);
+            var second = new TextReRankOutput.Result();
+            second.setIndex(0);
+            second.setRelevanceScore(0.4);
+            output.setResults(List.of(first, second));
+            var usage = new TextReRankUsage();
+            usage.setTotalTokens(12);
+            var result = mock(TextReRankResult.class);
+            when(result.getRequestId()).thenReturn("req-bad-rerank");
+            when(result.getUsage()).thenReturn(usage);
+            when(result.getOutput()).thenReturn(output);
+            when(client.call(any(TextReRankParam.class))).thenReturn(result);
+
+            var invalid = assertThrows(CallFailure.class, () -> provider.rerank(request));
+            assertEquals("RERANK_RESPONSE_INVALID", invalid.errorCode());
+            assertTrue(invalid.sent());
+            assertFalse(invalid.unknownOutcome());
+            assertFalse(invalid.retryable());
+            assertEquals("req-bad-rerank", invalid.providerRequestId());
+            assertEquals(new Usage(12L, null, 12L, null, null, null), invalid.usage());
+        }
+    }
+
+    private static GenerationRequest request() {
+        return new GenerationRequest(List.of(Message.user("hi")), "qwen-vl-max", 64);
+    }
+
+    private static MultiModalConversationResult chunk(String requestId, String text, String reasoning,
+            String finishReason, MultiModalConversationUsage usage) {
+        var message = new MultiModalMessage();
+        message.setRole("assistant");
+        message.setContent(text == null ? List.of() : List.of(Map.of("text", text)));
+        message.setReasoningContent(reasoning);
+        var choice = new MultiModalConversationOutput.Choice();
+        choice.setMessage(message);
+        choice.setFinishReason(finishReason);
+        var output = new MultiModalConversationOutput();
+        output.setChoices(List.of(choice));
+        var chunk = mock(MultiModalConversationResult.class);
+        if (requestId != null) {
+            when(chunk.getRequestId()).thenReturn(requestId);
+        }
+        when(chunk.getOutput()).thenReturn(output);
+        if (usage != null) {
+            when(chunk.getUsage()).thenReturn(usage);
+        }
+        return chunk;
+    }
+
+    private static MultiModalConversationUsage usage(int input, int output, int total, int cached,
+            int image, int reasoning) {
+        var promptDetails = new MultiModalConversationTokensDetails();
+        promptDetails.setCachedTokens(cached);
+        promptDetails.setImageTokens(image);
+        var outputDetails = new MultiModalConversationTokensDetails();
+        outputDetails.setReasoningTokens(reasoning);
+        var usage = new MultiModalConversationUsage();
+        usage.setInputTokens(input);
+        usage.setOutputTokens(output);
+        usage.setTotalTokens(total);
+        usage.setImageTokens(image);
+        usage.setPromptTokensDetails(promptDetails);
+        usage.setOutputTokensDetails(outputDetails);
+        return usage;
+    }
+}

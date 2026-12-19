@@ -1,0 +1,103 @@
+package io.github.iy88.project2.qa.generation;
+
+import io.github.iy88.project2.qa.stream.GenerationStreamCallback;
+import io.github.iy88.project2.qa.stream.StreamException;
+import io.github.iy88.project2.qa.stream.StreamTerminalCredential;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Generation-owned lock and watermark callbacks used by the stream slice. JpaStreamWriter has
+ * already acquired the session lock through QaMutationPort before entering these methods.
+ */
+public final class QaGenerationStreamCallback implements GenerationStreamCallback {
+    private final QaGenerationRepository generations;
+
+    public QaGenerationStreamCallback(QaGenerationRepository generations) {
+        this.generations = Objects.requireNonNull(generations);
+    }
+
+    @Override
+    public GenerationStreamLock lockStreamStateInTx(UUID sessionId, UUID generationId,
+            UUID answerVersionId) {
+        QaGenerationEntity generation = generations.findLockedById(generationId)
+                .orElseThrow(() -> stale("generation does not exist"));
+        if (!generation.sessionId().equals(sessionId)
+                || !generation.answerVersionId().equals(answerVersionId)) {
+            throw stale("generation lock identity does not match");
+        }
+        return lock(generation);
+    }
+
+    @Override
+    public void updateCommittedBatchInTx(UUID generationId, UUID attemptId,
+            long producerExecutionEpoch, long batchNo) {
+        QaGenerationEntity generation = generations.findLockedById(generationId)
+                .orElseThrow(() -> stale("generation does not exist"));
+        Optional<GenerationCompletionReceipt> sealed = generations.findLatestCompletionReceipt(generationId);
+        if (sealed != null && sealed.isPresent()) {
+            throw stale("stream attempt is sealed by a completion receipt");
+        }
+        if (producerExecutionEpoch < 1 || producerExecutionEpoch > Integer.MAX_VALUE
+                || !generation.recordCommittedBatch(attemptId, (int) producerExecutionEpoch, batchNo)) {
+            throw stale("stream batch does not match the active generation attempt");
+        }
+    }
+
+    @Override
+    public boolean verifyFinalCredentialInTx(StreamTerminalCredential credential) {
+        Objects.requireNonNull(credential, "credential");
+        QaGenerationEntity generation = generations.findLockedById(credential.generationId()).orElse(null);
+        if (generation == null || generation.state() != GenerationState.RUNNING
+                || !generation.answerVersionId().equals(credential.answerVersionId())
+                || generation.activeModelTaskId() != null
+                        && !generation.activeModelTaskId().equals(credential.taskId())
+                || generation.streamAttemptId() == null
+                || !generation.streamAttemptId().equals(credential.attemptId())
+                || generation.streamProducerExecutionEpoch() == null
+                || generation.streamProducerExecutionEpoch() != credential.producerExecutionEpoch()
+                || generation.committedBatchNo() != credential.finalBatchNo()) {
+            return false;
+        }
+        Optional<GenerationCompletionReceipt> found = generations
+                .findCompletionReceiptByTaskId(credential.taskId());
+        if (found == null || found.isEmpty()) {
+            found = generations.findLatestCompletionReceipt(credential.generationId());
+        }
+        if (found == null || found.isEmpty()) {
+            return false;
+        }
+        GenerationCompletionReceipt receipt = found.get();
+        return receipt.generationId().equals(credential.generationId())
+                && receipt.taskId().equals(credential.taskId())
+                && receipt.attemptId().equals(credential.attemptId())
+                && receipt.producerExecutionEpoch() == credential.producerExecutionEpoch()
+                && receipt.finalBatchNo() == credential.finalBatchNo();
+    }
+
+    @Override
+    public void markTerminalInTx(UUID generationId, UUID answerVersionId, String terminalState,
+            String failureCode, Instant endedAt) {
+        QaGenerationEntity generation = generations.findLockedById(generationId)
+                .orElseThrow(() -> stale("generation does not exist"));
+        if (!generation.answerVersionId().equals(answerVersionId)
+                || endedAt == null || !generation.markTerminalFromStream(terminalState, failureCode, endedAt)) {
+            throw new StreamException(StreamException.Code.TERMINAL_CONFLICT,
+                    "generation terminal state conflicts with the stream terminal");
+        }
+    }
+
+    private static GenerationStreamLock lock(QaGenerationEntity generation) {
+        return new GenerationStreamLock(generation.id(), generation.sessionId(),
+                generation.answerVersionId(), generation.state().name(), generation.streamAttemptId(),
+                generation.streamProducerExecutionEpoch() == null
+                        ? 0L : generation.streamProducerExecutionEpoch(),
+                generation.committedBatchNo(), generation.generationDeadline());
+    }
+
+    private static StreamException stale(String message) {
+        return new StreamException(StreamException.Code.STALE_GENERATION, message);
+    }
+}

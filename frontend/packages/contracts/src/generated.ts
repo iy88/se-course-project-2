@@ -1351,8 +1351,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A-13 账号基础列表
-         * @description Account-only I01 projection. No quota fields, quota filters or quota/usage sorting.
+         * A-13 账号列表（含额度摘要）
+         * @description Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker.
          */
         get: operations["listAdminAccounts"];
         put?: never;
@@ -1372,7 +1372,7 @@ export interface paths {
         };
         /**
          * A-14 账号基础详情
-         * @description Only current administrators may call this operation.
+         * @description Administrator only. Includes the base account identity fields and optional quotaSummary computed from the current policy and reset generation.
          */
         get: operations["getAdminAccount"];
         put?: never;
@@ -1996,6 +1996,278 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/qa/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-04 list owned QA sessions
+         * @description List the current account's non-deleted sessions that contain at least one question, ordered by lastActivityAt and sessionId descending.
+         */
+        get: operations["listQaSessions"];
+        put?: never;
+        /**
+         * QA-01 create QA session
+         * @description Create an empty owned session for DIRECT, COURSE, SECTION or MATERIAL origin. Origin fields are validated by the source service and frozen on the session.
+         */
+        post: operations["createQaSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-05 read owned QA session snapshot
+         * @description Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer.
+         */
+        get: operations["getQaSession"];
+        put?: never;
+        post?: never;
+        /**
+         * QA-07 soft-delete owned QA session
+         * @description Soft-delete the current account's session. Active generation returns 409 GENERATION_IN_PROGRESS; repeated deletion is idempotent.
+         */
+        delete: operations["deleteQaSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/generations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * QA-02 accept QA generation
+         * @description Accept ASK, EDIT or REGENERATE as a discriminated request. The same session and requestId with the same payload is idempotent; a different payload returns REQUEST_ID_REUSED. Active generation conflicts return GENERATION_IN_PROGRESS.
+         */
+        post: operations["acceptQaGeneration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-03 subscribe QA session SSE
+         * @description Read committed session stream events after Last-Event-ID, rechecking ownership and deletion watermark before each batch. Closing the connection does not cancel generation.
+         */
+        get: operations["streamQaSessionEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/active-answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * QA-06 activate QA answer path
+         * @description Select an owned completed or failed answer version as the active path. The expectedHistoryRevision guards against stale revisions.
+         */
+        put: operations["activateQaAnswer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/answers/{answerVersionId}/citations/{citationId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-08 open QA citation
+         * @description Authorize the frozen citation against the current material version and file, commit one MATERIAL visit fact, then redirect to the authorized short-lived open location.
+         */
+        get: operations["openQaCitation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/attachments/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * QA-10 issue QA attachment upload
+         * @description Issue a short-lived direct upload ticket for a temporary attachment bound to the owned session.
+         */
+        post: operations["beginQaAttachmentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/attachments/uploads/{uploadId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * QA-11 confirm QA attachment upload
+         * @description Verify the stored object and return the confirmed attachment view. Retrying with the same upload returns the same attachment id.
+         */
+        post: operations["confirmQaAttachmentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/attachments/{attachmentId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-12 open QA attachment
+         * @description Redirect to a short-lived GET location for an owned confirmed attachment. Expired or missing confirmed objects return 410 ATTACHMENT_EXPIRED; storage outages return 503.
+         */
+        get: operations["openQaAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/messages/{messageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * QA-13 delete owned QA user message
+         * @description Soft-delete one owned user question version and all descendants. Replaying the same deletion returns the current snapshot without advancing historyRevision; assistant targets return 422.
+         */
+        delete: operations["deleteQaUserMessage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/accounts/{accountId}/llm-quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A-29 admin account quota detail
+         * @description Administrator read of one account's quota windows, raw and grouped usage, debt and recent resets from a consistent snapshot.
+         */
+        get: operations["getAdminAccountLlmQuota"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/llm-quota-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A-30 read LLM quota policy
+         * @description Administrator read of the singleton LLM quota policy and reset generation. Missing or uninitialized policy returns 503.
+         */
+        get: operations["getLlmQuotaPolicy"];
+        /**
+         * A-31 update LLM quota policy and reset globally
+         * @description Update the singleton policy limits and pricing version, increment its revision and global reset epoch, and record a policy reset. Same Idempotency-Key and payload replays the original result.
+         */
+        put: operations["updateLlmQuotaPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/llm-quota-resets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A-32 reset selected or all account quotas
+         * @description Reset quotas for 1-100 selected accounts or all accounts. SELECTED advances each account reset epoch in accountId order; ALL requires confirmation RESET_ALL_USERS and advances only the global reset epoch.
+         */
+        post: operations["resetLlmQuota"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2508,7 +2780,7 @@ export interface components {
             stage: "pending" | "in_progress" | "replied";
             revision: number;
             /** @enum {string} */
-            targetType: "course" | "chapter" | "section" | "material";
+            targetType: "course" | "chapter" | "section" | "material" | "answer" | "citation";
             targetLabel: string;
             /** Format: date-time */
             updatedAt: string;
@@ -2682,7 +2954,9 @@ export interface components {
                 courseVisits: number;
                 sectionVisits: number;
                 materialVisits: number;
+                questionCount?: number;
             }[];
+            questionCount?: number;
         };
         AdminObjectStatistics: {
             /** @enum {string} */
@@ -2743,6 +3017,8 @@ export interface components {
             tokensOut: number;
             totalTokens: number;
             unknownUsage: number;
+            cacheHitInputTokens?: number;
+            authorizedUnsentCount?: number;
         };
         ContentAccountSummary: {
             /** Format: uuid */
@@ -3265,6 +3541,7 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            quotaSummary?: components["schemas"]["AdminAccountQuotaSummary"] | null;
         };
         AccountProfile: {
             /** Format: uuid */
@@ -3775,7 +4052,7 @@ export interface components {
         /** @enum {string} */
         ModelCallOutcome: "PREPARED" | "SUCCEEDED" | "FAILED" | "UNKNOWN";
         /** @enum {string} */
-        ModelCallPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX";
+        ModelCallPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX" | "QA_PLAN" | "QA_QUERY" | "QA_RERANK" | "QA_GENERATION";
         ModelCallAttempt: {
             /** Format: uuid */
             callId: string;
@@ -3796,6 +4073,9 @@ export interface components {
             providerRequestId: string | null;
             errorCode: string | null;
             retryOfCallId: string | null;
+            cacheHitInputTokens?: number | null;
+            sentAt?: string | null;
+            endedAt?: string | null;
         };
         SubmitFeedbackRequest: {
             /** @constant */
@@ -3847,6 +4127,22 @@ export interface components {
             /** Format: uuid */
             courseId: string;
             relatedMaterials?: components["schemas"]["FeedbackRelatedMaterial"][];
+        } | {
+            /** @constant */
+            targetType: "answer";
+            /** Format: uuid */
+            targetId: string;
+            /** @constant */
+            type: "answer_error";
+            description: string;
+        } | {
+            /** @constant */
+            targetType: "citation";
+            /** Format: uuid */
+            targetId: string;
+            /** @constant */
+            type: "citation_issue";
+            description: string;
         };
         StudentFeedbackDetail: {
             /** Format: uuid */
@@ -3855,7 +4151,7 @@ export interface components {
             stage: string;
             revision: number;
             /** @enum {string} */
-            targetType: "course" | "chapter" | "section" | "material";
+            targetType: "course" | "chapter" | "section" | "material" | "answer" | "citation";
             assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
@@ -3899,7 +4195,7 @@ export interface components {
             stage: string;
             revision: number;
             /** @enum {string} */
-            targetType: "course" | "chapter" | "section" | "material";
+            targetType: "course" | "chapter" | "section" | "material" | "answer" | "citation";
             assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
@@ -3928,7 +4224,7 @@ export interface components {
             stage: string;
             revision: number;
             /** @enum {string} */
-            targetType: "course" | "chapter" | "section" | "material";
+            targetType: "course" | "chapter" | "section" | "material" | "answer" | "citation";
             assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
@@ -3958,6 +4254,504 @@ export interface components {
             label: string;
             fileId: string | null;
             relatedMaterials: components["schemas"]["FeedbackRelatedMaterial"][];
+            questionVersionId?: string | null;
+            answerVersionId?: string | null;
+            citationId?: string | null;
+            text?: string | null;
+        };
+        /** @enum {string} */
+        QaOriginType: "DIRECT" | "COURSE" | "SECTION" | "MATERIAL";
+        QaTitleSnapshots: {
+            courseTitle?: string | null;
+            sectionTitle?: string | null;
+            materialTitle?: string | null;
+        };
+        QaOrigin: {
+            type: components["schemas"]["QaOriginType"];
+            courseId?: string | null;
+            sectionId?: string | null;
+            materialVersionId?: string | null;
+            titleSnapshots?: components["schemas"]["QaTitleSnapshots"] | null;
+        };
+        /** @enum {string} */
+        QaPartKind: "REASONING_SUMMARY" | "MATERIAL" | "GENERAL" | "NOTICE";
+        QaPartView: {
+            /** Format: uuid */
+            partId: string;
+            kind: components["schemas"]["QaPartKind"];
+            markdown: string;
+            citationIds: string[];
+        };
+        /** @enum {string} */
+        QaUsageFieldStatus: "PENDING" | "KNOWN" | "PARTIAL" | "UNKNOWN";
+        QueryTokenUsage: {
+            inputTokens: number | null;
+            outputTokens: number | null;
+            cacheHitInputTokens: number | null;
+            inputStatus: components["schemas"]["QaUsageFieldStatus"];
+            outputStatus: components["schemas"]["QaUsageFieldStatus"];
+            cacheHitStatus: components["schemas"]["QaUsageFieldStatus"];
+        };
+        /** @enum {string} */
+        QaCountKind: "EXACT" | "UPPER_BOUND" | "UNAVAILABLE";
+        ContextUsage: {
+            usedInputTokens: number | null;
+            contextLimitTokens: number | null;
+            effectiveInputLimitTokens: number | null;
+            remainingInputTokens: number | null;
+            maxOutputTokens: number | null;
+            countKind: components["schemas"]["QaCountKind"];
+        };
+        QaUserMessage: {
+            /** Format: uuid */
+            messageId: string;
+            parentMessageId: string | null;
+            /** @constant */
+            role: "USER";
+            text: string;
+            attachments: components["schemas"]["AttachmentView"][];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @enum {string} */
+        QaAssistantStatus: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+        QaAssistantMessage: {
+            /** Format: uuid */
+            messageId: string;
+            parentMessageId: string | null;
+            /** @constant */
+            role: "ASSISTANT";
+            status: components["schemas"]["QaAssistantStatus"];
+            parts: components["schemas"]["QaPartView"][];
+            queryTokenUsage: components["schemas"]["QueryTokenUsage"];
+            /** Format: date-time */
+            createdAt: string;
+            endedAt?: string | null;
+            failureCode?: string | null;
+        };
+        QaMessage: components["schemas"]["QaUserMessage"] | components["schemas"]["QaAssistantMessage"];
+        QaActiveGeneration: {
+            /** Format: uuid */
+            answerVersionId: string;
+            state: string;
+        };
+        QaSiblingNavigation: {
+            /** Format: uuid */
+            messageId: string;
+            siblingIds: string[];
+            selectedIndex: number;
+            siblingAnswerIds?: string[];
+        };
+        QaLocatorView: {
+            unitRef: string;
+            start?: number | null;
+            end?: number | null;
+        };
+        CitationView: {
+            /** Format: uuid */
+            citationId: string;
+            /** Format: uuid */
+            answerVersionId: string;
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            materialVersionId: string;
+            /** Format: uuid */
+            materialFileId: string;
+            titleSnapshot: string;
+            fileNameSnapshot: string;
+            courseTitleSnapshot?: string | null;
+            locators: components["schemas"]["QaLocatorView"][];
+            /** @enum {string} */
+            availability: "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN";
+        };
+        SessionSnapshot: {
+            /** Format: uuid */
+            sessionId: string;
+            origin: components["schemas"]["QaOrigin"];
+            /** @description Unsigned decimal integer encoded as a string. */
+            historyRevision: string;
+            /** @description Unsigned decimal integer encoded as a string. */
+            throughSeq: string;
+            tailAnswerVersionId: string | null;
+            activeGeneration: components["schemas"]["QaActiveGeneration"] | null;
+            archivedAt: string | null;
+            archiveReason: string | null;
+            messages: components["schemas"]["QaMessage"][];
+            sourceSummaries: components["schemas"]["CitationView"][];
+            contextUsage: components["schemas"]["ContextUsage"];
+            siblings: components["schemas"]["QaSiblingNavigation"][];
+            recoveryOperationId?: string | null;
+            recoveryConfirmation?: ("CONFIRMED" | "PENDING") | null;
+        };
+        QaSessionListItem: {
+            /** Format: uuid */
+            sessionId: string;
+            title: string;
+            origin: components["schemas"]["QaOrigin"];
+            /** Format: date-time */
+            lastActivityAt: string;
+            activeGeneration?: components["schemas"]["QaActiveGeneration"] | null;
+            archivedAt?: string | null;
+        };
+        QaSessionPage: {
+            items: components["schemas"]["QaSessionListItem"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        QaCreateSessionRequest: {
+            /** @constant */
+            origin: "DIRECT";
+        } | {
+            /** @constant */
+            origin: "COURSE";
+            /** Format: uuid */
+            courseId: string;
+        } | {
+            /** @constant */
+            origin: "SECTION";
+            /** Format: uuid */
+            courseId: string;
+            /** Format: uuid */
+            sectionId: string;
+        } | {
+            /** @constant */
+            origin: "MATERIAL";
+            /** Format: uuid */
+            materialVersionId: string;
+            /** Format: uuid */
+            courseId?: string;
+        };
+        QaAskBase: {
+            tailAnswerVersionId: string | null;
+            /** @description Unsigned decimal integer encoded as a string. */
+            historyRevision: string;
+        };
+        /** @enum {string} */
+        QaGenerationSync: "CURRENT" | "REFRESH_REQUIRED";
+        GenerationRequest: ({
+            /** Format: uuid */
+            requestId: string;
+            /** @constant */
+            operation: "ASK";
+            text?: string;
+            attachmentIds?: string[];
+            base: components["schemas"]["QaAskBase"];
+        } | unknown | unknown) | {
+            /** Format: uuid */
+            requestId: string;
+            /** @constant */
+            operation: "EDIT";
+            /** Format: uuid */
+            targetMessageId: string;
+            text: string;
+            attachmentIds?: string[];
+        } | {
+            /** Format: uuid */
+            requestId: string;
+            /** @constant */
+            operation: "REGENERATE";
+            /** Format: uuid */
+            targetMessageId: string;
+        };
+        GenerationAccepted: {
+            /** Format: uuid */
+            questionVersionId: string;
+            /** Format: uuid */
+            answerVersionId: string;
+            /** @description Unsigned decimal integer encoded as a string. */
+            historyRevision: string;
+            /** Format: uuid */
+            requestId: string;
+            sync: components["schemas"]["QaGenerationSync"];
+            streamUrl: string;
+            snapshot?: components["schemas"]["SessionSnapshot"] | null;
+        };
+        QaActivateAnswerRequest: {
+            /** Format: uuid */
+            answerVersionId: string;
+            /** @description Unsigned decimal integer encoded as a string. */
+            expectedHistoryRevision: string;
+        };
+        QaAttachmentUploadRequest: {
+            /** Format: uuid */
+            requestId: string;
+            filename: string;
+            fileSpec: {
+                mediaType: string;
+                sizeBytes: number;
+                checksumAlgorithm: string;
+                checksum: string;
+            };
+        };
+        QaAttachmentUploadTicket: {
+            /** Format: uuid */
+            uploadId: string;
+            /** Format: uri */
+            putUrl: string;
+            requiredHeaders: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            uploadExpiresAt: string;
+        };
+        ReadOnlyEvidence: {
+            contentAuthorized: boolean;
+            evidenceCount: number;
+            questionVersionId: string | null;
+            answerVersionId: string | null;
+            citationIds: string[];
+            questionText: string | null;
+            answerText: string | null;
+            citations: components["schemas"]["CitationView"][];
+        };
+        /** @enum {string} */
+        QaSseEventName: "snapshot" | "path_changed" | "sources" | "delta" | "completed" | "failed" | "query_usage_updated" | "session_deleted" | "subscription_closed";
+        QaSseSnapshotEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "snapshot";
+            data: components["schemas"]["SessionSnapshot"];
+        };
+        QaSsePathChangedEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "path_changed";
+            data: components["schemas"]["SessionSnapshot"];
+        };
+        QaSseSourcesData: {
+            /** Format: uuid */
+            answerVersionId: string;
+            basisChanged: boolean;
+            addedVersionIds: string[];
+            removedVersionIds: string[];
+            sourceSummaries: components["schemas"]["CitationView"][];
+        };
+        QaSseSourcesEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "sources";
+            data: components["schemas"]["QaSseSourcesData"];
+        };
+        QaSseDeltaData: {
+            /** Format: uuid */
+            answerVersionId: string;
+            /** Format: uuid */
+            partId: string;
+            kind: components["schemas"]["QaPartKind"];
+            markdownAppend: string;
+            citationIds: string[];
+        };
+        QaSseDeltaEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "delta";
+            data: components["schemas"]["QaSseDeltaData"];
+        };
+        QaSseCompletedData: {
+            /** Format: uuid */
+            answerVersionId: string;
+            /** @constant */
+            state: "COMPLETED";
+            /** @description Unsigned decimal integer encoded as a string. */
+            historyRevision: string;
+            finalCitations: components["schemas"]["CitationView"][];
+            queryTokenUsage?: components["schemas"]["QueryTokenUsage"];
+            contextUsage?: components["schemas"]["ContextUsage"];
+        };
+        QaSseCompletedEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "completed";
+            data: components["schemas"]["QaSseCompletedData"];
+        };
+        QaSseFailedData: {
+            /** Format: uuid */
+            answerVersionId: string;
+            /** @constant */
+            state: "FAILED";
+            /** @description Unsigned decimal integer encoded as a string. */
+            historyRevision: string;
+            finalCitations: components["schemas"]["CitationView"][];
+            queryTokenUsage?: components["schemas"]["QueryTokenUsage"];
+            contextUsage?: components["schemas"]["ContextUsage"];
+            code: string;
+            message: string;
+            retryable: boolean;
+        };
+        QaSseFailedEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "failed";
+            data: components["schemas"]["QaSseFailedData"];
+        };
+        QaSseQueryUsageUpdatedData: {
+            /** Format: uuid */
+            answerVersionId: string;
+            queryTokenUsage: components["schemas"]["QueryTokenUsage"];
+        };
+        QaSseQueryUsageUpdatedEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "query_usage_updated";
+            data: components["schemas"]["QaSseQueryUsageUpdatedData"];
+        };
+        QaSseSessionDeletedData: {
+            /** Format: uuid */
+            sessionId?: string;
+        };
+        QaSseSessionDeletedEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "session_deleted";
+            data: components["schemas"]["QaSseSessionDeletedData"];
+        };
+        QaSseSubscriptionClosedEvent: {
+            /** @constant */
+            event: "subscription_closed";
+            data: Record<string, never>;
+        };
+        QaSseEvent: components["schemas"]["QaSseSnapshotEvent"] | components["schemas"]["QaSsePathChangedEvent"] | components["schemas"]["QaSseSourcesEvent"] | components["schemas"]["QaSseDeltaEvent"] | components["schemas"]["QaSseCompletedEvent"] | components["schemas"]["QaSseFailedEvent"] | components["schemas"]["QaSseQueryUsageUpdatedEvent"] | components["schemas"]["QaSseSessionDeletedEvent"] | components["schemas"]["QaSseSubscriptionClosedEvent"];
+        /** @enum {string} */
+        BudgetMode: "STUDENT_OR_TEACHER" | "ADMIN_EXEMPT";
+        /** @enum {string} */
+        AdminQuotaState: "UNSTARTED" | "ACTIVE" | "FIVE_HOUR_EXHAUSTED" | "SEVEN_DAY_EXHAUSTED" | "BOTH_EXHAUSTED" | "DEBT" | "EXEMPT";
+        AdminQuotaWindow: {
+            limit: number;
+            reservedCost: number;
+            settledCost: number;
+            remainingCost: number;
+            windowStartedAt: string | null;
+            windowEndsAt: string | null;
+            state: components["schemas"]["QuotaWindowState"];
+        };
+        QuotaRawUsage: {
+            inputTokens: number | null;
+            outputTokens: number | null;
+            totalTokens: number | null;
+            imageInputs: number | null;
+            embeddingTokens: number | null;
+            rerankQueries: number | null;
+            rerankDocuments: number | null;
+            attempts: number;
+            unknownUsageAttempts: number;
+        };
+        QuotaUsageByStage: {
+            stage: string;
+            attempts: number;
+            settledCost: number;
+            rawUsage: components["schemas"]["QuotaRawUsage"];
+        };
+        QuotaUsageByModel: {
+            modelId: string;
+            pricingVersion: string;
+            attempts: number;
+            settledCost: number;
+            rawUsage: components["schemas"]["QuotaRawUsage"];
+        };
+        LLMQuotaResetReceipt: {
+            /** Format: uuid */
+            resetId: string;
+            /** @enum {string} */
+            scope: "SELECTED" | "ALL";
+            affectedAccounts: number | null;
+            globalResetEpoch: number;
+            accountResetEpochs?: {
+                [key: string]: number;
+            };
+            /** Format: date-time */
+            effectiveAt: string;
+        };
+        AccountQuotaDetail: {
+            /** Format: uuid */
+            accountId: string;
+            quotaMode: components["schemas"]["BudgetMode"];
+            policyRevision: number;
+            globalResetEpoch: number;
+            accountResetEpoch: number;
+            rowVersion: number;
+            sevenDay: components["schemas"]["AdminQuotaWindow"];
+            fiveHour: components["schemas"]["AdminQuotaWindow"];
+            rawUsage: components["schemas"]["QuotaRawUsage"];
+            usageByStage: components["schemas"]["QuotaUsageByStage"][];
+            usageByModel: components["schemas"]["QuotaUsageByModel"][];
+            debtCost: number;
+            lastConsumedAt: string | null;
+            recentResets: components["schemas"]["LLMQuotaResetReceipt"][];
+        };
+        LLMQuotaPolicyView: {
+            revision: number;
+            /** @description Positive finite credits limit with at most six decimal places. */
+            sevenDayCostLimit: number;
+            /** @description Positive finite credits limit with at most six decimal places. */
+            fiveHourCostLimit: number;
+            /** @constant */
+            costUnit: "CREDIT";
+            pricingVersion: string;
+            globalResetEpoch: number;
+            /** Format: date-time */
+            updatedAt: string;
+            updatedBy: {
+                /** Format: uuid */
+                accountId: string;
+                displayName: string;
+            };
+            /** @description Policy source, for example BOOTSTRAP_ENV or ADMIN. */
+            source: string;
+        };
+        LLMQuotaPolicyUpdateRequest: {
+            sevenDayCostLimit: number;
+            fiveHourCostLimit: number;
+            pricingVersion: string;
+            expectedRevision: number;
+            reason: string;
+        };
+        LLMQuotaPolicyUpdateResult: {
+            policy: components["schemas"]["LLMQuotaPolicyView"];
+            globalResetEpoch: number;
+            /** Format: date-time */
+            effectiveAt: string;
+        };
+        LLMQuotaResetRequest: {
+            /** @constant */
+            scope: "SELECTED";
+            accountIds: string[];
+            expectedPolicyRevision: number;
+            reason: string;
+        } | {
+            /** @constant */
+            scope: "ALL";
+            expectedPolicyRevision: number;
+            reason: string;
+            /** @constant */
+            confirmation: "RESET_ALL_USERS";
+        };
+        AdminAccountQuotaSummary: {
+            quotaMode: components["schemas"]["BudgetMode"];
+            quotaState: components["schemas"]["AdminQuotaState"];
+            sevenDay: components["schemas"]["AdminQuotaWindow"];
+            fiveHour: components["schemas"]["AdminQuotaWindow"];
+            lastConsumedAt: string | null;
+        };
+        AttachmentView: {
+            /** Format: uuid */
+            attachmentId: string;
+            filename: string;
+            mediaType: string;
+            sizeBytes: number;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @enum {string} */
+            availability: "AVAILABLE" | "EXPIRED";
         };
     };
     responses: {
@@ -4017,7 +4811,7 @@ export interface components {
                 "application/json": components["schemas"]["ApiError"];
             };
         };
-        /** @description MODEL_BUDGET_EXCEEDED when either personal rolling quota window is exhausted (Retry-After is the exhausted window end; the later end when both are exhausted), or MODEL_BUDGET_CONCURRENCY_LIMITED when existing in-flight reservations fill a window. Only a signed-in student or teacher shared-cache miss owner is charged; blank, cached, paginated, admin, anonymous and system calls are exempt. Provider and Elasticsearch failures remain 500 COURSE_SEARCH_UNAVAILABLE. */
+        /** @description MODEL_BUDGET_EXCEEDED when either personal rolling quota window is exhausted (Retry-After is the exhausted window end; the later end when both are exhausted), or MODEL_BUDGET_CONCURRENCY_LIMITED when existing in-flight reservations fill a window. Search and QA share the same account ledger; authorized unsent or failed models never become a second charge. */
         ModelBudgetDenied: {
             headers: {
                 "X-Request-Id": components["headers"]["RequestId"];
@@ -4052,6 +4846,17 @@ export interface components {
         };
         /** @description Not found or not visible */
         NotFound: {
+            headers: {
+                "X-Request-Id": components["headers"]["RequestId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description ATTACHMENT_EXPIRED: the confirmed attachment is expired or missing. */
+        AttachmentExpired: {
             headers: {
                 "X-Request-Id": components["headers"]["RequestId"];
                 "Cache-Control": components["headers"]["NoStore"];
@@ -6893,7 +7698,11 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
-                sort?: components["parameters"]["Sort"];
+                /** @description Comma-separated field,direction. Fields: displayName, createdAt, accountId, lastActivityAt, sevenDayUsed, fiveHourUsed; accountId is always appended as a stable tie-breaker. */
+                sort?: string;
+                accountId?: string;
+                quotaState?: components["schemas"]["AdminQuotaState"];
+                hasActiveQuotaWindow?: boolean;
             };
             header?: never;
             path?: never;
@@ -8457,11 +9266,15 @@ export interface operations {
                             tokensOut: number;
                             totalTokens: number;
                             unknownUsage: number;
+                            cacheHitInputTokens?: number;
+                            authorizedUnsentCount?: number;
                         }[];
                         /** Format: date-time */
                         asOf: string;
                         /** @description Only days with matching facts; bucket bounds are clipped to the filter. */
                         daily?: components["schemas"]["AdminModelDailyUsage"][];
+                        cacheHitInputTokens?: number;
+                        authorizedUnsentCount?: number;
                     };
                 };
             };
@@ -8529,6 +9342,543 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listQaSessions: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaSessionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createQaSession: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QaCreateSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getQaSession: {
+        parameters: {
+            query?: {
+                answerVersionId?: string;
+            };
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    deleteQaSession: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted or already deleted */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Recovery-Operation-Id": string;
+                    "X-Recovery-Confirmation": "CONFIRMED" | "PENDING";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    acceptQaGeneration: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerationRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerationAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["ModelBudgetDenied"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    streamQaSessionEvents: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Last-Event-ID"?: string;
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent event stream. A snapshot event is sent first and on reconnect; business events carry monotonically increasing decimal ids. subscription_closed carries no id and no private payload. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    activateQaAnswer: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QaActivateAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    openQaCitation: {
+        parameters: {
+            query?: {
+                /** @description Client-generated visit id; omitted means the server generates one. Retries keep the id; different target with the same id conflicts. */
+                visitId?: string;
+            };
+            header?: never;
+            path: {
+                sessionId: string;
+                answerVersionId: string;
+                citationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized short-lived redirect. Follow Location; do not treat it as JSON. */
+            302: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    Location: string;
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    beginQaAttachmentUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QaAttachmentUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaAttachmentUploadTicket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    confirmQaAttachmentUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+                uploadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    openQaAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+                attachmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized short-lived redirect. Follow Location; do not treat it as JSON. */
+            302: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    Location: string;
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            410: components["responses"]["AttachmentExpired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    deleteQaUserMessage: {
+        parameters: {
+            query: {
+                expectedHistoryRevision: string;
+            };
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAdminAccountLlmQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountQuotaDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getLlmQuotaPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMQuotaPolicyView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateLlmQuotaPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LLMQuotaPolicyUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMQuotaPolicyUpdateResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    resetLlmQuota: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LLMQuotaResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMQuotaResetReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
             503: components["responses"]["Unavailable"];
         };
     };

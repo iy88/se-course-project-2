@@ -12,10 +12,15 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -55,6 +60,7 @@ public final class EmbeddingService {
     private final Clock clock;
     private final ModelBudgetPort budget;
     private final ExecutorService transport;
+    private final QaQueryDedup qaQueries;
 
     public EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
             ModelCallRepository calls, EmbeddingSettings settings, Clock clock) {
@@ -74,6 +80,12 @@ public final class EmbeddingService {
     EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
             ModelCallRepository calls, EmbeddingSettings settings, Clock clock, ModelBudgetPort budget,
             ExecutorService transport) {
+        this(model, admission, calls, settings, clock, budget, transport, new QaQueryDedup());
+    }
+
+    private EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
+            ModelCallRepository calls, EmbeddingSettings settings, Clock clock, ModelBudgetPort budget,
+            ExecutorService transport, QaQueryDedup qaQueries) {
         this.transport = Objects.requireNonNull(transport);
         this.model = Objects.requireNonNull(model);
         this.admission = Objects.requireNonNull(admission);
@@ -81,6 +93,7 @@ public final class EmbeddingService {
         this.settings = Objects.requireNonNull(settings);
         this.clock = Objects.requireNonNull(clock);
         this.budget = Objects.requireNonNull(budget);
+        this.qaQueries = Objects.requireNonNull(qaQueries);
     }
 
     public EmbeddingSettings settings() {
@@ -99,7 +112,7 @@ public final class EmbeddingService {
         if (!settings.provider().equals(target.provider()) || !settings.indexPrefix().equals(target.indexPrefix())) {
             throw new IllegalArgumentException("Embedding provider or namespace mismatch");
         }
-        return new EmbeddingService(model, admission, calls, target, clock, budget, transport);
+        return new EmbeddingService(model, admission, calls, target, clock, budget, transport, qaQueries);
     }
 
     /** Sends one provider request for the whole batch. A retry must use a new call ID. */
@@ -132,9 +145,75 @@ public final class EmbeddingService {
                 TextEmbeddingModel.TextType.DOCUMENT, texts, actor);
     }
 
+    /**
+     * Returns the query vector for one QA answer. It shares provider admission and account budget
+     * enforcement with I02 query embeddings, records the QA purpose with its answer association, and
+     * reuses a completed or in-flight query for the same answer and text instead of sending twice.
+     */
+    public float[] queryForQa(String text, UUID actorId, UUID answerVersionId) {
+        if (text == null || text.isBlank()) {
+            throw new IllegalArgumentException("Embedding text must not be blank");
+        }
+        if (actorId == null) {
+            throw new IllegalArgumentException("QA embedding actor is required");
+        }
+        if (answerVersionId == null) {
+            throw new IllegalArgumentException("QA embedding answer version is required");
+        }
+        QaQueryKey key = new QaQueryKey(settings.provider(), settings.model(), settings.dimensions(), actorId,
+                answerVersionId, text);
+        float[] cached = qaQueries.cached(key);
+        if (cached != null) {
+            return cached;
+        }
+        CompletableFuture<float[]> mine = new CompletableFuture<>();
+        CompletableFuture<float[]> running = qaQueries.start(key, mine);
+        if (running != null) {
+            return awaitQaQuery(running);
+        }
+        try {
+            Result result = send(UUID.randomUUID(), UUID.randomUUID(), null, null,
+                    ModelUsagePort.Purpose.QA_QUERY, TextEmbeddingModel.TextType.QUERY, List.of(text),
+                    ModelBudgetPort.Actor.account(actorId), answerVersionId);
+            float[] vector = result.vectors().getFirst();
+            qaQueries.store(key, vector);
+            mine.complete(vector.clone());
+            return vector.clone();
+        } catch (RuntimeException failure) {
+            mine.completeExceptionally(failure);
+            throw failure;
+        } catch (Error failure) {
+            mine.completeExceptionally(failure);
+            throw failure;
+        } finally {
+            qaQueries.finish(key, mine);
+        }
+    }
+
+    private static float[] awaitQaQuery(CompletableFuture<float[]> pending) {
+        try {
+            return pending.join().clone();
+        } catch (CompletionException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new EmbeddingUnavailable("EMBEDDING_QA_QUERY_UNAVAILABLE", cause);
+        }
+    }
+
     private Result send(UUID attemptId, UUID callId, UUID retryOfCallId, String requestKey,
             ModelUsagePort.Purpose purpose, TextEmbeddingModel.TextType textType, List<String> texts,
             ModelBudgetPort.Actor actor) {
+        return send(attemptId, callId, retryOfCallId, requestKey, purpose, textType, texts, actor, null);
+    }
+
+    private Result send(UUID attemptId, UUID callId, UUID retryOfCallId, String requestKey,
+            ModelUsagePort.Purpose purpose, TextEmbeddingModel.TextType textType, List<String> texts,
+            ModelBudgetPort.Actor actor, UUID answerVersionId) {
         if (texts.isEmpty()) {
             throw new IllegalArgumentException("Embedding batch must not be empty");
         }
@@ -160,7 +239,7 @@ public final class EmbeddingService {
         }
         var call = new ModelCall(callId, settings.provider(), settings.model(),
                 ModelUsagePort.Operation.EMBEDDING, purpose, startedAt, ModelUsagePort.Outcome.PREPARED, null,
-                texts.size(), null, null, null, null, null, null, retryOfCallId, requestKey);
+                texts.size(), null, null, null, null, null, null, retryOfCallId, requestKey, answerVersionId);
         var authorizationRequest = new ModelBudgetPort.AuthorizationRequest(callId, actor, settings.provider(),
                 settings.model(), ModelUsagePort.Operation.EMBEDDING, purpose, null, inputUnits, null, null,
                 allocated.permitId().toString(), allocated.expiresAt(), allocated.sendBefore());
@@ -378,6 +457,12 @@ public final class EmbeddingService {
                 phase = Phase.EXPIRED;
                 return DispatchResult.EXPIRED;
             }
+            try {
+                calls.confirmSent(callId, now);
+            } catch (RuntimeException unconfirmed) {
+                phase = Phase.EXPIRED;
+                return DispatchResult.EXPIRED;
+            }
             phase = Phase.DISPATCHED;
             return DispatchResult.DISPATCHED;
         }
@@ -397,12 +482,14 @@ public final class EmbeddingService {
                 preSendCode = code;
                 preSendRecorded = true;
                 try {
+                    Instant endedAt = clock.instant();
+                    long latency = Math.max(0, Duration.between(startedAt, endedAt).toMillis());
                     if (constrained) {
-                        calls.notSentWithRelease(callId, latency(startedAt), code, budget,
+                        calls.notSentWithRelease(callId, endedAt, latency, code, budget,
                                 new ModelBudgetPort.ReleaseBasis(
                                         ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE, proofRef, reason));
                     } else {
-                        calls.notSent(callId, latency(startedAt), code);
+                        calls.notSent(callId, endedAt, latency, code);
                     }
                 } finally {
                     releaseAdmission.run();
@@ -511,6 +598,42 @@ public final class EmbeddingService {
 
         private Long totalTokens() {
             return totalTokens;
+        }
+    }
+
+    private record QaQueryKey(String provider, String model, int dimensions, UUID actorId, UUID answerVersionId,
+            String text) { }
+
+    /** Bounded per-service deduplication for repeated QA queries of the same answer. */
+    private static final class QaQueryDedup {
+        private static final int MAX_COMPLETED = 512;
+        private final Map<QaQueryKey, float[]> completed = new LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<QaQueryKey, float[]> eldest) {
+                return size() > MAX_COMPLETED;
+            }
+        };
+        private final Map<QaQueryKey, CompletableFuture<float[]>> inFlight = new ConcurrentHashMap<>();
+
+        private float[] cached(QaQueryKey key) {
+            synchronized (completed) {
+                float[] vector = completed.get(key);
+                return vector == null ? null : vector.clone();
+            }
+        }
+
+        private CompletableFuture<float[]> start(QaQueryKey key, CompletableFuture<float[]> mine) {
+            return inFlight.putIfAbsent(key, mine);
+        }
+
+        private void store(QaQueryKey key, float[] vector) {
+            synchronized (completed) {
+                completed.put(key, vector.clone());
+            }
+        }
+
+        private void finish(QaQueryKey key, CompletableFuture<float[]> mine) {
+            inFlight.remove(key, mine);
         }
     }
 }

@@ -1,0 +1,118 @@
+package io.github.iy88.project2.contracts.course;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Internal evidence retrieval seam for QA. It reuses the I02 Elasticsearch BM25/kNN projection,
+ * verifies candidates against the active PostgreSQL scope and reads the authoritative text and
+ * locator from search_vector_snapshot. Course aggregate rankings and page caches are not evidence.
+ */
+public interface EvidenceSearchPort {
+    record Scope(UUID courseId, UUID sectionId, UUID materialVersionId) {
+        public static Scope all() {
+            return new Scope(null, null, null);
+        }
+    }
+
+    record Locator(String unitRef, Integer start, Integer end) {
+        public Locator {
+            if (start != null && start < 0) {
+                throw new IllegalArgumentException("A locator start must not be negative");
+            }
+            if (end != null && end < 0) {
+                throw new IllegalArgumentException("A locator end must not be negative");
+            }
+            if (start != null && end != null && end < start) {
+                throw new IllegalArgumentException("A locator end must not precede its start");
+            }
+        }
+    }
+
+    record MediaRef(UUID materialId, UUID materialVersionId, UUID materialFileId, UUID mediaId,
+            String mediaType, Locator locator) {
+        public MediaRef {
+            if (mediaId == null) {
+                throw new IllegalArgumentException("A media reference requires an image ID");
+            }
+            if (mediaType == null || mediaType.isBlank()) {
+                throw new IllegalArgumentException("A media reference requires a media type");
+            }
+        }
+    }
+
+    record Query(String text, float[] queryVector, Scope scope, int limit) {
+        public Query {
+            if (text == null || text.isBlank()) {
+                throw new IllegalArgumentException("An evidence query requires text");
+            }
+            if (queryVector == null || queryVector.length == 0) {
+                throw new IllegalArgumentException("An evidence query requires a query vector");
+            }
+            if (scope == null) {
+                throw new IllegalArgumentException("An evidence query requires a scope");
+            }
+            if (limit < 1 || limit > 100) {
+                throw new IllegalArgumentException("An evidence query limit must be between 1 and 100");
+            }
+            queryVector = queryVector.clone();
+        }
+
+        @Override
+        public float[] queryVector() {
+            return queryVector.clone();
+        }
+    }
+
+    record Evidence(String evidenceId, UUID materialId, UUID materialVersionId, UUID materialFileId,
+            String chunkKey, String scopeKey, String modelGeneration, long publicationEpoch,
+            long sourceRevision, Locator locator, String text, List<MediaRef> mediaRefs, int rank,
+            String title) {
+        public Evidence {
+            if (evidenceId == null || evidenceId.isBlank()) {
+                throw new IllegalArgumentException("An evidence ID is required");
+            }
+            if (materialId == null || materialVersionId == null) {
+                throw new IllegalArgumentException("Evidence requires its material version identity");
+            }
+            if (chunkKey == null || chunkKey.isBlank() || scopeKey == null || scopeKey.isBlank()) {
+                throw new IllegalArgumentException("Evidence requires its chunk and scope identity");
+            }
+            if (modelGeneration == null || modelGeneration.isBlank()) {
+                throw new IllegalArgumentException("Evidence requires its model generation");
+            }
+            if (locator == null || text == null) {
+                throw new IllegalArgumentException("Evidence requires its snapshot locator and text");
+            }
+            if (rank < 1) {
+                throw new IllegalArgumentException("Evidence rank starts at one");
+            }
+            mediaRefs = mediaRefs == null ? List.of() : List.copyOf(mediaRefs);
+            title = title == null ? "" : title;
+        }
+    }
+
+    /** Returns verified evidence for a query; failures throw {@link Unavailable} instead of empty. */
+    List<Evidence> search(Query query);
+
+    /** A dependency or consistency failure that must not be treated as an empty result. */
+    final class Unavailable extends RuntimeException {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+        private final String code;
+
+        public Unavailable(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        public Unavailable(String code, String message, Throwable cause) {
+            super(message, cause);
+            this.code = code;
+        }
+
+        public String code() {
+            return code;
+        }
+    }
+}

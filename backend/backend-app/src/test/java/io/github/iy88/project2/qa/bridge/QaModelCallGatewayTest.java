@@ -1,0 +1,290 @@
+package io.github.iy88.project2.qa.bridge;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.contracts.course.ModelCosting;
+import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider;
+import io.github.iy88.project2.model.QaModelCalls;
+import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.generation.GenerationStage;
+import io.github.iy88.project2.qa.generation.GenerationWorkContext;
+import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
+import io.github.iy88.project2.qa.rag.RagMessage;
+import io.github.iy88.project2.qa.rag.RagPipeline;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.Test;
+
+class QaModelCallGatewayTest {
+    private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+    private static final Instant DEADLINE = NOW.plusSeconds(30);
+
+    @Test
+    void rerankUsesRerankPurposeAndMapsProviderScoresToEvidenceIds() {
+        RecordingCalls calls = new RecordingCalls();
+        FakeProvider provider = new FakeProvider();
+        provider.rerankReply = new GenerationProvider.RerankResult("rr-1",
+                List.of(new GenerationProvider.RerankItem(1, 0.9),
+                        new GenerationProvider.RerankItem(0, 0.4)),
+                new GenerationProvider.Usage(120L, null, 120L, null));
+        QaGenerationBridgeSettings settings = settings();
+        QaModelCallGateway gateway = new QaModelCallGateway(provider, calls, settings);
+        GenerationWorkContext context = context();
+        List<RagPipeline.RerankCandidate> candidates = List.of(
+                new RagPipeline.RerankCandidate("e1", "Title 1", "First text"),
+                new RagPipeline.RerankCandidate("e2", "Title 2", "Second text"));
+
+        List<RagPipeline.RerankScore> scores = gateway.rerank(context, "query", candidates, DEADLINE);
+
+        assertThat(scores).containsExactly(new RagPipeline.RerankScore("e2", 0.9),
+                new RagPipeline.RerankScore("e1", 0.4));
+        assertThat(provider.rerankRequest.model()).isEqualTo("rerank-model");
+        assertThat(provider.rerankRequest.query()).isEqualTo("query");
+        assertThat(provider.rerankRequest.documents()).containsExactly("Title 1\nFirst text", "Title 2\nSecond text");
+        QaModelCalls.QaCall call = calls.calls.getFirst();
+        assertThat(call.provider()).isEqualTo("dashscope");
+        assertThat(call.model()).isEqualTo("rerank-model");
+        assertThat(call.operation()).isEqualTo(ModelUsagePort.Operation.RERANK);
+        assertThat(call.purpose()).isEqualTo(ModelUsagePort.Purpose.QA_RERANK);
+        assertThat(call.actor()).isEqualTo(ModelBudgetPort.Actor.account(context.actorId()));
+        assertThat(call.rates()).isEqualTo(ModelCosting.INPUT_ONLY);
+        assertThat(call.taskId()).isNull();
+        assertThat(call.answerVersionId()).isEqualTo(context.answerVersionId());
+        assertThat(call.executionEpoch()).isEqualTo(context.executionEpoch());
+        assertThat(call.deadline()).isEqualTo(DEADLINE);
+        assertThat(call.inputCount()).isEqualTo(2);
+        assertThat(call.estimatedTokens()).isPositive();
+    }
+
+    @Test
+    void generationConvertsMessagesToProviderAndStreamsDeltasInOrder() {
+        RecordingCalls calls = new RecordingCalls();
+        FakeProvider provider = new FakeProvider();
+        provider.deltas = List.of(
+                new GenerationProvider.GenerationDelta(GenerationProvider.DeltaKind.TEXT, "Hel"),
+                new GenerationProvider.GenerationDelta(GenerationProvider.DeltaKind.REASONING_SUMMARY, "think"),
+                new GenerationProvider.GenerationDelta(GenerationProvider.DeltaKind.TEXT, "lo"));
+        provider.generationReply = new GenerationProvider.GenerationResult("gen-1", "stop",
+                new GenerationProvider.Usage(100L, 50L, 150L, 10L), "Hello", "think");
+        QaModelCallGateway gateway = new QaModelCallGateway(provider, calls, settings());
+        GenerationWorkContext context = context();
+        UUID imageId = UUID.randomUUID();
+        List<RagMessage> messages = List.of(RagMessage.system("system"),
+                RagMessage.user("question", List.of(new RagMessage.ImagePart(imageId, null, null, null, null,
+                        "image/png", "p1", new byte[] {1, 2}))));
+        AtomicBoolean beforeCalled = new AtomicBoolean();
+        AtomicBoolean beforeObservedBeforeStream = new AtomicBoolean();
+        provider.beforeStreamCheck = () -> beforeObservedBeforeStream.set(beforeCalled.get());
+        List<GenerationProvider.GenerationDelta> deltas = new ArrayList<>();
+        long[] sealedBatch = new long[1];
+
+        GenerationProvider.GenerationResult result = gateway.generate(context, messages, 60L, DEADLINE,
+                () -> beforeCalled.set(true), deltas::add, reply -> {
+                    sealedBatch[0] = 4L;
+                    return 4L;
+                });
+
+        assertThat(result.text()).isEqualTo("Hello");
+        assertThat(beforeObservedBeforeStream).isTrue();
+        assertThat(deltas).hasSize(3);
+        assertThat(deltas.getFirst().text()).isEqualTo("Hel");
+        assertThat(deltas.getLast().text()).isEqualTo("lo");
+        assertThat(provider.generationRequest.model()).isEqualTo("general-model");
+        assertThat(provider.generationRequest.maxOutputTokens()).isEqualTo(200);
+        assertThat(provider.generationRequest.messages()).hasSize(2);
+        assertThat(provider.generationRequest.messages().getFirst().role())
+                .isEqualTo(GenerationProvider.Role.SYSTEM);
+        GenerationProvider.Message user = provider.generationRequest.messages().get(1);
+        assertThat(user.role()).isEqualTo(GenerationProvider.Role.USER);
+        assertThat(user.text()).isEqualTo("question");
+        assertThat(user.images()).hasSize(1);
+        assertThat(user.images().getFirst().mediaType()).isEqualTo("image/png");
+        assertThat(user.images().getFirst().data()).containsExactly(1, 2);
+        QaModelCalls.QaCall call = calls.calls.getFirst();
+        assertThat(call.operation()).isEqualTo(ModelUsagePort.Operation.GENERATION);
+        assertThat(call.purpose()).isEqualTo(ModelUsagePort.Purpose.QA_GENERATION);
+        assertThat(call.model()).isEqualTo("general-model");
+        assertThat(call.rates()).isEqualTo(ModelCosting.GENERATION);
+        assertThat(call.estimatedTokens()).isEqualTo(260L);
+        assertThat(calls.invocations.getFirst().callId()).isEqualTo(call.callId());
+        assertThat(sealedBatch[0]).isEqualTo(4L);
+        assertThat(calls.lastReply).isNotNull();
+        assertThat(calls.lastReply.receipt()).isNotNull();
+        assertThat(calls.lastReply.receipt().generationId()).isEqualTo(context.generationId());
+        assertThat(calls.lastReply.receipt().taskId()).isEqualTo(call.callId());
+        assertThat(calls.lastReply.receipt().attemptId()).isEqualTo(context.streamAttemptId());
+        assertThat(calls.lastReply.receipt().producerExecutionEpoch()).isEqualTo(1L);
+        assertThat(calls.lastReply.receipt().finalBatchNo()).isEqualTo(4L);
+    }
+
+    @Test
+    void providerFailurePreservesRetryClassificationAndUnknownIsNotRetryable() {
+        RecordingCalls calls = new RecordingCalls();
+        FakeProvider provider = new FakeProvider();
+        provider.rerankFailure = new GenerationProvider.CallFailure(false, false, true,
+                "RERANK_RATE_LIMITED", null, null, GenerationProvider.Usage.EMPTY, null);
+        QaModelCallGateway gateway = new QaModelCallGateway(provider, calls, settings());
+        List<RagPipeline.RerankCandidate> candidates = List.of(
+                new RagPipeline.RerankCandidate("e1", "Title", "Text"));
+
+        assertThatThrownBy(() -> gateway.rerank(context(), "query", candidates, DEADLINE))
+                .isInstanceOf(GenerationWorkFailure.class)
+                .satisfies(failure -> {
+                    GenerationWorkFailure workFailure = (GenerationWorkFailure) failure;
+                    assertThat(workFailure.failureCode()).isEqualTo("RERANK_RATE_LIMITED");
+                    assertThat(workFailure.retryable()).isTrue();
+                });
+
+        provider.rerankFailure = new GenerationProvider.CallFailure(true, true, true,
+                "RERANK_RESULT_UNKNOWN", null, null, GenerationProvider.Usage.EMPTY, null);
+        assertThatThrownBy(() -> gateway.rerank(context(), "query", candidates, DEADLINE))
+                .isInstanceOf(GenerationWorkFailure.class)
+                .satisfies(failure -> {
+                    GenerationWorkFailure workFailure = (GenerationWorkFailure) failure;
+                    assertThat(workFailure.failureCode()).isEqualTo("RERANK_RESULT_UNKNOWN");
+                    assertThat(workFailure.retryable()).isFalse();
+                });
+    }
+
+    @Test
+    void deltaCallbackFailureAbortsStreamAsWriteFailure() {
+        RecordingCalls calls = new RecordingCalls();
+        FakeProvider provider = new FakeProvider();
+        provider.deltas = List.of(new GenerationProvider.GenerationDelta(
+                GenerationProvider.DeltaKind.TEXT, "part"));
+        provider.generationReply = new GenerationProvider.GenerationResult("gen-1", "stop",
+                GenerationProvider.Usage.EMPTY, "part", "");
+        QaModelCallGateway gateway = new QaModelCallGateway(provider, calls, settings());
+
+        assertThatThrownBy(() -> gateway.generate(context(), List.of(RagMessage.user("q", List.of())), 10L,
+                DEADLINE, () -> { }, delta -> {
+                    throw new IllegalStateException("stream write failed");
+                }, reply -> 1L))
+                .isInstanceOf(GenerationWorkFailure.class)
+                .satisfies(failure -> {
+                    GenerationWorkFailure workFailure = (GenerationWorkFailure) failure;
+                    assertThat(workFailure.failureCode()).isEqualTo(QaGenerationWork.STREAM_WRITE_FAILED);
+                    assertThat(workFailure.retryable()).isFalse();
+                });
+    }
+
+    @Test
+    void budgetDenialCodeIsPreservedAndCallbackIsNeverInvoked() {
+        RecordingCalls calls = new RecordingCalls();
+        calls.forced = new QaModelCalls.CallResult(UUID.randomUUID(), QaModelCalls.CallState.BUDGET_DENIED,
+                ModelUsagePort.Outcome.PREPARED, false, false, null, ModelBudgetPort.Usage.EMPTY, null,
+                "MODEL_BUDGET_BUDGET_EXCEEDED", false, null, ModelBudgetPort.DenialReason.BUDGET_EXCEEDED);
+        calls.forcedOperation = ModelUsagePort.Operation.RERANK;
+        FakeProvider provider = new FakeProvider();
+        QaModelCallGateway gateway = new QaModelCallGateway(provider, calls, settings());
+        List<RagPipeline.RerankCandidate> candidates = List.of(
+                new RagPipeline.RerankCandidate("e1", "Title", "Text"));
+
+        assertThatThrownBy(() -> gateway.rerank(context(), "query", candidates, DEADLINE))
+                .isInstanceOf(GenerationWorkFailure.class)
+                .satisfies(failure -> {
+                    GenerationWorkFailure workFailure = (GenerationWorkFailure) failure;
+                    assertThat(workFailure.failureCode()).isEqualTo("MODEL_BUDGET_BUDGET_EXCEEDED");
+                    assertThat(workFailure.retryable()).isFalse();
+                });
+        assertThat(provider.rerankRequest).isNull();
+    }
+
+    private static QaGenerationBridgeSettings settings() {
+        return new QaGenerationBridgeSettings("general-model", "rerank-model",
+                new RagPipeline.ModelLimits(32000, 24000, 200), RagPipeline.Budget.defaults(),
+                "price-v1", 100L);
+    }
+
+    private static GenerationWorkContext context() {
+        return new GenerationWorkContext(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                AccessLevel.STUDENT, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                List.of(QaPorts.MessageRef.user(UUID.randomUUID())), GenerationStage.ACCEPTED, 0, 1, 1,
+                UUID.randomUUID(), 1L, 0L, NOW, NOW.plusSeconds(120), NOW.plusSeconds(60));
+    }
+
+    private static final class RecordingCalls implements QaModelCalls {
+        private final List<QaCall> calls = new ArrayList<>();
+        private final List<ProviderInvocation> invocations = new ArrayList<>();
+        private CallResult forced;
+        private ModelUsagePort.Operation forcedOperation;
+        private ProviderReply lastReply;
+
+        @Override
+        public CallResult call(QaCall call, ProviderCallback callback) {
+            calls.add(call);
+            if (forced != null && call.operation() == forcedOperation) {
+                return forced;
+            }
+            ProviderReply reply;
+            try {
+                ProviderInvocation invocation = new ProviderInvocation(call.callId(), call.taskId(),
+                        call.itemId(), call.answerVersionId(), call.provider(), call.model(), call.operation(),
+                        call.purpose(), NOW, call.deadline());
+                invocations.add(invocation);
+                reply = callback.invoke(invocation);
+            } catch (Exception failure) {
+                reply = ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN");
+            }
+            lastReply = reply;
+            if (reply.success()) {
+                return new CallResult(call.callId(), CallState.SUCCEEDED, ModelUsagePort.Outcome.SUCCEEDED,
+                        true, true, BigDecimal.ZERO, reply.usage(), reply.providerRequestId(), null, false,
+                        null, null);
+            }
+            CallState state = reply.unknownOutcome() ? CallState.UNKNOWN : CallState.FAILED;
+            ModelUsagePort.Outcome outcome = reply.unknownOutcome() ? ModelUsagePort.Outcome.UNKNOWN
+                    : ModelUsagePort.Outcome.FAILED;
+            return new CallResult(call.callId(), state, outcome, true, true, null, reply.usage(),
+                    reply.providerRequestId(), reply.errorCode(), reply.retryable(), null, null);
+        }
+
+        @Override
+        public int recoverExpired() {
+            return 0;
+        }
+    }
+
+    private static final class FakeProvider implements GenerationProvider {
+        private RerankRequest rerankRequest;
+        private RerankResult rerankReply;
+        private CallFailure rerankFailure;
+        private GenerationRequest generationRequest;
+        private GenerationResult generationReply;
+        private List<GenerationDelta> deltas = List.of();
+        private Runnable beforeStreamCheck = () -> { };
+
+        @Override
+        public String provider() {
+            return "dashscope";
+        }
+
+        @Override
+        public GenerationResult stream(GenerationRequest request, Consumer<GenerationDelta> onDelta) {
+            generationRequest = request;
+            beforeStreamCheck.run();
+            for (GenerationDelta delta : deltas) {
+                onDelta.accept(delta);
+            }
+            return generationReply;
+        }
+
+        @Override
+        public RerankResult rerank(RerankRequest request) {
+            rerankRequest = request;
+            if (rerankFailure != null) {
+                throw rerankFailure;
+            }
+            return rerankReply;
+        }
+    }
+}

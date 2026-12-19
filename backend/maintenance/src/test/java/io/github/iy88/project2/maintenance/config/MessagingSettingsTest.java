@@ -66,6 +66,32 @@ class MessagingSettingsTest {
         assertThrows(IllegalArgumentException.class, () -> MessagingSettings.load(unsafe, Map.of("RABBITMQ_ADMIN_USERNAME", "ignored"), "admin", "admin-secret"));
     }
 
+    @Test
+    void loadsQaShardCountWithDefaultAndRejectsInvalidValues() throws Exception {
+        String base = """
+                APP_ENV=dev
+                RABBITMQ_HOST=127.0.0.1
+                RABBITMQ_PORT=5672
+                RABBITMQ_MANAGEMENT_URL=http://127.0.0.1:15672
+                RABBITMQ_VHOST=/project2
+                RABBITMQ_PUBLISHER_USERNAME=publisher
+                RABBITMQ_PUBLISHER_PASSWORD=publisher-secret
+                RABBITMQ_CONSUMER_USERNAME=consumer
+                RABBITMQ_CONSUMER_PASSWORD=consumer-secret
+                """;
+        var defaulted = MessagingSettings.load(write(base), Map.of(), "admin", "admin-secret");
+        assertEquals(1, defaulted.qaShardCount());
+
+        var configured = MessagingSettings.load(write(base + "QA_MQ_SHARD_COUNT=4\n"),
+                Map.of(), "admin", "admin-secret");
+        assertEquals(4, configured.qaShardCount());
+
+        assertThrows(IllegalArgumentException.class, () -> MessagingSettings.load(
+                write(base + "QA_MQ_SHARD_COUNT=0\n"), Map.of(), "admin", "admin-secret"));
+        assertThrows(IllegalArgumentException.class, () -> MessagingSettings.load(
+                write(base + "QA_MQ_SHARD_COUNT=not-a-number\n"), Map.of(), "admin", "admin-secret"));
+    }
+
     private Path write(String content) throws Exception {
         var file = directory.resolve("messaging.env");
         Files.writeString(file, content);

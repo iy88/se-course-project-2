@@ -67,6 +67,27 @@ class RabbitMqProvisionerTest {
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.event.identity.changed.feedback.0",
                 "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.event/q/"
                         + "project2.event.identity.changed.feedback.0",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.qa.generation.0",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.qa.generation.0",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.qa.deadline.0",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.qa.deadline.0",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.model.query-embedding.0",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.model.query-embedding.0",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.model.rerank.0",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.model.rerank.0",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.model.generate.0",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.model.generate.0",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.model.completed.qa.0",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.model.completed.qa.0",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.event.qa.question-accepted.statistics.0",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.event/q/"
+                        + "project2.event.qa.question-accepted.statistics.0",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/publisher",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/consumer"),
                 requests.stream().map(request -> request.method() + " " + request.uri()).toList());
@@ -75,10 +96,10 @@ class RabbitMqProvisionerTest {
         assertEquals("{\"password\":\"publisher-secret\",\"tags\":\"\"}", requests.get(2).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^(project2\\\\.task|project2\\\\.event)$\",\"read\":\"^$\"}",
-                requests.get(29).body());
+                requests.get(43).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^$\",\"read\":\"^project2\\\\.(task|event|dead)\\\\..+$\"}",
-                requests.get(30).body());
+                requests.get(44).body());
         assertRequestBody(requests,
                 "/api/queues/%2Fproject2/project2.task.course.search",
                 "{\"durable\":true,\"auto_delete\":false,\"arguments\":{"
@@ -101,6 +122,45 @@ class RabbitMqProvisionerTest {
         assertRequestBody(requests,
                 "/api/bindings/%2Fproject2/e/project2.event/q/project2.event.identity.changed.feedback.0",
                 "{\"routing_key\":\"identity.changed.feedback.0\",\"arguments\":{}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.qa.generation.0",
+                "{\"routing_key\":\"qa.generation.0\",\"arguments\":{}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.qa.deadline.0",
+                "{\"routing_key\":\"qa.deadline.0\",\"arguments\":{}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.event/q/project2.event.qa.question-accepted.statistics.0",
+                "{\"routing_key\":\"qa.question-accepted.statistics.0\",\"arguments\":{}}");
+    }
+
+    @Test
+    void provisionsQaTopologyForEveryConfiguredShard() throws Exception {
+        var requests = new ArrayList<Request>();
+        var settings = new MessagingSettings("127.0.0.1", 5672, "/project2",
+                URI.create("http://127.0.0.1:15672"), "admin", "admin-secret",
+                "publisher", "publisher-secret", "consumer", "consumer-secret", 2);
+        var provisioner = new RabbitMqProvisioner(settings, (method, uri, authorization, body) -> {
+            requests.add(new Request(method, uri, authorization, body));
+            return new RabbitMqProvisioner.Response(method.equals("GET") ? 404 : 204);
+        });
+
+        provisioner.provision();
+
+        long qaQueues = requests.stream()
+                .filter(request -> request.method().equals("PUT"))
+                .filter(request -> request.uri().getPath().contains("/api/queues/"))
+                .filter(request -> request.uri().getPath().contains(".qa.generation.")
+                        || request.uri().getPath().contains(".qa.deadline.")
+                        || request.uri().getPath().contains(".model.")
+                        || request.uri().getPath().contains(".qa.question-accepted.statistics."))
+                .count();
+        assertEquals(14, qaQueues);
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.qa.generation.1",
+                "{\"routing_key\":\"qa.generation.1\",\"arguments\":{}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.event/q/project2.event.qa.question-accepted.statistics.1",
+                "{\"routing_key\":\"qa.question-accepted.statistics.1\",\"arguments\":{}}");
     }
 
     @Test
@@ -142,7 +202,7 @@ class RabbitMqProvisionerTest {
         assertEquals("/api/vhosts//project2", requests.getFirst().uri().getPath());
         org.junit.jupiter.api.Assertions.assertTrue(requests.stream()
                 .noneMatch(request -> request.uri().getPath().startsWith("/api/users/")));
-        assertEquals(28, requests.size());
+        assertEquals(42, requests.size());
     }
 
     @Test

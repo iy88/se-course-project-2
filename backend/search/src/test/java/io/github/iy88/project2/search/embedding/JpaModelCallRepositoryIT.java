@@ -4,10 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.contracts.course.ModelUsagePort.Outcome;
 import io.github.iy88.project2.contracts.course.ModelUsagePort.Purpose;
+import java.math.BigDecimal;
+import java.sql.PreparedStatement;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.hibernate.Session;
@@ -252,6 +257,83 @@ class JpaModelCallRepositoryIT {
         });
     }
 
+    @Test
+    void readsCacheAndSendFieldsAndCountsAuthorizedUnsentAttempts() {
+        withSession(session -> {
+            var repository = new JpaModelCallRepository(session);
+            var time = Instant.parse("2026-12-15T00:00:00Z");
+            var budget = new NoOpBudget();
+            var sentCall = new ModelCall(UUID.randomUUID(), "provider", "model",
+                    ModelUsagePort.Operation.GENERATION, Purpose.QA_GENERATION, time,
+                    Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null);
+            repository.prepareAuthorized(sentCall, authorizationRequest(sentCall.callId(), Purpose.QA_GENERATION,
+                    time), budget);
+            repository.confirmSent(sentCall.callId(), time.plusMillis(5));
+            repository.finish(sentCall.callId(), Outcome.SUCCEEDED, time.plusMillis(10), 10L, null,
+                    100L, 20L, 120L, 40L, "provider-request", null, new BigDecimal("0.000120"));
+
+            var unsent = new ModelCall(UUID.randomUUID(), "provider", "model",
+                    ModelUsagePort.Operation.EMBEDDING, Purpose.SEARCH_QUERY, time.plusSeconds(1),
+                    Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null);
+            repository.prepareAuthorized(unsent, authorizationRequest(unsent.callId(), Purpose.SEARCH_QUERY,
+                    time.plusSeconds(1)), budget);
+            repository.notSent(unsent.callId(), time.plusSeconds(1).plusMillis(2), 2L,
+                    "EMBEDDING_SEND_WINDOW_EXPIRED");
+            session.clear();
+
+            var filter = new ModelUsagePort.Filter(time, time.plusSeconds(2), null, null, null, null);
+            var usage = new ModelUsageService(repository);
+            var summary = usage.summarize(filter);
+            assertThat(summary.totals().sentCount()).isOne();
+            assertThat(summary.totals().cacheHitInputTokens()).isEqualTo(40L);
+            assertThat(summary.totals().authorizedUnsentCount()).isOne();
+            var qa = new ModelUsagePort.Filter(time, time.plusSeconds(2), null, Purpose.QA_GENERATION, null);
+            var attempt = usage.read(qa, 1, 20).items().getFirst();
+            assertThat(attempt.cacheHitInputTokens()).isEqualTo(40L);
+            assertThat(attempt.sent()).isTrue();
+            assertThat(attempt.sentAt()).isEqualTo(time.plusMillis(5));
+            assertThat(attempt.endedAt()).isEqualTo(time.plusMillis(10));
+        });
+    }
+
+    @Test
+    void recoveryOnlyTouchesExpiredI02EmbeddingAttempts() {
+        withSession(session -> {
+            var repository = new JpaModelCallRepository(session);
+            var budget = new NoOpBudget();
+            var time = Instant.parse("2026-12-15T01:00:00Z");
+            var i02 = new ModelCall(UUID.randomUUID(), "provider", "model",
+                    ModelUsagePort.Operation.EMBEDDING, Purpose.SEARCH_QUERY, time, Outcome.PREPARED,
+                    null, 1, null, null, null, null, null, null, null, null, null);
+            repository.prepareAuthorized(i02, authorizationRequest(i02.callId(), Purpose.SEARCH_QUERY, time),
+                    budget);
+            var qa = new ModelCall(UUID.randomUUID(), "provider", "model",
+                    ModelUsagePort.Operation.EMBEDDING, Purpose.QA_QUERY, time, Outcome.PREPARED,
+                    null, 1, null, null, null, null, null, null, null, null, null);
+            repository.prepareAuthorized(qa, authorizationRequest(qa.callId(), Purpose.QA_QUERY, time), budget);
+            update(session, "UPDATE public.model_attempt "
+                    + "SET send_before = clock_timestamp() - INTERVAL '61 seconds' WHERE call_id IN (?, ?)",
+                    i02.callId(), qa.callId());
+            session.clear();
+
+            repository.recoverExpiredReservations(budget);
+            session.clear();
+
+            var i02Row = row(session, i02.callId());
+            assertThat(i02Row.outcome()).isEqualTo("UNKNOWN");
+            assertThat(i02Row.errorCode()).isEqualTo("EMBEDDING_RECOVERY_UNKNOWN");
+            assertThat(i02Row.outboundState()).isEqualTo("AUTHORIZED");
+            assertThat(i02Row.sentAt()).isNull();
+            assertThat(i02Row.endedAt()).isNotNull();
+            var qaRow = row(session, qa.callId());
+            assertThat(qaRow.outcome()).isEqualTo("PREPARED");
+            assertThat(qaRow.errorCode()).isNull();
+            assertThat(qaRow.outboundState()).isEqualTo("AUTHORIZED");
+            assertThat(qaRow.endedAt()).isNull();
+            assertThat(budget.releases).containsExactly(i02.callId());
+        });
+    }
+
     private static ModelCall sent(JpaModelCallRepository repository, String provider, String model,
             ModelUsagePort.Operation operation, Purpose purpose, String startedAt, Outcome outcome, Long tokensIn,
             Long tokensOut, Long totalTokens, UUID retryOf) {
@@ -271,6 +353,67 @@ class JpaModelCallRepositoryIT {
         return new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.EMBEDDING,
                 Purpose.MATERIAL_INDEX, time, Outcome.PREPARED, null, 2, null, null, null, null, null, null, null,
                 requestKey);
+    }
+
+    private static ModelBudgetPort.AuthorizationRequest authorizationRequest(UUID callId, Purpose purpose,
+            Instant time) {
+        return new ModelBudgetPort.AuthorizationRequest(callId, ModelBudgetPort.Actor.account(
+                UUID.fromString("11111111-1111-4111-8111-111111111111")), "provider", "model",
+                ModelUsagePort.Operation.EMBEDDING, purpose, "price-v1", 1000L, null, null,
+                "permit-" + callId, time.plusSeconds(2), time.plusSeconds(1));
+    }
+
+    private static void update(Session session, String sql, UUID... ids) {
+        session.doWork(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                for (int index = 0; index < ids.length; index++) {
+                    statement.setObject(index + 1, ids[index]);
+                }
+                statement.executeUpdate();
+            }
+        });
+    }
+
+    private static AttemptState row(Session session, UUID callId) {
+        return session.doReturningWork(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT outcome, error_code, outbound_state, sent_at, ended_at "
+                    + "FROM public.model_attempt WHERE call_id = ?")) {
+                statement.setObject(1, callId);
+                try (var result = statement.executeQuery()) {
+                    if (!result.next()) {
+                        throw new IllegalStateException("Attempt not found: " + callId);
+                    }
+                    return new AttemptState(result.getString(1), result.getString(2), result.getString(3),
+                            result.getTimestamp(4) == null ? null : result.getTimestamp(4).toInstant(),
+                            result.getTimestamp(5) == null ? null : result.getTimestamp(5).toInstant());
+                }
+            }
+        });
+    }
+
+    private record AttemptState(String outcome, String errorCode, String outboundState, Instant sentAt,
+            Instant endedAt) { }
+
+    private static final class NoOpBudget implements ModelBudgetPort {
+        private final List<UUID> releases = new ArrayList<>();
+
+        @Override
+        public Decision authorize(AuthorizationRequest request) {
+            return new Authorized(new Authorization(request.attemptId(), BudgetMode.STUDENT_OR_TEACHER,
+                    false, request.actor().accountId(), "price-v1", UUID.randomUUID(), 1, 1, 1, null, null,
+                    BigDecimal.ZERO, request.sendBefore(), request.sendBefore()));
+        }
+
+        @Override
+        public UsageRecord settle(Settlement settlement) {
+            return null;
+        }
+
+        @Override
+        public void release(UUID attemptId, ReleaseBasis basis) {
+            releases.add(attemptId);
+        }
     }
 
     private static void withSession(SessionAction action) {

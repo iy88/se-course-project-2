@@ -3,7 +3,7 @@
   "info": {
     "title": "Project2 shared API",
     "version": "0.2.0",
-    "description": "Operations marked planned are delivery contracts, not deployed API availability. A-17 is internal; I02 does not expose LLM Q&A or quota management."
+    "description": "Operations marked planned are delivery contracts, not deployed API availability. A-17 is internal; I03 adds planned QA, quota, feedback and statistics extensions without changing I02 behavior."
   },
   "servers": [
     {
@@ -5743,8 +5743,8 @@
     "/admin/accounts": {
       "get": {
         "operationId": "listAdminAccounts",
-        "summary": "A-13 账号基础列表",
-        "description": "Account-only I01 projection. No quota fields, quota filters or quota/usage sorting.",
+        "summary": "A-13 账号列表（含额度摘要）",
+        "description": "Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker.",
         "security": [
           {
             "session": []
@@ -5787,7 +5787,35 @@
             "$ref": "#/components/parameters/PageSize"
           },
           {
-            "$ref": "#/components/parameters/Sort"
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string",
+              "pattern": "^(displayName|createdAt|accountId|lastActivityAt|sevenDayUsed|fiveHourUsed),(asc|desc)$"
+            },
+            "description": "Comma-separated field,direction. Fields: displayName, createdAt, accountId, lastActivityAt, sevenDayUsed, fiveHourUsed; accountId is always appended as a stable tie-breaker."
+          },
+          {
+            "in": "query",
+            "name": "accountId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "quotaState",
+            "schema": {
+              "$ref": "#/components/schemas/AdminQuotaState"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hasActiveQuotaWindow",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -5843,7 +5871,7 @@
       "get": {
         "operationId": "getAdminAccount",
         "summary": "A-14 账号基础详情",
-        "description": "Only current administrators may call this operation.",
+        "description": "Administrator only. Includes the base account identity fields and optional quotaSummary computed from the current policy and reset generation.",
         "security": [
           {
             "session": []
@@ -8947,6 +8975,14 @@
                           "unknownUsage": {
                             "type": "integer",
                             "minimum": 0
+                          },
+                          "cacheHitInputTokens": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "authorizedUnsentCount": {
+                            "type": "integer",
+                            "minimum": 0
                           }
                         },
                         "additionalProperties": false
@@ -8962,6 +8998,14 @@
                       "items": {
                         "$ref": "#/components/schemas/AdminModelDailyUsage"
                       }
+                    },
+                    "cacheHitInputTokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "authorizedUnsentCount": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   },
                   "additionalProperties": false
@@ -9132,6 +9176,1180 @@
           }
         },
         "x-iteration": "I02"
+      }
+    },
+    "/qa/sessions": {
+      "post": {
+        "operationId": "createQaSession",
+        "summary": "QA-01 create QA session",
+        "description": "Create an empty owned session for DIRECT, COURSE, SECTION or MATERIAL origin. Origin fields are validated by the source service and frozen on the session.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QaCreateSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "get": {
+        "operationId": "listQaSessions",
+        "summary": "QA-04 list owned QA sessions",
+        "description": "List the current account's non-deleted sessions that contain at least one question, ordered by lastActivityAt and sessionId descending.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaSessionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/qa/sessions/{sessionId}": {
+      "get": {
+        "operationId": "getQaSession",
+        "summary": "QA-05 read owned QA session snapshot",
+        "description": "Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "answerVersionId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteQaSession",
+        "summary": "QA-07 soft-delete owned QA session",
+        "description": "Soft-delete the current account's session. Active generation returns 409 GENERATION_IN_PROGRESS; repeated deletion is idempotent.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted or already deleted",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Recovery-Operation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "X-Recovery-Confirmation": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["CONFIRMED", "PENDING"]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/qa/sessions/{sessionId}/generations": {
+      "post": {
+        "operationId": "acceptQaGeneration",
+        "summary": "QA-02 accept QA generation",
+        "description": "Accept ASK, EDIT or REGENERATE as a discriminated request. The same session and requestId with the same payload is idempotent; a different payload returns REQUEST_ID_REUSED. Active generation conflicts return GENERATION_IN_PROGRESS.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerationAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "429": {
+            "$ref": "#/components/responses/ModelBudgetDenied"
+          }
+        }
+      }
+    },
+    "/qa/sessions/{sessionId}/events": {
+      "get": {
+        "operationId": "streamQaSessionEvents",
+        "summary": "QA-03 subscribe QA session SSE",
+        "description": "Read committed session stream events after Last-Event-ID, rechecking ownership and deletion watermark before each batch. Closing the connection does not cancel generation.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$",
+              "description": "Unsigned decimal integer encoded as a string."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent event stream. A snapshot event is sent first and on reconnect; business events carry monotonically increasing decimal ids. subscription_closed carries no id and no private payload.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "SSE frames with event/data fields and comment heartbeats. JSON data follows components.schemas.QaSseEvent."
+                }
+              }
+            },
+            "x-sse-event-schema": "QaSseEvent"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/qa/sessions/{sessionId}/active-answer": {
+      "put": {
+        "operationId": "activateQaAnswer",
+        "summary": "QA-06 activate QA answer path",
+        "description": "Select an owned completed or failed answer version as the active path. The expectedHistoryRevision guards against stale revisions.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QaActivateAnswerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/qa/sessions/{sessionId}/answers/{answerVersionId}/citations/{citationId}/open": {
+      "get": {
+        "operationId": "openQaCitation",
+        "summary": "QA-08 open QA citation",
+        "description": "Authorize the frozen citation against the current material version and file, commit one MATERIAL visit fact, then redirect to the authorized short-lived open location.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "answerVersionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "citationId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "visitId",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Client-generated visit id; omitted means the server generates one. Retries keep the id; different target with the same id conflicts."
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Authorized short-lived redirect. Follow Location; do not treat it as JSON.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/qa/sessions/{sessionId}/attachments/uploads": {
+      "post": {
+        "operationId": "beginQaAttachmentUpload",
+        "summary": "QA-10 issue QA attachment upload",
+        "description": "Issue a short-lived direct upload ticket for a temporary attachment bound to the owned session.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QaAttachmentUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaAttachmentUploadTicket"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/qa/sessions/{sessionId}/attachments/uploads/{uploadId}/confirm": {
+      "post": {
+        "operationId": "confirmQaAttachmentUpload",
+        "summary": "QA-11 confirm QA attachment upload",
+        "description": "Verify the stored object and return the confirmed attachment view. Retrying with the same upload returns the same attachment id.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "uploadId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/qa/sessions/{sessionId}/attachments/{attachmentId}/open": {
+      "get": {
+        "operationId": "openQaAttachment",
+        "summary": "QA-12 open QA attachment",
+        "description": "Redirect to a short-lived GET location for an owned confirmed attachment. Expired or missing confirmed objects return 410 ATTACHMENT_EXPIRED; storage outages return 503.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachmentId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Authorized short-lived redirect. Follow Location; do not treat it as JSON.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "410": {
+            "$ref": "#/components/responses/AttachmentExpired"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/qa/sessions/{sessionId}/messages/{messageId}": {
+      "delete": {
+        "operationId": "deleteQaUserMessage",
+        "summary": "QA-13 delete owned QA user message",
+        "description": "Soft-delete one owned user question version and all descendants. Replaying the same deletion returns the current snapshot without advancing historyRevision; assistant targets return 422.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "messageId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedHistoryRevision",
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$",
+              "description": "Unsigned decimal integer encoded as a string."
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/admin/accounts/{accountId}/llm-quota": {
+      "get": {
+        "operationId": "getAdminAccountLlmQuota",
+        "summary": "A-29 admin account quota detail",
+        "description": "Administrator read of one account's quota windows, raw and grouped usage, debt and recent resets from a consistent snapshot.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountQuotaDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/admin/llm-quota-policy": {
+      "get": {
+        "operationId": "getLlmQuotaPolicy",
+        "summary": "A-30 read LLM quota policy",
+        "description": "Administrator read of the singleton LLM quota policy and reset generation. Missing or uninitialized policy returns 503.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMQuotaPolicyView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateLlmQuotaPolicy",
+        "summary": "A-31 update LLM quota policy and reset globally",
+        "description": "Update the singleton policy limits and pricing version, increment its revision and global reset epoch, and record a policy reset. Same Idempotency-Key and payload replays the original result.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LLMQuotaPolicyUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMQuotaPolicyUpdateResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/admin/llm-quota-resets": {
+      "post": {
+        "operationId": "resetLlmQuota",
+        "summary": "A-32 reset selected or all account quotas",
+        "description": "Reset quotas for 1-100 selected accounts or all accounts. SELECTED advances each account reset epoch in accountId order; ALL requires confirmation RESET_ALL_USERS and advances only the global reset epoch.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LLMQuotaResetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMQuotaResetReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
       }
     }
   },
@@ -11424,11 +12642,7 @@
           },
           "stage": {
             "type": "string",
-            "enum": [
-              "pending",
-              "in_progress",
-              "replied"
-            ]
+            "enum": ["pending", "in_progress", "replied"]
           },
           "revision": {
             "type": "integer",
@@ -11436,12 +12650,7 @@
           },
           "targetType": {
             "type": "string",
-            "enum": [
-              "course",
-              "chapter",
-              "section",
-              "material"
-            ]
+            "enum": ["course", "chapter", "section", "material", "answer", "citation"]
           },
           "targetLabel": {
             "type": "string"
@@ -12189,6 +13398,10 @@
                 "materialVisits": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "questionCount": {
+                  "type": "integer",
+                  "minimum": 0
                 }
               },
               "required": [
@@ -12201,6 +13414,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "questionCount": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -12434,6 +13651,14 @@
             "minimum": 0
           },
           "unknownUsage": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cacheHitInputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "authorizedUnsentCount": {
             "type": "integer",
             "minimum": 0
           }
@@ -14537,6 +15762,16 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "quotaSummary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminAccountQuotaSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -16083,7 +17318,15 @@
       },
       "ModelCallPurpose": {
         "type": "string",
-        "enum": ["SEARCH_QUERY", "COURSE_INDEX", "MATERIAL_INDEX"]
+        "enum": [
+          "SEARCH_QUERY",
+          "COURSE_INDEX",
+          "MATERIAL_INDEX",
+          "QA_PLAN",
+          "QA_QUERY",
+          "QA_RERANK",
+          "QA_GENERATION"
+        ]
       },
       "ModelCallAttempt": {
         "type": "object",
@@ -16226,6 +17469,39 @@
                 "type": "null"
               }
             ]
+          },
+          "cacheHitInputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sentAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -16362,6 +17638,54 @@
               }
             },
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["targetType", "targetId", "type", "description"],
+            "properties": {
+              "targetType": {
+                "type": "string",
+                "const": "answer"
+              },
+              "targetId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "const": "answer_error"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["targetType", "targetId", "type", "description"],
+            "properties": {
+              "targetType": {
+                "type": "string",
+                "const": "citation"
+              },
+              "targetId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string",
+                "const": "citation_issue"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            },
+            "additionalProperties": false
           }
         ]
       },
@@ -16400,7 +17724,7 @@
           },
           "targetType": {
             "type": "string",
-            "enum": ["course", "chapter", "section", "material"]
+            "enum": ["course", "chapter", "section", "material", "answer", "citation"]
           },
           "assignee": {
             "anyOf": [
@@ -16579,7 +17903,7 @@
           },
           "targetType": {
             "type": "string",
-            "enum": ["course", "chapter", "section", "material"]
+            "enum": ["course", "chapter", "section", "material", "answer", "citation"]
           },
           "assignee": {
             "anyOf": [
@@ -16706,7 +18030,7 @@
               },
               "targetType": {
                 "type": "string",
-                "enum": ["course", "chapter", "section", "material"]
+                "enum": ["course", "chapter", "section", "material", "answer", "citation"]
               },
               "assignee": {
                 "anyOf": [
@@ -16794,14 +18118,7 @@
       },
       "FeedbackEvidence": {
         "type": "object",
-        "required": [
-          "versionId",
-          "targetType",
-          "targetId",
-          "label",
-          "fileId",
-          "relatedMaterials"
-        ],
+        "required": ["versionId", "targetType", "targetId", "label", "fileId", "relatedMaterials"],
         "properties": {
           "versionId": {
             "type": "string",
@@ -16833,6 +18150,2130 @@
             "items": {
               "$ref": "#/components/schemas/FeedbackRelatedMaterial"
             }
+          },
+          "questionVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answerVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "citationId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    ,
+      "QaOriginType": {
+        "type": "string",
+        "enum": ["DIRECT", "COURSE", "SECTION", "MATERIAL"]
+      },
+      "QaTitleSnapshots": {
+        "type": "object",
+        "properties": {
+          "courseTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sectionTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "materialTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaOrigin": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/QaOriginType"
+          },
+          "courseId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sectionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "materialVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "titleSnapshots": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaTitleSnapshots"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaPartKind": {
+        "type": "string",
+        "enum": ["REASONING_SUMMARY", "MATERIAL", "GENERAL", "NOTICE"]
+      },
+      "QaPartView": {
+        "type": "object",
+        "required": ["partId", "kind", "markdown", "citationIds"],
+        "properties": {
+          "partId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/QaPartKind"
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "citationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaUsageFieldStatus": {
+        "type": "string",
+        "enum": ["PENDING", "KNOWN", "PARTIAL", "UNKNOWN"]
+      },
+      "QueryTokenUsage": {
+        "type": "object",
+        "required": [
+          "inputTokens",
+          "outputTokens",
+          "cacheHitInputTokens",
+          "inputStatus",
+          "outputStatus",
+          "cacheHitStatus"
+        ],
+        "properties": {
+          "inputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cacheHitInputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputStatus": {
+            "$ref": "#/components/schemas/QaUsageFieldStatus"
+          },
+          "outputStatus": {
+            "$ref": "#/components/schemas/QaUsageFieldStatus"
+          },
+          "cacheHitStatus": {
+            "$ref": "#/components/schemas/QaUsageFieldStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaCountKind": {
+        "type": "string",
+        "enum": ["EXACT", "UPPER_BOUND", "UNAVAILABLE"]
+      },
+      "ContextUsage": {
+        "type": "object",
+        "required": [
+          "usedInputTokens",
+          "contextLimitTokens",
+          "effectiveInputLimitTokens",
+          "remainingInputTokens",
+          "maxOutputTokens",
+          "countKind"
+        ],
+        "properties": {
+          "usedInputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contextLimitTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effectiveInputLimitTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remainingInputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxOutputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "countKind": {
+            "$ref": "#/components/schemas/QaCountKind"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaUserMessage": {
+        "type": "object",
+        "required": ["messageId", "parentMessageId", "role", "text", "attachments", "createdAt"],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parentMessageId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "type": "string",
+            "const": "USER"
+          },
+          "text": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentView"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaAssistantStatus": {
+        "type": "string",
+        "enum": ["QUEUED", "RUNNING", "COMPLETED", "FAILED"]
+      },
+      "QaAssistantMessage": {
+        "type": "object",
+        "required": [
+          "messageId",
+          "parentMessageId",
+          "role",
+          "status",
+          "parts",
+          "queryTokenUsage",
+          "createdAt"
+        ],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parentMessageId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "type": "string",
+            "const": "ASSISTANT"
+          },
+          "status": {
+            "$ref": "#/components/schemas/QaAssistantStatus"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QaPartView"
+            }
+          },
+          "queryTokenUsage": {
+            "$ref": "#/components/schemas/QueryTokenUsage"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failureCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaMessage": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/QaUserMessage"
+          },
+          {
+            "$ref": "#/components/schemas/QaAssistantMessage"
+          }
+        ]
+      },
+      "QaActiveGeneration": {
+        "type": "object",
+        "required": ["answerVersionId", "state"],
+        "properties": {
+          "answerVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSiblingNavigation": {
+        "type": "object",
+        "required": ["messageId", "siblingIds", "selectedIndex"],
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "siblingIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "selectedIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "siblingAnswerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaLocatorView": {
+        "type": "object",
+        "required": ["unitRef"],
+        "properties": {
+          "unitRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CitationView": {
+        "type": "object",
+        "required": [
+          "citationId",
+          "answerVersionId",
+          "materialId",
+          "materialVersionId",
+          "materialFileId",
+          "titleSnapshot",
+          "fileNameSnapshot",
+          "locators",
+          "availability"
+        ],
+        "properties": {
+          "citationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "answerVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialFileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "titleSnapshot": {
+            "type": "string"
+          },
+          "fileNameSnapshot": {
+            "type": "string"
+          },
+          "courseTitleSnapshot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QaLocatorView"
+            }
+          },
+          "availability": {
+            "type": "string",
+            "enum": ["AVAILABLE", "UNAVAILABLE", "UNKNOWN"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SessionSnapshot": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "origin",
+          "historyRevision",
+          "throughSeq",
+          "tailAnswerVersionId",
+          "activeGeneration",
+          "archivedAt",
+          "archiveReason",
+          "messages",
+          "sourceSummaries",
+          "contextUsage",
+          "siblings"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/QaOrigin"
+          },
+          "historyRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "throughSeq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "tailAnswerVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activeGeneration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaActiveGeneration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "archivedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "archiveReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QaMessage"
+            }
+          },
+          "sourceSummaries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CitationView"
+            }
+          },
+          "contextUsage": {
+            "$ref": "#/components/schemas/ContextUsage"
+          },
+          "siblings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QaSiblingNavigation"
+            }
+          },
+          "recoveryOperationId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recoveryConfirmation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["CONFIRMED", "PENDING"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSessionListItem": {
+        "type": "object",
+        "required": ["sessionId", "title", "origin", "lastActivityAt"],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "origin": {
+            "$ref": "#/components/schemas/QaOrigin"
+          },
+          "lastActivityAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "activeGeneration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaActiveGeneration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "archivedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSessionPage": {
+        "type": "object",
+        "required": ["items", "page", "size", "total"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QaSessionListItem"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaCreateSessionRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["origin"],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "const": "DIRECT"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["origin", "courseId"],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "const": "COURSE"
+              },
+              "courseId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["origin", "courseId", "sectionId"],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "const": "SECTION"
+              },
+              "courseId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "sectionId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["origin", "materialVersionId"],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "const": "MATERIAL"
+              },
+              "materialVersionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "courseId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "QaAskBase": {
+        "type": "object",
+        "required": ["tailAnswerVersionId", "historyRevision"],
+        "properties": {
+          "tailAnswerVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "historyRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaGenerationSync": {
+        "type": "string",
+        "enum": ["CURRENT", "REFRESH_REQUIRED"]
+      },
+      "GenerationRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["requestId", "operation", "base"],
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "operation": {
+                "type": "string",
+                "const": "ASK"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "attachmentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1
+              },
+              "base": {
+                "$ref": "#/components/schemas/QaAskBase"
+              }
+            },
+            "anyOf": [
+              {
+                "required": ["text"]
+              },
+              {
+                "required": ["attachmentIds"]
+              }
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["requestId", "operation", "targetMessageId", "text"],
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "operation": {
+                "type": "string",
+                "const": "EDIT"
+              },
+              "targetMessageId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "attachmentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["requestId", "operation", "targetMessageId"],
+            "properties": {
+              "requestId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "operation": {
+                "type": "string",
+                "const": "REGENERATE"
+              },
+              "targetMessageId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "GenerationAccepted": {
+        "type": "object",
+        "required": [
+          "questionVersionId",
+          "answerVersionId",
+          "historyRevision",
+          "requestId",
+          "sync",
+          "streamUrl"
+        ],
+        "properties": {
+          "questionVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "answerVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "historyRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/QaGenerationSync"
+          },
+          "streamUrl": {
+            "type": "string",
+            "pattern": "^/api/v1/qa/sessions/[0-9a-fA-F-]{36}/events$"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaActivateAnswerRequest": {
+        "type": "object",
+        "required": ["answerVersionId", "expectedHistoryRevision"],
+        "properties": {
+          "answerVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedHistoryRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaAttachmentUploadRequest": {
+        "type": "object",
+        "required": ["requestId", "filename", "fileSpec"],
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "filename": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fileSpec": {
+            "type": "object",
+            "required": ["mediaType", "sizeBytes", "checksumAlgorithm", "checksum"],
+            "properties": {
+              "mediaType": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "checksumAlgorithm": {
+                "type": "string",
+                "minLength": 1
+              },
+              "checksum": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaAttachmentUploadTicket": {
+        "type": "object",
+        "required": ["uploadId", "putUrl", "requiredHeaders", "uploadExpiresAt"],
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "putUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "requiredHeaders": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "uploadExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReadOnlyEvidence": {
+        "type": "object",
+        "required": [
+          "contentAuthorized",
+          "evidenceCount",
+          "questionVersionId",
+          "answerVersionId",
+          "citationIds",
+          "questionText",
+          "answerText",
+          "citations"
+        ],
+        "properties": {
+          "contentAuthorized": {
+            "type": "boolean"
+          },
+          "evidenceCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "questionVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answerVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "citationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "questionText": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answerText": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CitationView"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseEventName": {
+        "type": "string",
+        "enum": [
+          "snapshot",
+          "path_changed",
+          "sources",
+          "delta",
+          "completed",
+          "failed",
+          "query_usage_updated",
+          "session_deleted",
+          "subscription_closed"
+        ]
+      },
+      "QaSseSnapshotEvent": {
+        "type": "object",
+        "required": ["id", "event", "data"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "event": {
+            "type": "string",
+            "const": "snapshot"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SessionSnapshot"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSsePathChangedEvent": {
+        "type": "object",
+        "required": ["id", "event", "data"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "event": {
+            "type": "string",
+            "const": "path_changed"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SessionSnapshot"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseSourcesData": {
+        "type": "object",
+        "required": [
+          "answerVersionId",
+          "basisChanged",
+          "addedVersionIds",
+          "removedVersionIds",
+          "sourceSummaries"
+        ],
+        "properties": {
+          "answerVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "basisChanged": {
+            "type": "boolean"
+          },
+          "addedVersionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "removedVersionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "sourceSummaries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CitationView"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseSourcesEvent": {
+        "type": "object",
+        "required": ["id", "event", "data"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "event": {
+            "type": "string",
+            "const": "sources"
+          },
+          "data": {
+            "$ref": "#/components/schemas/QaSseSourcesData"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseDeltaData": {
+        "type": "object",
+        "required": ["answerVersionId", "partId", "kind", "markdownAppend", "citationIds"],
+        "properties": {
+          "answerVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "partId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/QaPartKind"
+          },
+          "markdownAppend": {
+            "type": "string"
+          },
+          "citationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseDeltaEvent": {
+        "type": "object",
+        "required": ["id", "event", "data"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "event": {
+            "type": "string",
+            "const": "delta"
+          },
+          "data": {
+            "$ref": "#/components/schemas/QaSseDeltaData"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseCompletedData": {
+        "type": "object",
+        "required": ["answerVersionId", "state", "historyRevision", "finalCitations"],
+        "properties": {
+          "answerVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "const": "COMPLETED"
+          },
+          "historyRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "finalCitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CitationView"
+            }
+          },
+          "queryTokenUsage": {
+            "$ref": "#/components/schemas/QueryTokenUsage"
+          },
+          "contextUsage": {
+            "$ref": "#/components/schemas/ContextUsage"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseCompletedEvent": {
+        "type": "object",
+        "required": ["id", "event", "data"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "event": {
+            "type": "string",
+            "const": "completed"
+          },
+          "data": {
+            "$ref": "#/components/schemas/QaSseCompletedData"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseFailedData": {
+        "type": "object",
+        "required": [
+          "answerVersionId",
+          "state",
+          "historyRevision",
+          "finalCitations",
+          "code",
+          "message",
+          "retryable"
+        ],
+        "properties": {
+          "answerVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "const": "FAILED"
+          },
+          "historyRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "finalCitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CitationView"
+            }
+          },
+          "queryTokenUsage": {
+            "$ref": "#/components/schemas/QueryTokenUsage"
+          },
+          "contextUsage": {
+            "$ref": "#/components/schemas/ContextUsage"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseFailedEvent": {
+        "type": "object",
+        "required": ["id", "event", "data"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "event": {
+            "type": "string",
+            "const": "failed"
+          },
+          "data": {
+            "$ref": "#/components/schemas/QaSseFailedData"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseQueryUsageUpdatedData": {
+        "type": "object",
+        "required": ["answerVersionId", "queryTokenUsage"],
+        "properties": {
+          "answerVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "queryTokenUsage": {
+            "$ref": "#/components/schemas/QueryTokenUsage"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseQueryUsageUpdatedEvent": {
+        "type": "object",
+        "required": ["id", "event", "data"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "event": {
+            "type": "string",
+            "const": "query_usage_updated"
+          },
+          "data": {
+            "$ref": "#/components/schemas/QaSseQueryUsageUpdatedData"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseSessionDeletedData": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseSessionDeletedEvent": {
+        "type": "object",
+        "required": ["id", "event", "data"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "event": {
+            "type": "string",
+            "const": "session_deleted"
+          },
+          "data": {
+            "$ref": "#/components/schemas/QaSseSessionDeletedData"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseSubscriptionClosedEvent": {
+        "type": "object",
+        "required": ["event", "data"],
+        "properties": {
+          "event": {
+            "type": "string",
+            "const": "subscription_closed"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseEvent": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/QaSseSnapshotEvent"
+          },
+          {
+            "$ref": "#/components/schemas/QaSsePathChangedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/QaSseSourcesEvent"
+          },
+          {
+            "$ref": "#/components/schemas/QaSseDeltaEvent"
+          },
+          {
+            "$ref": "#/components/schemas/QaSseCompletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/QaSseFailedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/QaSseQueryUsageUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/QaSseSessionDeletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/QaSseSubscriptionClosedEvent"
+          }
+        ]
+      },
+      "BudgetMode": {
+        "type": "string",
+        "enum": ["STUDENT_OR_TEACHER", "ADMIN_EXEMPT"]
+      },
+      "AdminQuotaState": {
+        "type": "string",
+        "enum": [
+          "UNSTARTED",
+          "ACTIVE",
+          "FIVE_HOUR_EXHAUSTED",
+          "SEVEN_DAY_EXHAUSTED",
+          "BOTH_EXHAUSTED",
+          "DEBT",
+          "EXEMPT"
+        ]
+      },
+      "AdminQuotaWindow": {
+        "type": "object",
+        "required": [
+          "limit",
+          "reservedCost",
+          "settledCost",
+          "remainingCost",
+          "windowStartedAt",
+          "windowEndsAt",
+          "state"
+        ],
+        "properties": {
+          "limit": {
+            "type": "number",
+            "minimum": 0
+          },
+          "reservedCost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "settledCost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "remainingCost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "windowStartedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "windowEndsAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/QuotaWindowState"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QuotaRawUsage": {
+        "type": "object",
+        "required": [
+          "inputTokens",
+          "outputTokens",
+          "totalTokens",
+          "imageInputs",
+          "embeddingTokens",
+          "rerankQueries",
+          "rerankDocuments",
+          "attempts",
+          "unknownUsageAttempts"
+        ],
+        "properties": {
+          "inputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imageInputs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "embeddingTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rerankQueries": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rerankDocuments": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknownUsageAttempts": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "QuotaUsageByStage": {
+        "type": "object",
+        "required": ["stage", "attempts", "settledCost", "rawUsage"],
+        "properties": {
+          "stage": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "settledCost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "rawUsage": {
+            "$ref": "#/components/schemas/QuotaRawUsage"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QuotaUsageByModel": {
+        "type": "object",
+        "required": ["modelId", "pricingVersion", "attempts", "settledCost", "rawUsage"],
+        "properties": {
+          "modelId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pricingVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "settledCost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "rawUsage": {
+            "$ref": "#/components/schemas/QuotaRawUsage"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LLMQuotaResetReceipt": {
+        "type": "object",
+        "required": ["resetId", "scope", "affectedAccounts", "globalResetEpoch", "effectiveAt"],
+        "properties": {
+          "resetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["SELECTED", "ALL"]
+          },
+          "affectedAccounts": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "globalResetEpoch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "accountResetEpochs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AccountQuotaDetail": {
+        "type": "object",
+        "required": [
+          "accountId",
+          "quotaMode",
+          "policyRevision",
+          "globalResetEpoch",
+          "accountResetEpoch",
+          "rowVersion",
+          "sevenDay",
+          "fiveHour",
+          "rawUsage",
+          "usageByStage",
+          "usageByModel",
+          "debtCost",
+          "lastConsumedAt",
+          "recentResets"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quotaMode": {
+            "$ref": "#/components/schemas/BudgetMode"
+          },
+          "policyRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "globalResetEpoch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "accountResetEpoch": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rowVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sevenDay": {
+            "$ref": "#/components/schemas/AdminQuotaWindow"
+          },
+          "fiveHour": {
+            "$ref": "#/components/schemas/AdminQuotaWindow"
+          },
+          "rawUsage": {
+            "$ref": "#/components/schemas/QuotaRawUsage"
+          },
+          "usageByStage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaUsageByStage"
+            }
+          },
+          "usageByModel": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaUsageByModel"
+            }
+          },
+          "debtCost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "lastConsumedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recentResets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LLMQuotaResetReceipt"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "LLMQuotaPolicyView": {
+        "type": "object",
+        "required": [
+          "revision",
+          "sevenDayCostLimit",
+          "fiveHourCostLimit",
+          "costUnit",
+          "pricingVersion",
+          "globalResetEpoch",
+          "updatedAt",
+          "updatedBy",
+          "source"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sevenDayCostLimit": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Positive finite credits limit with at most six decimal places."
+          },
+          "fiveHourCostLimit": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Positive finite credits limit with at most six decimal places."
+          },
+          "costUnit": {
+            "type": "string",
+            "const": "CREDIT"
+          },
+          "pricingVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "globalResetEpoch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedBy": {
+            "type": "object",
+            "required": ["accountId", "displayName"],
+            "properties": {
+              "accountId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "displayName": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Policy source, for example BOOTSTRAP_ENV or ADMIN."
+          }
+        },
+        "additionalProperties": false
+      },
+      "LLMQuotaPolicyUpdateRequest": {
+        "type": "object",
+        "required": [
+          "sevenDayCostLimit",
+          "fiveHourCostLimit",
+          "pricingVersion",
+          "expectedRevision",
+          "reason"
+        ],
+        "properties": {
+          "sevenDayCostLimit": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "fiveHourCostLimit": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "pricingVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "LLMQuotaPolicyUpdateResult": {
+        "type": "object",
+        "required": ["policy", "globalResetEpoch", "effectiveAt"],
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/LLMQuotaPolicyView"
+          },
+          "globalResetEpoch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LLMQuotaResetRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["scope", "accountIds", "expectedPolicyRevision", "reason"],
+            "properties": {
+              "scope": {
+                "type": "string",
+                "const": "SELECTED"
+              },
+              "accountIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 100,
+                "uniqueItems": true
+              },
+              "expectedPolicyRevision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["scope", "expectedPolicyRevision", "reason", "confirmation"],
+            "properties": {
+              "scope": {
+                "type": "string",
+                "const": "ALL"
+              },
+              "expectedPolicyRevision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "confirmation": {
+                "type": "string",
+                "const": "RESET_ALL_USERS"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "AdminAccountQuotaSummary": {
+        "type": "object",
+        "required": ["quotaMode", "quotaState", "sevenDay", "fiveHour", "lastConsumedAt"],
+        "properties": {
+          "quotaMode": {
+            "$ref": "#/components/schemas/BudgetMode"
+          },
+          "quotaState": {
+            "$ref": "#/components/schemas/AdminQuotaState"
+          },
+          "sevenDay": {
+            "$ref": "#/components/schemas/AdminQuotaWindow"
+          },
+          "fiveHour": {
+            "$ref": "#/components/schemas/AdminQuotaWindow"
+          },
+          "lastConsumedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "AttachmentView": {
+        "type": "object",
+        "required": [
+          "attachmentId",
+          "filename",
+          "mediaType",
+          "sizeBytes",
+          "expiresAt",
+          "availability"
+        ],
+        "properties": {
+          "attachmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "filename": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mediaType": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "availability": {
+            "type": "string",
+            "enum": ["AVAILABLE", "EXPIRED"]
           }
         },
         "additionalProperties": false
@@ -16933,7 +20374,7 @@
         }
       },
       "ModelBudgetDenied": {
-        "description": "MODEL_BUDGET_EXCEEDED when either personal rolling quota window is exhausted (Retry-After is the exhausted window end; the later end when both are exhausted), or MODEL_BUDGET_CONCURRENCY_LIMITED when existing in-flight reservations fill a window. Only a signed-in student or teacher shared-cache miss owner is charged; blank, cached, paginated, admin, anonymous and system calls are exempt. Provider and Elasticsearch failures remain 500 COURSE_SEARCH_UNAVAILABLE.",
+        "description": "MODEL_BUDGET_EXCEEDED when either personal rolling quota window is exhausted (Retry-After is the exhausted window end; the later end when both are exhausted), or MODEL_BUDGET_CONCURRENCY_LIMITED when existing in-flight reservations fill a window. Search and QA share the same account ledger; authorized unsent or failed models never become a second charge.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -16988,6 +20429,24 @@
       },
       "NotFound": {
         "description": "Not found or not visible",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "AttachmentExpired": {
+        "description": "ATTACHMENT_EXPIRED: the confirmed attachment is expired or missing.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"

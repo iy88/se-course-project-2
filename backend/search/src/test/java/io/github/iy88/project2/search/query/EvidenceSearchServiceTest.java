@@ -1,0 +1,207 @@
+package io.github.iy88.project2.search.query;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.search.SearchProjection;
+import io.github.iy88.project2.search.evidence.EvidenceSnapshotStore;
+import io.github.iy88.project2.search.index.ActiveScopeReader;
+import io.github.iy88.project2.search.index.GenerationReader;
+import io.github.iy88.project2.search.index.IndexExecutionStore;
+import io.github.iy88.project2.search.index.IndexGeneration;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+class EvidenceSearchServiceTest {
+    private static final UUID COURSE = UUID.fromString("20000000-0000-4000-8000-000000000001");
+    private static final UUID CONTENT = UUID.fromString("20000000-0000-4000-8000-000000000002");
+    private static final UUID SECTION = UUID.fromString("20000000-0000-4000-8000-000000000003");
+    private static final UUID MATERIAL = UUID.fromString("20000000-0000-4000-8000-000000000004");
+    private static final UUID VERSION = UUID.fromString("20000000-0000-4000-8000-000000000005");
+    private static final UUID FILE = UUID.fromString("20000000-0000-4000-8000-000000000006");
+    private static final String GENERATION = "gen-1";
+    private static final String SCOPE = "scope-m";
+    private CoursePorts courses;
+    private MaterialPorts materials;
+    private SearchProjection projection;
+    private GenerationReader generations;
+    private ActiveScopeReader scopes;
+    private EvidenceSnapshotStore snapshots;
+    private EvidenceSearchService service;
+    private final CoursePorts.ActiveCourse activeCourse = new CoursePorts.ActiveCourse(COURSE, CONTENT, 1L,
+            Instant.parse("2026-12-01T00:00:00Z"), null, List.of());
+    private final MaterialPorts.ActiveMaterial activeMaterial = new MaterialPorts.ActiveMaterial(MATERIAL,
+            VERSION, 3L, 2L, "fingerprint", "资料标题");
+    private final IndexExecutionStore.ActiveScope activeScope = new IndexExecutionStore.ActiveScope(VERSION,
+            2L, 1L, GENERATION, 3, SCOPE);
+
+    @BeforeEach
+    void setUp() {
+        courses = mock(CoursePorts.class);
+        materials = mock(MaterialPorts.class);
+        projection = mock(SearchProjection.class);
+        generations = mock(GenerationReader.class);
+        snapshots = mock(EvidenceSnapshotStore.class);
+        when(courses.browse(any(CoursePorts.BrowseFilter.class))).thenReturn(new CoursePorts.BrowsePage(
+                List.of(new CoursePorts.BrowseCourse(activeCourse, "课程", "简介", null)), null));
+        when(courses.activeProjection(List.of(COURSE), List.of())).thenReturn(
+                new CoursePorts.ActiveProjection(List.of(activeCourse),
+                        List.of(new CoursePorts.Binding(UUID.randomUUID(),
+                                new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL)),
+                        List.of(), List.of()));
+        when(materials.activeProjection(List.of(MATERIAL))).thenReturn(List.of(activeMaterial));
+        when(generations.active()).thenReturn(Optional.of(new IndexGeneration(GENERATION, "embed-model", 3,
+                "idx", "ACTIVE")));
+        scopes = new ActiveScopeReader() {
+            @Override
+            public Map<UUID, IndexExecutionStore.ActiveScope> activeScopeDetails(PublicationPort.Kind kind,
+                    Collection<UUID> subjectIds) {
+                return Map.of(MATERIAL, activeScope);
+            }
+
+            @Override
+            public Map<UUID, IndexExecutionStore.ActiveScope> verifiedScopes(PublicationPort.Kind kind,
+                    Map<UUID, ExpectedScope> expected) {
+                return Map.of(MATERIAL, activeScope);
+            }
+        };
+        service = new EvidenceSearchService(courses, materials, projection, generations, scopes, snapshots);
+    }
+
+    @Test
+    void returnsVerifiedPgSnapshotTextAndLocatorInsteadOfProjectionBody() {
+        SearchProjection.Hit keyword = hit("doc-1", "chunk-1", "ES BODY", 1.0);
+        SearchProjection.Hit semantic = hit("doc-2", "chunk-2", "OTHER ES BODY", 0.9);
+        when(projection.bm25(eq("idx"), any(SearchProjection.Query.class))).thenReturn(List.of(keyword));
+        when(projection.knn(eq("idx"), any(SearchProjection.Query.class))).thenReturn(List.of(keyword, semantic));
+        EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator("p=3", 0, 8);
+        EvidenceSnapshotStore.Row first = new EvidenceSnapshotStore.Row(MATERIAL, VERSION, FILE, 3L,
+                "chunk-1", "快照标题", "PG 正文一", locator, List.of());
+        EvidenceSnapshotStore.Row second = new EvidenceSnapshotStore.Row(MATERIAL, VERSION, FILE, 3L,
+                "chunk-2", "快照标题二", "PG 正文二", locator, List.of());
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenReturn(Optional.of(first));
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-2"))
+                .thenReturn(Optional.of(second));
+
+        List<EvidenceSearchPort.Evidence> result = service.search(new EvidenceSearchPort.Query("问题",
+                new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10));
+
+        assertThat(result).hasSize(2);
+        assertThat(result).allSatisfy(evidence -> {
+            assertThat(evidence.modelGeneration()).isEqualTo(GENERATION);
+            assertThat(evidence.scopeKey()).isEqualTo(SCOPE);
+            assertThat(evidence.publicationEpoch()).isEqualTo(2L);
+            assertThat(evidence.sourceRevision()).isEqualTo(3L);
+            assertThat(evidence.materialFileId()).isEqualTo(FILE);
+        });
+        assertThat(result).extracting(EvidenceSearchPort.Evidence::text)
+                .containsExactlyInAnyOrder("PG 正文一", "PG 正文二");
+        assertThat(result).extracting(EvidenceSearchPort.Evidence::rank).containsExactly(1, 2);
+        assertThat(result.getFirst().locator().unitRef()).isEqualTo("p=3");
+
+        ArgumentCaptor<SearchProjection.Query> captured = ArgumentCaptor.forClass(
+                SearchProjection.Query.class);
+        verify(projection).bm25(eq("idx"), captured.capture());
+        assertThat(captured.getValue().documentKinds()).isEqualTo(Set.of("MATERIAL"));
+        assertThat(captured.getValue().scopes()).containsExactly(SCOPE);
+        assertThat(captured.getValue().modelGeneration()).isEqualTo(GENERATION);
+    }
+
+    @Test
+    void failsClosedWhenVerifiedProjectionHitHasNoPostgresSnapshot() {
+        when(projection.bm25(eq("idx"), any(SearchProjection.Query.class)))
+                .thenReturn(List.of(hit("doc-1", "chunk-1", "ES BODY", 1.0)));
+        when(projection.knn(eq("idx"), any(SearchProjection.Query.class))).thenReturn(List.of());
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
+                new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class)
+                .hasMessageContaining("snapshot");
+    }
+
+    @Test
+    void failsClosedWhenEligibleMaterialHasNoVerifiedScope() {
+        scopes = new ActiveScopeReader() {
+            @Override
+            public Map<UUID, IndexExecutionStore.ActiveScope> activeScopeDetails(PublicationPort.Kind kind,
+                    Collection<UUID> subjectIds) {
+                return Map.of();
+            }
+
+            @Override
+            public Map<UUID, IndexExecutionStore.ActiveScope> verifiedScopes(PublicationPort.Kind kind,
+                    Map<UUID, ExpectedScope> expected) {
+                return Map.of();
+            }
+        };
+        service = new EvidenceSearchService(courses, materials, projection, generations, scopes, snapshots);
+        assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
+                new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class)
+                .hasMessageContaining("scope");
+    }
+
+    @Test
+    void unfilteredSectionWithoutBindingsReturnsEmptyNotSyntheticEvidence() {
+        List<EvidenceSearchPort.Evidence> result = service.search(new EvidenceSearchPort.Query("问题",
+                new float[] {1f, 0f, 0f},
+                new EvidenceSearchPort.Scope(COURSE, UUID.randomUUID(), null), 10));
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void explicitMaterialVersionMustStillBeActive() {
+        assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
+                new float[] {1f, 0f, 0f},
+                new EvidenceSearchPort.Scope(null, null, UUID.randomUUID()), 10)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class)
+                .hasMessageContaining("eligible");
+    }
+
+    @Test
+    void rejectsSnapshotIdentityMismatch() {
+        when(projection.bm25(eq("idx"), any(SearchProjection.Query.class)))
+                .thenReturn(List.of(hit("doc-1", "chunk-1", "ES BODY", 1.0)));
+        when(projection.knn(eq("idx"), any(SearchProjection.Query.class))).thenReturn(List.of());
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenReturn(Optional.of(new EvidenceSnapshotStore.Row(MATERIAL, UUID.randomUUID(), FILE, 3L,
+                        "chunk-1", "t", "body", new EvidenceSearchPort.Locator("p=1", 0, 1), List.of())));
+        assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
+                new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class)
+                .hasMessageContaining("snapshot");
+    }
+
+    @Test
+    void projectionFailureFailsClosed() {
+        when(projection.bm25(eq("idx"), any(SearchProjection.Query.class)))
+                .thenThrow(new IllegalStateException("es down"));
+        assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
+                new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class);
+    }
+
+    private static SearchProjection.Hit hit(String documentId, String chunkId, String body, double score) {
+        return new SearchProjection.Hit(documentId, chunkId, "MATERIAL", null, null, null,
+                MATERIAL.toString(), VERSION.toString(), "投影标题", body, "", "MATERIAL", "file:locator", score);
+    }
+}
