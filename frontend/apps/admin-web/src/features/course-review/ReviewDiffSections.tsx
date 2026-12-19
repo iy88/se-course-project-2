@@ -1,6 +1,8 @@
+import { NavigationIcon } from "@project2/ui/shell";
+import type { ReactNode } from "react";
 import { CourseMarkdown } from "@project2/ui/course-markdown";
 import type { FrozenCourseReviewDetails } from "./api";
-import type { LineDiffRow, ReviewDiff, SectionDiff } from "./courseDiff";
+import type { LineDiffRow, ReviewDiff, SectionDiff, SummaryChange } from "./courseDiff";
 
 const sectionKindLabels: Record<SectionDiff["kind"], string> = {
   ADDED: "新增",
@@ -9,7 +11,7 @@ const sectionKindLabels: Record<SectionDiff["kind"], string> = {
   UNCHANGED: "无变化",
 };
 
-function DiffGroup({ title, items }: { title: string; items: string[] }) {
+function DiffGroup({ title, items }: { title: string; items: ReactNode[] }) {
   return (
     <div className="diff-group">
       <h4>{title}</h4>
@@ -23,6 +25,62 @@ function DiffGroup({ title, items }: { title: string; items: string[] }) {
         </ul>
       )}
     </div>
+  );
+}
+
+const entityIcons = {
+  课程: "course",
+  封面: "cover",
+  简介: "material",
+  主分类: "category",
+  标签: "tag",
+  章节: "tasks",
+  小节: "chapter",
+  资料: "material",
+} as const;
+
+function DiffName({ type, name }: { type: keyof typeof entityIcons; name: string }) {
+  return (
+    <span className="diff-name">
+      <span role="img" aria-label={type} title={type}>
+        <NavigationIcon name={entityIcons[type]} />
+      </span>
+      {name}
+    </span>
+  );
+}
+
+function ChangeRow({
+  change,
+  children,
+}: {
+  change: Pick<SectionDiff, "kind" | "notes"> | SummaryChange;
+  children: ReactNode;
+}) {
+  return (
+    <div className="review-change">
+      <span
+        className="review-change-kind"
+        data-kind={change.kind}
+        role="img"
+        aria-label={sectionKindLabels[change.kind]}
+        title={sectionKindLabels[change.kind]}
+      >
+        {change.kind === "ADDED" ? "+" : change.kind === "REMOVED" ? "−" : "✎"}
+      </span>
+      {children}
+      {"notes" in change && change.kind === "MODIFIED" && change.notes.length > 0 ? (
+        <span className="muted">{change.notes.join("；")}</span>
+      ) : null}
+    </div>
+  );
+}
+
+function summaryRow(change: SummaryChange, index: number) {
+  return (
+    <ChangeRow key={index} change={change}>
+      <DiffName type={change.type} name={change.name} />
+    </ChangeRow>
   );
 }
 
@@ -172,19 +230,33 @@ export function ReviewDiffSummary({ diff }: { diff: ReviewDiff }) {
     <section className="review-section" aria-label="送审差异">
       <h3>送审差异</h3>
       {!diff.hasChanges ? <p className="notice">与上一正式快照相比没有差异。</p> : null}
-      <DiffGroup title="课程信息" items={diff.courseChanges} />
-      <DiffGroup title="章节" items={diff.chapterChanges} />
+      <DiffGroup title="课程信息" items={diff.courseChanges.map(summaryRow)} />
+      <DiffGroup title="章节" items={diff.chapterChanges.map(summaryRow)} />
       <DiffGroup
         title="小节与正文"
-        items={changedSections.map(
-          (section) =>
-            `${section.chapterTitle} / ${section.title}：${sectionKindLabels[section.kind]}${
-              section.notes.length > 0 ? `（${section.notes.join("；")}）` : ""
-            }`,
-        )}
+        items={changedSections.map((section) => (
+          <ChangeRow key={section.sectionId} change={section}>
+            <DiffName type="章节" name={section.chapterTitle} />
+            <NavigationIcon name="forward" />
+            <DiffName type="小节" name={section.title} />
+          </ChangeRow>
+        ))}
       />
-      <DiffGroup title="资料绑定" items={diff.bindingChanges} />
-      <DiffGroup title="分类与标签" items={diff.taxonomyChanges} />
+      <DiffGroup
+        title="资料绑定"
+        items={diff.bindingChanges.map((binding, index) => (
+          <ChangeRow key={index} change={binding}>
+            {binding.sectionTitle === null ? (
+              "课程级"
+            ) : (
+              <DiffName type="小节" name={binding.sectionTitle} />
+            )}
+            <NavigationIcon name="forward" />
+            <DiffName type="资料" name={binding.materialName} />
+          </ChangeRow>
+        ))}
+      />
+      <DiffGroup title="分类与标签" items={diff.taxonomyChanges.map(summaryRow)} />
     </section>
   );
 }

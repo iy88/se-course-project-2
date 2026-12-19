@@ -120,11 +120,11 @@ public class FeedbackController {
 
     @GetMapping("/feedback-inbox")
     FeedbackViews.FeedbackInboxPage inbox(@RequestAttribute(ApiAccess.IDENTITY) Identity identity,
-            @RequestParam(required = false) String stage, @RequestParam(required = false) Boolean fallback,
+            @RequestParam(required = false) String stage,
             @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
         PageRequest paging = paging(page, size);
         return queries.inbox(identity.accountId(), identity.accessLevel(), stage(stage, 400, INBOX_STAGES),
-                Boolean.TRUE.equals(fallback), paging.page(), paging.size());
+                paging.page(), paging.size());
     }
 
     private PageRequest paging(Integer page, Integer size) {

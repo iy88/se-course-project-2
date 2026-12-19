@@ -3,9 +3,24 @@ import { useId, useRef, type ReactNode } from "react";
 export function NavigationIcon({
   name = "back",
 }: {
-  name?: "back" | "forward" | "notifications" | "tasks" | "feedback" | "chapter" | "material";
+  name?:
+    | "back"
+    | "forward"
+    | "notifications"
+    | "tasks"
+    | "feedback"
+    | "chapter"
+    | "material"
+    | "course"
+    | "cover"
+    | "category"
+    | "tag";
 }) {
   const paths = {
+    course: "M2 9l10-5 10 5-10 5z M6 11v6q6 5 12 0v-6 M22 9v7",
+    cover: "M3 4h18v16H3z M3 17l5-5 4 4 4-6 5 6 M8 8h.1",
+    category: "M3 5h7l2 3h9v11H3z",
+    tag: "M3 3h9l9 9-9 9-9-9z M8 8h.1",
     back: "M19 12H5m7-7-7 7 7 7",
     forward: "M5 12h14m-7-7 7 7-7 7",
     notifications: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9m-8 12a2 2 0 0 0 4 0",

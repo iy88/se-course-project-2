@@ -347,7 +347,13 @@ function applyItemAction(addEvent, itemId, item, body) {
       break;
     case "UPDATE_PROGRESS":
       item.progress = String(body.progress ?? "").trim();
-      addEvent(itemId, { actor: TEACHER, action: "PROGRESS_UPDATED", progress: item.progress });
+      addEvent(itemId, {
+        actor: TEACHER,
+        action: "PROGRESS_UPDATED",
+        progress: item.progress,
+        fromAssignee: item.assignee,
+        toAssignee: item.assignee,
+      });
       break;
     case "COMPLETE":
       item.conclusion = String(body.conclusion ?? "").trim();

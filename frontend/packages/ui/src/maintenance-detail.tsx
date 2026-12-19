@@ -79,7 +79,7 @@ function EventItem({ event }: { event: MaintenanceEvent }) {
           {actor}
         </span>
       </div>
-      {event.fromAssignee || event.toAssignee ? (
+      {event.fromAssignee?.accountId !== event.toAssignee?.accountId ? (
         <p>
           负责人变更：{event.fromAssignee?.displayName ?? "无"} →{" "}
           {event.toAssignee?.displayName ?? "无"}

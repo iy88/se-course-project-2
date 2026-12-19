@@ -4991,7 +4991,6 @@ export interface operations {
         parameters: {
             query?: {
                 stage?: "pending" | "in_progress";
-                fallback?: boolean;
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];

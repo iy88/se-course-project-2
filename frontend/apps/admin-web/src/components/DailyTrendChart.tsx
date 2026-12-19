@@ -187,9 +187,8 @@ export function DailyTrendChart({
         ))}
       </div>
       <p className="panel-hint daily-chart-note">
-        按北京时间（Asia/Shanghai）自然日分桶，标 * 的桶与查询窗口相交，只含部分时间；
-        成功响应中缺失的日期在前端补为 0。
-        {hasUnknown ? "斜纹表示逐条未知，汇总数字不保留空值。" : ""}
+        * 表示当天仅统计部分时段。
+        {hasUnknown ? "斜纹表示结果未知。" : ""}
       </p>
       <div className="visually-hidden">
         <DailyChartTable caption={caption} buckets={buckets} series={series} />

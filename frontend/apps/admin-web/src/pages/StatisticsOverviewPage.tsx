@@ -14,7 +14,7 @@ import { StatisticsPeriodPicker } from "../components/StatisticsPeriodPicker";
 import { LoadingScreen } from "../components/StatusPanel";
 import { useFeedbackStatistics, useLearningStatistics } from "../hooks/use-admin-statistics";
 import { useModelUsageSummary } from "../hooks/use-model-usage";
-import { groupedCountText, statisticsPeriodLabels } from "../labels";
+import { groupedCountText } from "../labels";
 import { learningVisitSeries } from "../statistics-series";
 import { statisticsFailure } from "../statistics-failure";
 import { completeDailyBuckets, periodWindow } from "../statistics-time";
@@ -45,7 +45,6 @@ function ActiveStudentsCard({ period, requestRevision }: CardProps) {
     <StatisticsCard
       icon={<StudentsIcon />}
       label="活跃学生"
-      hint="周期内产生学习访问的去重学生数；每日人数不能相加当周期人数。"
       link={{ to: "/statistics/learning", label: "查看学习统计" }}
       query={cardQuery(learning, "活跃学生加载失败，请重试。")}
     >
@@ -63,7 +62,6 @@ function VisitsCard({ period, requestRevision }: CardProps) {
     <StatisticsCard
       icon={<VisitsIcon />}
       label="周期访问量"
-      hint="课程、节、资料访问次数之和；次数不是人数。"
       link={{ to: "/statistics/learning", label: "查看访问趋势" }}
       query={cardQuery(learning, "访问量加载失败，请重试。")}
     >
@@ -89,7 +87,6 @@ function PendingFeedbackCard({ period, requestRevision }: CardProps) {
     <StatisticsCard
       icon={<FeedbackIcon />}
       label="待处理纠错"
-      hint="仍待处理的纠错条数；处理入口在反馈处理页。"
       link={{ to: "/statistics/feedback", label: "查看纠错统计" }}
       query={cardQuery(feedback, "纠错统计加载失败，请重试。")}
     >
@@ -116,7 +113,6 @@ function ModelCallsCard({ period, requestRevision }: CardProps) {
     <StatisticsCard
       icon={<ModelIcon />}
       label="模型调用 / 失败"
-      hint="与所选周期等长的时间窗内的已发送调用及其失败数。"
       link={{ to: "/statistics/model-usage", label: "查看模型用量" }}
       query={cardQuery(usage, "模型用量加载失败，请重试。")}
     >
@@ -164,7 +160,6 @@ function LearningTrendPanel({ period, requestRevision }: CardProps) {
       {learning.data === undefined || learning.isError ? null : (
         <DailyTrendChart
           caption="课程、节、资料每日访问次数（北京时间）"
-          description="接口只返回有访问事实的日段；成功响应中的缺日在前端补为 0，部分日按实际边界展示。"
           buckets={daily}
           series={learningVisitSeries(daily)}
           emptyMessage="该周期没有每日访问数据。"
@@ -187,9 +182,8 @@ export function StatisticsOverviewPage() {
     <StatisticsLayout
       current="/statistics"
       title="统计概览"
-      description="每张卡片独立读取，一处暂不可用只影响该卡片。"
+      toolbar={<StatisticsPeriodPicker period={period} onChange={setPeriod} onRefresh={refresh} />}
     >
-      <StatisticsPeriodPicker period={period} onChange={setPeriod} onRefresh={refresh} />
       <div className="statistics-cards">
         <ActiveStudentsCard period={period} requestRevision={requestRevision} />
         <VisitsCard period={period} requestRevision={requestRevision} />
@@ -197,10 +191,6 @@ export function StatisticsOverviewPage() {
         <ModelCallsCard period={period} requestRevision={requestRevision} />
       </div>
       <LearningTrendPanel period={period} requestRevision={requestRevision} />
-      <p className="panel-hint">
-        当前周期：{statisticsPeriodLabels[period]}。分桶按北京时间（Asia/Shanghai）自然日切分，
-        成功响应中的缺日在前端补为 0，首尾桶只含与窗口相交的部分。
-      </p>
     </StatisticsLayout>
   );
 }

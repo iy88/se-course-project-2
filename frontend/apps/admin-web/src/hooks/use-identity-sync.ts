@@ -91,22 +91,5 @@ export function useIdentitySync() {
     [queryClient, verify],
   );
 
-  useEffect(() => {
-    const onFocus = () => {
-      void verify();
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) {
-        void verify();
-      }
-    };
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("pageshow", onPageShow);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("pageshow", onPageShow);
-    };
-  }, [verify]);
-
   return { check, verify };
 }

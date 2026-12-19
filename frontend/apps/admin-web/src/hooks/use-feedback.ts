@@ -10,7 +10,6 @@ import { protectedQueryKey } from "../identity";
 export function submittedFeedbackFilters(query: FeedbackInboxQuery) {
   return {
     ...(query.stage ? { stage: query.stage } : {}),
-    ...(query.fallback === undefined ? {} : { fallback: query.fallback }),
     page: query.page,
     size: query.size,
   };

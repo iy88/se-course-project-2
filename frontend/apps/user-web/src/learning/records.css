@@ -205,9 +205,10 @@
 }
 
 .browse-preview-sub .navigation-icon {
+  flex: none;
   inline-size: 1em;
   block-size: 1em;
-  margin-block-start: 0.2em;
+  margin-block-start: calc((1lh - 1em) / 2);
   color: var(--muted);
 }
 

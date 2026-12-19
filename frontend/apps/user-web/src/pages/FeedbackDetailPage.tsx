@@ -1,5 +1,5 @@
 import { NavigationIcon } from "@project2/ui/shell";
-import { Link } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { isFeedbackUuid } from "../features/feedback/api";
 import { FeedbackDisputeSection } from "../features/feedback/FeedbackDisputeForm";
 import {
@@ -14,6 +14,15 @@ import {
 import { useFeedbackDetail, useFeedbackIdentity } from "../features/feedback/hooks";
 
 export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
+  const router = useRouter();
+  function goBack() {
+    if (router.history.canGoBack()) {
+      router.history.back();
+    } else {
+      void router.navigate({ to: "/feedback", replace: true });
+    }
+  }
+
   const identity = useFeedbackIdentity();
   const validId = isFeedbackUuid(feedbackId);
   const detail = useFeedbackDetail(identity, validId ? feedbackId : "");
@@ -35,37 +44,23 @@ export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
   return (
     <section className="page">
       <header className="page-head">
-        <h1>反馈详情</h1>
+        <div className="feedback-detail-heading">
+          <h1>反馈详情</h1>
+          <button
+            type="button"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回上一页"
+            title="返回上一页"
+            onClick={goBack}
+          >
+            <NavigationIcon name="back" />
+          </button>
+        </div>
         <p className="lead">查看反馈进展、处理结论与异议记录。</p>
       </header>
       <div className="panel">
         <div className="panel-heading">
           <h2>反馈详情</h2>
-          <div className="actions">
-            <button
-              type="button"
-              className="button button-secondary button-sm"
-              onClick={() => void detail.refetch()}
-            >
-              刷新详情
-            </button>
-            <Link
-              to="/notifications"
-              className="navigation-icon-link button button-secondary button-sm"
-              aria-label="返回站内通知"
-              title="返回站内通知"
-            >
-              <NavigationIcon name="notifications" />
-            </Link>
-            <Link
-              to="/feedback"
-              className="navigation-icon-link button button-secondary button-sm"
-              aria-label="返回我的反馈"
-              title="返回我的反馈"
-            >
-              <NavigationIcon name="feedback" />
-            </Link>
-          </div>
         </div>
         <FeedbackFacts detail={value} />
         <FeedbackHistoryPanel detail={value} />

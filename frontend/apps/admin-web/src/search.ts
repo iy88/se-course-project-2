@@ -70,6 +70,14 @@ function pageSize(value: unknown): number {
   return (pageSizes as readonly number[]).includes(size) ? size : 20;
 }
 
+export function parseFeedbackSearch(search: Record<string, unknown>) {
+  return {
+    page: positiveInteger(search.page, 1),
+    size: pageSize(search.size),
+    stage: oneOf(search.stage, ["pending", "in_progress"] as const),
+  };
+}
+
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }

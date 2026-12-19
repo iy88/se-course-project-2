@@ -3,17 +3,12 @@ import type {
   NotificationInboxItem,
   NotificationInboxProps,
   NotificationListState,
-  NotificationMarkError,
   NotificationPageQuery,
 } from "./notification-types";
 
 export type NotificationPageState = {
   query: NotificationPageQuery;
   setQuery: Dispatch<SetStateAction<NotificationPageQuery>>;
-  markingId: string | null;
-  setMarkingId: Dispatch<SetStateAction<string | null>>;
-  markError: NotificationMarkError | null;
-  setMarkError: Dispatch<SetStateAction<NotificationMarkError | null>>;
   changePage: (page: number) => void;
   changeUnreadOnly: (unreadOnly: boolean) => void;
 };
@@ -24,66 +19,21 @@ export function useNotificationPageState(pageSize: number): NotificationPageStat
     size: pageSize,
     unreadOnly: false,
   });
-  const [markingId, setMarkingId] = useState<string | null>(null);
-  const [markError, setMarkError] = useState<NotificationMarkError | null>(null);
 
   function changePage(page: number) {
     setQuery((current) => ({ ...current, page }));
   }
 
   function changeUnreadOnly(unreadOnly: boolean) {
-    setMarkError(null);
     setQuery((current) => ({ ...current, page: 1, unreadOnly }));
   }
 
   return {
     query,
     setQuery,
-    markingId,
-    setMarkingId,
-    markError,
-    setMarkError,
     changePage,
     changeUnreadOnly,
   };
-}
-
-type MarkNotificationDeps = {
-  isRead: (notification: NotificationInboxItem) => boolean;
-  mark: { mutateAsync: (notificationId: string) => Promise<unknown> };
-  markErrorMessage: (error: unknown) => string;
-  setMarkingId: Dispatch<SetStateAction<string | null>>;
-  setMarkError: Dispatch<SetStateAction<NotificationMarkError | null>>;
-};
-
-type MarkOutcome = "ok" | "failed" | "unauthorized";
-
-function failureStatus(failure: unknown): unknown {
-  return typeof failure === "object" && failure !== null && "status" in failure
-    ? failure.status
-    : undefined;
-}
-
-async function markNotification(
-  notification: NotificationInboxItem,
-  deps: MarkNotificationDeps,
-): Promise<MarkOutcome> {
-  if (deps.isRead(notification)) return "ok";
-  deps.setMarkingId(notification.notificationId);
-  deps.setMarkError(null);
-  try {
-    await deps.mark.mutateAsync(notification.notificationId);
-    return "ok";
-  } catch (failure) {
-    if (failureStatus(failure) === 401) return "unauthorized";
-    deps.setMarkError({
-      notificationId: notification.notificationId,
-      message: deps.markErrorMessage(failure),
-    });
-    return "failed";
-  } finally {
-    deps.setMarkingId(null);
-  }
 }
 
 function refreshNotificationPage({
@@ -91,15 +41,12 @@ function refreshNotificationPage({
   setQuery,
   list,
   unread,
-  setMarkError,
 }: {
   query: NotificationPageQuery;
   setQuery: Dispatch<SetStateAction<NotificationPageQuery>>;
   list: NotificationListState;
   unread: { refetch: () => unknown };
-  setMarkError: Dispatch<SetStateAction<NotificationMarkError | null>>;
 }) {
-  setMarkError(null);
   void unread.refetch();
   if (query.page !== 1) {
     setQuery((current) => ({ ...current, page: 1 }));
@@ -122,7 +69,6 @@ export type NotificationPageActionsOptions = {
   hrefOf: (notification: NotificationInboxItem) => string | undefined;
   isRead: (notification: NotificationInboxItem) => boolean;
   listErrorMessage: (error: unknown) => string;
-  markErrorMessage: (error: unknown) => string;
   subjectLabelOf: (subjectType: string) => string;
   sourceLabelOf: (notification: NotificationInboxItem) => string | undefined;
 };
@@ -131,7 +77,7 @@ export function useNotificationPageActions(
   options: NotificationPageActionsOptions,
 ): NotificationInboxProps {
   const { pageState, list, unread, mark } = options;
-  const { query, setQuery, markingId, setMarkingId, markError, setMarkError } = pageState;
+  const { query, setQuery } = pageState;
 
   function adjustPage(markedCount: number) {
     if (query.unreadOnly && list.data && markedCount > 0) {
@@ -140,17 +86,6 @@ export function useNotificationPageActions(
         setQuery((current) => (current === query ? { ...current, page: lastPage } : current));
       }
     }
-  }
-
-  async function markRead(notification: NotificationInboxItem) {
-    const result = await markNotification(notification, {
-      isRead: options.isRead,
-      mark,
-      markErrorMessage: options.markErrorMessage,
-      setMarkingId,
-      setMarkError,
-    });
-    if (result === "ok" && !options.isRead(notification)) adjustPage(1);
   }
 
   async function markBatch(notifications: readonly NotificationInboxItem[]) {
@@ -171,7 +106,7 @@ export function useNotificationPageActions(
     size: list.data?.size ?? query.size,
     unreadOnly: query.unreadOnly,
     onUnreadOnlyChange: pageState.changeUnreadOnly,
-    onRefresh: () => refreshNotificationPage({ query, setQuery, list, unread, setMarkError }),
+    onRefresh: () => refreshNotificationPage({ query, setQuery, list, unread }),
     refreshing: list.isFetching && !list.isPending,
     onPageChange: pageState.changePage,
     loading: list.isPending,
@@ -181,7 +116,15 @@ export function useNotificationPageActions(
     sourceLabelOf: options.sourceLabelOf,
     onOpenSource: (notification) => {
       const href = options.hrefOf(notification);
-      if (!href) return;
+      if (!href) {
+        if (!options.isRead(notification)) {
+          void options.sourceMark.start(notification.notificationId).then(
+            () => adjustPage(1),
+            () => undefined,
+          );
+        }
+        return;
+      }
       if (options.isRead(notification)) {
         options.navigateHref(href);
         return;
@@ -190,11 +133,8 @@ export function useNotificationPageActions(
       const open = () => options.navigateHref(href);
       void options.sourceMark.start(notification.notificationId).then(open, open);
     },
-    onMarkRead: (notification) => void markRead(notification),
     onBatchRead: markBatch,
     sourceMarkError: options.sourceMark.error,
     onRetrySourceMark: options.sourceMark.retry,
-    markingId,
-    markError,
   };
 }

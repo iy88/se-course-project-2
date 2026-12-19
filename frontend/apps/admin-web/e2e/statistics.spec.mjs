@@ -11,6 +11,18 @@ async function open(page, path) {
 }
 
 test.describe("统计概览", () => {
+  test("侧栏与首张卡片对齐，滚动后吸顶", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await open(page, OVERVIEW);
+    const nav = page.locator(".statistics-subnav");
+    const card = page.locator(".statistics-card").first();
+    await expect(card).toBeVisible();
+    expect((await nav.boundingBox()).y).toBeCloseTo((await card.boundingBox()).y, 0);
+    await page.evaluate(() => window.scrollTo(0, 350));
+    await expect.poll(async () => (await nav.boundingBox()).y).toBeCloseTo(84, 0);
+    expect((await card.boundingBox()).y).toBeLessThan(0);
+  });
+
   test("四张卡片独立读取并显示各自口径", async ({ page }) => {
     await open(page, OVERVIEW);
 
@@ -20,7 +32,7 @@ test.describe("统计概览", () => {
     await expect(page.getByRole("article", { name: "活跃学生" })).toContainText("213");
     await expect(page.getByRole("article", { name: "待处理纠错" })).toContainText("5");
     await expect(page.getByRole("article", { name: "模型调用 / 失败" })).toContainText("失败");
-    await expect(page.getByText(/分桶按北京时间（Asia\/Shanghai）自然日切分/)).toBeVisible();
+    await expect(page.getByText("* 表示当天仅统计部分时段。")).toBeVisible();
     await expect(page.getByRole("heading", { name: "学习趋势" })).toBeVisible();
     await expect(page.locator("figure.daily-chart")).toHaveCount(1);
     await expect(page.locator("figure.daily-chart")).toHaveAttribute("data-bucket-count", "7");

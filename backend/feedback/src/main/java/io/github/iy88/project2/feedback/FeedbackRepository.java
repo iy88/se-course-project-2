@@ -132,8 +132,8 @@ class FeedbackRepository {
         return query.getSingleResult();
     }
 
-    List<FeedbackEntity> inboxPage(UUID assigneeId, FeedbackStage stage, boolean fallbackOnly, long offset, int size) {
-        var query = em.createQuery("FROM FeedbackEntity f" + inboxFilter(assigneeId, stage, fallbackOnly) + TIMELINE,
+    List<FeedbackEntity> inboxPage(UUID assigneeId, FeedbackStage stage, long offset, int size) {
+        var query = em.createQuery("FROM FeedbackEntity f" + inboxFilter(assigneeId) + TIMELINE,
                 FeedbackEntity.class).setParameter("stages", inboxStages(stage));
         if (assigneeId != null) {
             query.setParameter("assigneeId", assigneeId);
@@ -141,9 +141,9 @@ class FeedbackRepository {
         return query.setFirstResult(Math.toIntExact(offset)).setMaxResults(size).getResultList();
     }
 
-    long inboxTotal(UUID assigneeId, FeedbackStage stage, boolean fallbackOnly) {
+    long inboxTotal(UUID assigneeId, FeedbackStage stage) {
         var query = em.createQuery("SELECT COUNT(f) FROM FeedbackEntity f"
-                + inboxFilter(assigneeId, stage, fallbackOnly), Long.class)
+                + inboxFilter(assigneeId), Long.class)
                 .setParameter("stages", inboxStages(stage));
         if (assigneeId != null) {
             query.setParameter("assigneeId", assigneeId);
@@ -205,16 +205,8 @@ class FeedbackRepository {
         return " WHERE f.submitterId = :submitterId" + (stage == null ? "" : " AND f.stage = :stage");
     }
 
-    private static String inboxFilter(UUID assigneeId, FeedbackStage stage, boolean fallbackOnly) {
-        String filter = " WHERE f.stage IN :stages";
-        if (assigneeId != null) {
-            filter += " AND f.assigneeId = :assigneeId";
-        }
-        if (fallbackOnly) {
-            filter += " AND (f.assigneeId IS NULL OR EXISTS (SELECT r FROM FeedbackTransferRequestEntity r"
-                    + " WHERE r.feedbackId = f.feedbackId AND r.closedAt IS NULL))";
-        }
-        return filter;
+    private static String inboxFilter(UUID assigneeId) {
+        return " WHERE f.stage IN :stages" + (assigneeId == null ? "" : " AND f.assigneeId = :assigneeId");
     }
 
     private static List<FeedbackStage> inboxStages(FeedbackStage stage) {

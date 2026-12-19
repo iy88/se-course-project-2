@@ -9,11 +9,6 @@ export type NotificationInboxItem = {
   readAt: string | null;
 };
 
-export type NotificationMarkError = {
-  notificationId: string;
-  message: string;
-};
-
 export type NotificationPageQuery = {
   page: number;
   size: number;
@@ -52,10 +47,7 @@ export type NotificationInboxProps = {
   sourceTypeLabelOf: (subjectType: string) => string;
   sourceLabelOf: (notification: NotificationInboxItem) => string | undefined;
   onOpenSource: (notification: NotificationInboxItem) => void;
-  onMarkRead: (notification: NotificationInboxItem) => void;
   onBatchRead: (notifications: readonly NotificationInboxItem[]) => Promise<string[]>;
-  markingId?: string | null;
-  markError?: NotificationMarkError | null;
   sourceMarkError?: string;
   onRetrySourceMark: () => void;
 };

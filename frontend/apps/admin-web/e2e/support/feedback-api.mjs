@@ -15,7 +15,6 @@ function sampleFeedback(handler) {
   return [
     {
       feedbackId: FEEDBACK_IDS.assigned,
-      adminFallback: false,
       targetLabel: "示例课程 A",
       targetType: "course",
       type: "course_metadata",
@@ -33,7 +32,6 @@ function sampleFeedback(handler) {
     },
     {
       feedbackId: FEEDBACK_IDS.transferred,
-      adminFallback: true,
       targetLabel: "示例课程 A · 第 2 章 · 第 1 节",
       targetType: "section",
       type: "section_content",
@@ -56,7 +54,6 @@ function sampleFeedback(handler) {
     },
     {
       feedbackId: FEEDBACK_IDS.conclusion,
-      adminFallback: false,
       targetLabel: "示例资料：讲义.pdf",
       targetType: "material",
       type: "material_content",
@@ -75,13 +72,11 @@ function sampleFeedback(handler) {
   ];
 }
 
-/** Fills the first page of the inbox; every sixth row is an administrator fallback. */
 function generatedFeedback() {
   const rows = [];
   for (let index = 4; index <= 23; index += 1) {
     rows.push({
       feedbackId: `dddddddd-dddd-4ddd-8ddd-${String(index).padStart(12, "0")}`,
-      adminFallback: index % 6 === 0,
       targetLabel: `示例课程 B · 第 ${index} 项`,
       targetType: index % 2 === 0 ? "chapter" : "section",
       type: index % 2 === 0 ? "chapter_metadata" : "section_content",
@@ -137,8 +132,6 @@ export function inbox(state, request) {
     (entry) => entry.stage === "pending" || entry.stage === "in_progress",
   );
   if (query.stage) rows = rows.filter((entry) => entry.stage === query.stage);
-  if (query.fallback === "true") rows = rows.filter((entry) => entry.adminFallback);
-  if (query.fallback === "false") rows = rows.filter((entry) => !entry.adminFallback);
   const sorted = [...rows].sort(
     (left, right) =>
       right.updatedAt.localeCompare(left.updatedAt) ||

@@ -117,7 +117,7 @@ export function FeedbackDetailPanel({
   const value = detail.data;
   return (
     <section className="panel">
-      <FeedbackDetailHeader onRefresh={() => void detail.refetch()} />
+      <FeedbackDetailHeader />
       <FeedbackFacts
         detail={value}
         targetLabel={targetLabel}

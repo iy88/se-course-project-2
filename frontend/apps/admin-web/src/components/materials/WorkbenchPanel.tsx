@@ -117,7 +117,7 @@ function WorkbenchRows({
                 className="link-button"
                 onClick={() => onNavigate({ material: row.materialId })}
               >
-                维护
+                变更维护人
               </button>
               <button
                 type="button"
@@ -162,7 +162,7 @@ function WorkbenchTable({
       >
         <table className="table">
           <caption id="materials-table-caption" className="visually-hidden">
-            资料工作台
+            资料列表
           </caption>
           <thead>
             <tr>

@@ -31,7 +31,7 @@ async function expectMenuUnreadCount(page, count) {
 }
 
 test.describe("通知标读操作", () => {
-  test("仅显示本人通知，支持未读筛选、分页、刷新与标为已读失败重试", async ({ page }) => {
+  test("仅显示本人通知，支持未读筛选、分页与刷新", async ({ page }) => {
     const { activity } = await setup(page);
     await page.goto("/notifications");
     await expect(page.getByRole("heading", { name: "站内通知", level: 1 })).toBeVisible();
@@ -43,7 +43,7 @@ test.describe("通知标读操作", () => {
     await expect(page.locator(".notification-item").first()).toContainText("课程维护事项");
     const unknown = page.locator(".notification-item").filter({ hasText: "未来通知类型" });
     await expect(unknown.getByRole("button", { name: /^查看/ })).toHaveCount(0);
-    await expect(unknown.getByRole("button", { name: "标为已读" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "标为已读", exact: true })).toHaveCount(0);
 
     await page.getByRole("button", { name: "仅看未读" }).click();
     await expect.poll(() => activity.state.notificationRequests.at(-1)?.unreadOnly).toBe("true");
@@ -51,21 +51,9 @@ test.describe("通知标读操作", () => {
     await page.getByRole("button", { name: "仅看未读" }).click();
     await expect.poll(() => activity.state.notificationRequests.at(-1)?.unreadOnly).toBe("false");
 
-    activity.fail("markRead", {
-      status: 503,
-      code: "DEPENDENCY_UNAVAILABLE",
-      message: "标读服务暂不可用。",
-      once: true,
-    });
-    const first = page.locator(".notification-item").first();
-    await first.getByRole("button", { name: "标为已读" }).click();
-    await expect(page.getByRole("alert")).toContainText("标为已读服务暂不可用");
-    await expect(first).toHaveAttribute("data-read", "false");
-    await page.getByRole("button", { name: "重试标读" }).click();
-    await expect(first).toHaveAttribute("data-read", "true");
+    await unknown.click();
+    await expect(unknown).toHaveAttribute("data-read", "true");
     await expectMenuUnreadCount(page, 3);
-    await expect.poll(() => activity.state.notificationReadCalls.length).toBe(1);
-
     await page.getByRole("button", { name: "刷新" }).click();
     await expect
       .poll(() => activity.state.notificationRequests.at(-1))
@@ -170,7 +158,14 @@ test.describe("受保护的通知来源", () => {
     const feedbackRow = page
       .locator(".notification-item[data-read='false']")
       .filter({ hasText: "你的反馈已回复" });
-    await feedbackRow.getByRole("button", { name: "查看反馈详情" }).click();
+    await expect(feedbackRow.getByText("查看反馈详情", { exact: true })).toHaveCount(0);
+    const openFeedback = feedbackRow.getByRole("button", { name: /^查看反馈详情/ });
+    const defaultBackground = await feedbackRow.evaluate(
+      (row) => getComputedStyle(row).backgroundColor,
+    );
+    await openFeedback.hover();
+    await expect(feedbackRow).not.toHaveCSS("background-color", defaultBackground);
+    await openFeedback.press("Enter");
     await expect(page).toHaveURL(new RegExp(`/feedback/${USER_ACTIVITY_IDS.feedback}$`));
     await expect(page.getByRole("heading", { name: "反馈详情", level: 1 })).toBeVisible();
     await expect(page.getByText("已核对并修正引用")).toBeVisible();
@@ -185,6 +180,8 @@ test.describe("受保护的通知来源", () => {
     expect(activity.state.disputeCalls[0].body).toEqual({ reason: "结论依据不足" });
     await expect(page.getByText("处理中", { exact: true })).toBeVisible();
     await expect(page.getByText("结论依据不足", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "返回上一页" }).click();
+    await expect(page).toHaveURL(/\/notifications$/);
   });
 });
 
@@ -217,6 +214,9 @@ test.describe("课程维护工作台", () => {
     await page.getByLabel("处理进展").fill("已调整章节顺序");
     await page.getByRole("button", { name: "更新进展" }).click();
     await expect(page.locator(".detail").first()).toContainText("已调整章节顺序");
+    await expect(page.getByText("进展：已调整章节顺序", { exact: true })).toBeVisible();
+    await expect(page.getByText("负责人变更：示例教师 → 示例教师")).toHaveCount(0);
+    await expect(page.getByText("负责人变更：无 → 示例教师").first()).toBeVisible();
 
     await page.getByLabel("目标维护人").selectOption("00000000-0000-4000-8000-000000000006");
     await page.getByRole("button", { name: "发起移交" }).click();

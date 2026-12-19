@@ -80,7 +80,7 @@ class FeedbackQueriesTest {
 
     @Test
     void rejectsInboxReadsFromAccountsWithoutHandlingCapability() {
-        assertThatThrownBy(() -> queries.inbox(SUBMITTER, AccessLevel.PENDING_TEACHER, null, false, 1, 20))
+        assertThatThrownBy(() -> queries.inbox(SUBMITTER, AccessLevel.PENDING_TEACHER, null, 1, 20))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(403);
                     assertThat(failure.code()).isEqualTo("FEEDBACK_FORBIDDEN");

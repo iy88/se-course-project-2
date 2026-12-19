@@ -1,11 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAction } from "@project2/account-ui";
-import type {
-  MaterialOpenTakedown,
-  MaterialTakedownImpact,
-  MaterialWorkbenchRow,
-} from "@project2/api-client/material";
+import type { MaterialOpenTakedown, MaterialTakedownImpact } from "@project2/api-client/material";
 import { api } from "../../api";
 import { materialKeys } from "../../hooks/use-materials";
 import { formatDateTime } from "../../labels";
@@ -14,52 +10,6 @@ import { materialAction } from "./material-action";
 import { useTakedownImpact } from "./use-takedown";
 
 type TakedownState = ReturnType<typeof useTakedownImpact>;
-
-export function TakedownSelection({
-  rows,
-  materialId,
-  onSelect,
-}: {
-  rows: MaterialWorkbenchRow[];
-  materialId?: string;
-  onSelect: (materialId: string | undefined) => void;
-}) {
-  const selectable = rows
-    .filter((row) => row.activeVersionId !== null)
-    .map((row) => ({ materialId: row.materialId, name: row.name }));
-  const known = materialId !== undefined && !rows.some((row) => row.materialId === materialId);
-  return (
-    <>
-      <div className="panel-heading">
-        <h3 id="material-takedown-title">撤下</h3>
-      </div>
-      <p className="panel-hint">
-        撤下会影响已上线课程和草稿绑定。先读取并确认影响范围，再由管理员批准或驳回。
-      </p>
-      <label className="field">
-        <span>资料（仅当前有可用版本）</span>
-        <select
-          value={materialId ?? ""}
-          onChange={(event) => onSelect(event.target.value === "" ? undefined : event.target.value)}
-        >
-          <option value="">请选择资料</option>
-          {known && materialId ? <option value={materialId}>当前资料</option> : null}
-          {selectable.map((row) => (
-            <option key={row.materialId} value={row.materialId}>
-              {row.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {selectable.length === 0 ? (
-        <p className="panel-hint">工作台当前没有带可用版本的资料，请先在工作台确认资料状态。</p>
-      ) : null}
-      {materialId === undefined ? (
-        <p className="panel-hint">选择资料后可发起或处理撤下申请。</p>
-      ) : null}
-    </>
-  );
-}
 
 export function ImpactFacts({ impact }: { impact: MaterialTakedownImpact }) {
   return (
@@ -125,7 +75,7 @@ export function TakedownCreatePanel({
 
   return (
     <>
-      <label className="field field-wide">
+      <label className="field">
         <span>撤下原因</span>
         <textarea rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
       </label>
@@ -224,7 +174,7 @@ export function TakedownRejectPanel({
 
   return (
     <div className="reject-panel">
-      <label className="field field-wide">
+      <label className="field">
         <span>驳回理由</span>
         <textarea rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
       </label>

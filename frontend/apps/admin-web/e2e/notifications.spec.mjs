@@ -14,7 +14,7 @@ function headerNotificationLink(page) {
 }
 
 test.describe("管理端站内通知", () => {
-  test("本人通知列表、仅未读、标记已读与未读数刷新", async ({ page }) => {
+  test("本人通知列表、仅未读、批量标记已读与未读数刷新", async ({ page }) => {
     const server = await openNotifications(page);
     await expect(page.locator(".notification-item")).toHaveCount(6);
     await expect(headerNotificationLink(page)).toContainText("5");
@@ -26,11 +26,13 @@ test.describe("管理端站内通知", () => {
     await page.getByRole("button", { name: "仅看未读" }).click();
     await expect.poll(() => server.state.notificationRequests.at(-1)?.unreadOnly).toBe("true");
     await expect(page.locator(".notification-item")).toHaveCount(5);
-    await page.getByRole("button", { name: "仅看未读" }).click();
-    await expect.poll(() => server.state.notificationRequests.at(-1)?.unreadOnly).toBe("false");
-
+    await expect(page.getByRole("button", { name: "标为已读", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "批量已读" }).click();
     const target = page.locator(".notification-item").filter({ hasText: "有课程维护事项等待接手" });
-    await target.getByRole("button", { name: "标为已读" }).click();
+    await target.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "标为已读（1）" }).click();
+    await expect(target).toHaveCount(0);
+    await page.getByRole("button", { name: "仅看未读" }).click();
     await expect(target).toHaveAttribute("data-read", "true");
     await expect(headerNotificationLink(page)).toContainText("4");
     expect(server.state.notificationReadCalls).toEqual([

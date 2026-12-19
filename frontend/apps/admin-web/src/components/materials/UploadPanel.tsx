@@ -1,7 +1,5 @@
 import { useRef, useState, type RefObject } from "react";
-import type { MaterialWorkbenchRow } from "@project2/api-client/material";
 import { formatFileSize } from "../../material-labels";
-import type { MaterialSearch } from "../../material-search";
 import type { PanelUploadItem, PanelUploadStage, UploadMode } from "./material-upload-flow";
 import { useUploadPanel } from "./use-upload-panel";
 
@@ -120,28 +118,20 @@ function FilePicker({
 
 function UploadFields({
   mode,
-  onMode,
   baseName,
   onBaseName,
   versionNote,
   onVersionNote,
-  rows,
-  materialId,
-  onNavigate,
   fileInput,
   running,
   selectedCount,
   onFiles,
 }: {
   mode: UploadMode;
-  onMode: (mode: UploadMode) => void;
   baseName: string;
   onBaseName: (value: string) => void;
   versionNote: string;
   onVersionNote: (value: string) => void;
-  rows: MaterialWorkbenchRow[];
-  materialId?: string;
-  onNavigate: (next: Partial<MaterialSearch>) => void;
   fileInput: RefObject<HTMLInputElement | null>;
   running: boolean;
   selectedCount: number;
@@ -149,28 +139,6 @@ function UploadFields({
 }) {
   return (
     <>
-      <div className="actions">
-        <label className="material-checkbox">
-          <input
-            type="radio"
-            name="materialMode"
-            checked={mode === "new"}
-            disabled={running}
-            onChange={() => onMode("new")}
-          />
-          <span>新建资料</span>
-        </label>
-        <label className="material-checkbox">
-          <input
-            type="radio"
-            name="materialMode"
-            checked={mode === "version"}
-            disabled={running}
-            onChange={() => onMode("version")}
-          />
-          <span>为已有资料上传新版本</span>
-        </label>
-      </div>
       {mode === "new" ? (
         <label className="field">
           <span>资料名称（多文件时附加文件名）</span>
@@ -180,23 +148,7 @@ function UploadFields({
             onChange={(event) => onBaseName(event.target.value)}
           />
         </label>
-      ) : (
-        <label className="field">
-          <span>资料</span>
-          <select
-            value={materialId ?? ""}
-            disabled={running}
-            onChange={(event) => onNavigate({ material: event.target.value || undefined })}
-          >
-            <option value="">请选择资料</option>
-            {rows.map((row) => (
-              <option key={row.materialId} value={row.materialId}>
-                {row.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      ) : null}
       <label className="field">
         <span>版本说明</span>
         <input
@@ -240,30 +192,14 @@ function UploadQueue({
   );
 }
 
-export function UploadPanel({
-  rows,
-  materialId,
-  onNavigate,
-}: {
-  rows: MaterialWorkbenchRow[];
-  materialId?: string;
-  onNavigate: (next: Partial<MaterialSearch>) => void;
-}) {
+export function UploadPanel({ materialId }: { materialId?: string }) {
   const queue = useUploadPanel();
-  const [mode, setMode] = useState<UploadMode>(materialId ? "version" : "new");
+  const mode: UploadMode = materialId ? "version" : "new";
   const [baseName, setBaseName] = useState("");
   const [versionNote, setVersionNote] = useState("");
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const fileInput = useRef<HTMLInputElement>(null);
   const hasQueued = queue.items.some((item) => item.stage === "queued");
-
-  function changeMode(next: UploadMode) {
-    if (next === mode || queue.running) return;
-    setMode(next);
-    const hadSelection = queue.items.length > 0;
-    queue.clear();
-    setProblem(hadSelection ? "已切换上传模式，请重新选择文件。" : undefined);
-  }
 
   function chooseFiles(files: File[]) {
     if (files.length === 0) {
@@ -298,19 +234,15 @@ export function UploadPanel({
   return (
     <section className="panel" aria-labelledby="material-upload-title">
       <div className="panel-heading">
-        <h3 id="material-upload-title">上传与版本</h3>
+        <h3 id="material-upload-title">{materialId ? "上传新版本" : "新建资料"}</h3>
       </div>
       <p className="panel-hint">上传成功的文件可单独送审；失败项可单独重试，成功项不会重复上传。</p>
       <UploadFields
         mode={mode}
-        onMode={changeMode}
         baseName={baseName}
         onBaseName={setBaseName}
         versionNote={versionNote}
         onVersionNote={setVersionNote}
-        rows={rows}
-        materialId={materialId}
-        onNavigate={onNavigate}
         fileInput={fileInput}
         running={queue.running}
         selectedCount={queue.items.length}

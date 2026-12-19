@@ -55,7 +55,6 @@ export type CourseDraftView = Schemas["CourseDraftView"];
 
 export type FeedbackInboxQuery = {
   stage?: FeedbackInboxStage;
-  fallback?: boolean;
   page: number;
   size: number;
 };

@@ -49,12 +49,14 @@ export function StatisticsObjectsPage() {
       current="/statistics/objects"
       title="对象统计"
       description="按课程、节或资料查看累计去重学生与周期访问趋势。"
+      toolbar={
+        <StatisticsPeriodPicker
+          period={period}
+          onChange={setPeriod}
+          onRefresh={() => setRequestRevision((revision) => revision + 1)}
+        />
+      }
     >
-      <StatisticsPeriodPicker
-        period={period}
-        onChange={setPeriod}
-        onRefresh={() => setRequestRevision((revision) => revision + 1)}
-      />
       <section className="panel statistics-panel">
         <StatisticsObjectFilters
           type={selection.type}

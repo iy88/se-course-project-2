@@ -49,11 +49,37 @@ async function openMaterials(page, query = "", prepare) {
 test.describe("资料工作台", () => {
   test("列表展示资料并把筛选写进地址", async ({ page }) => {
     await openMaterials(page);
-    await expect(page.getByRole("heading", { name: "资料", level: 2 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "资料管理", level: 1 })).toBeVisible();
     await expect(page.locator("tbody tr")).toHaveCount(2);
     await expect(page.locator("tbody tr").first()).toContainText("示例讲义");
     await expect(page.locator("tbody tr").first()).toContainText("第 1 版");
     await expect(page.getByRole("columnheader", { name: "当前可用版本" })).toBeVisible();
+
+    await expect(page.getByRole("tab")).toHaveText(["待审", "资料列表"]);
+    await page.getByRole("tab", { name: "待审" }).click();
+    await expect(page.getByRole("tab", { selected: true })).toHaveText("待审");
+    await page.getByRole("tab", { name: "资料列表" }).click();
+    await expect(page.getByRole("tab", { selected: true })).toHaveText("资料列表");
+    const row = page.locator("tbody tr").first();
+    for (const action of ["变更维护人", "上传新版本", "撤下"]) {
+      await row.getByRole("button", { name: action }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByRole("heading", { name: action })).toBeVisible();
+      await expect(dialog).toContainText("示例讲义");
+      if (action !== "上传新版本") {
+        const field = dialog.getByLabel(action === "撤下" ? "撤下原因" : "变更理由");
+        const submit = dialog.getByRole("button", {
+          name: action === "撤下" ? "发起撤下申请" : action,
+        });
+        const inputBox = await field.boundingBox();
+        const buttonBox = await submit.boundingBox();
+        const gap = buttonBox.y - inputBox.y - inputBox.height;
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThan(32);
+      }
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    }
 
     const requests = [];
     page.on("request", (request) => {
@@ -179,8 +205,9 @@ test.describe("撤下", () => {
 
 test.describe("上传与版本", () => {
   test("多文件逐个完成哈希、上传与确认后可送审", async ({ page }) => {
-    await openMaterials(page, "?section=upload");
-    await expect(page.getByRole("heading", { name: "上传与版本" })).toBeVisible();
+    await openMaterials(page);
+    await page.getByRole("button", { name: "新建资料" }).click();
+    await expect(page.getByRole("heading", { name: "新建资料" })).toBeVisible();
     await page.getByLabel("资料名称（多文件时附加文件名）").fill("示例讲义");
     await page.getByLabel("版本说明").fill("初版");
     await page.locator('input[type="file"]').setInputFiles([

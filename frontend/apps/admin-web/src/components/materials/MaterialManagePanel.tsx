@@ -16,7 +16,6 @@ import {
   versionStatusLabels,
 } from "../../material-labels";
 import { apiErrorMessage } from "../../messages";
-import type { MaterialSearch } from "../../material-search";
 import { materialAction } from "./material-action";
 
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
@@ -78,7 +77,7 @@ function MaintainerForm({ materialId }: { materialId: string }) {
         <span>新维护人账号 ID</span>
         <input value={accountId} onChange={(event) => setAccountId(event.target.value)} />
       </label>
-      <label className="field field-wide">
+      <label className="field">
         <span>变更理由</span>
         <input value={reason} onChange={(event) => setReason(event.target.value)} />
       </label>
@@ -178,23 +177,14 @@ function VersionRow({ version }: { version: MaterialManagementVersion }) {
 export function MaterialManagePanel({
   materialId,
   query,
-  onNavigate,
 }: {
   materialId: string;
   query: UseQueryResult<MaterialManagementView>;
-  onNavigate: (next: Partial<MaterialSearch>) => void;
 }) {
   return (
     <section className="panel material-manage" aria-labelledby="material-manage-title">
       <div className="panel-heading">
-        <h3 id="material-manage-title">资料维护</h3>
-        <button
-          type="button"
-          className="link-button"
-          onClick={() => onNavigate({ material: undefined })}
-        >
-          收起
-        </button>
+        <h3 id="material-manage-title">变更维护人</h3>
       </div>
       {query.isPending ? <LoadingScreen label="正在加载资料维护信息…" /> : null}
       {query.isError ? (
@@ -208,11 +198,11 @@ export function MaterialManagePanel({
       {query.data ? (
         <>
           <MaintenanceFacts value={query.data} />
+          <MaintainerForm materialId={materialId} />
           <RestrictionForm
             materialId={materialId}
             restrictNewBinding={query.data.restrictNewBinding}
           />
-          <MaintainerForm materialId={materialId} />
           <div className="table-scroll" role="region" aria-label="资料版本" tabIndex={0}>
             <table className="table">
               <thead>

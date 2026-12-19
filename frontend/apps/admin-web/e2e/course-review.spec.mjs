@@ -78,7 +78,9 @@ async function expectJointMaterialPreview(page) {
   const section = page.locator('section[aria-label="随附资料版本"]');
   await expect(section).toContainText("联合审核资料");
   await expect(section).toContainText("提取完成");
-  const preview = section.getByRole("link", { name: "预览冻结原件" });
+  const preview = section.getByRole("link", { name: "joint.pdf" });
+  await expect(preview.locator("svg")).toBeVisible();
+  await expect(preview).toHaveAttribute("target", "_blank");
   await expect(preview).toHaveAttribute(
     "href",
     "/api/v1/material-versions/44444444-4444-4444-8444-444444444431/preview?fileId=55555555-5555-4555-8555-555555555531",
@@ -105,9 +107,8 @@ test.describe("管理端课程审核与目录", () => {
     await expect(page.locator('section[aria-label="上一正式快照"]')).toContainText(
       "首发申请没有上一正式快照。",
     );
-    await expect(page.locator('section[aria-label="送审差异"]')).toContainText(
-      "首次上线或重新上线：「示例课程」",
-    );
+    await expect(page.locator('section[aria-label="送审差异"]')).toContainText("示例课程");
+    await expect(page.getByLabel("审核目标版本")).toHaveCount(0);
     await page.getByRole("button", { name: "通过申请" }).click();
     await expect(page.getByText("已通过课程审核申请。")).toBeVisible();
 
@@ -126,7 +127,13 @@ test.describe("管理端课程审核与目录", () => {
     await expect(cover.getByAltText("上一正式快照封面课程封面")).toBeVisible();
     await expect(cover.getByText("本次送审已移除封面")).toBeVisible();
     await expect(cover.getByAltText("本次送审封面课程封面")).toHaveCount(0);
-    await expect(page.locator('section[aria-label="送审差异"]')).toContainText("移除课程封面");
+    await expect(
+      page
+        .locator('section[aria-label="送审差异"]')
+        .locator(".review-change")
+        .filter({ hasText: "课程封面" })
+        .getByRole("img", { name: "删除" }),
+    ).toBeVisible();
   });
 
   test("驳回并要求修改时校验修改要求", async ({ page }) => {
@@ -134,11 +141,32 @@ test.describe("管理端课程审核与目录", () => {
     await page.getByRole("button", { name: "详情" }).click();
     await page.locator('section[aria-label="审核决定"] select').first().selectOption("REJECT");
     await page.getByLabel(/驳回理由/).fill("请补充课程简介");
+    const scrollBefore = await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      const position = window.scrollY;
+      window.dispatchEvent(new Event("blur"));
+      window.dispatchEvent(new Event("focus"));
+      return position;
+    });
+    expect(scrollBefore).toBeGreaterThan(0);
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+    await expect(page.getByLabel(/驳回理由/)).toHaveValue("请补充课程简介");
     await page.getByLabel("要求修改并创建维护待办").check();
     await page.getByRole("button", { name: "驳回申请" }).click();
     await expect(page.getByText("已标记要求修改，请填写修改要求。")).toBeVisible();
     await page.getByLabel(/修改要求/).fill("补充课程简介后再提交");
+    const decision = page.waitForRequest(/review-requests\/[^/]+\/decisions$/);
     await page.getByRole("button", { name: "驳回申请" }).click();
+    expect((await decision).postDataJSON()).toMatchObject({
+      decision: "REJECT",
+      targetRevision: 4,
+    });
     await expect(page.getByText("已驳回课程审核申请。")).toBeVisible();
   });
 
@@ -152,15 +180,24 @@ test.describe("管理端课程审核与目录", () => {
     await expect(page.locator("tbody tr").first()).toContainText("更新上线");
     await page.getByRole("button", { name: "详情" }).click();
     const diff = page.locator('section[aria-label="送审差异"]');
-    await expect(diff).toContainText("更换课程封面");
+    await expect(
+      diff
+        .locator(".review-change")
+        .filter({ hasText: "课程封面" })
+        .getByRole("img", { name: "已修改" }),
+    ).toBeVisible();
     const cover = page.locator('section[aria-label="课程封面对比"]');
     await expect(cover.getByAltText("上一正式快照封面课程封面")).toBeVisible();
     await expect(cover.getByAltText("本次送审封面课程封面")).toBeVisible();
-    await expect(diff).toContainText("新增章节「第二章（新增）」");
+    await expect(diff).toContainText("第二章（新增）");
     await expect(diff).toContainText("新增小节");
-    await expect(diff).toContainText("新增资料绑定");
-    await expect(diff).toContainText("新增标签：新标签");
-    await expect(diff).toContainText("标签改名提案：「算法」→「算法基础」");
+    const binding = diff.locator(".review-change").filter({ hasText: "示例讲义" });
+    await expect(binding.getByRole("img", { name: "资料" })).toBeVisible();
+    await expect(binding.getByRole("img", { name: "小节" })).toBeVisible();
+    await expect(binding.getByRole("img", { name: "新增" })).toBeVisible();
+    await expect(diff).not.toContainText("新增（新增小节）");
+    await expect(diff).toContainText("新标签");
+    await expect(diff).toContainText("改名提案：算法 → 算法基础");
     const candidate = page.locator('section[aria-label="送审冻结候选"]');
     await expect(candidate.locator(".markdown-preview").first()).toContainText("更新后的正文。");
     await expect(candidate.locator(".markdown-preview").first()).not.toContainText("::material");
@@ -182,7 +219,8 @@ test("站内通知跳转到待审课程详情并保留查询参数", async ({ pa
   await page.goto("/notifications");
   const row = page.locator(".notification-item").filter({ hasText: "有新的课程审核申请等待审核" });
   await expect(row).toContainText("课程审核申请");
-  await row.getByRole("button", { name: "查看课程审核详情" }).click();
+  await row.click({ position: { x: 42, y: 40 } });
+  await expect.poll(() => server.state.notificationReadCalls.length).toBe(1);
   await expect(page).toHaveURL(new RegExp(`/courses\\?reviewRequestId=${reviews.requestId}$`));
   await expect(page.getByRole("heading", { name: "课程审核详情" })).toBeVisible();
   await page.reload();

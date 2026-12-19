@@ -43,17 +43,17 @@ test.describe("反馈列表与详情", () => {
     await expect(inbox.locator("tbody tr")).toHaveCount(3);
     await expect(page.getByText(/第 2 \/ 2 页/)).toBeVisible();
 
-    await page.getByLabel("兜底范围").selectOption("true");
-    await page.getByRole("button", { name: "查询" }).click();
-    await expect(page.getByText(/第 1 \/ 1 页，共 4 条/)).toBeVisible();
-
-    await page.getByRole("button", { name: "清除" }).click();
-    await expect(page.getByText(/共 23 条/)).toBeVisible();
-    await expect(page.getByLabel("兜底范围")).toHaveValue("");
-
     await page.getByLabel("阶段").selectOption("in_progress");
     await page.getByRole("button", { name: "查询" }).click();
     await expect(page.getByText(/共 2 条/)).toBeVisible();
+    await expect(page.getByLabel("兜底范围")).toHaveCount(0);
+    await inbox.getByRole("button", { name: "查看" }).first().click();
+    await expect(inbox).toHaveCount(0);
+    await page.reload();
+    await page.getByRole("link", { name: "返回反馈列表" }).click();
+    await expect(page.getByLabel("阶段")).toHaveValue("in_progress");
+    await page.getByRole("button", { name: "清除" }).click();
+    await expect(page.getByText(/共 23 条/)).toBeVisible();
   });
 
   test("详情展示目标、证据摘要、处理历史与当前处理人", async ({ page }) => {
@@ -82,6 +82,7 @@ test.describe("反馈列表与详情", () => {
     await expect(page.getByText("已更新处理人。")).toBeVisible();
     await expect(facts(page)).toContainText("示例管理员（管理员）");
     await expect(facts(page)).toContainText("处理中");
+    await page.getByRole("link", { name: "返回反馈列表" }).click();
     await expect(rowWithCell(page, "示例课程 A")).toContainText("处理中");
   });
 
@@ -98,6 +99,7 @@ test.describe("反馈列表与详情", () => {
     );
     await expect(facts(page)).toContainText("已回复");
     await expect(page.getByText("该反馈已回复，提交人提出异议后可再次处理。")).toBeVisible();
+    await page.getByRole("link", { name: "返回反馈列表" }).click();
     await expect(page.getByText(/共 22 条/)).toBeVisible();
   });
 
@@ -111,6 +113,7 @@ test.describe("反馈列表与详情", () => {
       page.getByText("异议已重新开启处理，可以重新记录结论或调整处理人。"),
     ).toBeVisible();
 
+    await page.getByRole("link", { name: "返回反馈列表" }).click();
     await openDetail(page, "示例课程 A");
     await page.getByRole("button", { name: "查看异议（0）" }).click();
     await expect(page.getByText("该反馈暂无异议。")).toBeVisible();

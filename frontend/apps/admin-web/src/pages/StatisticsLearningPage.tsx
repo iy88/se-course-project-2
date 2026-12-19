@@ -39,12 +39,14 @@ export function StatisticsLearningPage() {
       current="/statistics/learning"
       title="学习统计"
       description="课程、节、资料的周期访问与每日趋势。"
+      toolbar={
+        <StatisticsPeriodPicker
+          period={period}
+          onChange={setPeriod}
+          onRefresh={() => setRequestRevision((revision) => revision + 1)}
+        />
+      }
     >
-      <StatisticsPeriodPicker
-        period={period}
-        onChange={setPeriod}
-        onRefresh={() => setRequestRevision((revision) => revision + 1)}
-      />
       {learning.isPending ? <LoadingScreen label="正在加载学习统计…" /> : null}
       {learning.isError ? (
         <StatisticsFailureState

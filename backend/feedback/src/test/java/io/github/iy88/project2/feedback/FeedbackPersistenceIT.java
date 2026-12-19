@@ -109,7 +109,7 @@ class FeedbackPersistenceIT {
                 assertThat(queries.mine(student, null, 1, 20).total()).isEqualTo(1);
                 var detail = queries.detail(student, AccessLevel.STUDENT, feedbackId);
                 assertThat(detail).isInstanceOf(FeedbackViews.StudentFeedbackDetail.class);
-                assertThat(queries.inbox(administrator, AccessLevel.ADMIN, null, false, 1, 20).total()).isEqualTo(1);
+                assertThat(queries.inbox(administrator, AccessLevel.ADMIN, null, 1, 20).total()).isEqualTo(1);
 
                 var accepted = handling.accept(maintainer, AccessLevel.TEACHER, feedbackId, null);
                 assertThat(accepted.stage()).isEqualTo("in_progress");

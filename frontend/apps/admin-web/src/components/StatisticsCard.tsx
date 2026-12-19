@@ -20,14 +20,12 @@ export type StatisticsCardQuery = {
 export function StatisticsCard({
   icon,
   label,
-  hint,
   link,
   query,
   children,
 }: {
   icon: ReactNode;
   label: string;
-  hint: string;
   link: { to: StatisticsSectionPath; label: string };
   query: StatisticsCardQuery;
   children?: ReactNode;
@@ -57,7 +55,6 @@ export function StatisticsCard({
         </div>
       ) : null}
       {query.state === "ready" ? <div className="statistics-card-body">{children}</div> : null}
-      <p className="panel-hint statistics-card-hint">{hint}</p>
       <Link to={link.to} className="statistics-card-link">
         {link.label}
       </Link>

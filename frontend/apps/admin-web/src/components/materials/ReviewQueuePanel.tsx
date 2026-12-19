@@ -44,7 +44,7 @@ function ReviewRejectForm({
 
   return (
     <div className="reject-panel">
-      <label className="field field-wide">
+      <label className="field">
         <span>驳回理由</span>
         <textarea rows={3} value={reason} onChange={(event) => setReason(event.target.value)} />
       </label>

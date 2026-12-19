@@ -51,12 +51,14 @@ export function StatisticsFeedbackPage() {
       current="/statistics/feedback"
       title="纠错统计"
       description="纠错的阶段分布、按日提交与回复趋势，以及处理耗时。具体处理仍在反馈处理页。"
+      toolbar={
+        <StatisticsPeriodPicker
+          period={period}
+          onChange={setPeriod}
+          onRefresh={() => setRequestRevision((revision) => revision + 1)}
+        />
+      }
     >
-      <StatisticsPeriodPicker
-        period={period}
-        onChange={setPeriod}
-        onRefresh={() => setRequestRevision((revision) => revision + 1)}
-      />
       {feedback.isPending ? <LoadingScreen label="正在加载纠错统计…" /> : null}
       {feedback.isError ? (
         <StatisticsFailureState

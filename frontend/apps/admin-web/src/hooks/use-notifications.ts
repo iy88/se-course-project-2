@@ -38,7 +38,6 @@ export function useNotificationList(identity: Identity | null, query: Notificati
     retry: false,
     staleTime: 0,
     refetchOnMount: "always",
-    refetchOnWindowFocus: true,
   });
 }
 
@@ -52,7 +51,6 @@ export function useNotificationUnread(identity: Identity | null) {
     retry: false,
     staleTime: 0,
     refetchOnMount: "always",
-    refetchOnWindowFocus: true,
   });
 }
 
@@ -122,7 +120,6 @@ export function useNotificationsPageController(navigateHref: (href: string) => v
     hrefOf: notificationSourceHref,
     isRead: isNotificationRead,
     listErrorMessage: notificationErrorMessage,
-    markErrorMessage: notificationMarkErrorMessage,
     subjectLabelOf: notificationSubjectLabel,
     sourceLabelOf: (notification) =>
       notificationSourceHref(notification) === undefined

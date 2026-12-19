@@ -1,13 +1,12 @@
 import { NavigationIcon } from "./shell";
 import type { ReactNode } from "react";
-import type { NotificationInboxItem, NotificationMarkError } from "./notification-types";
+import type { NotificationInboxItem } from "./notification-types";
 
-export function NotificationIcon({ name }: { name: "check" | "filter" | "refresh" | "unread" }) {
+export function NotificationIcon({ name }: { name: "check" | "filter" | "refresh" }) {
   const paths = {
     check: "m5 12 4 4L19 6",
     filter: "M3 5h18l-7 8v5l-4 2v-7z",
     refresh: "M20 11a8 8 0 1 0-2 6m2-11v5h-5",
-    unread: "M3 6h18v12H3z M3 7l9 6 9-6",
   };
   return (
     <svg
@@ -108,20 +107,32 @@ function NotificationRow({
   notification,
   sourceLabel,
   sourceTypeLabel,
-  marking,
   selection,
+  selecting,
   onOpenSource,
-  onMarkRead,
 }: {
   notification: NotificationInboxItem;
   sourceLabel: string | undefined;
   sourceTypeLabel: string;
-  marking: boolean;
   selection?: { checked: boolean; disabled: boolean; toggle: () => void };
+  selecting: boolean;
   onOpenSource: (notification: NotificationInboxItem) => void;
-  onMarkRead: (notification: NotificationInboxItem) => void;
 }) {
   const read = isRead(notification);
+  const content = (
+    <span className="notification-content">
+      <span className="notification-meta">
+        <span className="notification-source">{sourceTypeLabel}</span>
+        <time dateTime={notification.createdAt}>{formatDateTime(notification.createdAt)}</time>
+        {read ? (
+          <span className="notification-read-state" role="img" aria-label="已读" title="已读">
+            <NotificationIcon name="check" />
+          </span>
+        ) : null}
+      </span>
+      <span className="notification-summary">{notification.summary}</span>
+    </span>
+  );
   return (
     <li className="notification-item" data-read={read ? "true" : "false"}>
       {selection ? (
@@ -134,42 +145,18 @@ function NotificationRow({
           onChange={selection.toggle}
         />
       ) : null}
-      <div className="notification-content">
-        <div className="notification-meta">
-          <span className="notification-source">{sourceTypeLabel}</span>
-          <time dateTime={notification.createdAt}>{formatDateTime(notification.createdAt)}</time>
-          {read ? (
-            <span className="notification-read-state" role="img" aria-label="已读" title="已读">
-              <NotificationIcon name="check" />
-            </span>
-          ) : (
-            <button
-              type="button"
-              className="notification-read-state notification-icon-action"
-              aria-label="标为已读"
-              aria-description="未读"
-              title="未读 · 标为已读"
-              disabled={marking || selection !== undefined}
-              onClick={() => onMarkRead(notification)}
-            >
-              <NotificationIcon name="unread" />
-            </button>
-          )}
-        </div>
-        <p className="notification-summary">{notification.summary}</p>
-        {sourceLabel ? (
-          <div className="notification-actions">
-            <button
-              type="button"
-              className="link-button"
-              disabled={selection !== undefined}
-              onClick={() => onOpenSource(notification)}
-            >
-              {sourceLabel}
-            </button>
-          </div>
-        ) : null}
-      </div>
+      {!selecting && (sourceLabel || !read) ? (
+        <button
+          type="button"
+          className="notification-open"
+          aria-label={`${sourceLabel ?? "标为已读"}：${notification.summary}`}
+          onClick={() => onOpenSource(notification)}
+        >
+          {content}
+        </button>
+      ) : (
+        content
+      )}
     </li>
   );
 }
@@ -238,47 +225,14 @@ export function NotificationErrorNotice({
   );
 }
 
-export function NotificationMarkErrorNotice({
-  items,
-  markError,
-  markingId,
-  onMarkRead,
-}: {
-  items: readonly NotificationInboxItem[];
-  markError?: NotificationMarkError | null;
-  markingId?: string | null;
-  onMarkRead: (notification: NotificationInboxItem) => void;
-}) {
-  if (!markError) return null;
-  const failedItem = items.find((item) => item.notificationId === markError.notificationId);
-  return (
-    <div className="notice notice-error notification-mark-error" role="alert">
-      <span>{markError.message}</span>
-      {failedItem ? (
-        <button
-          type="button"
-          className="link-button"
-          disabled={markingId === failedItem.notificationId}
-          onClick={() => onMarkRead(failedItem)}
-        >
-          重试标读
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
 export function NotificationList({
   items,
-  markingId,
   selection,
   sourceTypeLabelOf,
   sourceLabelOf,
   onOpenSource,
-  onMarkRead,
 }: {
   items: readonly NotificationInboxItem[];
-  markingId?: string | null;
   selection?: {
     ids: ReadonlySet<string>;
     disabled: boolean;
@@ -287,7 +241,6 @@ export function NotificationList({
   sourceTypeLabelOf: (subjectType: string) => string;
   sourceLabelOf: (notification: NotificationInboxItem) => string | undefined;
   onOpenSource: (notification: NotificationInboxItem) => void;
-  onMarkRead: (notification: NotificationInboxItem) => void;
 }) {
   return (
     <ol className="notification-list" aria-label="通知列表">
@@ -297,7 +250,7 @@ export function NotificationList({
           notification={notification}
           sourceTypeLabel={sourceTypeLabelOf(notification.subjectType)}
           sourceLabel={sourceLabelOf(notification)}
-          marking={markingId !== null && markingId !== undefined}
+          selecting={selection !== undefined}
           selection={
             selection && !isRead(notification)
               ? {
@@ -308,7 +261,6 @@ export function NotificationList({
               : undefined
           }
           onOpenSource={onOpenSource}
-          onMarkRead={onMarkRead}
         />
       ))}
     </ol>

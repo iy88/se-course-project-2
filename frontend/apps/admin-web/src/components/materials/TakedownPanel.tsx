@@ -1,41 +1,27 @@
-import type { MaterialWorkbenchRow } from "@project2/api-client/material";
 import { LoadingScreen } from "../StatusPanel";
-import { useMaterialManagement } from "../../hooks/use-materials";
+import type { useMaterialManagement } from "../../hooks/use-materials";
 import { apiErrorMessage } from "../../messages";
-import type { MaterialSearch } from "../../material-search";
-import {
-  TakedownCreatePanel,
-  TakedownDecisionActions,
-  TakedownSelection,
-  TakedownSummary,
-} from "./takedown-parts";
+import { TakedownCreatePanel, TakedownDecisionActions, TakedownSummary } from "./takedown-parts";
 import { useTakedownImpact } from "./use-takedown";
 
 export function TakedownPanel({
-  rows,
   materialId,
-  onNavigate,
+  management,
 }: {
-  rows: MaterialWorkbenchRow[];
-  materialId?: string;
-  onNavigate: (next: Partial<MaterialSearch>) => void;
+  materialId: string;
+  management: ReturnType<typeof useMaterialManagement>;
 }) {
-  const management = useMaterialManagement(materialId);
   const request = management.data?.openTakedownRequest ?? null;
   const open = request !== null && request.status === "OPEN";
   const state = useTakedownImpact(materialId, request);
 
-  function selectMaterial(next: string | undefined) {
-    state.reset();
-    onNavigate({ material: next });
-  }
-
   return (
     <section className="panel" aria-labelledby="material-takedown-title">
-      <TakedownSelection rows={rows} materialId={materialId} onSelect={selectMaterial} />
-      {materialId !== undefined && management.isPending ? (
-        <LoadingScreen label="正在加载撤下状态…" />
-      ) : null}
+      <h3 id="material-takedown-title">撤下</h3>
+      <p className="panel-hint">
+        撤下会影响已上线课程和草稿绑定。先读取并确认影响范围，再由管理员批准或驳回。
+      </p>
+      {management.isPending ? <LoadingScreen label="正在加载撤下状态…" /> : null}
       {management.isError ? (
         <div className="notice notice-error" role="alert">
           {apiErrorMessage(management.error, "撤下状态加载失败，请重试。")}
@@ -44,10 +30,10 @@ export function TakedownPanel({
           </button>
         </div>
       ) : null}
-      {materialId !== undefined && management.data && request === null ? (
+      {management.data && request === null ? (
         <TakedownCreatePanel key={materialId} materialId={materialId} onCreated={state.acceptNew} />
       ) : null}
-      {request !== null && materialId !== undefined ? (
+      {request !== null ? (
         <>
           <TakedownSummary key={`summary-${materialId}`} request={request} state={state} />
           {open ? (

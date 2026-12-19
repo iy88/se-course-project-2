@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect, type ReactNode } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { MaterialManagePanel } from "../components/materials/MaterialManagePanel";
 import { ReviewQueuePanel } from "../components/materials/ReviewQueuePanel";
@@ -6,19 +6,43 @@ import { TakedownPanel } from "../components/materials/TakedownPanel";
 import { UploadPanel } from "../components/materials/UploadPanel";
 import { WorkbenchPanel } from "../components/materials/WorkbenchPanel";
 import { useManagedMaterials, useMaterialManagement } from "../hooks/use-materials";
-import {
-  materialSections,
-  parseMaterialSearch,
-  type MaterialSearch,
-  type MaterialSection,
-} from "../material-search";
+import { parseMaterialSearch, type MaterialSearch, type MaterialSection } from "../material-search";
 
-const sectionLabels: Record<MaterialSection, string> = {
-  workbench: "工作台",
-  upload: "上传与版本",
-  review: "审核",
-  takedown: "撤下",
-};
+function MaterialDialog({
+  name,
+  onClose,
+  children,
+}: {
+  name: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="material-dialog"
+      aria-label={name}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="panel-heading">
+        <strong>{name}</strong>
+        <button type="button" className="button button-secondary button-sm" onClick={onClose}>
+          关闭
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
 
 /**
  * Serializes the workbench state for the address. Absent values stay undefined so the router drops
@@ -44,19 +68,20 @@ function MaterialTabs({
   onSelect: (next: MaterialSection) => void;
 }) {
   return (
-    <nav className="material-tabs" aria-label="资料功能">
-      {materialSections.map((value) => (
+    <div className="tab-bar" role="tablist" aria-label="资料管理">
+      {(["review", "workbench"] as const).map((value) => (
         <button
           key={value}
           type="button"
-          className={value === section ? "material-tab is-active" : "material-tab"}
-          aria-current={value === section ? "page" : undefined}
+          className={value === section ? "tab-button is-active" : "tab-button"}
+          role="tab"
+          aria-selected={value === section}
           onClick={() => onSelect(value)}
         >
-          {sectionLabels[value]}
+          {value === "review" ? "待审" : "资料列表"}
         </button>
       ))}
-    </nav>
+    </div>
   );
 }
 
@@ -78,47 +103,77 @@ export function MaterialsPage() {
   };
   const needsRows = search.section !== "review";
   const workbench = useManagedMaterials(filters, revision, needsRows);
-  const management = useMaterialManagement(search.material, search.section === "workbench");
-  const rows = workbench.data?.items ?? [];
+  const management = useMaterialManagement(search.material, needsRows);
+  const selected = workbench.data?.items.find((row) => row.materialId === search.material);
+  const uploading = search.section === "upload";
 
   const go = (next: Partial<MaterialSearch>) =>
-    void navigate({ to: "/materials", search: toSearch({ ...search, ...next }) });
-  const refresh = () => {
-    setRevision((current) => current + 1);
-    if (search.section === "workbench" && search.material !== undefined) {
-      void management.refetch();
-    }
-  };
-
+    void navigate({
+      to: "/materials",
+      resetScroll: !next.material && next.section !== "upload",
+      search: toSearch({ ...search, ...next }),
+    });
+  const close = () =>
+    void navigate({
+      to: "/materials",
+      replace: true,
+      resetScroll: false,
+      search: toSearch({ ...search, section: "workbench", material: undefined }),
+    });
   return (
-    <div className="material-page">
-      <section className="panel" aria-labelledby="materials-title">
-        <div className="panel-heading">
-          <h2 id="materials-title">资料</h2>
-        </div>
-        <p className="panel-hint">上传、审核与撤下资料版本；筛选条件保留在地址中。</p>
-        <MaterialTabs section={search.section} onSelect={(next) => go({ section: next })} />
-      </section>
-      {search.section === "workbench" ? (
-        <>
-          <section className="panel" aria-labelledby="materials-workbench-title">
-            <div className="panel-heading">
-              <h3 id="materials-workbench-title">工作台</h3>
-            </div>
-            <WorkbenchPanel search={search} query={workbench} onNavigate={go} onRefresh={refresh} />
-          </section>
-          {search.material ? (
-            <MaterialManagePanel materialId={search.material} query={management} onNavigate={go} />
-          ) : null}
-        </>
+    <section className="page">
+      <header className="page-head">
+        <h1>资料管理</h1>
+        <p className="lead">审核待发布的资料版本，管理资料和维护人。</p>
+      </header>
+      <MaterialTabs
+        section={needsRows ? "workbench" : "review"}
+        onSelect={(section) => go({ section, material: undefined })}
+      />
+      {needsRows ? (
+        <section className="panel" aria-labelledby="materials-workbench-title">
+          <div className="panel-heading">
+            <h3 id="materials-workbench-title">资料列表</h3>
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => go({ section: "upload", material: undefined })}
+            >
+              新建资料
+            </button>
+          </div>
+          <WorkbenchPanel
+            search={search}
+            query={workbench}
+            onNavigate={go}
+            onRefresh={() => setRevision((current) => current + 1)}
+          />
+        </section>
+      ) : (
+        <ReviewQueuePanel search={search} onNavigate={go} />
+      )}
+      {needsRows && (search.material || uploading) ? (
+        <MaterialDialog
+          key={search.material ?? "new"}
+          name={
+            search.material
+              ? (management.data?.name ?? selected?.name ?? search.material)
+              : "资料上传"
+          }
+          onClose={close}
+        >
+          {uploading ? (
+            <UploadPanel materialId={search.material} />
+          ) : (
+            search.material &&
+            (search.section === "takedown" ? (
+              <TakedownPanel materialId={search.material} management={management} />
+            ) : (
+              <MaterialManagePanel materialId={search.material} query={management} />
+            ))
+          )}
+        </MaterialDialog>
       ) : null}
-      {search.section === "upload" ? (
-        <UploadPanel rows={rows} materialId={search.material} onNavigate={go} />
-      ) : null}
-      {search.section === "review" ? <ReviewQueuePanel search={search} onNavigate={go} /> : null}
-      {search.section === "takedown" ? (
-        <TakedownPanel rows={rows} materialId={search.material} onNavigate={go} />
-      ) : null}
-    </div>
+    </section>
   );
 }

@@ -514,40 +514,31 @@ p {
   word-break: break-word;
 }
 
-.material-page,
 .page-stack {
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
 }
 
-.material-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.material-tab {
-  padding: 0.4rem 0.95rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
+.material-dialog {
+  width: min(52rem, 94vw);
+  max-height: 88dvh;
+  padding: 1.25rem;
+  color: var(--ink);
   background: var(--surface);
-  color: var(--ink-soft);
-  font: inherit;
-  font-size: 0.9rem;
-  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
 }
 
-.material-tab:hover:not(.is-active) {
-  border-color: var(--brand);
-  color: var(--brand);
+.material-dialog::backdrop {
+  background: rgb(16 32 58 / 35%);
 }
 
-.material-tab.is-active {
-  border-color: var(--brand);
-  background: var(--brand);
-  color: #ffffff;
-  font-weight: 600;
+.material-dialog > .panel {
+  padding: 1rem 0 0;
+  border: 0;
+  box-shadow: none;
 }
 
 .material-name {
@@ -769,7 +760,7 @@ p {
 }
 
 /* ST-05 statistics area: narrow desktop navigation, wide content, responsive cards and charts. */
-.statistics-layout {
+.statistics-body {
   display: grid;
   grid-template-columns: minmax(9.5rem, 12rem) minmax(0, 1fr);
   gap: 1.35rem;
@@ -778,12 +769,15 @@ p {
 }
 
 .statistics-sidebar {
-  position: sticky;
-  top: 5.25rem;
+  align-self: stretch;
   min-width: 0;
 }
 
 .statistics-subnav {
+  position: sticky;
+  top: 5.25rem;
+  max-height: calc(100dvh - 6.5rem);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
@@ -866,6 +860,7 @@ p {
   max-inline-size: 100%;
 }
 
+.statistics-layout,
 .statistics-content {
   display: flex;
   flex-direction: column;
@@ -1040,12 +1035,6 @@ p {
   color: var(--muted);
   font-size: 0.84rem;
   line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.statistics-card-hint {
-  font-size: 0.82rem;
-  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
@@ -1349,7 +1338,7 @@ p {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .statistics-layout {
+  .statistics-body {
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
   }
@@ -1697,6 +1686,22 @@ p {
   font-size: 0.86rem;
 }
 
+.review-file-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  max-inline-size: 100%;
+  vertical-align: bottom;
+  overflow-wrap: anywhere;
+  color: var(--brand);
+  text-decoration: none;
+}
+
+.review-file-preview:hover,
+.review-file-preview:focus-visible {
+  text-decoration: underline;
+}
+
 .diff-group {
   display: flex;
   flex-direction: column;
@@ -1718,6 +1723,45 @@ p {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
+}
+
+.diff-list:has(.review-change) {
+  list-style: none;
+  padding: 0;
+  gap: 0.5rem;
+}
+
+.review-change,
+.diff-name {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.review-change {
+  flex-wrap: wrap;
+}
+
+.review-change .navigation-icon {
+  display: block;
+  width: 1.1em;
+  height: 1.1em;
+  color: var(--muted);
+}
+
+.diff-name [aria-label="资料"] .navigation-icon {
+  color: var(--brand);
+}
+
+.review-change-kind {
+  color: var(--brand);
+  font-size: 1.2em;
+  font-weight: 600;
+}
+
+.review-change-kind[data-kind="REMOVED"] {
+  color: var(--danger);
 }
 
 .diff-impact {

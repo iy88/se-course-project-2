@@ -4,7 +4,6 @@ import {
   NotificationErrorNotice,
   NotificationIcon,
   NotificationList,
-  NotificationMarkErrorNotice,
   NotificationPagination,
   NotificationToolbar,
 } from "./notification-inbox-parts";
@@ -70,17 +69,15 @@ function useNotificationSelection(
 
 function NotificationBatchActions({
   batch,
-  marking,
 }: {
   batch: ReturnType<typeof useNotificationSelection>;
-  marking: boolean;
 }) {
   if (!batch.selected) {
     return (
       <button
         type="button"
         className="button button-secondary button-sm notification-filter"
-        disabled={!batch.canSelect || marking}
+        disabled={!batch.canSelect}
         onClick={batch.begin}
       >
         <NotificationIcon name="check" />
@@ -127,10 +124,7 @@ function NotificationInbox({
   sourceTypeLabelOf,
   sourceLabelOf,
   onOpenSource,
-  onMarkRead,
   onBatchRead,
-  markingId,
-  markError,
   sourceMarkError,
   onRetrySourceMark,
 }: NotificationInboxProps) {
@@ -159,18 +153,10 @@ function NotificationInbox({
           onRefresh();
         }}
         busy={busy}
-        batchActions={
-          unreadOnly && <NotificationBatchActions batch={batch} marking={!!markingId} />
-        }
+        batchActions={unreadOnly && <NotificationBatchActions batch={batch} />}
         refreshing={refreshing}
       />
       <NotificationErrorNotice errorMessage={errorMessage} onRetry={onRetry} />
-      <NotificationMarkErrorNotice
-        items={items}
-        markError={markError}
-        markingId={markingId}
-        onMarkRead={onMarkRead}
-      />
       {sourceMarkError ? (
         <div className="notice notice-error notification-mark-error" role="alert">
           <span>{sourceMarkError}</span>
@@ -195,12 +181,10 @@ function NotificationInbox({
       {!errorMessage && items.length > 0 ? (
         <NotificationList
           items={items}
-          markingId={markingId}
           selection={selected ? { ids: selected, disabled: busy, toggle } : undefined}
           sourceTypeLabelOf={sourceTypeLabelOf}
           sourceLabelOf={sourceLabelOf}
           onOpenSource={onOpenSource}
-          onMarkRead={onMarkRead}
         />
       ) : null}
       {!loading && !errorMessage && (total > 0 || page > 1) ? (

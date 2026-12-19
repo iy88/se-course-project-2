@@ -117,23 +117,27 @@ export function AttachedMaterialsSection({
             <strong>{material.materialName}</strong>（第 {material.versionNo} 版 ·{" "}
             {versionStatusLabels[material.materialVersionStatus]}）
             <p className="muted">
-              {material.fileName} · {formatFileSize(material.sizeBytes)} ·{" "}
+              {material.materialUploadState === "CONFIRMED" ? (
+                <a
+                  className="review-file-preview"
+                  title="预览冻结原件"
+                  href={api.materials.previewManagedMaterial(
+                    material.materialVersionId,
+                    material.materialFileId,
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <NavigationIcon name="material" />
+                  <span>{material.fileName}</span>
+                </a>
+              ) : (
+                material.fileName
+              )}{" "}
+              · {formatFileSize(material.sizeBytes)} ·{" "}
               {extractionStateLabels[material.materialExtractionState]} · 版本{" "}
               {material.materialVersionId.slice(0, 8)} · 文件 {material.materialFileId.slice(0, 8)}
             </p>
-            {material.materialUploadState === "CONFIRMED" ? (
-              <a
-                className="button button-secondary button-sm"
-                href={api.materials.previewManagedMaterial(
-                  material.materialVersionId,
-                  material.materialFileId,
-                )}
-                target="_blank"
-                rel="noreferrer"
-              >
-                预览冻结原件
-              </a>
-            ) : null}
           </li>
         ))}
       </ul>

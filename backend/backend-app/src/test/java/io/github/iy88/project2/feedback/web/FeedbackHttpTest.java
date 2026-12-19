@@ -95,7 +95,7 @@ class FeedbackHttpTest {
 
     @Test
     void inboxReadsAndRejectsInvalidStage() throws Exception {
-        when(queries.inbox(any(), any(), any(), eq(false), eq(1), eq(20))).thenReturn(
+        when(queries.inbox(any(), any(), any(), eq(1), eq(20))).thenReturn(
                 new FeedbackViews.FeedbackInboxPage(List.of(), 0, 1, 20));
 
         mvc.perform(get("/api/v1/feedback-inbox").cookie(session("admin")))

@@ -1,6 +1,7 @@
+import { parseFeedbackSearch } from "../search";
 import { NavigationIcon } from "@project2/ui/shell";
 import { ApiError, type FeedbackDispute } from "@project2/api-client";
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import type { FeedbackDetail, FeedbackInboxItem } from "../api";
 import {
@@ -60,23 +61,26 @@ export function FeedbackDetailLoadingPanel() {
   );
 }
 
-export function FeedbackDetailHeader({ onRefresh }: { onRefresh: () => void }) {
+function FeedbackBackLink() {
+  const search = parseFeedbackSearch(useSearch({ strict: false }));
+  return (
+    <Link
+      to="/feedback"
+      search={search}
+      className="navigation-icon-link button button-secondary button-sm"
+      aria-label="返回反馈列表"
+      title="返回反馈列表"
+    >
+      <NavigationIcon name="back" />
+    </Link>
+  );
+}
+
+export function FeedbackDetailHeader() {
   return (
     <div className="panel-heading">
       <h2>反馈详情</h2>
-      <div className="actions">
-        <button type="button" className="button" onClick={onRefresh}>
-          刷新详情
-        </button>
-        <Link
-          to="/notifications"
-          className="navigation-icon-link button button-secondary button-sm"
-          aria-label="返回站内通知"
-          title="返回站内通知"
-        >
-          <NavigationIcon name="notifications" />
-        </Link>
-      </div>
+      <FeedbackBackLink />
     </div>
   );
 }
@@ -102,6 +106,7 @@ export function FeedbackDetailErrorPanel({
         <p className="panel-hint">该事项已失效或你暂无访问权限</p>
       ) : null}
       <div className="actions">
+        <FeedbackBackLink />
         <Link
           to="/notifications"
           className="navigation-icon-link button button-secondary button-sm"

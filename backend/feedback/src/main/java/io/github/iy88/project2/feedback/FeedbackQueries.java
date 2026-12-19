@@ -32,7 +32,7 @@ public class FeedbackQueries {
 
     @Transactional(readOnly = true)
     public FeedbackViews.FeedbackInboxPage inbox(UUID actorId, AccessLevel accessLevel, FeedbackStage stage,
-            boolean fallbackOnly, int page, int size) {
+            int page, int size) {
         if (accessLevel != AccessLevel.TEACHER && accessLevel != AccessLevel.ADMIN) {
             throw FeedbackFailure.forbidden();
         }
@@ -41,9 +41,8 @@ public class FeedbackQueries {
         }
         // Administrators see the whole pool; teachers only see feedback assigned to themselves.
         UUID assigneeFilter = accessLevel == AccessLevel.ADMIN ? null : actorId;
-        long total = feedbacks.inboxTotal(assigneeFilter, stage, fallbackOnly);
-        List<FeedbackEntity> pageItems = feedbacks.inboxPage(assigneeFilter, stage, fallbackOnly, offset(page, size),
-                size);
+        long total = feedbacks.inboxTotal(assigneeFilter, stage);
+        List<FeedbackEntity> pageItems = feedbacks.inboxPage(assigneeFilter, stage, offset(page, size), size);
         Map<UUID, FeedbackViews.FeedbackPendingTransfer> pending = pendingTransfers(pageItems);
         List<FeedbackViews.FeedbackInboxItem> items = pageItems.stream()
                 .map(feedback -> FeedbackViews.inboxItem(feedback, pending.get(feedback.id()))).toList();

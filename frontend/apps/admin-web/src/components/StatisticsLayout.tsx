@@ -14,25 +14,28 @@ export function StatisticsLayout({
   current,
   title,
   description,
+  toolbar,
   children,
 }: {
   current: StatisticsSectionPath;
   title: string;
   description?: ReactNode;
+  toolbar?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <div className="statistics-layout">
-      <aside className="statistics-sidebar">
-        <StatisticsSubnav current={current} />
-      </aside>
-      <div className="statistics-content">
-        <StatisticsSubnavSelect current={current} />
-        <header className="statistics-heading">
-          <h2>{title}</h2>
-          {description === undefined ? null : <p className="panel-hint">{description}</p>}
-        </header>
-        {children}
+      <StatisticsSubnavSelect current={current} />
+      <header className="statistics-heading">
+        <h2>{title}</h2>
+        {description === undefined ? null : <p className="panel-hint">{description}</p>}
+      </header>
+      {toolbar}
+      <div className="statistics-body">
+        <aside className="statistics-sidebar">
+          <StatisticsSubnav current={current} />
+        </aside>
+        <div className="statistics-content">{children}</div>
       </div>
     </div>
   );

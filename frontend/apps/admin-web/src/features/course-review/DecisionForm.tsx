@@ -13,20 +13,10 @@ type DecisionKind = "APPROVE" | "REJECT";
 type DecisionInput = {
   decision: DecisionKind;
   request: CourseReviewRequestView;
-  targetRevision: string;
   reason: string;
   requireModification: boolean;
   modificationRequirement: string;
 };
-
-function parseTargetRevision(raw: string): { value?: number; error?: string } {
-  if (raw.trim() === "") return {};
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 0) {
-    return { error: "审核目标版本必须是非负整数。" };
-  }
-  return { value };
-}
 
 function rejectValidationError(
   reason: string,
@@ -46,16 +36,11 @@ function buildDecisionBody(input: DecisionInput): {
   body?: CourseReviewDecision;
   error?: string;
 } {
-  const parsed = parseTargetRevision(input.targetRevision);
-  if (parsed.error) return { error: parsed.error };
-  if (
-    input.decision === "APPROVE" &&
-    input.request.type !== "OFFLINE" &&
-    parsed.value === undefined
-  ) {
-    return { error: "通过申请需要填写审核目标版本。" };
+  const { targetRevision } = input.request;
+  if (input.decision === "APPROVE" && input.request.type !== "OFFLINE" && targetRevision == null) {
+    return { error: "送审版本缺失，请重新打开审核详情。" };
   }
-  const target = parsed.value === undefined ? {} : { targetRevision: parsed.value };
+  const target = targetRevision == null ? {} : { targetRevision };
   if (input.decision === "REJECT") {
     const error = rejectValidationError(
       input.reason,
@@ -129,8 +114,6 @@ function PrecheckList({ items }: { items: NonNullable<CourseReviewRequestView["p
 type DecisionFieldsProps = {
   decision: DecisionKind;
   setDecision: (value: DecisionKind) => void;
-  targetRevision: string;
-  setTargetRevision: (value: string) => void;
   reason: string;
   setReason: (value: string) => void;
   requireModification: boolean;
@@ -146,8 +129,6 @@ function DecisionFields(props: DecisionFieldsProps) {
   const {
     decision,
     setDecision,
-    targetRevision,
-    setTargetRevision,
     reason,
     setReason,
     requireModification,
@@ -170,18 +151,6 @@ function DecisionFields(props: DecisionFieldsProps) {
           <option value="APPROVE">通过</option>
           <option value="REJECT">驳回</option>
         </select>
-      </label>
-      <label className="field">
-        <span>审核目标版本</span>
-        <input
-          type="number"
-          min={0}
-          step={1}
-          value={targetRevision}
-          onChange={(event) => setTargetRevision(event.target.value)}
-          disabled={pending}
-          placeholder="审核所依据的草稿版本"
-        />
       </label>
       {decision === "REJECT" ? (
         <>
@@ -237,9 +206,6 @@ function DecisionFields(props: DecisionFieldsProps) {
 export function DecisionForm({ request }: { request: CourseReviewRequestView }) {
   const queryClient = useQueryClient();
   const [decision, setDecision] = useState<DecisionKind>("APPROVE");
-  const [targetRevision, setTargetRevision] = useState(
-    request.targetRevision === null ? "" : String(request.targetRevision),
-  );
   const [reason, setReason] = useState("");
   const [requireModification, setRequireModification] = useState(false);
   const [modificationRequirement, setModificationRequirement] = useState("");
@@ -272,7 +238,6 @@ export function DecisionForm({ request }: { request: CourseReviewRequestView }) 
     const result = buildDecisionBody({
       decision,
       request,
-      targetRevision,
       reason,
       requireModification,
       modificationRequirement,
@@ -297,8 +262,6 @@ export function DecisionForm({ request }: { request: CourseReviewRequestView }) 
       <DecisionFields
         decision={decision}
         setDecision={setDecision}
-        targetRevision={targetRevision}
-        setTargetRevision={setTargetRevision}
         reason={reason}
         setReason={setReason}
         requireModification={requireModification}

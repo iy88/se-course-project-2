@@ -9,14 +9,12 @@ function stageCell(item: FeedbackInboxItem) {
 
 export function FeedbackInboxTable({
   page,
-  selectedId,
   onSelect,
   onPage,
   onSize,
   sizes,
 }: {
   page: FeedbackInboxPage;
-  selectedId?: string;
   onSelect: (item: FeedbackInboxItem) => void;
   onPage: (next: number) => void;
   onSize: (next: number) => void;
@@ -46,10 +44,7 @@ export function FeedbackInboxTable({
           </thead>
           <tbody>
             {page.items.map((item) => (
-              <tr
-                key={item.feedbackId}
-                className={item.feedbackId === selectedId ? "is-selected" : undefined}
-              >
+              <tr key={item.feedbackId}>
                 <td>{item.targetLabel}</td>
                 <td>{feedbackTypeLabel(item.type)}</td>
                 <td>{stageCell(item)}</td>

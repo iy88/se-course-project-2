@@ -22,12 +22,33 @@ export type SectionDiff = {
   afterChapterTitle: string;
 };
 
+export type BindingDiff = {
+  kind: "ADDED" | "REMOVED" | "MODIFIED";
+  sectionTitle: string | null;
+  materialName: string;
+  notes: string[];
+};
+
+export type SummaryChange = {
+  kind: BindingDiff["kind"];
+  type: "课程" | "封面" | "简介" | "章节" | "主分类" | "标签";
+  name: string;
+};
+
+function summary(
+  kind: SummaryChange["kind"],
+  type: SummaryChange["type"],
+  name: string,
+): SummaryChange {
+  return { kind, type, name };
+}
+
 export type ReviewDiff = {
-  courseChanges: string[];
-  chapterChanges: string[];
+  courseChanges: SummaryChange[];
+  chapterChanges: SummaryChange[];
   sectionDiffs: SectionDiff[];
-  bindingChanges: string[];
-  taxonomyChanges: string[];
+  bindingChanges: BindingDiff[];
+  taxonomyChanges: SummaryChange[];
   hasChanges: boolean;
 };
 
@@ -76,23 +97,28 @@ function chapterTitleMap(chapters: SnapshotChapter[] | undefined): Map<string, s
   return new Map((chapters ?? []).map((chapter) => [chapter.chapterId, chapter.title]));
 }
 
-function compareChapters(previous: SnapshotContent | null, next: SnapshotContent | null): string[] {
+function compareChapters(
+  previous: SnapshotContent | null,
+  next: SnapshotContent | null,
+): SummaryChange[] {
   const before = chapterTitleMap(previous?.chapters);
   const after = chapterTitleMap(next?.chapters);
-  const changes: string[] = [];
+  const changes: SummaryChange[] = [];
   for (const chapter of previous?.chapters ?? []) {
-    if (!after.has(chapter.chapterId)) changes.push(`删除章节「${chapter.title}」`);
+    if (!after.has(chapter.chapterId)) changes.push(summary("REMOVED", "章节", chapter.title));
   }
   for (const chapter of next?.chapters ?? []) {
     const oldTitle = before.get(chapter.chapterId);
     if (oldTitle === undefined) {
-      changes.push(`新增章节「${chapter.title}」`);
+      changes.push(summary("ADDED", "章节", chapter.title));
     } else if (oldTitle !== chapter.title) {
-      changes.push(`章节改名「${oldTitle}」→「${chapter.title}」`);
+      changes.push(summary("MODIFIED", "章节", `${oldTitle} → ${chapter.title}`));
     }
     const oldSeq = previous?.chapters.find((item) => item.chapterId === chapter.chapterId)?.seq;
     if (oldSeq !== undefined && oldSeq !== chapter.seq) {
-      changes.push(`章节顺序调整：「${chapter.title}」第 ${oldSeq} → 第 ${chapter.seq} 位`);
+      changes.push(
+        summary("MODIFIED", "章节", `${chapter.title}（第 ${oldSeq} → 第 ${chapter.seq} 位）`),
+      );
     }
   }
   return changes;
@@ -211,20 +237,8 @@ function bindingKey(binding: SnapshotBinding): string {
   return `${binding.targetType}|${binding.targetId ?? ""}|${binding.materialId}`;
 }
 
-function bindingTargetLabel(binding: SnapshotBinding, sections: Map<string, string>): string {
-  if (binding.targetType === "COURSE") return "课程级";
-  if (binding.targetId === null) return "小节「目标小节缺失」";
-  const title = sections.get(binding.targetId);
-  return `小节「${title ?? binding.targetId}」`;
-}
-
-function compareBinding(
-  before: SnapshotBinding,
-  after: SnapshotBinding,
-  sections: Map<string, string>,
-): string[] {
+function compareBinding(before: SnapshotBinding, after: SnapshotBinding): string[] {
   const notes: string[] = [];
-  const label = bindingTargetLabel(after, sections);
   if (before.materialName !== after.materialName) {
     notes.push(`资料名称「${before.materialName}」→「${after.materialName}」`);
   }
@@ -234,7 +248,7 @@ function compareBinding(
   if (before.openable !== after.openable) {
     notes.push(after.openable ? "资料恢复可打开" : "资料当前不可打开");
   }
-  return notes.map((note) => `${label}：${note}`);
+  return notes;
 }
 
 function compareBindings(
@@ -242,98 +256,117 @@ function compareBindings(
   next: SnapshotContent | null,
   previousBindings: SnapshotBinding[] | undefined,
   nextBindings: SnapshotBinding[] | undefined,
-): string[] {
+): BindingDiff[] {
   const sections = new Map<string, string>();
   for (const section of [...(previous?.sections ?? []), ...(next?.sections ?? [])]) {
     sections.set(section.sectionId, section.title);
   }
   const oldMap = new Map((previousBindings ?? []).map((binding) => [bindingKey(binding), binding]));
   const newMap = new Map((nextBindings ?? []).map((binding) => [bindingKey(binding), binding]));
-  const changes: string[] = [];
+  const changes: BindingDiff[] = [];
+
+  function addChange(binding: SnapshotBinding, kind: BindingDiff["kind"], notes: string[] = []) {
+    const sectionTitle =
+      binding.targetType === "COURSE"
+        ? null
+        : (sections.get(binding.targetId ?? "") ?? binding.targetId ?? "目标小节缺失");
+    changes.push({ kind, sectionTitle, materialName: binding.materialName, notes });
+  }
+
   for (const [key, binding] of newMap) {
     const old = oldMap.get(key);
-    const label = bindingTargetLabel(binding, sections);
     if (!old) {
-      changes.push(`新增资料绑定：${label}「${binding.materialName}」`);
+      addChange(binding, "ADDED");
       continue;
     }
-    changes.push(...compareBinding(old, binding, sections));
+    const notes = compareBinding(old, binding);
+    if (notes.length > 0) addChange(binding, "MODIFIED", notes);
   }
   for (const [key, binding] of oldMap) {
-    if (!newMap.has(key)) {
-      changes.push(
-        `移除资料绑定：${bindingTargetLabel(binding, sections)}「${binding.materialName}」`,
-      );
-    }
+    if (!newMap.has(key)) addChange(binding, "REMOVED");
   }
   return changes;
 }
 
 function taxonomyEntryLabel(entry: ReviewTaxonomy["category"]): string {
   if (!entry) return "未设置";
-  return `${entry.name}（${entry.status}）`;
+  return entry.status === "ACTIVE" ? entry.name : `${entry.name}（${entry.status}）`;
 }
 
 function compareTaxonomy(
   previous: ReviewTaxonomy | null | undefined,
   next: ReviewTaxonomy | null | undefined,
-): string[] {
+): SummaryChange[] {
   if (!next) {
-    return previous ? ["分类与标签已清空"] : [];
+    return previous ? [summary("REMOVED", "主分类", "分类与标签已清空")] : [];
   }
   if (!previous) return describeFirstTaxonomy(next);
-  const changes: string[] = [];
+  const changes: SummaryChange[] = [];
   compareCategory(previous, next, changes);
   compareTags(previous, next, changes);
   appendRenameNotes(next, changes);
   return changes;
 }
 
-function describeFirstTaxonomy(taxonomy: ReviewTaxonomy): string[] {
-  const changes: string[] = [];
-  if (taxonomy.category) changes.push(`新增主分类：${taxonomyEntryLabel(taxonomy.category)}`);
-  for (const tag of taxonomy.tags) changes.push(`新增标签：${taxonomyEntryLabel(tag)}`);
+function describeFirstTaxonomy(taxonomy: ReviewTaxonomy): SummaryChange[] {
+  const changes: SummaryChange[] = [];
+  if (taxonomy.category)
+    changes.push(summary("ADDED", "主分类", taxonomyEntryLabel(taxonomy.category)));
+  for (const tag of taxonomy.tags) changes.push(summary("ADDED", "标签", taxonomyEntryLabel(tag)));
   appendRenameNotes(taxonomy, changes);
   return changes;
 }
 
-function compareCategory(previous: ReviewTaxonomy, next: ReviewTaxonomy, changes: string[]): void {
+function compareCategory(
+  previous: ReviewTaxonomy,
+  next: ReviewTaxonomy,
+  changes: SummaryChange[],
+): void {
   const before = previous.category;
   const after = next.category;
   if (!before && after) {
-    changes.push(`新增主分类：${taxonomyEntryLabel(after)}`);
+    changes.push(summary("ADDED", "主分类", taxonomyEntryLabel(after)));
   } else if (before && !after) {
-    changes.push(`移除主分类：${before.name}`);
+    changes.push(summary("REMOVED", "主分类", before.name));
   } else if (before && after && before.id !== after.id) {
-    changes.push(`更换主分类：「${before.name}」→「${after.name}」`);
+    changes.push(summary("MODIFIED", "主分类", `更换：${before.name} → ${after.name}`));
   } else if (before && after && before.name !== after.name) {
-    changes.push(`主分类改名：「${before.name}」→「${after.name}」`);
+    changes.push(summary("MODIFIED", "主分类", `改名：${before.name} → ${after.name}`));
   }
 }
 
-function compareTags(previous: ReviewTaxonomy, next: ReviewTaxonomy, changes: string[]): void {
+function compareTags(
+  previous: ReviewTaxonomy,
+  next: ReviewTaxonomy,
+  changes: SummaryChange[],
+): void {
   const before = new Map(previous.tags.map((tag) => [tag.id, tag]));
   const after = new Map(next.tags.map((tag) => [tag.id, tag]));
   for (const [id, tag] of after) {
     const old = before.get(id);
-    if (!old) changes.push(`新增标签：${taxonomyEntryLabel(tag)}`);
-    else if (old.name !== tag.name) changes.push(`标签改名：「${old.name}」→「${tag.name}」`);
+    if (!old) changes.push(summary("ADDED", "标签", taxonomyEntryLabel(tag)));
+    else if (old.name !== tag.name)
+      changes.push(summary("MODIFIED", "标签", `${old.name} → ${tag.name}`));
   }
   for (const [id, tag] of before) {
-    if (!after.has(id)) changes.push(`移除标签：${tag.name}`);
+    if (!after.has(id)) changes.push(summary("REMOVED", "标签", tag.name));
   }
 }
 
-function appendRenameNotes(taxonomy: ReviewTaxonomy, changes: string[]): void {
+function appendRenameNotes(taxonomy: ReviewTaxonomy, changes: SummaryChange[]): void {
   if (taxonomy.renameCategory) {
     const current = taxonomy.category?.name ?? "当前分类";
     changes.push(
-      `分类改名提案：「${current}」→「${taxonomy.renameCategory.name}」（影响所有绑定该分类的课程）`,
+      summary(
+        "MODIFIED",
+        "主分类",
+        `改名提案：${current} → ${taxonomy.renameCategory.name}（影响所有绑定该分类的课程）`,
+      ),
     );
   }
   for (const rename of taxonomy.renameTags) {
     const current = taxonomy.tags.find((tag) => tag.id === rename.directoryId)?.name ?? "当前标签";
-    changes.push(`标签改名提案：「${current}」→「${rename.name}」`);
+    changes.push(summary("MODIFIED", "标签", `改名提案：${current} → ${rename.name}`));
   }
 }
 
@@ -350,22 +383,27 @@ function coverMarker(cover: string | null | undefined): string {
 function compareCourseMeta(
   previousContent: SnapshotContent | null,
   nextContent: SnapshotContent | null,
-): string[] {
+): SummaryChange[] {
   if (!previousContent && nextContent) {
     return [
-      `首次上线或重新上线：「${nextContent.name}」`,
-      ...(nextContent.cover ? ["已设置课程封面"] : []),
+      summary("ADDED", "课程", nextContent.name),
+      ...(nextContent.cover ? [summary("ADDED", "封面", "课程封面")] : []),
     ];
   }
-  if (previousContent && !nextContent) return [`下线申请：移除「${previousContent.name}」`];
+  if (previousContent && !nextContent)
+    return [summary("REMOVED", "课程", `下线申请：${previousContent.name}`)];
   if (!previousContent || !nextContent) return [];
-  const changes: string[] = [];
+  const changes: SummaryChange[] = [];
   if (previousContent.name !== nextContent.name) {
-    changes.push(`课程名称「${previousContent.name}」→「${nextContent.name}」`);
+    changes.push(summary("MODIFIED", "课程", `${previousContent.name} → ${nextContent.name}`));
   }
   if (previousContent.intro !== nextContent.intro) {
     changes.push(
-      `课程简介已修改：\n- ${previousContent.intro || "（空）"}\n+ ${nextContent.intro || "（空）"}`,
+      summary(
+        "MODIFIED",
+        "简介",
+        `${previousContent.intro || "（空）"} → ${nextContent.intro || "（空）"}`,
+      ),
     );
   }
   const coverChange = describeCoverChange(previousContent.cover, nextContent.cover);
@@ -376,13 +414,13 @@ function compareCourseMeta(
 function describeCoverChange(
   previousCover: string | null | undefined,
   nextCover: string | null | undefined,
-): string | null {
+): SummaryChange | null {
   const before = coverMarker(previousCover);
   const after = coverMarker(nextCover);
   if (before === after) return null;
-  if (!before) return "新增课程封面";
-  if (!after) return "移除课程封面";
-  return "更换课程封面";
+  if (!before) return summary("ADDED", "封面", "课程封面");
+  if (!after) return summary("REMOVED", "封面", "课程封面");
+  return summary("MODIFIED", "封面", "课程封面");
 }
 
 function hasAnyDiff(diff: ReviewDiff): boolean {
