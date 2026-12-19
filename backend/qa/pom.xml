@@ -14,6 +14,11 @@
     <dependencies>
         <dependency>
             <groupId>io.github.iy88.project2</groupId>
+            <artifactId>course-contracts</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.iy88.project2</groupId>
             <artifactId>backend-core</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -42,11 +47,6 @@
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
             <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>io.github.iy88.project2</groupId>
-            <artifactId>course-contracts</artifactId>
-            <version>${project.version}</version>
         </dependency>
     </dependencies>
 </project>
