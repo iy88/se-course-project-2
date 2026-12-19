@@ -280,3 +280,28 @@ test.describe("我的反馈列表", () => {
     await expect(page.locator(".course-row")).toHaveCount(1);
   });
 });
+
+test("切回窗口时同步新通知和未读数", async ({ page }) => {
+  const { activity: server } = await setup(page);
+  await page.goto("/notifications");
+  const cards = page.locator(".notification-item");
+  await expect(cards).toHaveCount(5);
+  await expectMenuUnreadCount(page, 4);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  });
+  server.state.notifications.unshift({
+    ...server.state.notifications[0],
+    notificationId: "12345678-1234-4123-8123-123456789abc",
+    createdAt: "2026-12-31T12:00:00+08:00",
+    summary: "切回窗口后出现的新通知",
+    readAt: null,
+  });
+  await page.evaluate(() => {
+    delete document.visibilityState;
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  });
+  await expect(cards.first()).toContainText("切回窗口后出现的新通知");
+  await expectMenuUnreadCount(page, 5);
+});

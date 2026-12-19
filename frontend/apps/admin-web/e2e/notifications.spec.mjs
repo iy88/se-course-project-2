@@ -188,3 +188,27 @@ test.describe("管理端课程维护兜底与处理", () => {
     await expect(page.locator(".maintenance-history")).toContainText("接受移交");
   });
 });
+
+test("切回窗口时同步新通知和未读数", async ({ page }) => {
+  const server = await openNotifications(page);
+  const cards = page.locator(".notification-item");
+  await expect(cards).toHaveCount(6);
+  await expect(headerNotificationLink(page)).toContainText("5");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  });
+  server.state.notifications.unshift({
+    ...server.state.notifications[0],
+    notificationId: "12345678-1234-4123-8123-123456789abc",
+    createdAt: "2026-12-31T12:00:00+08:00",
+    summary: "切回窗口后出现的新通知",
+    readAt: null,
+  });
+  await page.evaluate(() => {
+    delete document.visibilityState;
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  });
+  await expect(cards.first()).toContainText("切回窗口后出现的新通知");
+  await expect(headerNotificationLink(page)).toContainText("6");
+});

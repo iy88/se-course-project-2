@@ -169,7 +169,9 @@ test.describe("管理端课程审核与目录", () => {
     });
     await expect(page.getByText("已驳回课程审核申请。")).toBeVisible();
   });
+});
 
+test.describe("课程送审差异与原件", () => {
   test("更新上线申请按课程名称识别并展示渲染正文与实际差异", async ({ page }) => {
     const reviews = createCourseReviewDouble();
     reviews.setUpdateScenario();

@@ -38,6 +38,7 @@ export function useNotificationList(identity: Identity | null, query: Notificati
     retry: false,
     staleTime: 0,
     refetchOnMount: "always",
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -51,6 +52,7 @@ export function useNotificationUnread(identity: Identity | null) {
     retry: false,
     staleTime: 0,
     refetchOnMount: "always",
+    refetchOnWindowFocus: true,
   });
 }
 

@@ -219,14 +219,11 @@ public final class PostgresMaintenance {
             if (!settings.owner().equals(currentOwner)) {
                 throw new IllegalStateException("The configured owner does not own the existing database");
             }
-            int ownerPid;
-            int appPid;
             try (Connection owner = connect(ownerSource)) {
                 requireOwner(owner);
-                ownerPid = owner.unwrap(PGConnection.class).getBackendPID();
-                appPid = requireApplicationConnection();
+                requireApplicationConnection();
             }
-            awaitProbeDisconnect(connection, ownerPid, appPid);
+            awaitValidationDisconnects(connection);
             requireIdleDatabase(connection);
         }
     }
@@ -279,16 +276,14 @@ public final class PostgresMaintenance {
         }
     }
 
-    // JDBC close can return before PostgreSQL removes the two probes from pg_stat_activity.
-    // Never filter them out of the subsequent all-session check.
-    private void awaitProbeDisconnect(Connection admin, int ownerPid, int appPid) throws SQLException {
+    // JDBC close can precede removal from pg_stat_activity, including earlier validation
+    // connections. Wait only during preview; the final pre-DROP check remains immediate.
+    private void awaitValidationDisconnects(Connection admin) throws SQLException {
         long start = System.nanoTime();
         try (var statement = admin.prepareStatement("""
-                SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname = ? AND pid IN (?, ?)
+                SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname = ? LIMIT 1
                 """)) {
             statement.setString(1, database);
-            statement.setInt(2, ownerPid);
-            statement.setInt(3, appPid);
             while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(1)) {
                 try (var rows = statement.executeQuery()) {
                     if (!rows.next()) {
@@ -303,12 +298,11 @@ public final class PostgresMaintenance {
         }
     }
 
-    private int requireApplicationConnection() throws SQLException {
+    private void requireApplicationConnection() throws SQLException {
         try (Connection app = connect(settings.dataSource())) {
             if (!app.isValid(5)) {
                 throw new IllegalStateException("PostgreSQL application connection validation failed");
             }
-            return app.unwrap(PGConnection.class).getBackendPID();
         }
     }
 

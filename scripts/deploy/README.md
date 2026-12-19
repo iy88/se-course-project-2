@@ -103,7 +103,7 @@ java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --int
 
 ## 教学演示数据
 
-部署本版产物后，在首次启动应用前用维护账号执行。先按上文完成专用空环境的 `db init`、`mq init` 和 `es init`。使用同一版本的维护 JAR 与后端。已有旧基线的数据库按 I02 重建流程处理。
+由运维在应用停机窗口手动执行，Jenkins 只执行数据库迁移。如果 Jenkins 已启动候选，先保持维护页并暂停切流，停止连接目标库的所有槽位应用、发布器和消费者，确认在途任务结束且无应用连接后，使用与候选提交一致的维护 JAR。先按上文完成专用空环境的 `db init`、`mq init` 和 `es init`。使用同一版本的维护 JAR 与后端。已有旧基线的数据库按 I02 重建流程处理。
 
 ```sh
 sudo -u project2-maintenance /opt/project2/java/bin/java -jar /path/to/maintenance.jar db seed \
@@ -113,4 +113,4 @@ sudo -u project2-maintenance /opt/project2/java/bin/java -jar /path/to/maintenan
 
 核对维护文件中的数据库、拓扑版本、资料桶和专属 OSS 前缀，确保与部署目标一致，并给维护账号提供可写的私有输出目录。命令离线运行，无需 API 地址或 Node。工具拒绝冲突的数据库地址、未开放或拓扑不符的运行状态、无效的桶和前缀，以及已有其他课程或资料的库。命令先在事务外上传演示原件和真实课程封面并同步准备提取结果，再在单笔 PostgreSQL 事务中写入账号、课程及其封面引用、资料、审核记录、冻结摘要和待执行索引任务；数据库写入失败整笔回滚，重跑按确定性对象键复用已上传文件并保留首次凭据。
 
-启动应用，等待原有 Worker 完成资料与公开主课的索引核验和发布；用教师账号提交主课草稿中的资料引用与绑定更新，再由管理员审核通过。之后用学生账号搜索“城市热岛”并打开各节资料，切换教师和管理员查看事项与通知。按 [#76](https://github.com/iy88/se-course-project-2/issues/76) 记录目标环境实测，记录中不含凭据。
+seed 已完成主课与随附资料的联合送审和批准。若命令失败，保持停机并排查。成功后恢复同版候选应用、发布器和消费者，核对健康状态，等待 Worker 完成双方索引核验和联合发布。用学生账号搜索“城市热岛”并打开各节资料，切换教师和管理员查看事项与通知。验证通过后再恢复对外流量。按 [#76](https://github.com/iy88/se-course-project-2/issues/76) 记录目标环境实测，记录中不含凭据。
