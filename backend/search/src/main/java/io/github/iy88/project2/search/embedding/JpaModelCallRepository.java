@@ -1,8 +1,10 @@
 package io.github.iy88.project2.search.embedding;
 
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -20,11 +22,12 @@ public class JpaModelCallRepository implements ModelCallRepository {
     // cannot express the Asia/Shanghai timezone conversion used for daily buckets.
     private static final String AGGREGATES = """
             count(*) FILTER (WHERE outcome = 'PREPARED') AS prepared_count,
-            count(*) FILTER (WHERE outcome <> 'PREPARED') AS sent_count,
+            count(*) FILTER (WHERE outcome <> 'PREPARED' AND error_code IS DISTINCT FROM 'EMBEDDING_RECOVERY_UNKNOWN') AS sent_count,
             count(*) FILTER (WHERE outcome = 'SUCCEEDED') AS succeeded_count,
             count(*) FILTER (WHERE outcome = 'FAILED') AS failed_count,
             count(*) FILTER (WHERE outcome = 'UNKNOWN') AS unknown_outcome_count,
-            count(*) FILTER (WHERE outcome <> 'PREPARED' AND retry_of_call_id IS NOT NULL) AS retry_count,
+            count(*) FILTER (WHERE outcome <> 'PREPARED' AND error_code IS DISTINCT FROM 'EMBEDDING_RECOVERY_UNKNOWN'
+                AND retry_of_call_id IS NOT NULL) AS retry_count,
             COALESCE(SUM(COALESCE(tokens_in, 0))
                 FILTER (WHERE outcome <> 'PREPARED'), 0)::bigint AS tokens_in,
             COALESCE(SUM(COALESCE(tokens_out, 0))
@@ -50,26 +53,125 @@ public class JpaModelCallRepository implements ModelCallRepository {
 
     @Override
     @Transactional
+    public ModelBudgetPort.Authorization prepareAuthorized(ModelCall call,
+            ModelBudgetPort.AuthorizationRequest request, ModelBudgetPort budget) {
+        ModelBudgetPort.Decision decision = budget.authorize(request);
+        if (!(decision instanceof ModelBudgetPort.Authorized authorized)) {
+            throw new ModelBudgetDeniedException(decision);
+        }
+        ModelBudgetPort.Authorization authorization = authorized.authorization();
+        var entity = ModelCallEntity.prepared(call);
+        Instant authorizedAt = authorization.authorizedAt() == null ? call.startedAt()
+                : authorization.authorizedAt();
+        entity.authorize(authorization, request.sendBefore(), authorizedAt);
+        entities.persist(entity);
+        entities.flush();
+        return authorization;
+    }
+
+    @Override
+    @Transactional
     public void finish(UUID callId, ModelUsagePort.Outcome outcome, Instant finishedAt, Long latencyMs,
             Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
             String errorCode) {
-        entities.createQuery("""
+        finishRow(callId, outcome, latencyMs, dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
+                errorCode, null, false);
+    }
+
+    @Override
+    @Transactional
+    public void finish(UUID callId, ModelUsagePort.Outcome outcome, Instant finishedAt, Long latencyMs,
+            Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
+            String errorCode, BigDecimal actualCost) {
+        finishRow(callId, outcome, latencyMs, dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
+                errorCode, actualCost, true);
+    }
+
+    @Override
+    @Transactional
+    public void finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant finishedAt, Long latencyMs,
+            Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
+            String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
+            ModelBudgetPort.Settlement settlement) {
+        if (finishRow(callId, outcome, latencyMs, dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
+                errorCode, actualCost, true) && settlement != null) {
+            budget.settle(settlement);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void finishReleased(UUID callId, ModelUsagePort.Outcome outcome, Instant finishedAt, Long latencyMs,
+            Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
+            String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
+            ModelBudgetPort.ReleaseBasis basis) {
+        if (finishRow(callId, outcome, latencyMs, dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
+                errorCode, actualCost, true) && basis != null) {
+            budget.release(callId, basis);
+        }
+    }
+
+    private boolean finishRow(UUID callId, ModelUsagePort.Outcome outcome, Long latencyMs,
+            Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
+            String errorCode, BigDecimal actualCost, boolean updateActualCost) {
+        String actualCostClause = updateActualCost ? ", call.actualCost = :actualCost" : "";
+        var query = entities.createQuery("""
                 UPDATE ModelCallEntity call
                 SET call.outcome = :outcome, call.latencyMs = :latency, call.dimensions = :dimensions,
                     call.tokensIn = :tokensIn, call.tokensOut = :tokensOut, call.totalTokens = :totalTokens,
-                    call.providerRequestId = :requestId, call.errorCode = :errorCode
+                    call.providerRequestId = :requestId, call.errorCode = :errorCode""" + actualCostClause + """
+
                 WHERE call.callId = :callId AND call.outcome = :prepared
-                """).setParameter("outcome", outcome).setParameter("latency", latencyMs)
+                """);
+        query.setParameter("outcome", outcome).setParameter("latency", latencyMs)
                 .setParameter("dimensions", dimensions).setParameter("tokensIn", tokensIn)
                 .setParameter("tokensOut", tokensOut).setParameter("totalTokens", totalTokens)
                 .setParameter("requestId", providerRequestId).setParameter("errorCode", errorCode)
-                .setParameter("callId", callId).setParameter("prepared", ModelUsagePort.Outcome.PREPARED)
-                .executeUpdate();
+                .setParameter("callId", callId).setParameter("prepared", ModelUsagePort.Outcome.PREPARED);
+        if (updateActualCost) {
+            query.setParameter("actualCost", actualCost);
+        }
+        return query.executeUpdate() > 0;
+    }
+
+    @Override
+    @Transactional
+    public void recoverExpiredReservations(ModelBudgetPort budget) {
+        // A queued send has until send_before, then the maximum configured transport timeout.
+        // Usage on this path is only written together with a normal terminal state.
+        var abandoned = entities.createNativeQuery("""
+                SELECT call_id FROM public.model_attempt
+                WHERE operation = 'EMBEDDING' AND budget_reservation_id IS NOT NULL
+                  AND outcome = 'PREPARED' AND error_code IS NULL
+                  AND send_before < clock_timestamp() - INTERVAL '60 seconds'
+                ORDER BY send_before, call_id LIMIT 100 FOR UPDATE SKIP LOCKED
+                """, UUID.class).getResultList();
+        for (Object row : abandoned) {
+            UUID callId = (UUID) row;
+            finishRow(callId, ModelUsagePort.Outcome.UNKNOWN, null, null, null, null, null,
+                    null, "EMBEDDING_RECOVERY_UNKNOWN", null, true);
+            budget.release(callId, new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.RECOVERY_FAILURE,
+                    "EXPIRED_EXECUTION", "EMBEDDING_RECOVERY_UNKNOWN"));
+        }
     }
 
     @Override
     @Transactional
     public void notSent(UUID callId, Long latencyMs, String errorCode) {
+        applyNotSent(callId, latencyMs, errorCode);
+    }
+
+    @Override
+    @Transactional
+    public void notSentWithRelease(UUID callId, Long latencyMs, String errorCode, ModelBudgetPort budget,
+            ModelBudgetPort.ReleaseBasis basis) {
+        applyNotSent(callId, latencyMs, errorCode);
+        if (basis != null) {
+            budget.release(callId, basis);
+        }
+    }
+
+    private void applyNotSent(UUID callId, Long latencyMs, String errorCode) {
         entities.createQuery("""
                 UPDATE ModelCallEntity call
                 SET call.latencyMs = :latency, call.errorCode = :errorCode
@@ -132,7 +234,7 @@ public class JpaModelCallRepository implements ModelCallRepository {
                 WITH filtered AS (
                     SELECT
                         date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AS local_day,
-                        outcome, retry_of_call_id, tokens_in, tokens_out, total_tokens
+                        outcome, error_code, retry_of_call_id, tokens_in, tokens_out, total_tokens
                     FROM public.model_attempt
                     WHERE %s
                 )
@@ -189,6 +291,9 @@ public class JpaModelCallRepository implements ModelCallRepository {
     }
 
     private static void appendFilters(StringBuilder sql, String alias, ModelUsagePort.Filter filter) {
+        if (filter.provider() != null && !filter.provider().isBlank()) {
+            sql.append(" AND ").append(alias).append("provider = :provider");
+        }
         if (filter.model() != null && !filter.model().isBlank()) {
             sql.append(" AND ").append(alias).append("model = :model");
         }
@@ -202,6 +307,9 @@ public class JpaModelCallRepository implements ModelCallRepository {
 
     private static void bindJpql(jakarta.persistence.TypedQuery<?> query, ModelUsagePort.Filter filter) {
         query.setParameter("from", filter.from()).setParameter("to", filter.to());
+        if (filter.provider() != null && !filter.provider().isBlank()) {
+            query.setParameter("provider", filter.provider());
+        }
         if (filter.model() != null && !filter.model().isBlank()) {
             query.setParameter("model", filter.model());
         }
@@ -215,6 +323,9 @@ public class JpaModelCallRepository implements ModelCallRepository {
 
     private static void bindNative(Query query, ModelUsagePort.Filter filter) {
         query.setParameter("from", filter.from()).setParameter("to", filter.to());
+        if (filter.provider() != null && !filter.provider().isBlank()) {
+            query.setParameter("provider", filter.provider());
+        }
         if (filter.model() != null && !filter.model().isBlank()) {
             query.setParameter("model", filter.model());
         }

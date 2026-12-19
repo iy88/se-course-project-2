@@ -13,12 +13,27 @@ export const outcomeOptions: readonly ModelCallOutcome[] = [
   "UNKNOWN",
 ];
 
-export type ModelOption = { value: string; label: string };
+export type ModelOption = {
+  value: string;
+  provider: string;
+  model: string;
+  label: string;
+};
+
+/** One provider+model pair has one stable option key, even when model IDs repeat across providers. */
+export function modelOptionValue(provider: string, model: string): string {
+  return JSON.stringify([provider, model]);
+}
+
+export function modelOptionLabel(provider: string, model: string): string {
+  return `${model}（${provider}）`;
+}
 
 /** Raw form input; the page decides whether the window is usable. */
 export type FilterInput = {
   from?: string;
   to?: string;
+  provider?: string;
   model?: string;
   purpose?: ModelCallPurpose;
   outcome?: ModelCallOutcome;

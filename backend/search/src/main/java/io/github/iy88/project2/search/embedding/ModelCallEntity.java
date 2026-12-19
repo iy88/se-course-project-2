@@ -1,6 +1,7 @@
 package io.github.iy88.project2.search.embedding;
 
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -8,6 +9,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.math.BigDecimal;
 import java.util.UUID;
 
 @Entity
@@ -66,6 +68,30 @@ public class ModelCallEntity {
 
     @Column(name = "request_key")
     private String requestKey;
+
+    @Column(name = "account_id")
+    private UUID accountId;
+
+    @Column(name = "budget_mode")
+    private String budgetMode;
+
+    @Column(name = "pricing_version")
+    private String pricingVersion;
+
+    @Column(name = "estimated_cost")
+    private BigDecimal estimatedCost;
+
+    @Column(name = "actual_cost")
+    private BigDecimal actualCost;
+
+    @Column(name = "budget_reservation_id")
+    private UUID budgetReservationId;
+
+    @Column(name = "authorized_at")
+    private Instant authorizedAt;
+
+    @Column(name = "send_before")
+    private Instant sendBefore;
 
     protected ModelCallEntity() {
     }
@@ -132,6 +158,16 @@ public class ModelCallEntity {
 
     public UUID retryOfCallId() {
         return retryOfCallId;
+    }
+
+    void authorize(ModelBudgetPort.Authorization authorization, Instant sendBefore, Instant authorizedAt) {
+        this.accountId = authorization.accountId();
+        this.budgetMode = authorization.budgetMode().name();
+        this.pricingVersion = authorization.pricingVersion();
+        this.estimatedCost = authorization.estimatedCost();
+        this.budgetReservationId = authorization.reservationId();
+        this.authorizedAt = authorizedAt;
+        this.sendBefore = sendBefore;
     }
 
     ModelCall toCall() {

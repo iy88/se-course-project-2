@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AccountSettings } from "@project2/account-ui";
 import { api } from "../api";
+import { AccountQuotaPanel } from "../features/account/quota";
 import { qualificationStatusLabel, Qualifications } from "../features/account/qualification";
 import {
   clearProtectedCaches,
@@ -37,6 +38,7 @@ export function AccountPage() {
       </header>
       <div className="account-settings-layout">
         <div className="page">
+          {current.accessLevel !== "ADMIN" ? <AccountQuotaPanel identity={current} /> : null}
           <AccountSettings
             identity={current}
             accountApi={api.account}

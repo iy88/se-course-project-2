@@ -164,6 +164,11 @@ assert.equal(named.adminModelDailyUsage.unknownUsage, 1);
 assert.equal(named.adminModelDailyUsage.tokensIn, 0);
 assert.equal(named.adminModelDailyUsage.tokensOut, 0);
 assert.equal(named.adminModelDailyUsage.totalTokens, 0);
+for (const path of ["/admin/llm-calls/summary", "/admin/llm-calls"]) {
+  const operation = spec.paths[path].get;
+  assert.equal(operationParameter(operation, "provider")?.schema.type, "string");
+  assert.equal(operationParameter(operation, "model")?.schema.type, "string");
+}
 for (const field of ["tokensIn", "tokensOut", "totalTokens"]) {
   assert.equal(spec.components.schemas.AdminModelDailyUsage.properties[field].type, "integer");
 }
@@ -256,6 +261,14 @@ for (const { path, redirect } of [boundaries.referenceOpen, boundaries.materialO
     "private, no-store",
   );
 }
+const referenceVersion = operationParameter(
+  spec.paths[boundaries.referenceOpen.path].get,
+  "versionId",
+);
+assert.ok(referenceVersion, "reference open must accept an optional displayed material version");
+assert.equal(referenceVersion.in, "query");
+assert.equal(referenceVersion.required, undefined);
+assert.equal(referenceVersion.schema.format, "uuid");
 assert.deepEqual(spec.paths["/public/courses"].get.security, []);
 assert.equal(spec.components.parameters.PageSize.schema.maximum, undefined);
 assert.equal(spec.components.parameters.PageItemLimit.schema.maximum, undefined);

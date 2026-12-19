@@ -36,6 +36,14 @@ function requestBody(target: FeedbackTarget, description: string): FeedbackSubmi
         courseId: target.courseId,
         description,
       };
+    case "material":
+      return {
+        targetType: "material",
+        type: "material_content",
+        targetId: target.targetId,
+        materialOpenVisitId: target.materialOpenVisitId,
+        description,
+      };
     default:
       return {
         targetType: "section",
@@ -49,8 +57,8 @@ function requestBody(target: FeedbackTarget, description: string): FeedbackSubmi
 }
 
 /**
- * Course/chapter/section correction form. The idempotency key is created when the form opens and
- * reused by a retry, so a retried submit returns the same feedback receipt.
+ * Shared FB-01 correction form for course/chapter/section/material targets. The idempotency key is
+ * created when the form opens and reused by a retry, so a retried submit returns the same receipt.
  */
 export function FeedbackForm({ target, title, onDismiss }: Props) {
   const titleId = useId();
@@ -107,6 +115,9 @@ export function FeedbackForm({ target, title, onDismiss }: Props) {
     <section className="feedback-panel" aria-labelledby={titleId}>
       <h3 id={titleId}>{title}</h3>
       <form className="form feedback-form" onSubmit={handleSubmit}>
+        {target.targetType === "material" ? (
+          <p className="muted">请先打开资料，再提交纠错。</p>
+        ) : null}
         <div className="field feedback-field">
           <label htmlFor={`${titleId}-description`}>反馈说明</label>
           <textarea

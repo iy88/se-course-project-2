@@ -79,19 +79,31 @@ public class MaterialAccess {
         return signed;
     }
 
-    /** Verified published section reference; the course context comes from the course slice. */
+    /**
+     * Verified published section reference; the course context comes from the course slice. An
+     * optional versionId pins the displayed material version, while older callers resolve the
+     * current available version.
+     */
     public String openReference(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
-            UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, UUID visitId, Instant now) {
+            UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, UUID versionId, UUID visitId,
+            Instant now) {
         Selection first = transactions.execute(status ->
-                readReference(actorId, courseId, contentId, sectionId, referenceId, false));
+                readReference(actorId, courseId, contentId, sectionId, referenceId, versionId, false));
         String signed = uploads.signObject(first.objectKey(), now);
         UUID resolvedVisit = visitId == null ? UUID.randomUUID() : visitId;
         transactions.executeWithoutResult(status -> {
-            Selection current = readReference(actorId, courseId, contentId, sectionId, referenceId, true);
+            Selection current = readReference(actorId, courseId, contentId, sectionId, referenceId, versionId,
+                    true);
             requireUnchanged(first, current);
             recordFact(actorId, level, current, resolvedVisit, now);
         });
         return signed;
+    }
+
+    /** Backward-compatible reference open for callers that do not pin a displayed version. */
+    public String openReference(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
+            UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, UUID visitId, Instant now) {
+        return openReference(actorId, level, courseId, contentId, sectionId, referenceId, null, visitId, now);
     }
 
     /** Draft preview never records a visit fact and never falls back to the published version. */
@@ -127,17 +139,17 @@ public class MaterialAccess {
         String digest = digest(materialId, version.id(), file.id(), context.source(), context.courseId(),
                 context.contentId(), context.sectionId());
         return new Selection(materialId, version.id(), file, context.source(), context.courseId(),
-                context.contentId(), context.sectionId(), digest, uploads.objectKey(file.objectId()));
+                context.contentId(), context.sectionId(), null, digest, uploads.objectKey(file.objectId()));
     }
 
     private Selection readReference(UUID actorId, UUID courseId, UUID contentId, UUID sectionId, UUID referenceId,
-            boolean lock) {
+            UUID versionId, boolean lock) {
         CoursePorts.SectionReference reference = courses.resolveReference(new CoursePorts.Subject(actorId),
                 new CoursePorts.SectionContext(courseId, contentId, sectionId), referenceId);
         MaterialEntity material = materials.find(reference.binding().materialId(), lock)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
         requireLogicalFile(material, reference.logicalFileId());
-        MaterialVersionEntity version = resolveVersion(material, null, lock);
+        MaterialVersionEntity version = resolveVersion(material, versionId, lock);
         requirePubliclyBound(material.id());
         MaterialFileEntity file = requireOpenableFile(version, null, lock);
         if (!displayCompatible(reference.displayMode(), file.mediaType())) {
@@ -145,7 +157,7 @@ public class MaterialAccess {
         }
         UUID content = reference.binding().section().contentId();
         String digest = digest(material.id(), version.id(), file.id(), "REFERENCE", courseId, content, sectionId);
-        return new Selection(material.id(), version.id(), file, "REFERENCE", courseId, content, sectionId, digest,
+        return new Selection(material.id(), version.id(), file, "REFERENCE", courseId, content, sectionId, referenceId, digest,
                 uploads.objectKey(file.objectId()));
     }
 
@@ -248,7 +260,7 @@ public class MaterialAccess {
     }
 
     private record Selection(UUID materialId, UUID versionId, MaterialFileEntity file, String source,
-            UUID courseId, UUID contentId, UUID sectionId, String digest, String objectKey) { }
+            UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, String digest, String objectKey) { }
 
     private MaterialFileEntity requireOpenableFile(MaterialVersionEntity version, UUID fileId, boolean lock) {
         MaterialFileEntity file = files.active(version.id(), lock).orElse(null);
@@ -275,12 +287,13 @@ public class MaterialAccess {
                 facts.persist(new MaterialOpenFactEntity(UUID.randomUUID(), visitId, actorId, level.name(),
                         countsAsStudent, now, selection.materialId(), selection.versionId(), selection.file().id(),
                         selection.source(), selection.courseId(), selection.contentId(), selection.sectionId(), seq,
-                        selection.digest()));
+                        selection.digest(), selection.referenceId()));
                 events.publishEvent(new LearningPorts.MaterialOpenWritten());
                 return;
             }
         }
-        if (!existing.targetDigest().equals(selection.digest())) {
+        if (!existing.targetDigest().equals(selection.digest())
+                || !Objects.equals(existing.referenceId(), selection.referenceId())) {
             throw MaterialFailure.conflict("VISIT_TARGET_CONFLICT",
                     "This visit already opened a different material.");
         }

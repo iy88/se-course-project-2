@@ -43,6 +43,8 @@ type Props = {
   reference: SectionMaterialReference;
   /** Only an access-confirmed section may issue the same-origin opening request. */
   ready: boolean;
+  /** Opens the shared FB-01 form for the exact material version bound to this reference. */
+  onFeedback?: (versionId: string, visitId: string) => void;
 };
 
 function ReferencePlaceholder({
@@ -104,18 +106,29 @@ function ReferenceOpenLink({ href, label }: { href: string; label: string }) {
   );
 }
 
+function ReferenceFeedbackButton({ onFeedback }: { onFeedback?: () => void }) {
+  if (!onFeedback) return null;
+  return (
+    <button type="button" className="link-button reading-reference-feedback" onClick={onFeedback}>
+      反馈资料内容
+    </button>
+  );
+}
+
 function ImageReference({
   reference,
   label,
   href,
   attempt,
   onError,
+  onFeedback,
 }: {
   reference: SectionMaterialReference;
   label: string;
   href: string;
   attempt: number;
   onError: () => void;
+  onFeedback?: () => void;
 }) {
   return (
     <figure
@@ -131,6 +144,7 @@ function ImageReference({
         alt={`资料图片：${label}`}
         onError={onError}
       />
+      <ReferenceFeedbackButton onFeedback={onFeedback} />
     </figure>
   );
 }
@@ -153,12 +167,14 @@ function PdfReference({
   href,
   attempt,
   onFailure,
+  onFeedback,
 }: {
   reference: SectionMaterialReference;
   label: string;
   href: string;
   attempt: number;
   onFailure: (message: string) => void;
+  onFeedback?: () => void;
 }) {
   const inspectFrame = (event: SyntheticEvent<HTMLIFrameElement>) => {
     const failure = pdfFrameFailure(event);
@@ -179,6 +195,7 @@ function PdfReference({
         onLoad={inspectFrame}
         onError={() => onFailure(denialMessage(undefined))}
       />
+      <ReferenceFeedbackButton onFeedback={onFeedback} />
     </figure>
   );
 }
@@ -188,11 +205,13 @@ function DownloadReference({
   label,
   title,
   href,
+  onFeedback,
 }: {
   reference: SectionMaterialReference;
   label: string;
   title: string;
   href: string;
+  onFeedback?: () => void;
 }) {
   return (
     <div
@@ -203,6 +222,7 @@ function DownloadReference({
     >
       <span className="reading-reference-label">{title}</span>
       <ReferenceOpenLink href={href} label={label} />
+      <ReferenceFeedbackButton onFeedback={onFeedback} />
     </div>
   );
 }
@@ -212,14 +232,25 @@ function DownloadReference({
  * href or source; after the section access confirmation it points at the formal same-origin open
  * route and reuses the visit id for a retry of the same open.
  */
-export function MaterialReference({ courseId, sectionId, contentId, reference, ready }: Props) {
+export function MaterialReference({
+  courseId,
+  sectionId,
+  contentId,
+  reference,
+  ready,
+  onFeedback,
+}: Props) {
   const label = materialLabel(reference.displayMode);
-  const contextKey = `${courseId}:${sectionId}:${contentId}:${reference.referenceId}`;
+  const contextKey = reference.materialVersionId
+    ? `${courseId}:${sectionId}:${contentId}:${reference.referenceId}:${reference.materialVersionId}`
+    : `${courseId}:${sectionId}:${contentId}:${reference.referenceId}`;
   const visitRef = useRef<{ key: string; visitId: string } | undefined>(undefined);
   if (visitRef.current?.key !== contextKey) {
     visitRef.current = { key: contextKey, visitId: crypto.randomUUID() };
   }
   const visitId = visitRef.current.visitId;
+  const versionId = reference.materialVersionId;
+  const startFeedback = onFeedback && versionId ? () => onFeedback(versionId, visitId) : undefined;
   const [attempt, setAttempt] = useState(0);
   const [failure, setFailure] = useState<string | undefined>(undefined);
 
@@ -235,7 +266,13 @@ export function MaterialReference({ courseId, sectionId, contentId, reference, r
   // The formal section-reference open route is implemented by slices 01/02; the shared helper
   // builds the same-origin URL only after the section access recheck has succeeded.
   const href = sectionReferenceHref(
-    { courseId, contentId, sectionId, referenceId: reference.referenceId },
+    {
+      courseId,
+      contentId,
+      sectionId,
+      referenceId: reference.referenceId,
+      materialVersionId: reference.materialVersionId,
+    },
     visitId,
   );
   const retry = () => {
@@ -255,6 +292,7 @@ export function MaterialReference({ courseId, sectionId, contentId, reference, r
         href={href}
         attempt={attempt}
         onError={() => setFailure("资料暂时无法打开，可能已撤下或当前版本已更新。")}
+        onFeedback={startFeedback}
       />
     );
   }
@@ -267,12 +305,19 @@ export function MaterialReference({ courseId, sectionId, contentId, reference, r
         href={href}
         attempt={attempt}
         onFailure={setFailure}
+        onFeedback={startFeedback}
       />
     );
   }
 
   const downloadTitle = reference.materialName?.trim() || label;
   return (
-    <DownloadReference reference={reference} label={label} title={downloadTitle} href={href} />
+    <DownloadReference
+      reference={reference}
+      label={label}
+      title={downloadTitle}
+      href={href}
+      onFeedback={startFeedback}
+    />
   );
 }

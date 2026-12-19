@@ -71,11 +71,21 @@ public class CourseReadService extends CourseSupport {
             return null;
         }
         List<CourseSectionReferenceEntity> referenceRows = repo.references(content.id, sectionId);
-        Map<UUID, String> referenceNames = materialNames(referenceRows.stream().map(value -> value.materialId)
-                .filter(Objects::nonNull).distinct().toList());
+        List<UUID> materialIds = referenceRows.stream().map(value -> value.materialId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<UUID, MaterialPorts.ActiveMaterial> activeMaterials = new HashMap<>();
+        if (!materialIds.isEmpty()) {
+            for (MaterialPorts.ActiveMaterial material : materials.activeProjection(materialIds)) {
+                activeMaterials.put(material.materialId(), material);
+            }
+        }
         List<CourseViews.SectionReferenceView> references = referenceRows.stream()
-                .map(value -> new CourseViews.SectionReferenceView(value.referenceId, value.logicalFileId,
-                        value.displayMode, referenceNames.getOrDefault(value.materialId, "")))
+                .map(value -> {
+                    MaterialPorts.ActiveMaterial material = activeMaterials.get(value.materialId);
+                    return new CourseViews.SectionReferenceView(value.referenceId, value.logicalFileId,
+                            value.displayMode, material == null ? "" : material.name(),
+                            material == null ? null : material.materialVersionId());
+                })
                 .toList();
         long required = prefetchBytes(target.section.bodyMarkdown, references);
         if (maxBytes != null && required > maxBytes) {

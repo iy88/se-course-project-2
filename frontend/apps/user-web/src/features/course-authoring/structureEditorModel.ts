@@ -65,6 +65,20 @@ function fromView(view: StructureView): EditableChapter[] {
   }));
 }
 
+/** Ignores client-only keys so a saved view and its rebuilt editor rows compare equal. */
+export function structureSnapshot(chapters: readonly EditableChapter[]): string {
+  return JSON.stringify(
+    chapters.map((chapter) => ({
+      chapterId: chapter.chapterId ?? null,
+      title: chapter.title,
+      sections: chapter.sections.map((section) => ({
+        sectionId: section.sectionId ?? null,
+        title: section.title,
+      })),
+    })),
+  );
+}
+
 function moved<T>(items: T[], index: number, delta: number): T[] {
   const target = index + delta;
   if (target < 0 || target >= items.length) return items;
@@ -135,6 +149,8 @@ function buildStructurePayload(chapters: EditableChapter[]): StructureInput[] {
 
 export function useStructureEditing(draft: CourseDraftView) {
   const [chapters, setChapters] = useState<EditableChapter[]>(() => fromDraft(draft));
+  const [baseline, setBaseline] = useState(() => structureSnapshot(fromDraft(draft)));
+  const dirty = structureSnapshot(chapters) !== baseline;
   const handlers: StructureHandlers = {
     updateChapter: (chapterKey, patch) =>
       setChapters((current) =>
@@ -191,17 +207,25 @@ export function useStructureEditing(draft: CourseDraftView) {
   };
 
   function reloadFromDraft() {
-    setChapters(fromDraft(draft));
+    const next = fromDraft(draft);
+    setChapters(next);
+    setBaseline(structureSnapshot(next));
   }
 
-  return { chapters, setChapters, handlers, reloadFromDraft };
+  function markSaved(view: StructureView) {
+    const next = fromView(view);
+    setChapters(next);
+    setBaseline(structureSnapshot(next));
+  }
+
+  return { chapters, setChapters, handlers, reloadFromDraft, markSaved, dirty };
 }
 
 export function useStructurePersistence({
   courseId,
   revision,
   chapters,
-  setChapters,
+  markSaved,
   reloadFromDraft,
   onSaved,
   onRefresh,
@@ -209,7 +233,7 @@ export function useStructurePersistence({
   courseId: string;
   revision: number;
   chapters: EditableChapter[];
-  setChapters: (chapters: EditableChapter[]) => void;
+  markSaved: (view: StructureView) => void;
   reloadFromDraft: () => void;
   onSaved: (revision: number) => void;
   onRefresh: () => Promise<unknown>;
@@ -242,7 +266,7 @@ export function useStructurePersistence({
         chapters: payload,
       });
       onSaved(result.draftRevision);
-      setChapters(fromView(result));
+      markSaved(result);
       await onRefresh();
       setStatus("目录结构已保存。");
     } catch (failure) {

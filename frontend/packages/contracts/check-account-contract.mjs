@@ -56,3 +56,55 @@ assert.deepEqual(passwordReset.oneOf, [
     properties: { email: { type: "string", format: "email" }, verificationId: false },
   },
 ]);
+
+const quotaPath = contract.paths["/account/llm-quota"];
+assert.deepEqual(Object.keys(quotaPath), ["get"]);
+const quota = quotaPath.get;
+assert.equal(quota.operationId, "getMyLlmQuota");
+assert.equal(quota["x-implementation-status"], "implemented");
+assert.deepEqual(quota.security, [{ session: [] }]);
+assert.equal(quota.parameters, undefined);
+assert.equal(quota.requestBody, undefined);
+assert.equal(quota.responses[200].headers["Cache-Control"].$ref, "#/components/headers/NoStore");
+assert.equal(
+  quota.responses[200].content["application/json"].schema.$ref,
+  "#/components/schemas/MyLlmQuotaView",
+);
+for (const [status, name] of [
+  [401, "Unauthorized"],
+  [403, "Forbidden"],
+  [404, "NotFound"],
+  [503, "Unavailable"],
+]) {
+  assert.equal(quota.responses[status].$ref, `#/components/responses/${name}`);
+}
+assert.deepEqual(contract.components.schemas.QuotaWindowState.enum, [
+  "UNSTARTED",
+  "ACTIVE",
+  "EXHAUSTED",
+]);
+assert.deepEqual(contract.components.schemas.QuotaWindow.required, [
+  "limit",
+  "settledCost",
+  "remainingCost",
+  "windowStartedAt",
+  "windowEndsAt",
+  "quotaWindowState",
+]);
+assert.deepEqual(contract.components.schemas.MyLlmQuotaView.required, [
+  "accountId",
+  "quotaMode",
+  "costUnit",
+  "sevenDay",
+  "fiveHour",
+]);
+assert.deepEqual(contract.components.schemas.MyLlmQuotaView.properties.quotaMode.enum, [
+  "STUDENT_OR_TEACHER",
+]);
+assert.deepEqual(contract.components.schemas.MyLlmQuotaView.properties.costUnit.enum, ["CREDIT"]);
+assert.equal(
+  Object.keys(contract.paths).some(
+    (path) => path.includes("llm-quota") && path !== "/account/llm-quota",
+  ),
+  false,
+);

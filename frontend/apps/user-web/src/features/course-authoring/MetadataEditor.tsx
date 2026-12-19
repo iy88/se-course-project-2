@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { courseAuthoringApi, type CourseDraftView } from "./api";
 import { CourseCoverEditor } from "./CourseCoverEditor";
 import { courseErrorMessage, isDraftConflict } from "./messages";
@@ -75,26 +75,59 @@ function MetadataNotices({
   );
 }
 
+function MetadataSaveActions({
+  busy,
+  disabled,
+  onSave,
+  revision,
+}: {
+  busy: boolean;
+  disabled: boolean;
+  onSave: () => Promise<void>;
+  revision: number;
+}) {
+  return (
+    <>
+      <div className="actions">
+        <button type="button" className="button" disabled={disabled} onClick={() => void onSave()}>
+          {busy ? "正在保存…" : "保存课程信息"}
+        </button>
+      </div>
+      <p className="muted">当前草稿版本：{revision}</p>
+    </>
+  );
+}
+
 export function MetadataEditor({
   courseId,
   draft,
   revision,
   onSaved,
   onRefresh,
+  onDirtyChange,
 }: {
   courseId: string;
   draft: CourseDraftView;
   revision: number;
   onSaved: (revision: number) => void;
   onRefresh: () => Promise<unknown>;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [name, setName] = useState(draft.name);
   const [intro, setIntro] = useState(draft.intro);
+  const [saved, setSaved] = useState(() => ({ name: draft.name, intro: draft.intro }));
   const [busy, setBusy] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
   const [status, setStatus] = useState("");
+  const dirty = name !== saved.name || intro !== saved.intro;
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   async function save() {
     if (busy || coverBusy) return;
@@ -113,6 +146,8 @@ export function MetadataEditor({
         intro,
         draftRevision: revision,
       });
+      setName(trimmedName);
+      setSaved({ name: trimmedName, intro });
       onSaved(result.draftRevision);
       await onRefresh();
       setStatus("课程信息已保存。");
@@ -131,6 +166,7 @@ export function MetadataEditor({
   function reloadLatest() {
     setName(draft.name);
     setIntro(draft.intro);
+    setSaved({ name: draft.name, intro: draft.intro });
     setConflict(false);
     setError("");
   }
@@ -155,17 +191,12 @@ export function MetadataEditor({
         onRefresh={onRefresh}
       />
       <MetadataNotices error={error} conflict={conflict} status={status} onReload={reloadLatest} />
-      <div className="actions">
-        <button
-          type="button"
-          className="button"
-          disabled={busy || coverBusy}
-          onClick={() => void save()}
-        >
-          {busy ? "正在保存…" : "保存课程信息"}
-        </button>
-      </div>
-      <p className="muted">当前草稿版本：{revision}</p>
+      <MetadataSaveActions
+        busy={busy}
+        disabled={busy || coverBusy}
+        onSave={save}
+        revision={revision}
+      />
     </section>
   );
 }

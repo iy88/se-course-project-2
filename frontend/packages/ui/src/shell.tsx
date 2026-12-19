@@ -6,6 +6,7 @@ export function NavigationIcon({
   name?:
     | "back"
     | "forward"
+    | "refresh"
     | "notifications"
     | "tasks"
     | "feedback"
@@ -23,6 +24,7 @@ export function NavigationIcon({
     tag: "M3 3h9l9 9-9 9-9-9z M8 8h.1",
     back: "M19 12H5m7-7-7 7 7 7",
     forward: "M5 12h14m-7-7 7 7-7 7",
+    refresh: "M20 11a8.1 8.1 0 0 0-15.5-3M4 4v4h4M4 13a8.1 8.1 0 0 0 15.5 3M20 20v-4h-4",
     notifications: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9m-8 12a2 2 0 0 0 4 0",
     tasks: "M10 6h10m-10 6h10m-10 6h10M4 6h1m-1 6h1m-1 6h1",
     feedback: "M20 4H4v12h4l4 4 4-4h4z M8 8h8m-8 4h6",

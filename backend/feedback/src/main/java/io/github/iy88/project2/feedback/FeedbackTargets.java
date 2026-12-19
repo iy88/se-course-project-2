@@ -29,12 +29,19 @@ class FeedbackTargets {
 
     FeedbackPorts.Evidence resolve(UUID actorId, FeedbackType type, UUID targetId, UUID courseId, UUID contentId,
             List<FeedbackPorts.RelatedMaterial> requestedMaterials) {
+        return resolve(actorId, type, targetId, courseId, contentId, requestedMaterials, null);
+    }
+
+    FeedbackPorts.Evidence resolve(UUID actorId, FeedbackType type, UUID targetId, UUID courseId, UUID contentId,
+            List<FeedbackPorts.RelatedMaterial> requestedMaterials, UUID materialOpenVisitId) {
         UUID course = type == FeedbackType.COURSE_METADATA ? targetId : courseId;
-        var requested = new FeedbackPorts.Target(type.targetType(), targetId, course, contentId);
+        var requested = new FeedbackPorts.Target(type.targetType(), targetId, course, contentId, materialOpenVisitId);
         FeedbackPorts.Evidence resolved;
         try {
             resolved = evidence.resolve(new CoursePorts.Subject(actorId), requested,
                     requestedMaterials == null ? List.of() : requestedMaterials);
+        } catch (FeedbackFailure failure) {
+            throw failure;
         } catch (RuntimeException failure) {
             throw FeedbackFailure.unavailable();
         }
@@ -96,12 +103,13 @@ class FeedbackTargets {
     }
 
     String payloadHash(FeedbackType type, UUID targetId, String description, UUID courseId, UUID contentId,
-            List<FeedbackCommands.RelatedMaterial> materials) {
+            List<FeedbackCommands.RelatedMaterial> materials, UUID materialOpenVisitId) {
         String materialScope = materials == null ? "" : materials.stream()
                 .map(material -> material.materialId() + ":" + material.materialVersionId()).sorted()
                 .reduce("", (left, right) -> left + "|" + right);
         return FeedbackDigests.sha256(type.wireValue() + "|" + targetId + "|" + Objects.toString(courseId, "")
-                + "|" + Objects.toString(contentId, "") + "|" + description + materialScope);
+                + "|" + Objects.toString(contentId, "") + "|" + description + materialScope
+                + (materialOpenVisitId == null ? "" : "|visit:" + materialOpenVisitId));
     }
 
     boolean isCurrentMaintainer(FeedbackPorts.Evidence resolved, UUID accountId) {

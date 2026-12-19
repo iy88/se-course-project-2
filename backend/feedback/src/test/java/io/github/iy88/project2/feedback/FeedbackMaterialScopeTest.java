@@ -44,4 +44,20 @@ class FeedbackMaterialScopeTest {
         assertThat(scope.allowsMaterial(feedbackId, null)).isFalse();
         assertThat(scope.allowsMaterial(UUID.randomUUID(), materialId)).isFalse();
     }
+
+    @Test
+    void resolvesTheMaterialOfAMaterialVersionTargetFromItsEvidenceBinding() {
+        UUID feedbackId = UUID.randomUUID();
+        UUID materialId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        FeedbackEntity feedback = mock(FeedbackEntity.class);
+        when(feedbacks.find(feedbackId)).thenReturn(Optional.of(feedback));
+        when(feedback.targetType()).thenReturn(FeedbackPorts.TargetType.MATERIAL);
+        when(feedback.targetId()).thenReturn(versionId);
+        when(feedbacks.relatedMaterials(feedbackId)).thenReturn(List.of(
+                new FeedbackViews.FeedbackRelatedMaterial(materialId, versionId)));
+
+        assertThat(scope.allowsMaterial(feedbackId, materialId)).isTrue();
+        assertThat(scope.allowsMaterial(feedbackId, versionId)).isFalse();
+    }
 }

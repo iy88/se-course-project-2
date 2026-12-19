@@ -47,7 +47,7 @@ Version-Datetime: 2026-12-18T17:40:00+08:00
 | 与 PostgreSQL 当前版本不同 | 始终第 1 页，`INDEX_VERSION_CHANGED`，即使他人已回填新版排名 | 使用同次响应更新列表、页码、高亮和版本，显示「搜索结果已更新，已返回第 1 页」；空结果也提示，不补发请求 |
 | 与当前版本一致 | 返回请求页，不含 `pageResetReason`；缓存未命中或过期时同次重建并切页 | 后续翻页带回上次响应的版本 |
 
-先校验参数，再根据版本决定实际页，最后按排名判断越界。非法参数或同版越界返回 400 `INVALID_REQUEST`；空排名只接受实际第 1 页。Redis 或必要依赖失败、有限重试仍不一致返回 500 `COURSE_SEARCH_UNAVAILABLE`。空关键词忽略版本头，匿名目录用 `cursor/limit`，登录目录用 `page/size`，不返回版本和重置原因。
+先校验参数，再根据版本决定实际页，最后按排名判断越界。非法参数或同版越界返回 400 `INVALID_REQUEST`；空排名只接受实际第 1 页。Redis 或必要依赖失败、有限重试仍不一致返回 500 `COURSE_SEARCH_UNAVAILABLE`。学生或教师共享缓存未命中的查询 Embedding 耗尽 5 小时或 7 日个人额度返回 429 `MODEL_BUDGET_EXCEEDED`（附 `Retry-After`），已有在途占用占满余额返回 429 `MODEL_BUDGET_CONCURRENCY_LIMITED`；空词、缓存命中、翻页、管理员、匿名与系统调用豁免。空关键词忽略版本头，匿名目录用 `cursor/limit`，登录目录用 `page/size`，不返回版本和重置原因。
 
 C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合检索设计](../key-designs/课程与关联资料混合检索.md)返回当前课程、章／节或关联可用资料的命中；独立匿名端点只召回公开摘要及章／节标题，返回[公开课程信息和公开命中摘要](../key-designs/课程分类与公开发现.md#公开读边界)。匿名端点为 `GET /public/courses`。首页「课程发现」与 Dashboard 卡片批量附带 ST-02 的课程汇总，匿名首页仅投影 `accessSummary.studentCount`（统计不可用则省略），不返回节／资料统计或个人记录，ST-02 本身仍需登录。
 
@@ -56,7 +56,7 @@ C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合�
 | 编号 | 方法 与路径 | 调用者及权限 | 请求 | 成功响应 | 失败 | 并发与幂等 | 事务 | 测试 |
 |---|---|---|---|---|---|---|---|---|
 | C-01 | `POST /courses` | 获批教师、管理员 | `{name,intro?}` | 201 `{courseId,draftRevision}` | 401、403（待批教师／学生）、409 | 每次创建产生新课程，不支持重放去重 | 插 `course` + `course_maintainer` + `DRAFT` 内容 | TC-01 |
-| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | [分页及可选版本头](#关键词分页)、`keyword?`、分类／标签筛选 | 200 课程摘要；空关键词按发布时间，关键词按混合排名，附已授权的命中摘要；每课一条 | 400 越界或参数错误；401；关键词检索依赖失败返回 500 `COURSE_SEARCH_UNAVAILABLE` | 只读 | 无 | TC-02、TC-28 |
+| C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | [分页及可选版本头](#关键词分页)、`keyword?`、分类／标签筛选 | 200 课程摘要；空关键词按发布时间，关键词按混合排名，附已授权的命中摘要；每课一条 | 400 越界或参数错误；401；429 `MODEL_BUDGET_EXCEEDED`／`MODEL_BUDGET_CONCURRENCY_LIMITED`；关键词检索依赖失败返回 500 `COURSE_SEARCH_UNAVAILABLE` | 只读 | 无 | TC-02、TC-28 |
 | C-03 | `GET /courses/{courseId}` | 学生；教师／管理员 | `materialType?`、`page`、`size` | 200 `CourseStudentView`，资料按 `bindingCreatedAt ASC, bindingId ASC` | 401、404（未开放或不存在） | 只读 | 无 | TC-02 |
 | C-04 | `GET /courses/{courseId}/sections/{sectionId}` | 学生；教师／管理员 | 无 | 200 `CourseSectionStudentView`，资料同 C-03 排序 | 401、404 | 只读 | 无 | TC-02 |
 | C-05 | `GET /courses/{courseId}/draft` | 当前维护教师、管理员 | 无 | 200 `CourseDraftView` | 401、403、404 | 只读 | 无 | TC-03 |
@@ -79,7 +79,7 @@ C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合�
 
 Q-05：`GET /admin/course-review-requests/{requestId}` 返回 `attachedMaterials[]`（冻结的 `materialVersionId`、`materialFileId` 与 `previewPath`），管理端复用 `GET /material-versions/{versionId}/preview?fileId={fileId}` 校验并预览原件；列表与详情分别返回审核结果和 `publicationProgress`。联合通过后索引与 Embedding 异步执行，课程与资料双方最新回执均核验后才在同一发布事务切换公开指针；部分失败、撤回与重放遵循 [Q-05](../../decisions/questions/Q-05-课程与资料联合审核.md)。
 
-C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料嵌入设计](../key-designs/课程节正文编辑与资料嵌入.md)扩展。正文读取与 TOC 分开，TOC 不回正文；节正文和引用统一按草稿修订保存，正式资料引用使用鉴权后跳转至 OSS 短签的读取入口。端点与字段的线格式在 OpenAPI 契约中单独落定。
+C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料嵌入设计](../key-designs/课程节正文编辑与资料嵌入.md)扩展。正文读取与 TOC 分开，TOC 不回正文；节正文和引用统一按草稿修订保存，正式资料引用使用鉴权后跳转至 OSS 短签的读取入口；引用提供 `materialVersionId` 时以可选 `versionId` 锁定所展示资料版本，省略时兼容旧调用方。端点与字段的线格式在 OpenAPI 契约中单独落定。
 
 ## 关键接口详述
 

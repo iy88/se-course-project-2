@@ -1,0 +1,149 @@
+.quota-panel {
+  gap: 1rem;
+}
+
+.quota-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.quota-heading h2 {
+  color: var(--ink);
+  font-size: 1.08rem;
+}
+
+.quota-heading .account-note {
+  margin-top: 0.2rem;
+}
+
+.quota-window-grid {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.quota-window {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+}
+
+.quota-window + .quota-window {
+  border-top: 1px solid var(--line);
+}
+
+.quota-window-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.quota-window-head h3 {
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+
+.quota-status-active {
+  background: var(--brand-50);
+  color: var(--brand-strong);
+}
+
+.quota-status-exhausted {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.quota-status-unstarted,
+.quota-status-unknown {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.quota-meter {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.quota-meter-caption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.quota-remaining-label {
+  margin-inline-start: auto;
+  color: var(--brand-strong);
+  font-weight: 600;
+}
+
+.quota-progress {
+  display: block;
+  width: 100%;
+  height: 0.44rem;
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line);
+  accent-color: var(--brand);
+}
+
+.quota-progress::-webkit-progress-bar {
+  background: var(--line);
+}
+
+.quota-progress::-webkit-progress-value {
+  background: var(--brand);
+}
+
+.quota-progress::-moz-progress-bar {
+  background: var(--brand);
+}
+
+.quota-details {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.quota-details > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.quota-details dt {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.quota-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: right;
+}
+
+.quota-timezone {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.quota-panel .notice-error {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}

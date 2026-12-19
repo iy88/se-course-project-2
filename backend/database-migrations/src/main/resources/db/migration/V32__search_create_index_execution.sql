@@ -167,9 +167,23 @@ CREATE TABLE public.model_attempt (
     error_code text,
     retry_of_call_id uuid,
     request_key text,
+    account_id uuid,
+    budget_mode text CHECK (budget_mode IS NULL OR budget_mode IN
+        ('STUDENT_OR_TEACHER', 'ADMIN_EXEMPT', 'SYSTEM_EXEMPT')),
+    pricing_version text,
+    estimated_cost numeric(38, 12) CHECK (estimated_cost IS NULL OR estimated_cost >= 0),
+    actual_cost numeric(38, 12) CHECK (actual_cost IS NULL OR actual_cost >= 0),
+    budget_reservation_id uuid,
+    authorized_at timestamptz,
+    send_before timestamptz,
     CHECK (operation <> 'EMBEDDING' OR tokens_out IS NULL),
     CHECK (operation <> 'EMBEDDING' OR retry_of_call_id IS NULL OR retry_of_call_id <> call_id)
 );
+
+CREATE INDEX model_attempt_recovery
+    ON public.model_attempt (send_before, call_id)
+    WHERE operation = 'EMBEDDING' AND budget_reservation_id IS NOT NULL
+      AND outcome = 'PREPARED' AND error_code IS NULL;
 
 CREATE INDEX model_attempt_started
     ON public.model_attempt (started_at DESC, call_id DESC);
@@ -180,6 +194,10 @@ CREATE INDEX model_attempt_model_started
 CREATE INDEX model_attempt_request_key
     ON public.model_attempt (request_key, started_at DESC, call_id DESC)
     WHERE request_key IS NOT NULL;
+
+CREATE INDEX model_attempt_account_started
+    ON public.model_attempt (account_id, started_at DESC, call_id DESC)
+    WHERE account_id IS NOT NULL;
 
 CREATE TABLE public.search_scope_retirement (
     index_scope text PRIMARY KEY CHECK (btrim(index_scope) <> ''),

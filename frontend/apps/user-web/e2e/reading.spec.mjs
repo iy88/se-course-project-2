@@ -126,6 +126,7 @@ async function expectSectionMaterialReferences(page, reading) {
   expect(firstOpen.courseId).toBe(READING_IDS.courseId);
   expect(firstOpen.sectionId).toBe(READING_IDS.sections.concept);
   expect(firstOpen.contentId).toBe(READING_IDS.contentId);
+  expect(firstOpen.versionId).toBe(READING_IDS.materialVersions.image);
   expect(firstOpen.visitId).toMatch(/^[a-f0-9-]{36}$/u);
 
   await expect(
@@ -366,4 +367,72 @@ test("the section correction submits and shows readable failures", async ({ page
   // A retry of the same opened form reuses its idempotency key.
   const keys = new Set(reading.feedbackCalls.map(({ idempotencyKey }) => idempotencyKey));
   expect(keys.size).toBe(1);
+});
+
+test("a formal material reference submits material_content for its exact accessed version", async ({
+  page,
+}) => {
+  const { reading } = await startReading(page);
+  await page.goto(sectionPath(READING_IDS.sections.concept));
+  await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
+  const card = page.locator(`[data-reference-id="${imageReferenceId}"]`);
+  await card.getByRole("button", { name: "反馈资料内容" }).click();
+  const form = page.getByRole("region", { name: "反馈资料内容" });
+  await form.getByLabel("反馈说明").fill("示意图标注与正文不一致。");
+
+  reading.failFeedback({
+    status: 409,
+    code: "FEEDBACK_ALREADY_SUBMITTED",
+    message: "相同反馈已提交。",
+  });
+  await form.getByRole("button", { name: "提交反馈" }).click();
+  await expect(form.getByRole("alert")).toContainText("相同反馈已提交，请在我的反馈中查看。");
+
+  reading.failFeedback(null);
+  await form.getByRole("button", { name: "提交反馈" }).click();
+  await expect(form.getByRole("status")).toContainText("可在我的反馈中查看");
+  await expect(form.getByRole("link", { name: "查看反馈详情" })).toHaveAttribute(
+    "href",
+    "/feedback/99999999-9999-4999-8999-000000000001",
+  );
+  expect(reading.feedbackCalls.length).toBe(2);
+  expect(new Set(reading.feedbackCalls.map(({ idempotencyKey }) => idempotencyKey)).size).toBe(1);
+  for (const { body } of reading.feedbackCalls) {
+    expect(body).toEqual({
+      targetType: "material",
+      type: "material_content",
+      targetId: READING_IDS.materialVersions.image,
+      materialOpenVisitId: expect.any(String),
+      description: "示意图标注与正文不一致。",
+    });
+  }
+});
+
+test("material feedback follows the current version and stays hidden without one", async ({
+  page,
+}) => {
+  const { reading } = await startReading(page);
+  const replacementVersion = "99999999-9999-4999-8999-000000000099";
+  reading.setReferenceVersion(imageReferenceId, replacementVersion);
+  reading.setReferenceVersion(downloadReferenceId, null);
+  await page.goto(sectionPath(READING_IDS.sections.concept));
+  await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
+
+  const imageCard = page.locator(`[data-reference-id="${imageReferenceId}"]`);
+  await imageCard.getByRole("button", { name: "反馈资料内容" }).click();
+  const form = page.getByRole("region", { name: "反馈资料内容" });
+  await form.getByLabel("反馈说明").fill("新版示意图需要核对。");
+  reading.setReferenceVersion(imageReferenceId, READING_IDS.materialVersions.image);
+  await form.getByRole("button", { name: "提交反馈" }).click();
+  await expect(form.getByRole("status")).toContainText("可在我的反馈中查看");
+  expect(reading.feedbackCalls.at(-1).body).toEqual({
+    targetType: "material",
+    type: "material_content",
+    targetId: replacementVersion,
+    materialOpenVisitId: expect.any(String),
+    description: "新版示意图需要核对。",
+  });
+
+  const downloadCard = page.locator(`[data-reference-id="${downloadReferenceId}"]`);
+  await expect(downloadCard.getByRole("button", { name: "反馈资料内容" })).toHaveCount(0);
 });

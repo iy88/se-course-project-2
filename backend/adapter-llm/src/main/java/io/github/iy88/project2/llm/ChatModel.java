@@ -6,5 +6,9 @@ public interface ChatModel {
 
     Completion stream(String prompt, Consumer<String> onText);
 
-    record Completion(String finishReason, int inputTokens, int outputTokens) {}
+    record Completion(String finishReason, int inputTokens, int outputTokens, Integer cacheHitTokens) {
+        public Completion(String finishReason, int inputTokens, int outputTokens) {
+            this(finishReason, inputTokens, outputTokens, null);
+        }
+    }
 }

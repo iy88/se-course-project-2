@@ -92,6 +92,81 @@ class LearningHttpTest {
         mvc.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("student"))
                         .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z"))
                 .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/llm-calls").cookie(session("student"))
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/llm-calls/summary")
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/admin/llm-calls")
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void modelUsageEndpointsBindProviderModelAndFiltersConsistently() throws Exception {
+        var from = Instant.parse("2026-12-01T00:00:00Z");
+        var to = Instant.parse("2026-12-08T00:00:00Z");
+        var expectedFilter = new ModelUsagePort.Filter(from, to, "ProviderA", "shared-model",
+                ModelUsagePort.Purpose.SEARCH_QUERY, ModelUsagePort.Outcome.SUCCEEDED);
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 13L, 2L, 15L, 0);
+        var summary = new ModelUsagePort.Summary(Instant.parse("2026-12-08T00:00:00Z"), totals,
+                java.util.List.of(new ModelUsagePort.ModelTotals("ProviderA", "shared-model", totals)));
+        var bucket = new ModelUsagePort.DailyBucket(from, Instant.parse("2026-12-02T00:00:00Z"), totals);
+        var attempt = new ModelUsagePort.Attempt(UUID.randomUUID(), "ProviderA", "shared-model",
+                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.SEARCH_QUERY,
+                Instant.parse("2026-12-07T00:00:00Z"), ModelUsagePort.Outcome.SUCCEEDED, 5L, 1, null,
+                11L, 2L, 13L, "request-a", null, null);
+        ModelUsagePort port = mock(ModelUsagePort.class);
+        ModelUsagePort.DailyAnalytics analytics = mock(ModelUsagePort.DailyAnalytics.class);
+        when(port.summarize(expectedFilter)).thenReturn(summary);
+        when(analytics.summarizeWithDaily(expectedFilter))
+                .thenReturn(new ModelUsagePort.SummaryWithDaily(summary, java.util.List.of(bucket)));
+        when(port.read(expectedFilter, 2, 2)).thenReturn(new ModelUsagePort.AttemptPage(
+                java.util.List.of(attempt), 1, false, Instant.parse("2026-12-08T00:00:00Z")));
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("sessions", sessions);
+        var custom = MockMvcBuilders
+                .standaloneSetup(new ModelUsageController(
+                        new ModelUsageQueries(port, analytics, new PaginationLimits(100))))
+                .setControllerAdvice(new ApiErrorAdvice())
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
+                .addFilters(new RequestCorrelation()).build();
+
+        custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
+                        .param("from", from.toString()).param("to", to.toString())
+                        .param("provider", "ProviderA").param("model", "shared-model")
+                        .param("purpose", "SEARCH_QUERY").param("outcome", "SUCCEEDED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.byModel[0].provider").value("ProviderA"))
+                .andExpect(jsonPath("$.byModel[0].model").value("shared-model"));
+        custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
+                        .param("from", from.toString()).param("to", to.toString())
+                        .param("provider", "ProviderA").param("model", "shared-model")
+                        .param("purpose", "SEARCH_QUERY").param("outcome", "SUCCEEDED")
+                        .param("includeDaily", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.daily[0].calls").value(1));
+        custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
+                        .param("from", from.toString()).param("to", to.toString())
+                        .param("provider", "ProviderA").param("model", "shared-model")
+                        .param("purpose", "SEARCH_QUERY").param("outcome", "SUCCEEDED")
+                        .param("page", "2").param("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].provider").value("ProviderA"))
+                .andExpect(jsonPath("$.items[0].model").value("shared-model"))
+                .andExpect(jsonPath("$.total").value(1));
+        var modelOnlyFilter = new ModelUsagePort.Filter(from, to, null, "shared-model", null, null);
+        when(port.summarize(modelOnlyFilter)).thenReturn(summary);
+        custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
+                        .param("from", from.toString()).param("to", to.toString())
+                        .param("model", "shared-model"))
+                .andExpect(status().isOk());
+
+        verify(port).summarize(expectedFilter);
+        verify(port).summarize(modelOnlyFilter);
+        verify(analytics).summarizeWithDaily(expectedFilter);
+        verify(port).read(expectedFilter, 2, 2);
     }
 
     @Test

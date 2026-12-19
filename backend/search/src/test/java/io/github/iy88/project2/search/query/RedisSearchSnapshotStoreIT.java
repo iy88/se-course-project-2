@@ -6,11 +6,13 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.search.query.SearchDtos.CourseCategory;
+import io.github.iy88.project2.search.query.SearchSnapshotStore.BuildLease;
 import io.github.iy88.project2.search.query.SearchSnapshotStore.Snapshot;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -210,6 +212,47 @@ class RedisSearchSnapshotStoreIT {
         } finally {
             isolatedClient.shutdown();
         }
+    }
+
+    @Test
+    void coalescesBuildLeaseAcrossIndependentConnectionsAndComparesTheOwner() {
+        RedisCommands<String, String> commands = connection.sync();
+        var first = new RedisSearchSnapshotStore(commands, namespace);
+        try (StatefulRedisConnection<String, String> secondConnection = client.connect()) {
+            var second = new RedisSearchSnapshotStore(secondConnection.sync(), namespace);
+            BuildLease firstLease = first.tryAcquireBuild("build", 3L, "gen-a").orElseThrow();
+
+            assertThat(second.tryAcquireBuild("build", 3L, "gen-a")).isEmpty();
+            assertThat(second.tryAcquireBuild("build", 4L, "gen-a")).isEmpty();
+            assertThat(second.tryAcquireBuild("build", 3L, "gen-b")).isEmpty();
+            String leaseKey = namespace + ":search:ranking:v2:{build}:build";
+            assertThat(commands.pttl(leaseKey)).isBetween(1L, 300_000L);
+
+            first.releaseBuild(firstLease);
+            BuildLease secondLease = second.tryAcquireBuild("build", 3L, "gen-a").orElseThrow();
+            first.releaseBuild(firstLease);
+            assertThat(commands.exists(leaseKey)).isEqualTo(1L);
+            assertThat(second.tryAcquireBuild("build", 3L, "gen-a")).isEmpty();
+            second.releaseBuild(secondLease);
+            assertThat(commands.exists(leaseKey)).isZero();
+        }
+    }
+
+    @Test
+    void awaitsAPublishedRankingOrLeaseReleaseWithABoundedWait() {
+        RedisCommands<String, String> commands = connection.sync();
+        var first = new RedisSearchSnapshotStore(commands, namespace);
+        var bounded = new RedisSearchSnapshotStore(commands, namespace, Duration.ofSeconds(300),
+                Duration.ofMillis(100), Duration.ofMillis(5));
+        BuildLease lease = first.tryAcquireBuild("await", 5L, "gen-a").orElseThrow();
+
+        assertThatThrownBy(() -> bounded.awaitBuild("await", 5L, "gen-a"))
+                .isInstanceOf(SearchExceptions.SearchUnavailable.class);
+        first.releaseBuild(lease);
+        assertThat(bounded.awaitBuild("await", 5L, "gen-a")).isEmpty();
+
+        Snapshot published = first.publish("await", snapshot(5L, "gen-a", materialCandidate(20)));
+        assertThat(bounded.awaitBuild("await", 5L, "gen-a")).contains(published);
     }
 
     private String key(String fingerprint) {

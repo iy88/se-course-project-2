@@ -29,6 +29,7 @@ import io.github.iy88.project2.material.workbench.MaterialWorkbench;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -168,19 +169,36 @@ class MaterialHttpTest {
     }
 
     @Test
-    void referenceOpenPassesThePageContentVersionAndRedirects() throws Exception {
+    void referenceOpenPassesThePageContentAndPinnedMaterialVersionAndRedirects() throws Exception {
+        UUID courseId = UUID.randomUUID();
+        UUID sectionId = UUID.randomUUID();
+        UUID referenceId = UUID.randomUUID();
+        UUID contentId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        when(access.openReference(eq(STUDENT), eq(AccessLevel.STUDENT), eq(courseId), eq(contentId),
+                eq(sectionId), eq(referenceId), eq(versionId), any(), eq(NOW)))
+                .thenReturn("https://bucket.example/reference");
+        mvc.perform(get(API + "/courses/" + courseId + "/sections/" + sectionId + "/references/" + referenceId
+                + "/open").param("contentId", contentId.toString()).param("versionId", versionId.toString())
+                .cookie(session("student")))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "https://bucket.example/reference"))
+                .andExpect(header().string("Cache-Control", "private, no-store"));
+    }
+
+    @Test
+    void referenceOpenWithoutVersionIdKeepsOldCallerCompatibility() throws Exception {
         UUID courseId = UUID.randomUUID();
         UUID sectionId = UUID.randomUUID();
         UUID referenceId = UUID.randomUUID();
         UUID contentId = UUID.randomUUID();
         when(access.openReference(eq(STUDENT), eq(AccessLevel.STUDENT), eq(courseId), eq(contentId),
-                eq(sectionId), eq(referenceId), any(), eq(NOW)))
+                eq(sectionId), eq(referenceId), isNull(), any(), eq(NOW)))
                 .thenReturn("https://bucket.example/reference");
         mvc.perform(get(API + "/courses/" + courseId + "/sections/" + sectionId + "/references/" + referenceId
                 + "/open").param("contentId", contentId.toString()).cookie(session("student")))
                 .andExpect(status().isFound())
-                .andExpect(header().string("Location", "https://bucket.example/reference"))
-                .andExpect(header().string("Cache-Control", "private, no-store"));
+                .andExpect(header().string("Location", "https://bucket.example/reference"));
     }
 
     @Test

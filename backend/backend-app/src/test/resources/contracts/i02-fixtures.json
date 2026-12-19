@@ -240,14 +240,15 @@
           "referenceId": "00000000-0000-4000-8000-000000000006",
           "logicalFileId": "00000000-0000-4000-8000-000000000005",
           "displayMode": "PDF",
-          "materialName": "示例资料"
+          "materialName": "示例资料",
+          "materialVersionId": "00000000-0000-4000-8000-000000000009"
         }
       ],
-      "prefetchBytes": 250
+      "prefetchBytes": 309
     },
     "tooLarge": {
       "prefetchOutcome": "TOO_LARGE",
-      "requiredBytes": 250,
+      "requiredBytes": 309,
       "contentId": "00000000-0000-4000-8000-000000000002"
     },
     "learningVisit": {
@@ -1577,6 +1578,7 @@
           "targetType": "material",
           "targetId": "00000000-0000-4000-8000-000000000011",
           "type": "material_content",
+          "materialOpenVisitId": "00000000-0000-4000-8000-000000000012",
           "description": "示例"
         },
         "response": {

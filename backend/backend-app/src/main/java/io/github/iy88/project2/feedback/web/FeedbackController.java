@@ -70,7 +70,7 @@ public class FeedbackController {
             @RequestBody SubmitFeedbackRequest body) {
         return submissions.submit(identity.accountId(), identity.accessLevel(), idempotencyKey,
                 new FeedbackCommands.SubmitFeedback(body.targetType(), body.targetId(), body.type(), body.description(),
-                        body.contentId(), body.courseId(), materials(body.relatedMaterials())));
+                        body.contentId(), body.courseId(), materials(body.relatedMaterials()), body.materialOpenVisitId()));
     }
 
     @GetMapping(FEEDBACK)
@@ -157,7 +157,7 @@ public class FeedbackController {
     }
 
     record SubmitFeedbackRequest(String targetType, UUID targetId, String type, String description, UUID contentId,
-            UUID courseId, List<RelatedMaterial> relatedMaterials) { }
+            UUID courseId, List<RelatedMaterial> relatedMaterials, UUID materialOpenVisitId) { }
 
     record RelatedMaterial(UUID materialId, UUID materialVersionId) { }
 

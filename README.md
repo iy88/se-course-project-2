@@ -81,7 +81,7 @@ pnpm --dir frontend build
 | `APP_BACKEND_PORT` | 必填，样例使用 `8080`。直接运行后端或使用本地启动脚本时，在指定的环境文件中填写。独立启动 SPA 时，通过进程环境指定。 |
 | `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` | 后端启动必填。URL 指向实际数据库，样例库名为 `kejian`。用户名和密码属于应用运行账号，`db init` 要求填写应用密码。 |
 | `DATABASE_OWNER_USERNAME`、`DATABASE_OWNER_PASSWORD` | 使用 `db init` 或 `db migrate` 时填写。此账号与应用运行账号不同。 |
-| `REDIS_URL`、`REDIS_NAMESPACE` | 后端启动必填。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。 |
+| `REDIS_URL`、`REDIS_NAMESPACE` | 后端启动必填。命名空间按原样作为 Redis 键前缀，例如 `kejian_cache:sk-02`。Redis 必须配置 `maxmemory-policy noeviction`，不得驱逐或局部删除 Embedding 配额命名空间；重启或键丢失后的共享恢复屏障见 [I02 契约](docs/design/implementation-plan/iteration-02/runtime-dependencies-contract.md#embedding-供应商准入)。 |
 | `ELASTICSEARCH_URL`、`ELASTICSEARCH_USERNAME`、`ELASTICSEARCH_PASSWORD`、`ELASTICSEARCH_TIMEOUT_MS`、`ELASTICSEARCH_INDEX_PREFIX` | 后端启动必填。启动时校验配置，执行检索操作时连接 Elasticsearch。索引前缀是该部署的统一 namespace，运行时代次索引和维护删除范围必须共同使用它。同机回环允许认证 HTTP，跨主机使用 HTTPS。见 [SK-07 配置与验收](docs/design/implementation-plan/08-SK-07检索适配器配置与验收.md)。 |
 | `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS`、`EMBEDDING_CALL_TIMEOUT_MS` | 后端启动必填。填写模型端点、凭据、模型名、维度和整次出站截止时间。 |
 | `EMBEDDING_QUOTA_GROUP`、`EMBEDDING_REQUESTS_PER_MINUTE`、`EMBEDDING_INPUT_UNITS_PER_MINUTE`、`EMBEDDING_MAX_IN_FLIGHT` | 后端启动必填。由环境负责人填写实际共享配额组及已批准的请求、输入量和并发上限。输入量单位为 UTF-8 字节。 |

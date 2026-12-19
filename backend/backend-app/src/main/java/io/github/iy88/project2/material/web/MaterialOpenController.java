@@ -59,9 +59,10 @@ public class MaterialOpenController {
     public ResponseEntity<Void> openReference(
             @RequestAttribute(ApiAccess.IDENTITY) SessionAccess.Identity identity,
             @PathVariable UUID courseId, @PathVariable UUID sectionId, @PathVariable UUID referenceId,
-            @RequestParam UUID contentId, @RequestParam(required = false) UUID visitId) {
+            @RequestParam UUID contentId, @RequestParam(required = false) UUID versionId,
+            @RequestParam(required = false) UUID visitId) {
         String url = access.openReference(identity.accountId(), identity.accessLevel(), courseId, contentId,
-                sectionId, referenceId, visitId, now());
+                sectionId, referenceId, versionId, visitId, now());
         return MaterialAuthoringController.redirect(url);
     }
 

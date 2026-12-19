@@ -3,6 +3,14 @@ import { createCourseAuthoringDouble } from "./support/course-authoring-api.mjs"
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { showSource, signIn } from "./support/course-editor.mjs";
 
+function beforeUnloadBlocked(page) {
+  return page.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+}
+
 async function openCourse(page, name) {
   await page.goto("/teacher");
   await expect(page.getByRole("heading", { name: "教师工作区", level: 1 })).toBeVisible();
@@ -610,3 +618,121 @@ for (const [code, reason] of [["BINDING_MATERIAL_NOT_AVAILABLE", "绑定的资�
     await expect(page.getByRole("button", { name: "重试发布" })).toHaveCount(0);
   });
 }
+
+test("课程信息和简介未保存修改在切换与保存成功前受保护", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  await signIn(page);
+  const courseId = courses.courseIds.draft;
+  await page.goto(`/teacher/courses/${courseId}`);
+  const name = page.getByLabel("课程名称", { exact: true });
+  const intro = page.getByLabel("课程简介");
+  await expect(name).toHaveValue("示例课程");
+
+  await name.fill("未保存课程名");
+  await intro.fill("未保存简介");
+  await expect.poll(() => beforeUnloadBlocked(page)).toBe(true);
+  const dialog = page.getByRole("dialog", { name: "存在未保存的修改" });
+  await page.getByRole("tab", { name: "目录结构" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/teacher/courses/${courseId}$`));
+  await expect(name).toHaveValue("未保存课程名");
+  await expect(intro).toHaveValue("未保存简介");
+
+  courses.bumpRevision();
+  await page.getByRole("button", { name: "保存课程信息" }).click();
+  await expect(page.getByText(/草稿已被其他编辑更新/)).toBeVisible();
+  await expect(name).toHaveValue("未保存课程名");
+  await page.getByRole("tab", { name: "目录结构" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "取消" }).click();
+
+  await page.getByRole("button", { name: "保存课程信息" }).click();
+  await expect(page.getByText("课程信息已保存。")).toBeVisible();
+  await expect(page.getByText(/草稿版本 5/)).toBeVisible();
+  await expect.poll(() => beforeUnloadBlocked(page)).toBe(false);
+  await page.getByRole("tab", { name: "目录结构" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\?tab=structure$/);
+});
+
+test("目录含跨章移动的未保存修改在取消时保留并在保存后清除", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  const courseId = courses.courseIds.draft;
+  courses.state.drafts.get(courseId).chapters.push({
+    chapterId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+    seq: 2,
+    title: "第二章",
+    sections: [],
+  });
+  await courses.attach(page);
+  await signIn(page);
+  await page.goto(`/teacher/courses/${courseId}?tab=structure`);
+  const row = page
+    .locator(".structure-sections .structure-row")
+    .filter({ has: page.getByLabel("小节 1.1") });
+  await row.getByRole("button", { name: "移入下一章" }).click();
+  const movedSection = page.locator(".structure-chapter").nth(1).getByLabel("小节 2.1");
+  await expect(movedSection).toHaveValue("第一节");
+  await expect.poll(() => beforeUnloadBlocked(page)).toBe(true);
+
+  const dialog = page.getByRole("dialog", { name: "存在未保存的修改" });
+  await page.getByRole("tab", { name: "课程信息" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(page).toHaveURL(/\?tab=structure$/);
+  await expect(movedSection).toHaveValue("第一节");
+
+  await page.getByRole("button", { name: "保存目录结构" }).click();
+  await expect(page.getByText("目录结构已保存。")).toBeVisible();
+  await expect.poll(() => beforeUnloadBlocked(page)).toBe(false);
+  const saved = courses.state.drafts.get(courseId).chapters;
+  expect(saved[1].sections.map((section) => section.sectionId)).toContain(courses.sectionId);
+  await page.getByRole("tab", { name: "课程信息" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\?tab=metadata$/);
+});
+
+test("分类与标签未保存修改在取消时保留并在保存后清除", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  await signIn(page);
+  const courseId = courses.courseIds.draft;
+  await page.goto(`/teacher/courses/${courseId}?tab=taxonomy`);
+  await expect(page.getByLabel("课程分类")).toBeVisible();
+  await page.getByLabel("课程分类").selectOption({ label: "计算机基础" });
+  await page.getByLabel("分类「计算机基础」改名提案").fill("计算机科学");
+  await page.getByRole("checkbox", { name: /算法/ }).check();
+  await page.getByLabel("新建标签提案").fill("新主题");
+  await page.getByRole("button", { name: "添加新标签" }).click();
+  await expect.poll(() => beforeUnloadBlocked(page)).toBe(true);
+
+  const dialog = page.getByRole("dialog", { name: "存在未保存的修改" });
+  await page.getByRole("tab", { name: "课程信息" }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(page).toHaveURL(/\?tab=taxonomy$/);
+  await expect(page.getByLabel("课程分类")).toHaveValue(/[0-9a-f-]+$/u);
+  await expect(page.getByLabel("分类「计算机基础」改名提案")).toHaveValue("计算机科学");
+  await expect(page.getByRole("checkbox", { name: /算法/ })).toBeChecked();
+  await expect(page.locator(".reference-list")).toContainText("新标签：新主题");
+
+  await page.getByRole("button", { name: "保存分类与标签" }).click();
+  await expect(page.getByText("分类与标签已保存。")).toBeVisible();
+  await expect.poll(() => beforeUnloadBlocked(page)).toBe(false);
+  await expect(page.getByText("新标签：新主题")).toHaveCount(0);
+  await page.getByRole("tab", { name: "课程信息" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\?tab=metadata$/);
+  const savedTaxonomy = courses.state.drafts.get(courseId).taxonomy;
+  expect(savedTaxonomy.categoryId).toBeTruthy();
+  expect(savedTaxonomy.tagIds.length).toBeGreaterThanOrEqual(1);
+});

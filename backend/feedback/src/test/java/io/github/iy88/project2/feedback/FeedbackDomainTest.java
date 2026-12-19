@@ -58,4 +58,18 @@ class FeedbackDomainTest {
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure ->
                         assertThat(failure.status()).isEqualTo(422));
     }
+
+    @Test
+    void preservesTypedEvidenceFailuresInsteadOfHidingThemAsUnavailable() {
+        var targets = new FeedbackTargets((subject, target, materials) -> {
+            throw new FeedbackFailure(422, "FEEDBACK_TARGET_NOT_FEEDBACKABLE", "unavailable version");
+        }, null);
+
+        assertThatThrownBy(() -> targets.resolve(UUID.randomUUID(), FeedbackType.MATERIAL_CONTENT,
+                UUID.randomUUID(), null, null, List.of()))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
+                    assertThat(failure.status()).isEqualTo(422);
+                    assertThat(failure.code()).isEqualTo("FEEDBACK_TARGET_NOT_FEEDBACKABLE");
+                });
+    }
 }

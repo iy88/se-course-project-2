@@ -1,9 +1,11 @@
 package io.github.iy88.project2.search.embedding;
 
 import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
+import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.search.index.IndexGeneration;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -18,32 +20,67 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class EmbeddingService {
     private static final ExecutorService TRANSPORT = Executors.newVirtualThreadPerTaskExecutor();
+    private static final ModelBudgetPort NO_BUDGET = new ModelBudgetPort() {
+        @Override
+        public Decision authorize(AuthorizationRequest request) {
+            String pricing = request.pricingVersion() == null || request.pricingVersion().isBlank()
+                    ? "unpriced" : request.pricingVersion();
+            UUID accountId = request.actor().type() == ActorType.ACCOUNT ? request.actor().accountId() : null;
+            return new Authorized(new Authorization(request.attemptId(), BudgetMode.SYSTEM_EXEMPT, true, accountId,
+                    pricing, null, 0L, 0L, 0L, null, null, null, null, request.sendBefore()));
+        }
+
+        @Override
+        public UsageRecord settle(Settlement settlement) {
+            return null;
+        }
+
+        @Override
+        public void release(UUID attemptId, ReleaseBasis basis) {
+            // No account budget is configured for repository dispatch doubles.
+        }
+    };
+
     private final TextEmbeddingModel model;
     private final EmbeddingAdmissionPort admission;
     private final ModelCallRepository calls;
     private final EmbeddingSettings settings;
     private final Clock clock;
+    private final ModelBudgetPort budget;
     private final ExecutorService transport;
 
     public EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
             ModelCallRepository calls, EmbeddingSettings settings, Clock clock) {
-        this(model, admission, calls, settings, clock, TRANSPORT);
+        this(model, admission, calls, settings, clock, NO_BUDGET, TRANSPORT);
+    }
+
+    public EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
+            ModelCallRepository calls, EmbeddingSettings settings, Clock clock, ModelBudgetPort budget) {
+        this(model, admission, calls, settings, clock, budget, TRANSPORT);
     }
 
     EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
             ModelCallRepository calls, EmbeddingSettings settings, Clock clock, ExecutorService transport) {
+        this(model, admission, calls, settings, clock, NO_BUDGET, transport);
+    }
+
+    EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
+            ModelCallRepository calls, EmbeddingSettings settings, Clock clock, ModelBudgetPort budget,
+            ExecutorService transport) {
         this.transport = Objects.requireNonNull(transport);
         this.model = Objects.requireNonNull(model);
         this.admission = Objects.requireNonNull(admission);
         this.calls = Objects.requireNonNull(calls);
         this.settings = Objects.requireNonNull(settings);
         this.clock = Objects.requireNonNull(clock);
+        this.budget = Objects.requireNonNull(budget);
     }
 
     public EmbeddingSettings settings() {
@@ -62,33 +99,47 @@ public final class EmbeddingService {
         if (!settings.provider().equals(target.provider()) || !settings.indexPrefix().equals(target.indexPrefix())) {
             throw new IllegalArgumentException("Embedding provider or namespace mismatch");
         }
-        return new EmbeddingService(model, admission, calls, target, clock, transport);
+        return new EmbeddingService(model, admission, calls, target, clock, budget, transport);
     }
 
     /** Sends one provider request for the whole batch. A retry must use a new call ID. */
     public Result embed(UUID attemptId, UUID callId, UUID retryOfCallId, ModelUsagePort.Purpose purpose,
             TextEmbeddingModel.TextType textType, List<String> texts) {
-        return send(attemptId, callId, retryOfCallId, null, purpose, textType, texts);
+        return embed(attemptId, callId, retryOfCallId, purpose, textType, texts, ModelBudgetPort.Actor.system());
+    }
+
+    public Result embed(UUID attemptId, UUID callId, UUID retryOfCallId, ModelUsagePort.Purpose purpose,
+            TextEmbeddingModel.TextType textType, List<String> texts, ModelBudgetPort.Actor actor) {
+        return send(attemptId, callId, retryOfCallId, null, purpose, textType, texts, actor);
     }
 
     /**
      * Sends one index batch that is identified by the key of its content. A batch that is sent again is
      * recorded as the retry of the call that failed or whose result stayed unknown, never of one that
-     * succeeded.
+     * succeeded or was cancelled before dispatch.
      */
     public Result embedBatch(UUID attemptId, ModelUsagePort.Purpose purpose, List<String> texts,
             String requestKey) {
+        return embedBatch(attemptId, purpose, texts, requestKey, ModelBudgetPort.Actor.system());
+    }
+
+    public Result embedBatch(UUID attemptId, ModelUsagePort.Purpose purpose, List<String> texts,
+            String requestKey, ModelBudgetPort.Actor actor) {
         UUID retryOfCallId = calls.lastSentCall(requestKey)
                 .filter(call -> call.outcome() != ModelUsagePort.Outcome.SUCCEEDED)
                 .map(ModelCall::callId).orElse(null);
         return send(attemptId, UUID.randomUUID(), retryOfCallId, requestKey, purpose,
-                TextEmbeddingModel.TextType.DOCUMENT, texts);
+                TextEmbeddingModel.TextType.DOCUMENT, texts, actor);
     }
 
     private Result send(UUID attemptId, UUID callId, UUID retryOfCallId, String requestKey,
-            ModelUsagePort.Purpose purpose, TextEmbeddingModel.TextType textType, List<String> texts) {
+            ModelUsagePort.Purpose purpose, TextEmbeddingModel.TextType textType, List<String> texts,
+            ModelBudgetPort.Actor actor) {
         if (texts.isEmpty()) {
             throw new IllegalArgumentException("Embedding batch must not be empty");
+        }
+        if (actor == null) {
+            throw new IllegalArgumentException("Embedding budget actor is required");
         }
         long inputUnits = inputUnits(texts);
         var permit = admission.acquire(attemptId, inputUnits);
@@ -96,99 +147,154 @@ public final class EmbeddingService {
             throw new EmbeddingUnavailable("EMBEDDING_ADMISSION_" + denied.reason().name(), null);
         }
         var allocated = (EmbeddingAdmissionPort.Allocated) permit;
-        Instant startedAt = clock.instant();
-        ProviderTask task = null;
-        try {
-            if (!startedAt.isBefore(allocated.sendBefore())) {
-                throw new EmbeddingUnavailable("EMBEDDING_SEND_WINDOW_EXPIRED", null);
-            }
-            prepare(callId, retryOfCallId, requestKey, purpose, startedAt, texts.size());
-            if (!clock.instant().isBefore(allocated.sendBefore())) {
-                calls.notSent(callId, latency(startedAt), "EMBEDDING_SEND_WINDOW_EXPIRED");
-                throw new EmbeddingUnavailable("EMBEDDING_SEND_WINDOW_EXPIRED", null);
-            }
-            var request = new TextEmbeddingModel.Request(texts, textType, settings.model(), settings.dimensions());
-            var pending = new ProviderTask(() -> model.embed(request), () -> admission.release(allocated.permitId()));
-            Future<TextEmbeddingModel.Result> future;
-            try {
-                future = transport.submit(pending);
-            } catch (java.util.concurrent.RejectedExecutionException rejected) {
-                calls.notSent(callId, latency(startedAt), "EMBEDDING_TRANSPORT_REJECTED");
-                throw new EmbeddingUnavailable("EMBEDDING_TRANSPORT_REJECTED", rejected);
-            }
-            task = pending;
-            TextEmbeddingModel.Result result = await(future, callId, startedAt);
-            List<float[]> vectors = validate(result, texts.size());
-            calls.finish(callId, ModelUsagePort.Outcome.SUCCEEDED, clock.instant(), latency(startedAt),
-                    settings.dimensions(), result.promptTokens(), null, result.totalTokens(), result.requestId(),
-                    null);
-            return new Result(result.requestId(), result.promptTokens(), result.totalTokens(), vectors);
-        } catch (TextEmbeddingModel.CallFailure failure) {
-            long latency = latency(startedAt);
-            // A failure the provider confirmed is a failure; a request with no answer stays unknown.
-            if (!failure.sent()) {
-                calls.notSent(callId, latency, failure.errorCode());
-            } else {
-                calls.finish(callId, failure.unknownOutcome() ? ModelUsagePort.Outcome.UNKNOWN
-                                : ModelUsagePort.Outcome.FAILED, clock.instant(), latency, settings.dimensions(),
-                        failure.promptTokens(), null, failure.totalTokens(), failure.providerRequestId(),
-                        failure.errorCode());
-            }
-            throw new EmbeddingUnavailable(failure.errorCode(), failure);
-        } catch (EmbeddingDimensionMismatch mismatch) {
-            calls.finish(callId, ModelUsagePort.Outcome.FAILED, clock.instant(), latency(startedAt),
-                    settings.dimensions(), mismatch.promptTokens(), null, mismatch.totalTokens(),
-                    mismatch.requestId(), "EMBEDDING_VECTOR_INVALID");
-            throw new EmbeddingUnavailable("EMBEDDING_VECTOR_INVALID", mismatch);
-        } finally {
-            // The in-flight slot stands for the request to the provider. It is released once the task that
-            // sends the request has ended; a task that never ends keeps the slot until the permit expires.
-            if (task == null) {
+        AtomicBoolean admissionReleased = new AtomicBoolean();
+        Runnable releaseAdmission = () -> {
+            if (admissionReleased.compareAndSet(false, true)) {
                 admission.release(allocated.permitId());
-            } else {
-                task.callerLeft();
             }
+        };
+        Instant startedAt = clock.instant();
+        if (!startedAt.isBefore(allocated.sendBefore())) {
+            releaseAdmission.run();
+            throw new EmbeddingUnavailable("EMBEDDING_SEND_WINDOW_EXPIRED", null);
         }
-    }
-
-    /** No send is allowed until the one-time PG attempt fact is committed. */
-    private void prepare(UUID callId, UUID retryOfCallId, String requestKey, ModelUsagePort.Purpose purpose,
-            Instant startedAt, int inputs) {
+        var call = new ModelCall(callId, settings.provider(), settings.model(),
+                ModelUsagePort.Operation.EMBEDDING, purpose, startedAt, ModelUsagePort.Outcome.PREPARED, null,
+                texts.size(), null, null, null, null, null, null, retryOfCallId, requestKey);
+        var authorizationRequest = new ModelBudgetPort.AuthorizationRequest(callId, actor, settings.provider(),
+                settings.model(), ModelUsagePort.Operation.EMBEDDING, purpose, null, inputUnits, null, null,
+                allocated.permitId().toString(), allocated.expiresAt(), allocated.sendBefore());
+        ModelBudgetPort.Authorization authorization;
         try {
-            calls.prepare(new ModelCall(callId, settings.provider(), settings.model(),
-                    ModelUsagePort.Operation.EMBEDDING, purpose, startedAt, ModelUsagePort.Outcome.PREPARED, null,
-                    inputs, null, null, null, null, null, null, retryOfCallId, requestKey));
+            authorization = calls.prepareAuthorized(call, authorizationRequest, budget);
+        } catch (ModelBudgetDeniedException denied) {
+            releaseAdmission.run();
+            throw denied;
         } catch (RuntimeException failure) {
+            releaseAdmission.run();
             throw new EmbeddingUnavailable("EMBEDDING_PREPARE_FAILED", failure);
         }
+        Dispatch dispatch = new Dispatch(callId, startedAt, allocated.sendBefore(), authorization, releaseAdmission);
+        if (!clock.instant().isBefore(allocated.sendBefore())) {
+            dispatch.cancelBeforeDispatch("EMBEDDING_SEND_WINDOW_EXPIRED", "SEND_WINDOW_EXPIRED",
+                    "PRE_SEND_CANCELLED");
+            throw new EmbeddingUnavailable("EMBEDDING_SEND_WINDOW_EXPIRED", null);
+        }
+        var request = new TextEmbeddingModel.Request(texts, textType, settings.model(), settings.dimensions());
+        ProviderTask task = new ProviderTask(dispatch, () -> model.embed(request));
+        Future<TextEmbeddingModel.Result> future;
+        try {
+            future = transport.submit(task);
+        } catch (RejectedExecutionException rejected) {
+            dispatch.cancelBeforeDispatch("EMBEDDING_TRANSPORT_REJECTED", "TRANSPORT_REJECTED",
+                    "PRE_SEND_CANCELLED");
+            throw new EmbeddingUnavailable("EMBEDDING_TRANSPORT_REJECTED", rejected);
+        }
+        try {
+            TextEmbeddingModel.Result result;
+            try {
+                result = await(future, dispatch);
+            } catch (TextEmbeddingModel.CallFailure failure) {
+                handleFailure(dispatch, failure);
+                throw new EmbeddingUnavailable(failure.errorCode(), failure);
+            }
+            List<float[]> vectors;
+            try {
+                vectors = validate(result, texts.size());
+            } catch (EmbeddingDimensionMismatch mismatch) {
+                finishOutcome(dispatch, ModelUsagePort.Outcome.FAILED, settings.dimensions(),
+                        mismatch.promptTokens(), mismatch.totalTokens(), mismatch.requestId(),
+                        "EMBEDDING_VECTOR_INVALID", "VALIDATION_FAILURE_UNKNOWN_USAGE");
+                throw new EmbeddingUnavailable("EMBEDDING_VECTOR_INVALID", mismatch);
+            }
+            finishOutcome(dispatch, ModelUsagePort.Outcome.SUCCEEDED, settings.dimensions(),
+                    result.promptTokens(), result.totalTokens(), result.requestId(), null,
+                    "MISSING_USAGE_UNKNOWN");
+            return new Result(result.requestId(), result.promptTokens(), result.totalTokens(), vectors);
+        } finally {
+            task.callerLeft();
+        }
     }
 
-    /** Waits for the provider. A request that was sent but has no result is recorded as unknown. */
-    private TextEmbeddingModel.Result await(Future<TextEmbeddingModel.Result> future, UUID callId,
-            Instant startedAt) {
+    /** Waits for the provider. Only a committed dispatch is recorded as sent or unknown. */
+    private TextEmbeddingModel.Result await(Future<TextEmbeddingModel.Result> future, Dispatch dispatch) {
         long timeout = settings.callTimeoutMillis();
         try {
             return future.get(timeout, TimeUnit.MILLISECONDS);
         } catch (TimeoutException timeoutFailure) {
             future.cancel(true);
-            calls.finish(callId, ModelUsagePort.Outcome.UNKNOWN, clock.instant(), latency(startedAt),
-                    settings.dimensions(), null, null, null, null, "EMBEDDING_TIMEOUT");
+            if (dispatch.cancelBeforeDispatch("EMBEDDING_TIMEOUT", "TIMEOUT_BEFORE_DISPATCH",
+                    "PRE_SEND_CANCELLED")) {
+                throw new EmbeddingUnavailable(dispatch.preSendCode(), timeoutFailure);
+            }
+            finishUnknown(dispatch, "EMBEDDING_TIMEOUT", "EMBEDDING_TIMEOUT");
             throw new EmbeddingUnavailable("EMBEDDING_TIMEOUT", timeoutFailure);
         } catch (ExecutionException failed) {
             Throwable cause = failed.getCause();
+            if (cause instanceof PreSendCancelled preSend) {
+                throw new EmbeddingUnavailable(preSend.code, preSend);
+            }
             if (cause instanceof TextEmbeddingModel.CallFailure callFailure) {
                 throw callFailure;
             }
-            calls.finish(callId, ModelUsagePort.Outcome.UNKNOWN, clock.instant(), latency(startedAt),
-                    settings.dimensions(), null, null, null, null, "EMBEDDING_RESULT_UNKNOWN");
+            finishUnknown(dispatch, "EMBEDDING_RESULT_UNKNOWN", "EMBEDDING_RESULT_UNKNOWN");
             throw new EmbeddingUnavailable("EMBEDDING_RESULT_UNKNOWN", cause);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             // Cancelling interrupts the model task, so a provider call that can be stopped is stopped here.
             future.cancel(true);
-            calls.finish(callId, ModelUsagePort.Outcome.UNKNOWN, clock.instant(), latency(startedAt),
-                    settings.dimensions(), null, null, null, null, "EMBEDDING_INTERRUPTED");
+            if (dispatch.cancelBeforeDispatch("EMBEDDING_INTERRUPTED", "INTERRUPTED_BEFORE_DISPATCH",
+                    "PRE_SEND_CANCELLED")) {
+                throw new EmbeddingUnavailable(dispatch.preSendCode(), interrupted);
+            }
+            finishUnknown(dispatch, "EMBEDDING_INTERRUPTED", "EMBEDDING_INTERRUPTED");
             throw new EmbeddingUnavailable("EMBEDDING_INTERRUPTED", interrupted);
+        }
+    }
+
+    private void handleFailure(Dispatch dispatch, TextEmbeddingModel.CallFailure failure) {
+        if (!failure.sent()) {
+            calls.notSentWithRelease(dispatch.callId, latency(dispatch.startedAt), failure.errorCode(), budget,
+                    dispatch.constrained ? new ModelBudgetPort.ReleaseBasis(
+                            ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE, "PROVIDER_NOT_SENT",
+                            failure.errorCode()) : null);
+            return;
+        }
+        ModelUsagePort.Outcome outcome = failure.unknownOutcome() ? ModelUsagePort.Outcome.UNKNOWN
+                : ModelUsagePort.Outcome.FAILED;
+        finishOutcome(dispatch, outcome, settings.dimensions(), failure.promptTokens(), failure.totalTokens(),
+                failure.providerRequestId(), failure.errorCode(), "PROVIDER_FAILURE_UNKNOWN_USAGE");
+    }
+
+    private void finishUnknown(Dispatch dispatch, String errorCode, String reason) {
+        finishOutcome(dispatch, ModelUsagePort.Outcome.UNKNOWN, settings.dimensions(), null, null, null,
+                errorCode, reason);
+    }
+
+    private void finishOutcome(Dispatch dispatch, ModelUsagePort.Outcome outcome, Integer dimensions,
+            Long tokensIn, Long totalTokens, String providerRequestId, String errorCode, String releaseReason) {
+        if (!dispatch.terminalRecorded.compareAndSet(false, true)) {
+            return;
+        }
+        long latency = latency(dispatch.startedAt);
+        ModelBudgetPort.Usage usage = new ModelBudgetPort.Usage(tokensIn, null, totalTokens, null, null, null);
+        BigDecimal actualCost = dispatch.authorization.tokenCreditRates().cost(usage);
+        ModelBudgetPort.SettlementState state = totalTokens != null ? ModelBudgetPort.SettlementState.ACTUAL
+                : tokensIn != null ? ModelBudgetPort.SettlementState.PARTIAL
+                        : ModelBudgetPort.SettlementState.UNKNOWN;
+        Instant finishedAt = clock.instant();
+        if (actualCost != null) {
+            ModelBudgetPort.Settlement settlement = dispatch.constrained
+                    ? new ModelBudgetPort.Settlement(dispatch.callId, actualCost, usage, state, providerRequestId,
+                            outcome) : null;
+            calls.finishSettled(dispatch.callId, outcome, finishedAt, latency, dimensions, tokensIn, null,
+                    totalTokens, providerRequestId, errorCode, actualCost, budget, settlement);
+        } else {
+            ModelBudgetPort.ReleaseBasis basis = dispatch.constrained
+                    ? new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
+                            "NO_CREDIBLE_USAGE", releaseReason) : null;
+            calls.finishReleased(dispatch.callId, outcome, finishedAt, latency, dimensions, tokensIn, null,
+                    totalTokens, providerRequestId, errorCode, null, budget, basis);
         }
     }
 
@@ -228,41 +334,151 @@ public final class EmbeddingService {
         return Math.max(1, units);
     }
 
+    private enum DispatchResult {
+        DISPATCHED,
+        EXPIRED,
+        STOPPED
+    }
+
+    private enum Phase {
+        PENDING,
+        DISPATCHED,
+        CANCELLED,
+        EXPIRED
+    }
+
+    /** Makes the pre-send cancellation versus committed dispatch boundary deterministic. */
+    private final class Dispatch {
+        private final UUID callId;
+        private final Instant startedAt;
+        private final Instant sendBefore;
+        private final ModelBudgetPort.Authorization authorization;
+        private final boolean constrained;
+        private final Runnable releaseAdmission;
+        private final AtomicBoolean terminalRecorded = new AtomicBoolean();
+        private Phase phase = Phase.PENDING;
+        private boolean preSendRecorded;
+        private String preSendCode = "EMBEDDING_CANCELLED";
+
+        private Dispatch(UUID callId, Instant startedAt, Instant sendBefore,
+                ModelBudgetPort.Authorization authorization, Runnable releaseAdmission) {
+            this.callId = callId;
+            this.startedAt = startedAt;
+            this.sendBefore = sendBefore;
+            this.authorization = authorization;
+            this.constrained = !authorization.exempt();
+            this.releaseAdmission = releaseAdmission;
+        }
+
+        private synchronized DispatchResult tryDispatch(Instant now) {
+            if (phase != Phase.PENDING) {
+                return DispatchResult.STOPPED;
+            }
+            if (!now.isBefore(sendBefore)) {
+                phase = Phase.EXPIRED;
+                return DispatchResult.EXPIRED;
+            }
+            phase = Phase.DISPATCHED;
+            return DispatchResult.DISPATCHED;
+        }
+
+        /**
+         * Records a pre-send terminal outcome at most once. A completed dispatch is never
+         * cancelled by this method and must be resolved as a sent result or unknown.
+         */
+        private synchronized boolean cancelBeforeDispatch(String code, String proofRef, String reason) {
+            if (phase == Phase.DISPATCHED) {
+                return false;
+            }
+            if (phase == Phase.PENDING) {
+                phase = Phase.CANCELLED;
+            }
+            if (!preSendRecorded) {
+                preSendCode = code;
+                preSendRecorded = true;
+                try {
+                    if (constrained) {
+                        calls.notSentWithRelease(callId, latency(startedAt), code, budget,
+                                new ModelBudgetPort.ReleaseBasis(
+                                        ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE, proofRef, reason));
+                    } else {
+                        calls.notSent(callId, latency(startedAt), code);
+                    }
+                } finally {
+                    releaseAdmission.run();
+                }
+            }
+            return true;
+        }
+
+        private synchronized String preSendCode() {
+            return preSendCode;
+        }
+    }
+
     /**
      * The model call of one request. The in-flight slot is released when this task has ended and the caller
      * has stopped waiting, whichever comes last, because the slot stands for the request to the provider.
+     * A task that is cancelled before dispatch releases the slot immediately through {@link Dispatch}.
      */
-    private static final class ProviderTask implements Callable<TextEmbeddingModel.Result> {
+    private final class ProviderTask implements Callable<TextEmbeddingModel.Result> {
+        private final Dispatch dispatch;
         private final Callable<TextEmbeddingModel.Result> request;
-        private final Runnable release;
-        private final AtomicBoolean released = new AtomicBoolean();
-        private volatile boolean callerLeft;
-        private volatile boolean ended;
+        private boolean callerLeft;
+        private boolean ended;
+        private boolean released;
 
-        private ProviderTask(Callable<TextEmbeddingModel.Result> request, Runnable release) {
+        private ProviderTask(Dispatch dispatch, Callable<TextEmbeddingModel.Result> request) {
+            this.dispatch = dispatch;
             this.request = request;
-            this.release = release;
         }
 
         @Override
         public TextEmbeddingModel.Result call() throws Exception {
             try {
+                DispatchResult result = dispatch.tryDispatch(clock.instant());
+                if (result != DispatchResult.DISPATCHED) {
+                    String code = result == DispatchResult.EXPIRED
+                            ? "EMBEDDING_SEND_WINDOW_EXPIRED" : "EMBEDDING_CANCELLED";
+                    dispatch.cancelBeforeDispatch(code, "PRE_SEND_CANCELLED", "PRE_SEND_CANCELLED");
+                    throw new PreSendCancelled(dispatch.preSendCode());
+                }
                 return request.call();
             } finally {
-                ended = true;
-                releaseWhenBothAreDone();
+                end();
             }
         }
 
-        private void callerLeft() {
+        private synchronized void callerLeft() {
             callerLeft = true;
             releaseWhenBothAreDone();
         }
 
+        private synchronized void end() {
+            ended = true;
+            releaseWhenBothAreDone();
+        }
+
         private void releaseWhenBothAreDone() {
-            if (callerLeft && ended && released.compareAndSet(false, true)) {
-                release.run();
+            if (callerLeft && ended && !released) {
+                released = true;
+                dispatch.releaseAdmission.run();
             }
+        }
+    }
+
+    private static final class PreSendCancelled extends RuntimeException {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+        private final String code;
+
+        private PreSendCancelled(String code) {
+            super(code);
+            this.code = code;
+        }
+
+        private String code() {
+            return code;
         }
     }
 

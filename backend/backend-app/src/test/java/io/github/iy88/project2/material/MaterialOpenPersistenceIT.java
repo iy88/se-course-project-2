@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -178,6 +179,39 @@ class MaterialOpenPersistenceIT {
         assertEquals(nextFile, fact.get("file_id"));
         assertEquals("REFERENCE", fact.get("source"));
         assertEquals(1L, ((Number) fact.get("feed_seq")).longValue());
+    }
+
+    @Test
+    void aPinnedReferenceOpensTheDisplayedAvailableVersion() {
+        UUID nextVersion = UUID.randomUUID();
+        UUID nextFile = UUID.randomUUID();
+        replaceAvailableWith(nextVersion, nextFile, "v2.pdf");
+
+        String url = access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE,
+                nextVersion, null, NOW);
+
+        assertEquals("https://signed.example/object", url);
+        Map<String, Object> fact = jdbc.queryForMap(
+                "SELECT material_id, material_version_id, file_id, source FROM public.material_open_fact");
+        assertEquals(MATERIAL, fact.get("material_id"));
+        assertEquals(nextVersion, fact.get("material_version_id"));
+        assertEquals(nextFile, fact.get("file_id"));
+        assertEquals("REFERENCE", fact.get("source"));
+    }
+
+    @Test
+    void aPinnedReferenceRejectsAStaleDisplayedVersionWithoutSigningOrRecordingAFact() {
+        UUID nextVersion = UUID.randomUUID();
+        UUID nextFile = UUID.randomUUID();
+        replaceAvailableWith(nextVersion, nextFile, "v2.pdf");
+
+        MaterialFailure failure = assertThrows(MaterialFailure.class, () -> access.openReference(ACTOR,
+                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, VERSION, null, NOW));
+
+        assertEquals("MATERIAL_VERSION_SUPERSEDED", failure.code());
+        verify(uploads(), never()).signObject(anyString(), any());
+        assertEquals(0, count("SELECT count(*) FROM public.material_open_fact"));
+        assertEquals(0, count("SELECT last_seq FROM public.material_open_feed_head WHERE id = 1"));
     }
 
     @Test

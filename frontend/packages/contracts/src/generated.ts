@@ -1655,6 +1655,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/account/llm-quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current account LLM quota
+         * @description Read-only 7-day and 5-hour rolling cost-point quota for the current student or teacher session account. Uses only the trusted session account, never creates windows or state rows, excludes administrators, and must not be cached across accounts.
+         */
+        get: operations["getMyLlmQuota"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/course-categories": {
         parameters: {
             query?: never;
@@ -3258,6 +3278,31 @@ export interface components {
             /** Format: int64 */
             revision: number;
         };
+        /** @enum {string} */
+        QuotaWindowState: "UNSTARTED" | "ACTIVE" | "EXHAUSTED";
+        QuotaWindow: {
+            /** @description Current policy limit in credits for this rolling window. */
+            limit: number;
+            /** @description Settled credits in the current active window. */
+            settledCost: number;
+            /** @description Credits currently available for this rolling window. */
+            remainingCost: number;
+            /** @description Null when the window is unstarted, expired or from an old generation. */
+            windowStartedAt: string | null;
+            /** @description Reset time of the current active window; null when there is no active window. */
+            windowEndsAt: string | null;
+            quotaWindowState: components["schemas"]["QuotaWindowState"];
+        };
+        MyLlmQuotaView: {
+            /** Format: uuid */
+            accountId: string;
+            /** @enum {string} */
+            quotaMode: "STUDENT_OR_TEACHER";
+            /** @enum {string} */
+            costUnit: "CREDIT";
+            sevenDay: components["schemas"]["QuotaWindow"];
+            fiveHour: components["schemas"]["QuotaWindow"];
+        };
         RegisterAccountRequest: {
             /** Format: email */
             email: string;
@@ -3598,6 +3643,11 @@ export interface components {
             /** @enum {string} */
             displayMode: "IMAGE" | "PDF" | "DOWNLOAD";
             materialName: string;
+            /**
+             * Format: uuid
+             * @description Current available material version for this reference; omitted when no active version exists.
+             */
+            materialVersionId?: string;
         };
         CourseSectionBody: {
             /** Format: uuid */
@@ -3754,6 +3804,11 @@ export interface components {
             targetId: string;
             /** @constant */
             type: "material_content";
+            /**
+             * Format: uuid
+             * @description Visit identifier from the successful formal section-reference open.
+             */
+            materialOpenVisitId: string;
             description: string;
         } | {
             /** @constant */
@@ -3955,6 +4010,17 @@ export interface components {
             headers: {
                 "X-Request-Id": components["headers"]["RequestId"];
                 "Cache-Control": components["headers"]["NoStore"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description MODEL_BUDGET_EXCEEDED when either personal rolling quota window is exhausted (Retry-After is the exhausted window end; the later end when both are exhausted), or MODEL_BUDGET_CONCURRENCY_LIMITED when existing in-flight reservations fill a window. Only a signed-in student or teacher shared-cache miss owner is charged; blank, cached, paginated, admin, anonymous and system calls are exempt. Provider and Elasticsearch failures remain 500 COURSE_SEARCH_UNAVAILABLE. */
+        ModelBudgetDenied: {
+            headers: {
+                "X-Request-Id": components["headers"]["RequestId"];
                 "Retry-After": components["headers"]["RetryAfter"];
                 [name: string]: unknown;
             };
@@ -7425,6 +7491,32 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    getMyLlmQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyLlmQuotaView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     listPublicCourseCategories: {
         parameters: {
             query?: never;
@@ -7604,6 +7696,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            429: components["responses"]["ModelBudgetDenied"];
             /** @description COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking. */
             500: {
                 headers: {
@@ -7667,6 +7760,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            429: components["responses"]["ModelBudgetDenied"];
             /** @description COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking. */
             500: {
                 headers: {
@@ -7973,6 +8067,8 @@ export interface operations {
         parameters: {
             query: {
                 contentId: string;
+                /** @description Displayed material version to pin; omitted resolves the current available version. */
+                versionId?: string;
                 visitId?: components["parameters"]["MaterialVisitId"];
             };
             header?: never;
@@ -8317,6 +8413,7 @@ export interface operations {
             query: {
                 from: string;
                 to: string;
+                provider?: string;
                 model?: string;
                 purpose?: components["schemas"]["ModelCallPurpose"];
                 outcome?: components["schemas"]["ModelCallOutcome"];
@@ -8388,6 +8485,7 @@ export interface operations {
             query: {
                 from: string;
                 to: string;
+                provider?: string;
                 model?: string;
                 purpose?: components["schemas"]["ModelCallPurpose"];
                 outcome?: components["schemas"]["ModelCallOutcome"];

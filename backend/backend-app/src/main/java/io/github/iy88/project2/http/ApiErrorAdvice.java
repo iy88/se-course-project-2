@@ -18,8 +18,12 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 public class ApiErrorAdvice extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiFailure.class)
     ResponseEntity<ErrorBody> apiFailure(ApiFailure failure, WebRequest request) {
-        return ResponseEntity.status(failure.status())
-                .body(new ErrorBody(failure.code(), failure.getMessage(), failure.details(), traceId(request)));
+        var response = ResponseEntity.status(failure.status());
+        if (failure.retryAfterSeconds() != null) {
+            response.header(HttpHeaders.RETRY_AFTER, Long.toString(failure.retryAfterSeconds()));
+        }
+        return response.body(new ErrorBody(failure.code(), failure.getMessage(), failure.details(),
+                traceId(request)));
     }
 
     @ExceptionHandler(RateLimited.class)

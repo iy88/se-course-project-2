@@ -16,9 +16,14 @@ export const READING_IDS = {
     advanced: "dddddddd-dddd-4ddd-8ddd-000000000003",
     appendix: "dddddddd-dddd-4ddd-8ddd-000000000004",
   },
+  materialVersions: {
+    pdf: "99999999-9999-4999-8999-000000000001",
+    image: "99999999-9999-4999-8999-000000000002",
+    download: "99999999-9999-4999-8999-000000000003",
+  },
 };
 
-const { chapters, sections } = READING_IDS;
+const { chapters, sections, materialVersions } = READING_IDS;
 
 const SECTION_FIXTURES = [
   {
@@ -36,6 +41,7 @@ const SECTION_FIXTURES = [
         logicalFileId: "ffffffff-ffff-4fff-8fff-000000000001",
         displayMode: "PDF",
         materialName: "阅读页使用指南",
+        materialVersionId: materialVersions.pdf,
       },
     ],
   },
@@ -76,12 +82,14 @@ const SECTION_FIXTURES = [
         logicalFileId: "ffffffff-ffff-4fff-8fff-000000000002",
         displayMode: "IMAGE",
         materialName: "示意图",
+        materialVersionId: materialVersions.image,
       },
       {
         referenceId: "eeeeeeee-eeee-4eee-8eee-000000000003",
         logicalFileId: "ffffffff-ffff-4fff-8fff-000000000003",
         displayMode: "DOWNLOAD",
         materialName: "模拟观测数据",
+        materialVersionId: materialVersions.download,
       },
     ],
   },
@@ -168,9 +176,11 @@ function initialState(options) {
     tocCalls: 0,
     sectionRequests: [],
     materialOpenRequests: [],
+    openedReferences: new Map(),
     visitCalls: [],
     feedbackCalls: [],
     replayedVisits: new Map(),
+    referenceVersions: new Map(),
   };
   Object.assign(state.prefetchBytes, options.prefetchBytes ?? {});
   return state;
@@ -223,7 +233,15 @@ function buildBody(state, section, prefetchBytes) {
     title: section.title,
     chapterTitle: section.chapterTitle,
     bodyMarkdown: `${section.bodyMarkdown}\n\n（第 ${state.version} 版）`,
-    references: section.references,
+    references: section.references.map((reference) => {
+      if (!state.referenceVersions.has(reference.referenceId)) return reference;
+      const version = state.referenceVersions.get(reference.referenceId);
+      if (version === null) {
+        const { materialVersionId: _removed, ...withoutVersion } = reference;
+        return withoutVersion;
+      }
+      return { ...reference, materialVersionId: version };
+    }),
     ...(prefetchBytes === undefined ? {} : { prefetchBytes }),
   };
 }
@@ -278,12 +296,26 @@ function readSection(state, url, sectionId) {
   return prefetchAnswer(state, sectionId, maxBytes);
 }
 
+function referenceVersionFailure(state, reference, record) {
+  if (record.versionId !== undefined) {
+    const currentVersion = state.referenceVersions.has(record.referenceId)
+      ? state.referenceVersions.get(record.referenceId)
+      : reference.materialVersionId;
+    if (currentVersion === null) return failure(403, "MATERIAL_OFF_SHELF", "资料已撤下。");
+    if (currentVersion !== record.versionId) {
+      return failure(403, "MATERIAL_VERSION_SUPERSEDED", "资料版本已更新。");
+    }
+  }
+  return null;
+}
+
 function openReference(state, url, courseId, sectionId, referenceId) {
   const record = {
     courseId,
     sectionId,
     referenceId,
     contentId: url.searchParams.get("contentId") ?? undefined,
+    versionId: url.searchParams.get("versionId") ?? undefined,
     visitId: url.searchParams.get("visitId") ?? undefined,
   };
   state.materialOpenRequests.push(record);
@@ -302,6 +334,9 @@ function openReference(state, url, courseId, sectionId, referenceId) {
   const section = fixtureOf(sectionId);
   const reference = section?.references.find((entry) => entry.referenceId === referenceId);
   if (!reference) return failure(404, "MATERIAL_NOT_FOUND", "资料不存在或不可访问。");
+  const versionFailure = referenceVersionFailure(state, reference, record);
+  if (versionFailure) return versionFailure;
+  state.openedReferences.set(record.visitId, record.versionId);
   // Playwright does not run page routes for redirects issued by another fulfilled route, so the
   // double answers with the object the production 302 would lead to.
   return {
@@ -352,6 +387,13 @@ function recordVisit(state, payload) {
 
 function recordFeedback(state, payload, idempotencyKey) {
   state.feedbackCalls.push({ body: payload, idempotencyKey });
+  if (
+    payload.type === "material_content" &&
+    (!payload.materialOpenVisitId ||
+      state.openedReferences.get(payload.materialOpenVisitId) !== payload.targetId)
+  ) {
+    return failure(404, "FEEDBACK_TARGET_NOT_FOUND", "请先打开正式资料。");
+  }
   if (state.feedbackFailure) {
     return failure(
       state.feedbackFailure.status,
@@ -501,6 +543,10 @@ export function createReadingDouble(options = {}) {
     },
     failToc(failureOptions) {
       state.tocFailure = failureOptions;
+    },
+    /** Replaces a reference's active version; null removes it as if the material were withdrawn. */
+    setReferenceVersion(referenceId, materialVersionId) {
+      state.referenceVersions.set(referenceId, materialVersionId);
     },
     /** Holds validateOnly responses so a spec can inspect the optimistic state before the 204. */
     holdValidation() {

@@ -54,11 +54,18 @@ public class ModelUsageQueries {
     }
 
     public record Window(ModelUsagePort.Filter filter) {
-        public static Window of(Instant from, Instant to, String model, String purpose, String outcome) {
+        public static Window of(Instant from, Instant to, String provider, String model, String purpose,
+                String outcome) {
             if (from == null || to == null || !from.isBefore(to)) {
                 throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Invalid time window.");
             }
-            return new Window(new ModelUsagePort.Filter(from, to, blank(model), purpose(purpose), outcome(outcome)));
+            return new Window(new ModelUsagePort.Filter(from, to, blank(provider), blank(model), purpose(purpose),
+                    outcome(outcome)));
+        }
+
+        /** Model-only callers keep exact model ID filtering across all providers. */
+        public static Window of(Instant from, Instant to, String model, String purpose, String outcome) {
+            return of(from, to, null, model, purpose, outcome);
         }
 
         private static String blank(String value) {

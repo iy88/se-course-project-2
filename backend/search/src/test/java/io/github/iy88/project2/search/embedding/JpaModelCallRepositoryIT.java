@@ -192,6 +192,66 @@ class JpaModelCallRepositoryIT {
         });
     }
 
+    @Test
+    void filtersExactProviderModelPairsAcrossSummaryDailyAndStablePages() {
+        withSession(session -> {
+            var repository = new JpaModelCallRepository(session);
+            sent(repository, "provider-a", "shared-model", ModelUsagePort.Operation.GENERATION,
+                    Purpose.SEARCH_QUERY, "2026-12-01T15:30:00Z", Outcome.SUCCEEDED, 10L, null, 10L, null);
+            sent(repository, "provider-b", "shared-model", ModelUsagePort.Operation.GENERATION,
+                    Purpose.SEARCH_QUERY, "2026-12-01T16:30:00Z", Outcome.SUCCEEDED, 20L, null, 20L, null);
+            sent(repository, "provider-a", "shared-model", ModelUsagePort.Operation.GENERATION,
+                    Purpose.SEARCH_QUERY, "2026-12-01T16:45:00Z", Outcome.SUCCEEDED, 30L, null, 30L, null);
+            sent(repository, "provider-b", "other-model", ModelUsagePort.Operation.GENERATION,
+                    Purpose.SEARCH_QUERY, "2026-12-01T15:40:00Z", Outcome.SUCCEEDED, 5L, null, 5L, null);
+            session.clear();
+
+            var windowEnd = Instant.parse("2026-12-02T00:00:00Z");
+            var service = new ModelUsageService(repository);
+
+            var modelOnly = new ModelUsagePort.Filter(FROM, windowEnd, null, "shared-model",
+                    Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
+            var modelOnlySummary = service.summarize(modelOnly);
+            assertThat(modelOnlySummary.totals().sentCount()).isEqualTo(3);
+            assertThat(modelOnlySummary.totals().tokensIn()).isEqualTo(60L);
+            assertThat(modelOnlySummary.byModel()).containsExactly(
+                    new ModelUsagePort.ModelTotals("provider-a", "shared-model",
+                            new ModelUsagePort.UsageTotals(0, 2, 2, 0, 0, 0, 40L, 0L, 40L, 0)),
+                    new ModelUsagePort.ModelTotals("provider-b", "shared-model",
+                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0)));
+            assertThat(service.read(modelOnly, 1, 20).total()).isEqualTo(3);
+            assertThat(service.read(modelOnly, 1, 20).items())
+                    .extracting(ModelUsagePort.Attempt::provider)
+                    .containsExactly("provider-a", "provider-b", "provider-a");
+
+            var pair = new ModelUsagePort.Filter(FROM, windowEnd, "provider-b", "shared-model",
+                    Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
+            var pairSummary = service.summarize(pair);
+            assertThat(pairSummary.totals()).isEqualTo(
+                    new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0));
+            assertThat(pairSummary.byModel()).containsExactly(new ModelUsagePort.ModelTotals("provider-b",
+                    "shared-model", new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0)));
+            var pairDaily = service.summarizeWithDaily(pair);
+            assertThat(pairDaily.daily()).containsExactly(new ModelUsagePort.DailyBucket(
+                    Instant.parse("2026-12-01T16:00:00Z"), windowEnd,
+                    new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0)));
+            assertThat(service.read(pair, 1, 20).items()).singleElement().satisfies(row -> {
+                assertThat(row.provider()).isEqualTo("provider-b");
+                assertThat(row.model()).isEqualTo("shared-model");
+            });
+            assertThat(service.read(modelOnly, 2, 2).items()).hasSize(1);
+            assertThat(service.read(modelOnly, 2, 2).hasNext()).isFalse();
+
+            var providerOnly = new ModelUsagePort.Filter(FROM, windowEnd, "provider-b", null,
+                    Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
+            assertThat(service.summarize(providerOnly).totals().tokensIn()).isEqualTo(25L);
+            assertThat(service.read(providerOnly, 1, 20).items())
+                    .extracting(ModelUsagePort.Attempt::model)
+                    .containsExactly("shared-model", "other-model");
+            assertThat(service.summarizeWithDaily(pair).summary()).isEqualTo(pairSummary);
+        });
+    }
+
     private static ModelCall sent(JpaModelCallRepository repository, String provider, String model,
             ModelUsagePort.Operation operation, Purpose purpose, String startedAt, Outcome outcome, Long tokensIn,
             Long tokensOut, Long totalTokens, UUID retryOf) {

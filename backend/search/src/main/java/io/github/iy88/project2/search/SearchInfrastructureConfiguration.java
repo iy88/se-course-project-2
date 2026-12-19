@@ -4,6 +4,7 @@ import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.llm.DashScopeTextEmbeddingModel;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
@@ -30,6 +31,7 @@ import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Clock;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -115,6 +117,12 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
+    EmbeddingReservationRecovery embeddingReservationRecovery(ModelCallRepository repository,
+            ObjectProvider<ModelBudgetPort> budget) {
+        return new EmbeddingReservationRecovery(repository, budget);
+    }
+
+    @Bean
     CourseSearchService courseSearchService(CoursePorts courses, MaterialPorts materials,
             EmbeddingService embeddings,
             SearchProjection projection, IndexExecutionStore scopes,
@@ -161,8 +169,11 @@ public class SearchInfrastructureConfiguration {
 
     @Bean
     EmbeddingService embeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
-            ModelCallRepository calls, EmbeddingSettings settings, Clock clock) {
-        return new EmbeddingService(model, admission, calls, settings, clock);
+            ModelCallRepository calls, EmbeddingSettings settings, Clock clock,
+            ObjectProvider<ModelBudgetPort> budget) {
+        ModelBudgetPort configured = budget.getIfAvailable();
+        return configured == null ? new EmbeddingService(model, admission, calls, settings, clock)
+                : new EmbeddingService(model, admission, calls, settings, clock, configured);
     }
 
     private static String required(Environment environment, String key) {

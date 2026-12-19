@@ -159,8 +159,27 @@ class ModelUsageServiceTest {
                 .isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void modelOnlyFilterMatchesEveryProviderWhilePairFilterIsExact() {
+        var providerA = call("provider-a", "shared-model");
+        var providerB = call("provider-b", "shared-model");
+        var other = call("provider-b", "other-model");
+        var repository = new MemoryRepository(List.of(providerA, providerB, other));
+        var service = new ModelUsageService(repository);
+
+        var modelOnly = new ModelUsagePort.Filter(FROM, TO, null, "shared-model", null, null);
+        assertThat(service.read(modelOnly, 1, 20).total()).isEqualTo(2);
+        assertThat(service.read(modelOnly, 1, 20).items())
+                .extracting(ModelUsagePort.Attempt::provider)
+                .containsExactlyInAnyOrder("provider-a", "provider-b");
+
+        var pair = new ModelUsagePort.Filter(FROM, TO, "provider-b", "shared-model", null, null);
+        assertThat(service.read(pair, 1, 20).total()).isOne();
+        assertThat(service.read(pair, 1, 20).items().getFirst().provider()).isEqualTo("provider-b");
+    }
+
     private static ModelUsagePort.Filter filter(String model) {
-        return new ModelUsagePort.Filter(FROM, TO, model, null, null);
+        return new ModelUsagePort.Filter(FROM, TO, null, model, null, null);
     }
 
     private static ModelUsagePort.UsageTotals usage(long prepared, long sent, long succeeded, long failed,
@@ -175,6 +194,12 @@ class ModelUsageServiceTest {
         return new ModelCall(UUID.randomUUID(), "provider", model, ModelUsagePort.Operation.EMBEDDING,
                 ModelUsagePort.Purpose.SEARCH_QUERY, startedAt, outcome, 1L, 1, 3, tokensIn, tokensOut, total,
                 "request", null, retryOf);
+    }
+
+    private static ModelCall call(String provider, String model) {
+        return new ModelCall(UUID.randomUUID(), provider, model, ModelUsagePort.Operation.GENERATION,
+                ModelUsagePort.Purpose.SEARCH_QUERY, FROM, ModelUsagePort.Outcome.SUCCEEDED, 1L, 1, null,
+                10L, 2L, 12L, "request", null, null);
     }
 
     private static final class MemoryRepository implements ModelCallRepository {
@@ -270,6 +295,7 @@ class ModelUsageServiceTest {
             }
             return calls.stream().filter(call -> !call.startedAt().isBefore(filter.from()))
                     .filter(call -> call.startedAt().isBefore(filter.to()))
+                    .filter(call -> filter.provider() == null || filter.provider().equals(call.provider()))
                     .filter(call -> filter.model() == null || filter.model().equals(call.model()))
                     .filter(call -> filter.purpose() == null || filter.purpose() == call.purpose())
                     .filter(call -> filter.outcome() == null || filter.outcome() == call.outcome()).toList();

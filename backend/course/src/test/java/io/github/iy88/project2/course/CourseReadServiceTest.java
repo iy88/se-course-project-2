@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import java.util.List;
 import java.util.Optional;
@@ -25,6 +26,7 @@ class CourseReadServiceTest {
         UUID sectionId = UUID.randomUUID();
         UUID referenceId = UUID.randomUUID();
         UUID logicalFileId = UUID.randomUUID();
+        UUID materialVersionId = UUID.randomUUID();
         CourseEntity course = new CourseEntity();
         course.id = courseId;
         course.currentPublishedContentId = contentId;
@@ -59,13 +61,16 @@ class CourseReadServiceTest {
         when(repo.sections(contentId)).thenReturn(List.of(section));
         when(repo.references(contentId, sectionId)).thenReturn(List.of(reference));
         when(materials.activeProjection(List.of(reference.materialId))).thenReturn(List.of(
-                new MaterialPorts.ActiveMaterial(reference.materialId, UUID.randomUUID(), 1, 1, "fp", "观察数据表")));
+                new MaterialPorts.ActiveMaterial(reference.materialId, materialVersionId, 1, 1, "fp", "观察数据表")));
 
         Object body = service.getSection(courseId, sectionId, null, 1000, false);
         assertThat(body).isInstanceOf(CourseViews.SectionBody.class);
         assertThat(((CourseViews.SectionBody) body).references())
                 .extracting(CourseViews.SectionReferenceView::materialName)
                 .containsExactly("观察数据表");
+        assertThat(((CourseViews.SectionBody) body).references())
+                .extracting(CourseViews.SectionReferenceView::materialVersionId)
+                .containsExactly(materialVersionId);
         long required = ((CourseViews.SectionBody) body).prefetchBytes();
         assertThat(required).isPositive();
         assertThat(((CourseViews.SectionBody) body).bodyMarkdown()).startsWith("::material");
@@ -99,6 +104,22 @@ class CourseReadServiceTest {
         assertThatThrownBy(() -> service.getSection(courseId, UUID.randomUUID(), null, null, false))
                 .isInstanceOfSatisfying(CourseFailure.class,
                         failure -> assertThat(failure.status()).isEqualTo(404));
+    }
+
+    @Test
+    void sectionReferenceSerializesTheActiveVersionOnlyWhenPresent() throws Exception {
+        UUID referenceId = UUID.randomUUID();
+        UUID logicalFileId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        ObjectMapper mapper = new ObjectMapper();
+
+        String draft = mapper.writeValueAsString(
+                new CourseViews.SectionReferenceView(referenceId, logicalFileId, "PDF", "资料"));
+        String reading = mapper.writeValueAsString(new CourseViews.SectionReferenceView(referenceId, logicalFileId,
+                "PDF", "资料", versionId));
+
+        assertThat(draft).doesNotContain("materialVersionId");
+        assertThat(reading).contains("\"materialVersionId\":\"" + versionId + "\"");
     }
 
 }

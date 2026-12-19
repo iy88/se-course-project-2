@@ -162,17 +162,51 @@ class ModelUsageQueriesTest {
 
     @Test
     void windowValidationNormalizesFiltersAndRejectsInvalidValues() {
-        var window = ModelUsageQueries.Window.of(from, to, " model-a ", "search_query", "succeeded");
+        var window = ModelUsageQueries.Window.of(from, to, " provider-a ", " model-a ", "search_query",
+                "succeeded");
 
+        assertThat(window.filter().provider()).isEqualTo("provider-a");
         assertThat(window.filter().model()).isEqualTo("model-a");
         assertThat(window.filter().purpose()).isEqualTo(ModelUsagePort.Purpose.SEARCH_QUERY);
         assertThat(window.filter().outcome()).isEqualTo(ModelUsagePort.Outcome.SUCCEEDED);
+        var modelOnly = ModelUsageQueries.Window.of(from, to, "model-a", "search_query", null);
+        assertThat(modelOnly.filter().provider()).isNull();
+        assertThat(modelOnly.filter().model()).isEqualTo("model-a");
+        var blankProvider = ModelUsageQueries.Window.of(from, to, "  ", "model-a", null, null);
+        assertThat(blankProvider.filter().provider()).isNull();
         assertThatThrownBy(() -> ModelUsageQueries.Window.of(to, from, null, null, null))
                 .isInstanceOfSatisfying(ApiFailure.class, failure ->
                         assertThat(failure.status().value()).isEqualTo(400));
         assertThatThrownBy(() -> ModelUsageQueries.Window.of(from, to, null, "asking", null))
                 .isInstanceOfSatisfying(ApiFailure.class, failure ->
                         assertThat(failure.status().value()).isEqualTo(400));
+    }
+
+    @Test
+    void providerAndModelFilterIsSharedBySummaryDailyAndAttempts() {
+        var filtered = ModelUsageQueries.Window.of(from, to, "provider-a", "shared-model",
+                "search_query", "succeeded").filter();
+        assertThat(filtered.provider()).isEqualTo("provider-a");
+        assertThat(filtered.model()).isEqualTo("shared-model");
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0);
+        var summary = new ModelUsagePort.Summary(Instant.now(), totals,
+                List.of(new ModelUsagePort.ModelTotals("provider-a", "shared-model", totals)));
+        var bucket = new ModelUsagePort.DailyBucket(from, to, totals);
+        when(port.summarize(filtered)).thenReturn(summary);
+        when(analytics.summarizeWithDaily(filtered))
+                .thenReturn(new ModelUsagePort.SummaryWithDaily(summary, List.of(bucket)));
+        when(port.read(filtered, 1, 20))
+                .thenReturn(new ModelUsagePort.AttemptPage(List.of(attempt()), 1, false, Instant.now()));
+
+        var window = ModelUsageQueries.Window.of(from, to, "provider-a", "shared-model",
+                "search_query", "succeeded");
+        assertThat(queries.summary(window).byModel().getFirst().provider()).isEqualTo("provider-a");
+        assertThat(queries.summaryWithDaily(window).daily()).containsExactly(bucket);
+        assertThat(queries.attempts(window, 1, 20).total()).isOne();
+
+        verify(port).summarize(filtered);
+        verify(analytics).summarizeWithDaily(filtered);
+        verify(port).read(filtered, 1, 20);
     }
 
     private ModelUsageQueries.Window window() {

@@ -88,4 +88,36 @@ class FeedbackQueriesTest {
         verify(revisions, org.mockito.Mockito.never()).studentVisibleRevisions(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
+
+    @Test
+    void materialDetailKeepsTheTargetVersionAndEvidence() {
+        UUID material = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        FeedbackEntity materialFeedback = FeedbackEntity.create(UUID.randomUUID(),
+                new FeedbackEntity.Draft(SUBMITTER,
+                        new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL, version, null, null),
+                        "资料", null, FeedbackType.MATERIAL_CONTENT, "资料内容有误", Instant.now()),
+                new FeedbackViews.FeedbackAssignee(MAINTAINER, "李老师", "teacher"), null,
+                FeedbackDigests.sha256("v2"), "submit-key-2", FeedbackDigests.sha256("payload-2"));
+        when(feedbacks.find(materialFeedback.id())).thenReturn(Optional.of(materialFeedback));
+        when(feedbacks.relatedMaterials(materialFeedback.id())).thenReturn(
+                List.of(new FeedbackViews.FeedbackRelatedMaterial(material, version)));
+        when(feedbacks.events(materialFeedback.id())).thenReturn(List.of());
+        when(revisions.studentVisibleRevisions(materialFeedback.id(), List.of(material))).thenReturn(List.of());
+
+        var student = (FeedbackViews.StudentFeedbackDetail) queries.detail(SUBMITTER, AccessLevel.STUDENT,
+                materialFeedback.id());
+        var handler = (FeedbackViews.HandlerFeedbackDetail) queries.detail(MAINTAINER, AccessLevel.TEACHER,
+                materialFeedback.id());
+
+        assertThat(student.targetVersion()).isEqualTo(version);
+        assertThat(student.evidenceSummary().versionId()).isEqualTo(version);
+        assertThat(student.targetType()).isEqualTo("material");
+        assertThat(handler.targetVersion()).isEqualTo(version);
+        assertThat(handler.evidence()).singleElement().satisfies(evidence -> {
+            assertThat(evidence.versionId()).isEqualTo(version);
+            assertThat(evidence.relatedMaterials()).containsExactly(
+                    new FeedbackViews.FeedbackRelatedMaterial(material, version));
+        });
+    }
 }

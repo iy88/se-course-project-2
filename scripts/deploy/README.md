@@ -36,6 +36,8 @@
 3. FRP 只透传 TCP 字节流。FRPS 转发业务端口须隔离为 ECS 本机可访问（绑定回环，或用防火墙达到同样效果）；复用 Project1 v2 的 FRPC 路由到 `ubuntu-pve` Nginx 的 `80`，无需新建隧道。课笺只新增两个虚拟主机，沿用已有默认站点。
 4. [Ubuntu 站点模板](nginx/project2-sites.conf.example)复用已有 HTTP 80 监听，按 Host 提供两套静态资源并代理至 `project2_api` 上游。课笺虚拟主机只信任 FRPC 最后一跳提供的内部 IP 头；同机用回环，跨主机只加实际 FRPC 的单个地址（当前为 `192.168.3.125/32`），其余来源拒绝。随后再覆盖发往 Spring 的 XFF 与 `X-Real-IP`，并按两个公开 HTTPS 站点设置转发 Host、scheme、port。Spring 只处理同机 Nginx 的转发头，`Secure` Cookie 和 origin 校验仍使用公网 HTTPS。Project1 v2 现场 ECS 配置使用 `ali-real-client-ip` 并保留 Host；课笺也用该 ESA 头，先验证回源密钥，再由 Ubuntu 重建 XFF。
 
+课程关键词搜索（`/api/v1/public/courses` 和 `/api/v1/courses` 带 `keyword`）的应用排名期限最多 24 秒，浏览器等待 28 秒。ESA 对这两条路径的关键词请求保留至少 30 秒的回源 HTTP 请求超时，Nginx 两跳模板的 300 秒读超时已覆盖该期限。发布时核对 ESA 是否有更短的匹配规则，并用实际回源链路验证超过 10 秒的同词并发。[ESA 回源规则](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/back-to-source-rule-overview/) · [ESA 回源超时说明](https://help.aliyun.com/zh/edge-security-acceleration/esa/support/http-status-code-description)
+
 ## ubuntu-pve 发布准备
 
 1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd Nginx、curl。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755）；sudoers 只允许部署账号非交互运行这一固定入口。应用和数据库维护分别使用非 root 身份。
@@ -54,7 +56,7 @@
 
 1. 记录候选提交、当前槽位、迁移版本及 Project2 专属资源的实际标识。数据库按库名和专用角色，RabbitMQ 按 vhost，Redis 按命名空间，ES 按索引前缀，OSS 按桶内项目专属前缀确认边界。共享实例、整桶及其他项目的资源继续独立管理。
 2. 在隔离空库用候选维护 JAR 的 `db init` 应用完整 Flyway 链。迁移 SQL 随 JAR 一次执行和记录，后续 Jenkins 的 `db migrate` 使用同一链校验版本与校验和。记录成功条数及最高版本，并检查应用角色只拥有业务读写权限。I02 的发布路径是空环境重建。
-3. 在非生产目标用候选维护 JAR 执行 `mq init` 和 `es init`，核对项目 vhost、队列、索引前缀和运行账号权限。配置独立 Redis 命名空间及 OSS 专属前缀。逐项复验真实 OSS 正式打开的 302、浏览器 GET 和撤下后的拒绝，以及审核经 Embedding、ES 到可检索。
+3. 在非生产目标用候选维护 JAR 执行 `mq init` 和 `es init`，核对项目 vhost、队列、索引前缀和运行账号权限。配置独立 Redis 命名空间及 OSS 专属前缀；确认 Redis 为 `maxmemory-policy noeviction`，运行期不得驱逐或局部删除该命名空间。同组实例共享 `REDIS_NAMESPACE` 与 `EMBEDDING_QUOTA_GROUP`；Redis 重启、切换或键丢失后由应用共享隔离屏障等待一个完整计数窗及最长许可生命周期再恢复准入，禁止手工改键绕过。逐项复验真实 OSS 正式打开的 302、浏览器 GET 和撤下后的拒绝，以及审核经 Embedding、ES 到可检索。
 4. 使用非生产 Jenkins Job 验证分支过滤、构建、迁移和槽位健康。记录 GitHub 候选提交、Gitea 提交、Jenkins 运行链接、实际槽位及业务验收环境。停写并备份上一个发布的数据库、配置、发布包和应保留的对象，再由发布负责人切换。
 5. 恢复演练使用隔离目标。先进入维护态，暂停写入和消费者，核对数据库备份、对象版本或备份、配置和发布包来自同一恢复点；失败激活的切流前路由保存在 `/srv/project2/recovery.conf`，维护态普通重试会被拒绝并保留该槽。恢复至独立数据库和 OSS 前缀，按恢复后的业务事实重建 ES 投影和缓存，核对 MQ 未完成任务后恢复投递。使用上一发布包验证健康、双端登录与候选相关业务，再切回路由。记录恢复点、操作结果和仍待处理的任务。涉及删除的操作须单独确认实际目标与授权。
 
@@ -62,7 +64,7 @@
 
 由 #77 发布负责人在维护窗口手动执行。先记录候选提交、当前槽位、库版本、未完成任务和资源边界。停止写入并保持维护页，等待在途上传及签名过期，停止旧服务、发布器与消费者。备份数据库、Demo 素材、配置和发布包，核实可恢复性。保留域名证书、签名密钥、账号、凭据、资源名称、其他部署的数据和备份。
 
-1. 对照候选版本的 `backend/.env.prod.example` 和 `backend/.env.maintenance.example` 补齐必填项。运行文件新增 `SEARCH_INDEX_SCAN_INTERVAL_MS` 和 `ELASTICSEARCH_INDEX_PREFIX`。将索引兜底扫描间隔设为 `60000` 毫秒，正常任务由消息唤醒，自动重试按到期时间调度。核对 `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS`、`EMBEDDING_QUOTA_GROUP`、`EMBEDDING_REQUESTS_PER_MINUTE`、`EMBEDDING_INPUT_UNITS_PER_MINUTE`、`EMBEDDING_MAX_IN_FLIGHT` 和 `EMBEDDING_CALL_TIMEOUT_MS`。两份配置的 ES 地址、索引前缀、运行账号和密码须对应现有部署，并填写 `ELASTICSEARCH_TIMEOUT_MS`。保留已有配置和凭据（签名密钥、数据库与 MQ 运行账号、Redis 命名空间）以及域名证书；本轮不复用旧业务数据。
+1. 对照候选版本的 `backend/.env.prod.example` 和 `backend/.env.maintenance.example` 补齐必填项。运行文件新增 `SEARCH_INDEX_SCAN_INTERVAL_MS` 和 `ELASTICSEARCH_INDEX_PREFIX`。将索引兜底扫描间隔设为 `60000` 毫秒，正常任务由消息唤醒，自动重试按到期时间调度。核对 `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS`、`EMBEDDING_QUOTA_GROUP`、`EMBEDDING_REQUESTS_PER_MINUTE`、`EMBEDDING_INPUT_UNITS_PER_MINUTE`、`EMBEDDING_MAX_IN_FLIGHT` 和 `EMBEDDING_CALL_TIMEOUT_MS`。首次初始化账户预算时按新键名填写经确认的 `APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT`、`APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT` 和 `APP_LLM_QUOTA_PRICING_VERSION`；额度单位为 credit，Token 按 `APP_LLM_QUOTA_*_CREDITS_PER_MILLION_TOKENS` 的模型费率折算，按实际百炼地域和部署范围填写费率。两份配置的 ES 地址、索引前缀、运行账号和密码须对应现有部署，并填写 `ELASTICSEARCH_TIMEOUT_MS`。保留已有配置和凭据（签名密钥、数据库与 MQ 运行账号、Redis 命名空间）以及域名证书；本轮不复用旧业务数据。
 2. 确认本次只重建已核对的 Project2 专属资源：数据库按库名与专用角色，RabbitMQ 按 vhost，Redis 按命名空间，ES 按索引前缀，OSS 按已确认的 Demo 前缀。I02 采用空环境重建，不做旧版兼容或原地升级；在隔离空库用候选维护 JAR 执行 `db init` 应用完整 Flyway 链，旧角色与所需权限不符时暂停，由管理员核实归属并重建专用角色。
 
    **统一 reset 会清数据。** 仅在全部目标均已明确获准丢弃时使用交互预演并逐项核对。它删除整个专属数据库（包括自建 schema 和迁移历史）、重建专属 vhost（含消息）、清除 Redis 命名空间和指定前缀的 ES 索引。两个 OSS 目标均限已确认的 Demo 专用前缀，选择 `--oss-mode=prefix`。整桶模式会删除桶内所有对象，Demo 不使用。任一边界不清立即停止。单项不兼容时只处理该项，重建数据库或索引后同步使旧排名失效。

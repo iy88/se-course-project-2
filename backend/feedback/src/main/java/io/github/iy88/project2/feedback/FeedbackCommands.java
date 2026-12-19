@@ -9,7 +9,12 @@ public final class FeedbackCommands {
     }
 
     public record SubmitFeedback(String targetType, UUID targetId, String type, String description, UUID contentId,
-            UUID courseId, List<RelatedMaterial> relatedMaterials) { }
+            UUID courseId, List<RelatedMaterial> relatedMaterials, UUID materialOpenVisitId) {
+        public SubmitFeedback(String targetType, UUID targetId, String type, String description, UUID contentId,
+                UUID courseId, List<RelatedMaterial> relatedMaterials) {
+            this(targetType, targetId, type, description, contentId, courseId, relatedMaterials, null);
+        }
+    }
 
     public record RelatedMaterial(UUID materialId, UUID materialVersionId) { }
 

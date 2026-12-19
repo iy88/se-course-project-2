@@ -7,7 +7,7 @@ export type MarkdownDisplayProps<RenderResult = ReactNode> =
 
 export type MarkdownRenderer = ComponentType<MarkdownDisplayProps<ReactNode>>;
 
-/** Feedback targets this slice owns: course metadata, chapter metadata and section content. */
+/** Feedback targets available from teaching content: course/chapter/section and a section reference. */
 export type FeedbackTarget =
   | { targetType: "course"; type: "course_metadata"; targetId: string; contentId: string }
   | {
@@ -23,4 +23,10 @@ export type FeedbackTarget =
       targetId: string;
       contentId: string;
       courseId: string;
+    }
+  | {
+      targetType: "material";
+      type: "material_content";
+      targetId: string;
+      materialOpenVisitId: string;
     };

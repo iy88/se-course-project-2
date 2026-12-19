@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import { accountLifecycleFixtures, invitationActivationFixtures } from "./account-fixtures.ts";
 import { test } from "node:test";
 import axios, { AxiosError } from "axios";
@@ -54,6 +56,30 @@ test("routes browser requests through the same API prefix and selects CSRF mode"
     await assert.rejects(request(path), TypeError);
   }
   assert.equal(adapter.mock.callCount(), 4);
+});
+
+test("reads the current account quota from its read-only session route", async (t) => {
+  const adapter = t.mock.fn(async (config) => ({
+    data: accountLifecycleFixtures.llmQuota,
+    status: 200,
+    headers: {},
+    config,
+  }));
+  t.mock.method(
+    axios,
+    "create",
+    (config) => new axios.Axios({ ...axios.defaults, ...config, adapter }),
+  );
+
+  const { account } = createApiClient();
+  const result = await account.llmQuota();
+  assert.equal(result.accountId, accountLifecycleFixtures.llmQuota.accountId);
+  const request = adapter.mock.calls[0].arguments[0];
+  assert.equal(request.url, "/account/llm-quota");
+  assert.equal(request.method?.toLowerCase(), "get");
+  assert.equal(request.params, undefined);
+  assert.equal(request.data, undefined);
+  assert.equal(request.withXSRFToken, false);
 });
 
 test("normalizes flat API errors and reports only protected 401s to the caller", async (t) => {
@@ -283,6 +309,7 @@ test("course keyword search keeps filter shape and carries the query version", a
     size: 12,
   });
   assert.equal(keyword.url, "/public/courses");
+  assert.equal(keyword.timeout, 28_000);
   assert.deepEqual(Object.keys(keyword.params).sort(), [
     "categoryId",
     "keyword",
@@ -335,6 +362,7 @@ test("course keyword search keeps filter shape and carries the query version", a
     { indexVersion: "gtest:8" },
   );
   assert.equal(signedIn.url, "/courses");
+  assert.equal(signedIn.timeout, 28_000);
   assert.deepEqual(Object.keys(signedIn.params).sort(), [
     "categoryId",
     "keyword",
@@ -352,6 +380,49 @@ test("course keyword search keeps filter shape and carries the query version", a
   assert.throws(() => courses.searchPublic({ keyword: "图" }, { indexVersion: "" }), TypeError);
 });
 
+test("anonymous and signed-in keyword clients tolerate coalesced HTTP responses past ten seconds", async (t) => {
+  const response = {
+    items: [],
+    page: 1,
+    size: 12,
+    total: 0,
+    hasNext: false,
+    indexVersion: "test:1",
+  };
+  const builds = new Map();
+  const requests = [];
+  const server = createServer(async (request, reply) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    const scope = url.pathname + "?" + url.searchParams.get("keyword");
+    requests.push(scope);
+    if (!builds.has(scope)) builds.set(scope, delay(10_200, response));
+    reply.writeHead(200, { "Content-Type": "application/json" });
+    reply.end(JSON.stringify(await builds.get(scope)));
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const create = axios.create.bind(axios);
+  const baseURL = `http://127.0.0.1:${server.address().port}/api/v1`;
+  t.mock.method(axios, "create", (config) => create({ ...config, baseURL, proxy: false }));
+  const { courses } = createApiClient();
+  const query = { keyword: "同词", page: 1, size: 12 };
+  const results = await Promise.all([
+    courses.searchPublic(query),
+    courses.searchPublic(query),
+    courses.search(query),
+    courses.search(query),
+  ]);
+  assert.deepEqual(results, Array(4).fill(response));
+  assert.equal(requests.length, 4);
+  assert.equal(builds.size, 2);
+});
+
 test("course directory paging stays keyword-free and omits the query version", async (t) => {
   const { courses, categoryId, tagA, tagB } = createCourseSearchContext(t);
 
@@ -366,6 +437,7 @@ test("course directory paging stays keyword-free and omits the query version", a
     { indexVersion: "gtest:7" },
   );
   assert.equal(directory.url, "/public/courses");
+  assert.equal(directory.timeout, 10_000);
   assert.deepEqual(Object.keys(directory.params).sort(), [
     "categoryId",
     "cursor",
@@ -417,7 +489,7 @@ test("course search skips the network when a mount signal aborts synchronously",
   assert.equal(adapter.mock.callCount(), 1);
 });
 
-test("the published lifecycle contract covers I01 without quota or internal handoff routes", () => {
+test("the published lifecycle contract covers I01 with only the read-only self quota route", () => {
   const doc = JSON.parse(
     readFileSync(
       new URL(
@@ -444,7 +516,7 @@ test("the published lifecycle contract covers I01 without quota or internal hand
 
   const allOperations = Object.values(doc.paths).flatMap((item) => Object.values(item));
   const operations = allOperations.filter((operation) => operation["x-iteration"] !== "I02");
-  assert.equal(operations.length, 33);
+  assert.equal(operations.length, 34);
   assert.equal(
     new Set(allOperations.map((operation) => operation.operationId)).size,
     allOperations.length,
@@ -480,10 +552,11 @@ test("the published lifecycle contract covers I01 without quota or internal hand
       id,
     );
   }
-  assert.equal(
-    Object.keys(doc.paths).some((path) => path.includes("llm-quota")),
-    false,
+  assert.deepEqual(
+    Object.keys(doc.paths).filter((path) => path.includes("llm-quota")),
+    ["/account/llm-quota"],
   );
+  assert.deepEqual(Object.keys(doc.paths["/account/llm-quota"]), ["get"]);
   assert.equal(
     Object.hasOwn(accountLifecycleFixtures.adminAccounts.items[0], "quotaSummary"),
     false,
@@ -504,6 +577,7 @@ test("I02 navigation uses stable course IDs and a same-origin authorized referen
       sectionId: id(2),
       contentId: id(3),
       referenceId: id(4),
+      materialVersionId: id(6),
     },
     id(5),
   );
@@ -511,6 +585,17 @@ test("I02 navigation uses stable course IDs and a same-origin authorized referen
   const { searchParams } = new URL(url, "https://test.invalid");
   assert.equal(searchParams.get("contentId"), id(3));
   assert.equal(searchParams.get("visitId"), id(5));
+  assert.equal(searchParams.get("versionId"), id(6));
+  const legacy = sectionReferenceHref(
+    {
+      courseId: id(1),
+      sectionId: id(2),
+      contentId: id(3),
+      referenceId: id(4),
+    },
+    id(5),
+  );
+  assert.equal(new URL(legacy, "https://test.invalid").searchParams.has("versionId"), false);
   assert.throws(() => courseHref("//other.invalid"), TypeError);
   assert.deepEqual(parseCourseReadingPath(courseHref(id(1), id(2))), {
     courseId: id(1),

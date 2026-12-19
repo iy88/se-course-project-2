@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { CourseTaxonomyEntry } from "./api";
 import {
   TaxonomyFooter,
@@ -18,12 +19,14 @@ export function TaxonomyEditor({
   active = true,
   onSaved,
   onRefresh,
+  onDirtyChange,
 }: {
   courseId: string;
   revision: number;
   active?: boolean;
   onSaved: (revision: number) => void;
   onRefresh: () => Promise<unknown>;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { viewQuery, optionsQuery } = useTaxonomyQueries(courseId, active);
   const selections = useTaxonomySelections(viewQuery);
@@ -42,6 +45,12 @@ export function TaxonomyEditor({
     onSaved,
     onRefresh,
   });
+
+  useEffect(() => {
+    onDirtyChange?.(selections.dirty);
+  }, [selections.dirty, onDirtyChange]);
+
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   if (viewQuery.isPending || optionsQuery.isPending) {
     return <TaxonomyLoading />;

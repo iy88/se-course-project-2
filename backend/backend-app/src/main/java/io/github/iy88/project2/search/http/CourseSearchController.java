@@ -1,12 +1,15 @@
 package io.github.iy88.project2.search.http;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.core.security.session.SessionAccess;
 import io.github.iy88.project2.http.ApiAccess;
 import io.github.iy88.project2.http.ApiFailure;
 import io.github.iy88.project2.http.PageRequest;
 import io.github.iy88.project2.http.PaginationLimits;
 import io.github.iy88.project2.search.query.CourseDiscoveryService;
 import io.github.iy88.project2.search.query.CourseSearchService;
+import io.github.iy88.project2.search.query.SearchActorContext;
 import io.github.iy88.project2.search.query.SearchDtos;
 import io.github.iy88.project2.search.query.SearchExceptions;
 import jakarta.servlet.http.HttpServletRequest;
@@ -90,15 +93,21 @@ public class CourseSearchController {
             @RequestHeader(name = "X-Course-Index-Version", required = false) String indexVersion,
             HttpServletRequest request) {
         PageRequest paging = PageRequest.parse(page, size, null, Set.of("courseId"), "courseId", limits);
-        if (request.getAttribute(ApiAccess.IDENTITY) == null) {
+        var identity = (SessionAccess.Identity) request.getAttribute(ApiAccess.IDENTITY);
+        if (identity == null) {
             throw new ApiFailure(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_REQUIRED", "Sign in to continue.");
         }
         if (keyword != null && !keyword.isBlank()) {
             try {
-                return search.sessionSearch(categoryId, tagIds, keyword, paging.page(), paging.size(),
-                        indexVersion);
+                return SearchActorContext.withActor(ModelBudgetPort.Actor.account(identity.accountId()),
+                        () -> search.sessionSearch(categoryId, tagIds, keyword, paging.page(), paging.size(),
+                                indexVersion));
             } catch (SearchExceptions.InvalidSearchRequest invalid) {
                 throw invalidRequest(invalid);
+            } catch (SearchExceptions.ModelBudgetExceeded exceeded) {
+                throw budgetExceeded(exceeded);
+            } catch (SearchExceptions.ModelBudgetConcurrencyLimited limited) {
+                throw budgetConcurrencyLimited();
             } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
                 throw searchUnavailable();
             }
@@ -107,6 +116,10 @@ public class CourseSearchController {
             return search.sessionBrowse(categoryId, tagIds, paging.page(), paging.size());
         } catch (SearchExceptions.InvalidSearchRequest invalid) {
             throw invalidRequest(invalid);
+        } catch (SearchExceptions.ModelBudgetExceeded exceeded) {
+            throw budgetExceeded(exceeded);
+        } catch (SearchExceptions.ModelBudgetConcurrencyLimited limited) {
+            throw budgetConcurrencyLimited();
         } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
             throw searchUnavailable();
         }
@@ -123,6 +136,10 @@ public class CourseSearchController {
                     indexVersion);
         } catch (SearchExceptions.InvalidSearchRequest invalid) {
             throw invalidRequest(invalid);
+        } catch (SearchExceptions.ModelBudgetExceeded exceeded) {
+            throw budgetExceeded(exceeded);
+        } catch (SearchExceptions.ModelBudgetConcurrencyLimited limited) {
+            throw budgetConcurrencyLimited();
         } catch (SearchExceptions.SearchUnavailable | SearchExceptions.DiscoveryUnavailable unavailable) {
             throw searchUnavailable();
         }
@@ -144,5 +161,15 @@ public class CourseSearchController {
     private static ApiFailure searchUnavailable() {
         return new ApiFailure(HttpStatus.INTERNAL_SERVER_ERROR, "COURSE_SEARCH_UNAVAILABLE",
                 "暂时无法搜索课程，请重试。");
+    }
+
+    private static ApiFailure budgetExceeded(SearchExceptions.ModelBudgetExceeded exceeded) {
+        return new ApiFailure(HttpStatus.TOO_MANY_REQUESTS, "MODEL_BUDGET_EXCEEDED",
+                "模型调用额度已用完，请稍后重试。", null, exceeded.retryAfterSeconds());
+    }
+
+    private static ApiFailure budgetConcurrencyLimited() {
+        return new ApiFailure(HttpStatus.TOO_MANY_REQUESTS, "MODEL_BUDGET_CONCURRENCY_LIMITED",
+                "模型调用并发额度已满，请稍后重试。");
     }
 }

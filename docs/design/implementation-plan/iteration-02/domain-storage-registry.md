@@ -7,9 +7,12 @@
 | 01 | `course`、`course_content`、`course_chapter`、`course_section`、`course_binding`、`course_maintainer`、`course_maintainer_event`、`course_review_request`、`course_snapshot`、`course_snapshot_binding`、`course_maintenance_item`、`course_category`、`course_tag` 及课程自己的关联表 | 只以资料及逻辑文件 ID 调 02；01 独占课程上线指针。02 不跨写课程表，撤下时由 01 的事务端口更改 |
 | 02 | `material`、`material_version`、`material_file`、`material_review`、`material_feedback_revision`、`material_takedown_request`、`material_change_log`、`material_extraction`、`material_extraction_block`、`material_extraction_image`、`material_extraction_block_image`、`material_open_fact` | 只通过 01 的课程端口和 04 的反馈范围端口；02 独占活动资料版本及提取快照。03 读冻结结果，不更新资料私表 |
 | 03 | 索引候选／执行／核验、PG 向量快照、`model_attempt`、ES 投影 | 01/02 只发意图及应用核验结果；04 只读模型聚合／明细，不查 03 私表 |
+| 账户预算 | `llm_quota_policy`、`llm_quota_policy_change`、`account_llm_quota_state`、`account_llm_quota_window`、`account_llm_budget_reservation`、`account_llm_quota_usage`、`account_llm_quota_reset_event` | 账户域拥有建表及写入，查询 Embedding 通过预算端口授权、结算和释放；固定 1 credit = 1,000,000 Embedding Token，无费率目录表 |
 | 04 | `feedback`、`feedback_evidence`、`feedback_conclusion`、`feedback_dispute`、`feedback_assignment`、`feedback_transfer_request` 及[访问确认、回执和聚合](storage-access-contract.md) | 02 提供资料打开事实，04 单独投影；01、03 批查课程人数，不写聚合 |
 
 既有 Outbox／执行回执、账号和平台对象层沿用共享模块的迁移，不拷贝到领域目录；调用公共写入端口不等同于获得表结构写权限。01/02/03/04 的迁移范围依次 V8–V19／V20–V31／V32–V43／V44–V55；跨切片物理 FK 如需要，只由共享文件负责人在 V56+ 登记，两端表均已存在再加。历史快照、证据和访问不能用跨域级联删除。
+
+账户预算建表并入 V3，模型调用预算字段与索引并入 V32 的建表定义。该候选按空库重建执行完整 Flyway 迁移链。
 
 ## 内容、绑定与版本化的具体键
 

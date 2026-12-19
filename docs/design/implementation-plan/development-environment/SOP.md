@@ -42,7 +42,7 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
 ### PostgreSQL 与 Redis（Windows 可用 WSL）
 
 - PostgreSQL 18：Ubuntu WSL 可用 [PGDG 官方源](https://www.postgresql.org/download/linux/ubuntu/)，安装 `postgresql-18` 和 `postgresql-18-pgvector`。已有旧主版本时，安装新版不会搬数据；先用 `pg_lsclusters` 确认预期实例、状态和端口。首次 Project2 专用库由 `db init` 建库、启用 `vector` 并运行 Flyway，不用先手工建空库。切换到顺序编号的 Flyway 基线时，不保留旧专用开发库；停应用后删除该库，沿用原 `DATABASE_URL` 执行 `db init`，接着执行 `db seed`，作为本地真实测试的共同起点。不要手改 Flyway 历史或使用统一 `reset`。此步骤仅适用于可丢弃的本机专用开发库，不用于生产或共享库。
-- Redis 8：按 [Redis 官方安装说明](https://redis.io/docs/latest/operate/oss_and_stack/install/install-redis/) 启动选定实例。用 `redis-cli ping` 验证 `PONG`；给当前 checkout 设独立 `REDIS_NAMESPACE`，不使用 `FLUSHALL`。
+- Redis 8：按 [Redis 官方安装说明](https://redis.io/docs/latest/operate/oss_and_stack/install/install-redis/) 启动选定实例，配置 `maxmemory-policy noeviction`，不得运行期驱逐或局部删除配额命名空间。用 `redis-cli ping` 验证 `PONG`；给当前 checkout 设独立 `REDIS_NAMESPACE`，不使用 `FLUSHALL`。Redis 重启或键丢失后，Embedding 准入按[I02 契约](../iteration-02/runtime-dependencies-contract.md#embedding-供应商准入)共享隔离屏障自动等待一个完整计数窗及最长许可生命周期，不要手工改键绕过。
 - 后端若跑在 Windows，用 `Test-NetConnection 127.0.0.1 -Port 5432` 和 `-Port 6379` 从 PowerShell 验证，使用真实端口；再验证登录与服务版本，防止连到另一个实例。WSL 关闭，里面的实例也会停；自动启动取决于服务配置及 WSL 生命周期。见 [WSL 网络](https://learn.microsoft.com/windows/wsl/networking) 和 [systemd](https://learn.microsoft.com/windows/wsl/systemd)。不为排障开放到公网。
 
 ### Docker 替代（可任选一项或全部）

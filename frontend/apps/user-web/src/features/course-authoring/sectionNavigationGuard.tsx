@@ -21,9 +21,11 @@ export function useUnsavedSectionGuard(dirty: boolean) {
 export function UnsavedChangesDialog({
   onCancel,
   onConfirm,
+  description = "切换小节或离开页面后，未保存的正文和资料引用将丢失。",
 }: {
   onCancel: () => void;
   onConfirm: () => void;
+  description?: string;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
 
@@ -49,7 +51,7 @@ export function UnsavedChangesDialog({
         aria-describedby="unsaved-changes-description"
       >
         <h3 id="unsaved-changes-heading">存在未保存的修改</h3>
-        <p id="unsaved-changes-description">切换小节或离开页面后，未保存的正文和资料引用将丢失。</p>
+        <p id="unsaved-changes-description">{description}</p>
         <div className="actions">
           <button
             ref={cancelRef}
