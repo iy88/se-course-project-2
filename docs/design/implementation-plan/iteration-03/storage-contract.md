@@ -22,9 +22,9 @@
 | 03 | qa_answer_part | id PK,answer_version_id,ordinal,kind,markdown；unique(answer_version_id,ordinal)，kind 固定；只在活动有效生成追加 |
 | 03 | qa_citation / qa_part_citation | citation_id PK,answer_version_id,material_id,material_version_id,material_file_id,title_snapshot,file_name_snapshot,course_title_snapshot?,locator_snapshot jsonb；part 关联 PK(part_id,citation_id)，复合键同回答；终态仅实际使用证据 |
 | 03 | qa_answer_basis | PK(answer_version_id,material_version_id)，实际出站来源版本，按前后成功回答比较；临时附件版本依赖从已绑定附件与实际调用记录取 |
-| 03 | qa_stream_event | session_id,seq,event_type,answer_version_id?,payload jsonb,created_at；PK(session_id,seq)，created_at 清理索引；只裁连续过期前缀，不重用 seq |
+| 03 | qa_stream_event | session_id,seq,event_type,answer_version_id?,payload jsonb,created_at；PK(session_id,seq)，created_at 清理索引；只裁连续过期前缀，不重用 seq；通过 01 nextStreamSeqInTx 唯一推进 session.stream_seq |
 | 03 | qa_stream_batch | generation_id,attempt_id,producer_execution_epoch,batch_no,payload_hash,committed_at；PK(generation_id,attempt_id,batch_no)，重复 hash 相同 no-op，异 hash 冲突；水位连续 |
-| 03 | model_task | id PK,caller,request_id,business_ref,operation,stage,provider,model,state,deadline,dispatch_no,execution_epoch,execution_deadline?,result_ref?,created_at,ended_at?；unique(caller,request_id)，payload_hash；任务状态按 D0 |
+| 03 | model_task | id PK,caller,request_id,business_ref,operation,stage,provider,model,state,deadline,dispatch_no,execution_epoch,execution_deadline?,result_ref?,created_at,ended_at?,payload_hash；unique(caller,request_id)；任务状态按 D0 |
 | 03 | model_task_item | id PK,task_id,ordinal,input_ref,state,attempt_count,result_ref?,failure_code?；unique(task_id,ordinal)，成功项不重发 |
 | 03 | model_attempt（已有） | 保留 V32 列，扩 task_id?,item_id?,answer_version_id?,actor_id?,pricing_version?,authorized_at?,sent_at?,ended_at?,cache_hit_input_tokens?,cost_points?,execution_epoch?；purpose 扩 QA_*，区分 PREPARED/未确认发送/确认发送；现有 I02 真实字段先对齐，call_id 即 attemptId 唯一账目键 |
 | 03 | model_completion_receipt | generation_id,task_id,attempt_id,producer_execution_epoch,final_batch_no,created_at；task_id PK，凭证不可变；只在最终水位确认后写 |

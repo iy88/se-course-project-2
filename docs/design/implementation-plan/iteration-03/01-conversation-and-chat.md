@@ -4,7 +4,7 @@
 
 ## 实施顺序与独立输入
 
-1. qa_session/question/answer/activity/context ownership 相关迁移（实际 qa_generation_context 归03），本人历史稳定分页、入口授权、空会话不列；Fake SourceAccess。
+1. qa_session/question/answer/activity 与消息附件绑定、反馈证据相关迁移（qa_generation_context 归03），本人历史稳定分页、入口授权、空会话不列；Fake SourceAccess。
 2. 受理三操作、版本树/分支/活动指针、固定路径、请求重放及单活动槽；调用 Fake GenerationIntake/EventPort/BudgetPrecheck/DependencyAccess，真实 PG 验证事务和行锁；实现 QaMutationPort/ReadPort。
 3. 删除与归档、反馈绑定/受限读证据，Fake 02/04；验证整会话/祖先删除、已删 target、跨 session FK、反馈与删除竞争。
 4. 问答 UI：history/header/message list/composer/branch/edit/delete/read-only renderer；Fake 02/04 props 及同源 QA fixture；使用 Fetch SSE parser、连接代次、游标/快照、增量、断线重连；不把 assistant-ui 当权威历史。共用 Markdown、动态行高、键盘/移动。
