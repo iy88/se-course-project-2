@@ -884,3 +884,17 @@ test("captures QA mobile workspace states", async ({ page }) => {
   await expect(page.locator(".qa-citation-panel")).toBeVisible();
   await capture(page, "65-qa-citation-drawer-mobile", narrow, false);
 });
+
+test("captures the signed-in mobile navigation entry", async ({ page }) => {
+  await attachQaScreenshotDoubles(page);
+  await page.setViewportSize(narrow);
+  await page.goto("/qa");
+  await page.getByRole("button", { name: "打开导航" }).click();
+  const menu = page.getByRole("dialog", { name: "导航" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("link", { name: "问答", exact: true })).toHaveAttribute(
+    "href",
+    "/qa",
+  );
+  await capture(page, "66-qa-mobile-navigation", narrow, false);
+});
