@@ -11,18 +11,12 @@ public record RagEvidence(String evidenceId, UUID materialId, UUID materialVersi
         long publicationEpoch, long sourceRevision, QaPorts.Locator locator, String text,
         List<EvidenceSearchPort.MediaRef> mediaRefs, int rank, String title) {
     public RagEvidence {
-        if (evidenceId == null || evidenceId.isBlank()) {
-            throw new IllegalArgumentException("An evidence ID is required");
-        }
+        requireText(evidenceId, "An evidence ID is required");
         if (materialId == null || materialVersionId == null) {
             throw new IllegalArgumentException("Evidence requires its material version identity");
         }
-        if (chunkKey == null || chunkKey.isBlank() || scopeKey == null || scopeKey.isBlank()) {
-            throw new IllegalArgumentException("Evidence requires its chunk and scope identity");
-        }
-        if (modelGeneration == null || modelGeneration.isBlank()) {
-            throw new IllegalArgumentException("Evidence requires its model generation");
-        }
+        requireIdentity(chunkKey, scopeKey);
+        requireText(modelGeneration, "Evidence requires its model generation");
         if (locator == null || text == null) {
             throw new IllegalArgumentException("Evidence requires its locator and text");
         }
@@ -31,5 +25,17 @@ public record RagEvidence(String evidenceId, UUID materialId, UUID materialVersi
         }
         mediaRefs = mediaRefs == null ? List.of() : List.copyOf(mediaRefs);
         title = title == null ? "" : title;
+    }
+
+    private static void requireText(String value, String message) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    private static void requireIdentity(String chunkKey, String scopeKey) {
+        if (chunkKey == null || chunkKey.isBlank() || scopeKey == null || scopeKey.isBlank()) {
+            throw new IllegalArgumentException("Evidence requires its chunk and scope identity");
+        }
     }
 }

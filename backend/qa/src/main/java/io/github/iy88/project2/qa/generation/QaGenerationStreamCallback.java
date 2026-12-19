@@ -52,26 +52,49 @@ public final class QaGenerationStreamCallback implements GenerationStreamCallbac
     public boolean verifyFinalCredentialInTx(StreamTerminalCredential credential) {
         Objects.requireNonNull(credential, "credential");
         QaGenerationEntity generation = generations.findLockedById(credential.generationId()).orElse(null);
-        if (generation == null || generation.state() != GenerationState.RUNNING
-                || !generation.answerVersionId().equals(credential.answerVersionId())
-                || generation.activeModelTaskId() != null
-                        && !generation.activeModelTaskId().equals(credential.taskId())
-                || generation.streamAttemptId() == null
-                || !generation.streamAttemptId().equals(credential.attemptId())
-                || generation.streamProducerExecutionEpoch() == null
-                || generation.streamProducerExecutionEpoch() != credential.producerExecutionEpoch()
-                || generation.committedBatchNo() != credential.finalBatchNo()) {
+        if (!matchesGeneration(generation, credential)) {
             return false;
         }
+        Optional<GenerationCompletionReceipt> found = findCompletionReceipt(credential);
+        if (found == null || found.isEmpty()) {
+            return false;
+        }
+        return matchesReceipt(found.get(), credential);
+    }
+
+    private static boolean matchesGeneration(QaGenerationEntity generation, StreamTerminalCredential credential) {
+        if (generation == null || generation.state() != GenerationState.RUNNING) {
+            return false;
+        }
+        if (!generation.answerVersionId().equals(credential.answerVersionId())) {
+            return false;
+        }
+        if (generation.activeModelTaskId() != null
+                && !generation.activeModelTaskId().equals(credential.taskId())) {
+            return false;
+        }
+        if (generation.streamAttemptId() == null
+                || !generation.streamAttemptId().equals(credential.attemptId())) {
+            return false;
+        }
+        if (generation.streamProducerExecutionEpoch() == null
+                || generation.streamProducerExecutionEpoch() != credential.producerExecutionEpoch()) {
+            return false;
+        }
+        return generation.committedBatchNo() == credential.finalBatchNo();
+    }
+
+    private Optional<GenerationCompletionReceipt> findCompletionReceipt(StreamTerminalCredential credential) {
         Optional<GenerationCompletionReceipt> found = receipts
                 .findCompletionReceiptByTaskId(credential.taskId());
         if (found == null || found.isEmpty()) {
             found = receipts.findLatestCompletionReceipt(credential.generationId());
         }
-        if (found == null || found.isEmpty()) {
-            return false;
-        }
-        GenerationCompletionReceipt receipt = found.get();
+        return found;
+    }
+
+    private static boolean matchesReceipt(GenerationCompletionReceipt receipt,
+            StreamTerminalCredential credential) {
         return receipt.generationId().equals(credential.generationId())
                 && receipt.taskId().equals(credential.taskId())
                 && receipt.attemptId().equals(credential.attemptId())

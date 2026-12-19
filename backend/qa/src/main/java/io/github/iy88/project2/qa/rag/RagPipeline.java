@@ -421,43 +421,69 @@ public final class RagPipeline {
             List<QaMediaPort.InlineMedia> sentImages) {
         List<RagEvidence> result = new ArrayList<>();
         for (RagEvidence evidence : selected) {
-            List<EvidenceSearchPort.MediaRef> refs = new ArrayList<>();
-            Set<String> seen = new HashSet<>();
-            for (EvidenceSearchPort.MediaRef ref : evidence.mediaRefs()) {
-                boolean sent = sentImages.stream().anyMatch(image -> image.imageId().equals(ref.mediaId())
-                        || Objects.equals(image.materialVersionId(), ref.materialVersionId())
-                        && Objects.equals(image.materialFileId(), ref.materialFileId())
-                        && locatorMatches(image.locator(), ref.locator()));
-                if (sent) {
-                    addRef(refs, seen, ref);
-                }
-            }
-            if (evidence.mediaRefs().isEmpty()) {
-                for (QaMediaPort.InlineMedia image : sentImages) {
-                    if (Objects.equals(image.materialVersionId(), evidence.materialVersionId())
-                            && (image.materialFileId() == null || evidence.materialFileId() == null
-                                || Objects.equals(image.materialFileId(), evidence.materialFileId()))) {
-                        if (!locatorMatches(image.locator(), new EvidenceSearchPort.Locator(
-                                evidence.locator().unitRef(), evidence.locator().start(),
-                                evidence.locator().end()))) {
-                            continue;
-                        }
-                        addRef(refs, seen, new EvidenceSearchPort.MediaRef(
-                                image.materialId() == null ? evidence.materialId() : image.materialId(),
-                                image.materialVersionId(), image.materialFileId(), image.imageId(),
-                                image.mediaType(), new EvidenceSearchPort.Locator(
-                                        evidence.locator().unitRef(), evidence.locator().start(),
-                                        evidence.locator().end())));
-                    }
-                }
-            }
-            result.add(new RagEvidence(evidence.evidenceId(), evidence.materialId(),
-                    evidence.materialVersionId(), evidence.materialFileId(), evidence.chunkKey(),
-                    evidence.scopeKey(), evidence.modelGeneration(), evidence.publicationEpoch(),
-                    evidence.sourceRevision(), evidence.locator(), evidence.text(), List.copyOf(refs),
-                    evidence.rank(), evidence.title()));
+            result.add(withSentMediaRefs(evidence, sentImages));
         }
         return List.copyOf(result);
+    }
+
+    private static RagEvidence withSentMediaRefs(RagEvidence evidence,
+            List<QaMediaPort.InlineMedia> sentImages) {
+        List<EvidenceSearchPort.MediaRef> refs = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (EvidenceSearchPort.MediaRef ref : evidence.mediaRefs()) {
+            if (isSentImage(ref, sentImages)) {
+                addRef(refs, seen, ref);
+            }
+        }
+        if (evidence.mediaRefs().isEmpty()) {
+            addSentImageRefs(evidence, sentImages, refs, seen);
+        }
+        return new RagEvidence(evidence.evidenceId(), evidence.materialId(),
+                evidence.materialVersionId(), evidence.materialFileId(), evidence.chunkKey(),
+                evidence.scopeKey(), evidence.modelGeneration(), evidence.publicationEpoch(),
+                evidence.sourceRevision(), evidence.locator(), evidence.text(), List.copyOf(refs),
+                evidence.rank(), evidence.title());
+    }
+
+    private static boolean isSentImage(EvidenceSearchPort.MediaRef ref,
+            List<QaMediaPort.InlineMedia> sentImages) {
+        for (QaMediaPort.InlineMedia image : sentImages) {
+            if (image.imageId().equals(ref.mediaId())
+                    || Objects.equals(image.materialVersionId(), ref.materialVersionId())
+                    && Objects.equals(image.materialFileId(), ref.materialFileId())
+                    && locatorMatches(image.locator(), ref.locator())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void addSentImageRefs(RagEvidence evidence,
+            List<QaMediaPort.InlineMedia> sentImages, List<EvidenceSearchPort.MediaRef> refs,
+            Set<String> seen) {
+        for (QaMediaPort.InlineMedia image : sentImages) {
+            if (!matchesEvidenceLocator(image, evidence)) {
+                continue;
+            }
+            EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator(
+                    evidence.locator().unitRef(), evidence.locator().start(), evidence.locator().end());
+            addRef(refs, seen, new EvidenceSearchPort.MediaRef(
+                    image.materialId() == null ? evidence.materialId() : image.materialId(),
+                    image.materialVersionId(), image.materialFileId(), image.imageId(),
+                    image.mediaType(), locator));
+        }
+    }
+
+    private static boolean matchesEvidenceLocator(QaMediaPort.InlineMedia image, RagEvidence evidence) {
+        if (!Objects.equals(image.materialVersionId(), evidence.materialVersionId())) {
+            return false;
+        }
+        if (image.materialFileId() != null && evidence.materialFileId() != null
+                && !Objects.equals(image.materialFileId(), evidence.materialFileId())) {
+            return false;
+        }
+        return locatorMatches(image.locator(), new EvidenceSearchPort.Locator(
+                evidence.locator().unitRef(), evidence.locator().start(), evidence.locator().end()));
     }
 
     private static boolean locatorMatches(String imageLocator, EvidenceSearchPort.Locator locator) {

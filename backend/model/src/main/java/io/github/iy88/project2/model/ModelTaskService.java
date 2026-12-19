@@ -30,17 +30,10 @@ public final class ModelTaskService {
             ModelUsagePort.Operation operation, String stage, String provider, String model, Instant deadline,
             String payloadHash, List<NewItem> items) {
         public NewTask {
-            if (caller == null || caller.isBlank() || requestId == null || businessRef == null
-                    || businessRef.isBlank() || operation == null || provider == null || provider.isBlank()
-                    || model == null || model.isBlank() || deadline == null || payloadHash == null
-                    || payloadHash.isBlank()) {
-                throw new IllegalArgumentException("Model task fields are invalid");
-            }
+            requireFields(caller, requestId, businessRef, operation, provider, model, deadline, payloadHash);
             items = items == null ? List.of() : List.copyOf(items);
             for (NewItem item : items) {
-                if (item == null || item.inputRef() == null || item.inputRef().isBlank()) {
-                    throw new IllegalArgumentException("Model task item input reference is required");
-                }
+                requireItem(item);
             }
         }
     }
@@ -76,6 +69,37 @@ public final class ModelTaskService {
             throw new IllegalArgumentException("MODEL_TASK_IDEMPOTENCY_CONFLICT");
         }
         return existing;
+    }
+
+    private static void requireFields(String caller, UUID requestId, String businessRef,
+            ModelUsagePort.Operation operation, String provider, String model, Instant deadline, String payloadHash) {
+        requireText(caller, "Model task fields are invalid");
+        requirePresent(requestId, "Model task fields are invalid");
+        requireText(businessRef, "Model task fields are invalid");
+        requirePresent(operation, "Model task fields are invalid");
+        requireText(provider, "Model task fields are invalid");
+        requireText(model, "Model task fields are invalid");
+        requirePresent(deadline, "Model task fields are invalid");
+        requireText(payloadHash, "Model task fields are invalid");
+    }
+
+    private static void requireItem(NewItem item) {
+        if (item == null) {
+            throw new IllegalArgumentException("Model task item input reference is required");
+        }
+        requireText(item.inputRef(), "Model task item input reference is required");
+    }
+
+    private static void requireText(String value, String message) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    private static void requirePresent(Object value, String message) {
+        if (value == null) {
+            throw new IllegalArgumentException(message);
+        }
     }
 
     public Optional<ModelTask> claim(UUID taskId) {

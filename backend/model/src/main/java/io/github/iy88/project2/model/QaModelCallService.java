@@ -131,58 +131,88 @@ public final class QaModelCallService implements QaModelCalls {
 
     private CallResult finish(UUID callId, Instant startedAt, ModelBudgetPort.Authorization authorization,
             ProviderReply reply, ModelUsagePort.Purpose purpose) {
-        ModelUsagePort.Outcome outcome;
-        if (reply.unknownOutcome()) {
-            outcome = ModelUsagePort.Outcome.UNKNOWN;
-        } else if (reply.success()) {
-            outcome = ModelUsagePort.Outcome.SUCCEEDED;
-        } else {
-            outcome = ModelUsagePort.Outcome.FAILED;
-        }
-        String errorCode = reply.success() && !reply.unknownOutcome() ? null
-                : firstNonBlank(reply.errorCode(), "MODEL_PROVIDER_FAILURE");
-        ModelBudgetPort.Usage usage = reply.usage();
-        if (usage == null) {
-            usage = ModelBudgetPort.Usage.EMPTY;
-        }
-        if (purpose == ModelUsagePort.Purpose.SEARCH_QUERY || purpose == ModelUsagePort.Purpose.COURSE_INDEX
-                || purpose == ModelUsagePort.Purpose.MATERIAL_INDEX || purpose == ModelUsagePort.Purpose.QA_QUERY
-                || purpose == ModelUsagePort.Purpose.QA_RERANK) {
-            // Rerank and embedding are input-rated; ignore a provider output count if one is present.
-            usage = new ModelBudgetPort.Usage(usage.tokensIn(), null, usage.totalTokens(),
-                    usage.imageInputTokens(), usage.rerankQueryUnits(), usage.rerankDocumentUnits(),
-                    usage.cacheHitTokens());
-        }
+        ModelUsagePort.Outcome outcome = outcomeOf(reply);
+        String errorCode = errorCodeOf(reply);
+        ModelBudgetPort.Usage usage = normalizeUsage(reply.usage(), purpose);
         BigDecimal cost = authorization.tokenCreditRates().cost(usage);
         Instant endedAt = clock.instant();
         long latency = Math.max(0, Duration.between(startedAt, endedAt).toMillis());
-        boolean constrained = !authorization.exempt();
-        ModelBudgetPort.SettlementState state = settlementState(usage);
-        CallResult result;
         if (cost != null) {
-            ModelBudgetPort.Settlement settlement = constrained
-                    ? new ModelBudgetPort.Settlement(callId, cost, usage, state, reply.providerRequestId(), outcome)
-                    : null;
-            boolean updated = attempts.finishSettled(callId, outcome, endedAt, latency, usage.tokensIn(), usage.tokensOut(),
-                    usage.totalTokens(), usage.cacheHitTokens(), reply.providerRequestId(), errorCode, cost,
-                    budget, settlement, reply.receipt());
-            requireCurrent(updated);
-            result = result(callId, outcome, true, true, cost, usage, reply.providerRequestId(), errorCode,
-                    reply.retryable(), null);
-        } else {
-            ModelBudgetPort.ReleaseBasis basis = constrained
-                    ? new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
-                            "NO_CREDIBLE_USAGE", reply.success() && !reply.unknownOutcome()
-                                    ? "MISSING_USAGE_UNKNOWN" : "PROVIDER_FAILURE_UNKNOWN_USAGE")
-                    : null;
-            boolean updated = attempts.finishReleased(callId, outcome, endedAt, latency, usage.tokensIn(), usage.tokensOut(),
-                    usage.totalTokens(), usage.cacheHitTokens(), reply.providerRequestId(), errorCode, null,
-                    budget, basis, reply.receipt());
-            requireCurrent(updated);
-            result = result(callId, outcome, true, true, null, usage, reply.providerRequestId(), errorCode,
-                    reply.retryable(), null);
+            return finishSettled(callId, authorization, reply, outcome, errorCode, usage, cost, endedAt, latency);
         }
-        return result;
+        return finishReleased(callId, authorization, reply, outcome, errorCode, usage, endedAt, latency);
+    }
+
+    private static ModelUsagePort.Outcome outcomeOf(ProviderReply reply) {
+        if (reply.unknownOutcome()) {
+            return ModelUsagePort.Outcome.UNKNOWN;
+        }
+        if (reply.success()) {
+            return ModelUsagePort.Outcome.SUCCEEDED;
+        }
+        return ModelUsagePort.Outcome.FAILED;
+    }
+
+    private static String errorCodeOf(ProviderReply reply) {
+        if (reply.success() && !reply.unknownOutcome()) {
+            return null;
+        }
+        return firstNonBlank(reply.errorCode(), "MODEL_PROVIDER_FAILURE");
+    }
+
+    private static ModelBudgetPort.Usage normalizeUsage(ModelBudgetPort.Usage reported,
+            ModelUsagePort.Purpose purpose) {
+        ModelBudgetPort.Usage usage = reported == null ? ModelBudgetPort.Usage.EMPTY : reported;
+        if (isInputRated(purpose)) {
+            // Rerank and embedding are input-rated; ignore a provider output count if one is present.
+            return new ModelBudgetPort.Usage(usage.tokensIn(), null, usage.totalTokens(),
+                    usage.imageInputTokens(), usage.rerankQueryUnits(), usage.rerankDocumentUnits(),
+                    usage.cacheHitTokens());
+        }
+        return usage;
+    }
+
+    private static boolean isInputRated(ModelUsagePort.Purpose purpose) {
+        return purpose == ModelUsagePort.Purpose.SEARCH_QUERY || purpose == ModelUsagePort.Purpose.COURSE_INDEX
+                || purpose == ModelUsagePort.Purpose.MATERIAL_INDEX || purpose == ModelUsagePort.Purpose.QA_QUERY
+                || purpose == ModelUsagePort.Purpose.QA_RERANK;
+    }
+
+    private CallResult finishSettled(UUID callId, ModelBudgetPort.Authorization authorization, ProviderReply reply,
+            ModelUsagePort.Outcome outcome, String errorCode, ModelBudgetPort.Usage usage, BigDecimal cost,
+            Instant endedAt, long latency) {
+        ModelBudgetPort.Settlement settlement = authorization.exempt() ? null
+                : new ModelBudgetPort.Settlement(callId, cost, usage, settlementState(usage),
+                        reply.providerRequestId(), outcome);
+        boolean updated = attempts.finishSettled(callId, outcome, endedAt, latency, usage.tokensIn(),
+                usage.tokensOut(), usage.totalTokens(), usage.cacheHitTokens(), reply.providerRequestId(),
+                errorCode, cost, budget, settlement, reply.receipt());
+        requireCurrent(updated);
+        return result(callId, outcome, true, true, cost, usage, reply.providerRequestId(), errorCode,
+                reply.retryable(), null);
+    }
+
+    private CallResult finishReleased(UUID callId, ModelBudgetPort.Authorization authorization, ProviderReply reply,
+            ModelUsagePort.Outcome outcome, String errorCode, ModelBudgetPort.Usage usage, Instant endedAt,
+            long latency) {
+        ModelBudgetPort.ReleaseBasis basis = releaseBasis(authorization, reply);
+        boolean updated = attempts.finishReleased(callId, outcome, endedAt, latency, usage.tokensIn(),
+                usage.tokensOut(), usage.totalTokens(), usage.cacheHitTokens(), reply.providerRequestId(),
+                errorCode, null, budget, basis, reply.receipt());
+        requireCurrent(updated);
+        return result(callId, outcome, true, true, null, usage, reply.providerRequestId(), errorCode,
+                reply.retryable(), null);
+    }
+
+    private static ModelBudgetPort.ReleaseBasis releaseBasis(ModelBudgetPort.Authorization authorization,
+            ProviderReply reply) {
+        if (authorization.exempt()) {
+            return null;
+        }
+        String reason = reply.success() && !reply.unknownOutcome() ? "MISSING_USAGE_UNKNOWN"
+                : "PROVIDER_FAILURE_UNKNOWN_USAGE";
+        return new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
+                "NO_CREDIBLE_USAGE", reason);
     }
 
     private static void requireCurrent(boolean updated) {

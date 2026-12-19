@@ -53,10 +53,26 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
         Objects.requireNonNull(sessionId, "sessionId");
         Objects.requireNonNull(answerVersionId, "answerVersionId");
         Objects.requireNonNull(endedAt, "endedAt");
+        validateTerminalState(terminalState);
+        LockedGeneration locked = lockGeneration(sessionId, answerVersionId);
+        QaGenerationEntity generation = locked.generation();
+        if (generation.terminal()) {
+            requireMatchingTerminal(generation, terminalState);
+            return;
+        }
+        prepareTerminalState(generation, terminalState);
+        writeTerminal(generation, locked.lockedQa(), sessionId, answerVersionId,
+                terminalState, failureCode);
+    }
+
+    private static void validateTerminalState(String terminalState) {
         if (!"COMPLETED".equals(terminalState) && !"FAILED".equals(terminalState)) {
             throw new StreamException(StreamException.Code.INVALID_REQUEST,
                     "terminal state must be COMPLETED or FAILED");
         }
+    }
+
+    private LockedGeneration lockGeneration(UUID sessionId, UUID answerVersionId) {
         QaGenerationEntity probe = generations.findByAnswerVersionId(answerVersionId)
                 .orElseThrow(() -> stale("generation does not exist for answer"));
         if (!probe.sessionId().equals(sessionId)) {
@@ -71,13 +87,17 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
         if (!generation.answerVersionId().equals(answerVersionId)) {
             throw stale("generation answer identity does not match");
         }
-        if (generation.terminal()) {
-            if (!generation.state().name().equals(terminalState)) {
-                throw new StreamException(StreamException.Code.TERMINAL_CONFLICT,
-                        "generation already has a different terminal state");
-            }
-            return;
+        return new LockedGeneration(lockedQa, generation);
+    }
+
+    private static void requireMatchingTerminal(QaGenerationEntity generation, String terminalState) {
+        if (!generation.state().name().equals(terminalState)) {
+            throw new StreamException(StreamException.Code.TERMINAL_CONFLICT,
+                    "generation already has a different terminal state");
         }
+    }
+
+    private static void prepareTerminalState(QaGenerationEntity generation, String terminalState) {
         if ("FAILED".equals(terminalState)) {
             if (!generation.prepareTerminalFailure()) {
                 throw stale("generation cannot accept a failure terminal");
@@ -92,6 +112,10 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
                 || generation.streamProducerExecutionEpoch() < 1) {
             throw stale("generation has no bound stream attempt");
         }
+    }
+
+    private void writeTerminal(QaGenerationEntity generation, QaPorts.LockedQa lockedQa,
+            UUID sessionId, UUID answerVersionId, String terminalState, String failureCode) {
         GenerationCompletionReceipt receipt = "COMPLETED".equals(terminalState)
                 ? resolveReceipt(generation) : null;
         int producerExecutionEpoch = generation.streamProducerExecutionEpoch();
@@ -101,6 +125,14 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
         StreamBatchCredentials credentials = new StreamBatchCredentials(generation.id(), sessionId,
                 answerVersionId, attemptId, producerExecutionEpoch, batchNo,
                 hash(terminalState + ":" + answerVersionId + ":" + failureCode));
+        StreamTerminalCredential finalCredential = finalCredential(generation, answerVersionId,
+                attemptId, producerExecutionEpoch, receipt);
+        writer.terminal(credentials, terminal, finalCredential);
+    }
+
+    private static StreamTerminalCredential finalCredential(QaGenerationEntity generation,
+            UUID answerVersionId, UUID attemptId, int producerExecutionEpoch,
+            GenerationCompletionReceipt receipt) {
         StreamTerminalCredential finalCredential;
         if (receipt != null) {
             finalCredential = new StreamTerminalCredential(generation.id(), answerVersionId,
@@ -113,7 +145,7 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
             finalCredential = new StreamTerminalCredential(generation.id(), answerVersionId, taskId,
                     attemptId, producerExecutionEpoch, generation.committedBatchNo());
         }
-        writer.terminal(credentials, terminal, finalCredential);
+        return finalCredential;
     }
 
     @Override
@@ -213,4 +245,6 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
             throw new IllegalStateException("SHA-256 is unavailable", failure);
         }
     }
+
+    private record LockedGeneration(QaPorts.LockedQa lockedQa, QaGenerationEntity generation) {}
 }

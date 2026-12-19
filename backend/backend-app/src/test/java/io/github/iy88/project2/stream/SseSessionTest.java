@@ -207,6 +207,18 @@ class SseSessionTest {
         assertThat(transport.frames).extracting(SseFrame::event).containsExactly(StreamEvents.SUBSCRIPTION_CLOSED);
     }
 
+    @Test
+    void transportFailureClearsPendingAndCompletesWithError() {
+        RuntimeException failure = new IllegalStateException("socket closed");
+        transport.sendFailure = failure;
+        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        session.drain();
+
+        assertThat(transport.error).isSameAs(failure);
+        assertThat(transport.completed).isTrue();
+        assertThat(session.isClosed()).isTrue();
+    }
+
     private QaViews.SessionSnapshot snapshot(String throughSeq) {
         return new QaViews.SessionSnapshot(sessionId, null, "1", throughSeq, null, null, null, null,
                 List.of(), List.of(), QaViews.ContextUsage.unavailable(), List.of());
@@ -220,9 +232,13 @@ class SseSessionTest {
         final List<SseFrame> frames = new ArrayList<>();
         boolean completed;
         Throwable error;
+        RuntimeException sendFailure;
 
         @Override
         public void send(SseFrame frame) {
+            if (sendFailure != null) {
+                throw sendFailure;
+            }
             frames.add(frame);
         }
 

@@ -84,42 +84,63 @@ public class JdbcEvidenceSnapshotStore implements EvidenceSnapshotStore {
 
     private static List<EvidenceSearchPort.MediaRef> mediaRefs(JsonNode locator, JsonNode document,
             UUID materialId, UUID materialVersionId, UUID fileId, EvidenceSearchPort.Locator rowLocator) {
-        JsonNode array = array(locator, "mediaRefs");
+        JsonNode array = mediaRefArray(locator, document);
         if (array == null) {
-            JsonNode nested = document.get("locator");
-            array = nested != null && nested.isObject() ? array(nested, "mediaRefs") : null;
-        }
-        if (array == null) {
-            array = array(document, "mediaRefs");
-        }
-        if (array == null || !array.isArray()) {
             return List.of();
         }
         List<EvidenceSearchPort.MediaRef> refs = new ArrayList<>();
         for (JsonNode item : array) {
-            if (!item.isObject()) {
-                continue;
+            EvidenceSearchPort.MediaRef ref = mediaRef(item, materialId, materialVersionId, fileId,
+                    rowLocator);
+            if (ref != null) {
+                refs.add(ref);
             }
-            UUID mediaId = parseUuid(textField(item, "mediaId"), null);
-            if (mediaId == null) {
-                mediaId = parseUuid(textField(item, "imageId"), null);
-            }
-            if (mediaId == null) {
-                mediaId = parseUuid(textField(item, "derivativeId"), null);
-            }
-            String mediaType = textField(item, "mediaType");
-            if (mediaId == null || mediaType == null || mediaType.isBlank()) {
-                continue;
-            }
-            UUID refFile = parseUuid(textField(item, "materialFileId"), fileId);
-            EvidenceSearchPort.Locator refLocator = new EvidenceSearchPort.Locator(
-                    textField(item, "unitRef") == null ? rowLocator.unitRef() : textField(item, "unitRef"),
-                    integerField(item, "start") == null ? rowLocator.start() : integerField(item, "start"),
-                    integerField(item, "end") == null ? rowLocator.end() : integerField(item, "end"));
-            refs.add(new EvidenceSearchPort.MediaRef(materialId, materialVersionId, refFile, mediaId,
-                    mediaType, refLocator));
         }
         return List.copyOf(refs);
+    }
+
+    private static JsonNode mediaRefArray(JsonNode locator, JsonNode document) {
+        JsonNode array = array(locator, "mediaRefs");
+        if (array != null) {
+            return array;
+        }
+        JsonNode nested = document.get("locator");
+        if (nested != null && nested.isObject()) {
+            array = array(nested, "mediaRefs");
+            if (array != null) {
+                return array;
+            }
+        }
+        return array(document, "mediaRefs");
+    }
+
+    private static EvidenceSearchPort.MediaRef mediaRef(JsonNode item, UUID materialId,
+            UUID materialVersionId, UUID fileId, EvidenceSearchPort.Locator rowLocator) {
+        if (!item.isObject()) {
+            return null;
+        }
+        UUID mediaId = firstUuid(item, "mediaId", "imageId", "derivativeId");
+        String mediaType = textField(item, "mediaType");
+        if (mediaId == null || mediaType == null || mediaType.isBlank()) {
+            return null;
+        }
+        UUID refFile = parseUuid(textField(item, "materialFileId"), fileId);
+        EvidenceSearchPort.Locator refLocator = new EvidenceSearchPort.Locator(
+                textField(item, "unitRef") == null ? rowLocator.unitRef() : textField(item, "unitRef"),
+                integerField(item, "start") == null ? rowLocator.start() : integerField(item, "start"),
+                integerField(item, "end") == null ? rowLocator.end() : integerField(item, "end"));
+        return new EvidenceSearchPort.MediaRef(materialId, materialVersionId, refFile, mediaId,
+                mediaType, refLocator);
+    }
+
+    private static UUID firstUuid(JsonNode node, String... fields) {
+        for (String field : fields) {
+            UUID parsed = parseUuid(textField(node, field), null);
+            if (parsed != null) {
+                return parsed;
+            }
+        }
+        return null;
     }
 
     private static JsonNode array(JsonNode parent, String field) {

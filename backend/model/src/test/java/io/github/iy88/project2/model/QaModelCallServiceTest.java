@@ -109,6 +109,22 @@ class QaModelCallServiceTest {
         assertThat(budget.authorizations).isZero();
     }
 
+    @Test
+    void inputRatedCallDropsReportedOutputTokensBeforeSettlement() {
+        var store = new FakeStore(clock);
+        var budget = new FakeBudget(new ModelCosting.Rates(new BigDecimal("2"), BigDecimal.ZERO,
+                BigDecimal.ZERO), false);
+        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        QaModelCalls.CallResult result = service.call(call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY),
+                invocation -> QaModelCalls.ProviderReply.success("req-1", new ModelBudgetPort.Usage(
+                        100L, 50L, 150L, null, null, null, 10L)));
+
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.SUCCEEDED);
+        assertThat(store.finishedTokensOut).isNull();
+        assertThat(budget.settlements).hasSize(1);
+        assertThat(budget.settlements.getFirst().usage().tokensOut()).isNull();
+    }
+
     private SlidingWindowModelProviderLimiter limiter() {
         return new SlidingWindowModelProviderLimiter(clock, "group", 10, 100_000, 2, Duration.ofSeconds(10));
     }
@@ -161,6 +177,7 @@ class QaModelCallServiceTest {
         private int preparedCount;
         private int confirmed;
         private Long cacheHit;
+        private Long finishedTokensOut;
         private String pricingVersion;
         private ModelUsagePort.Outcome finishedOutcome;
 
@@ -196,6 +213,7 @@ class QaModelCallServiceTest {
                 ModelBudgetPort.Settlement settlement) {
             finishedOutcome = outcome;
             cacheHit = cacheHitInputTokens;
+            finishedTokensOut = tokensOut;
             if (settlement != null) {
                 budget.settle(settlement);
             }
@@ -209,6 +227,7 @@ class QaModelCallServiceTest {
                 ModelBudgetPort.ReleaseBasis basis) {
             finishedOutcome = outcome;
             cacheHit = cacheHitInputTokens;
+            finishedTokensOut = tokensOut;
             if (basis != null) {
                 budget.release(callId, basis);
             }

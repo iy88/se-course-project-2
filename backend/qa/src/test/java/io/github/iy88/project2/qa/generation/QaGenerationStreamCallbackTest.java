@@ -101,4 +101,15 @@ class QaGenerationStreamCallbackTest {
         assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
                 taskId, attempt, 1, 0))).isTrue();
     }
+
+    @Test
+    void finalCredentialRejectsMissingGeneration() {
+        QaGenerationRepository repository = mock(QaGenerationRepository.class);
+        UUID generationId = UUID.randomUUID();
+        when(repository.findLockedById(generationId)).thenReturn(Optional.empty());
+        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository, receipts);
+
+        assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(generationId,
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, 0))).isFalse();
+    }
 }

@@ -56,6 +56,20 @@ class ModelTaskServiceTest {
         assertThat(service.claim(task.id())).isEmpty();
     }
 
+    @Test
+    void rejectsMissingFieldsAndInvalidItems() {
+        assertThatThrownBy(() -> new ModelTaskService.NewTask(" ", UUID.randomUUID(), "business-1",
+                ModelUsagePort.Operation.GENERATION, "GENERATE", "dashscope", "qwen", NOW.plusSeconds(60),
+                "hash-1", List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Model task fields are invalid");
+        assertThatThrownBy(() -> new ModelTaskService.NewTask("qa", UUID.randomUUID(), "business-1",
+                ModelUsagePort.Operation.GENERATION, "GENERATE", "dashscope", "qwen", NOW.plusSeconds(60),
+                "hash-1", List.of(new ModelTaskService.NewItem(" "))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Model task item input reference is required");
+    }
+
     private static final class FakeTaskStore implements ModelTaskStore {
         private final Map<UUID, ModelTask> tasks = new HashMap<>();
 

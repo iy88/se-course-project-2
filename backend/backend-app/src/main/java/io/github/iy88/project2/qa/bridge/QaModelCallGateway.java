@@ -50,27 +50,49 @@ public final class QaModelCallGateway {
         if (candidates == null || candidates.isEmpty()) {
             throw new GenerationWorkFailure(RERANK_FAILED, false);
         }
-        List<String> documents = new ArrayList<>(candidates.size());
-        long estimatedTokens = utf8(query);
-        for (RagPipeline.RerankCandidate candidate : candidates) {
-            Objects.requireNonNull(candidate, "candidate");
-            String title = candidate.title() == null ? "" : candidate.title().trim();
-            String text = candidate.text() == null ? "" : candidate.text().trim();
-            String document = title.isEmpty() ? text : text.isEmpty() ? title : title + "\n" + text;
-            if (document.isEmpty()) {
-                document = candidate.evidenceId() == null ? "" : candidate.evidenceId();
-            }
-            if (document.isBlank()) {
-                throw new GenerationWorkFailure(RERANK_FAILED, false);
-            }
-            documents.add(document);
-            estimatedTokens += utf8(document);
-        }
+        List<String> documents = rerankDocuments(candidates);
+        long estimatedTokens = rerankTokens(query, documents);
         QaModelCalls.QaCall call = call(context, settings.rerankerModel(),
                 ModelUsagePort.Operation.RERANK, ModelUsagePort.Purpose.QA_RERANK,
                 ModelCosting.INPUT_ONLY, Math.max(1L, estimatedTokens), deadline, "RERANK",
                 "qa:" + context.generationId() + ":rerank:" + context.executionEpoch(),
                 candidates.size());
+        GenerationProvider.RerankResult reply = rerankProvider(call, query, documents, candidates);
+        return rerankScores(reply, candidates);
+    }
+
+    private static List<String> rerankDocuments(List<RagPipeline.RerankCandidate> candidates) {
+        List<String> documents = new ArrayList<>(candidates.size());
+        for (RagPipeline.RerankCandidate candidate : candidates) {
+            documents.add(rerankDocument(candidate));
+        }
+        return documents;
+    }
+
+    private static String rerankDocument(RagPipeline.RerankCandidate candidate) {
+        Objects.requireNonNull(candidate, "candidate");
+        String title = candidate.title() == null ? "" : candidate.title().trim();
+        String text = candidate.text() == null ? "" : candidate.text().trim();
+        String document = title.isEmpty() ? text : text.isEmpty() ? title : title + "\n" + text;
+        if (document.isEmpty()) {
+            document = candidate.evidenceId() == null ? "" : candidate.evidenceId();
+        }
+        if (document.isBlank()) {
+            throw new GenerationWorkFailure(RERANK_FAILED, false);
+        }
+        return document;
+    }
+
+    private static long rerankTokens(String query, List<String> documents) {
+        long estimatedTokens = utf8(query);
+        for (String document : documents) {
+            estimatedTokens += utf8(document);
+        }
+        return estimatedTokens;
+    }
+
+    private GenerationProvider.RerankResult rerankProvider(QaModelCalls.QaCall call, String query,
+            List<String> documents, List<RagPipeline.RerankCandidate> candidates) {
         AtomicReference<GenerationProvider.RerankResult> resultRef = new AtomicReference<>();
         QaModelCalls.CallResult result = calls.call(call, invocation -> {
             try {
@@ -94,6 +116,11 @@ public final class QaModelCallGateway {
         if (reply == null) {
             throw new GenerationWorkFailure(RERANK_FAILED, false);
         }
+        return reply;
+    }
+
+    private static List<RagPipeline.RerankScore> rerankScores(
+            GenerationProvider.RerankResult reply, List<RagPipeline.RerankCandidate> candidates) {
         Set<Integer> seen = new HashSet<>();
         List<RagPipeline.RerankScore> scores = new ArrayList<>(reply.items().size());
         for (GenerationProvider.RerankItem item : reply.items()) {

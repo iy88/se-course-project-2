@@ -230,50 +230,64 @@ public final class SseSession implements AutoCloseable {
     /** Sends queued frames, revalidating identity, delete watermark, and lease before private data. */
     public void drain() {
         while (true) {
-            SseFrame frame;
+            SseFrame frame = acquireNextFrame();
+            if (frame == null) {
+                return;
+            }
+            if (!sendFrame(frame)) {
+                return;
+            }
+        }
+    }
+
+    private SseFrame acquireNextFrame() {
+        while (true) {
             synchronized (stateLock) {
                 if (transportCompleted) {
-                    return;
+                    return null;
                 }
                 if (pending.isEmpty()) {
                     if (closed) {
                         completeTransportLocked(null);
-                        return;
+                        return null;
                     }
                     long now = clock.millis();
                     if (now - lastHeartbeatAt >= settings.heartbeat().toMillis()) {
                         lastHeartbeatAt = now;
-                        frame = SseFrame.heartbeat();
-                    } else {
-                        return;
+                        return SseFrame.heartbeat();
                     }
-                } else {
-                    SseFrame head = pending.peek();
-                    if (head.carriesPrivateData()) {
-                        if (!validateAccessLocked() || !renewLeaseLocked()) {
-                            failClosedLocked();
-                            continue;
-                        }
-                        nextLeaseRenewalAt = clock.millis() + settings.leaseRenewalInterval().toMillis();
+                    return null;
+                }
+                SseFrame head = pending.peek();
+                if (head.carriesPrivateData()) {
+                    if (!validateAccessLocked() || !renewLeaseLocked()) {
+                        failClosedLocked();
+                        continue;
                     }
-                    frame = pending.poll();
-                    pendingBytes = Math.max(0, pendingBytes - frame.byteSize());
-                    lastHeartbeatAt = clock.millis();
+                    nextLeaseRenewalAt = clock.millis() + settings.leaseRenewalInterval().toMillis();
                 }
-            }
-            try {
-                transport.send(frame);
-            } catch (RuntimeException failure) {
-                terminateTransportFailure(failure);
-                return;
-            }
-            synchronized (stateLock) {
-                if (closed && pending.isEmpty()) {
-                    completeTransportLocked(null);
-                    return;
-                }
+                SseFrame frame = pending.poll();
+                pendingBytes = Math.max(0, pendingBytes - frame.byteSize());
+                lastHeartbeatAt = clock.millis();
+                return frame;
             }
         }
+    }
+
+    private boolean sendFrame(SseFrame frame) {
+        try {
+            transport.send(frame);
+        } catch (RuntimeException failure) {
+            terminateTransportFailure(failure);
+            return false;
+        }
+        synchronized (stateLock) {
+            if (closed && pending.isEmpty()) {
+                completeTransportLocked(null);
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override

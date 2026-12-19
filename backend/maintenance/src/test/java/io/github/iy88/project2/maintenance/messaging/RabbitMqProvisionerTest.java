@@ -100,6 +100,10 @@ class RabbitMqProvisionerTest {
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^$\",\"read\":\"^project2\\\\.(task|event|dead)\\\\..+$\"}",
                 requests.get(44).body());
+        assertProvisionedBindingBodies(requests);
+    }
+
+    private static void assertProvisionedBindingBodies(List<Request> requests) {
         assertRequestBody(requests,
                 "/api/queues/%2Fproject2/project2.task.course.search",
                 "{\"durable\":true,\"auto_delete\":false,\"arguments\":{"

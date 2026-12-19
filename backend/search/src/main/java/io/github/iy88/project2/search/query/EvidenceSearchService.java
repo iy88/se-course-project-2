@@ -122,28 +122,54 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
     private List<MaterialScope> eligibleScopes(Scope requested, IndexGeneration generation) {
         Map<UUID, CoursePorts.BrowseCourse> openCourses = eligibility.eligible(null, List.of());
         if (openCourses.isEmpty()) {
-            if (requested.materialVersionId() != null) {
-                throw new Unavailable("EVIDENCE_SCOPE_EMPTY", "The requested material is not eligible");
-            }
-            return List.of();
+            return emptyOrReject(requested);
         }
+        List<CoursePorts.Binding> bindings = activeBindings(requested, openCourses);
+        if (bindings.isEmpty()) {
+            return emptyOrReject(requested);
+        }
+        Map<UUID, MaterialPorts.ActiveMaterial> selected = selectedMaterials(requested, bindings);
+        if (selected.isEmpty()) {
+            return emptyOrReject(requested);
+        }
+        return verifiedScopes(selected, generation);
+    }
+
+    private static List<MaterialScope> emptyOrReject(Scope requested) {
+        if (requested.materialVersionId() != null) {
+            throw new Unavailable("EVIDENCE_SCOPE_EMPTY", "The requested material is not eligible");
+        }
+        return List.of();
+    }
+
+    private List<CoursePorts.Binding> activeBindings(Scope requested,
+            Map<UUID, CoursePorts.BrowseCourse> openCourses) {
         CoursePorts.ActiveProjection active = courses.activeProjection(List.copyOf(openCourses.keySet()),
                 List.of());
-        List<CoursePorts.Binding> bindings = active.sectionBindings().stream()
-                .filter(binding -> openCourses.containsKey(binding.section().courseId()))
-                .filter(binding -> openCourses.get(binding.section().courseId()).active().contentId()
-                        .equals(binding.section().contentId()))
-                .filter(binding -> requested.courseId() == null
-                        || requested.courseId().equals(binding.section().courseId()))
-                .filter(binding -> requested.sectionId() == null
-                        || requested.sectionId().equals(binding.section().sectionId()))
-                .toList();
-        if (bindings.isEmpty()) {
-            if (requested.materialVersionId() != null) {
-                throw new Unavailable("EVIDENCE_SCOPE_EMPTY", "The requested material is not eligible");
+        List<CoursePorts.Binding> bindings = new ArrayList<>();
+        for (CoursePorts.Binding binding : active.sectionBindings()) {
+            if (matchesOpenCourse(binding, openCourses) && matchesRequestedSection(requested, binding)) {
+                bindings.add(binding);
             }
-            return List.of();
         }
+        return List.copyOf(bindings);
+    }
+
+    private static boolean matchesOpenCourse(CoursePorts.Binding binding,
+            Map<UUID, CoursePorts.BrowseCourse> openCourses) {
+        CoursePorts.BrowseCourse course = openCourses.get(binding.section().courseId());
+        return course != null
+                && course.active().contentId().equals(binding.section().contentId());
+    }
+
+    private static boolean matchesRequestedSection(Scope requested, CoursePorts.Binding binding) {
+        return (requested.courseId() == null || requested.courseId().equals(binding.section().courseId()))
+                && (requested.sectionId() == null
+                        || requested.sectionId().equals(binding.section().sectionId()));
+    }
+
+    private Map<UUID, MaterialPorts.ActiveMaterial> selectedMaterials(Scope requested,
+            List<CoursePorts.Binding> bindings) {
         List<UUID> materialIds = bindings.stream().map(CoursePorts.Binding::materialId).distinct().toList();
         Map<UUID, MaterialPorts.ActiveMaterial> current = new HashMap<>();
         for (MaterialPorts.ActiveMaterial material : materials.activeProjection(materialIds)) {
@@ -151,22 +177,27 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         }
         Map<UUID, MaterialPorts.ActiveMaterial> selected = new LinkedHashMap<>();
         for (CoursePorts.Binding binding : bindings) {
-            MaterialPorts.ActiveMaterial material = current.get(binding.materialId());
-            if (material == null) {
-                continue;
-            }
-            if (requested.materialVersionId() != null
-                    && !requested.materialVersionId().equals(material.materialVersionId())) {
-                continue;
-            }
-            selected.putIfAbsent(material.materialId(), material);
+            selectMaterial(requested, binding, current, selected);
         }
-        if (selected.isEmpty()) {
-            if (requested.materialVersionId() != null) {
-                throw new Unavailable("EVIDENCE_SCOPE_EMPTY", "The requested material is not eligible");
-            }
-            return List.of();
+        return selected;
+    }
+
+    private static void selectMaterial(Scope requested, CoursePorts.Binding binding,
+            Map<UUID, MaterialPorts.ActiveMaterial> current,
+            Map<UUID, MaterialPorts.ActiveMaterial> selected) {
+        MaterialPorts.ActiveMaterial material = current.get(binding.materialId());
+        if (material == null) {
+            return;
         }
+        if (requested.materialVersionId() != null
+                && !requested.materialVersionId().equals(material.materialVersionId())) {
+            return;
+        }
+        selected.putIfAbsent(material.materialId(), material);
+    }
+
+    private List<MaterialScope> verifiedScopes(
+            Map<UUID, MaterialPorts.ActiveMaterial> selected, IndexGeneration generation) {
         Map<UUID, ActiveScopeReader.ExpectedScope> expected = new LinkedHashMap<>();
         selected.forEach((materialId, material) -> expected.put(materialId,
                 new ActiveScopeReader.ExpectedScope(material.materialVersionId(),
@@ -177,11 +208,7 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         for (Map.Entry<UUID, MaterialPorts.ActiveMaterial> entry : selected.entrySet()) {
             MaterialPorts.ActiveMaterial material = entry.getValue();
             IndexExecutionStore.ActiveScope activeScope = verified.get(entry.getKey());
-            if (activeScope == null
-                    || !activeScope.candidateId().equals(material.materialVersionId())
-                    || activeScope.publicationEpoch() != material.publicationEpoch()
-                    || !activeScope.modelGeneration().equals(generation.generation())
-                    || activeScope.vectorDimensions() != generation.dimensions()) {
+            if (!isVerifiedScope(activeScope, material, generation)) {
                 throw new Unavailable("EVIDENCE_SCOPE_INCOMPLETE",
                         "An eligible material has no verified active scope for the current generation");
             }
@@ -189,6 +216,15 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
                     material.publicationEpoch(), activeScope.indexScope()));
         }
         return List.copyOf(result);
+    }
+
+    private static boolean isVerifiedScope(IndexExecutionStore.ActiveScope activeScope,
+            MaterialPorts.ActiveMaterial material, IndexGeneration generation) {
+        return activeScope != null
+                && activeScope.candidateId().equals(material.materialVersionId())
+                && activeScope.publicationEpoch() == material.publicationEpoch()
+                && activeScope.modelGeneration().equals(generation.generation())
+                && activeScope.vectorDimensions() == generation.dimensions();
     }
 
     private static List<FusedHit> fuse(List<SearchProjection.Hit> keyword,
