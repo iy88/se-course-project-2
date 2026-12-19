@@ -101,6 +101,75 @@ public interface EvidenceSearchPort {
     /** Returns verified evidence for a query; failures throw {@link Unavailable} instead of empty. */
     List<Evidence> search(Query query);
 
+    enum ValidationState { VALID, INVALID, UNAVAILABLE }
+
+    record ValidationResult(ValidationState state, String reason) {
+        public ValidationResult {
+            if (state == null) {
+                throw new IllegalArgumentException("An evidence validation result requires a state");
+            }
+        }
+
+        public static ValidationResult valid() {
+            return new ValidationResult(ValidationState.VALID, null);
+        }
+
+        public static ValidationResult invalid(String reason) {
+            return new ValidationResult(ValidationState.INVALID, reason);
+        }
+
+        public static ValidationResult unavailable(String reason) {
+            return new ValidationResult(ValidationState.UNAVAILABLE, reason);
+        }
+
+        public boolean isValid() {
+            return state == ValidationState.VALID;
+        }
+    }
+
+    /** Evidence that is about to be sent to a model and its originating retrieval scope. */
+    record Revalidation(Scope scope, List<Evidence> evidence) {
+        public Revalidation {
+            if (scope == null) {
+                throw new IllegalArgumentException("Evidence revalidation requires its scope");
+            }
+            evidence = evidence == null ? List.of() : List.copyOf(evidence);
+        }
+
+        public static Revalidation empty(Scope scope) {
+            return new Revalidation(scope, List.of());
+        }
+    }
+
+    /**
+     * Locks the referenced materials, versions and files in stable UUID order inside the caller
+     * transaction before the session row is locked. Empty evidence is valid. Implementations that
+     * cannot lock fail closed with UNAVAILABLE instead of treating evidence as current.
+     */
+    default ValidationResult lockEvidenceInTx(Revalidation request) {
+        if (request == null) {
+            return ValidationResult.unavailable("Evidence revalidation is unavailable");
+        }
+        if (request.evidence().isEmpty()) {
+            return ValidationResult.valid();
+        }
+        return ValidationResult.unavailable("Evidence locking is unavailable");
+    }
+
+    /**
+     * Revalidates the exact evidence already locked by {@link #lockEvidenceInTx(Revalidation)}:
+     * current material version/file, active retrieval scope generation and snapshot identity.
+     */
+    default ValidationResult validateLockedEvidenceInTx(Revalidation request) {
+        if (request == null) {
+            return ValidationResult.unavailable("Evidence revalidation is unavailable");
+        }
+        if (request.evidence().isEmpty()) {
+            return ValidationResult.valid();
+        }
+        return ValidationResult.unavailable("Evidence validation is unavailable");
+    }
+
     /** A dependency or consistency failure that must not be treated as an empty result. */
     final class Unavailable extends RuntimeException {
         @java.io.Serial

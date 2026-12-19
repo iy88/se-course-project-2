@@ -229,7 +229,7 @@ class QaModelCallGatewayTest {
             try {
                 ProviderInvocation invocation = new ProviderInvocation(call.callId(), call.taskId(),
                         call.itemId(), call.answerVersionId(), call.provider(), call.model(), call.operation(),
-                        call.purpose(), NOW, call.deadline());
+                        call.purpose(), NOW, call.deadline(), () -> { });
                 invocations.add(invocation);
                 reply = callback.invoke(invocation);
             } catch (Exception failure) {

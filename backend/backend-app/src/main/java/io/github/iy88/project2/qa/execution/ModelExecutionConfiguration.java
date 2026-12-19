@@ -5,11 +5,12 @@ import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.llm.DashScopeGenerationProvider;
 import io.github.iy88.project2.model.JpaModelTaskStore;
 import io.github.iy88.project2.model.ModelAttemptStore;
+import io.github.iy88.project2.model.ModelProviderLimiter;
 import io.github.iy88.project2.model.ModelTaskService;
 import io.github.iy88.project2.model.ModelTaskStore;
 import io.github.iy88.project2.model.QaModelCallService;
 import io.github.iy88.project2.model.QaModelCalls;
-import io.github.iy88.project2.model.SlidingWindowModelProviderLimiter;
+import io.lettuce.core.api.StatefulRedisConnection;
 
 import jakarta.persistence.EntityManager;
 
@@ -42,13 +43,24 @@ class ModelExecutionConfiguration {
     }
 
     @Bean
-    QaModelCalls qaModelCalls(ModelAttemptStore attempts, ModelBudgetPort budget, Clock clock, Environment env,
-            ModelTaskService tasks) {
-        String group = env.getRequiredProperty("MODEL_QUOTA_GROUP");
-        var limiter = new SlidingWindowModelProviderLimiter(clock, group,
+    ModelProviderLimiter modelProviderLimiter(StatefulRedisConnection<String, String> redis,
+            Environment env) {
+        String namespace = env.getRequiredProperty("REDIS_NAMESPACE");
+        if (namespace.isBlank()) {
+            throw new IllegalArgumentException("REDIS_NAMESPACE must be configured");
+        }
+        return new RedisModelProviderLimiter(redis.sync(), namespace,
+                env.getRequiredProperty("MODEL_QUOTA_GROUP"),
                 env.getRequiredProperty("MODEL_REQUESTS_PER_MINUTE", Integer.class),
                 env.getRequiredProperty("MODEL_TOKENS_PER_MINUTE", Long.class),
-                env.getRequiredProperty("MODEL_MAX_INFLIGHT", Integer.class), timeout(env));
+                env.getRequiredProperty("MODEL_MAX_INFLIGHT", Integer.class),
+                env.getRequiredProperty("MODEL_CALL_TIMEOUT_MS", Long.class));
+    }
+
+    @Bean
+    QaModelCalls qaModelCalls(ModelAttemptStore attempts, ModelBudgetPort budget, Clock clock, Environment env,
+            ModelTaskService tasks, ModelProviderLimiter limiter) {
+        String group = env.getRequiredProperty("MODEL_QUOTA_GROUP");
         return new io.github.iy88.project2.model.TaskModelCalls(tasks,
                 new QaModelCallService(attempts, budget, limiter, group, clock, timeout(env)));
     }

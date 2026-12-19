@@ -11,7 +11,6 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -20,11 +19,6 @@ import java.util.UUID;
  * coordinates are written; media, prompts and provider payloads stay in their owning stores.
  */
 public final class GenerationOutbox {
-    private static final List<String> MODEL_ROUTES = List.of(
-            QaGenerationTopology.MODEL_QUERY_EMBEDDING,
-            QaGenerationTopology.MODEL_RERANK,
-            QaGenerationTopology.MODEL_GENERATE);
-
     private final RuntimeStateStore runtime;
     private final OutboxStore store;
     private final QaGenerationTopology topology;
@@ -56,25 +50,36 @@ public final class GenerationOutbox {
         String payloadRef = codec.encodeDeadline(new GenerationPayloads.Deadline(
                 generationId, deadline.toEpochMilli()));
         persist(QaGenerationTopology.QA_DEADLINE_TYPE, QaGenerationTopology.QA_DEADLINE,
-                generationId, 1, generationId, 1, payloadRef, deadline);
+                generationId, 1, deadlineId(generationId), 1, payloadRef, deadline);
     }
 
-    public void dispatchModelTaskInTx(String logicalRoute, UUID taskId, UUID itemId, UUID sourceId,
-            long sourceVersion, int dispatchNo, Instant availableAt) {
-        if (!MODEL_ROUTES.contains(logicalRoute)) {
-            throw new IllegalArgumentException("unknown model task route " + logicalRoute);
+    public void dispatchModelInTx(String route, GenerationPayloads.ModelTask task, Instant availableAt) {
+        Objects.requireNonNull(task, "task");
+        Objects.requireNonNull(availableAt, "availableAt");
+        if (route == null || !QaGenerationTopology.MODEL_TASK_ROUTES.contains(route)) {
+            throw new IllegalArgumentException("unknown model task route " + route);
         }
-        String payloadRef = codec.encodeModelTask(new GenerationPayloads.ModelTask(taskId, itemId, dispatchNo));
-        persist(QaGenerationTopology.MODEL_TASK_TYPE, logicalRoute, sourceId, sourceVersion,
-                taskId, dispatchNo, payloadRef, availableAt);
+        String payloadRef = codec.encodeModelTask(task);
+        persist(QaGenerationTopology.MODEL_TASK_TYPE, route, task.taskId(), task.dispatchNo(),
+                task.taskId(), task.dispatchNo(), payloadRef, availableAt);
     }
 
-    public void completeModelTaskInTx(UUID taskId, UUID businessRef, String state, String resultRef,
-            Instant availableAt) {
-        String payloadRef = codec.encodeModelCompleted(
-                new GenerationPayloads.ModelCompleted(taskId, businessRef, state, resultRef));
+    public void completeModelInTx(GenerationPayloads.ModelCompleted completed, Instant availableAt) {
+        Objects.requireNonNull(completed, "completed");
+        Objects.requireNonNull(availableAt, "availableAt");
+        String payloadRef = codec.encodeModelCompleted(completed);
         persist(QaGenerationTopology.MODEL_COMPLETED_TYPE, QaGenerationTopology.MODEL_COMPLETED_QA,
-                taskId, 1, businessRef, 1, payloadRef, availableAt);
+                completed.businessRef(), 1, completionId(completed.taskId()), 1, payloadRef, availableAt);
+    }
+
+    // Each task and its follow-up share an exchange and dispatch number. The outbox
+    // unique key excludes routingKey, so their identifiers must be distinct and stable.
+    public static UUID deadlineId(UUID generationId) {
+        return UUID.nameUUIDFromBytes(("qa.deadline:" + generationId).getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static UUID completionId(UUID taskId) {
+        return UUID.nameUUIDFromBytes(("model.completed.qa:" + taskId).getBytes(StandardCharsets.UTF_8));
     }
 
     private void persist(String sourceType, String logicalRoute, UUID sourceId, long sourceVersion,

@@ -38,7 +38,9 @@ public final class GenerationPayloads {
             Objects.requireNonNull(taskId, "taskId");
             Objects.requireNonNull(businessRef, "businessRef");
             requireText(state, "state");
-            requireText(resultRef, "resultRef");
+            if (resultRef != null && resultRef.isBlank()) {
+                throw new IllegalArgumentException("resultRef must not be blank");
+            }
         }
     }
 

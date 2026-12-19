@@ -8,7 +8,6 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 
 /**
  * Process-local sliding-window limiter with deterministic clock input for single-instance tests.
@@ -60,8 +59,14 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
         if (!quotaGroup.equals(request.quotaGroup())) {
             return new Denied(DenialReason.UNAVAILABLE, null);
         }
+        String permitRef = request.callId().toString();
+        Active existing = active.get(permitRef);
+        if (existing != null && existing.permit().expiresAt().isAfter(now)) {
+            return existing.permit();
+        }
         if (active.size() >= maxInFlight) {
-            Instant retryAt = active.values().stream().map(Active::expiresAt).min(Instant::compareTo).orElse(now);
+            Instant retryAt = active.values().stream().map(activePermit -> activePermit.permit().expiresAt())
+                    .min(Instant::compareTo).orElse(now);
             return new Denied(DenialReason.IN_FLIGHT, retryAt);
         }
         long usedTokens = window.stream().mapToLong(Entry::tokens).sum();
@@ -78,10 +83,20 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
         if (!sendBefore.isBefore(request.deadline())) {
             sendBefore = request.deadline();
         }
-        String ref = UUID.randomUUID().toString();
         window.addLast(new Entry(now, requested));
-        active.put(ref, new Active(expiresAt));
-        return new Permit(ref, quotaGroup, now, sendBefore, expiresAt);
+        var permit = Permit.of(request.callId(), quotaGroup, now, sendBefore, expiresAt);
+        active.put(permitRef, new Active(permit));
+        return permit;
+    }
+
+    @Override
+    public synchronized boolean verify(Permit permit, Instant now) {
+        if (permit == null || now == null || !quotaGroup.equals(permit.quotaGroup())) {
+            return false;
+        }
+        Active activePermit = active.get(permit.permitRef());
+        return activePermit != null && activePermit.permit().equals(permit)
+                && now.isBefore(permit.sendBefore()) && now.isBefore(permit.expiresAt());
     }
 
     @Override
@@ -100,10 +115,10 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
         while (!window.isEmpty() && !window.peekFirst().at().isAfter(cutoff)) {
             window.removeFirst();
         }
-        active.values().removeIf(entry -> !entry.expiresAt().isAfter(now));
+        active.values().removeIf(entry -> !entry.permit().expiresAt().isAfter(now));
     }
 
     private record Entry(Instant at, long tokens) { }
 
-    private record Active(Instant expiresAt) { }
+    private record Active(Permit permit) { }
 }

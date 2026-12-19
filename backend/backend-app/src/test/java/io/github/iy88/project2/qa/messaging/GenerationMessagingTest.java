@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -20,9 +21,11 @@ import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloadCodec;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
 import io.github.iy88.project2.qa.generation.GenerationWorker;
+import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
@@ -49,6 +52,7 @@ class GenerationMessagingTest {
     private final OutboxStore outbox = mock(OutboxStore.class);
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final GenerationWorker worker = mock(GenerationWorker.class);
+    private final ModelStageHandler modelHandler = mock(ModelStageHandler.class);
     private final QaGenerationTopology topology = new QaGenerationTopology(2);
     private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
     private final GenerationPayloadCodec payloads = new GenerationPayloadCodec();
@@ -142,6 +146,117 @@ class GenerationMessagingTest {
     }
 
     @Test
+    void consumesAllModelTaskRoutesAndDispatchesThemToTheStageHandler() {
+        GenerationMessaging messaging = messaging(null, modelHandler);
+        for (String route : QaGenerationTopology.MODEL_TASK_ROUTES) {
+            GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
+                    UUID.randomUUID(), UUID.randomUUID(), 2);
+
+            assertThat(messaging.processModel(route, received(modelEnvelope(route, task))))
+                    .isEqualTo(DeliveryDisposition.PROCESSED);
+            verify(modelHandler).processModel(route, task);
+        }
+    }
+
+    @Test
+    void consumesCompletedReceiptAndDeliversDuplicateReceiptsWithoutAckFailure() {
+        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
+                UUID.randomUUID(), UUID.randomUUID(), "SUCCEEDED", "result-1");
+        GenerationMessaging messaging = messaging(null, modelHandler);
+        ReceivedMessage first = received(completedEnvelope(completed));
+        ReceivedMessage duplicate = received(completedEnvelope(completed));
+
+        assertThat(messaging.processCompleted(first)).isEqualTo(DeliveryDisposition.PROCESSED);
+        assertThat(messaging.processCompleted(duplicate)).isEqualTo(DeliveryDisposition.PROCESSED);
+        verify(modelHandler, times(2)).processCompleted(completed);
+    }
+
+    @Test
+    void rejectsMalformedOrMismatchedModelAndCompletionEnvelopes() {
+        GenerationMessaging messaging = messaging(null, modelHandler);
+        GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
+                UUID.randomUUID(), UUID.randomUUID(), 1);
+        String route = QaGenerationTopology.MODEL_RERANK;
+        MessageEnvelope model = modelEnvelope(route, task);
+        MessageEnvelope wrongPayload = new MessageEnvelope(model.messageId(), EPOCH, MessageKind.TASK,
+                QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
+                QaGenerationTopology.MODEL_TASK_TYPE, task.taskId(), 1, task.taskId(),
+                QaGenerationTopology.TASK_EXCHANGE,
+                topology.taskRoutingKey(route, task.taskId()), 1,
+                payloads.encodeModelTask(new GenerationPayloads.ModelTask(
+                        UUID.randomUUID(), task.itemId(), 1)), null, null);
+        MessageEnvelope wrongRoute = new MessageEnvelope(model.messageId(), EPOCH, MessageKind.TASK,
+                QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
+                QaGenerationTopology.MODEL_TASK_TYPE, task.taskId(), 1, task.taskId(),
+                QaGenerationTopology.TASK_EXCHANGE,
+                topology.taskRoutingKey(QaGenerationTopology.MODEL_GENERATE, task.taskId()), 1,
+                payloads.encodeModelTask(task), null, null);
+        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
+                UUID.randomUUID(), UUID.randomUUID(), "FAILED", null);
+        MessageEnvelope completion = completedEnvelope(completed);
+        MessageEnvelope mismatchedCompletion = new MessageEnvelope(completion.messageId(), EPOCH,
+                MessageKind.TASK, QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
+                QaGenerationTopology.MODEL_COMPLETED_TYPE, UUID.randomUUID(), 1, completed.taskId(),
+                QaGenerationTopology.TASK_EXCHANGE, completion.routingKey(), 1, completion.payloadRef(),
+                null, null);
+
+        assertThat(messaging.processModel(QaGenerationTopology.QA_GENERATION, received(model)))
+                .isEqualTo(DeliveryDisposition.STALE);
+        assertThat(messaging.processModel(route, received(wrongPayload)))
+                .isEqualTo(DeliveryDisposition.STALE);
+        assertThat(messaging.processModel(route, received(wrongRoute)))
+                .isEqualTo(DeliveryDisposition.STALE);
+        assertThat(messaging.processCompleted(received(mismatchedCompletion)))
+                .isEqualTo(DeliveryDisposition.STALE);
+        assertThat(messaging.processCompleted(new ReceivedMessage(UUID.randomUUID(), false,
+                new byte[] {1, 2, 3}))).isEqualTo(DeliveryDisposition.STALE);
+        verifyNoInteractions(modelHandler);
+    }
+
+    @Test
+    void defersModelAndCompletionFailuresForBrokerRetry() {
+        String route = QaGenerationTopology.MODEL_GENERATE;
+        GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
+                UUID.randomUUID(), UUID.randomUUID(), 1);
+        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
+                UUID.randomUUID(), UUID.randomUUID(), "SUCCEEDED", "result-1");
+        doThrow(new IllegalStateException("transient")).when(modelHandler).processModel(route, task);
+        doThrow(new IllegalStateException("transient")).when(modelHandler).processCompleted(completed);
+        GenerationMessaging messaging = messaging(null, modelHandler);
+
+        assertThat(messaging.processModel(route, received(modelEnvelope(route, task))))
+                .isEqualTo(DeliveryDisposition.DEFERRED);
+        assertThat(messaging.processCompleted(received(completedEnvelope(completed))))
+                .isEqualTo(DeliveryDisposition.DEFERRED);
+    }
+
+    @Test
+    void defersModelDeliveriesWithoutAHandlerAndAppliesRuntimeGate() {
+        String route = QaGenerationTopology.MODEL_QUERY_EMBEDDING;
+        GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
+                UUID.randomUUID(), UUID.randomUUID(), 1);
+        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
+                UUID.randomUUID(), UUID.randomUUID(), "FAILED", null);
+        GenerationMessaging disabled = messaging(null, null);
+        assertThat(disabled.consumerEnabled()).isFalse();
+        assertThat(disabled.processModel(route, received(modelEnvelope(route, task))))
+                .isEqualTo(DeliveryDisposition.DEFERRED);
+        assertThat(disabled.processCompleted(received(completedEnvelope(completed))))
+                .isEqualTo(DeliveryDisposition.DEFERRED);
+
+        GenerationMessaging messaging = messaging(null, modelHandler);
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.FENCED, EPOCH, "v1")));
+        assertThat(messaging.processModel(route, received(modelEnvelope(route, task))))
+                .isEqualTo(DeliveryDisposition.DEFERRED);
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, UUID.randomUUID(), "v1")));
+        assertThat(messaging.processCompleted(received(completedEnvelope(completed))))
+                .isEqualTo(DeliveryDisposition.STALE);
+        verifyNoInteractions(modelHandler);
+    }
+
+    @Test
     void recoversOverdueGenerationsWithinConfiguredLimit() {
         when(worker.scanTimeouts(10)).thenReturn(2);
         GenerationMessaging messaging = messaging(worker);
@@ -179,7 +294,7 @@ class GenerationMessagingTest {
     void configurationRequiresRabbitBrokerConfiguration() {
         var configuration = new GenerationMessagingConfiguration();
         assertThatThrownBy(() -> configuration.generationMessaging(outbox, runtime, topology, CLOCK,
-                new MockEnvironment(), mock(DataSource.class), workers(worker)))
+                new MockEnvironment(), mock(DataSource.class), provider(worker), provider(null)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("RABBITMQ_HOST");
     }
@@ -189,26 +304,34 @@ class GenerationMessagingTest {
         var configuration = new GenerationMessagingConfiguration();
         var environment = rabbitEnvironment();
         GenerationMessaging withWorker = configuration.generationMessaging(outbox, runtime, topology,
-                CLOCK, environment, mock(DataSource.class), workers(worker));
+                CLOCK, environment, mock(DataSource.class), provider(worker), provider(null));
         GenerationMessaging withoutWorker = configuration.generationMessaging(outbox, runtime, topology,
-                CLOCK, environment, mock(DataSource.class), workers(null));
+                CLOCK, environment, mock(DataSource.class), provider(null), provider(null));
+        GenerationMessaging withModelHandler = configuration.generationMessaging(outbox, runtime, topology,
+                CLOCK, environment, mock(DataSource.class), provider(null), provider(modelHandler));
 
         assertThat(withWorker.consumerEnabled()).isTrue();
         assertThat(withoutWorker.consumerEnabled()).isFalse();
+        assertThat(withModelHandler.consumerEnabled()).isTrue();
         withWorker.close();
         withoutWorker.close();
+        withModelHandler.close();
     }
 
     private GenerationMessaging messaging(GenerationWorker generationWorker) {
+        return messaging(generationWorker, null);
+    }
+
+    private GenerationMessaging messaging(GenerationWorker generationWorker, ModelStageHandler handler) {
         return new GenerationMessaging(outbox, runtime, topology, CLOCK, mock(CachingConnectionFactory.class),
                 mock(CachingConnectionFactory.class), Duration.ofSeconds(3),
-                new GenerationMessaging.Limits(20, 1, 1, 10), mock(DataSource.class), generationWorker);
+                new GenerationMessaging.Limits(20, 1, 1, 10), mock(DataSource.class), generationWorker, handler);
     }
 
     @SuppressWarnings("unchecked")
-    private static ObjectProvider<GenerationWorker> workers(GenerationWorker worker) {
-        ObjectProvider<GenerationWorker> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(worker);
+    private static <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
         return provider;
     }
 
@@ -227,9 +350,28 @@ class GenerationMessagingTest {
         String payload = payloads.encodeDeadline(new GenerationPayloads.Deadline(generationId, deadlineEpochMs));
         return new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK,
                 QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
-                QaGenerationTopology.QA_DEADLINE_TYPE, generationId, 1, generationId,
+                QaGenerationTopology.QA_DEADLINE_TYPE, generationId, 1, GenerationOutbox.deadlineId(generationId),
                 QaGenerationTopology.TASK_EXCHANGE,
                 topology.taskRoutingKey(QaGenerationTopology.QA_DEADLINE, generationId),
+                1, payload, null, null);
+    }
+
+    private MessageEnvelope modelEnvelope(String route, GenerationPayloads.ModelTask task) {
+        String payload = payloads.encodeModelTask(task);
+        return new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK,
+                QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
+                QaGenerationTopology.MODEL_TASK_TYPE, task.taskId(), task.dispatchNo(), task.taskId(),
+                QaGenerationTopology.TASK_EXCHANGE, topology.taskRoutingKey(route, task.taskId()),
+                task.dispatchNo(), payload, null, null);
+    }
+
+    private MessageEnvelope completedEnvelope(GenerationPayloads.ModelCompleted completed) {
+        String payload = payloads.encodeModelCompleted(completed);
+        return new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK,
+                QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
+                QaGenerationTopology.MODEL_COMPLETED_TYPE, completed.businessRef(), 1, GenerationOutbox.completionId(completed.taskId()),
+                QaGenerationTopology.TASK_EXCHANGE,
+                topology.taskRoutingKey(QaGenerationTopology.MODEL_COMPLETED_QA, completed.businessRef()),
                 1, payload, null, null);
     }
 

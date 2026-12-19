@@ -27,6 +27,12 @@ public final class QaGenerationTopology {
     public static final String MODEL_COMPLETED_QA = "model.completed.qa";
     public static final String QUESTION_ACCEPTED_STATISTICS = "qa.question-accepted.statistics";
 
+    public static final List<String> MODEL_TASK_ROUTES = List.of(
+            MODEL_QUERY_EMBEDDING, MODEL_RERANK, MODEL_GENERATE);
+    public static final List<String> TASK_ROUTES = List.of(
+            QA_GENERATION, QA_DEADLINE, MODEL_QUERY_EMBEDDING, MODEL_RERANK, MODEL_GENERATE,
+            MODEL_COMPLETED_QA);
+
     public static final String QA_GENERATION_TYPE = "qa_generation";
     public static final String QA_DEADLINE_TYPE = "qa_deadline";
     public static final String MODEL_TASK_TYPE = "qa_model_task";
@@ -97,8 +103,7 @@ public final class QaGenerationTopology {
 
     public List<OutboxRoute> ownedTaskRoutes() {
         List<OutboxRoute> routes = new ArrayList<>();
-        for (String logicalRoute : List.of(QA_GENERATION, QA_DEADLINE, MODEL_QUERY_EMBEDDING,
-                MODEL_RERANK, MODEL_GENERATE, MODEL_COMPLETED_QA)) {
+        for (String logicalRoute : TASK_ROUTES) {
             routes.addAll(taskRoutes(logicalRoute));
         }
         return List.copyOf(routes);
@@ -119,8 +124,7 @@ public final class QaGenerationTopology {
 
     public List<Binding> taskBindings() {
         List<Binding> bindings = new ArrayList<>();
-        for (String logicalRoute : List.of(QA_GENERATION, QA_DEADLINE, MODEL_QUERY_EMBEDDING,
-                MODEL_RERANK, MODEL_GENERATE, MODEL_COMPLETED_QA)) {
+        for (String logicalRoute : TASK_ROUTES) {
             for (int shard = 0; shard < shardCount; shard++) {
                 bindings.add(new Binding(TASK_EXCHANGE, taskQueue(logicalRoute, shard),
                         logicalRoute + "." + shard));

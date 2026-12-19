@@ -43,23 +43,35 @@ public final class ModelTaskService {
         if (existing.isPresent()) {
             return sameOrConflict(existing.get(), request);
         }
-        UUID id = UUID.randomUUID();
-        Instant now = clock.instant();
-        List<ModelTask.Item> items = new java.util.ArrayList<>();
-        for (int index = 0; index < request.items().size(); index++) {
-            items.add(new ModelTask.Item(UUID.randomUUID(), id, index, request.items().get(index).inputRef(),
-                    ModelTask.ItemState.QUEUED, 0, null, null));
-        }
-        ModelTask task = new ModelTask(id, request.caller(), request.requestId(), request.businessRef(),
-                request.operation(), request.stage() == null || request.stage().isBlank() ? "DEFAULT"
-                        : request.stage(), request.provider(), request.model(), ModelTask.State.QUEUED,
-                request.deadline(), 0L, 0L, null, null, now, null, request.payloadHash(), items);
+        ModelTask task = newTask(request);
         if (!store.insert(task)) {
             ModelTask raced = store.findByCallerRequest(request.caller(), request.requestId())
                     .orElseThrow(() -> new IllegalStateException("Model task acceptance disappeared"));
             return sameOrConflict(raced, request);
         }
         return task;
+    }
+
+    private ModelTask newTask(NewTask request) {
+        UUID id = UUID.randomUUID();
+        Instant now = clock.instant();
+        return new ModelTask(id, request.caller(), request.requestId(), request.businessRef(),
+                request.operation(), stageOrDefault(request.stage()), request.provider(), request.model(),
+                ModelTask.State.QUEUED, request.deadline(), 0L, 0L, null, null, now, null,
+                request.payloadHash(), newItems(id, request.items()));
+    }
+
+    private static List<ModelTask.Item> newItems(UUID taskId, List<NewItem> requested) {
+        List<ModelTask.Item> items = new java.util.ArrayList<>();
+        for (int index = 0; index < requested.size(); index++) {
+            items.add(new ModelTask.Item(UUID.randomUUID(), taskId, index, requested.get(index).inputRef(),
+                    ModelTask.ItemState.QUEUED, 0, null, null));
+        }
+        return items;
+    }
+
+    private static String stageOrDefault(String stage) {
+        return stage == null || stage.isBlank() ? "DEFAULT" : stage;
     }
 
     private static ModelTask sameOrConflict(ModelTask existing, NewTask request) {

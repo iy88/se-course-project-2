@@ -54,7 +54,11 @@ public interface QaModelCalls {
 
     record ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
             String model, ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, Instant sentAt,
-            Instant sendBefore) { }
+            Instant sendBefore, Runnable sendGuard) {
+        public void verifySendWindow() {
+            sendGuard.run();
+        }
+    }
 
     @FunctionalInterface
     interface ProviderCallback {

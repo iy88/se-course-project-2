@@ -30,5 +30,20 @@ class QaGenerationTopologyTest {
         assertThat(topology.ownedEventRoutes()).hasSize(8);
         assertThat(topology.taskBindings()).hasSize(6 * 8);
         assertThat(topology.eventBindings()).hasSize(8);
+        assertThat(QaGenerationTopology.MODEL_TASK_ROUTES).containsExactly(
+                QaGenerationTopology.MODEL_QUERY_EMBEDDING,
+                QaGenerationTopology.MODEL_RERANK,
+                QaGenerationTopology.MODEL_GENERATE);
+        assertThat(QaGenerationTopology.TASK_ROUTES).contains(
+                QaGenerationTopology.QA_GENERATION,
+                QaGenerationTopology.QA_DEADLINE,
+                QaGenerationTopology.MODEL_COMPLETED_QA);
+        assertThat(topology.taskRoutes(QaGenerationTopology.MODEL_COMPLETED_QA))
+                .anySatisfy(route -> assertThat(route.routingKey()).isEqualTo("model.completed.qa.7"));
+        assertThat(topology.taskBindings())
+                .anySatisfy(binding -> {
+                    assertThat(binding.queue()).isEqualTo("project2.task.model.generate.3");
+                    assertThat(binding.routingKey()).isEqualTo("model.generate.3");
+                });
     }
 }

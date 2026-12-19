@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
@@ -40,6 +41,7 @@ class EvidenceSearchServiceTest {
     private static final String SCOPE = "scope-m";
     private CoursePorts courses;
     private MaterialPorts materials;
+    private MaterialPorts.CourseActivation activations;
     private SearchProjection projection;
     private GenerationReader generations;
     private ActiveScopeReader scopes;
@@ -55,7 +57,8 @@ class EvidenceSearchServiceTest {
     @BeforeEach
     void setUp() {
         courses = mock(CoursePorts.class);
-        materials = mock(MaterialPorts.class);
+        materials = mock(MaterialPorts.class, withSettings().extraInterfaces(MaterialPorts.CourseActivation.class));
+        activations = (MaterialPorts.CourseActivation) materials;
         projection = mock(SearchProjection.class);
         generations = mock(GenerationReader.class);
         snapshots = mock(EvidenceSnapshotStore.class);
@@ -67,6 +70,9 @@ class EvidenceSearchServiceTest {
                                 new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL)),
                         List.of(), List.of()));
         when(materials.activeProjection(List.of(MATERIAL))).thenReturn(List.of(activeMaterial));
+        when(activations.lockAndValidate(any())).thenReturn(Optional.of(List.of(
+                new MaterialPorts.ActivationEvidence(
+                        new MaterialPorts.ActivationTarget(MATERIAL, null, null), activeMaterial, FILE))));
         when(generations.active()).thenReturn(Optional.of(new IndexGeneration(GENERATION, "embed-model", 3,
                 "idx", "ACTIVE")));
         scopes = new ActiveScopeReader() {
@@ -198,6 +204,112 @@ class EvidenceSearchServiceTest {
         assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
                 new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10)))
                 .isInstanceOf(EvidenceSearchPort.Unavailable.class);
+    }
+
+    @Test
+    void revalidatesExactEvidenceVersionFileScopeAndSnapshot() {
+        EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator("p=3", 0, 8);
+        EvidenceSearchPort.Evidence evidence = evidence(locator, "chunk-1", "PG 正文一");
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenReturn(Optional.of(new EvidenceSnapshotStore.Row(MATERIAL, VERSION, FILE, 3L,
+                        "chunk-1", "快照标题", "PG 正文一", locator, List.of())));
+        EvidenceSearchPort.Revalidation request = new EvidenceSearchPort.Revalidation(
+                EvidenceSearchPort.Scope.all(), List.of(evidence));
+
+        assertThat(service.lockEvidenceInTx(request).state())
+                .isEqualTo(EvidenceSearchPort.ValidationState.VALID);
+        assertThat(service.validateLockedEvidenceInTx(request).state())
+                .isEqualTo(EvidenceSearchPort.ValidationState.VALID);
+    }
+
+    @Test
+    void rejectsEvidenceWhenMaterialVersionIsReplacedDuringOutboundRevalidation() {
+        UUID replacementVersion = UUID.randomUUID();
+        UUID replacementFile = UUID.randomUUID();
+        when(activations.lockAndValidate(any())).thenReturn(Optional.of(List.of(
+                new MaterialPorts.ActivationEvidence(
+                        new MaterialPorts.ActivationTarget(MATERIAL, null, null),
+                        new MaterialPorts.ActiveMaterial(MATERIAL, replacementVersion, 3L, 2L,
+                                "fingerprint", "资料标题"), replacementFile))));
+        EvidenceSearchPort.Evidence evidence = evidence(
+                new EvidenceSearchPort.Locator("p=3", 0, 8), "chunk-1", "PG 正文一");
+
+        EvidenceSearchPort.ValidationResult result = service.lockEvidenceInTx(
+                new EvidenceSearchPort.Revalidation(EvidenceSearchPort.Scope.all(), List.of(evidence)));
+
+        assertThat(result.state()).isEqualTo(EvidenceSearchPort.ValidationState.INVALID);
+    }
+
+    @Test
+    void rejectsEvidenceWhenScopeGenerationOrSnapshotChanged() {
+        EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator("p=3", 0, 8);
+        EvidenceSearchPort.Evidence evidence = evidence(locator, "chunk-1", "PG 正文一");
+        EvidenceSearchPort.Revalidation request = new EvidenceSearchPort.Revalidation(
+                EvidenceSearchPort.Scope.all(), List.of(evidence));
+        when(generations.active()).thenReturn(Optional.of(new IndexGeneration("gen-2", "embed-model", 3,
+                "idx-2", "ACTIVE")));
+        assertThat(service.validateLockedEvidenceInTx(request).state())
+                .isEqualTo(EvidenceSearchPort.ValidationState.INVALID);
+
+        when(generations.active()).thenReturn(Optional.of(new IndexGeneration(GENERATION, "embed-model", 3,
+                "idx", "ACTIVE")));
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenReturn(Optional.of(new EvidenceSnapshotStore.Row(MATERIAL, VERSION, UUID.randomUUID(),
+                        3L, "chunk-1", "快照标题", "PG 正文一", locator, List.of())));
+        assertThat(service.validateLockedEvidenceInTx(request).state())
+                .isEqualTo(EvidenceSearchPort.ValidationState.INVALID);
+    }
+
+    @Test
+    void unknownOutboundEvidenceDependenciesFailClosedAsUnavailable() {
+        EvidenceSearchPort.Evidence evidence = evidence(
+                new EvidenceSearchPort.Locator("p=3", 0, 8), "chunk-1", "PG 正文一");
+        EvidenceSearchPort.Revalidation request = new EvidenceSearchPort.Revalidation(
+                EvidenceSearchPort.Scope.all(), List.of(evidence));
+        when(activations.lockAndValidate(any())).thenThrow(new IllegalStateException("material db down"));
+        assertThat(service.lockEvidenceInTx(request).state())
+                .isEqualTo(EvidenceSearchPort.ValidationState.UNAVAILABLE);
+
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenThrow(new IllegalStateException("snapshot db down"));
+        assertThat(service.validateLockedEvidenceInTx(request).state())
+                .isEqualTo(EvidenceSearchPort.ValidationState.UNAVAILABLE);
+    }
+
+    @Test
+    void rejectsEvidenceWhenFileOrSentMediaRelationChanged() {
+        UUID replacementFile = UUID.randomUUID();
+        when(activations.lockAndValidate(any())).thenReturn(Optional.of(List.of(
+                new MaterialPorts.ActivationEvidence(
+                        new MaterialPorts.ActivationTarget(MATERIAL, null, null), activeMaterial,
+                        replacementFile))));
+        EvidenceSearchPort.Evidence evidence = evidence(
+                new EvidenceSearchPort.Locator("p=3", 0, 8), "chunk-1", "PG 正文一");
+        assertThat(service.lockEvidenceInTx(new EvidenceSearchPort.Revalidation(
+                EvidenceSearchPort.Scope.all(), List.of(evidence))).state())
+                .isEqualTo(EvidenceSearchPort.ValidationState.INVALID);
+
+        when(activations.lockAndValidate(any())).thenReturn(Optional.of(List.of(
+                new MaterialPorts.ActivationEvidence(
+                        new MaterialPorts.ActivationTarget(MATERIAL, null, null), activeMaterial, FILE))));
+        UUID imageId = UUID.randomUUID();
+        EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator("p=3", 0, 8);
+        EvidenceSearchPort.Evidence withMedia = new EvidenceSearchPort.Evidence(
+                SCOPE + ":chunk-1", MATERIAL, VERSION, FILE, "chunk-1", SCOPE, GENERATION, 2L, 3L,
+                locator, "PG 正文一", List.of(new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE,
+                        imageId, "image/png", locator)), 1, "快照标题");
+        when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
+                .thenReturn(Optional.of(new EvidenceSnapshotStore.Row(MATERIAL, VERSION, FILE, 3L,
+                        "chunk-1", "快照标题", "PG 正文一", locator, List.of())));
+        assertThat(service.validateLockedEvidenceInTx(new EvidenceSearchPort.Revalidation(
+                EvidenceSearchPort.Scope.all(), List.of(withMedia))).state())
+                .isEqualTo(EvidenceSearchPort.ValidationState.INVALID);
+    }
+
+    private static EvidenceSearchPort.Evidence evidence(EvidenceSearchPort.Locator locator,
+            String chunkKey, String text) {
+        return new EvidenceSearchPort.Evidence(SCOPE + ":" + chunkKey, MATERIAL, VERSION, FILE,
+                chunkKey, SCOPE, GENERATION, 2L, 3L, locator, text, List.of(), 1, "快照标题");
     }
 
     private static SearchProjection.Hit hit(String documentId, String chunkId, String body, double score) {

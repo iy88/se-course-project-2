@@ -78,12 +78,13 @@ public final class RagPipeline {
             if (limits == null || budget == null) {
                 throw new IllegalArgumentException("Model limits and a RAG budget are required");
             }
-            retrievalQueries = retrievalQueries == null ? List.of() : List.copyOf(retrievalQueries);
+            retrievalQueries = retrievalQueries == null ? List.of() : new ArrayList<>(retrievalQueries);
             for (String query : retrievalQueries) {
                 if (query == null || query.isBlank()) {
                     throw new IllegalArgumentException("Retrieval queries must not be blank");
                 }
             }
+            retrievalQueries = List.copyOf(retrievalQueries);
         }
 
         public Request(UUID sessionId, String systemPrompt, ModelLimits limits) {
@@ -114,6 +115,11 @@ public final class RagPipeline {
         List<RerankScore> rerank(String query, List<RerankCandidate> candidates);
     }
 
+    @FunctionalInterface
+    public interface EvidenceGate {
+        void beforeRerank(EvidenceSearchPort.Revalidation evidence);
+    }
+
     public record Outcome(List<RagMessage> messages, List<RagEvidence> evidence,
             List<QaMediaPort.InlineMedia> images, List<QaMediaPort.MissingMedia> missingMedia,
             QaViews.ContextUsage contextUsage, boolean generalKnowledgeOnly) {
@@ -130,18 +136,26 @@ public final class RagPipeline {
 
     public Outcome prepare(QaPorts.FrozenPath path, Request request, QueryEmbedder queryEmbedder,
             Reranker reranker) {
+        return prepare(path, request, queryEmbedder, reranker, evidence -> { });
+    }
+
+    public Outcome prepare(QaPorts.FrozenPath path, Request request, QueryEmbedder queryEmbedder,
+            Reranker reranker, EvidenceGate rerankGate) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(queryEmbedder, "queryEmbedder");
         Objects.requireNonNull(reranker, "reranker");
+        Objects.requireNonNull(rerankGate, "rerankGate");
         SplitPath split = splitPath(path);
         EvidenceSearchPort.Scope scope = scopeFor(path.origin());
         String question = split.current().text() == null ? "" : split.current().text();
         List<String> queries = !request.retrievalQueries().isEmpty()
                 ? request.retrievalQueries()
                 : question.isBlank() ? List.of() : List.of(question);
-        List<EvidenceSearchPort.Evidence> found = retrieve(queries, scope, request, queryEmbedder);
+        List<EvidenceSearchPort.Evidence> found = retrieve(evidenceSearch, queries, scope,
+                request, queryEmbedder);
         List<EvidenceSearchPort.Evidence> ranked = found.isEmpty()
-                ? List.of() : rerank(question.isBlank() ? queries.getFirst() : question, found, reranker);
+                ? List.of() : rerank(question.isBlank() ? queries.getFirst() : question, found,
+                        reranker, scope, rerankGate);
         List<RagEvidence> selected = selectEvidence(ranked, request.budget());
         MediaResult media = prepareMedia(path, request, split.current(), selected);
         List<RagEvidence> sentEvidence = withSentMediaRefs(selected, media.images());
@@ -164,6 +178,24 @@ public final class RagPipeline {
                 sentEvidence.isEmpty());
     }
 
+    /** Builds the exact evidence revalidation request for the model generation request. */
+    public EvidenceSearchPort.Revalidation generationRevalidation(QaPorts.FrozenPath path,
+            List<RagEvidence> evidence) {
+        Objects.requireNonNull(evidence, "evidence");
+        return new EvidenceSearchPort.Revalidation(scopeFor(path.origin()),
+                evidence.stream().map(RagPipeline::toRevalidationEvidence).toList());
+    }
+
+    public EvidenceSearchPort.ValidationResult lockEvidenceInTx(
+            EvidenceSearchPort.Revalidation request) {
+        return evidenceSearch.lockEvidenceInTx(request);
+    }
+
+    public EvidenceSearchPort.ValidationResult validateLockedEvidenceInTx(
+            EvidenceSearchPort.Revalidation request) {
+        return evidenceSearch.validateLockedEvidenceInTx(request);
+    }
+
     public QaViews.ContextUsage currentPathUsage(QaPorts.FrozenPath path, String systemPrompt,
             ModelLimits limits) {
         return meter.measureCurrentPath(path, systemPrompt, limits);
@@ -173,7 +205,8 @@ public final class RagPipeline {
         return meter.enforce(messages, limits);
     }
 
-    private List<EvidenceSearchPort.Evidence> retrieve(List<String> queries,
+    private static List<EvidenceSearchPort.Evidence> retrieve(EvidenceSearchPort evidenceSearch,
+            List<String> queries,
             EvidenceSearchPort.Scope scope, Request request, QueryEmbedder embedder) {
         if (queries.isEmpty()) {
             return List.of();
@@ -229,11 +262,10 @@ public final class RagPipeline {
     }
 
     private static List<EvidenceSearchPort.Evidence> rerank(String question,
-            List<EvidenceSearchPort.Evidence> candidates, Reranker reranker) {
-        List<RerankCandidate> request = candidates.stream()
-                .map(evidence -> new RerankCandidate(evidence.evidenceId(), evidence.title(),
-                        evidence.text()))
-                .toList();
+            List<EvidenceSearchPort.Evidence> candidates, Reranker reranker,
+            EvidenceSearchPort.Scope scope, EvidenceGate gate) {
+        List<RerankCandidate> request = candidatesForRerank(candidates);
+        gate.beforeRerank(revalidationForRerank(scope, candidates));
         List<RerankScore> scores;
         try {
             scores = reranker.rerank(question, request);
@@ -265,6 +297,50 @@ public final class RagPipeline {
                         entry.getValue()).reversed().thenComparing(Map.Entry::getKey))
                 .map(entry -> byId.get(entry.getKey()))
                 .toList();
+    }
+
+    public static String currentQuestion(QaPorts.FrozenPath path) {
+        String text = splitPath(path).current().text();
+        return text == null ? "" : text;
+    }
+
+    public static List<RerankCandidate> candidatesForRerank(List<EvidenceSearchPort.Evidence> candidates) {
+        return candidates.stream()
+                .map(evidence -> new RerankCandidate(evidence.evidenceId(), evidence.title(),
+                        evidence.text()))
+                .toList();
+    }
+
+    public static EvidenceSearchPort.Revalidation retrieveForRerank(EvidenceSearchPort search,
+            QaPorts.FrozenPath path, Request request, float[] vector) {
+        String question = currentQuestion(path);
+        var scope = scopeFor(path.origin());
+        var found = retrieve(search, question.isBlank() ? List.of() : List.of(question), scope,
+                request, ignored -> vector);
+        return revalidationForRerank(scope, found);
+    }
+
+    private static EvidenceSearchPort.Revalidation revalidationForRerank(
+            EvidenceSearchPort.Scope scope, List<EvidenceSearchPort.Evidence> candidates) {
+        List<EvidenceSearchPort.Evidence> sent = new ArrayList<>(candidates.size());
+        for (EvidenceSearchPort.Evidence evidence : candidates) {
+            sent.add(new EvidenceSearchPort.Evidence(evidence.evidenceId(), evidence.materialId(),
+                    evidence.materialVersionId(), evidence.materialFileId(), evidence.chunkKey(),
+                    evidence.scopeKey(), evidence.modelGeneration(), evidence.publicationEpoch(),
+                    evidence.sourceRevision(), evidence.locator(), evidence.text(), List.of(),
+                    evidence.rank(), evidence.title()));
+        }
+        return new EvidenceSearchPort.Revalidation(scope, sent);
+    }
+
+    private static EvidenceSearchPort.Evidence toRevalidationEvidence(RagEvidence evidence) {
+        QaPorts.Locator locator = evidence.locator();
+        return new EvidenceSearchPort.Evidence(evidence.evidenceId(), evidence.materialId(),
+                evidence.materialVersionId(), evidence.materialFileId(), evidence.chunkKey(),
+                evidence.scopeKey(), evidence.modelGeneration(), evidence.publicationEpoch(),
+                evidence.sourceRevision(), new EvidenceSearchPort.Locator(locator.unitRef(),
+                        locator.start(), locator.end()), evidence.text(), evidence.mediaRefs(),
+                evidence.rank(), evidence.title());
     }
 
     private List<RagEvidence> selectEvidence(List<EvidenceSearchPort.Evidence> ranked, Budget budget) {
@@ -435,9 +511,7 @@ public final class RagPipeline {
                 addRef(refs, seen, ref);
             }
         }
-        if (evidence.mediaRefs().isEmpty()) {
-            addSentImageRefs(evidence, sentImages, refs, seen);
-        }
+        addSentImageRefs(evidence, sentImages, refs, seen);
         return new RagEvidence(evidence.evidenceId(), evidence.materialId(),
                 evidence.materialVersionId(), evidence.materialFileId(), evidence.chunkKey(),
                 evidence.scopeKey(), evidence.modelGeneration(), evidence.publicationEpoch(),

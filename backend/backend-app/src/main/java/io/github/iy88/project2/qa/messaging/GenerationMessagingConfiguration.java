@@ -3,6 +3,7 @@ package io.github.iy88.project2.qa.messaging;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.qa.generation.GenerationWorker;
+import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 
 import java.time.Clock;
@@ -20,7 +21,7 @@ class GenerationMessagingConfiguration {
     @Bean(destroyMethod = "close")
     GenerationMessaging generationMessaging(OutboxStore outbox, RuntimeStateStore runtime,
             QaGenerationTopology topology, Clock clock, Environment environment, DataSource dataSource,
-            ObjectProvider<GenerationWorker> workers) {
+            ObjectProvider<GenerationWorker> workers, ObjectProvider<ModelStageHandler> modelHandlers) {
         var publish = rabbit(environment, "RABBITMQ_PUBLISHER");
         publish.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
         publish.setPublisherReturns(true);
@@ -32,7 +33,8 @@ class GenerationMessagingConfiguration {
                 environment.getProperty("QA_GENERATION_MQ_CONSUMER_PREFETCH", Integer.class, 1),
                 environment.getProperty("QA_GENERATION_RECOVERY_SCAN_LIMIT", Integer.class, 100));
         return new GenerationMessaging(outbox, runtime, topology, clock, publish, consume,
-                Duration.ofMillis(confirmTimeout), limits, dataSource, workers.getIfAvailable());
+                Duration.ofMillis(confirmTimeout), limits, dataSource, workers.getIfAvailable(),
+                modelHandlers.getIfAvailable());
     }
 
     private static CachingConnectionFactory rabbit(Environment environment, String role) {

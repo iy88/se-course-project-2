@@ -6,6 +6,7 @@ import io.github.iy88.project2.qa.QaViews;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
@@ -139,49 +140,67 @@ public final class SseSession implements AutoCloseable {
                 return;
             }
             long now = clock.millis();
-            if (now >= nextLeaseRenewalAt) {
-                if (!renewLeaseLocked()) {
-                    failClosedLocked();
-                    return;
-                }
-                nextLeaseRenewalAt = now + settings.leaseRenewalInterval().toMillis();
+            if (!renewLeaseIfDueLocked(now)) {
+                failClosedLocked();
+                return;
             }
-            boolean due = dirty
-                    || now - lastCatchupAt >= settings.fallbackCatchupInterval().toMillis();
-            if (!due) {
+            if (!catchupDue(now)) {
                 return;
             }
             dirty = false;
-            if (!validateAccessLocked()) {
-                failClosedLocked();
-                return;
+            catchUpLocked(now);
+        }
+    }
+
+    private boolean renewLeaseIfDueLocked(long now) {
+        if (now < nextLeaseRenewalAt) {
+            return true;
+        }
+        if (!renewLeaseLocked()) {
+            return false;
+        }
+        nextLeaseRenewalAt = now + settings.leaseRenewalInterval().toMillis();
+        return true;
+    }
+
+    private boolean catchupDue(long now) {
+        return dirty || now - lastCatchupAt >= settings.fallbackCatchupInterval().toMillis();
+    }
+
+    private void catchUpLocked(long now) {
+        if (!validateAccessLocked()) {
+            failClosedLocked();
+            return;
+        }
+        lastCatchupAt = now;
+        StreamReader.Result result;
+        try {
+            result = stream.readAfter(sessionId, cursorSeq, settings.catchupLimit(),
+                    stamp.deleteRevision());
+        } catch (RuntimeException failure) {
+            failClosedLocked();
+            return;
+        }
+        if (result.gap() || gaps(result.events(), cursorSeq)) {
+            resnapshotLocked(now);
+            return;
+        }
+        appendEventsLocked(result.events(), now);
+    }
+
+    private void appendEventsLocked(List<StreamEvent> events, long now) {
+        for (StreamEvent event : events) {
+            if (event.seq() <= cursorSeq) {
+                continue;
             }
-            lastCatchupAt = now;
-            StreamReader.Result result;
-            try {
-                result = stream.readAfter(sessionId, cursorSeq, settings.catchupLimit(),
-                        stamp.deleteRevision());
-            } catch (RuntimeException failure) {
-                failClosedLocked();
-                return;
-            }
-            if (result.gap() || gaps(result.events(), cursorSeq)) {
+            if (event.seq() != cursorSeq + 1) {
                 resnapshotLocked(now);
                 return;
             }
-            for (StreamEvent event : result.events()) {
-                if (event.seq() <= cursorSeq) {
-                    continue;
-                }
-                if (event.seq() != cursorSeq + 1) {
-                    resnapshotLocked(now);
-                    return;
-                }
-                if (!enqueueLocked(SseFrame.event(event))) {
-                    return;
-                }
-                cursorSeq = event.seq();
+            if (!enqueueLocked(SseFrame.event(event))) {
+                return;
             }
+            cursorSeq = event.seq();
         }
     }
 
@@ -247,31 +266,42 @@ public final class SseSession implements AutoCloseable {
                     return null;
                 }
                 if (pending.isEmpty()) {
-                    if (closed) {
-                        completeTransportLocked(null);
-                        return null;
-                    }
-                    long now = clock.millis();
-                    if (now - lastHeartbeatAt >= settings.heartbeat().toMillis()) {
-                        lastHeartbeatAt = now;
-                        return SseFrame.heartbeat();
-                    }
-                    return null;
+                    return idleFrameLocked();
                 }
-                SseFrame head = pending.peek();
-                if (head.carriesPrivateData()) {
-                    if (!validateAccessLocked() || !renewLeaseLocked()) {
-                        failClosedLocked();
-                        continue;
-                    }
-                    nextLeaseRenewalAt = clock.millis() + settings.leaseRenewalInterval().toMillis();
+                SseFrame frame = pollNextFrameLocked();
+                if (frame != null) {
+                    return frame;
                 }
-                SseFrame frame = pending.poll();
-                pendingBytes = Math.max(0, pendingBytes - frame.byteSize());
-                lastHeartbeatAt = clock.millis();
-                return frame;
             }
         }
+    }
+
+    private SseFrame idleFrameLocked() {
+        if (closed) {
+            completeTransportLocked(null);
+            return null;
+        }
+        long now = clock.millis();
+        if (now - lastHeartbeatAt >= settings.heartbeat().toMillis()) {
+            lastHeartbeatAt = now;
+            return SseFrame.heartbeat();
+        }
+        return null;
+    }
+
+    private SseFrame pollNextFrameLocked() {
+        SseFrame head = pending.peek();
+        if (head.carriesPrivateData()) {
+            if (!validateAccessLocked() || !renewLeaseLocked()) {
+                failClosedLocked();
+                return null;
+            }
+            nextLeaseRenewalAt = clock.millis() + settings.leaseRenewalInterval().toMillis();
+        }
+        SseFrame frame = pending.poll();
+        pendingBytes = Math.max(0, pendingBytes - frame.byteSize());
+        lastHeartbeatAt = clock.millis();
+        return frame;
     }
 
     private boolean sendFrame(SseFrame frame) {

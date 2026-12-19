@@ -8,9 +8,9 @@ import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationIntake;
 import io.github.iy88.project2.qa.generation.GenerationStreamPort;
 import io.github.iy88.project2.qa.generation.GenerationTimeoutScanner;
-import io.github.iy88.project2.qa.generation.GenerationWork;
 import io.github.iy88.project2.qa.generation.GenerationWorker;
 import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
+import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
@@ -68,18 +68,18 @@ public class QaGenerationConfiguration {
     @Bean
     GenerationWorker generationWorker(ObjectProvider<TransactionRunner> transactions,
             QaGenerationRepository generations, QaGenerationContextRepository contexts,
-            GenerationOutbox outbox, ObjectProvider<QaPorts.QaMutationPort> mutations,
-            ObjectProvider<GenerationStreamPort> stream, ObjectProvider<GenerationWork> work,
+            QaGenerationModelStageRepository modelStages, GenerationOutbox outbox,
+            ObjectProvider<QaPorts.QaMutationPort> mutations,
+            ObjectProvider<GenerationStreamPort> stream,
             ObjectProvider<Clock> clock, Environment environment) {
         TransactionRunner runner = transactions.getIfAvailable();
         QaPorts.QaMutationPort mutationPort = mutations.getIfAvailable();
         GenerationStreamPort streamPort = stream.getIfAvailable();
-        GenerationWork generationWork = work.getIfAvailable();
-        if (runner == null || mutationPort == null || streamPort == null || generationWork == null) {
+        if (runner == null || mutationPort == null || streamPort == null) {
             return null;
         }
-        return new GenerationWorker(runner, generations, contexts, outbox, mutationPort, streamPort,
-                generationWork, clock.getIfAvailable(() -> Clock.systemUTC()),
+        return new GenerationWorker(runner, generations, contexts, modelStages, outbox, mutationPort,
+                streamPort, clock.getIfAvailable(() -> Clock.systemUTC()),
                 Duration.ofMillis(positiveLong(environment, "QA_GENERATION_DEADLINE_MS", 120_000L)),
                 Duration.ofSeconds(1),
                 positiveInt(environment, "MODEL_MAX_ATTEMPTS", 1));

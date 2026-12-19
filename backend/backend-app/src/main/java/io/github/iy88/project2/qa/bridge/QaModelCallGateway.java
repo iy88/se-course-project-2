@@ -46,6 +46,11 @@ public final class QaModelCallGateway {
 
     public List<RagPipeline.RerankScore> rerank(GenerationWorkContext context, String query,
             List<RagPipeline.RerankCandidate> candidates, Instant deadline) {
+        return rerank(context, query, candidates, deadline, () -> { });
+    }
+
+    public List<RagPipeline.RerankScore> rerank(GenerationWorkContext context, String query,
+            List<RagPipeline.RerankCandidate> candidates, Instant deadline, Runnable beforeProvider) {
         Objects.requireNonNull(query, "query");
         if (candidates == null || candidates.isEmpty()) {
             throw new GenerationWorkFailure(RERANK_FAILED, false);
@@ -57,7 +62,8 @@ public final class QaModelCallGateway {
                 ModelCosting.INPUT_ONLY, Math.max(1L, estimatedTokens), deadline, "RERANK",
                 "qa:" + context.generationId() + ":rerank:" + context.executionEpoch(),
                 candidates.size());
-        GenerationProvider.RerankResult reply = rerankProvider(call, query, documents, candidates);
+        GenerationProvider.RerankResult reply = rerankProvider(call, query, documents, candidates,
+                beforeProvider);
         return rerankScores(reply, candidates);
     }
 
@@ -92,12 +98,20 @@ public final class QaModelCallGateway {
     }
 
     private GenerationProvider.RerankResult rerankProvider(QaModelCalls.QaCall call, String query,
-            List<String> documents, List<RagPipeline.RerankCandidate> candidates) {
+            List<String> documents, List<RagPipeline.RerankCandidate> candidates, Runnable beforeProvider) {
+        AtomicReference<RuntimeException> aborted = new AtomicReference<>();
         AtomicReference<GenerationProvider.RerankResult> resultRef = new AtomicReference<>();
         QaModelCalls.CallResult result = calls.call(call, invocation -> {
             try {
                 GenerationProvider.RerankRequest request = new GenerationProvider.RerankRequest(
                         settings.rerankerModel(), query, documents, candidates.size());
+                try {
+                    beforeProvider.run();
+                } catch (RuntimeException failure) {
+                    aborted.set(failure);
+                    return QaModelCalls.ProviderReply.failure(RERANK_FAILED, false);
+                }
+                invocation.verifySendWindow();
                 GenerationProvider.RerankResult reply = provider.rerank(request);
                 if (reply == null) {
                     return QaModelCalls.ProviderReply.failure("RERANK_RESPONSE_INVALID", false);
@@ -111,6 +125,9 @@ public final class QaModelCallGateway {
                 return QaModelCalls.ProviderReply.unknown("RERANK_RESULT_UNKNOWN");
             }
         });
+        if (aborted.get() != null) {
+            throw aborted.get();
+        }
         requireSuccess(result, RERANK_FAILED);
         GenerationProvider.RerankResult reply = resultRef.get();
         if (reply == null) {
@@ -140,6 +157,18 @@ public final class QaModelCallGateway {
             List<RagMessage> messages, long estimatedInputTokens, Instant deadline,
             Runnable beforeProvider, Consumer<GenerationProvider.GenerationDelta> onDelta,
             ToLongFunction<GenerationProvider.GenerationResult> seal) {
+        return generate(context, messages, estimatedInputTokens, deadline, beforeProvider, onDelta, seal,
+                null);
+    }
+
+    /**
+     * Variant used by staged workers so the immutable completion receipt is bound to the persisted
+     * stage task identity held by the generation aggregate.
+     */
+    public GenerationProvider.GenerationResult generate(GenerationWorkContext context,
+            List<RagMessage> messages, long estimatedInputTokens, Instant deadline,
+            Runnable beforeProvider, Consumer<GenerationProvider.GenerationDelta> onDelta,
+            ToLongFunction<GenerationProvider.GenerationResult> seal, UUID completionTaskId) {
         Objects.requireNonNull(messages, "messages");
         Objects.requireNonNull(beforeProvider, "beforeProvider");
         Objects.requireNonNull(onDelta, "onDelta");
@@ -159,6 +188,7 @@ public final class QaModelCallGateway {
             try {
                 try {
                     beforeProvider.run();
+                    invocation.verifySendWindow();
                 } catch (RuntimeException failure) {
                     abortRef.compareAndSet(null, failure);
                     throw new StreamAborted(failure);
@@ -180,7 +210,8 @@ public final class QaModelCallGateway {
                 ModelCompletionReceipt receipt;
                 try {
                     long finalBatchNo = seal.applyAsLong(reply);
-                    UUID taskId = invocation.taskId() == null ? call.callId() : invocation.taskId();
+                    UUID taskId = completionTaskId != null ? completionTaskId
+                            : invocation.taskId() == null ? call.callId() : invocation.taskId();
                     receipt = new ModelCompletionReceipt(context.generationId(), taskId,
                             context.streamAttemptId(), context.streamProducerExecutionEpoch(), finalBatchNo);
                 } catch (RuntimeException failure) {

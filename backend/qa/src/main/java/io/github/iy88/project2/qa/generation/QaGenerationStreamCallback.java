@@ -66,22 +66,24 @@ public final class QaGenerationStreamCallback implements GenerationStreamCallbac
         if (generation == null || generation.state() != GenerationState.RUNNING) {
             return false;
         }
-        if (!generation.answerVersionId().equals(credential.answerVersionId())) {
-            return false;
-        }
-        if (generation.activeModelTaskId() != null
-                && !generation.activeModelTaskId().equals(credential.taskId())) {
-            return false;
-        }
-        if (generation.streamAttemptId() == null
-                || !generation.streamAttemptId().equals(credential.attemptId())) {
-            return false;
-        }
-        if (generation.streamProducerExecutionEpoch() == null
-                || generation.streamProducerExecutionEpoch() != credential.producerExecutionEpoch()) {
-            return false;
-        }
-        return generation.committedBatchNo() == credential.finalBatchNo();
+        return generation.answerVersionId().equals(credential.answerVersionId())
+                && activeTaskMatches(generation.activeModelTaskId(), credential.taskId())
+                && attemptMatches(generation.streamAttemptId(), credential.attemptId())
+                && epochMatches(generation.streamProducerExecutionEpoch(),
+                        credential.producerExecutionEpoch())
+                && generation.committedBatchNo() == credential.finalBatchNo();
+    }
+
+    private static boolean activeTaskMatches(UUID activeTaskId, UUID taskId) {
+        return activeTaskId == null || activeTaskId.equals(taskId);
+    }
+
+    private static boolean attemptMatches(UUID attemptId, UUID credentialAttemptId) {
+        return attemptId != null && attemptId.equals(credentialAttemptId);
+    }
+
+    private static boolean epochMatches(Integer epoch, long credentialEpoch) {
+        return epoch != null && epoch == credentialEpoch;
     }
 
     private Optional<GenerationCompletionReceipt> findCompletionReceipt(StreamTerminalCredential credential) {

@@ -13,6 +13,7 @@ import java.util.UUID;
 public final class QaModelCallService implements QaModelCalls {
     private static final String RATE_LIMITED = "MODEL_PROVIDER_RATE_LIMITED";
     private static final String LIMITER_UNAVAILABLE = "MODEL_PROVIDER_LIMITER_UNAVAILABLE";
+    private static final String SEND_WINDOW_EXPIRED = "MODEL_SEND_WINDOW_EXPIRED";
 
     private final ModelAttemptStore attempts;
     private final ModelBudgetPort budget;
@@ -45,30 +46,57 @@ public final class QaModelCallService implements QaModelCalls {
         Objects.requireNonNull(callback);
         Instant startedAt = clock.instant();
         if (!startedAt.isBefore(call.deadline())) {
-            return notAuthorized(call.callId(), CallState.NOT_SENT, ModelUsagePort.Outcome.PREPARED,
-                    "MODEL_DEADLINE_EXPIRED", false, null, null);
+            return notSent(call.callId(), "MODEL_DEADLINE_EXPIRED");
         }
+        PermitOutcome permitOutcome = acquirePermit(call, startedAt);
+        if (permitOutcome.failure() != null) {
+            return permitOutcome.failure();
+        }
+        AuthorizationOutcome authorizationOutcome = authorize(call, startedAt, permitOutcome.permit(),
+                permitOutcome.sendBefore());
+        if (authorizationOutcome.failure() != null) {
+            return authorizationOutcome.failure();
+        }
+        return dispatchAndComplete(call, callback, startedAt, authorizationOutcome.authorization(),
+                permitOutcome.permit(), authorizationOutcome.effectiveSendBefore());
+    }
+
+    private PermitOutcome acquirePermit(QaCall call, Instant startedAt) {
         ModelProviderLimiter.Decision admission;
         try {
-            admission = limiter.acquire(new ModelProviderLimiter.PermitRequest(quotaGroup, call.provider(),
-                    call.model(), call.operation(), call.purpose(), call.estimatedTokens(), call.deadline()));
+            admission = limiter.acquire(new ModelProviderLimiter.PermitRequest(call.callId(), quotaGroup,
+                    call.provider(), call.model(), call.operation(), call.purpose(), call.estimatedTokens(),
+                    call.deadline()));
         } catch (RuntimeException unavailable) {
-            return notAuthorized(call.callId(), CallState.PROVIDER_LIMITED, ModelUsagePort.Outcome.PREPARED,
-                    LIMITER_UNAVAILABLE, true, null, null);
+            return permitFailure(call.callId(), LIMITER_UNAVAILABLE, true, null);
         }
         if (admission instanceof ModelProviderLimiter.Denied denied) {
-            String code = denied.reason() == ModelProviderLimiter.DenialReason.UNAVAILABLE
-                    ? LIMITER_UNAVAILABLE : RATE_LIMITED;
-            return notAuthorized(call.callId(), CallState.PROVIDER_LIMITED, ModelUsagePort.Outcome.PREPARED,
-                    code, denied.reason() != ModelProviderLimiter.DenialReason.UNAVAILABLE, denied.retryAt(), null);
+            boolean unavailable = denied.reason() == ModelProviderLimiter.DenialReason.UNAVAILABLE;
+            String code = unavailable ? LIMITER_UNAVAILABLE : RATE_LIMITED;
+            return permitFailure(call.callId(), code, !unavailable, denied.retryAt());
         }
         var permit = (ModelProviderLimiter.Permit) admission;
+        if (!call.callId().toString().equals(permit.permitRef())) {
+            limiter.release(permit.permitRef());
+            return new PermitOutcome(null, null,
+                    notSent(call.callId(), "MODEL_PROVIDER_PERMIT_INVALID"));
+        }
         Instant sendBefore = earliest(permit.sendBefore(), call.deadline());
         if (!startedAt.isBefore(sendBefore) || !permit.expiresAt().isAfter(startedAt)) {
             limiter.release(permit.permitRef());
-            return notAuthorized(call.callId(), CallState.NOT_SENT, ModelUsagePort.Outcome.PREPARED,
-                    "MODEL_SEND_WINDOW_EXPIRED", false, null, null);
+            return new PermitOutcome(null, null, notSent(call.callId(), SEND_WINDOW_EXPIRED));
         }
+        return new PermitOutcome(permit, sendBefore, null);
+    }
+
+    private static PermitOutcome permitFailure(UUID callId, String errorCode, boolean retryable,
+            Instant retryAt) {
+        return new PermitOutcome(null, null, notAuthorized(callId, CallState.PROVIDER_LIMITED,
+                ModelUsagePort.Outcome.PREPARED, errorCode, retryable, retryAt, null));
+    }
+
+    private AuthorizationOutcome authorize(QaCall call, Instant startedAt, ModelProviderLimiter.Permit permit,
+            Instant sendBefore) {
         var authorizationRequest = new ModelBudgetPort.AuthorizationRequest(call.callId(), call.actor(),
                 call.provider(), call.model(), call.operation(), call.purpose(), call.pricingVersion(),
                 call.estimatedTokens(), call.rates().estimate(Math.max(1L, call.estimatedTokens())),
@@ -82,39 +110,84 @@ public final class QaModelCallService implements QaModelCalls {
             authorization = attempts.prepareAuthorized(prepared, authorizationRequest, budget);
         } catch (ModelCallRejectedException rejected) {
             limiter.release(permit.permitRef());
-            return rejected(call.callId(), rejected);
+            return new AuthorizationOutcome(null, null, rejected(call.callId(), rejected));
         } catch (RuntimeException failure) {
             limiter.release(permit.permitRef());
-            return notAuthorized(call.callId(), CallState.NOT_SENT, ModelUsagePort.Outcome.PREPARED,
-                    "MODEL_AUTHORIZATION_UNCONFIRMED", true, null, null);
+            return new AuthorizationOutcome(null, null, notAuthorized(call.callId(), CallState.NOT_SENT,
+                    ModelUsagePort.Outcome.PREPARED, "MODEL_AUTHORIZATION_UNCONFIRMED", true, null, null));
         }
         Instant effectiveSendBefore = earliest(earliest(sendBefore, call.deadline()),
                 earliest(authorization.sendBefore(), permit.expiresAt()));
-        if (!clock.instant().isBefore(effectiveSendBefore)) {
-            limiter.release(permit.permitRef());
-            cancelBeforeDispatch(call.callId(), startedAt, authorization, "MODEL_SEND_WINDOW_EXPIRED");
-            return notAuthorized(call.callId(), CallState.NOT_SENT, ModelUsagePort.Outcome.PREPARED,
-                    "MODEL_SEND_WINDOW_EXPIRED", false, null, null);
+        Instant checkAt = clock.instant();
+        if (!checkAt.isBefore(effectiveSendBefore)) {
+            return new AuthorizationOutcome(null, null,
+                    abortSendWindow(call.callId(), startedAt, authorization, permit));
         }
+        if (!verifyPermit(permit, checkAt)) {
+            limiter.release(permit.permitRef());
+            if (!clock.instant().isBefore(effectiveSendBefore)) {
+                return new AuthorizationOutcome(null, null,
+                        cancelForSendWindow(call.callId(), startedAt, authorization));
+            }
+            cancelBeforeDispatch(call.callId(), startedAt, authorization, LIMITER_UNAVAILABLE);
+            return new AuthorizationOutcome(null, null, notAuthorized(call.callId(), CallState.NOT_SENT,
+                    ModelUsagePort.Outcome.PREPARED, LIMITER_UNAVAILABLE, true, null, null));
+        }
+        return new AuthorizationOutcome(authorization, effectiveSendBefore, null);
+    }
+
+    private boolean verifyPermit(ModelProviderLimiter.Permit permit, Instant checkAt) {
+        try {
+            return limiter.verify(permit, checkAt);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private CallResult dispatchAndComplete(QaCall call, ProviderCallback callback, Instant startedAt,
+            ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit,
+            Instant effectiveSendBefore) {
+        Instant dispatchAt = clock.instant();
+        if (!dispatchAt.isBefore(effectiveSendBefore)) {
+            return abortSendWindow(call.callId(), startedAt, authorization, permit);
+        }
+        CallResult confirmFailure = confirmDispatch(call.callId(), dispatchAt, permit);
+        if (confirmFailure != null) {
+            return confirmFailure;
+        }
+        ProviderReply reply = invokeProvider(call, callback, dispatchAt, effectiveSendBefore, permit);
+        return finish(call.callId(), startedAt, authorization, reply, call.purpose());
+    }
+
+    private CallResult confirmDispatch(UUID callId, Instant dispatchAt, ModelProviderLimiter.Permit permit) {
         boolean confirmed;
         try {
-            confirmed = attempts.confirmDispatch(call.callId(), clock.instant());
+            confirmed = attempts.confirmDispatch(callId, dispatchAt);
         } catch (RuntimeException unconfirmed) {
             limiter.release(permit.permitRef());
-            return notAuthorized(call.callId(), CallState.UNKNOWN, ModelUsagePort.Outcome.PREPARED,
+            return notAuthorized(callId, CallState.UNKNOWN, ModelUsagePort.Outcome.PREPARED,
                     "MODEL_DISPATCH_UNCONFIRMED", false, null, null);
         }
-        if (!confirmed) {
-            limiter.release(permit.permitRef());
-            return notAuthorized(call.callId(), CallState.NOT_SENT, ModelUsagePort.Outcome.PREPARED,
-                    "MODEL_DISPATCH_NOT_CONFIRMED", false, null, null);
+        if (confirmed) {
+            return null;
         }
-        Instant sentAt = clock.instant();
+        limiter.release(permit.permitRef());
+        return notAuthorized(callId, CallState.NOT_SENT, ModelUsagePort.Outcome.PREPARED,
+                "MODEL_DISPATCH_NOT_CONFIRMED", false, null, null);
+    }
+
+    private ProviderReply invokeProvider(QaCall call, ProviderCallback callback, Instant sentAt,
+            Instant sendBefore, ModelProviderLimiter.Permit permit) {
         ProviderReply reply;
         try {
             reply = callback.invoke(new ProviderInvocation(call.callId(), call.taskId(), call.itemId(),
                     call.answerVersionId(), call.provider(), call.model(), call.operation(), call.purpose(),
-                    sentAt, effectiveSendBefore));
+                    sentAt, sendBefore, () -> {
+                        Instant now = clock.instant();
+                        if (!now.isBefore(sendBefore) || !verifyPermit(permit, now)) {
+                            throw new IllegalStateException(SEND_WINDOW_EXPIRED);
+                        }
+                    }));
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             reply = ProviderReply.unknown("MODEL_PROVIDER_INTERRUPTED");
@@ -123,11 +196,31 @@ public final class QaModelCallService implements QaModelCalls {
         } finally {
             limiter.release(permit.permitRef());
         }
-        if (reply == null) {
-            reply = ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN");
-        }
-        return finish(call.callId(), startedAt, authorization, reply, call.purpose());
+        return reply == null ? ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN") : reply;
     }
+
+    private CallResult abortSendWindow(UUID callId, Instant startedAt,
+            ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit) {
+        limiter.release(permit.permitRef());
+        return cancelForSendWindow(callId, startedAt, authorization);
+    }
+
+    private CallResult cancelForSendWindow(UUID callId, Instant startedAt,
+            ModelBudgetPort.Authorization authorization) {
+        cancelBeforeDispatch(callId, startedAt, authorization, SEND_WINDOW_EXPIRED);
+        return notSent(callId, SEND_WINDOW_EXPIRED);
+    }
+
+    private static CallResult notSent(UUID callId, String errorCode) {
+        return notAuthorized(callId, CallState.NOT_SENT, ModelUsagePort.Outcome.PREPARED,
+                errorCode, false, null, null);
+    }
+
+    private record PermitOutcome(ModelProviderLimiter.Permit permit, Instant sendBefore,
+            CallResult failure) { }
+
+    private record AuthorizationOutcome(ModelBudgetPort.Authorization authorization,
+            Instant effectiveSendBefore, CallResult failure) { }
 
     private CallResult finish(UUID callId, Instant startedAt, ModelBudgetPort.Authorization authorization,
             ProviderReply reply, ModelUsagePort.Purpose purpose) {

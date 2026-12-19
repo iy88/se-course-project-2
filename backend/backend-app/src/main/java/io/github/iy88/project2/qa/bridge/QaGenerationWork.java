@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.bridge;
 
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationStage;
@@ -124,10 +125,12 @@ public final class QaGenerationWork implements GenerationWork {
             return vector;
         }, (query, candidates) -> {
             checkDeadline(deadline);
-            stages.enter(context, GenerationStage.RERANK);
-            lockAndValidateDependencies(context, dependencySet, stamp);
-            checkDeadline(deadline);
             return modelGateway.rerank(context, query, candidates, deadline);
+        }, evidence -> {
+            checkDeadline(deadline);
+            stages.enter(context, GenerationStage.RERANK);
+            lockAndValidateDependencies(context, dependencySet, stamp, evidence);
+            checkDeadline(deadline);
         });
 
         checkDeadline(deadline);
@@ -137,7 +140,8 @@ public final class QaGenerationWork implements GenerationWork {
         }
         publisher.noteEvidenceBasis(!outcome.evidence().isEmpty());
         stages.enter(context, GenerationStage.GENERATE);
-        lockAndValidateDependencies(context, dependencySet, stamp);
+        lockAndValidateDependencies(context, dependencySet, stamp,
+                ragPipeline.generationRevalidation(path, outcome.evidence()));
         checkDeadline(deadline);
         AtomicBoolean textDeltaSeen = new AtomicBoolean();
         boolean publishSources = context.committedBatchNo() == 0;
@@ -182,6 +186,13 @@ public final class QaGenerationWork implements GenerationWork {
 
     private void lockAndValidateDependencies(GenerationWorkContext context,
             QaPorts.DependencySet dependencySet, QaPorts.ProbeStamp stamp) {
+        lockAndValidateDependencies(context, dependencySet, stamp, null);
+    }
+
+    private void lockAndValidateDependencies(GenerationWorkContext context,
+            QaPorts.DependencySet dependencySet, QaPorts.ProbeStamp stamp,
+            EvidenceSearchPort.Revalidation evidence) {
+        boolean hasEvidence = evidence != null && !evidence.evidence().isEmpty();
         try {
             transactions.inTransaction(() -> {
                 try {
@@ -190,6 +201,9 @@ public final class QaGenerationWork implements GenerationWork {
                     throw failure;
                 } catch (RuntimeException failure) {
                     throw new GenerationWorkFailure(DEPENDENCY_UNAVAILABLE, true, failure);
+                }
+                if (hasEvidence) {
+                    checkEvidence(lockEvidence(evidence));
                 }
                 QaPorts.LockedQa locked;
                 try {
@@ -222,12 +236,49 @@ public final class QaGenerationWork implements GenerationWork {
                 if (result.state() != QaPorts.DependencyState.VALID) {
                     throw new GenerationWorkFailure(DEPENDENCY_UNAVAILABLE, true);
                 }
+                if (hasEvidence) {
+                    checkEvidence(validateLockedEvidence(evidence));
+                }
                 return null;
             });
         } catch (GenerationWorkFailure failure) {
             throw failure;
         } catch (RuntimeException failure) {
             throw new GenerationWorkFailure(DEPENDENCY_UNAVAILABLE, true, failure);
+        }
+    }
+
+    private EvidenceSearchPort.ValidationResult lockEvidence(
+            EvidenceSearchPort.Revalidation evidence) {
+        try {
+            return ragPipeline.lockEvidenceInTx(evidence);
+        } catch (GenerationWorkFailure failure) {
+            throw failure;
+        } catch (RuntimeException failure) {
+            throw new GenerationWorkFailure(DEPENDENCY_UNAVAILABLE, true, failure);
+        }
+    }
+
+    private EvidenceSearchPort.ValidationResult validateLockedEvidence(
+            EvidenceSearchPort.Revalidation evidence) {
+        try {
+            return ragPipeline.validateLockedEvidenceInTx(evidence);
+        } catch (GenerationWorkFailure failure) {
+            throw failure;
+        } catch (RuntimeException failure) {
+            throw new GenerationWorkFailure(DEPENDENCY_UNAVAILABLE, true, failure);
+        }
+    }
+
+    private static void checkEvidence(EvidenceSearchPort.ValidationResult result) {
+        if (result == null) {
+            throw new GenerationWorkFailure(DEPENDENCY_UNAVAILABLE, true);
+        }
+        switch (result.state()) {
+            case VALID -> {
+            }
+            case INVALID -> throw new GenerationWorkFailure(DEPENDENCY_INVALID, false);
+            case UNAVAILABLE -> throw new GenerationWorkFailure(DEPENDENCY_UNAVAILABLE, true);
         }
     }
 

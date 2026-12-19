@@ -266,6 +266,60 @@ class RagPipelineTest {
         assertThat(projected.remainingInputTokens()).isNull();
     }
 
+    @Test
+    void revalidatesRerankCandidatesAndSentGenerationEvidenceWithFilesAndScope() {
+        List<EvidenceSearchPort.Revalidation> rerankChecks = new ArrayList<>();
+        FakeMedia media = new FakeMedia();
+        media.evidence = new QaMediaPort.PreparedMedia(List.of(new QaMediaPort.InlineMedia(IMAGE_ONE,
+                null, MATERIAL, VERSION, FILE, "image/png", "p=1", new byte[] {1, 2, 3})), List.of(),
+                List.of());
+        EvidenceSearchPort search = query -> List.of(evidence("e1", "证据", "p=1",
+                List.of(new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE,
+                        "image/png", new EvidenceSearchPort.Locator("p=1", 0, 1)))));
+        RagPipeline pipeline = new RagPipeline(search, media, new ExactCounter());
+        QaPorts.FrozenPath path = path(false, List.of(currentMessage("问题")));
+        RagPipeline.Outcome outcome = pipeline.prepare(path,
+                new RagPipeline.Request(SESSION, "系统", LIMITS), query -> new float[] {1f},
+                (question, candidates) -> List.of(new RagPipeline.RerankScore("e1", 1.0)),
+                check -> {
+                    rerankChecks.add(check);
+                    assertThat(check.scope()).isEqualTo(EvidenceSearchPort.Scope.all());
+                    assertThat(check.evidence()).hasSize(1);
+                    EvidenceSearchPort.Evidence evidence = check.evidence().getFirst();
+                    assertThat(evidence.materialVersionId()).isEqualTo(VERSION);
+                    assertThat(evidence.materialFileId()).isEqualTo(FILE);
+                    assertThat(evidence.modelGeneration()).isEqualTo("gen-1");
+                    assertThat(evidence.mediaRefs()).isEmpty();
+                });
+
+        assertThat(rerankChecks).hasSize(1);
+        EvidenceSearchPort.Revalidation generation = pipeline.generationRevalidation(path,
+                outcome.evidence());
+        assertThat(generation.scope()).isEqualTo(EvidenceSearchPort.Scope.all());
+        assertThat(generation.evidence()).hasSize(1);
+        EvidenceSearchPort.Evidence sent = generation.evidence().getFirst();
+        assertThat(sent.materialVersionId()).isEqualTo(VERSION);
+        assertThat(sent.materialFileId()).isEqualTo(FILE);
+        assertThat(sent.scopeKey()).isEqualTo("scope-m");
+        assertThat(sent.mediaRefs()).extracting(EvidenceSearchPort.MediaRef::materialFileId)
+                .containsExactly(FILE);
+    }
+
+    @Test
+    void rerankEvidenceGateFailurePreventsRerankProviderCall() {
+        RagPipeline pipeline = new RagPipeline(
+                query -> List.of(evidence("e1", "证据", "p=1", List.of())), new FakeMedia(),
+                new ExactCounter());
+        assertThatThrownBy(() -> pipeline.prepare(path(false, List.of(currentMessage("问题"))),
+                new RagPipeline.Request(SESSION, "系统", LIMITS), query -> new float[] {1f},
+                (question, candidates) -> {
+                    throw new AssertionError("reranker must not run when evidence is invalid");
+                }, check -> {
+                    throw new IllegalStateException("material replaced");
+                })).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("material replaced");
+    }
+
     private static QaPorts.FrozenPath path(boolean attachment, List<QaPorts.FrozenMessage> messages) {
         return new QaPorts.FrozenPath(OWNER,
                 new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, TITLES),

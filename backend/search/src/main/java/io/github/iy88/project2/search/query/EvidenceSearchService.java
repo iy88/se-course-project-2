@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -117,6 +118,355 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
                     evidence.size() + 1, row.title()));
         }
         return List.copyOf(evidence);
+    }
+
+    @Override
+    public ValidationResult lockEvidenceInTx(Revalidation request) {
+        Objects.requireNonNull(request, "request");
+        List<Evidence> evidence = request.evidence();
+        if (evidence.isEmpty()) {
+            return ValidationResult.valid();
+        }
+        if (!(materials instanceof MaterialPorts.CourseActivation activation)) {
+            return ValidationResult.unavailable("Evidence material locking is unavailable");
+        }
+        List<MaterialPorts.ActivationTarget> targets = lockTargets(evidence);
+        if (targets.isEmpty()) {
+            return ValidationResult.invalid("Evidence has no material identity");
+        }
+        return lockAndValidate(evidence, activation, targets);
+    }
+
+    private static List<MaterialPorts.ActivationTarget> lockTargets(List<Evidence> evidence) {
+        return evidence.stream()
+                .map(Evidence::materialId).filter(Objects::nonNull).distinct().sorted()
+                .map(materialId -> new MaterialPorts.ActivationTarget(materialId, null, null))
+                .toList();
+    }
+
+    private static ValidationResult lockAndValidate(List<Evidence> evidence,
+            MaterialPorts.CourseActivation activation,
+            List<MaterialPorts.ActivationTarget> targets) {
+        Checked<List<MaterialPorts.ActivationEvidence>> locked = lockMaterials(activation, targets);
+        if (locked.rejected()) {
+            return locked.failure();
+        }
+        Checked<Map<UUID, MaterialPorts.ActivationEvidence>> byMaterial =
+                collectLockedMaterials(locked.value());
+        if (byMaterial.rejected()) {
+            return byMaterial.failure();
+        }
+        return validateLockedEvidence(evidence, byMaterial.value());
+    }
+
+    private static Checked<List<MaterialPorts.ActivationEvidence>> lockMaterials(
+            MaterialPorts.CourseActivation activation,
+            List<MaterialPorts.ActivationTarget> targets) {
+        Optional<List<MaterialPorts.ActivationEvidence>> locked;
+        try {
+            locked = activation.lockAndValidate(targets);
+        } catch (RuntimeException failure) {
+            return Checked.failed(ValidationResult.unavailable("Evidence material lock failed"));
+        }
+        if (locked == null) {
+            return Checked.failed(ValidationResult.unavailable(
+                    "Evidence material lock returned no result"));
+        }
+        if (locked.isEmpty()) {
+            return Checked.failed(ValidationResult.invalid(
+                    "Evidence material is no longer eligible"));
+        }
+        return Checked.ok(locked.get());
+    }
+
+    private static Checked<Map<UUID, MaterialPorts.ActivationEvidence>> collectLockedMaterials(
+            List<MaterialPorts.ActivationEvidence> locked) {
+        Map<UUID, MaterialPorts.ActivationEvidence> byMaterial = new HashMap<>();
+        for (MaterialPorts.ActivationEvidence item : locked) {
+            if (item == null || item.target() == null || item.material() == null
+                    || item.fileId() == null || item.target().materialId() == null) {
+                return Checked.failed(ValidationResult.unavailable(
+                        "Evidence material lock is incomplete"));
+            }
+            if (byMaterial.put(item.target().materialId(), item) != null) {
+                return Checked.failed(ValidationResult.unavailable(
+                        "Evidence material lock is ambiguous"));
+            }
+        }
+        return Checked.ok(byMaterial);
+    }
+
+    private static ValidationResult validateLockedEvidence(List<Evidence> evidence,
+            Map<UUID, MaterialPorts.ActivationEvidence> byMaterial) {
+        for (Evidence item : evidence) {
+            if (!matchesLockedMaterial(item, byMaterial.get(item.materialId()))) {
+                return ValidationResult.invalid("Evidence material version or file was replaced");
+            }
+            if (!mediaMatchesMaterial(item)) {
+                return ValidationResult.invalid("Evidence media no longer matches its material file");
+            }
+        }
+        return ValidationResult.valid();
+    }
+
+    private static boolean matchesLockedMaterial(Evidence item,
+            MaterialPorts.ActivationEvidence current) {
+        return current != null
+                && item.materialVersionId().equals(current.material().materialVersionId())
+                && Objects.equals(item.materialFileId(), current.fileId());
+    }
+
+    private static boolean mediaMatchesMaterial(Evidence item) {
+        for (MediaRef media : item.mediaRefs()) {
+            if (!item.materialId().equals(media.materialId())
+                    || !item.materialVersionId().equals(media.materialVersionId())
+                    || !Objects.equals(item.materialFileId(), media.materialFileId())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public ValidationResult validateLockedEvidenceInTx(Revalidation request) {
+        Objects.requireNonNull(request, "request");
+        List<Evidence> evidence = request.evidence();
+        if (evidence.isEmpty()) {
+            return ValidationResult.valid();
+        }
+        Checked<IndexGeneration> generation = activeGeneration();
+        if (generation.rejected()) {
+            return generation.failure();
+        }
+        if (!allInGeneration(evidence, generation.value())) {
+            return ValidationResult.invalid("Evidence belongs to a retired model generation");
+        }
+        Checked<Map<UUID, CoursePorts.BrowseCourse>> openCourses = openCourses();
+        if (openCourses.rejected()) {
+            return openCourses.failure();
+        }
+        Checked<List<CoursePorts.Binding>> bindings = eligibleBindings(request,
+                openCourses.value());
+        if (bindings.rejected()) {
+            return bindings.failure();
+        }
+        Checked<Map<UUID, MaterialPorts.ActiveMaterial>> selected = eligibleMaterials(request,
+                bindings.value());
+        if (selected.rejected()) {
+            return selected.failure();
+        }
+        Checked<Map<UUID, IndexExecutionStore.ActiveScope>> verified = resolveVerifiedScopes(
+                selected.value(), generation.value());
+        if (verified.rejected()) {
+            return verified.failure();
+        }
+        return validateEvidenceSnapshots(evidence,
+                new ScopeContext(generation.value(), selected.value(), verified.value()));
+    }
+
+    private Checked<IndexGeneration> activeGeneration() {
+        try {
+            Optional<IndexGeneration> active = generations.active();
+            if (active == null || active.isEmpty()) {
+                return Checked.failed(ValidationResult.unavailable("No active index generation"));
+            }
+            return Checked.ok(active.get());
+        } catch (RuntimeException failure) {
+            return Checked.failed(ValidationResult.unavailable(
+                    "Active index generation is unavailable"));
+        }
+    }
+
+    private static boolean allInGeneration(List<Evidence> evidence, IndexGeneration generation) {
+        for (Evidence item : evidence) {
+            if (!generation.generation().equals(item.modelGeneration())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private Checked<Map<UUID, CoursePorts.BrowseCourse>> openCourses() {
+        Map<UUID, CoursePorts.BrowseCourse> openCourses;
+        try {
+            openCourses = eligibility.eligible(null, List.of());
+        } catch (RuntimeException failure) {
+            return Checked.failed(ValidationResult.unavailable(
+                    "Evidence scope eligibility is unavailable"));
+        }
+        if (openCourses.isEmpty()) {
+            return Checked.failed(ValidationResult.invalid(
+                    "The evidence scope is no longer eligible"));
+        }
+        return Checked.ok(openCourses);
+    }
+
+    private Checked<List<CoursePorts.Binding>> eligibleBindings(Revalidation request,
+            Map<UUID, CoursePorts.BrowseCourse> openCourses) {
+        CoursePorts.ActiveProjection active;
+        try {
+            active = courses.activeProjection(List.copyOf(openCourses.keySet()), List.of());
+        } catch (RuntimeException failure) {
+            return Checked.failed(ValidationResult.unavailable(
+                    "Evidence course bindings are unavailable"));
+        }
+        if (active == null) {
+            return Checked.failed(ValidationResult.unavailable(
+                    "Evidence course bindings returned no result"));
+        }
+        List<CoursePorts.Binding> bindings = new ArrayList<>();
+        for (CoursePorts.Binding binding : active.sectionBindings()) {
+            if (matchesOpenCourse(binding, openCourses)
+                    && matchesRequestedSection(request.scope(), binding)) {
+                bindings.add(binding);
+            }
+        }
+        if (bindings.isEmpty()) {
+            return Checked.failed(ValidationResult.invalid(
+                    "Evidence course binding is no longer active"));
+        }
+        return Checked.ok(List.copyOf(bindings));
+    }
+
+    private Checked<Map<UUID, MaterialPorts.ActiveMaterial>> eligibleMaterials(
+            Revalidation request, List<CoursePorts.Binding> bindings) {
+        List<UUID> materialIds = bindings.stream().map(CoursePorts.Binding::materialId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<UUID, MaterialPorts.ActiveMaterial> current = new HashMap<>();
+        try {
+            List<MaterialPorts.ActiveMaterial> active = materials.activeProjection(materialIds);
+            if (active == null) {
+                return Checked.failed(ValidationResult.unavailable(
+                        "Evidence material eligibility returned no result"));
+            }
+            for (MaterialPorts.ActiveMaterial material : active) {
+                if (material != null) {
+                    current.put(material.materialId(), material);
+                }
+            }
+        } catch (RuntimeException failure) {
+            return Checked.failed(ValidationResult.unavailable(
+                    "Evidence material eligibility is unavailable"));
+        }
+        Map<UUID, MaterialPorts.ActiveMaterial> selected = new LinkedHashMap<>();
+        for (CoursePorts.Binding binding : bindings) {
+            selectMaterial(request.scope(), binding, current, selected);
+        }
+        if (selected.isEmpty()) {
+            return Checked.failed(ValidationResult.invalid(
+                    "Evidence material is no longer eligible"));
+        }
+        return Checked.ok(selected);
+    }
+
+    private Checked<Map<UUID, IndexExecutionStore.ActiveScope>> resolveVerifiedScopes(
+            Map<UUID, MaterialPorts.ActiveMaterial> selected, IndexGeneration generation) {
+        Map<UUID, ActiveScopeReader.ExpectedScope> expected = new LinkedHashMap<>();
+        selected.forEach((materialId, material) -> expected.put(materialId,
+                new ActiveScopeReader.ExpectedScope(material.materialVersionId(),
+                        material.publicationEpoch())));
+        Map<UUID, IndexExecutionStore.ActiveScope> verified;
+        try {
+            verified = scopes.verifiedScopes(PublicationPort.Kind.MATERIAL, expected);
+        } catch (RuntimeException failure) {
+            return Checked.failed(ValidationResult.unavailable(
+                    "Evidence active scopes are unavailable"));
+        }
+        if (verified == null) {
+            return Checked.failed(ValidationResult.unavailable(
+                    "Evidence active scopes returned no result"));
+        }
+        for (Map.Entry<UUID, MaterialPorts.ActiveMaterial> entry : selected.entrySet()) {
+            IndexExecutionStore.ActiveScope activeScope = verified.get(entry.getKey());
+            if (!isVerifiedScope(activeScope, entry.getValue(), generation)) {
+                return Checked.failed(ValidationResult.invalid(
+                        "Evidence material has no verified active scope for the current generation"));
+            }
+        }
+        return Checked.ok(verified);
+    }
+
+    private ValidationResult validateEvidenceSnapshots(List<Evidence> evidence,
+            ScopeContext context) {
+        for (Evidence item : evidence) {
+            if (!matchesLockedScope(item, context.selected(), context.verified())) {
+                return ValidationResult.invalid(
+                        "Evidence material version, file or scope generation changed");
+            }
+            Checked<EvidenceSnapshotStore.Row> snapshot = snapshotFor(item, context.generation());
+            if (snapshot.rejected()) {
+                return snapshot.failure();
+            }
+            if (!matchesSnapshot(snapshot.value(), item)) {
+                return ValidationResult.invalid("Evidence snapshot identity no longer matches");
+            }
+        }
+        return ValidationResult.valid();
+    }
+
+    private static boolean matchesLockedScope(Evidence item,
+            Map<UUID, MaterialPorts.ActiveMaterial> selected,
+            Map<UUID, IndexExecutionStore.ActiveScope> verified) {
+        MaterialPorts.ActiveMaterial material = selected.get(item.materialId());
+        IndexExecutionStore.ActiveScope activeScope = verified.get(item.materialId());
+        return material != null && activeScope != null
+                && material.materialVersionId().equals(item.materialVersionId())
+                && activeScope.indexScope().equals(item.scopeKey())
+                && activeScope.publicationEpoch() == item.publicationEpoch();
+    }
+
+    private Checked<EvidenceSnapshotStore.Row> snapshotFor(Evidence item,
+            IndexGeneration generation) {
+        Optional<EvidenceSnapshotStore.Row> snapshot;
+        try {
+            snapshot = snapshots.findMaterialSnapshot(item.materialId(), item.materialVersionId(),
+                    item.publicationEpoch(), generation.generation(), item.chunkKey());
+        } catch (RuntimeException failure) {
+            return Checked.failed(ValidationResult.unavailable("Evidence snapshot is unavailable"));
+        }
+        if (snapshot == null || snapshot.isEmpty()) {
+            return Checked.failed(ValidationResult.invalid(
+                    "Evidence snapshot is no longer active"));
+        }
+        return Checked.ok(snapshot.get());
+    }
+
+    private static boolean matchesSnapshot(EvidenceSnapshotStore.Row row, Evidence item) {
+        return row.materialId().equals(item.materialId())
+                && row.materialVersionId().equals(item.materialVersionId())
+                && Objects.equals(row.materialFileId(), item.materialFileId())
+                && row.sourceRevision() == item.sourceRevision()
+                && row.chunkKey().equals(item.chunkKey())
+                && row.locator().equals(item.locator())
+                && Objects.equals(row.text(), item.text())
+                && containsSentMedia(row.mediaRefs(), item.mediaRefs(), item);
+    }
+
+    private static boolean containsSentMedia(List<MediaRef> current, List<MediaRef> sent,
+            Evidence item) {
+        for (MediaRef ref : sent) {
+            if (ref == null
+                    || !item.materialId().equals(ref.materialId())
+                    || !item.materialVersionId().equals(ref.materialVersionId())
+                    || !Objects.equals(item.materialFileId(), ref.materialFileId())) {
+                return false;
+            }
+            boolean found = false;
+            for (MediaRef value : current) {
+                if (value != null && value.mediaId().equals(ref.mediaId())
+                        && Objects.equals(value.materialId(), ref.materialId())
+                        && Objects.equals(value.materialVersionId(), ref.materialVersionId())
+                        && Objects.equals(value.materialFileId(), ref.materialFileId())
+                        && Objects.equals(value.mediaType(), ref.mediaType())) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private List<MaterialScope> eligibleScopes(Scope requested, IndexGeneration generation) {
@@ -292,4 +642,22 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
             String scopeKey) { }
 
     private record FusedHit(SearchProjection.Hit hit, double score) { }
+
+    private record ScopeContext(IndexGeneration generation,
+            Map<UUID, MaterialPorts.ActiveMaterial> selected,
+            Map<UUID, IndexExecutionStore.ActiveScope> verified) { }
+
+    private record Checked<T>(T value, ValidationResult failure) {
+        private static <T> Checked<T> ok(T value) {
+            return new Checked<>(value, null);
+        }
+
+        private static <T> Checked<T> failed(ValidationResult failure) {
+            return new Checked<>(null, failure);
+        }
+
+        private boolean rejected() {
+            return failure != null;
+        }
+    }
 }

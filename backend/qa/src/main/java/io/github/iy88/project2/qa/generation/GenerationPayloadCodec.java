@@ -11,7 +11,10 @@ public final class GenerationPayloadCodec {
     private final ObjectMapper mapper;
 
     public GenerationPayloadCodec() {
-        this(JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build());
+        this(JsonMapper.builder()
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build());
     }
 
     public GenerationPayloadCodec(ObjectMapper mapper) {

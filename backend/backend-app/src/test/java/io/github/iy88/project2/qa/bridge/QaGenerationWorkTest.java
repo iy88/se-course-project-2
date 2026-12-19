@@ -110,6 +110,13 @@ class QaGenerationWorkTest {
                 "stage:RERANK", "lockSources", "lockSession", "validateDeps", "provider:rerank",
                 "stage:PREPARE", "stage:GENERATE", "lockSources", "lockSession", "validateDeps",
                 "stream:sources", "provider:stream", "stream:delta:Hel", "stream:delta:lo");
+        assertThat(search.revalidations).hasSize(2);
+        assertThat(search.revalidations.getLast().scope()).isEqualTo(EvidenceSearchPort.Scope.all());
+        assertThat(search.revalidations.getLast().evidence()).hasSize(1);
+        assertThat(search.revalidations.getLast().evidence().getFirst().materialVersionId())
+                .isEqualTo(evidence().materialVersionId());
+        assertThat(search.revalidations.getLast().evidence().getFirst().materialFileId())
+                .isEqualTo(evidence().materialFileId());
         assertThat(embedding.invocations).containsExactly("embed:Explain X:" + actorId + ":" + answerId);
         assertThat(search.queries).hasSize(1);
         assertThat(search.queries.getFirst().text()).isEqualTo("Explain X");
@@ -219,6 +226,78 @@ class QaGenerationWorkTest {
     }
 
     @Test
+    void replacedEvidenceStopsRerankBeforeProviderOrSources() {
+        search.lockResults.add(new EvidenceSearchPort.ValidationResult(
+                EvidenceSearchPort.ValidationState.INVALID, "material version replaced"));
+
+        assertThatThrownBy(() -> work().execute(context))
+                .isInstanceOf(GenerationWorkFailure.class)
+                .satisfies(failure -> {
+                    GenerationWorkFailure workFailure = (GenerationWorkFailure) failure;
+                    assertThat(workFailure.failureCode()).isEqualTo(QaGenerationWork.DEPENDENCY_INVALID);
+                    assertThat(workFailure.retryable()).isFalse();
+                });
+        assertThat(trace.subList(trace.indexOf("stage:RERANK"), trace.size()))
+                .doesNotContain("lockSession", "provider:rerank", "provider:stream",
+                "stream:sources");
+        assertThat(trace.lastIndexOf("lockSources")).isLessThan(trace.indexOf("lockEvidence"));
+        assertThat(streamed).isEmpty();
+        assertThat(receipts).isEmpty();
+    }
+
+    @Test
+    void unknownEvidenceLockStopsRerankAsRetryableDependencyFailure() {
+        search.lockResults.add(new EvidenceSearchPort.ValidationResult(
+                EvidenceSearchPort.ValidationState.UNAVAILABLE, "material lock unavailable"));
+
+        assertThatThrownBy(() -> work().execute(context))
+                .isInstanceOf(GenerationWorkFailure.class)
+                .satisfies(failure -> {
+                    GenerationWorkFailure workFailure = (GenerationWorkFailure) failure;
+                    assertThat(workFailure.failureCode()).isEqualTo(QaGenerationWork.DEPENDENCY_UNAVAILABLE);
+                    assertThat(workFailure.retryable()).isTrue();
+                });
+        assertThat(trace).doesNotContain("provider:rerank", "provider:stream", "stream:sources");
+        assertThat(streamed).isEmpty();
+    }
+
+    @Test
+    void replacedEvidenceAfterRerankStopsGenerationBeforeProviderOrSources() {
+        search.lockResults.addAll(List.of(validEvidence(),
+                new EvidenceSearchPort.ValidationResult(
+                        EvidenceSearchPort.ValidationState.INVALID, "scope replaced")));
+
+        assertThatThrownBy(() -> work().execute(context))
+                .isInstanceOf(GenerationWorkFailure.class)
+                .satisfies(failure -> {
+                    GenerationWorkFailure workFailure = (GenerationWorkFailure) failure;
+                    assertThat(workFailure.failureCode()).isEqualTo(QaGenerationWork.DEPENDENCY_INVALID);
+                    assertThat(workFailure.retryable()).isFalse();
+                });
+        assertThat(trace).contains("provider:rerank")
+                .doesNotContain("provider:stream", "stream:sources");
+        assertThat(streamed).isEmpty();
+        assertThat(receipts).isEmpty();
+    }
+
+    @Test
+    void unknownEvidenceValidationAfterRerankStopsGenerationAsRetryable() {
+        search.validateResults.addAll(List.of(validEvidence(), new EvidenceSearchPort.ValidationResult(
+                EvidenceSearchPort.ValidationState.UNAVAILABLE, "snapshot unavailable")));
+
+        assertThatThrownBy(() -> work().execute(context))
+                .isInstanceOf(GenerationWorkFailure.class)
+                .satisfies(failure -> {
+                    GenerationWorkFailure workFailure = (GenerationWorkFailure) failure;
+                    assertThat(workFailure.failureCode()).isEqualTo(QaGenerationWork.DEPENDENCY_UNAVAILABLE);
+                    assertThat(workFailure.retryable()).isTrue();
+                });
+        assertThat(trace).contains("provider:rerank")
+                .doesNotContain("provider:stream", "stream:sources");
+        assertThat(streamed).isEmpty();
+    }
+
+    @Test
     void streamWriteFailureAbortsGenerationAndReportsStreamFailure() {
         streamWriter.failOnDelta = true;
 
@@ -262,6 +341,10 @@ class QaGenerationWorkTest {
         return new QaGenerationWork(pipeline, reads, dependencies, mutations, gateway,
                 embedding, streamWriter, new StreamBatchPolicy(1000, 10_000, 10), stages,
                 java.util.function.Supplier::get, settings, CLOCK);
+    }
+
+    private static EvidenceSearchPort.ValidationResult validEvidence() {
+        return EvidenceSearchPort.ValidationResult.valid();
     }
 
     private static EvidenceSearchPort.Evidence evidence() {
@@ -339,6 +422,9 @@ class QaGenerationWorkTest {
     private static final class FakeSearch implements EvidenceSearchPort {
         private final List<String> trace;
         private final List<Query> queries = new ArrayList<>();
+        private final List<Revalidation> revalidations = new ArrayList<>();
+        private final List<ValidationResult> lockResults = new ArrayList<>();
+        private final List<ValidationResult> validateResults = new ArrayList<>();
         private List<Evidence> evidence = List.of();
 
         private FakeSearch(List<String> trace) {
@@ -350,6 +436,19 @@ class QaGenerationWorkTest {
             trace.add("search");
             queries.add(query);
             return evidence;
+        }
+
+        @Override
+        public ValidationResult lockEvidenceInTx(Revalidation request) {
+            trace.add("lockEvidence");
+            revalidations.add(request);
+            return lockResults.isEmpty() ? ValidationResult.valid() : lockResults.removeFirst();
+        }
+
+        @Override
+        public ValidationResult validateLockedEvidenceInTx(Revalidation request) {
+            trace.add("validateEvidence");
+            return validateResults.isEmpty() ? ValidationResult.valid() : validateResults.removeFirst();
         }
     }
 
@@ -436,7 +535,7 @@ class QaGenerationWorkTest {
             try {
                 reply = callback.invoke(new ProviderInvocation(call.callId(), call.taskId(), call.itemId(),
                         call.answerVersionId(), call.provider(), call.model(), call.operation(), call.purpose(),
-                        NOW, call.deadline()));
+                        NOW, call.deadline(), () -> { }));
             } catch (Exception failure) {
                 reply = ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN");
             }
