@@ -19,6 +19,7 @@
 | QA-11 | POST /qa/sessions/{sessionId}/attachments/uploads/{uploadId}/confirm | 02 | 复核实际对象；200 AttachmentView；重复同结果 |
 | QA-12 | GET /qa/sessions/{sessionId}/attachments/{attachmentId}/open | 02 | 302 短签；410 ATTACHMENT_EXPIRED；存储未知 503 |
 | QA-13 | DELETE /qa/sessions/{sessionId}/messages/{messageId} | 01 | expectedHistoryRevision 查询参数；200 snapshot，已删重放不推进修订 |
+| A-13／A-14（扩展） | GET /admin/accounts、GET /admin/accounts/{accountId} | 04 | 保留基础账号字段，增加额度摘要；A-13 增额度筛选及稳定排序，复用分页上限 |
 | A-29 | GET /admin/accounts/{accountId}/llm-quota | 04 | 200 现有 D0 全字段 |
 | A-30 | GET /admin/llm-quota-policy | 04 | 200 policy/revision/epoch |
 | A-31 | PUT /admin/llm-quota-policy | 04 | two limits, pricingVersion, expectedRevision, reason；Idempotency-Key；200 `{policy,globalResetEpoch,effectiveAt}`；policy 沿用 A-30，两个 globalResetEpoch 均为本次提交后的代次 |
