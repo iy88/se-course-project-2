@@ -198,7 +198,8 @@ test.describe("课程送审差异与原件", () => {
     await expect(binding.getByRole("img", { name: "小节" })).toBeVisible();
     await expect(binding.getByRole("img", { name: "新增" })).toBeVisible();
     await expect(diff).not.toContainText("新增（新增小节）");
-    await expect(diff).toContainText("新标签");
+    await expect(diff).toContainText("新标签（待审核）");
+    await expect(diff).not.toContainText(/PROPOSED|ACTIVE/);
     await expect(diff).toContainText("改名提案：算法 → 算法基础");
     const candidate = page.locator('section[aria-label="送审冻结候选"]');
     await expect(candidate.locator(".markdown-preview").first()).toContainText("更新后的正文。");
@@ -207,6 +208,20 @@ test.describe("课程送审差异与原件", () => {
       "更新后的正文。",
     );
     await expect(candidate.locator(".body-diff-row.is-removed").first()).toContainText("旧正文。");
+  });
+
+  test("未识别的目录状态不显示接口枚举", async ({ page }) => {
+    const reviews = createCourseReviewDouble();
+    reviews.setUpdateScenario();
+    reviews.state.taxonomy.tags[1].status = "FUTURE_STATUS";
+    const server = await mockAdminApi(page, { invitations: reviews });
+    server.signInAs("ADMIN");
+    await page.goto("/courses");
+    await page.getByRole("button", { name: "详情" }).click();
+    await expect(page.locator('section[aria-label="送审差异"]')).toContainText(
+      "新标签（未知状态）",
+    );
+    await expect(page.locator("body")).not.toContainText("FUTURE_STATUS");
   });
 
   test("联合审核详情展示冻结资料版本与托管原件预览", async ({ page }) => {

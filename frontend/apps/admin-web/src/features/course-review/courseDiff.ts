@@ -1,3 +1,4 @@
+import { taxonomyStatusLabel } from "./labels";
 import type { FrozenCourseReviewDetails } from "./api";
 
 export type ReviewCandidate = NonNullable<FrozenCourseReviewDetails["candidate"]>;
@@ -290,7 +291,9 @@ function compareBindings(
 
 function taxonomyEntryLabel(entry: ReviewTaxonomy["category"]): string {
   if (!entry) return "未设置";
-  return entry.status === "ACTIVE" ? entry.name : `${entry.name}（${entry.status}）`;
+  return entry.status === "ACTIVE"
+    ? entry.name
+    : `${entry.name}（${taxonomyStatusLabel(entry.status)}）`;
 }
 
 function compareTaxonomy(

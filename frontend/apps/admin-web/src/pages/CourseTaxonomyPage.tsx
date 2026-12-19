@@ -10,7 +10,7 @@ import {
   type CourseTaxonomyEntryPage,
   type CourseTaxonomyKind,
 } from "../features/course-review/api";
-import { taxonomyStatusLabels } from "../features/course-review/labels";
+import { taxonomyStatusLabel } from "../features/course-review/labels";
 import {
   courseReviewErrorMessage,
   isCourseReviewConflict,
@@ -46,7 +46,7 @@ function TaxonomyRow({
   return (
     <tr>
       <td>{entry.name}</td>
-      <td>{taxonomyStatusLabels[entry.status]}</td>
+      <td>{taxonomyStatusLabel(entry.status)}</td>
       <td>{entry.directoryRevision}</td>
       <td>
         <div className="actions">

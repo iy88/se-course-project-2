@@ -119,3 +119,15 @@ test.describe("反馈列表与详情", () => {
     await expect(page.getByText("该反馈暂无异议。")).toBeVisible();
   });
 });
+
+test("普通待办同时展示兜底原因和待转派标记", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  const item = server.state.feedback[0];
+  item.transferReason = "暂无合格维护人";
+  item.updatedAt = "2026-12-05T02:00:00Z";
+  await page.goto(FEEDBACK_BASE);
+  await expect(page.getByLabel("阶段")).toBeVisible();
+  await expect(rowWithCell(page, item.targetLabel)).toContainText("暂无合格维护人");
+  await expect(rowWithCell(page, "示例课程 A · 第 2 章 · 第 1 节")).toContainText("待转派");
+});

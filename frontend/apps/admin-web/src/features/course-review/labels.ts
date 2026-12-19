@@ -25,8 +25,14 @@ export const publicationProgressLabels = {
   OFFLINE: "已下线",
 } as const;
 
-export const taxonomyStatusLabels: Record<CourseTaxonomyEntry["status"], string> = {
+const taxonomyStatusLabels: Record<CourseTaxonomyEntry["status"], string> = {
   ACTIVE: "已启用",
   PROPOSED: "待审核",
   DISABLED: "已停用",
 };
+
+export function taxonomyStatusLabel(status: string): string {
+  return Object.hasOwn(taxonomyStatusLabels, status)
+    ? taxonomyStatusLabels[status as CourseTaxonomyEntry["status"]]
+    : "未知状态";
+}

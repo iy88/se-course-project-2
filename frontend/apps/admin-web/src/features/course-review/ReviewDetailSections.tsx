@@ -5,7 +5,7 @@ import {
   publicationProgressLabels,
   reviewStatusLabels,
   reviewTypeLabels,
-  taxonomyStatusLabels,
+  taxonomyStatusLabel,
 } from "./labels";
 import { formatDateTime } from "../../labels";
 import { api } from "../../api";
@@ -158,7 +158,7 @@ export function TaxonomyView({ detail }: { detail: FrozenCourseReviewDetails }) 
             <dt>主分类</dt>
             <dd>
               {taxonomy.category
-                ? `${taxonomy.category.name}（${taxonomyStatusLabels[taxonomy.category.status]}）`
+                ? `${taxonomy.category.name}（${taxonomyStatusLabel(taxonomy.category.status)}）`
                 : "未设置"}
             </dd>
           </div>
@@ -168,7 +168,7 @@ export function TaxonomyView({ detail }: { detail: FrozenCourseReviewDetails }) 
               {taxonomy.tags.length === 0
                 ? "未设置"
                 : taxonomy.tags
-                    .map((tag) => `${tag.name}（${taxonomyStatusLabels[tag.status]}）`)
+                    .map((tag) => `${tag.name}（${taxonomyStatusLabel(tag.status)}）`)
                     .join("、")}
             </dd>
           </div>

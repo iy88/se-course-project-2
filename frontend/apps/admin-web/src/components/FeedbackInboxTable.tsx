@@ -47,7 +47,12 @@ export function FeedbackInboxTable({
               <tr key={item.feedbackId}>
                 <td>{item.targetLabel}</td>
                 <td>{feedbackTypeLabel(item.type)}</td>
-                <td>{stageCell(item)}</td>
+                <td>
+                  {stageCell(item)}
+                  {!item.pendingTransferRequest && item.transferReason && (
+                    <div className="muted feedback-transfer-reason">{item.transferReason}</div>
+                  )}
+                </td>
                 <td>{formatDateTime(item.submittedAt)}</td>
                 <td>{formatDateTime(item.updatedAt)}</td>
                 <td>
