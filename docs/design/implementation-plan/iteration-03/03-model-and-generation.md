@@ -1,6 +1,6 @@
 # I03-03 Model、RAG 编排、生成执行及 SSE 服务端
 
-负责人：袁尚峰 @iy88。拥有 model、QA generation executor、流持久化和 QA-03、共享契约/装配；不做 #111。I02 Embedding/索引已完成是假设：当前实际 search_vector_snapshot 有文本/locator，SearchIndex 返回 hit ID/score，课程 search API 聚合课程。因此只补内部细粒度 evidence 读取/复核，不再建 RAG 检索系统。现有 model_attempt 事实复用，不建第二账本。
+负责人：袁尚峰 @iy88。拥有 model、QA generation executor、流持久化和 QA-03、共享契约/装配；不做 #111。以 #114 合入后的 I02 Embedding／索引为基线：当前 search_vector_snapshot 有文本/locator，SearchIndex 返回 hit ID/score，课程 search API 聚合课程。因此只补内部细粒度 evidence 读取/复核，不再建 RAG 检索系统。复用现有 model_attempt、ModelBudgetPort 与费用计算。Embedding／Rerank 按输入费率处理供应商实报用量；生成按 (输入 − 缓存命中) × 输入费率 + 输出 × 输出费率 + 缓存命中 × 命中费率结算。费率以每百万 Token 的 credits 表示，使用授权快照；总量缺失保留未知，缓存命中不重复收费。
 
 1. 在最终 I02 SHA 封板共享接口、OpenAPI/TS、schema/fixtures、路由/props、MQ/env；先提供 Fake provider/QA/attachment/budget 合同测试，不等待其他实现。
 2. 统一 ModelProvider（现有 adapter-llm SDK 能力）GENERATION/RERANK/EMBEDDING，按模型配置/能力，任务/子项/attempt、受理去重、执行代次、提交后事件、超时/失败/真实用量；沿用 Embedding 共享准入及 #112 预算，不重复出站/统计。新增模型供应商限流和出站一次授权，事务外取许可、事务内原子预算及 attempt、提交确认后期限内实际调用；送达不明不自动重发。

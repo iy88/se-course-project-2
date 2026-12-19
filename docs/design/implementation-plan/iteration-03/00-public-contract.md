@@ -23,7 +23,7 @@
 | A-30 | GET /admin/llm-quota-policy | 04 | 200 policy/revision/epoch |
 | A-31 | PUT /admin/llm-quota-policy | 04 | two limits, pricingVersion, expectedRevision, reason；Idempotency-Key；200 `{policy,globalResetEpoch,effectiveAt}`；policy 沿用 A-30，两个 globalResetEpoch 均为本次提交后的代次 |
 | A-32 | POST /admin/llm-quota-resets | 04 | SELECTED(accountIds 1–100) / ALL(confirmation=RESET_ALL_USERS), expectedPolicyRevision, reason；Idempotency-Key；200 reset receipt |
-| I03-A-01 | GET /me/llm-quota | 04 | 200 SelfQuotaView（新增） |
+| 本人额度（I02 既有） | GET /account/llm-quota | 04 | 200 MyLlmQuotaView，供账号设置与问答工作区复用 |
 | FB-01–09 | 沿现有 feedbacks / feedback-inbox 路径 | 04 | 增 answer/citation target；原 I02 类型不变 |
 | ST-05–07 | 沿现有 admin/statistics / admin/llm-calls[/summary] | 04 | 提问事实与真实三种模型操作；provider+model 联合筛选 |
 
@@ -46,7 +46,7 @@ GenerationRequest 为判别联合：
 SessionSnapshot {sessionId,origin:{type,courseId?,sectionId?,materialVersionId?,titleSnapshots},historyRevision,throughSeq,tailAnswerVersionId|null,activeGeneration:{answerVersionId,state}|null,archivedAt|null,archiveReason|null,messages[],sourceSummaries[],contextUsage,siblings[]}。messages: User{messageId,parentMessageId|null,role:"USER",text,attachments[],createdAt} 或 Assistant{messageId,parentMessageId,role:"ASSISTANT",status,parts[],queryTokenUsage,createdAt,endedAt?,failureCode?}。回答 status QUEUED/RUNNING/COMPLETED/FAILED；等待重试仍处理中；parts{partId,kind:REASONING_SUMMARY|MATERIAL|GENERAL|NOTICE,markdown,citationIds[]}。siblings{messageId,siblingIds[],selectedIndex} 按版本序升序，仅未删除。列表项 {sessionId,title,origin,lastActivityAt,activeGeneration?,archivedAt?}；title 首个逻辑问题的安全纯文本截取（最多 60 Unicode 码点，附件-only 用首文件名；不调用模型起名）；不新增改名 API。
 AttachmentView {attachmentId,filename,mediaType,sizeBytes,expiresAt,availability:AVAILABLE|EXPIRED}。CitationView {citationId,answerVersionId,materialId,materialVersionId,materialFileId,titleSnapshot,fileNameSnapshot,courseTitleSnapshot?,locators:[{unitRef,start?,end?}],availability:AVAILABLE|UNAVAILABLE|UNKNOWN}；打开按实际权威资格，不在响应提供长期 URL 或裸对象键。原设计 sourceSummaries 表达这些引用/依据；证据摘录或图预览如需呈现须按当前资格获取，不能仅靠历史来源快照暴露资料正文。首版引用面板只保证名称、定位、状态和打开，不保证额外缩略图 API。
 QueryTokenUsage {inputTokens|null,outputTokens|null,cacheHitInputTokens|null,inputStatus,outputStatus,cacheHitStatus}，每字段 PENDING|KNOWN|PARTIAL|UNKNOWN；缓存命中是输入子集。ContextUsage {usedInputTokens|null,contextLimitTokens|null,remainingInputTokens|null,maxOutputTokens|null,countKind:EXACT|UPPER_BOUND|UNAVAILABLE}；contextLimitTokens 表示模型总上下文，实际有效输入上限 = min(模型输入上限,总上下文-maxOutputTokens)，需新增 effectiveInputLimitTokens|null 至响应，百分比按有效输入上限算。未计量不显示零。当前路径仅系统+历史有效消息；发送前再计本轮证据、附件、问题和协议开销。无压缩、截断或摘要替代。
-SelfQuotaView {quotaMode,policyRevision,asOf,sevenDay,fiveHour}；ADMIN_EXEMPT 时两个窗口 null。普通窗口 {state,usedPercent,availablePercent,windowStartedAt|null,windowEndsAt|null}；usedPercent 按 settled/limit（显示限制到 100），availablePercent 按扣在途后可用/limit；前端进度条显示已结算百分比，在途阻塞另提示。窗口未开始/到期投影 0 已用、100 可用、起止 null；不公开成本点、价格或他人数据。管理员 A-29 仍保留原始成本点和详细账目。
+MyLlmQuotaView 沿用 I02 OpenAPI：`accountId, quotaMode, costUnit, sevenDay, fiveHour`，其中 `costUnit=CREDIT`。窗口返回 `limit, settledCost, remainingCost, windowStartedAt, windowEndsAt, quotaWindowState`。客户端用 `remainingCost / limit` 显示剩余百分比。活动窗余额为 0 时提示暂被占用；已结算耗尽时显示重置时间。管理员按既有豁免处理，不请求该接口；学生及教师沿用 Session 和 401／403／503 契约。
 
 ## SSE（03 服务端，01 客户端）
 
