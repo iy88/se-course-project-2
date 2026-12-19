@@ -221,3 +221,24 @@ test("captures QA mobile workspace states", async ({ page }) => {
   await expect(page.locator(".qa-citation-panel")).toBeVisible();
   await capture(page, "65-qa-citation-drawer-mobile", narrow, false);
 });
+
+test("captures QA stream-closed recovery entry", async ({ page }) => {
+  const qa = await attachQaScreenshotDoubles(page);
+  qa.seedSession(completedSnapshot(), { title: "解释低通滤波" });
+  let release;
+  const closed = new Promise((resolve) => {
+    release = resolve;
+  });
+  qa.scriptStream(QA_IDS.session, async ({ connection, snapshot }) => {
+    if (connection === 1) {
+      await closed;
+      return "event: subscription_closed\ndata: {}\n\n";
+    }
+    return `id: ${snapshot.throughSeq}\nevent: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`;
+  });
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  release();
+  await expect(page.getByRole("button", { name: "重新连接" })).toBeVisible();
+  await capture(page, "67-qa-stream-reconnected");
+});

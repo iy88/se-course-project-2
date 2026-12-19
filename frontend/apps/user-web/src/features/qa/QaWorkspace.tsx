@@ -83,6 +83,8 @@ export function QaWorkspace({
         onOpenMobileHistory={ui.openMobileHistory}
         notice={notice}
         actionError={actionError}
+        reconnectAvailable={gateway.conversation.reconnectAvailable}
+        onReconnect={() => gateway.conversation.reload()}
         onDismissNotice={() => setNotice(null)}
         onDismissError={() => setActionError(null)}
         messageArea={buildMessageAreaProps(

@@ -591,3 +591,51 @@ test("移动端引用底部抽屉与历史抽屉互斥", async ({ page }) => {
   await expect(page.locator(".qa-citation-panel")).toHaveCount(0);
   expect(qa.state.requests.some((item) => item.pathname.endsWith("/events"))).toBe(true);
 });
+
+test("已建立流收到关闭事件且仍有权限时重新核验并恢复会话", async ({ page }) => {
+  const { qa } = await setup(page);
+  qa.seedSession(completedSnapshot(), { title: "断流恢复" });
+  let release;
+  const closed = new Promise((resolve) => {
+    release = resolve;
+  });
+  qa.scriptStream(QA_IDS.session, async ({ connection, snapshot }) => {
+    if (connection === 1) {
+      await closed;
+      return `${sseFrame(null, "subscription_closed", {})}`;
+    }
+    return sseFrame(snapshot.throughSeq, "snapshot", snapshot);
+  });
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  release();
+  await expect(page.getByRole("button", { name: "重新连接" })).toBeVisible();
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  await page.getByRole("button", { name: "重新连接" }).click();
+  await expect
+    .poll(() => qa.state.streamConnections.get(QA_IDS.session) ?? 0)
+    .toBeGreaterThanOrEqual(2);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  await expect(page.getByText("正在加载会话…")).toHaveCount(0);
+});
+
+test("已建立流收到关闭事件且身份失效时清空私有会话", async ({ page }) => {
+  const { account, qa } = await setup(page);
+  qa.seedSession(completedSnapshot(), { title: "撤权关闭" });
+  let release;
+  const closed = new Promise((resolve) => {
+    release = resolve;
+  });
+  qa.scriptStream(QA_IDS.session, async () => {
+    await closed;
+    return `${sseFrame(null, "subscription_closed", {})}`;
+  });
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  account.state.signedInEmail = null;
+  release();
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toHaveCount(0);
+  await expect(page.getByText("正在确认登录状态…")).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toHaveCount(0);
+});

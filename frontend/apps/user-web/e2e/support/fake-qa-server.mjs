@@ -3,7 +3,6 @@ import {
   QA_IDS,
   branchSnapshot,
   completedSnapshot,
-  defaultStream,
   json,
   unknownUsage,
   knownUsage,
@@ -284,7 +283,7 @@ class QaFakeServer {
     });
   }
 
-  streamEvents({ route, request, match }) {
+  async streamEvents({ route, request, match }) {
     const sessionId = match[1];
     const entry = this.findSession(sessionId);
     if (!entry || this.state.deletedSessions.has(sessionId)) {
@@ -295,9 +294,16 @@ class QaFakeServer {
     const lastEventId = request.headers()["last-event-id"] ?? null;
     this.record(request, { connection, lastEventId });
     const custom = this.state.streams.get(sessionId);
-    const body = custom
-      ? custom({ connection, lastEventId, snapshot: entry.snapshot, state: this.state })
-      : defaultStream(entry.snapshot);
+    if (!custom) {
+      await new Promise(() => {});
+      return;
+    }
+    const body = await custom({
+      connection,
+      lastEventId,
+      snapshot: entry.snapshot,
+      state: this.state,
+    });
     return route.fulfill({
       status: 200,
       headers: { "content-type": "text/event-stream", "cache-control": "no-store" },

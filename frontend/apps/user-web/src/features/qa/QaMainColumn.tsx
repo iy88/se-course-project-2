@@ -13,6 +13,8 @@ export type QaMainColumnProps = {
   onOpenMobileHistory: () => void;
   notice: string | null;
   actionError: string | null;
+  reconnectAvailable: boolean;
+  onReconnect: () => void;
   onDismissNotice: () => void;
   onDismissError: () => void;
   messageArea: QaMessageListContentProps;
@@ -32,6 +34,8 @@ export function QaMainColumn(props: QaMainColumnProps) {
       <QaBanners
         notice={props.notice}
         actionError={props.actionError}
+        reconnectAvailable={props.reconnectAvailable}
+        onReconnect={props.onReconnect}
         onDismissNotice={props.onDismissNotice}
         onDismissError={props.onDismissError}
       />
