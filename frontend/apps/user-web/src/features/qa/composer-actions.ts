@@ -1,0 +1,105 @@
+import { qaErrorMessage, snapshotFromError } from "./api";
+import type { QaAttachmentView, QaGenerationAccepted, QaSessionSnapshot } from "./types";
+import {
+  acceptAndApply,
+  buildGenerationRequest,
+  validateDraft,
+  type ConversationHandle,
+  type EditingDraft,
+} from "./workspace-requests";
+
+type Runtime = {
+  draft: string;
+  editing: EditingDraft | null;
+  attachments: QaAttachmentView[];
+  attachmentsTouched: boolean;
+  snapshot: QaSessionSnapshot | null;
+  sendingRef: { current: boolean };
+  ensureSession: () => Promise<string>;
+  conversation: ConversationHandle;
+  invalidateHistory: () => void;
+  setSending: (value: boolean) => void;
+  setComposerError: (value: string | null) => void;
+  setActionError: (value: string | null) => void;
+  setNotice: (value: string | null) => void;
+  setDraft: (value: string) => void;
+  setAttachments: (value: QaAttachmentView[]) => void;
+  setAttachmentsTouched: (value: boolean) => void;
+  setEditing: (value: EditingDraft | null) => void;
+};
+
+type GenerationResult = { accepted: QaGenerationAccepted; requestId: string } | { error: unknown };
+
+async function executeRequest(
+  requestId: string,
+  request: Parameters<typeof acceptAndApply>[1],
+  runtime: Runtime,
+): Promise<GenerationResult> {
+  try {
+    runtime.setActionError(null);
+    runtime.setNotice(null);
+    const sessionId = await runtime.ensureSession();
+    const accepted = await acceptAndApply(sessionId, request, runtime.conversation);
+    runtime.invalidateHistory();
+    return { accepted, requestId };
+  } catch (failure) {
+    return { error: failure };
+  }
+}
+
+function reportFailure(runtime: Runtime, error: unknown, setField: (message: string) => void) {
+  const errorSnapshot = snapshotFromError(error);
+  if (errorSnapshot) runtime.conversation.applySnapshot(errorSnapshot);
+  setField(qaErrorMessage(error));
+}
+
+export async function performSubmit(runtime: Runtime) {
+  if (runtime.sendingRef.current) return;
+  const text = runtime.draft.trim();
+  const validation = validateDraft(text, runtime.editing, runtime.attachments);
+  if (validation) {
+    runtime.setComposerError(validation);
+    return;
+  }
+  runtime.sendingRef.current = true;
+  runtime.setSending(true);
+  runtime.setComposerError(null);
+  const request = buildGenerationRequest(
+    crypto.randomUUID(),
+    text,
+    runtime.editing,
+    runtime.attachments,
+    runtime.attachmentsTouched,
+    runtime.snapshot,
+  );
+  const result = await executeRequest(request.requestId, request, runtime);
+  if ("error" in result) {
+    reportFailure(runtime, result.error, runtime.setComposerError);
+  } else {
+    runtime.setDraft("");
+    runtime.setAttachments([]);
+    runtime.setAttachmentsTouched(false);
+    runtime.setEditing(null);
+    if (result.accepted.sync === "REFRESH_REQUIRED") {
+      runtime.setNotice("会话已更新，本条问题已追加到最新记录。");
+    }
+  }
+  runtime.sendingRef.current = false;
+  runtime.setSending(false);
+}
+
+export async function performRegenerate(runtime: Runtime, messageId: string) {
+  if (runtime.sendingRef.current) return;
+  runtime.sendingRef.current = true;
+  runtime.setSending(true);
+  runtime.setComposerError(null);
+  const request = {
+    requestId: crypto.randomUUID(),
+    operation: "REGENERATE" as const,
+    targetMessageId: messageId,
+  };
+  const result = await executeRequest(request.requestId, request, runtime);
+  if ("error" in result) reportFailure(runtime, result.error, runtime.setActionError);
+  runtime.sendingRef.current = false;
+  runtime.setSending(false);
+}

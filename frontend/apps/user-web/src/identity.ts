@@ -15,7 +15,9 @@ export type AppPath =
   | "/account"
   | "/notifications"
   | "/feedback"
+  | "/qa"
   | "/teacher/maintenance"
+  | `/qa/${string}`
   | `/feedback/${string}`
   | `/teacher/maintenance/${string}`
   | "/teacher"
@@ -87,6 +89,14 @@ export function parseFeedbackDetailPath(pathname: string): { feedbackId: string 
   return feedbackId && resourceId.test(feedbackId) ? { feedbackId } : undefined;
 }
 
+export function parseQaSessionPath(pathname: string): { sessionId: string } | undefined {
+  const normalized = normalizeEntryPath(pathname.split(/[?#]/u)[0] ?? "");
+  const parts = normalized.split("/");
+  if (parts.length !== 3 || parts[1] !== "qa") return undefined;
+  const sessionId = parts[2];
+  return sessionId && resourceId.test(sessionId) ? { sessionId } : undefined;
+}
+
 export function parseMaintenanceDetailPath(pathname: string): { itemId: string } | undefined {
   const normalized = normalizeEntryPath(pathname.split(/[?#]/u)[0] ?? "");
   const parts = normalized.split("/");
@@ -103,6 +113,7 @@ export const protectedPaths: readonly AppPath[] = [
   "/account",
   "/notifications",
   "/feedback",
+  "/qa",
   "/teacher/maintenance",
   "/teacher",
   "/teacher-qualification-applications",
@@ -115,7 +126,9 @@ export function isProtectedPath(pathname: string): boolean {
     parseTeacherCoursePath(normalized) !== undefined ||
     parseFeedbackDetailPath(normalized) !== undefined ||
     parseMaintenanceDetailPath(normalized) !== undefined ||
+    parseQaSessionPath(normalized) !== undefined ||
     normalized.startsWith("/feedback/") ||
+    normalized.startsWith("/qa/") ||
     normalized.startsWith("/teacher/maintenance/")
   );
 }
@@ -132,36 +145,27 @@ export function hasFullAccess(identity: Identity): boolean {
   return canUse(identity, "student") && canUse(identity, "teacher");
 }
 
+const studentEntryPaths = new Set([
+  "/dashboard",
+  "/recent-browsing",
+  "/teacher-qualification-applications",
+  "/feedback",
+  "/qa",
+]);
+const teacherEntryPaths = new Set(["/teacher/maintenance", "/teacher"]);
+const accountEntryPaths = new Set(["/account", "/notifications", "/forbidden"]);
+
 export function canEnter(identity: Identity, path: string): boolean {
   const normalized = normalizeEntryPath(path.split(/[?#]/u)[0] ?? "");
-  if (parseTeacherCoursePath(normalized)) {
-    return canUse(identity, "teacher");
-  }
-  if (parseFeedbackDetailPath(normalized)) {
+  if (parseTeacherCoursePath(normalized)) return canUse(identity, "teacher");
+  if (parseFeedbackDetailPath(normalized) || parseQaSessionPath(normalized)) {
     return canUse(identity, "student");
   }
-  if (parseMaintenanceDetailPath(normalized)) {
-    return true;
-  }
-  switch (normalized) {
-    case "/dashboard":
-    case "/recent-browsing":
-      return canUse(identity, "student");
-    case "/teacher-qualification-applications":
-      return canUse(identity, "student");
-    case "/feedback":
-      return canUse(identity, "student");
-    case "/teacher/maintenance":
-      return canUse(identity, "teacher");
-    case "/teacher":
-      return canUse(identity, "teacher");
-    case "/account":
-    case "/notifications":
-    case "/forbidden":
-      return true;
-    default:
-      return publicPaths.includes(normalized);
-  }
+  if (parseMaintenanceDetailPath(normalized)) return true;
+  if (studentEntryPaths.has(normalized)) return canUse(identity, "student");
+  if (teacherEntryPaths.has(normalized)) return canUse(identity, "teacher");
+  if (accountEntryPaths.has(normalized)) return true;
+  return publicPaths.includes(normalized);
 }
 
 /**

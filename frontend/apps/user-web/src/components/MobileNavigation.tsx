@@ -37,9 +37,15 @@ export function MobileNavigation({ teacher, signedIn }: { teacher: boolean; sign
           <Link to="/courses" search={{}} onClick={close}>
             搜索课程
           </Link>
-          <Link to="/questions" onClick={close}>
-            问答
-          </Link>
+          {signedIn ? (
+            <Link to="/qa" search={{}} onClick={close}>
+              问答
+            </Link>
+          ) : (
+            <Link to="/questions" onClick={close}>
+              问答
+            </Link>
+          )}
           {teacher ? (
             <Link to="/teacher" onClick={close}>
               教师工作区

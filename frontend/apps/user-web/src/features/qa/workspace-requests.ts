@@ -1,0 +1,107 @@
+import { qaApi } from "./api";
+import type {
+  QaAttachmentView,
+  QaGenerationAccepted,
+  QaGenerationRequest,
+  QaSessionSnapshot,
+} from "./types";
+
+export type ConversationHandle = {
+  applySnapshot: (snapshot: QaSessionSnapshot) => boolean;
+  reload: () => void;
+};
+
+export type EditingDraft = {
+  messageId: string;
+  backupDraft: string;
+  backupAttachments: QaAttachmentView[];
+};
+
+export function validateDraft(
+  text: string,
+  editing: EditingDraft | null,
+  attachments: QaAttachmentView[],
+): string | null {
+  if (editing) return text === "" ? "请输入问题内容。" : null;
+  if (text === "" && !attachments.some((item) => item.availability === "AVAILABLE")) {
+    return "请输入问题或添加有效附件。";
+  }
+  return null;
+}
+
+export function buildGenerationRequest(
+  requestId: string,
+  text: string,
+  editing: EditingDraft | null,
+  attachments: QaAttachmentView[],
+  attachmentsTouched: boolean,
+  snapshot: QaSessionSnapshot | null,
+): QaGenerationRequest {
+  if (editing) {
+    return {
+      requestId,
+      operation: "EDIT",
+      targetMessageId: editing.messageId,
+      text,
+      ...(attachmentsTouched
+        ? { attachmentIds: attachments.map((attachment) => attachment.attachmentId) }
+        : {}),
+    };
+  }
+  const available = attachments.filter((item) => item.availability === "AVAILABLE");
+  const base = snapshot
+    ? {
+        tailAnswerVersionId: snapshot.tailAnswerVersionId,
+        historyRevision: snapshot.historyRevision,
+      }
+    : { tailAnswerVersionId: null, historyRevision: "0" };
+  return {
+    requestId,
+    operation: "ASK",
+    ...(text === "" ? {} : { text }),
+    ...(available.length === 0
+      ? {}
+      : { attachmentIds: available.map((attachment) => attachment.attachmentId) }),
+    base,
+  };
+}
+
+export async function acceptAndApply(
+  sessionId: string,
+  request: QaGenerationRequest,
+  conversation: ConversationHandle,
+): Promise<QaGenerationAccepted> {
+  const accepted = await qaApi.acceptGeneration(sessionId, request);
+  if (accepted.snapshot) {
+    conversation.applySnapshot(accepted.snapshot);
+    return accepted;
+  }
+  try {
+    conversation.applySnapshot(await qaApi.getSession(sessionId));
+  } catch {
+    conversation.reload();
+  }
+  return accepted;
+}
+
+export function copyAnswerText(
+  snapshot: QaSessionSnapshot | null,
+  messageId: string,
+  onSuccess: (message: string) => void,
+  onError: (message: string) => void,
+) {
+  const message = snapshot?.messages.find((item) => item.messageId === messageId);
+  if (!message || message.role !== "ASSISTANT") return;
+  const text = message.parts
+    .filter((part) => part.kind !== "REASONING_SUMMARY")
+    .map((part) => part.markdown)
+    .join("\n\n");
+  if (typeof navigator === "undefined" || !navigator.clipboard) {
+    onError("当前环境不支持复制。");
+    return;
+  }
+  void navigator.clipboard
+    .writeText(text)
+    .then(() => onSuccess("已复制回答。"))
+    .catch(() => onError("复制失败，请手动选择文本。"));
+}

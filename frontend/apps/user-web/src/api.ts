@@ -19,3 +19,8 @@ export const api = {
 export function setUnauthorizedHandler(handler: (() => void) | undefined) {
   unauthorizedHandler = handler;
 }
+
+/** Lets long-lived Fetch subscriptions report an expired session through the same shell hook. */
+export function reportUnauthorized() {
+  unauthorizedHandler?.();
+}

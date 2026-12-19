@@ -1,0 +1,260 @@
+import { SseParser, type QaStreamDecision, type SseFrame } from "./stream";
+import type { QaSseStatus, QaStreamEvent } from "./types";
+
+export type QaStreamHandlers = {
+  onStatus?: (status: QaSseStatus) => void;
+  onEvent?: (event: QaStreamEvent, generation: number) => QaStreamDecision | void;
+  onUnauthorized?: () => void;
+  onDeleted?: () => void;
+  onError?: (message: string) => void;
+};
+
+export type QaStreamHandle = {
+  close: () => void;
+  reconnect: () => void;
+  generation: () => number;
+};
+
+type StreamContext = {
+  sessionId: string;
+  handlers: QaStreamHandlers;
+  closed: boolean;
+  generation: number;
+  attempt: number;
+  lastEventId: string | null;
+  controller: AbortController | null;
+  timer: number | null;
+};
+
+const baseDelayMs = 600;
+const maxDelayMs = 10_000;
+
+function retryDelay(attempt: number): number {
+  const exponential = Math.min(maxDelayMs, baseDelayMs * 2 ** Math.min(attempt, 5));
+  return Math.round(exponential * (0.75 + Math.random() * 0.5));
+}
+
+function parseRetryAfter(value: string | null): number | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (!/^[0-9]+$/u.test(trimmed)) return null;
+  const seconds = Number(trimmed);
+  return Number.isSafeInteger(seconds) && seconds >= 0 ? seconds * 1000 : null;
+}
+
+export function connectQaStream(
+  sessionId: string,
+  initialLastEventId: string | null,
+  handlers: QaStreamHandlers,
+): QaStreamHandle {
+  const context: StreamContext = {
+    sessionId,
+    handlers,
+    closed: false,
+    generation: 0,
+    attempt: 0,
+    lastEventId: initialLastEventId,
+    controller: null,
+    timer: null,
+  };
+  void runConnection(context);
+  return {
+    close: () => closeStream(context),
+    reconnect: () => reconnectNow(context),
+    generation: () => context.generation,
+  };
+}
+
+function clearTimer(context: StreamContext) {
+  if (context.timer !== null) {
+    window.clearTimeout(context.timer);
+    context.timer = null;
+  }
+}
+
+function closeStream(context: StreamContext) {
+  context.closed = true;
+  clearTimer(context);
+  context.controller?.abort();
+  context.controller = null;
+  context.handlers.onStatus?.("closed");
+}
+
+function scheduleReconnect(context: StreamContext, delayMs: number) {
+  if (context.closed) return;
+  clearTimer(context);
+  context.handlers.onStatus?.("reconnecting");
+  const expectedGeneration = context.generation;
+  context.timer = window.setTimeout(() => {
+    context.timer = null;
+    if (!context.closed && expectedGeneration === context.generation) {
+      void runConnection(context);
+    }
+  }, delayMs);
+}
+
+function reconnectNow(context: StreamContext) {
+  if (context.closed) return;
+  context.controller?.abort();
+  clearTimer(context);
+  context.attempt = 0;
+  void runConnection(context);
+}
+
+async function runConnection(context: StreamContext) {
+  if (context.closed) return;
+  context.generation += 1;
+  const generation = context.generation;
+  context.controller?.abort();
+  const controller = new AbortController();
+  context.controller = controller;
+  context.handlers.onStatus?.(context.attempt === 0 ? "connecting" : "reconnecting");
+  try {
+    await openStream(context, controller, generation);
+  } catch (failure) {
+    handleConnectionFailure(context, failure, controller.signal, generation);
+  }
+}
+
+function handleConnectionFailure(
+  context: StreamContext,
+  failure: unknown,
+  signal: AbortSignal,
+  generation: number,
+) {
+  if (context.closed || generation !== context.generation || signal.aborted) return;
+  context.handlers.onError?.(failure instanceof Error ? failure.message : "SSE_CONNECTION_FAILED");
+  scheduleReconnect(context, retryDelay(context.attempt));
+  context.attempt = Math.min(context.attempt + 1, 5);
+}
+
+async function openStream(context: StreamContext, controller: AbortController, generation: number) {
+  const headers: Record<string, string> = { Accept: "text/event-stream" };
+  if (context.lastEventId !== null) headers["Last-Event-ID"] = context.lastEventId;
+  const response = await fetch(
+    `/api/v1/qa/sessions/${encodeURIComponent(context.sessionId)}/events`,
+    {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+      headers,
+      signal: controller.signal,
+    },
+  );
+  if (context.closed || generation !== context.generation) return;
+  const action = await handleResponse(context, response);
+  if (action !== "read" || response.body === null) return;
+  context.attempt = 0;
+  context.handlers.onStatus?.("open");
+  await readResponse(context, response.body, generation);
+  if (context.closed || generation !== context.generation) return;
+  scheduleReconnect(context, retryDelay(context.attempt));
+  context.attempt = Math.min(context.attempt + 1, 5);
+}
+
+async function handleResponse(
+  context: StreamContext,
+  response: Response,
+): Promise<"read" | "retry" | "stop"> {
+  const status = response.status;
+  if (status === 401) {
+    context.closed = true;
+    context.handlers.onUnauthorized?.();
+    context.handlers.onStatus?.("closed");
+    return "stop";
+  }
+  if ([403, 404, 410].includes(status)) {
+    context.closed = true;
+    context.handlers.onError?.("会话不可用或已失效。");
+    context.handlers.onStatus?.("closed");
+    return "stop";
+  }
+  if (status === 429) {
+    const waitMs =
+      parseRetryAfter(response.headers.get("Retry-After")) ?? retryDelay(context.attempt);
+    context.attempt = Math.min(context.attempt + 1, 5);
+    scheduleReconnect(context, waitMs);
+    return "retry";
+  }
+  if (!response.ok || response.body === null) {
+    throw new Error(`SSE_HTTP_${status}`);
+  }
+  return "read";
+}
+
+async function readResponse(
+  context: StreamContext,
+  body: ReadableStream<Uint8Array>,
+  generation: number,
+) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const parser = new SseParser();
+  try {
+    while (!context.closed && generation === context.generation) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const frames = parser.feed(decoder.decode(value, { stream: true }));
+      if (processFrames(context, frames, generation)) return;
+    }
+    if (context.closed || generation !== context.generation) return;
+    if (processFrames(context, parser.end(), generation)) return;
+    await reader.cancel().catch(() => undefined);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function processFrames(
+  context: StreamContext,
+  frames: readonly SseFrame[],
+  generation: number,
+): boolean {
+  for (const frame of frames) {
+    if (context.closed || generation !== context.generation) return true;
+    const event: QaStreamEvent = {
+      id: frame.id,
+      event: frame.event,
+      data: parseJson(frame.data),
+    };
+    const decision = context.handlers.onEvent?.(event, generation) ?? "continue";
+    if (handleDecision(context, event, decision)) return true;
+  }
+  return false;
+}
+
+function handleDecision(
+  context: StreamContext,
+  event: QaStreamEvent,
+  decision: QaStreamDecision,
+): boolean {
+  if (decision === "reconnect") {
+    context.controller?.abort();
+    scheduleReconnect(context, 120);
+    return true;
+  }
+  if (decision === "stop") {
+    closeStream(context);
+    return true;
+  }
+  if (event.id !== null) context.lastEventId = event.id;
+  if (event.event === "session_deleted") {
+    context.handlers.onDeleted?.();
+    closeStream(context);
+    return true;
+  }
+  if (event.event === "subscription_closed") {
+    closeStream(context);
+    return true;
+  }
+  return false;
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
