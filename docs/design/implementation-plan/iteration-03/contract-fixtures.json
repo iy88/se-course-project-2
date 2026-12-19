@@ -1,0 +1,238 @@
+{
+  "version": "I03-design-v1",
+  "synthetic": true,
+  "ids": {
+    "session": "10000000-0000-4000-8000-000000000001",
+    "question": "20000000-0000-4000-8000-000000000001",
+    "answer": "30000000-0000-4000-8000-000000000001",
+    "request": "40000000-0000-4000-8000-000000000001",
+    "attachment": "50000000-0000-4000-8000-000000000001",
+    "citation": "60000000-0000-4000-8000-000000000001",
+    "attempt": "70000000-0000-4000-8000-000000000001"
+  },
+  "cases": [
+    {
+      "id": "QA-ASK",
+      "owner": "01",
+      "request": {
+        "requestId": "40000000-0000-4000-8000-000000000001",
+        "operation": "ASK",
+        "text": "解释低通滤波",
+        "base": {
+          "tailAnswerVersionId": null,
+          "historyRevision": "0"
+        }
+      },
+      "expect": {
+        "status": 202,
+        "questionVersionId": "20000000-0000-4000-8000-000000000001",
+        "answerVersionId": "30000000-0000-4000-8000-000000000001",
+        "historyRevision": "1",
+        "sync": "CURRENT"
+      },
+      "replay": "same IDs; no duplicate activity or outbox"
+    },
+    {
+      "id": "QA-REUSED",
+      "owner": "01",
+      "expect": {
+        "status": 409,
+        "code": "REQUEST_ID_REUSED"
+      }
+    },
+    {
+      "id": "QA-BUSY",
+      "owner": "01",
+      "expect": {
+        "status": 409,
+        "code": "GENERATION_IN_PROGRESS"
+      }
+    },
+    {
+      "id": "QA-OLD-PATH",
+      "owner": "01",
+      "expect": {
+        "status": 202,
+        "sync": "REFRESH_REQUIRED",
+        "newQuestionCount": 1
+      }
+    },
+    {
+      "id": "QA-EXPIRED",
+      "owner": "01/02",
+      "attachment": {
+        "attachmentId": "50000000-0000-4000-8000-000000000001",
+        "filename": "sample.pdf",
+        "mediaType": "application/pdf",
+        "sizeBytes": 1234,
+        "expiresAt": "2026-12-19T00:00:00Z",
+        "availability": "EXPIRED"
+      },
+      "expect": {
+        "status": 409,
+        "code": "SESSION_ARCHIVED",
+        "newGenerationCount": 0
+      }
+    },
+    {
+      "id": "QA-UNKNOWN",
+      "owner": "01/02",
+      "expect": {
+        "status": 503,
+        "archived": false
+      }
+    },
+    {
+      "id": "QA-CONTEXT",
+      "owner": "01/03",
+      "contextUsage": {
+        "usedInputTokens": 18000,
+        "contextLimitTokens": 128000,
+        "effectiveInputLimitTokens": 120000,
+        "remainingInputTokens": 102000,
+        "maxOutputTokens": 8000,
+        "countKind": "UPPER_BOUND"
+      },
+      "expect": {
+        "usedPercent": 15,
+        "overflowCode": "QA_CONTEXT_LIMIT_EXCEEDED",
+        "compression": false
+      }
+    },
+    {
+      "id": "QA-STREAM",
+      "owner": "01/03",
+      "events": [
+        {
+          "id": "41",
+          "event": "sources",
+          "data": {
+            "answerVersionId": "30000000-0000-4000-8000-000000000001",
+            "basisChanged": false,
+            "addedVersionIds": [],
+            "removedVersionIds": [],
+            "sourceSummaries": []
+          }
+        },
+        {
+          "id": "42",
+          "event": "delta",
+          "data": {
+            "answerVersionId": "30000000-0000-4000-8000-000000000001",
+            "partId": "80000000-0000-4000-8000-000000000001",
+            "kind": "GENERAL",
+            "markdownAppend": "低通滤波保留低频。",
+            "citationIds": []
+          }
+        },
+        {
+          "id": "43",
+          "event": "failed",
+          "data": {
+            "answerVersionId": "30000000-0000-4000-8000-000000000001",
+            "state": "FAILED",
+            "historyRevision": "2",
+            "finalCitations": [],
+            "code": "MODEL_FAILURE",
+            "message": "生成失败",
+            "retryable": true
+          }
+        }
+      ],
+      "expect": {
+        "duplicate42": "ignore",
+        "gap44": "reconnect snapshot",
+        "retainedText": "低通滤波保留低频。"
+      }
+    },
+    {
+      "id": "MODEL-BATCH",
+      "owner": "03",
+      "batch": {
+        "attemptId": "70000000-0000-4000-8000-000000000001",
+        "producerExecutionEpoch": 1,
+        "batchNo": 1,
+        "payloadHash": "fixture-hash"
+      },
+      "expect": {
+        "sameHash": "no-op",
+        "differentHash": "conflict",
+        "gap": "reject",
+        "oldEpoch": "stale"
+      }
+    },
+    {
+      "id": "BUDGET-EXHAUSTED",
+      "owner": "03/04",
+      "expect": {
+        "status": 429,
+        "code": "MODEL_BUDGET_EXCEEDED",
+        "sentCount": 0
+      }
+    },
+    {
+      "id": "BUDGET-INFLIGHT",
+      "owner": "03/04",
+      "expect": {
+        "status": 429,
+        "code": "MODEL_BUDGET_CONCURRENCY_LIMITED",
+        "sentCount": 0
+      }
+    },
+    {
+      "id": "A-31-SUCCESS",
+      "owner": "04",
+      "expect": {
+        "status": 200,
+        "body": {
+          "policy": {
+            "revision": 8,
+            "sevenDayCostLimit": 100,
+            "fiveHourCostLimit": 20,
+            "costUnit": "COST_POINT",
+            "pricingVersion": "fixture-v1",
+            "globalResetEpoch": 4,
+            "updatedAt": "2026-12-19T00:00:00Z",
+            "updatedBy": {
+              "accountId": "90000000-0000-4000-8000-000000000001",
+              "displayName": "测试管理员"
+            },
+            "source": "ADMIN"
+          },
+          "globalResetEpoch": 4,
+          "effectiveAt": "2026-12-19T00:00:00Z"
+        }
+      },
+      "replay": "same response; no additional epoch increment"
+    },
+    {
+      "id": "RESET-OLD-ATTEMPT",
+      "owner": "03/04",
+      "expect": {
+        "currentEpochSettledDelta": 0,
+        "oldEpochSettledOnce": true
+      }
+    },
+    {
+      "id": "FEEDBACK-DELETED",
+      "owner": "01/04",
+      "expect": {
+        "feedbackFirst": "retained evidence",
+        "deleteFirst": "reject new feedback",
+        "unassignedAdmin": "summary only"
+      }
+    },
+    {
+      "id": "STATS",
+      "owner": "01/03/04",
+      "expect": {
+        "ask": 1,
+        "edit": 0,
+        "regenerate": 0,
+        "unconfirmedSend": 0,
+        "actualRetry": 1,
+        "unknownUsage": "separate count"
+      }
+    }
+  ]
+}

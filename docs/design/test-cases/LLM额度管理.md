@@ -20,7 +20,7 @@ Version-Datetime: 2026-12-05T21:54:12+08:00
 | 编号 | 场景与操作 | 预期结果 |
 |---|---|---|
 | TC-QM-04 | 空库启动并原子导入生产 `.env`（`APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT`、`APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT`、`APP_LLM_QUOTA_PRICING_VERSION`）；两个进程并发启动；随后管理员在线调整策略并重启应用 | 只插入一条策略；credit 额度按精确 6 位小数原子生效且 `cost_unit` 为 `CREDIT`；在线调整后的数据库策略重启后保留，不被 `.env` 覆盖；差异只输出脱敏诊断；旧键名不充当别名 |
-| TC-QM-05 | 管理员用当前 revision 修改 7 日／5 小时额度；同时开放学生和教师调用；另一管理员使用旧 revision 提交 | 修改事务更新策略、两个额度、config revision 和 global reset epoch；全局旧窗口／预留立即失效；新调用读取新策略；旧 revision 409 且无变化 |
+| TC-QM-05 | 管理员用当前 revision 修改 7 日／5 小时额度；同时开放学生和教师调用；另一管理员使用旧 revision 提交 | 修改事务更新策略、两个额度、config revision 和 global reset epoch；全局旧窗口／预留立即失效；新调用读取新策略；对照 [A-31-SUCCESS](../implementation-plan/iteration-03/contract-fixtures.json)，核对 200 精确字段及管理端读到的已提交代次；同键重放原响应且不递增代次；旧 revision 409 且无变化 |
 | TC-QM-06 | 从筛选结果显式勾选 2 个用户执行部分 reset，其中一名禁用；并发对第三名用户发起调用；重放同一 Idempotency-Key | 两名用户两窗口用量归零、起止为空、欠额清零、account reset epoch 递增；第三名与调用方式不被误 reset；重放返回同一 reset；账号启停状态不变 |
 | TC-QM-07 | 执行全量 reset，不提供当前页或筛选；分别缺少确认词、缺少原因和使用正确确认词；在大量账号下测量事务 | 缺确认或原因 422 且无变化；正确请求只锁策略行并推进 global reset epoch，不逐用户更新；所有用户下一次准入看到新 epoch；确认对话框明确不可撤销且展示影响 |
 | TC-QM-08 | 初始化或 reset 后保持闲置，运行只读预检与失败授权，再首次成功授权；分别推进两个窗口到期 | 只有成功授权才开窗和登记在途费用；首次同时开两窗，普通换窗只开启到期窗口；已开启计时不会因取消而复位 |
