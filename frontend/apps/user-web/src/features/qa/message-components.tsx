@@ -115,6 +115,21 @@ export function PartView({
   );
 }
 
+const failureMessages: Record<string, string> = {
+  MODEL_FAILURE: "回答生成失败，请稍后重试。",
+  MODEL_BUDGET_EXCEEDED: "模型调用额度已用完，请稍后重试。",
+  MODEL_BUDGET_CONCURRENCY_LIMITED: "当前问答人数较多，请稍后重试。",
+  QA_CONTEXT_LIMIT_EXCEEDED: "本轮输入超出上下文上限，请缩短输入或新建会话。",
+  QA_CONTEXT_COUNT_UNAVAILABLE: "暂时无法确认上下文用量，请稍后重试。",
+  SOURCE_UNAVAILABLE: "引用的资料当前不可用，请稍后重试。",
+};
+
+export function failureMessage(code?: string | null, notice?: string | null): string {
+  if (notice && notice.trim() !== "") return notice.trim();
+  const mapped = code ? failureMessages[code] : undefined;
+  return mapped ?? "回答生成失败，请稍后重试。";
+}
+
 export function FailureBox({
   message,
   notice,
@@ -130,14 +145,15 @@ export function FailureBox({
   busy?: boolean;
   onRegenerate?: (message: QaAssistantMessage) => void;
 }) {
+  const canRetry = notice?.retryable !== false;
   return (
-    <div className="qa-failure-box" role="alert">
-      <p>
-        回答生成失败
-        {message.failureCode ? `（${message.failureCode}）` : ""}。
-        {notice?.message ? ` ${notice.message}` : ""}
-      </p>
-      {!readOnly && !archived && onRegenerate ? (
+    <div
+      className="qa-failure-box"
+      role="alert"
+      data-failure-code={message.failureCode ?? undefined}
+    >
+      <p>{failureMessage(message.failureCode, notice?.message)}</p>
+      {canRetry && !readOnly && !archived && onRegenerate ? (
         <button
           type="button"
           className="button button-secondary button-sm"

@@ -77,6 +77,15 @@ class QaPersistenceIT {
                     (singleton, gate_state, recovery_epoch, topology_version)
                 VALUES (true, 'OPEN', ?, 'qa-it')
                 """, UUID.randomUUID());
+        new JdbcTemplate(source).execute("""
+                CREATE TABLE qa_test_dependency_state (
+                    singleton boolean PRIMARY KEY,
+                    state text NOT NULL,
+                    reason text
+                )
+                """);
+        new JdbcTemplate(source).update(
+                "INSERT INTO qa_test_dependency_state (singleton, state) VALUES (true, 'VALID')");
         fixture = Fixture.open(source);
     }
 
@@ -298,6 +307,7 @@ class QaPersistenceIT {
     @Test
     void archivesInvalidAndRollsBackUnknownDependenciesChangedAfterProbe() throws Exception {
         QaSessionService service = fixture.service;
+        fixture.dependencies.useJdbcState = true;
         QaViews.SessionSnapshot archivedSession = service.createSession(OWNER,
                 new CreateSessionCommand("DIRECT", null, null, null));
         UUID archivedId = archivedSession.sessionId();
@@ -324,7 +334,8 @@ class QaPersistenceIT {
             assertThat(outboxCount(archivedId)).isEqualTo(1);
             assertThat(fixture.intake.createdFor(archivedId)).hasSize(createdBefore);
 
-            fixture.dependencies.result = QaPorts.DependencyResult.valid();
+            fixture.jdbc.update("UPDATE qa_test_dependency_state SET state = 'VALID',"
+                    + " reason = NULL WHERE singleton = true");
             QaViews.SessionSnapshot unknownSession = service.createSession(OWNER,
                     new CreateSessionCommand("DIRECT", null, null, null));
             UUID unknownId = unknownSession.sessionId();
@@ -355,6 +366,9 @@ class QaPersistenceIT {
             fixture.dependencies.probeEntered = null;
             fixture.dependencies.probeRelease = null;
             fixture.dependencies.result = QaPorts.DependencyResult.valid();
+            fixture.dependencies.useJdbcState = false;
+            fixture.jdbc.update("UPDATE qa_test_dependency_state SET state = 'VALID',"
+                    + " reason = NULL WHERE singleton = true");
         }
     }
 
@@ -411,6 +425,8 @@ class QaPersistenceIT {
             QaViews.GenerationAccepted seed, QaPorts.DependencyResult changedResult,
             String prompt, ExecutorService pool) throws Exception {
         fixture.dependencies.result = QaPorts.DependencyResult.valid();
+        fixture.jdbc.update("UPDATE qa_test_dependency_state SET state = 'VALID',"
+                + " reason = NULL WHERE singleton = true");
         fixture.dependencies.probeEntered = new CountDownLatch(1);
         fixture.dependencies.probeRelease = new CountDownLatch(1);
         try {
@@ -427,12 +443,30 @@ class QaPersistenceIT {
                 }
             });
             assertThat(fixture.dependencies.probeEntered.await(5, TimeUnit.SECONDS)).isTrue();
-            fixture.dependencies.result = changedResult;
+            if (fixture.dependencies.useJdbcState) {
+                setDependencyStateWithSecondConnection(changedResult);
+            } else {
+                fixture.dependencies.result = changedResult;
+            }
             fixture.dependencies.probeRelease.countDown();
             return acceptance.get(10, TimeUnit.SECONDS);
         } finally {
             fixture.dependencies.probeEntered = null;
             fixture.dependencies.probeRelease = null;
+        }
+    }
+
+    private void setDependencyStateWithSecondConnection(QaPorts.DependencyResult changed)
+            throws Exception {
+        try (Connection connection = fixture.dataSource.getConnection()) {
+            connection.setAutoCommit(true);
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "UPDATE qa_test_dependency_state SET state = ?, reason = ?"
+                            + " WHERE singleton = true")) {
+                statement.setString(1, changed.state().name());
+                statement.setString(2, changed.reason());
+                assertThat(statement.executeUpdate()).isEqualTo(1);
+            }
         }
     }
 
@@ -526,9 +560,11 @@ class QaPersistenceIT {
         }
 
         static Fixture open(PGSimpleDataSource source) {
+            var jdbc = new JdbcTemplate(source);
             var sourceAccess = new QaTestDoubles.FakeSourceAccess();
             var attachments = new QaTestDoubles.FakeAttachments();
             var dependencies = new QaTestDoubles.FakeDependencyAccess();
+            dependencies.jdbc = jdbc;
             var intake = new QaTestDoubles.FakeGenerationIntake();
             var budget = new QaTestDoubles.FakeBudgetPrecheck();
             var meter = new QaTestDoubles.FakeContextMeter();
@@ -561,7 +597,7 @@ class QaPersistenceIT {
             context.refresh();
             var ports = context.getBean(QaSessionPorts.class);
             events.ports = ports;
-            return new Fixture(context, new JdbcTemplate(source), context.getBean(QaSessionService.class),
+            return new Fixture(context, jdbc, context.getBean(QaSessionService.class),
                     ports, context.getBean(QaFeedbackService.class), sourceAccess, attachments,
                     dependencies, intake, budget, meter, usage, content, events, authorizer,
                     activityRoute, source);

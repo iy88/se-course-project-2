@@ -232,9 +232,10 @@ test("删除用户消息及归档只读和失败回答重试", async ({ page }) 
   qa.seedSession(failedSnapshot, { title: "失败回答" });
   await page.goto(`/qa/${QA_IDS.yesterdaySession}`);
   await expect(page.getByText("失败前已生成的片段。")).toBeVisible();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "回答生成失败（MODEL_FAILURE）" }),
-  ).toBeVisible();
+  const failureAlert = page.getByRole("alert").filter({ hasText: "回答生成失败，请稍后重试。" });
+  await expect(failureAlert).toBeVisible();
+  await expect(failureAlert).not.toContainText("MODEL_FAILURE");
+  await expect(failureAlert.getByRole("button", { name: "重试" })).toBeVisible();
   await page.getByRole("button", { name: "重试" }).click();
   await expect
     .poll(() =>

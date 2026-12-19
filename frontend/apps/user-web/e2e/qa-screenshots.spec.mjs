@@ -119,6 +119,10 @@ test("captures QA branch, failure, archive and attachment states", async ({ page
   qa.seedSession(failedSnapshot, { title: "失败回答" });
   await page.goto(`/qa/${QA_IDS.yesterdaySession}`);
   await expect(page.getByText("采样前需要先抗混叠滤波，否则高频分量会混叠到低频。")).toBeVisible();
+  const failureBox = page.locator(".qa-failure-box");
+  await expect(failureBox).toContainText("回答生成失败，请稍后重试。");
+  await expect(failureBox).not.toContainText("MODEL_FAILURE");
+  await expect(failureBox.getByRole("button", { name: "重试" })).toBeVisible();
   await capture(page, "58-qa-failed-answer");
   await page.getByRole("button", { name: "重试" }).click();
   await expect(page.getByText("正在生成回答…")).toBeVisible();

@@ -14,13 +14,12 @@ export default defineConfig({
   ],
   use: { baseURL, browserName: "chromium" },
   webServer: {
-    command: "pnpm dev",
+    command: "pnpm exec rsbuild dev -c e2e/qa-harness/rsbuild.config.mjs",
     url: baseURL,
     env: {
       PROJECT2_DEV_HOST: "127.0.0.1",
       PROJECT2_DEV_PORT: String(port),
       APP_BACKEND_PORT: process.env.PLAYWRIGHT_BACKEND_PORT ?? "18080",
-      QA_HARNESS: "1",
     },
     reuseExistingServer: !process.env.CI,
   },

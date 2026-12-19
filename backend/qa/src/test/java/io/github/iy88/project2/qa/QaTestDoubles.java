@@ -19,6 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -110,6 +111,8 @@ final class QaTestDoubles {
         volatile Boolean probeInTransaction;
         volatile Boolean lockInTransaction;
         volatile Boolean validateInTransaction;
+        volatile boolean useJdbcState;
+        volatile JdbcTemplate jdbc;
 
         @Override
         public QaPorts.ProbeStamp probe(QaPorts.DependencySet dependencies) {
@@ -132,6 +135,19 @@ final class QaTestDoubles {
             validateInTransaction = TransactionSynchronizationManager.isActualTransactionActive();
             validatedStamps.add(stamp);
             await(validateEntered, validateRelease);
+            if (useJdbcState && jdbc != null) {
+                Map<String, Object> row = jdbc.queryForMap(
+                        "SELECT state, reason FROM qa_test_dependency_state WHERE singleton = true");
+                String state = (String) row.get("state");
+                if ("INVALID".equals(state)) {
+                    return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                            (String) row.get("reason"));
+                }
+                if ("UNAVAILABLE".equals(state)) {
+                    return new QaPorts.DependencyResult(QaPorts.DependencyState.UNAVAILABLE, null);
+                }
+                return QaPorts.DependencyResult.valid();
+            }
             return result;
         }
 
