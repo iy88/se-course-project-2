@@ -145,7 +145,6 @@ export function FailureBox({
   busy?: boolean;
   onRegenerate?: (message: QaAssistantMessage) => void;
 }) {
-  const canRetry = notice?.retryable !== false;
   return (
     <div
       className="qa-failure-box"
@@ -153,7 +152,7 @@ export function FailureBox({
       data-failure-code={message.failureCode ?? undefined}
     >
       <p>{failureMessage(message.failureCode, notice?.message)}</p>
-      {canRetry && !readOnly && !archived && onRegenerate ? (
+      {!readOnly && !archived && onRegenerate ? (
         <button
           type="button"
           className="button button-secondary button-sm"
@@ -198,7 +197,12 @@ export function UserMessageMeta({
       {!readOnly && !archived ? (
         <div className="qa-message-actions">
           {onEdit ? (
-            <button type="button" className="link-button" onClick={() => onEdit(message)}>
+            <button
+              type="button"
+              className="link-button"
+              disabled={busy}
+              onClick={() => onEdit(message)}
+            >
               编辑
             </button>
           ) : null}

@@ -75,11 +75,12 @@ export async function acceptAndApply(
   const requestEpoch = conversation.epoch();
   const accepted = await qaApi.acceptGeneration(sessionId, request);
   if (accepted.snapshot) {
-    conversation.applySnapshot(accepted.snapshot, requestEpoch);
+    if (!conversation.applySnapshot(accepted.snapshot, requestEpoch)) conversation.reload();
     return accepted;
   }
   try {
-    conversation.applySnapshot(await qaApi.getSession(sessionId), requestEpoch);
+    const snapshot = await qaApi.getSession(sessionId);
+    if (!conversation.applySnapshot(snapshot, requestEpoch)) conversation.reload();
   } catch {
     if (conversation.epoch() === requestEpoch) conversation.reload();
   }

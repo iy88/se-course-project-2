@@ -23,7 +23,7 @@ export function buildMessageAreaProps(
     loadingSession,
     loadError: gateway.conversation.loadError,
     generating,
-    busy: generating || composer.sending,
+    busy: generating || composer.sending || gateway.conversation.reconnectAvailable,
     answerNotices: gateway.conversation.answerNotices,
     activeSessionId: gateway.activeSessionId,
     onReload: gateway.conversation.reload,
@@ -47,7 +47,7 @@ export function buildComposerProps(
 ): QaComposerProps {
   return {
     sessionId: gateway.activeSessionId,
-    disabled: loadingSession,
+    disabled: loadingSession || gateway.conversation.reconnectAvailable,
     generating,
     sending: composer.sending,
     editing: composer.editing !== null,

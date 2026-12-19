@@ -89,8 +89,9 @@ export function streamEventHandler(
       callbacks.onSubscriptionClosed();
       return "stop" as const;
     }
-    callbacks.update(result.state);
-    if (event.event === "completed" || event.event === "failed") {
+    const changed = result.state !== current;
+    if (changed) callbacks.update(result.state);
+    if (changed && (event.event === "completed" || event.event === "failed")) {
       callbacks.onTerminal();
     }
     if (result.result.effect === "deleted") {
@@ -116,7 +117,9 @@ export async function openSession(
   if (applied.applied || conversationRef.current === null) callbacks.update(initial);
   const handle = connectQaStream(sessionId, initial.lastEventId, {
     onStatus: (status) => {
-      if (!cancellation.cancelled) callbacks.setStatus(status);
+      if (!cancellation.cancelled && epochRef.current === sessionEpoch) {
+        callbacks.setStatus(status);
+      }
     },
     onEvent: streamEventHandler(callbacks, conversationRef, streamRef, cancellation),
     onUnauthorized: () => {

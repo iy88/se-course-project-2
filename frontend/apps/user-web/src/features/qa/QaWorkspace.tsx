@@ -44,7 +44,7 @@ export function QaWorkspace({
   const generating =
     snapshot?.activeGeneration !== null && snapshot?.activeGeneration !== undefined;
   const archived = snapshot?.archivedAt !== null && snapshot?.archivedAt !== undefined;
-  const loadingSession = Boolean(initialSessionId) && gateway.conversation.loading && !snapshot;
+  const loadingSession = gateway.conversation.loading && !snapshot;
   const QuotaIndicator = components.QuotaIndicator;
 
   return (
