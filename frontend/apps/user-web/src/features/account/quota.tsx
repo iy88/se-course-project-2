@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "@project2/api-client";
+import { NavigationIcon } from "@project2/ui/shell";
 import { useId } from "react";
 import { api } from "../../api";
 import { protectedQueryKey, type Identity } from "../../identity";
@@ -84,12 +85,14 @@ export function AccountQuotaPanel({ identity }: { identity: Identity }) {
         {query.data && !query.isError ? (
           <button
             type="button"
-            className="button button-secondary button-sm"
+            className="button button-secondary icon-button"
+            aria-label={query.isFetching ? "正在刷新额度" : "刷新"}
+            title="刷新额度"
             onClick={() => void query.refetch()}
             disabled={query.isFetching}
             aria-busy={query.isFetching}
           >
-            {query.isFetching ? "正在刷新…" : "刷新"}
+            <NavigationIcon name="refresh" />
           </button>
         ) : null}
       </div>
