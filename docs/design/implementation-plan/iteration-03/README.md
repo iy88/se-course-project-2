@@ -1,6 +1,6 @@
 # I03 实施计划：问答、模型执行与学习反馈闭环
 
-状态：设计评审候选，非开工批准。分析基线 main@0b648b6a；规划假设 [#76](https://github.com/iy88/se-course-project-2/issues/76)、[#112](https://github.com/iy88/se-course-project-2/issues/112) 全部完成。以实际 I02 完成 SHA 重新核验后才封板。[#111](https://github.com/iy88/se-course-project-2/issues/111) 单列，不是本轮依赖；不引入 ZooKeeper、微服务或运行角色重构。
+状态：设计评审候选，非开工批准。分析基线 main@0b648b6a；规划假设 [#76](https://github.com/iy88/se-course-project-2/issues/76)、[#112](https://github.com/iy88/se-course-project-2/issues/112) 的实现和隔离验收完成。以实际 I02 合入 SHA 重新核验后才封板；[I03-05](05-release.md#生产发布与发布后验证)统一承担 I02 和 I03 的生产发布及发布后验收。[#111](https://github.com/iy88/se-course-project-2/issues/111) 单列，不是本轮依赖；不引入 ZooKeeper、微服务或运行角色重构。
 
 ## 范围
 
@@ -12,7 +12,7 @@
 | [02](02-attachments-and-citations.md) | 张新悦 @sourmoon-peekaboo | 临时附件、图文读取、引用打开、课程入口及组件 |
 | [03](03-model-and-generation.md) | 袁尚峰 @iy88 | Model、RAG、QA 生成执行及 SSE 服务端 |
 | [04](04-feedback-quota-statistics.md) | 孙含佳 @shjj11 | 反馈、额度管理、统计、通知业务接入 |
-| [05](05-release.md) | 袁尚峰 @iy88 | 串行合流、seed、验收、发布 |
+| [05](05-release.md) | 袁尚峰 @iy88 | 串行合流、Demo seed、隔离验收、统一生产发布与发布后验证 |
 
 ## 开工规则
 
