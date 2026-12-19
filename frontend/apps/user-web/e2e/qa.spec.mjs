@@ -678,3 +678,82 @@ test("关闭事件后丢弃关闭前发出的旧会话响应", async ({ page }) 
   await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "查看引用 1" })).toHaveCount(0);
 });
+
+test("旧路径提问返回刷新视图时提示且不重发", async ({ page }) => {
+  const { qa } = await setup(page);
+  qa.seedSession(completedSnapshot(), { title: "旧路径提问" });
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  qa.seedSession(completedSnapshot({ historyRevision: "3", throughSeq: "3" }), {
+    title: "旧路径提问",
+  });
+  await page.getByRole("textbox", { name: "输入问题" }).fill("旧路径追加");
+  await page.getByRole("button", { name: "发送" }).click();
+  await expect(page.getByText("会话已更新，本条问题已追加到最新记录。")).toBeVisible();
+  await expect(page.getByText("旧路径追加").first()).toBeVisible();
+  const generations = qa.state.requests.filter((item) => item.pathname.endsWith("/generations"));
+  expect(generations).toHaveLength(1);
+  expect(generations[0].body.base).toMatchObject({
+    tailAnswerVersionId: QA_IDS.answer,
+    historyRevision: "2",
+  });
+});
+
+test("千条长历史仅挂载视口消息并滚动到最新", async ({ page }) => {
+  const { qa } = await setup(page);
+  const messages = [];
+  for (let index = 0; index < 500; index += 1) {
+    const suffix = String(index).padStart(12, "0");
+    const questionId = `22222222-2222-4222-8222-${suffix}`;
+    const previousId = `33333333-3333-4333-8333-${String(Math.max(index - 1, 0)).padStart(12, "0")}`;
+    const answerId = `33333333-3333-4333-8333-${suffix}`;
+    messages.push({
+      messageId: questionId,
+      parentMessageId: index === 0 ? null : previousId,
+      role: "USER",
+      text: `第 ${index + 1} 个问题`,
+      attachments: [],
+      createdAt: new Date().toISOString(),
+    });
+    messages.push({
+      messageId: answerId,
+      parentMessageId: questionId,
+      role: "ASSISTANT",
+      status: "COMPLETED",
+      parts: [
+        {
+          partId: `99999999-9999-4999-8999-${suffix}`,
+          kind: "GENERAL",
+          markdown: `第 ${index + 1} 个回答。`,
+          citationIds: [],
+        },
+      ],
+      queryTokenUsage: knownUsage(10, 5, 0),
+      createdAt: new Date().toISOString(),
+      endedAt: new Date().toISOString(),
+    });
+  }
+  qa.seedSession(
+    completedSnapshot({
+      sessionId: QA_IDS.earlierSession,
+      origin: { type: "DIRECT" },
+      messages,
+      tailAnswerVersionId: messages.at(-1).messageId,
+      sourceSummaries: [],
+      historyRevision: "1000",
+      throughSeq: "1000",
+    }),
+    { title: "千条长历史" },
+  );
+  await page.goto(`/qa/${QA_IDS.earlierSession}`);
+  await expect(page.getByText("第 500 个回答。")).toBeVisible();
+  const mounted = await page.locator(".qa-message-slot").count();
+  expect(mounted).toBeGreaterThan(0);
+  expect(mounted).toBeLessThan(80);
+  const scroll = page.locator(".qa-message-scroll");
+  await expect
+    .poll(async () =>
+      scroll.evaluate((element) => element.scrollHeight > element.clientHeight * 20),
+    )
+    .toBe(true);
+});

@@ -181,8 +181,9 @@ test("terminal, failed, path_changed, closed and deleted events update conversat
   assert.equal(terminal.state.snapshot.activeGeneration, null);
   assert.equal(terminal.state.snapshot.contextUsage.usedInputTokens, 22000);
 
-  const failed = applyStreamEvent(initial, {
-    id: "11",
+  const partial = applyStreamEvent(initial, { id: "11", event: "delta", data: delta }).state;
+  const failed = applyStreamEvent(partial, {
+    id: "12",
     event: "failed",
     data: {
       answerVersionId: answerId,
@@ -195,8 +196,17 @@ test("terminal, failed, path_changed, closed and deleted events update conversat
   });
   assert.equal(failed.state.snapshot.messages[1].status, "FAILED");
   assert.equal(failed.state.snapshot.messages[1].failureCode, "MODEL_FAILURE");
+  assert.equal(failed.state.snapshot.messages[1].parts[0].markdown, "低通");
   assert.equal(failed.state.snapshot.activeGeneration, null);
   assert.equal(failed.state.answerNotices[answerId].message, "生成失败");
+
+  const usageUpdated = applyStreamEvent(initial, {
+    id: "11",
+    event: "query_usage_updated",
+    data: { answerVersionId: answerId, queryTokenUsage: knownUsage(7, 3, 1) },
+  });
+  assert.equal(usageUpdated.result.effect, "continue");
+  assert.equal(usageUpdated.state.snapshot.messages[1].queryTokenUsage.inputTokens, 7);
 
   const replaced = applyStreamEvent(initial, {
     id: "11",

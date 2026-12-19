@@ -6,7 +6,7 @@ export function QaMessageArea(props: QaMessageListContentProps) {
   const scroll = useMessageScroll(snapshot, activeSessionId);
   return (
     <div className="qa-message-scroll" ref={scroll.scrollRef} onScroll={scroll.onScroll}>
-      <QaMessageListContent {...props} />
+      <QaMessageListContent {...props} scrollRef={scroll.scrollRef} />
       {scroll.showJump ? (
         <button
           type="button"

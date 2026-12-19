@@ -56,7 +56,7 @@ class QaSnapshotAssembler {
         }
         Map<UUID, QaPorts.AttachmentRef> attachmentViews = readAttachments(actorId, session.id,
                 bindings.values().stream().flatMap(List::stream)
-                        .map(binding -> binding.attachmentId).toList(), false);
+                        .map(binding -> binding.attachmentId).toList(), true);
         Instant now = Instant.now();
         List<QaViews.MessageView> messages = new ArrayList<>();
         List<QaPorts.MessageRef> meterPath = new ArrayList<>();
@@ -331,9 +331,7 @@ class QaSnapshotAssembler {
         for (QaQuestionAttachmentEntity binding : bindings) {
             QaPorts.AttachmentRef ref = views.get(binding.attachmentId);
             if (ref == null) {
-                result.add(new QaViews.AttachmentView(binding.attachmentId, "附件",
-                        "application/octet-stream", 0, now, "EXPIRED"));
-                continue;
+                throw QaFailure.unavailable();
             }
             boolean available = ref.available()
                     && (ref.expiresAt() == null || ref.expiresAt().isAfter(now));

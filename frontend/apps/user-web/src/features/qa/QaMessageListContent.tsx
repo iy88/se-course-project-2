@@ -1,7 +1,7 @@
-import { useMemo } from "react";
+import { useMemo, type RefObject } from "react";
 import type { QaComponents } from "./component-types";
-import { MessageRenderer } from "./MessageRenderer";
 import { QaArchivedBanner, QaLoadError, QaWelcome } from "./QaMessageStates";
+import { QaVirtualMessages } from "./QaVirtualMessages";
 import type {
   QaAssistantMessage,
   QaSessionSnapshot,
@@ -10,6 +10,7 @@ import type {
 } from "./types";
 
 export type QaMessageListContentProps = {
+  scrollRef?: RefObject<HTMLDivElement | null>;
   snapshot: QaSessionSnapshot | null;
   loadingSession: boolean;
   loadError: unknown;
@@ -36,7 +37,110 @@ function useSiblingMap(snapshot: QaSessionSnapshot | null) {
   }, [snapshot]);
 }
 
+function QaMessageState({
+  snapshot,
+  loadingSession,
+  loadError,
+  onReload,
+}: {
+  snapshot: QaSessionSnapshot | null;
+  loadingSession: boolean;
+  loadError: unknown;
+  onReload: () => void;
+}) {
+  if (loadingSession) {
+    return (
+      <div className="qa-center-status" role="status">
+        正在加载会话…
+      </div>
+    );
+  }
+  if (!snapshot && Boolean(loadError)) return <QaLoadError error={loadError} onReload={onReload} />;
+  if (!snapshot) return <QaWelcome emptySession={false} />;
+  if (snapshot.archivedAt !== null && snapshot.archivedAt !== undefined) {
+    return <QaArchivedBanner snapshot={snapshot} />;
+  }
+  if (snapshot.messages.length === 0) return <QaWelcome emptySession />;
+  return null;
+}
+
+type FeedProps = Pick<
+  QaMessageListContentProps,
+  | "scrollRef"
+  | "snapshot"
+  | "activeSessionId"
+  | "generating"
+  | "busy"
+  | "answerNotices"
+  | "onCitationSelect"
+  | "onEdit"
+  | "onDelete"
+  | "onRegenerate"
+  | "onFeedback"
+  | "onActivateAnswer"
+  | "onCopy"
+> & {
+  siblings: Map<string, QaSiblingNavigation>;
+  components: NonNullable<NonNullable<QaMessageListContentProps["components"]>>;
+  archived: boolean;
+};
+
+function QaMessageFeed({
+  scrollRef,
+  snapshot,
+  activeSessionId,
+  generating,
+  busy,
+  answerNotices,
+  siblings,
+  onCitationSelect,
+  onEdit,
+  onDelete,
+  onRegenerate,
+  onFeedback,
+  onActivateAnswer,
+  onCopy,
+  components,
+  archived,
+}: FeedProps) {
+  if (!snapshot || !scrollRef) return null;
+  const messageComponents = {
+    AttachmentCard: components.AttachmentCard,
+    CitationMark: components.CitationMark,
+  };
+  return (
+    <>
+      {snapshot.messages.length > 0 ? (
+        <QaVirtualMessages
+          scrollRef={scrollRef}
+          messages={snapshot.messages}
+          sessionId={activeSessionId}
+          archived={archived}
+          busy={busy ?? generating}
+          answerNotices={answerNotices}
+          siblings={siblings}
+          citations={snapshot.sourceSummaries}
+          components={messageComponents}
+          onCitationSelect={onCitationSelect}
+          onEdit={onEdit}
+          onDelete={onDelete}
+          onRegenerate={onRegenerate}
+          onFeedback={onFeedback}
+          onActivateAnswer={onActivateAnswer}
+          onCopy={onCopy}
+        />
+      ) : null}
+      {generating ? (
+        <p className="qa-generation-status" role="status">
+          正在生成回答…
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 export function QaMessageListContent({
+  scrollRef,
   snapshot,
   loadingSession,
   loadError,
@@ -56,55 +160,32 @@ export function QaMessageListContent({
 }: QaMessageListContentProps) {
   const siblingsByMessage = useSiblingMap(snapshot);
   const archived = snapshot?.archivedAt !== null && snapshot?.archivedAt !== undefined;
-  const messageComponents = {
-    AttachmentCard: components.AttachmentCard,
-    CitationMark: components.CitationMark,
-  };
   return (
     <div className="qa-message-list" aria-live="polite">
-      {loadingSession ? (
-        <div className="qa-center-status" role="status">
-          正在加载会话…
-        </div>
-      ) : null}
-      {!snapshot && Boolean(loadError) ? (
-        <QaLoadError error={loadError} onReload={onReload} />
-      ) : null}
-      {!snapshot && !loadingSession && !loadError ? <QaWelcome emptySession={false} /> : null}
-      {snapshot && archived ? <QaArchivedBanner snapshot={snapshot} /> : null}
-      {snapshot && snapshot.messages.length === 0 ? <QaWelcome emptySession /> : null}
-      {snapshot
-        ? snapshot.messages.map((message) => (
-            <div key={message.messageId} className="qa-message-slot">
-              <MessageRenderer
-                sessionId={activeSessionId}
-                message={message}
-                archived={archived}
-                busy={busy ?? generating}
-                siblings={siblingsByMessage.get(message.messageId)}
-                answerNotice={
-                  message.role === "ASSISTANT" ? answerNotices[message.messageId] : undefined
-                }
-                citations={snapshot.sourceSummaries}
-                components={messageComponents}
-                onCitationSelect={onCitationSelect}
-                onEdit={message.role === "USER" ? onEdit : undefined}
-                onDelete={message.role === "USER" ? onDelete : undefined}
-                onRegenerate={
-                  message.role === "ASSISTANT" ? (assistant) => onRegenerate(assistant) : undefined
-                }
-                onFeedback={onFeedback}
-                onActivateAnswer={onActivateAnswer}
-                onCopy={message.role === "ASSISTANT" ? (assistant) => onCopy(assistant) : undefined}
-              />
-            </div>
-          ))
-        : null}
-      {snapshot && generating ? (
-        <p className="qa-generation-status" role="status">
-          正在生成回答…
-        </p>
-      ) : null}
+      <QaMessageState
+        snapshot={snapshot}
+        loadingSession={loadingSession}
+        loadError={loadError}
+        onReload={onReload}
+      />
+      <QaMessageFeed
+        scrollRef={scrollRef}
+        snapshot={snapshot}
+        activeSessionId={activeSessionId}
+        generating={generating}
+        busy={busy}
+        answerNotices={answerNotices}
+        siblings={siblingsByMessage}
+        onCitationSelect={onCitationSelect}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        onRegenerate={onRegenerate}
+        onFeedback={onFeedback}
+        onActivateAnswer={onActivateAnswer}
+        onCopy={onCopy}
+        components={components}
+        archived={archived}
+      />
     </div>
   );
 }

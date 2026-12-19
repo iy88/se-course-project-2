@@ -546,6 +546,102 @@ class QaPersistenceIT {
         return value == null ? 0 : value;
     }
 
+    @Test
+    void rejectsConcurrentSameRequestWithDifferentPayload() throws Exception {
+        QaSessionService service = fixture.service;
+        QaViews.SessionSnapshot session = service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null));
+        UUID sessionId = session.sessionId();
+        UUID requestId = UUID.randomUUID();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            Future<Object> left = pool.submit(() -> {
+                start.await();
+                try {
+                    return service.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
+                            new GenerationCommand(requestId, "ASK", "并发负载一", null,
+                                    new GenerationBase(null, "0"), null));
+                } catch (Throwable failure) {
+                    return failure;
+                }
+            });
+            Future<Object> right = pool.submit(() -> {
+                start.await();
+                try {
+                    return service.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
+                            new GenerationCommand(requestId, "ASK", "并发负载二", null,
+                                    new GenerationBase(null, "0"), null));
+                } catch (Throwable failure) {
+                    return failure;
+                }
+            });
+            start.countDown();
+            List<Object> results = List.of(left.get(10, TimeUnit.SECONDS),
+                    right.get(10, TimeUnit.SECONDS));
+            assertThat(results).filteredOn(item -> item instanceof QaViews.GenerationAccepted)
+                    .hasSize(1);
+            QaFailure conflict = (QaFailure) results.stream()
+                    .filter(item -> item instanceof QaFailure).findFirst().orElseThrow();
+            assertThat(conflict.code()).isEqualTo("REQUEST_ID_REUSED");
+            assertThat(sessionCount("qa_question_version", sessionId)).isEqualTo(1);
+            assertThat(sessionCount("qa_question_activity", sessionId)).isEqualTo(1);
+            assertThat(outboxCount(sessionId)).isEqualTo(1);
+            assertThat(fixture.intake.createdFor(sessionId)).hasSize(1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void rejectsAcceptanceWhenMessageDeletionCommitsBeforeSessionLock() throws Exception {
+        QaSessionService service = fixture.service;
+        QaViews.SessionSnapshot session = service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null));
+        UUID sessionId = session.sessionId();
+        QaViews.GenerationAccepted first = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
+                sessionId, new GenerationCommand(UUID.randomUUID(), "ASK", "删除第一问", null,
+                        new GenerationBase(null, "0"), null));
+        fixture.complete(sessionId, first.answerVersionId(), "COMPLETED", null);
+        long revision = fixture.sessionRevision(sessionId);
+        int created = fixture.intake.createdFor(sessionId).size();
+        int outboxBefore = outboxCount(sessionId);
+        fixture.dependencies.probeEntered = new CountDownLatch(1);
+        fixture.dependencies.probeRelease = new CountDownLatch(1);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Throwable> acceptance = pool.submit(() -> {
+                try {
+                    service.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
+                            new GenerationCommand(UUID.randomUUID(), "ASK", "删除后追加", null,
+                                    new GenerationBase(first.answerVersionId(),
+                                            String.valueOf(revision)),
+                                    null));
+                    return null;
+                } catch (Throwable failure) {
+                    return failure;
+                }
+            });
+            assertThat(fixture.dependencies.probeEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            QaViews.SessionSnapshot deleted = service.deleteMessage(OWNER, sessionId,
+                    first.questionVersionId(), String.valueOf(revision));
+            assertThat(deleted.messages()).isEmpty();
+            fixture.dependencies.probeRelease.countDown();
+            assertThat(acceptance.get(10, TimeUnit.SECONDS))
+                    .isInstanceOfSatisfying(QaFailure.class,
+                            failure -> assertThat(failure.code()).isEqualTo("HISTORY_CHANGED"));
+            assertThat(fixture.intake.createdFor(sessionId)).hasSize(created);
+            assertThat(outboxCount(sessionId)).isEqualTo(outboxBefore);
+            assertThat(fixture.intake.activeBySession).doesNotContainKey(sessionId);
+            assertThat(service.getSession(OWNER, sessionId, null).activeGeneration()).isNull();
+        } finally {
+            pool.shutdownNow();
+            fixture.dependencies.probeEntered = null;
+            fixture.dependencies.probeRelease = null;
+            fixture.dependencies.result = QaPorts.DependencyResult.valid();
+        }
+    }
+
     private QaPorts.CitationRecord citation(UUID answerVersionId) {
         return citation(answerVersionId, UUID.randomUUID());
     }

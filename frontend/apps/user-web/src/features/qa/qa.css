@@ -260,6 +260,21 @@
   contain-intrinsic-size: auto 180px;
 }
 
+.qa-virtual-messages {
+  position: relative;
+  width: 100%;
+}
+
+.qa-virtual-message {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding-bottom: 1rem;
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
 .qa-welcome {
   display: flex;
   flex-direction: column;
