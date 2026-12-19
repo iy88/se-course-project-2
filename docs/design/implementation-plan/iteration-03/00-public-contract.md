@@ -13,7 +13,7 @@
 | QA-05 | GET /qa/sessions/{sessionId} | 01 | answerVersionId?；200 SessionSnapshot + sibling navigation |
 | QA-06 | PUT /qa/sessions/{sessionId}/active-answer | 01 | answerVersionId, expectedHistoryRevision；200 snapshot |
 | QA-07 | DELETE /qa/sessions/{sessionId} | 01 | 204 + 既有恢复操作头；活动生成 409 |
-| QA-08 | GET /qa/sessions/{sessionId}/answers/{answerVersionId}/citations/{citationId}/open | 02 | 只用冻结 locator 及当前授权；302 正式资料打开；失效 409 SOURCE_UNAVAILABLE |
+| QA-08 | GET /qa/sessions/{sessionId}/answers/{answerVersionId}/citations/{citationId}/open?visitId=… | 02 | 只用冻结 locator 及当前授权；签发成功并提交 MATERIAL 访问事实后返回 302；失效 409 SOURCE_UNAVAILABLE |
 | QA-09 | 应用内证据接口 | 01 | 仅授权反馈处理（见跨切片） |
 | QA-10 | POST /qa/sessions/{sessionId}/attachments/uploads | 02 | requestId, filename, fileSpec{mediaType,sizeBytes,checksumAlgorithm,checksum}；201 uploadId,putUrl,requiredHeaders,uploadExpiresAt |
 | QA-11 | POST /qa/sessions/{sessionId}/attachments/uploads/{uploadId}/confirm | 02 | 复核实际对象；200 AttachmentView；重复同结果 |
@@ -21,13 +21,13 @@
 | QA-13 | DELETE /qa/sessions/{sessionId}/messages/{messageId} | 01 | expectedHistoryRevision 查询参数；200 snapshot，已删重放不推进修订 |
 | A-29 | GET /admin/accounts/{accountId}/llm-quota | 04 | 200 现有 D0 全字段 |
 | A-30 | GET /admin/llm-quota-policy | 04 | 200 policy/revision/epoch |
-| A-31 | PUT /admin/llm-quota-policy | 04 | two limits, pricingVersion, expectedRevision, reason；Idempotency-Key；200 policy/effectiveAt/resetScope |
+| A-31 | PUT /admin/llm-quota-policy | 04 | two limits, pricingVersion, expectedRevision, reason；Idempotency-Key；200 `{policy,globalResetEpoch,effectiveAt}`；policy 沿用 A-30，两个 globalResetEpoch 均为本次提交后的代次 |
 | A-32 | POST /admin/llm-quota-resets | 04 | SELECTED(accountIds 1–100) / ALL(confirmation=RESET_ALL_USERS), expectedPolicyRevision, reason；Idempotency-Key；200 reset receipt |
 | I03-A-01 | GET /me/llm-quota | 04 | 200 SelfQuotaView（新增） |
 | FB-01–09 | 沿现有 feedbacks / feedback-inbox 路径 | 04 | 增 answer/citation target；原 I02 类型不变 |
 | ST-05–07 | 沿现有 admin/statistics / admin/llm-calls[/summary] | 04 | 提问事实与真实三种模型操作；provider+model 联合筛选 |
 
-不增加公开 Model/RAG 执行 API；问答入口为上述 QA API，不把实验 /api/ask、/api/recall 搬到生产。QA-09 非 HTTP。A-31/A-32 管理员 Session/CSRF，幂等键作用域与 D0 一致；不存在的账户 404。QA-08 实际资料打开计量复用 I02 302 唯一事实，不再新增前端访问计数。QA-12 临时附件不计学习资料访问。
+不增加公开 Model/RAG 执行 API；问答入口为上述 QA API，不把实验 /api/ask、/api/recall 搬到生产。QA-09 非 HTTP。A-31/A-32 管理员 Session/CSRF，幂等键作用域与 D0 一致；不存在的账户 404。QA-08 沿用 I02 正式打开的 visitId 规则：每次主动打开生成新 ID，同次重试复用，缺省由服务端生成。按账号与 visitId 去重，每次重放重新鉴权，同键异目标 409。拒绝或签发失败不登记；浏览器跟随 Location，不调用 M-20。QA-12 临时附件不计学习资料访问。
 
 ## 会话与发送
 

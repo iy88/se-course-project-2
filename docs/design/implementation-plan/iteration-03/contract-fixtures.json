@@ -180,6 +180,32 @@
       }
     },
     {
+      "id": "A-31-SUCCESS",
+      "owner": "04",
+      "expect": {
+        "status": 200,
+        "body": {
+          "policy": {
+            "revision": 8,
+            "sevenDayCostLimit": 100,
+            "fiveHourCostLimit": 20,
+            "costUnit": "COST_POINT",
+            "pricingVersion": "fixture-v1",
+            "globalResetEpoch": 4,
+            "updatedAt": "2026-12-19T00:00:00Z",
+            "updatedBy": {
+              "accountId": "90000000-0000-4000-8000-000000000001",
+              "displayName": "测试管理员"
+            },
+            "source": "ADMIN"
+          },
+          "globalResetEpoch": 4,
+          "effectiveAt": "2026-12-19T00:00:00Z"
+        }
+      },
+      "replay": "same response; no additional epoch increment"
+    },
+    {
       "id": "RESET-OLD-ATTEMPT",
       "owner": "03/04",
       "expect": {
