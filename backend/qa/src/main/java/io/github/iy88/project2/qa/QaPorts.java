@@ -60,9 +60,26 @@ public interface QaPorts {
         }
     }
 
+    record DependencySet(UUID actorId, UUID sessionId, List<MessageRef> path,
+            Set<UUID> attachmentIds) {
+        public DependencySet {
+            path = List.copyOf(path);
+            attachmentIds = Set.copyOf(attachmentIds);
+        }
+    }
+
+    record ProbeStamp(String fingerprint) { }
+
     interface DependencyAccess {
-        DependencyResult validate(UUID actorId, UUID sessionId, List<MessageRef> path,
-                Set<UUID> attachmentIds);
+        /** Probes external source state outside any transaction; returns a stamp to revalidate. */
+        ProbeStamp probe(DependencySet dependencies);
+
+        /** Locks sources in stable UUID order before the session row is locked. */
+        void lockSourcesInTx(DependencySet dependencies);
+
+        /** Revalidates the locked sources against the probe stamp after the session is locked. */
+        DependencyResult validateLockedDependenciesInTx(DependencySet dependencies,
+                ProbeStamp stamp);
     }
 
     record NewGeneration(UUID generationId, UUID sessionId, UUID actorId, AccessLevel accessLevel,
@@ -139,6 +156,13 @@ public interface QaPorts {
 
     interface ActivityPublisher {
         void publish(QuestionActivity activity);
+    }
+
+    /** Shared messaging topology supplies the logical event destination and shard routing key. */
+    interface ActivityRouter {
+        String destination();
+
+        String routingKey(UUID eventId);
     }
 
     record LockedQa(long historyRevision, long deleteRevision, UUID activeAnswerId) { }

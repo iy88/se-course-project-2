@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import { useMemo, type ReactNode } from "react";
 import type { Identity } from "../../identity";
 import { qaErrorMessage } from "./api";
@@ -42,9 +41,9 @@ function SidebarHeader({
         </button>
       </div>
       <div className="qa-sidebar-actions">
-        <Link to="/qa" search={{}} className="button button-sm" onClick={onNavigate}>
+        <a href="/qa" className="button button-sm" onClick={onNavigate}>
           新建问答
-        </Link>
+        </a>
         <button
           type="button"
           className="button button-secondary button-sm"

@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { DefaultCitationMark } from "./Citation";
 import { QaMarkdown } from "./markdown";
 import { BranchNavigation, FailureBox, PartView, QueryTokenUsageLine } from "./message-components";
 import type { MessageRendererProps } from "./message-types";
@@ -115,7 +114,7 @@ function AssistantParts({
   citations: readonly QaCitationView[];
   answerVersionId: string;
   onCitationSelect?: (citationId: string, answerVersionId: string) => void;
-  CitationMark: NonNullable<NonNullable<MessageRendererProps["components"]>["CitationMark"]>;
+  CitationMark: MessageRendererProps["components"]["CitationMark"];
 }) {
   return (
     <div className="qa-answer-parts">
@@ -148,7 +147,7 @@ export function AssistantMessageRenderer({
   onCopy,
   components,
 }: MessageRendererProps & { message: QaAssistantMessage }) {
-  const CitationMark = components?.CitationMark ?? DefaultCitationMark;
+  const CitationMark = components.CitationMark;
   const reasoningParts = message.parts.filter(
     (part) => part.kind === "REASONING_SUMMARY" && part.markdown.trim() !== "",
   );

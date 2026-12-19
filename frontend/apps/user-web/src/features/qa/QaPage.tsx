@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { LoadingScreen } from "../../components/StatusPanel";
 import { sessionIdentity, useSessionState } from "../../session";
@@ -40,7 +39,7 @@ export function QaPage({
 }: {
   sessionId: string | null;
   search: QaRouteSearch;
-  components?: QaWorkspaceProps["components"];
+  components: QaWorkspaceProps["components"];
 }) {
   const identity = sessionIdentity(useSessionState());
   const initialOrigin = useMemo(
@@ -58,9 +57,9 @@ export function QaPage({
           <p className="lead">该问答会话地址无效，或会话已不可见。</p>
         </header>
         <div className="actions">
-          <Link to="/qa" search={{}} className="button button-sm">
+          <a href="/qa" className="button button-sm">
             新建问答
-          </Link>
+          </a>
         </div>
       </section>
     );

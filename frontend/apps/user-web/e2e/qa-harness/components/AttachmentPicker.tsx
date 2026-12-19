@@ -1,7 +1,7 @@
 import { useId, useRef, type ChangeEvent } from "react";
-import type { AttachmentPickerProps } from "./component-types";
-import { formatFileSize } from "./format";
-import type { QaAttachmentView } from "./types";
+import type { AttachmentPickerProps } from "../../../src/features/qa/component-types";
+import { formatFileSize } from "../../../src/features/qa/format";
+import type { QaAttachmentView } from "../../../src/features/qa/types";
 import { useAttachmentUploads, type PendingUpload } from "./useAttachmentUploads";
 
 function SelectedAttachments({

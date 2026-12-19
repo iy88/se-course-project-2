@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
-import { qaApi, qaErrorMessage } from "./api";
-import type { AnswerFeedbackActionProps } from "./component-types";
+import { qaApi, qaErrorMessage } from "../../../src/features/qa/api";
+import type { AnswerFeedbackActionProps } from "../../../src/features/qa/component-types";
 
 type Submission = {
   description: string;

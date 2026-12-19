@@ -33,7 +33,6 @@ import { TeacherActivationPage } from "./pages/TeacherActivationPage";
 
 import { courseReadingRoutes, type CourseReading } from "./routing/course-reading-routes";
 import { requireEntry, requireGuest, requireIdentity } from "./routing/guards";
-import { qaRoutes } from "./routing/qa-routes";
 import { rootRoute, RouteFailure } from "./routing/root-route";
 
 const homeRoute = createRoute({
@@ -384,7 +383,6 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     coursesRoute,
     ...courseReadingRoutes(courseReading),
     questionsRoute,
-    ...qaRoutes(),
     loginRoute,
     registrationRoute,
     recoveryRoute,

@@ -1,5 +1,4 @@
 import { qaApi } from "./api";
-import { DefaultAttachmentCard } from "./AttachmentCard";
 import type { MessageRendererProps } from "./message-types";
 import { UserMessageMeta } from "./message-components";
 import type { QaAttachmentView, QaUserMessage } from "./types";
@@ -13,7 +12,7 @@ function UserAttachments({
   sessionId: string | null;
   attachments: QaAttachmentView[];
   onOpenAttachment?: (attachment: QaAttachmentView) => void;
-  AttachmentCard: NonNullable<NonNullable<MessageRendererProps["components"]>["AttachmentCard"]>;
+  AttachmentCard: MessageRendererProps["components"]["AttachmentCard"];
 }) {
   if (attachments.length === 0) return null;
   return (
@@ -49,7 +48,7 @@ export function UserMessageRenderer({
   onOpenAttachment,
   components,
 }: MessageRendererProps & { message: QaUserMessage }) {
-  const AttachmentCard = components?.AttachmentCard ?? DefaultAttachmentCard;
+  const AttachmentCard = components.AttachmentCard;
   return (
     <article className="qa-message qa-message-user" data-message-id={message.messageId}>
       <div className="qa-user-bubble">

@@ -1,7 +1,7 @@
 import type { FormEvent, KeyboardEvent } from "react";
 import { ComposerInput } from "./ComposerInput";
 import { ComposerToolbar } from "./ComposerToolbar";
-import { DefaultAttachmentPicker, type QaComponents } from "./defaults";
+import type { QaComponents } from "./component-types";
 import type { QaAttachmentView, QaContextUsage, QaSseStatus } from "./types";
 import { useComposerEditor } from "./useComposerEditor";
 
@@ -60,7 +60,7 @@ export function QaComposer({
   error,
   components,
 }: QaComposerProps) {
-  const AttachmentPicker = components.AttachmentPicker ?? DefaultAttachmentPicker;
+  const AttachmentPicker = components.AttachmentPicker;
   const editor = useComposerEditor(draft, editing);
   const canSubmit = canSubmitComposer(
     disabled,

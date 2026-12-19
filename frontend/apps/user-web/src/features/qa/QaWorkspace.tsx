@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Identity } from "../../identity";
-import { DefaultQuotaIndicator, type QaComponents } from "./defaults";
+import type { QaComponents } from "./component-types";
 import { useQaQuota } from "./hooks";
 import { QaMainColumn } from "./QaMainColumn";
 import { QaHistorySidebar } from "./QaHistorySidebar";
@@ -16,14 +16,14 @@ export type QaWorkspaceProps = {
   identity: Identity;
   initialSessionId: string | null;
   initialOrigin?: QaCreateSessionRequest;
-  components?: QaComponents;
+  components: QaComponents;
 };
 
 export function QaWorkspace({
   identity,
   initialSessionId,
   initialOrigin,
-  components = {},
+  components,
 }: QaWorkspaceProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -45,7 +45,7 @@ export function QaWorkspace({
     snapshot?.activeGeneration !== null && snapshot?.activeGeneration !== undefined;
   const archived = snapshot?.archivedAt !== null && snapshot?.archivedAt !== undefined;
   const loadingSession = Boolean(initialSessionId) && gateway.conversation.loading && !snapshot;
-  const QuotaIndicator = components.QuotaIndicator ?? DefaultQuotaIndicator;
+  const QuotaIndicator = components.QuotaIndicator;
 
   return (
     <div
@@ -65,7 +65,7 @@ export function QaWorkspace({
         mobileOpen={ui.mobileHistoryOpen}
         onCloseMobile={() => ui.setMobileHistoryOpen(false)}
         onNavigate={() => ui.setMobileHistoryOpen(false)}
-        onAfterDeleteCurrent={() => gateway.navigate({ to: "/qa", search: {}, replace: true })}
+        onAfterDeleteCurrent={() => gateway.navigate("/qa")}
         footer={
           <QuotaIndicator
             view={quota.query.data ?? null}

@@ -1,7 +1,10 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { qaApi } from "./api";
-import type { CitationMarkProps, CitationPanelProps } from "./component-types";
-import type { QaCitationView } from "./types";
+import { qaApi } from "../../../src/features/qa/api";
+import type {
+  CitationMarkProps,
+  CitationPanelProps,
+} from "../../../src/features/qa/component-types";
+import type { QaCitationView } from "../../../src/features/qa/types";
 
 export function DefaultCitationMark({ citationId, onSelect, label }: CitationMarkProps) {
   return (

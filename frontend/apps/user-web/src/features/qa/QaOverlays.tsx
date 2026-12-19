@@ -21,7 +21,7 @@ export function QaCitationOverlay({
   onSelect: (citationId: string) => void;
   onFeedback: (citation: { citationId: string }) => void;
   onRetry: () => void;
-  CitationPanel: NonNullable<QaComponents["CitationPanel"]>;
+  CitationPanel: QaComponents["CitationPanel"];
 }) {
   if (!citationPanel) return null;
   const matching = (snapshot?.sourceSummaries ?? []).filter(
@@ -96,7 +96,7 @@ export function QaFeedbackDialog({
   disabled: boolean;
   onClose: () => void;
   onSubmitted: () => void;
-  AnswerFeedbackAction: NonNullable<QaComponents["AnswerFeedbackAction"]>;
+  AnswerFeedbackAction: QaComponents["AnswerFeedbackAction"];
 }) {
   if (!feedbackTarget) return null;
   return (

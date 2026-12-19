@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import { historyTimeFormatter, originLabel } from "./history-utils";
 import type { QaSessionListItem } from "./types";
 
@@ -25,9 +24,8 @@ export function HistoryItem({
   return (
     <li className={`qa-history-item${active ? " is-active" : ""}`}>
       <div className="qa-history-row">
-        <Link
-          to="/qa/$sessionId"
-          params={{ sessionId: item.sessionId }}
+        <a
+          href={`/qa/${item.sessionId}`}
           className="qa-history-link"
           aria-current={active ? "page" : undefined}
           onClick={onNavigate}
@@ -39,7 +37,7 @@ export function HistoryItem({
             {item.activeGeneration ? " · 正在生成" : ""}
             {item.archivedAt ? " · 已归档" : ""}
           </span>
-        </Link>
+        </a>
         {confirming ? (
           <span className="qa-history-confirm">
             <button

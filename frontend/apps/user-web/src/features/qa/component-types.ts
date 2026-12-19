@@ -1,5 +1,5 @@
 import type { components } from "@project2/api-client";
-import type { ReactNode } from "react";
+import type { ComponentType } from "react";
 import type { QaAttachmentView, QaCitationView } from "./types";
 
 export type QuotaView = components["schemas"]["MyLlmQuotaView"];
@@ -54,10 +54,10 @@ export type QuotaIndicatorProps = {
 };
 
 export type QaComponents = {
-  AttachmentPicker?: (props: AttachmentPickerProps) => ReactNode;
-  AttachmentCard?: (props: AttachmentCardProps) => ReactNode;
-  CitationMark?: (props: CitationMarkProps) => ReactNode;
-  CitationPanel?: (props: CitationPanelProps) => ReactNode;
-  AnswerFeedbackAction?: (props: AnswerFeedbackActionProps) => ReactNode;
-  QuotaIndicator?: (props: QuotaIndicatorProps) => ReactNode;
+  AttachmentPicker: ComponentType<AttachmentPickerProps>;
+  AttachmentCard: ComponentType<AttachmentCardProps>;
+  CitationMark: ComponentType<CitationMarkProps>;
+  CitationPanel: ComponentType<CitationPanelProps>;
+  AnswerFeedbackAction: ComponentType<AnswerFeedbackActionProps>;
+  QuotaIndicator: ComponentType<QuotaIndicatorProps>;
 };

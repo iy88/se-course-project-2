@@ -1,6 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { reportUnauthorized } from "../../api";
-import type { Identity } from "../../identity";
+import { clearProtectedCaches, identityQueryKey, type Identity } from "../../identity";
 import { qaApi } from "./api";
 import { connectQaStream, type QaStreamHandle } from "./sse-client";
 import { applyHttpSnapshot, applyStreamEvent, type QaConversationState } from "./stream";
@@ -12,6 +12,7 @@ type StreamCallbacks = {
   update: (state: QaConversationState) => void;
   setStatus: (status: QaSseStatus) => void;
   setDeleted: (deleted: boolean) => void;
+  onUnauthorized: () => void;
   onDeleted: () => void;
 };
 
@@ -66,7 +67,7 @@ async function openSession(
     },
     onEvent: streamEventHandler(callbacks, conversationRef, streamRef, cancellation),
     onUnauthorized: () => {
-      if (!cancellation.cancelled) reportUnauthorized();
+      if (!cancellation.cancelled) callbacks.onUnauthorized();
     },
     onDeleted: () => {
       if (cancellation.cancelled) return;
@@ -84,6 +85,7 @@ export function useQaConversation(
   sessionId: string | null,
   onDeleted?: () => void,
 ) {
+  const queryClient = useQueryClient();
   const [conversation, setConversation] = useState<QaConversationState | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -134,6 +136,10 @@ export function useQaConversation(
       update: updateConversation,
       setStatus: setStreamStatus,
       setDeleted,
+      onUnauthorized: () => {
+        queryClient.setQueryData(identityQueryKey, null);
+        clearProtectedCaches(queryClient);
+      },
       onDeleted: () => onDeletedRef.current?.(),
     };
     void openSession(sessionId, callbacks, conversationRef, streamRef, cancellation)

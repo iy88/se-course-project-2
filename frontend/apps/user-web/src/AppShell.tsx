@@ -28,13 +28,6 @@ function currentSession(identity: IdentityResult, check: IdentityCheck): Session
   return { status: "ready", identity: identity.data ?? null };
 }
 
-function mainClassName(noMatch: boolean, accountEntry: boolean, qaWorkspace: boolean): string {
-  if (noMatch) return "app-main not-found-main";
-  if (accountEntry) return "app-main auth-main";
-  if (qaWorkspace) return "app-main qa-main";
-  return "app-main";
-}
-
 export function AppShell() {
   const pathname = useRouterState({
     select: (state) => normalizeEntryPath(state.location.pathname),
@@ -50,14 +43,17 @@ export function AppShell() {
   // header error, and the guarded panel stays the only prompt on guarded pages.
   const accountEntry =
     isGuestOnlyPath(pathname) || pathname === "/activate" || pathname === "/forbidden";
-  const qaWorkspace = pathname === "/qa" || pathname.startsWith("/qa/");
   const publicFailure = !noMatch && !guarded && !accountEntry && session.status === "unavailable";
 
   return (
     <SessionContext.Provider value={session}>
       <div className="app">
         <AppHeader session={session} signOut={signOut} />
-        <main className={mainClassName(noMatch, accountEntry, qaWorkspace)}>
+        <main
+          className={
+            noMatch ? "app-main not-found-main" : accountEntry ? "app-main auth-main" : "app-main"
+          }
+        >
           {publicFailure ? <PublicIdentityNotice error={session.error} onRetry={verify} /> : null}
           {guarded && session.status === "checking" ? (
             <LoadingScreen label="正在确认登录状态…" />
@@ -67,7 +63,7 @@ export function AppShell() {
             <Outlet />
           )}
         </main>
-        {qaWorkspace ? null : <SiteFooter />}
+        <SiteFooter />
       </div>
     </SessionContext.Provider>
   );

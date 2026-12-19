@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useRef, useState } from "react";
 import { protectedQueryKey, type Identity } from "../../identity";
 import { qaApi, qaErrorMessage } from "./api";
@@ -12,7 +11,6 @@ export function useQaGateway(
   initialOrigin: QaCreateSessionRequest | undefined,
   setActionError: (message: string | null) => void,
 ) {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [createdSessionId, setCreatedSessionId] = useState<string | null>(null);
   const activeSessionId = initialSessionId ?? createdSessionId;
@@ -24,9 +22,13 @@ export function useQaGateway(
     void queryClient.invalidateQueries({ queryKey: protectedQueryKey(identity, "qa", "history") });
   }, [identity, queryClient]);
 
+  const navigate = useCallback((target: string) => {
+    window.location.assign(target);
+  }, []);
+
   const onDeleted = useCallback(() => {
     invalidateHistory();
-    void navigate({ to: "/qa", search: {}, replace: true });
+    navigate("/qa");
   }, [invalidateHistory, navigate]);
 
   const conversation = useQaConversation(identity, activeSessionId, onDeleted);

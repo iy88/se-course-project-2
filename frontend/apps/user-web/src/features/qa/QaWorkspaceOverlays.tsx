@@ -1,4 +1,4 @@
-import { DefaultAnswerFeedbackAction, DefaultCitationPanel, type QaComponents } from "./defaults";
+import type { QaComponents } from "./component-types";
 import { QaCitationOverlay, QaDeleteDialog, QaFeedbackDialog } from "./QaOverlays";
 import type { useComposerActions } from "./useComposerActions";
 import type { useConversationActions } from "./useConversationActions";
@@ -22,8 +22,8 @@ export function QaWorkspaceOverlays({
   generating: boolean;
   onNotice: (message: string) => void;
 }) {
-  const CitationPanel = components.CitationPanel ?? DefaultCitationPanel;
-  const AnswerFeedbackAction = components.AnswerFeedbackAction ?? DefaultAnswerFeedbackAction;
+  const CitationPanel = components.CitationPanel;
+  const AnswerFeedbackAction = components.AnswerFeedbackAction;
   return (
     <>
       <QaCitationOverlay

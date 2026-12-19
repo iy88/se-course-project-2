@@ -1,5 +1,8 @@
 package io.github.iy88.project2.qa;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -15,6 +18,9 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** Deterministic in-memory doubles for the cross-slice QA ports. */
 final class QaTestDoubles {
@@ -91,24 +97,51 @@ final class QaTestDoubles {
 
     static final class FakeDependencyAccess implements QaPorts.DependencyAccess {
         volatile QaPorts.DependencyResult result = QaPorts.DependencyResult.valid();
-        volatile CountDownLatch entered;
-        volatile CountDownLatch release;
-        final List<List<QaPorts.MessageRef>> paths = Collections.synchronizedList(new ArrayList<>());
-        final List<Set<UUID>> attachments = Collections.synchronizedList(new ArrayList<>());
+        volatile CountDownLatch probeEntered;
+        volatile CountDownLatch probeRelease;
+        volatile CountDownLatch lockEntered;
+        volatile CountDownLatch lockRelease;
+        volatile CountDownLatch validateEntered;
+        volatile CountDownLatch validateRelease;
+        final List<QaPorts.DependencySet> probed = Collections.synchronizedList(new ArrayList<>());
+        final List<QaPorts.DependencySet> locked = Collections.synchronizedList(new ArrayList<>());
+        final List<QaPorts.ProbeStamp> validatedStamps =
+                Collections.synchronizedList(new ArrayList<>());
+        volatile Boolean probeInTransaction;
+        volatile Boolean lockInTransaction;
+        volatile Boolean validateInTransaction;
 
         @Override
-        public QaPorts.DependencyResult validate(UUID actorId, UUID sessionId,
-                List<QaPorts.MessageRef> path, Set<UUID> attachmentIds) {
-            paths.add(List.copyOf(path));
-            attachments.add(Set.copyOf(attachmentIds));
-            CountDownLatch enteredLatch = entered;
-            if (enteredLatch != null) {
-                enteredLatch.countDown();
+        public QaPorts.ProbeStamp probe(QaPorts.DependencySet dependencies) {
+            probeInTransaction = TransactionSynchronizationManager.isActualTransactionActive();
+            probed.add(dependencies);
+            await(probeEntered, probeRelease);
+            return new QaPorts.ProbeStamp("stamp:" + dependencies.sessionId());
+        }
+
+        @Override
+        public void lockSourcesInTx(QaPorts.DependencySet dependencies) {
+            lockInTransaction = TransactionSynchronizationManager.isActualTransactionActive();
+            locked.add(dependencies);
+            await(lockEntered, lockRelease);
+        }
+
+        @Override
+        public QaPorts.DependencyResult validateLockedDependenciesInTx(
+                QaPorts.DependencySet dependencies, QaPorts.ProbeStamp stamp) {
+            validateInTransaction = TransactionSynchronizationManager.isActualTransactionActive();
+            validatedStamps.add(stamp);
+            await(validateEntered, validateRelease);
+            return result;
+        }
+
+        private static void await(CountDownLatch entered, CountDownLatch release) {
+            if (entered != null) {
+                entered.countDown();
             }
-            CountDownLatch releaseLatch = release;
-            if (releaseLatch != null) {
+            if (release != null) {
                 try {
-                    if (!releaseLatch.await(5, TimeUnit.SECONDS)) {
+                    if (!release.await(5, TimeUnit.SECONDS)) {
                         throw QaFailure.unavailable();
                     }
                 } catch (InterruptedException interrupted) {
@@ -116,7 +149,6 @@ final class QaTestDoubles {
                     throw QaFailure.unavailable();
                 }
             }
-            return result;
         }
     }
 
@@ -146,6 +178,7 @@ final class QaTestDoubles {
             activeBySession.put(generation.sessionId(), generation.answerVersionId());
             activeVersionIds.add(generation.answerVersionId());
             created.add(generation);
+            registerRollback(generation, handle);
             return handle;
         }
 
@@ -163,6 +196,28 @@ final class QaTestDoubles {
         public boolean intersectsActiveInTx(UUID sessionId, Set<UUID> versionIds) {
             UUID active = activeBySession.get(sessionId);
             return active != null && versionIds.contains(active);
+        }
+
+        private void registerRollback(QaPorts.NewGeneration generation,
+                QaPorts.GenerationHandle handle) {
+            if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+                return;
+            }
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != STATUS_COMMITTED) {
+                        remove(generation, handle);
+                    }
+                }
+            });
+        }
+
+        private void remove(QaPorts.NewGeneration generation, QaPorts.GenerationHandle handle) {
+            byRequest.remove(generation.sessionId() + ":" + generation.requestId(), handle);
+            activeBySession.remove(generation.sessionId(), generation.answerVersionId());
+            activeVersionIds.remove(generation.answerVersionId());
+            created.remove(generation);
         }
 
         List<QaPorts.NewGeneration> createdFor(UUID sessionId) {
@@ -295,6 +350,43 @@ final class QaTestDoubles {
         @Override
         public boolean canReadEvidence(UUID feedbackId, UUID viewerId) {
             return authorized.getOrDefault(feedbackId, Set.of()).contains(viewerId);
+        }
+    }
+
+    static final class FakeActivityRoute implements QaPorts.ActivityRouter {
+        private final int shardCount;
+        final List<UUID> routed = Collections.synchronizedList(new ArrayList<>());
+
+        FakeActivityRoute(int shardCount) {
+            if (shardCount < 1) {
+                throw new IllegalArgumentException("shardCount must be positive");
+            }
+            this.shardCount = shardCount;
+        }
+
+        @Override
+        public String destination() {
+            return "qa.question-accepted.statistics";
+        }
+
+        @Override
+        public String routingKey(UUID eventId) {
+            routed.add(eventId);
+            return expectedRoutingKey(eventId);
+        }
+
+        String expectedRoutingKey(UUID eventId) {
+            try {
+                byte[] digest = MessageDigest.getInstance("SHA-256")
+                        .digest(eventId.toString().getBytes(StandardCharsets.UTF_8));
+                long prefix = ((long) (digest[0] & 0xff) << 24)
+                        | ((long) (digest[1] & 0xff) << 16)
+                        | ((long) (digest[2] & 0xff) << 8)
+                        | (digest[3] & 0xffL);
+                return destination() + "." + (prefix % shardCount);
+            } catch (NoSuchAlgorithmException failure) {
+                throw new IllegalStateException("SHA-256 is unavailable", failure);
+            }
         }
     }
 

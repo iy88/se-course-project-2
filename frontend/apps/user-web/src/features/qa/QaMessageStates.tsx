@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import { qaErrorMessage } from "./api";
 import type { QaSessionSnapshot } from "./types";
 import { ArchiveReason } from "./workspace-utils";
@@ -35,9 +34,9 @@ export function QaArchivedBanner({ snapshot }: { snapshot: QaSessionSnapshot }) 
           ，历史消息与引用仍可查看。
         </p>
       </div>
-      <Link to="/qa" search={{}} className="button button-sm">
+      <a href="/qa" className="button button-sm">
         新建问答
-      </Link>
+      </a>
     </div>
   );
 }
@@ -50,9 +49,9 @@ export function QaLoadError({ error, onReload }: { error: unknown; onReload: () 
         <button type="button" className="button button-sm" onClick={onReload}>
           重试
         </button>
-        <Link to="/qa" search={{}} className="button button-secondary button-sm">
+        <a href="/qa" className="button button-secondary button-sm">
           新建问答
-        </Link>
+        </a>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
-import type { AttachmentCardProps } from "./component-types";
-import { formatFileSize } from "./format";
+import type { AttachmentCardProps } from "../../../src/features/qa/component-types";
+import { formatFileSize } from "../../../src/features/qa/format";
 
 export function DefaultAttachmentCard({ attachment, onOpen, onRemove }: AttachmentCardProps) {
   const expired = attachment.availability === "EXPIRED";

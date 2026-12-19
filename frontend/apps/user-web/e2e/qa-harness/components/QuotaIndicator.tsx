@@ -1,6 +1,6 @@
 import type { components } from "@project2/api-client";
-import type { QuotaIndicatorProps } from "./component-types";
-import { quotaPercent, shanghaiTime } from "./format";
+import type { QuotaIndicatorProps } from "../../../src/features/qa/component-types";
+import { quotaPercent, shanghaiTime } from "../../../src/features/qa/format";
 
 type QuotaWindow = components["schemas"]["QuotaWindow"];
 

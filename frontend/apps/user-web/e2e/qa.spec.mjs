@@ -184,11 +184,12 @@ test("渲染会话、引用面板、上下文圆环、编辑分支和重新生�
   expect(switchRequest.body.expectedHistoryRevision).toBe("3");
 
   await page.getByRole("button", { name: "重新生成" }).click();
-  const regenerate = qa.state.requests.find((item) => item.body?.operation === "REGENERATE");
-  expect(regenerate.body).toMatchObject({
-    operation: "REGENERATE",
-    targetMessageId: QA_IDS.answer,
-  });
+  await expect
+    .poll(() => qa.state.requests.find((item) => item.body?.operation === "REGENERATE")?.body)
+    .toMatchObject({
+      operation: "REGENERATE",
+      targetMessageId: QA_IDS.answer,
+    });
   await expect(page.getByText("正在生成回答…")).toBeVisible();
 });
 
@@ -235,10 +236,14 @@ test("删除用户消息及归档只读和失败回答重试", async ({ page }) 
     page.getByRole("alert").filter({ hasText: "回答生成失败（MODEL_FAILURE）" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "重试" }).click();
-  const retry = qa.state.requests.find(
-    (item) => item.body?.operation === "REGENERATE" && item.body?.targetMessageId === QA_IDS.answer,
-  );
-  expect(retry).toBeTruthy();
+  await expect
+    .poll(() =>
+      qa.state.requests.some(
+        (item) =>
+          item.body?.operation === "REGENERATE" && item.body?.targetMessageId === QA_IDS.answer,
+      ),
+    )
+    .toBe(true);
   await expect(page.getByText("正在生成回答…")).toBeVisible();
 
   const archivedSnapshot = completedSnapshot({

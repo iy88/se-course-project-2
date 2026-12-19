@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { qaApi, qaErrorMessage } from "./api";
-import { sha256Hex } from "./format";
-import type { QaAttachmentView } from "./types";
+import { qaApi, qaErrorMessage } from "../../../src/features/qa/api";
+import { sha256Hex } from "../../../src/features/qa/format";
+import type { QaAttachmentView } from "../../../src/features/qa/types";
 
 export type PendingUpload = {
   key: string;

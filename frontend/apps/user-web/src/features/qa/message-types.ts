@@ -26,8 +26,8 @@ export type MessageRendererProps = {
   onActivateAnswer?: (answerVersionId: string) => void;
   onCopy?: (message: QaAssistantMessage) => void;
   onOpenAttachment?: (attachment: QaAttachmentView) => void;
-  components?: {
-    AttachmentCard?: ComponentType<AttachmentCardProps>;
-    CitationMark?: ComponentType<CitationMarkProps>;
+  components: {
+    AttachmentCard: ComponentType<AttachmentCardProps>;
+    CitationMark: ComponentType<CitationMarkProps>;
   };
 };

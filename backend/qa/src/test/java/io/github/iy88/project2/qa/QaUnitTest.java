@@ -64,31 +64,43 @@ class QaUnitTest {
     }
 
     @Test
-    void activityOutboxSkipsWhenUnconfiguredAndPersistsTheSharedEnvelope() {
+    void activityOutboxFailsClosedWithoutDependenciesAndUsesTheProvidedRoute() {
         QaPorts.QuestionActivity activity = new QaPorts.QuestionActivity(UUID.randomUUID(),
                 UUID.randomUUID(), "STUDENT", true, UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), null, null, null, Instant.now());
-        new QaActivityOutbox((OutboxStore) null, (RuntimeStateStore) null).publish(activity);
+        assertThatThrownBy(() -> new QaActivityOutbox((OutboxStore) null, (RuntimeStateStore) null,
+                (QaPorts.ActivityRouter) null).publish(activity))
+                .isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.status()).isEqualTo(503));
 
         OutboxStore outbox = mock(OutboxStore.class);
         RuntimeStateStore runtime = mock(RuntimeStateStore.class);
+        QaPorts.ActivityRouter router = mock(QaPorts.ActivityRouter.class);
+        when(router.destination()).thenReturn("qa.question-accepted.statistics");
+        when(router.routingKey(activity.eventId()))
+                .thenReturn("qa.question-accepted.statistics.7");
+        assertThatThrownBy(() -> new QaActivityOutbox(outbox, runtime, null).publish(activity))
+                .isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.status()).isEqualTo(503));
         when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(
                 AsyncRuntimeState.GateState.FENCED, UUID.randomUUID(), "v1")));
-        assertThatThrownBy(() -> new QaActivityOutbox(outbox, runtime).publish(activity))
+        assertThatThrownBy(() -> new QaActivityOutbox(outbox, runtime, router).publish(activity))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.status()).isEqualTo(503));
 
         UUID epoch = UUID.randomUUID();
         when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(
                 AsyncRuntimeState.GateState.OPEN, epoch, "v1")));
-        new QaActivityOutbox(outbox, runtime).publish(activity);
+        new QaActivityOutbox(outbox, runtime, router).publish(activity);
         ArgumentCaptor<MessageIntent> captor = ArgumentCaptor.forClass(MessageIntent.class);
         verify(outbox).persist(captor.capture());
         MessageEnvelope envelope = captor.getValue().envelope();
         assertThat(envelope.recoveryEpoch()).isEqualTo(epoch);
-        assertThat(envelope.destination()).isEqualTo(QaActivityOutbox.DESTINATION);
-        assertThat(envelope.routingKey()).isEqualTo(QaActivityOutbox.ROUTING_KEY);
+        assertThat(envelope.destination()).isEqualTo("qa.question-accepted.statistics");
+        assertThat(envelope.routingKey()).isEqualTo("qa.question-accepted.statistics.7");
         assertThat(envelope.eventOrTaskId()).isEqualTo(activity.eventId());
+        assertThat(captor.getValue().dedupeDigest())
+                .isEqualTo("qa-question-activity:" + activity.eventId());
     }
 
     @Test

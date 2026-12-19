@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/react-router";
 import type { QaSessionSnapshot } from "./types";
 import { originDetail, originHref, originTitle } from "./workspace-utils";
 
@@ -49,9 +48,9 @@ export function QaTopbar({
           )}
         </div>
       </div>
-      <Link to="/qa" search={{}} className="button button-secondary button-sm">
+      <a href="/qa" className="button button-secondary button-sm">
         新建问答
-      </Link>
+      </a>
     </header>
   );
 }

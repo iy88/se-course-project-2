@@ -12,6 +12,9 @@ import io.github.iy88.project2.qa.QaSessionService.GenerationBase;
 import io.github.iy88.project2.qa.QaSessionService.GenerationCommand;
 
 import java.io.IOException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -117,6 +120,14 @@ class QaPersistenceIT {
             assertThat(fixture.count("qa_question_activity")).isEqualTo(1);
             assertThat(fixture.count("async_outbox")).isEqualTo(1);
             assertThat(fixture.intake.createdFor(sessionId)).hasSize(1);
+            assertThat(fixture.dependencies.probeInTransaction).isFalse();
+            assertThat(fixture.dependencies.lockInTransaction).isTrue();
+            assertThat(fixture.dependencies.validateInTransaction).isTrue();
+            UUID activityEventId = fixture.jdbc.queryForObject(
+                    "SELECT event_id FROM qa_question_activity", UUID.class);
+            assertThat(fixture.jdbc.queryForObject(
+                    "SELECT routing_key FROM async_outbox", String.class))
+                    .isEqualTo(fixture.activityRoute.expectedRoutingKey(activityEventId));
 
             fixture.complete(sessionId, one.answerVersionId(), "COMPLETED", null);
             UUID secondRequest = UUID.randomUUID();
@@ -212,8 +223,8 @@ class QaPersistenceIT {
         // Archive and feedback binding share the session lock; archive commits first.
         fixture.dependencies.result = new QaPorts.DependencyResult(
                 QaPorts.DependencyState.INVALID, "ATTACHMENT_EXPIRED");
-        fixture.dependencies.entered = new CountDownLatch(1);
-        fixture.dependencies.release = new CountDownLatch(1);
+        fixture.dependencies.validateEntered = new CountDownLatch(1);
+        fixture.dependencies.validateRelease = new CountDownLatch(1);
         UUID feedbackId = UUID.randomUUID();
         fixture.authorizer.allow(feedbackId, OWNER);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -228,7 +239,7 @@ class QaPersistenceIT {
                     return failure;
                 }
             });
-            assertThat(fixture.dependencies.entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(fixture.dependencies.validateEntered.await(5, TimeUnit.SECONDS)).isTrue();
             Future<Throwable> bind = pool.submit(() -> {
                 try {
                     fixture.bind(feedbackId, OWNER, "answer", accepted.answerVersionId());
@@ -238,7 +249,7 @@ class QaPersistenceIT {
                 }
             });
             Thread.sleep(200);
-            fixture.dependencies.release.countDown();
+            fixture.dependencies.validateRelease.countDown();
             assertThat(archive.get(10, TimeUnit.SECONDS)).isInstanceOf(QaArchivedFailure.class);
             assertThat(bind.get(10, TimeUnit.SECONDS)).isInstanceOfSatisfying(QaFailure.class,
                     failure -> assertThat(failure.code()).isEqualTo("SESSION_ARCHIVED"));
@@ -247,10 +258,210 @@ class QaPersistenceIT {
                     feedbackId)).isZero();
         } finally {
             pool.shutdownNow();
-            fixture.dependencies.entered = null;
-            fixture.dependencies.release = null;
+            fixture.dependencies.validateEntered = null;
+            fixture.dependencies.validateRelease = null;
             fixture.dependencies.result = QaPorts.DependencyResult.valid();
         }
+    }
+
+
+    @Test
+    void probesOutsideTransactionAndLocksSourcesBeforeSession() throws Exception {
+        QaSessionService service = fixture.service;
+        QaViews.SessionSnapshot session = service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null));
+        UUID sessionId = session.sessionId();
+        fixture.dependencies.lockEntered = new CountDownLatch(1);
+        fixture.dependencies.lockRelease = new CountDownLatch(1);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<QaViews.GenerationAccepted> accepted = pool.submit(
+                    () -> service.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
+                            new GenerationCommand(UUID.randomUUID(), "ASK", "锁序检查", null,
+                                    new GenerationBase(null, "0"), null)));
+            assertThat(fixture.dependencies.lockEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(fixture.dependencies.probeInTransaction).isFalse();
+            assertThat(fixture.dependencies.lockInTransaction).isTrue();
+            assertThat(sessionRowLockableBySecondConnection(sessionId)).isTrue();
+            fixture.dependencies.lockRelease.countDown();
+            assertThat(accepted.get(10, TimeUnit.SECONDS).answerVersionId()).isNotNull();
+            assertThat(fixture.dependencies.validateInTransaction).isTrue();
+            assertThat(fixture.dependencies.validatedStamps).hasSize(1);
+        } finally {
+            fixture.dependencies.lockRelease.countDown();
+            pool.shutdownNow();
+            fixture.dependencies.lockEntered = null;
+            fixture.dependencies.lockRelease = null;
+        }
+    }
+
+    @Test
+    void archivesInvalidAndRollsBackUnknownDependenciesChangedAfterProbe() throws Exception {
+        QaSessionService service = fixture.service;
+        QaViews.SessionSnapshot archivedSession = service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null));
+        UUID archivedId = archivedSession.sessionId();
+        QaViews.GenerationAccepted seed = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
+                archivedId, new GenerationCommand(UUID.randomUUID(), "ASK", "资料依据种子", null,
+                        new GenerationBase(null, "0"), null));
+        fixture.complete(archivedId, seed.answerVersionId(), "COMPLETED", null);
+        int createdBefore = fixture.intake.createdFor(archivedId).size();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Throwable archivedFailure = runWithProbeChange(service, archivedId, seed,
+                    new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "SOURCE_REPLACED"),
+                    "资料换版后续作", pool);
+            assertThat(archivedFailure).isInstanceOf(QaArchivedFailure.class);
+            assertThat(fixture.dependencies.probeInTransaction).isFalse();
+            assertThat(fixture.dependencies.lockInTransaction).isTrue();
+            assertThat(fixture.dependencies.validateInTransaction).isTrue();
+            QaViews.SessionSnapshot archived = service.getSession(OWNER, archivedId, null);
+            assertThat(archived.archivedAt()).isNotNull();
+            assertThat(archived.archiveReason()).isEqualTo("SOURCE_REPLACED");
+            assertThat(sessionCount("qa_question_version", archivedId)).isEqualTo(1);
+            assertThat(sessionCount("qa_answer_version", archivedId)).isEqualTo(1);
+            assertThat(sessionCount("qa_question_activity", archivedId)).isEqualTo(1);
+            assertThat(outboxCount(archivedId)).isEqualTo(1);
+            assertThat(fixture.intake.createdFor(archivedId)).hasSize(createdBefore);
+
+            fixture.dependencies.result = QaPorts.DependencyResult.valid();
+            QaViews.SessionSnapshot unknownSession = service.createSession(OWNER,
+                    new CreateSessionCommand("DIRECT", null, null, null));
+            UUID unknownId = unknownSession.sessionId();
+            QaViews.GenerationAccepted unknownSeed = service.acceptGeneration(OWNER,
+                    AccessLevel.STUDENT, unknownId, new GenerationCommand(UUID.randomUUID(),
+                            "ASK", "未知依赖种子", null, new GenerationBase(null, "0"), null));
+            fixture.complete(unknownId, unknownSeed.answerVersionId(), "COMPLETED", null);
+            int unknownCreated = fixture.intake.createdFor(unknownId).size();
+            int unknownQuestions = sessionCount("qa_question_version", unknownId);
+            int unknownAnswers = sessionCount("qa_answer_version", unknownId);
+            int unknownActivities = sessionCount("qa_question_activity", unknownId);
+            int unknownOutbox = outboxCount(unknownId);
+            int unknownEvents = fixture.events.events().size();
+            Throwable unknownFailure = runWithProbeChange(service, unknownId, unknownSeed,
+                    new QaPorts.DependencyResult(QaPorts.DependencyState.UNAVAILABLE, null),
+                    "未知依赖续作", pool);
+            assertThat(unknownFailure).isInstanceOfSatisfying(QaFailure.class,
+                    failure -> assertThat(failure.status()).isEqualTo(503));
+            assertThat(service.getSession(OWNER, unknownId, null).archivedAt()).isNull();
+            assertThat(sessionCount("qa_question_version", unknownId)).isEqualTo(unknownQuestions);
+            assertThat(sessionCount("qa_answer_version", unknownId)).isEqualTo(unknownAnswers);
+            assertThat(sessionCount("qa_question_activity", unknownId)).isEqualTo(unknownActivities);
+            assertThat(outboxCount(unknownId)).isEqualTo(unknownOutbox);
+            assertThat(fixture.events.events()).hasSize(unknownEvents);
+            assertThat(fixture.intake.createdFor(unknownId)).hasSize(unknownCreated);
+        } finally {
+            pool.shutdownNow();
+            fixture.dependencies.probeEntered = null;
+            fixture.dependencies.probeRelease = null;
+            fixture.dependencies.result = QaPorts.DependencyResult.valid();
+        }
+    }
+
+    @Test
+    void registersActivityOnceAndRollsBackWhenOutboxUnavailable() {
+        QaSessionService service = fixture.service;
+        QaViews.SessionSnapshot session = service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null));
+        UUID sessionId = session.sessionId();
+        fixture.jdbc.update("UPDATE async_runtime_state SET gate_state = 'FENCED'");
+        GenerationCommand ask = new GenerationCommand(UUID.randomUUID(), "ASK", "待投递问题", null,
+                new GenerationBase(null, "0"), null);
+        assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
+                ask)).isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.status()).isEqualTo(503));
+        assertThat(sessionCount("qa_question_version", sessionId)).isZero();
+        assertThat(sessionCount("qa_answer_version", sessionId)).isZero();
+        assertThat(sessionCount("qa_question_activity", sessionId)).isZero();
+        assertThat(outboxCount(sessionId)).isZero();
+        assertThat(fixture.intake.createdFor(sessionId)).isEmpty();
+        assertThat(fixture.events.events()).isEmpty();
+        QaViews.SessionSnapshot rolledBack = service.getSession(OWNER, sessionId, null);
+        assertThat(rolledBack.messages()).isEmpty();
+        assertThat(rolledBack.activeGeneration()).isNull();
+        assertThat(rolledBack.historyRevision()).isEqualTo("0");
+
+        fixture.jdbc.update("UPDATE async_runtime_state SET gate_state = 'OPEN'");
+        QaViews.GenerationAccepted accepted = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
+                sessionId, ask);
+        assertThat(sessionCount("qa_question_activity", sessionId)).isEqualTo(1);
+        assertThat(outboxCount(sessionId)).isEqualTo(1);
+        UUID eventId = fixture.jdbc.queryForObject(
+                "SELECT event_id FROM qa_question_activity WHERE session_id = ?", UUID.class,
+                sessionId);
+        Map<String, Object> outbox = fixture.jdbc.queryForMap(
+                "SELECT destination, routing_key, event_or_task_id, payload_ref FROM async_outbox"
+                        + " WHERE source_id = ?", sessionId);
+        assertThat(outbox.get("destination")).isEqualTo(fixture.activityRoute.destination());
+        assertThat(outbox.get("routing_key")).isEqualTo(fixture.activityRoute.expectedRoutingKey(eventId));
+        assertThat(outbox.get("event_or_task_id")).isEqualTo(eventId);
+        assertThat(outbox.get("payload_ref")).isEqualTo(eventId.toString());
+        assertThat(fixture.activityRoute.routed).containsExactly(eventId);
+
+        QaViews.GenerationAccepted replay = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
+                sessionId, ask);
+        assertThat(replay.answerVersionId()).isEqualTo(accepted.answerVersionId());
+        assertThat(sessionCount("qa_question_activity", sessionId)).isEqualTo(1);
+        assertThat(outboxCount(sessionId)).isEqualTo(1);
+        assertThat(fixture.activityRoute.routed).containsExactly(eventId);
+        assertThat(fixture.intake.createdFor(sessionId)).hasSize(1);
+    }
+
+    private Throwable runWithProbeChange(QaSessionService service, UUID sessionId,
+            QaViews.GenerationAccepted seed, QaPorts.DependencyResult changedResult,
+            String prompt, ExecutorService pool) throws Exception {
+        fixture.dependencies.result = QaPorts.DependencyResult.valid();
+        fixture.dependencies.probeEntered = new CountDownLatch(1);
+        fixture.dependencies.probeRelease = new CountDownLatch(1);
+        try {
+            Future<Throwable> acceptance = pool.submit(() -> {
+                try {
+                    service.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
+                            new GenerationCommand(UUID.randomUUID(), "ASK", prompt, null,
+                                    new GenerationBase(seed.answerVersionId(),
+                                            String.valueOf(fixture.sessionRevision(sessionId))),
+                                    null));
+                    return null;
+                } catch (Throwable failure) {
+                    return failure;
+                }
+            });
+            assertThat(fixture.dependencies.probeEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            fixture.dependencies.result = changedResult;
+            fixture.dependencies.probeRelease.countDown();
+            return acceptance.get(10, TimeUnit.SECONDS);
+        } finally {
+            fixture.dependencies.probeEntered = null;
+            fixture.dependencies.probeRelease = null;
+        }
+    }
+
+    private boolean sessionRowLockableBySecondConnection(UUID sessionId) throws Exception {
+        try (Connection connection = fixture.dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT id FROM qa_session WHERE id = ? FOR UPDATE NOWAIT")) {
+                statement.setObject(1, sessionId);
+                try (ResultSet rows = statement.executeQuery()) {
+                    boolean found = rows.next();
+                    connection.rollback();
+                    return found;
+                }
+            }
+        }
+    }
+
+    private int sessionCount(String table, UUID sessionId) {
+        Integer value = fixture.jdbc.queryForObject(
+                "SELECT count(*) FROM " + table + " WHERE session_id = ?", Integer.class,
+                sessionId);
+        return value == null ? 0 : value;
+    }
+
+    private int outboxCount(UUID sessionId) {
+        Integer value = fixture.jdbc.queryForObject(
+                "SELECT count(*) FROM async_outbox WHERE source_id = ?", Integer.class, sessionId);
+        return value == null ? 0 : value;
     }
 
     private QaPorts.CitationRecord citation(UUID answerVersionId) {
@@ -281,6 +492,8 @@ class QaPersistenceIT {
         final QaTestDoubles.FakeContentReader content;
         final QaTestDoubles.FakeEventPort events;
         final QaTestDoubles.FakeFeedbackAuthorizer authorizer;
+        final QaTestDoubles.FakeActivityRoute activityRoute;
+        final PGSimpleDataSource dataSource;
 
         private Fixture(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
                 QaSessionService service, QaSessionPorts ports, QaFeedbackService feedback,
@@ -291,7 +504,8 @@ class QaPersistenceIT {
                 QaTestDoubles.FakeBudgetPrecheck budget, QaTestDoubles.FakeContextMeter meter,
                 QaTestDoubles.FakeUsageProjection usage, QaTestDoubles.FakeContentReader content,
                 QaTestDoubles.FakeEventPort events,
-                QaTestDoubles.FakeFeedbackAuthorizer authorizer) {
+                QaTestDoubles.FakeFeedbackAuthorizer authorizer,
+                QaTestDoubles.FakeActivityRoute activityRoute, PGSimpleDataSource dataSource) {
             this.context = context;
             this.jdbc = jdbc;
             this.service = service;
@@ -307,6 +521,8 @@ class QaPersistenceIT {
             this.content = content;
             this.events = events;
             this.authorizer = authorizer;
+            this.activityRoute = activityRoute;
+            this.dataSource = dataSource;
         }
 
         static Fixture open(PGSimpleDataSource source) {
@@ -320,6 +536,7 @@ class QaPersistenceIT {
             var content = new QaTestDoubles.FakeContentReader();
             var events = new QaTestDoubles.FakeEventPort();
             var authorizer = new QaTestDoubles.FakeFeedbackAuthorizer();
+            var activityRoute = new QaTestDoubles.FakeActivityRoute(2);
             var context = new AnnotationConfigApplicationContext();
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("qa-it", Map.of(
                     "spring.flyway.enabled", "false",
@@ -336,6 +553,7 @@ class QaPersistenceIT {
             context.registerBean(QaPorts.ContentReader.class, () -> content);
             context.registerBean(QaPorts.QaEventPort.class, () -> events);
             context.registerBean(QaPorts.FeedbackAuthorizer.class, () -> authorizer);
+            context.registerBean(QaPorts.ActivityRouter.class, () -> activityRoute);
             context.register(JpaIntegrationConfiguration.class, QaRepository.class,
                     QaSnapshotAssembler.class, QaGenerationService.class, QaSessionService.class, QaSessionPorts.class,
                     QaFeedbackService.class, QaActivityOutbox.class, JpaRuntimeStateStore.class,
@@ -345,7 +563,8 @@ class QaPersistenceIT {
             events.ports = ports;
             return new Fixture(context, new JdbcTemplate(source), context.getBean(QaSessionService.class),
                     ports, context.getBean(QaFeedbackService.class), sourceAccess, attachments,
-                    dependencies, intake, budget, meter, usage, content, events, authorizer);
+                    dependencies, intake, budget, meter, usage, content, events, authorizer,
+                    activityRoute, source);
         }
 
         QaPorts.EvidenceBinding bind(UUID feedbackId, UUID actorId, String targetType,
