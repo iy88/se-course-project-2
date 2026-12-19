@@ -1,0 +1,472 @@
+.reading-page {
+  display: grid;
+  width: min(calc(100% - 2rem), 1200px);
+  margin: clamp(1.25rem, 3vw, 2rem) auto 0;
+  gap: 2rem;
+  align-items: start;
+  grid-template-columns: 240px minmax(0, 1fr);
+}
+
+.reading-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.reading-toc {
+  align-self: stretch;
+  min-width: 0;
+  padding-inline-end: 1.25rem;
+  border-inline-end: 1px solid var(--line);
+}
+
+.reading-toc-sticky {
+  position: sticky;
+  top: calc(4rem + 1.25rem);
+}
+
+.reading-toc-status {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.reading-toc-course {
+  margin-block-end: 1rem;
+  font-size: 1.05rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.reading-toc-course a {
+  color: var(--brand-strong);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.reading-toc-course a:hover,
+.reading-toc-course a:focus-visible {
+  text-decoration: underline;
+}
+
+.reading-toc-chapters {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.reading-toc-chapters::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.3rem;
+  inset-inline-start: 0;
+  border-inline-start: 2px dashed var(--line-strong);
+}
+
+.reading-toc-chapters > li {
+  position: relative;
+  padding-inline-start: 0.9rem;
+}
+
+.reading-toc-chapters ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0;
+  margin: 0.35rem 0 0;
+  list-style: none;
+}
+
+.reading-toc-chapter {
+  position: relative;
+  padding-inline-start: 0.5rem;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.reading-toc-chapter::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.1rem;
+  inset-inline-start: -0.9rem;
+  inline-size: 3px;
+  border-radius: 999px;
+  background: var(--brand);
+}
+
+.reading-toc-link {
+  display: block;
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.reading-toc-link:hover,
+.reading-toc-link.is-current {
+  background: var(--brand-50);
+  color: var(--brand-strong);
+}
+
+.reading-toc-link.is-current {
+  font-weight: 650;
+}
+
+.reading-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.reading-section-body {
+  min-width: 0;
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.reading-hero {
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--brand-50);
+}
+
+.reading-hero-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  max-block-size: 15rem;
+  object-fit: cover;
+}
+
+.reading-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.reading-section-chapter {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.reading-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 0.25rem;
+}
+
+.reading-markdown {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.reading-markdown > :is(h1, h2, h3, h4, p, ul, ol, pre, blockquote, table) {
+  margin: 0;
+}
+
+.reading-markdown :is(h2, h3, h4) {
+  line-height: 1.35;
+}
+
+.reading-markdown :is(ul, ol) {
+  padding-inline-start: 1.5rem;
+}
+
+.reading-markdown :is(code, pre) {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.88em;
+}
+
+.reading-markdown :not(pre) > code {
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.reading-markdown pre {
+  max-width: 100%;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  overflow-x: auto;
+}
+
+.reading-markdown blockquote {
+  padding-inline-start: 0.85rem;
+  border-inline-start: 3px solid var(--line-strong);
+  color: var(--ink-soft);
+}
+
+.reading-markdown table {
+  display: block;
+  max-width: 100%;
+  border-collapse: collapse;
+  overflow-x: auto;
+}
+
+.reading-markdown th,
+.reading-markdown td {
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.reading-markdown a {
+  color: var(--brand-strong);
+}
+
+.reading-reference-slot {
+  min-width: 0;
+}
+
+.reading-reference-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+}
+
+.reading-reference-card[data-reference-state="placeholder"] {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.reading-reference-card.is-download {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.reading-reference-card.is-denied {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.reading-reference-error {
+  color: var(--danger);
+}
+
+.reading-reference-label {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.reading-reference-figure {
+  margin: 0;
+  min-width: 0;
+}
+
+.reading-reference-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.reading-reference-frame {
+  width: 100%;
+  height: min(70vh, 32rem);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.reading-references {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.reading-reference-open {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.45rem 0.7rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--brand-strong);
+  font: inherit;
+  font-size: 0.85rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.reading-reference-open:hover,
+.reading-reference-open:focus-visible {
+  border-color: var(--brand);
+  background: var(--brand-50);
+}
+
+.reading-section-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.reading-section-link {
+  color: var(--brand-strong);
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+
+.reading-section-next {
+  margin-left: auto;
+  text-align: right;
+}
+
+.feedback-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.feedback-panel h3 {
+  font-size: 1rem;
+}
+
+.feedback-field textarea {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.feedback-counter {
+  font-size: 0.8rem;
+}
+
+.feedback-actions {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.feedback-result {
+  color: var(--brand-strong);
+}
+
+@media (max-width: 1000px) {
+  .reading-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .reading-toc {
+    display: none;
+  }
+}
+
+.mobile-course-toc {
+  margin-block-start: 0.25rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.mobile-course-toc-title {
+  margin: 0 0 0.35rem;
+  padding-inline: 0.75rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.mobile-course-toc .reading-toc-course {
+  margin: 0 0 0.5rem;
+  padding-inline: 0.75rem;
+  font-size: 1rem;
+}
+
+.mobile-course-toc .reading-toc-chapters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.mobile-course-toc .reading-toc-chapters::before {
+  display: none;
+}
+
+.mobile-course-toc .reading-toc-chapters > li {
+  padding-inline-start: 0;
+}
+
+.mobile-course-toc .reading-toc-chapters ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0;
+  margin: 0.35rem 0 0;
+  list-style: none;
+}
+
+.mobile-course-toc .reading-toc-chapter {
+  padding-inline-start: 0.75rem;
+  font-size: 0.8rem;
+}
+
+.mobile-course-toc .reading-toc-chapter::before {
+  display: none;
+}
+
+.mobile-course-toc .reading-toc-link {
+  display: flex;
+  align-items: center;
+  min-block-size: 2.5rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  font-weight: 400;
+  text-decoration: none;
+}
+
+.mobile-course-toc .reading-toc-link.is-current {
+  background: var(--brand-50);
+  color: var(--brand-strong);
+  font-weight: 650;
+}

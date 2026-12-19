@@ -64,6 +64,20 @@ export function protectedQueryKey(...segments: readonly (string | number | objec
 /** Drops every cached view that was loaded with the signed-in identity. */
 export function clearProtectedCaches(queryClient: QueryClient) {
   queryClient.removeQueries({ queryKey: [protectedQueryRoot] });
+  queryClient.removeQueries({ queryKey: ["notifications"] });
+}
+
+/** True when both identities are the same account of the same session. */
+export function sameSession(
+  left: Identity | null | undefined,
+  right: Identity | null | undefined,
+): boolean {
+  return (
+    left != null &&
+    right != null &&
+    left.accountId === right.accountId &&
+    left.session.issuedAt === right.session.issuedAt
+  );
 }
 
 export type IdentityEvent = { type: "signed-in" | "signed-out"; issuedAt: string };

@@ -36,7 +36,7 @@ class ApplicationEnvFileTest {
                 RABBITMQ_ADMIN_USERNAME=local_admin
                 RABBITMQ_ADMIN_PASSWORD=placeholder
                 ELASTICSEARCH_URL=http://127.0.0.1:9200
-                ELASTICSEARCH_RESET_INDEX_PREFIX=rag-chunks-gdev-
+                ELASTICSEARCH_INDEX_PREFIX=rag-chunks-gdev-
                 REDIS_NAMESPACE=课程:开发
                 """);
 
@@ -53,12 +53,12 @@ class ApplicationEnvFileTest {
         assertThat(environment.containsProperty("RABBITMQ_ADMIN_USERNAME")).isFalse();
         assertThat(environment.containsProperty("RABBITMQ_ADMIN_PASSWORD")).isFalse();
         assertThat(environment.getProperty("ELASTICSEARCH_URL")).isEqualTo("http://127.0.0.1:9200");
-        assertThat(environment.containsProperty("ELASTICSEARCH_RESET_INDEX_PREFIX")).isFalse();
+        assertThat(environment.getProperty("ELASTICSEARCH_INDEX_PREFIX")).isEqualTo("rag-chunks-gdev-");
     }
 
     @Test
     void rejectsMaintenanceSettingsInAProductionRuntimeFile() throws IOException {
-        var file = write("APP_ENV=prod\nELASTICSEARCH_RESET_INDEX_PREFIX=rag-chunks-gprod-\n");
+        var file = write("APP_ENV=prod\nRABBITMQ_MANAGEMENT_URL=http://127.0.0.1:15672\n");
         assertThatThrownBy(() -> ApplicationEnvFile.load(new String[]{"--env-file=" + file}))
                 .hasMessageContaining("belongs in the maintenance environment file");
     }

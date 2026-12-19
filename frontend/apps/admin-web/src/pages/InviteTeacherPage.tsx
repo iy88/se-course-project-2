@@ -1,5 +1,5 @@
 import { toast } from "@project2/ui/notifications";
-import { BackLinkLabel } from "@project2/ui/shell";
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { components } from "@project2/api-client";
@@ -256,9 +256,11 @@ export function InviteTeacherPage({ search }: { search: InvitationSearch }) {
         <Link
           to="/teacher-applications"
           search={{ page: 1, size: 20, sort: "submittedAt,asc" }}
-          className="back-link"
+          className="navigation-icon-link back-link"
+          aria-label="返回申请列表"
+          title="返回申请列表"
         >
-          <BackLinkLabel />
+          <NavigationIcon name="back" />
         </Link>
       </div>
       <form className="filters" onSubmit={submit}>

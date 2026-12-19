@@ -3,10 +3,11 @@ import { ProfileAvatar, useAccountProfile } from "./profile";
 import type { AccountApi, Identity } from "./types";
 
 type Props = {
+  hasUnreadNotifications?: boolean;
   identity: Identity;
   accountApi: AccountApi;
   accountTag: string;
-  accountSettings: (close: () => void) => ReactNode;
+  accountLinks: (close: () => void) => ReactNode;
   signingOut: boolean;
   onSignOut: () => void;
 };
@@ -129,7 +130,7 @@ function useAccountMenu() {
 function AccountPopover({
   identity,
   accountTag,
-  accountSettings,
+  accountLinks,
   menuId,
   signingOut,
   onClose,
@@ -137,7 +138,7 @@ function AccountPopover({
 }: {
   identity: Identity;
   accountTag: string;
-  accountSettings: (close: () => void) => ReactNode;
+  accountLinks: (close: () => void) => ReactNode;
   menuId: string;
   signingOut: boolean;
   onClose: () => void;
@@ -152,7 +153,7 @@ function AccountPopover({
           <span className="tag">{accountTag}</span>
         </p>
       </div>
-      <div className="account-links">{accountSettings(onClose)}</div>
+      <div className="account-links">{accountLinks(onClose)}</div>
       <button
         type="button"
         className="account-signout"
@@ -169,10 +170,11 @@ function AccountPopover({
 }
 
 export function AccountMenu({
+  hasUnreadNotifications,
   identity,
   accountApi,
   accountTag,
-  accountSettings,
+  accountLinks,
   signingOut,
   onSignOut,
 }: Props) {
@@ -193,11 +195,17 @@ export function AccountMenu({
         type="button"
         className="account-trigger"
         aria-label={`账号菜单：${identity.displayName}`}
+        aria-description={hasUnreadNotifications ? "有未读站内通知" : undefined}
         aria-expanded={menu.open}
         aria-controls={menu.open ? menu.menuId : undefined}
         onClick={menu.toggle}
       >
-        <ProfileAvatar profile={profile.data} identity={identity} accountApi={accountApi} />
+        <span className="account-trigger-avatar">
+          <ProfileAvatar profile={profile.data} identity={identity} accountApi={accountApi} />
+          {hasUnreadNotifications ? (
+            <span className="account-unread-dot" aria-hidden="true" />
+          ) : null}
+        </span>
         <span className="account-name">{identity.displayName}</span>
         <span className="account-chevron" aria-hidden="true">
           {chevron}
@@ -207,7 +215,7 @@ export function AccountMenu({
         <AccountPopover
           identity={identity}
           accountTag={accountTag}
-          accountSettings={accountSettings}
+          accountLinks={accountLinks}
           menuId={menu.menuId}
           signingOut={signingOut}
           onClose={menu.close}

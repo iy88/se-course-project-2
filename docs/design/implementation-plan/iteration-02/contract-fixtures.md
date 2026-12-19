@@ -47,7 +47,19 @@
 
 公开标签选项样例：A 类公开课采用 T1、T2，B 类公开课采用 T1，无分类公开课采用 T3。全部返回 T1、T2、T3；A 返回 T1、T2；B 仅返回 T1。仅在草稿、历史版本或下线课程采用的标签，以及待审、停用标签均不出现在选项。T1 的待审改名、批准待索引和发布失败均返回旧名；发布事务成功提交后才以同一 tagId 返回新名。共享夹具使用 `named.publicTagRename` 表达批准待索引、失败和发布成功三个阶段。验证标签选项分页、末页省略游标、跨分类游标返回 400、无可用标签返回空数组、目录故障返回 503。
 
-公用筛选 `categoryId?`、`keyword?`、重复查询参数 `tagIds`（例 `?categoryId=cat1&tagIds=t1&tagIds=t2`）。重复 ID 去重；逻辑为 `cat1 AND (t1 OR t2)`，只匹配当前有效目录项。C-02 保留既有 `page,size`／`{items,page,size,total,hasNext}`；非空关键词的 total 是有界候选窗口去重结果数，不作全库精确命中数。新增匿名搜索按 `cursor?,limit?`／`{items,nextCursor?}`；游标不透明并绑定原筛选、关键词和查询范围，换筛选须重开；无下一页省略 nextCursor。
+用具有有效索引范围的关键词验并发。匿名的元数据、公开章／节标题各发 BM25 和 kNN，共 4 个 ES 查询。登录的元数据、章节（含正文）、资料各发 BM25 和 kNN，共 6 个 ES 查询。测试阻塞各查询，直到该请求的所有应执行查询已开始才放行。同一 HTTP 请求只调用一次查询 Embedding，所有路共享返回向量。
+
+筛选示例 `?categoryId=cat1&tagIds=t1&tagIds=t2` 表示 cat1 AND (t1 OR t2)，重复标签去重。空词匿名目录使用 cursor/limit，登录目录使用 page/size。
+
+匿名与登录分别用相同条件准备 65 门结果，`size=12`；两个范围不得复用彼此的排名。
+
+| 请求／准备 | 预期 |
+|---|---|
+| 无版本头，冷搜或热搜 `page=3` | 第 1–12 名，`page=1,size=12,total=65,hasNext=true`，当前版本及 `MISSING_INDEX_VERSION` |
+| 另一实例同范围用户带当前版本跳到第 6 页 | 5 门，无重置原因，排名续期至 300 秒；Embedding、ES 和课程／资料批量资格查询计数不增；同版第 7 页返回 400 |
+| 同版过期或淘汰，带当前版本请求第 3 页 | 重新建榜并回填，直接返回第 25–36 名，无重置原因 |
+| 同代索引更新且他人已回填，带旧版本请求第 3 页 | 第 1 页和新版本，`INDEX_VERSION_CHANGED`，不重搜；客户端提示且不再请求。再带新版本翻第 2 页，提示消失 |
+| Redis 断开 | 500 `COURSE_SEARCH_UNAVAILABLE`，不静默回退 |
 
 匿名命中只输出 `match:{kind,excerpt}`，kind 为 `COURSE_METADATA|OUTLINE_TITLE`，不给内部节 ID、资料 ID 或正文。登录匹配用同一摘要方式，允许 `SECTION_CONTENT|MATERIAL` 并按授权附 `sectionId?`、`materialId?`；结果始终每课一条。必要召回失败维持 500，不返回部分结果。验收包含小 kNN 窗口：更近但已下线、旧版或不满足标签的候选不能挤掉有效候选，过滤后仍返有资格的结果。
 
@@ -64,3 +76,4 @@
 - 生成：`input_tokens=22, output_tokens=17, total_tokens=39` → `22 / 17 / 39`；没有总量的多模态响应，总量留空并标未知。
 - 向量：`prompt_tokens=27, total_tokens=27` → `27 / 不适用 / 27`；重排：`prompt_tokens=79, total_tokens=79` → `79 / 不适用 / 79`。分别为两类操作，不因两列数值相同把总量重复相加。
 - 只收到 `total_tokens=12` → 输入未知、总量 12；已发送但没拿到 usage → 可用的用量字段未知。Embedding／重排的输出仍是不适用。
+- 聚合：逐条事实保留上表 nullable 原值；汇总由 PostgreSQL 累加，缺失字段按 0（窗口为空或整日全未知时仍为数值 0），Embedding／重排的输出汇总为 0 不计未知；`unknownUsage` 按缺原报总量单独计数。日桶按 `Asia/Shanghai` 自然日，只返回有事实日段，首尾与查询窗口取交集。

@@ -12,6 +12,7 @@ import { useRouter } from "@tanstack/react-router";
 import { api } from "../api";
 import {
   canUse,
+  clearProtectedCaches,
   entryContextQuery,
   identityQueryKey,
   publishIdentityEvent,
@@ -42,19 +43,26 @@ export function useSignInForm(redirectTo: string | undefined) {
       return api.account.signIn({ email, password }, entryContext.data.csrfToken);
     },
     onSuccess: (identity: Identity) => {
+      clearProtectedCaches(queryClient);
       queryClient.setQueryData(identityQueryKey, identity);
       publishIdentityEvent({ type: "signed-in", issuedAt: identity.session.issuedAt });
       setEntryExpired(false);
       const target = parseCourseReadingPath(redirectTo);
       const route = target?.sectionId ? courseSectionRoute : courseDetailRoute;
-      if (target && Object.hasOwn(router.routesByPath, route)) {
+      const routesByPath = router.routesByPath as Record<
+        string,
+        { options: { staticData?: { courseReadingMounted?: boolean } } }
+      >;
+      const courseReadingMounted =
+        routesByPath[route]?.options.staticData?.courseReadingMounted === true;
+      if (target && courseReadingMounted) {
         if (canUse(identity, "student")) {
           void router.navigate({ href: courseHref(target.courseId, target.sectionId) });
         } else {
           void router.navigate({ to: "/forbidden" });
         }
       } else {
-        void router.navigate({ to: resolvePostLoginPath(identity, redirectTo) });
+        void router.navigate({ href: resolvePostLoginPath(identity, redirectTo) });
       }
     },
     // Only an expired entry token has a useful next step; credential, disabled and rate-limit

@@ -1,5 +1,7 @@
 package io.github.iy88.project2.account.verification;
 
+import io.github.iy88.project2.account.testsupport.RuntimeTestProperties;
+
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
@@ -40,8 +42,8 @@ class AccountVerificationMessagingTest {
         byte[] body = new MessageEnvelopeCodec().encode(message);
         try (var runtime = new AccountVerificationMessaging(outbox, mock(AccountVerificationStore.class), delivery,
                 publisher, consumer, Clock.systemUTC(),
-                new AccountVerificationSettings(java.time.Duration.ofDays(1), java.time.Duration.ofMinutes(10)),
-                AccountVerificationRuntimeSettings.defaults())) {
+                new AccountVerificationSettings(java.time.Duration.ofDays(1), java.time.Duration.ofMinutes(10), java.time.Duration.ofDays(1)),
+                AccountVerificationRuntimeSettings.from(RuntimeTestProperties.environment()))) {
             assertThat(runtime.process(new ReceivedMessage(id, false, new byte[] {0})))
                     .isEqualTo(DeliveryDisposition.STALE);
             assertThat(runtime.process(new ReceivedMessage(UUID.randomUUID(), false, body)))
@@ -75,10 +77,10 @@ class AccountVerificationMessagingTest {
         when(outbox.openEpoch()).thenReturn(Optional.empty(), Optional.of(epoch));
         when(persisted.due(epoch, AccountVerificationOutbox.ROUTE, 10, now)).thenReturn(List.of());
         var verification = new AccountVerificationSettings(java.time.Duration.ofDays(1),
-                java.time.Duration.ofMinutes(10));
+                java.time.Duration.ofMinutes(10), java.time.Duration.ofDays(1));
         try (var runtime = new AccountVerificationMessaging(outbox, store, mock(AccountVerificationDelivery.class),
                 publisher, consumer, Clock.fixed(now, ZoneOffset.UTC), verification,
-                AccountVerificationRuntimeSettings.defaults())) {
+                AccountVerificationRuntimeSettings.from(RuntimeTestProperties.environment()))) {
             runtime.publishDue();
             runtime.publishDue();
             runtime.cleanup();

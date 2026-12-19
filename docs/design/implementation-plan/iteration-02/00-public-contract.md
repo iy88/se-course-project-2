@@ -40,18 +40,20 @@
 | 草稿保存/送审 | 保存唯一草稿；申请 OPEN 绑定冻结候选及当时修订 | 旧版照常；首次不可见 |
 | 批准 | 申请 APPROVED，并同事务登记发布意图；独立 coursePublicationStatus 为 PENDING_PUBLICATION | 未切换，批准不等于发布 |
 | 核验成功 | 比较当前候选、尝试、全库代、输入摘要、发布代及预期旧指针；事务内复核资料资格和目录冲突，更新目录、指针、发布快照及发布代 | 仅切换后新版进入详情/发现/检索 |
-| 暂态失败或耗尽 | 后台有界退避，耗尽标 FAILED；管理员重试相同有效候选，每候选同时只一个活跃执行；首次尝试之外自动重试最多 3 次，分别在前一次失败后等待 5／30／120 秒 | 首发仍不见，更新仍见旧版 |
+| 暂态失败或耗尽 | 后台按到期时间有界退避，耗尽标 FAILED；管理员重试相同有效候选，每候选同时只一个活跃执行；首次尝试之外自动重试最多 3 次，分别在前一次失败后等待 5／30／120 秒 | 首发仍不见，更新仍见旧版 |
 | 目标过期/内容或目录冲突 | 不用重试替代重送审；业务冲突可读可定位 | 无部分发布 |
 | 实际下线/级联 | 持同一课程锁清指针、递增 publicationEpoch、作废候选 SUPERSEDED、同事务写清理意图 | 数据资格立即失效，ES/OSS 清理异步；迟到 worker 不能复活 |
 
 资料版本遵循 KD-02/KD-03；活动版 AVAILABLE，替换后 SUPERSEDED，撤下 OFF_SHELF。提取 READY 且文件指纹相同只是开始发布的前置条件，不等于生效。任务结果不能复用旧 sourceRevision、提取指纹或已失效 scope。撤下事务在相关资料/版本锁下按稳定顺序锁受影响课程并复核影响指纹，通过课程事务端口完成课程下线。课程激活调用 02 的[资料锁内复核端口](cross-slice-contracts.md#课程激活的资料复核)，通过后才锁课并复核候选、切换指针。发布事务相同锁序：目录（按 ID）、资料、版本、课程、课程内容；外部调用都在事务外。
 
-course.search 的持久化消息采用现有异步信封（MessageEnvelope 的 messageId、recoveryEpoch、eventOrTaskId、schemaVersion、sourceVersion、payloadRef 等；不新增一套信封）。payloadRef 指向的业务负载示例：
+索引消息遵循[Q-03](../../decisions/questions/Q-03-索引消息负载格式与投递交接.md)。生产方用 IndexMessageCodec 将 Intent 或 RetiredScope 编码为固定路由及平铺 payloadRef。消费方在 `register`/`retire` 提交后异步唤醒索引 worker，消费线程不等待模型或索引写入；自动重试按持久化到期时间调度，低频对账只负责启动、丢失唤醒和失败恢复。持久回执提交后，03 通过应用内 Spring 事件 `PublicationPort.ReceiptAvailable(Candidate)` 建议性唤醒 01/02；监听器在自己的新事务中重放 `lockLatestReceipt(Candidate)` 后应用，不新增消息路由，不跨领域写表。
 
-    {"courseId":"c1","candidateContentId":"p9","reviewRequestId":"r9",
-     "publicationEpoch":7,"expectedPublishedContentId":"p7","inputDigest":"sha256:example"}
+## 关键词排名快照
 
-资料沿用其既有索引意图，不能将 course.search 套给资料。Outbox 随业务提交，提交后投递，消费者至少一次；以对象候选、代和当前 attempt 为条件写入，重复通知只认已提交结果，晚到消息只触及旧 scope。ES 先校验 Bulk 每项、刷新可读、数量和摘要，再交回核验信息；不得在 PG 锁内调用 ES、Embedding 或 OSS。03 独占课程和资料的索引任务执行、attempt 及自动重试，复用现有后台任务；01／02 各自受理管理员重试、复核业务资格并交索引任务执行，不另建重试链。暂态依赖失败未耗尽保持待发布，不拆成多条重复活动任务。业务冲突要求修正后重送审，候选作废直接终结，均不自动重试；管理员仍可重试失败且有效的同一候选。同一管理员动作重放不能并起两个 attempt；可见日志不含原文和凭据。
+按[课程 API 的关键词分页](../../detailed-design/interfaces/API-课程模块.md#关键词分页)。非空词重传筛选和 `page,size`，用 `X-Course-Index-Version` 回传同查询前次 `indexVersion`。缺失或版本不符时返回第 1 页、原页大小和 `pageResetReason`；同版即使重建排名仍取请求页。空词目录保持原分页。
+
+当前版本只查 PostgreSQL。按[运行时契约](runtime-dependencies-contract.md)隔离匿名和登录排名，命中同版排名直接切页并续期。#78、#79 按 [Q-03](../../decisions/questions/Q-03-索引消息负载格式与投递交接.md) 在所有影响线上搜索结果的业务事务内推进修订号。#77 验证提交与回滚，#81 负责建榜复核、缓存与前端翻页。
+
 
 ## 4. 公开发现与检索
 
@@ -60,8 +62,8 @@ course.search 的持久化消息采用现有异步信封（MessageEnvelope 的 m
 - C-02 保留登录；建议新增 GET /api/v1/public/courses 查询公开结果，GET /api/v1/public/course-categories 查询非空公开分类目录。单独用 GET /api/v1/public/course-discovery?categoryId=…&limit=4 提供首页与 Dashboard 发现投影，服务端按分类筛选、批量回读课程人数；课程访问人数只允许出现在公开首页的发现投影与已许可登录界面。线格式必须区分公开搜索响应与首页发现响应，不能从 C-02 私有 DTO 删除几个字段凑出。首页、Dashboard 各分类按首次成功上线时间倒序，courseId ASC 打破同时间并列；更新、下线重上不改首次时间。仅在当前上线课中选，访问人数不参与排序；发现查询每次只取一个分类（categoryId 必填），返回扁平 items，服务端在资格过滤、去重和排序后按请求数量截取。两个页面暂在前端代码写常量 4，按分类发 `limit=4`；不足按实际数量，更多走分类列表。4 不是环境变量，也不是后端专用上限。
 - Explore 公开标签使用 `GET /api/v1/public/course-tags`，匿名和登录共用。可选 `categoryId`、`cursor`、`limit`，返回 `{items:[{tagId,name}],nextCursor?}`，末页省略游标。只列当前已批准且启用、至少被一门当前公开上线课程的正式版本采用的标签。无分类筛选时包含无分类课程；指定分类时仅取该有效分类下符合资格的课程。标签去重并按 `tagId ASC` 排序，游标绑定原分类范围。公开名称以目录项当前生效值为准。改名仅在发布事务成功提交、目录新名称生效后公开，保留原 tagId；待审、批准待索引及发布失败期间继续返回旧名。选项不随关键词、已选标签或搜索结果页改变。无可用标签返回空数组；非法参数或游标返回 400，目录不可用返回 503。
 - 公共筛选 categoryId?、tagIds?、keyword?、受界的分页。标签多选为 OR；同时指定分类时，分类与标签组为 AND；没有标签则不按标签过滤。按稳定 ID，分类/标签必须有效；无分类的课仍可在全部找到。空词仅 PG 按发布时间倒序和 courseId 稳定排序，不调用 embedding；无关键词的可分页列表与首页分组的选课规则不是一回事。探索目录不能展示仅待审或停用的分类。
-- 非空词一次 query embedding。匿名并行公开课程元数据、公开章/节标题两路；登录并行元数据、章节（标题和节正文）、当前有效上线节绑定资料三路。每路同时跑 BM25/kNN；按当前版本、scope、可见性和筛选条件限候选，并在输出前复核。资料按版本索引一次，以有效节绑定批量反查课程；绝不产生资料独立结果。两种召回内先按课程去重，再融合排名，避免切片多的课机械加分。候选不足按有界窗口继续召回；不承诺 kNN 精确总量。任一必要分支失败：500 COURSE_SEARCH_UNAVAILABLE，不产部分结果、不退关键词。
-- 响应示例：{items:[{courseId,name,intro,category,tagIds,cover,match?}],nextCursor?}；旧 API 仍沿用其原分页形态，新增路径的精确 schema 见本次提交的 OpenAPI。每课一条，允许字段为公开课程链接标识、标题、简介、分类/标签、公开封面和可授权命中摘要。匿名命中仅课程元数据/章节目录标题，不返内部章节 ID；登录可有节/资料来源定位，仍须依当前资格。公开发现形态可附 accessSummary.studentCount；确认为 0 显示 0，未知省略；没有节统计、材料统计或个人记录。下线后不得再由 ES 返回该对象。
+- 构建非空词排名时只调用一次查询 Embedding。匿名同时启动公开课程元数据、公开章／节标题两路。登录同时启动元数据、章节（标题和节正文）、当前有效上线节绑定资料三路。每路取得合格范围后同时执行 BM25 和 kNN，并共享同一查询向量；按当前版本、scope、可见性和筛选条件限候选，并在建榜发布前复核。资料按版本索引一次，以有效节绑定批量反查课程；绝不产生资料独立结果。两种召回内先按课程去重，再融合排名，避免切片多的课机械加分。候选不足按有界窗口继续召回；不承诺 kNN 精确总量。任一必要分支失败：500 COURSE_SEARCH_UNAVAILABLE，不产部分结果、不退关键词。
+- 空词匿名目录响应示例：{items:[{courseId,name,intro,category,tagIds,cover,match?}],nextCursor?}；旧 API 仍沿用其原分页形态，新增路径的精确 schema 见本次提交的 OpenAPI。每课一条，允许字段为公开课程链接标识、标题、简介、分类/标签、公开封面和可授权命中摘要。匿名命中仅课程元数据/章节目录标题，不返内部章节 ID；登录可有节/资料来源定位，仍须依当前资格。公开发现形态可附 accessSummary.studentCount；确认为 0 显示 0，未知省略；没有节统计、材料统计或个人记录。下线后不得再由 ES 返回该对象。
 - 模型 ID／维度／代必须匹配。维度由后端 `EMBEDDING_DIMENSIONS` 配置，开发与生产样例均为 `1024`。模型请求、PG 向量快照与本代 ES `dense_vector` 映射使用同一值；缺配置、模型不支持该维度、返回向量维度错配或必需服务不可用按失败处理。已有索引时，变更模型或维度必须在新代重算并核验后切换，不能单改环境变量就切换线上查询。PG 保存可重建的向量快照和来源指纹，ES 是可丢弃重建的投影。模型换代不能混用查询代；日常检索不能临时替换模型或向量。
 
 例：同一份资料在 A/B 的当前线上节绑定，C 仅在草稿有绑定。登录检索可返回 A、B 各一条并给出合法命中摘要；不返回 C，不返回资料独立卡。匿名完全不查该资料或正文。
@@ -112,7 +114,7 @@ course.search 的持久化消息采用现有异步信封（MessageEnvelope 的 m
 
 ## 9. 模型调用用量契约
 
-03 是 `model_attempt` 的唯一写入方，04 通过只读 `ModelUsagePort` 实现管理员 ST-06／ST-07；03 提供 `summarize(Filter)` 全窗口与按模型聚合，以及独立的分页明细 `read`，04 负责授权和 HTTP 投影。每条已确认出站的事实以稳定的 `callId` 标识；实际重试另计，未出站和重放不计。用量来自原始供应商响应，不能用本地字符数或请求结果估算。查询窗口和分页见[调用契约](cross-slice-contracts.md#模型用量事实)。
+03 是 `model_attempt` 的唯一写入方，04 通过只读 `ModelUsagePort` 实现管理员 ST-06／ST-07；03 提供 `summarize(Filter)` 全窗口与按模型聚合，以及独立的有界页码明细 `read(Filter, page, size)`，04 负责授权和 HTTP 投影。全窗口总计、供应商＋模型和日趋势由 PostgreSQL 在一致快照内按同一筛选聚合，不加载整窗明细；日趋势按 `Asia/Shanghai` 自然日分组且 `includeDaily=true` 最多 31 天，普通汇总和明细不设该跨度上限。每条已确认出站的事实以稳定的 `callId` 标识；实际重试另计，未出站和重放不计。用量来自原始供应商响应，不能用本地字符数或请求结果估算。查询窗口和分页见[调用契约](cross-slice-contracts.md#模型用量事实)。
 
 | 模型类型与配置 | 输入 `tokensIn` | 输出 `tokensOut` | 总量 `totalTokens` |
 | --- | --- | --- | --- |
@@ -120,7 +122,7 @@ course.search 的持久化消息采用现有异步信封（MessageEnvelope 的 m
 | 向量 `EMBEDDING`：`qwen3.7-text-embedding-flash` | `usage.prompt_tokens` | 不适用，null | `usage.total_tokens` |
 | 重排 `RERANK`：`qwen3.7-text-rerank` | `usage.prompt_tokens` | 不适用，null | `usage.total_tokens` |
 
-字段按提供方原样映射，不用字符数、向量长度、返回文档数或 `totalTokens - tokensIn` 反推。多模态输入按供应商提供的输入总量展示，图像等细分字段不重复相加。供应商未给总量时不把输入输出的加和冒充原报总量。每条保留 `operation`，前端将生成请求的缺失数值显示为「未知」，将向量／重排的输出显示为「不适用」；只有供应商实报 0 才显示 0。汇总对三列分别求已知值，无已知值保留 null；`unknownUsage` 按缺原报总量统计，不因输出不适用而加一。
+字段按提供方原样映射，不用字符数、向量长度、返回文档数或 `totalTokens - tokensIn` 反推。多模态输入按供应商提供的输入总量展示，图像等细分字段不重复相加。供应商未给总量时不把输入输出的加和冒充原报总量。每条事实保留 nullable 原值，明细中生成请求的缺失数值显示为「未知」、向量／重排的输出显示为「不适用」，只有供应商实报 0 才逐条显示 0。汇总由 PostgreSQL 对发送记录按实报值累加，缺失值按 0 计（含全未知与空窗，不返回 null）；向量／重排不适用输出按 0，不计未知；`unknownUsage` 按缺原报总量单独计数，不能由 0 推断未知。
 
 [百炼多模态生成](https://help.aliyun.com/zh/model-studio/qwen-api-via-dashscope) · [文本向量 API](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) · [重排序 API](https://help.aliyun.com/zh/model-studio/text-rerank-api)。
 

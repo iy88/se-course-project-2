@@ -4,9 +4,7 @@ import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
 
-import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.PropertyResolver;
-import org.springframework.core.env.PropertySourcesPropertyResolver;
 
 /** Per-dimension account rate limits loaded from the application environment. */
 public record AccountRateLimitSettings(Map<Bucket, Rule> rules) {
@@ -24,8 +22,8 @@ public record AccountRateLimitSettings(Map<Bucket, Rule> rules) {
     public static AccountRateLimitSettings from(PropertyResolver environment) {
         var values = new EnumMap<Bucket, Rule>(Bucket.class);
         for (var bucket : Bucket.values()) {
-            int maximum = integer(environment, bucket.prefix + "_LIMIT", bucket.defaultMaximum);
-            String window = environment.getProperty(bucket.prefix + "_WINDOW", bucket.defaultWindow);
+            int maximum = integer(environment, bucket.prefix + "_LIMIT");
+            String window = required(environment, bucket.prefix + "_WINDOW");
             try {
                 values.put(bucket, new Rule(maximum, duration(bucket.prefix + "_WINDOW", window)));
             } catch (IllegalArgumentException invalid) {
@@ -35,9 +33,6 @@ public record AccountRateLimitSettings(Map<Bucket, Rule> rules) {
         return new AccountRateLimitSettings(values);
     }
 
-    public static AccountRateLimitSettings defaults() {
-        return from(new PropertySourcesPropertyResolver(new MutablePropertySources()));
-    }
 
     public Rule rule(Bucket bucket) {
         return rules.get(bucket);
@@ -47,13 +42,17 @@ public record AccountRateLimitSettings(Map<Bucket, Rule> rules) {
         return Math.max(1, Math.ceilDiv(rule(bucket).window().toMillis(), 1000));
     }
 
-    private static int integer(PropertyResolver environment, String key, int fallback) {
+    private static String required(PropertyResolver environment, String key) {
         String configured = environment.getProperty(key);
         if (configured == null || configured.isBlank()) {
-            return fallback;
+            throw new IllegalArgumentException(key + " must be configured");
         }
+        return configured;
+    }
+
+    private static int integer(PropertyResolver environment, String key) {
         try {
-            return Integer.parseInt(configured);
+            return Integer.parseInt(required(environment, key));
         } catch (NumberFormatException invalid) {
             throw new IllegalArgumentException(key + " must be an integer", invalid);
         }
@@ -68,36 +67,32 @@ public record AccountRateLimitSettings(Map<Bucket, Rule> rules) {
     }
 
     public enum Bucket {
-        ENTRY_IP("ACCOUNT_ENTRY_IP", 300, "PT1M"),
-        ENTRY_NONCE("ACCOUNT_ENTRY_NONCE", 20, "PT10M"),
-        ENTRY_EMAIL("ACCOUNT_ENTRY_EMAIL", 20, "PT10M"),
-        LOGIN_IP("ACCOUNT_LOGIN_IP", 300, "PT10M"),
-        LOGIN_EMAIL("ACCOUNT_LOGIN_EMAIL", 30, "PT10M"),
-        LOGIN_ENTRY("ACCOUNT_LOGIN_ENTRY", 20, "PT10M"),
-        INVITATION_IP("ACCOUNT_INVITATION_IP", 300, "PT10M"),
-        INVITATION_NONCE("ACCOUNT_INVITATION_NONCE", 20, "PT10M"),
-        INVITATION_EMAIL("ACCOUNT_INVITATION_EMAIL", 30, "PT10M"),
-        EMAIL_SEND_PURPOSE("ACCOUNT_EMAIL_SEND_PURPOSE", 10, "PT1H"),
-        EMAIL_SEND_IP("ACCOUNT_EMAIL_SEND_IP", 100, "PT1H"),
-        EMAIL_SEND_ENTRY("ACCOUNT_EMAIL_SEND_ENTRY", 10, "PT1H"),
-        EMAIL_SEND_COOLDOWN("ACCOUNT_EMAIL_SEND_COOLDOWN", 1, "PT60S"),
-        EMAIL_CHANGE_IP("ACCOUNT_EMAIL_CHANGE_IP", 100, "PT1H"),
-        EMAIL_CHANGE_OWNER("ACCOUNT_EMAIL_CHANGE_OWNER", 10, "PT1H"),
-        EMAIL_CHANGE_ADDRESS("ACCOUNT_EMAIL_CHANGE_ADDRESS", 10, "PT1H"),
-        EMAIL_CHANGE_COOLDOWN("ACCOUNT_EMAIL_CHANGE_COOLDOWN", 1, "PT60S"),
-        EMAIL_CHANGE_SUBMIT("ACCOUNT_EMAIL_CHANGE_SUBMIT", 30, "PT10M"),
-        RESET_IP("ACCOUNT_RESET_IP", 300, "PT10M"),
-        RESET_NONCE("ACCOUNT_RESET_NONCE", 20, "PT10M"),
-        RESET_EMAIL("ACCOUNT_RESET_EMAIL", 20, "PT10M");
+        ENTRY_IP("ACCOUNT_ENTRY_IP"),
+        ENTRY_NONCE("ACCOUNT_ENTRY_NONCE"),
+        ENTRY_EMAIL("ACCOUNT_ENTRY_EMAIL"),
+        LOGIN_IP("ACCOUNT_LOGIN_IP"),
+        LOGIN_EMAIL("ACCOUNT_LOGIN_EMAIL"),
+        LOGIN_ENTRY("ACCOUNT_LOGIN_ENTRY"),
+        INVITATION_IP("ACCOUNT_INVITATION_IP"),
+        INVITATION_NONCE("ACCOUNT_INVITATION_NONCE"),
+        INVITATION_EMAIL("ACCOUNT_INVITATION_EMAIL"),
+        EMAIL_SEND_PURPOSE("ACCOUNT_EMAIL_SEND_PURPOSE"),
+        EMAIL_SEND_IP("ACCOUNT_EMAIL_SEND_IP"),
+        EMAIL_SEND_ENTRY("ACCOUNT_EMAIL_SEND_ENTRY"),
+        EMAIL_SEND_COOLDOWN("ACCOUNT_EMAIL_SEND_COOLDOWN"),
+        EMAIL_CHANGE_IP("ACCOUNT_EMAIL_CHANGE_IP"),
+        EMAIL_CHANGE_OWNER("ACCOUNT_EMAIL_CHANGE_OWNER"),
+        EMAIL_CHANGE_ADDRESS("ACCOUNT_EMAIL_CHANGE_ADDRESS"),
+        EMAIL_CHANGE_COOLDOWN("ACCOUNT_EMAIL_CHANGE_COOLDOWN"),
+        EMAIL_CHANGE_SUBMIT("ACCOUNT_EMAIL_CHANGE_SUBMIT"),
+        RESET_IP("ACCOUNT_RESET_IP"),
+        RESET_NONCE("ACCOUNT_RESET_NONCE"),
+        RESET_EMAIL("ACCOUNT_RESET_EMAIL");
 
         private final String prefix;
-        private final int defaultMaximum;
-        private final String defaultWindow;
 
-        Bucket(String prefix, int defaultMaximum, String defaultWindow) {
+        Bucket(String prefix) {
             this.prefix = prefix;
-            this.defaultMaximum = defaultMaximum;
-            this.defaultWindow = defaultWindow;
         }
     }
 

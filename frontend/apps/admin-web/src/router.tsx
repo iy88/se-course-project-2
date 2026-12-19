@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { adminFeaturePaths } from "@project2/api-client";
 import type { ComponentType } from "react";
 import { NotFoundPage } from "@project2/ui/not-found-page";
@@ -8,6 +9,7 @@ import {
   createRouter,
   Link,
   redirect,
+  useNavigate,
   useRouter,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
@@ -23,11 +25,15 @@ import { ApplicationDetailPage } from "./pages/ApplicationDetailPage";
 import { ApplicationsPage } from "./pages/ApplicationsPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { InviteTeacherPage } from "./pages/InviteTeacherPage";
+import { FeedbackPage } from "./pages/FeedbackPage";
+import { CourseAdminPage } from "./pages/CourseAdminPage";
+import { MaintenanceDetailPage } from "./pages/MaintenanceDetailPage";
 import { PasswordRecoveryPage } from "./pages/PasswordRecoveryPage";
 import { SignInPage } from "./pages/SignInPage";
 import {
   parseAccountSearch,
   parseApplicationSearch,
+  parseCourseAdminSearch,
   parseInvitationSearch,
   targetOf,
 } from "./search";
@@ -239,13 +245,71 @@ const inviteTeacherRoute = createRoute({
   errorComponent: RouteFailure,
 });
 
+function FeedbackDetailRoute() {
+  const { feedbackId } = feedbackDetailRoute.useParams();
+  return <FeedbackPage feedbackId={feedbackId} />;
+}
+
+const feedbackDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/feedback/$feedbackId",
+  beforeLoad: async ({ context, location }) => {
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
+  },
+  component: FeedbackDetailRoute,
+  errorComponent: RouteFailure,
+});
+
+function MaintenanceDetailRoute() {
+  const { itemId } = maintenanceDetailRoute.useParams();
+  const search = maintenanceDetailRoute.useSearch();
+  return <MaintenanceDetailPage itemId={itemId} transferId={search.transferId} />;
+}
+
+const maintenanceDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/maintenance/$itemId",
+  validateSearch: (search: Record<string, unknown>): { transferId?: string } =>
+    typeof search.transferId === "string" ? { transferId: search.transferId } : {},
+  beforeLoad: async ({ context, location }) => {
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
+  },
+  component: MaintenanceDetailRoute,
+  errorComponent: RouteFailure,
+});
+
+function CourseAdminRoute() {
+  const { reviewRequestId } = courseAdminRoute.useSearch();
+  const navigate = useNavigate();
+  return (
+    <CourseAdminPage
+      reviewRequestId={reviewRequestId}
+      onOpenRequest={(requestId) =>
+        void navigate({ to: "/courses", search: { reviewRequestId: requestId } })
+      }
+      onBack={() => void navigate({ to: "/courses", search: {} })}
+    />
+  );
+}
+
+const courseAdminRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/courses",
+  validateSearch: parseCourseAdminSearch,
+  beforeLoad: async ({ context, location }) => {
+    await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
+  },
+  component: CourseAdminRoute,
+  errorComponent: RouteFailure,
+});
+
 const fallbackRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$",
   component: () => (
     <NotFoundPage>
-      <Link to="/" className="not-found-link">
-        返回
+      <Link to="/" className="navigation-icon-link not-found-link" aria-label="返回" title="返回">
+        <NavigationIcon name="back" />
       </Link>
     </NotFoundPage>
   ),
@@ -255,6 +319,7 @@ type AdminFeaturePages = Partial<Record<(typeof adminFeaturePaths)[number], Comp
 
 function createAdminFeatureRoutes(pages: AdminFeaturePages) {
   return adminFeaturePaths.flatMap((path) => {
+    if (path === "/courses") return [];
     const Page = pages[path];
     return Page
       ? [
@@ -287,6 +352,9 @@ export function createAppRouter(queryClient: QueryClient, pages: AdminFeaturePag
     applicationsRoute,
     applicationDetailRoute,
     inviteTeacherRoute,
+    feedbackDetailRoute,
+    maintenanceDetailRoute,
+    courseAdminRoute,
     ...createAdminFeatureRoutes(pages),
     fallbackRoute,
   ]);

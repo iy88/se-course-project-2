@@ -16,15 +16,15 @@ public record ExternalSettings(Properties values) {
             values.load(reader);
         }
         String mode = values.getProperty("APP_ENV");
-        if (!"dev".equals(mode) && !"test".equals(mode) && !"prod".equals(mode)) {
-            throw new IllegalArgumentException("OSS maintenance requires APP_ENV=dev, test or prod");
+        if (!"dev".equals(mode) && !"prod".equals(mode)) {
+            throw new IllegalArgumentException("OSS maintenance requires APP_ENV=dev or prod");
         }
         if (!mode.equals(environment.getOrDefault("APP_ENV", mode))) {
             throw new IllegalArgumentException("APP_ENV conflicts with the environment file");
         }
         // Destructive targets must come from the explicitly selected file.
         environment.forEach((key, value) -> {
-            if (!key.startsWith("OSS_")
+            if ((!key.startsWith("OSS_") && !key.equals("DATABASE_URL"))
                     || key.equals("OSS_ACCESS_KEY_ID") || key.equals("OSS_ACCESS_KEY_SECRET")) {
                 values.setProperty(key, value);
             }

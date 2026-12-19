@@ -251,6 +251,172 @@ test("A-19 checks the retained invitation token and resends it in place", async 
   assert.deepEqual(JSON.parse(resend.data), resendBody);
 });
 
+const echoAdapter = async (config) => ({
+  data: config,
+  status: 200,
+  headers: {},
+  config,
+});
+
+const createCourseSearchContext = (t) => {
+  t.mock.method(
+    axios,
+    "create",
+    (config) => new axios.Axios({ ...axios.defaults, ...config, adapter: echoAdapter }),
+  );
+  return {
+    courses: createApiClient().courses,
+    categoryId: "00000000-0000-4000-8000-000000001001",
+    tagA: "00000000-0000-4000-8000-000000003001",
+    tagB: "00000000-0000-4000-8000-000000003002",
+  };
+};
+
+test("course keyword search keeps filter shape and carries the query version", async (t) => {
+  const { courses, categoryId, tagA, tagB } = createCourseSearchContext(t);
+
+  const keyword = await courses.searchPublic({
+    categoryId,
+    tagIds: [tagB, tagA, tagB],
+    keyword: "  应用   统计 ",
+    page: 3,
+    size: 12,
+  });
+  assert.equal(keyword.url, "/public/courses");
+  assert.deepEqual(Object.keys(keyword.params).sort(), [
+    "categoryId",
+    "keyword",
+    "page",
+    "size",
+    "tagIds",
+  ]);
+  assert.equal(keyword.params.categoryId, categoryId);
+  assert.deepEqual(keyword.params.tagIds, [tagA, tagB]);
+  assert.equal(keyword.params.keyword, "应用 统计");
+  assert.equal(keyword.params.page, 3);
+  assert.equal(keyword.params.size, 12);
+  // A first search has no version yet and must not send the paging header.
+  assert.equal(keyword.headers.has("X-Course-Index-Version"), false);
+
+  // A later page repeats the original filters, changes only the page and carries the version.
+  const laterPage = await courses.searchPublic(
+    {
+      categoryId,
+      tagIds: [tagB, tagA],
+      keyword: "应用 统计",
+      page: 4,
+      size: 12,
+    },
+    { indexVersion: "gtest:7" },
+  );
+  assert.equal(laterPage.url, "/public/courses");
+  assert.deepEqual(Object.keys(laterPage.params).sort(), [
+    "categoryId",
+    "keyword",
+    "page",
+    "size",
+    "tagIds",
+  ]);
+  assert.equal(laterPage.params.categoryId, categoryId);
+  assert.deepEqual(laterPage.params.tagIds, [tagA, tagB]);
+  assert.equal(laterPage.params.keyword, "应用 统计");
+  assert.equal(laterPage.params.page, 4);
+  assert.equal(laterPage.params.size, 12);
+  assert.equal(laterPage.headers.get("X-Course-Index-Version"), "gtest:7");
+
+  const signedIn = await courses.search(
+    {
+      categoryId,
+      tagIds: [tagA],
+      keyword: "图",
+      page: 2,
+      size: 12,
+    },
+    { indexVersion: "gtest:8" },
+  );
+  assert.equal(signedIn.url, "/courses");
+  assert.deepEqual(Object.keys(signedIn.params).sort(), [
+    "categoryId",
+    "keyword",
+    "page",
+    "size",
+    "tagIds",
+  ]);
+  assert.equal(signedIn.params.categoryId, categoryId);
+  assert.equal(signedIn.params.keyword, "图");
+  assert.equal(signedIn.params.page, 2);
+  assert.equal(signedIn.params.size, 12);
+  assert.equal(signedIn.headers.get("X-Course-Index-Version"), "gtest:8");
+
+  assert.throws(() => courses.searchPublic({ keyword: "   " }), TypeError);
+  assert.throws(() => courses.searchPublic({ keyword: "图" }, { indexVersion: "" }), TypeError);
+});
+
+test("course directory paging stays keyword-free and omits the query version", async (t) => {
+  const { courses, categoryId, tagA, tagB } = createCourseSearchContext(t);
+
+  // The empty-keyword directory never sends the keyword paging header.
+  const directory = await courses.searchPublic(
+    {
+      categoryId,
+      tagIds: [tagB, tagA],
+      cursor: "12",
+      limit: 12,
+    },
+    { indexVersion: "gtest:7" },
+  );
+  assert.equal(directory.url, "/public/courses");
+  assert.deepEqual(Object.keys(directory.params).sort(), [
+    "categoryId",
+    "cursor",
+    "limit",
+    "tagIds",
+  ]);
+  assert.equal(directory.params.cursor, "12");
+  assert.equal(directory.params.limit, 12);
+  assert.equal(directory.headers.has("X-Course-Index-Version"), false);
+
+  const signedInDirectory = await courses.search(
+    { page: 4, size: 12 },
+    { indexVersion: "gtest:8" },
+  );
+  assert.equal(signedInDirectory.url, "/courses");
+  assert.deepEqual(Object.keys(signedInDirectory.params).sort(), ["page", "size"]);
+  assert.equal(signedInDirectory.params.page, 4);
+  assert.equal(signedInDirectory.params.size, 12);
+  assert.equal(signedInDirectory.headers.has("X-Course-Index-Version"), false);
+});
+
+test("course search skips the network when a mount signal aborts synchronously", async (t) => {
+  const adapter = t.mock.fn(async (config) => ({ data: config, status: 200, headers: {}, config }));
+  t.mock.method(
+    axios,
+    "create",
+    (config) => new axios.Axios({ ...axios.defaults, ...config, adapter }),
+  );
+  const { courses } = createApiClient();
+
+  const directoryController = new AbortController();
+  const directory = courses.searchPublic(
+    { cursor: "12", limit: 12 },
+    { signal: directoryController.signal },
+  );
+  directoryController.abort();
+  await assert.rejects(directory, { name: "AbortError" });
+
+  const keywordController = new AbortController();
+  const keyword = courses.search({ keyword: "图" }, { signal: keywordController.signal });
+  keywordController.abort();
+  await assert.rejects(keyword, { name: "AbortError" });
+  assert.equal(adapter.mock.callCount(), 0);
+
+  const liveController = new AbortController();
+  const sent = await courses.searchPublic({ limit: 12 }, { signal: liveController.signal });
+  assert.equal(sent.url, "/public/courses");
+  assert.equal(sent.signal, liveController.signal);
+  assert.equal(adapter.mock.callCount(), 1);
+});
+
 test("the published lifecycle contract covers I01 without quota or internal handoff routes", () => {
   const doc = JSON.parse(
     readFileSync(

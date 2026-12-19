@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { BackLinkLabel } from "@project2/ui/shell";
+import { NavigationIcon } from "@project2/ui/shell";
 import type { components } from "@project2/api-client";
 import { PasswordRecoveryForm } from "@project2/account-ui";
 import { api } from "../api";
@@ -19,10 +19,11 @@ export function PasswordRecoveryPage({ redirectTo }: { redirectTo?: string }) {
         <Link
           to="/sign-in"
           search={{ redirect: redirectTo }}
-          className="back-link"
+          className="navigation-icon-link back-link"
           aria-label="返回登录"
+          title="返回登录"
         >
-          <BackLinkLabel />
+          <NavigationIcon name="back" />
         </Link>
       </div>
       {entry.isPending ? (

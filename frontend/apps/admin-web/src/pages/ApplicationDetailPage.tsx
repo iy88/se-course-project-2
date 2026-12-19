@@ -1,5 +1,5 @@
 import { toast } from "@project2/ui/notifications";
-import { BackLinkLabel } from "@project2/ui/shell";
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { AccountAvatar } from "../components/Avatar";
@@ -218,9 +218,11 @@ export function ApplicationDetailPage({ applicationId }: { applicationId: string
         <Link
           to="/teacher-applications"
           search={{ page: 1, size: 20, sort: "submittedAt,asc" }}
-          className="back-link"
+          className="navigation-icon-link back-link"
+          aria-label="返回申请列表"
+          title="返回申请列表"
         >
-          <BackLinkLabel />
+          <NavigationIcon name="back" />
         </Link>
       </div>
       <ApplicationFacts application={value} />

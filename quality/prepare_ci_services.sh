@@ -7,6 +7,8 @@ CREATE ROLE ci_owner LOGIN PASSWORD 'ci-owner';
 CREATE ROLE ci_app LOGIN PASSWORD 'ci-app';
 ALTER DATABASE project2_ci OWNER TO ci_owner;
 CREATE EXTENSION vector;
+CREATE DATABASE issue81_scope_it;
+CREATE DATABASE issue81_generation_it;
 SQL
 
 rabbitctl() {

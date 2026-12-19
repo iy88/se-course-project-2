@@ -13,8 +13,6 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 
 class ElasticsearchIndexTest {
     private static final String INDEX = "rag-test";
@@ -104,11 +102,15 @@ class ElasticsearchIndexTest {
         assertThat(received).isNull();
     }
 
-    @ParameterizedTest
-    @CsvSource({"401, AUTHENTICATION", "403, AUTHORIZATION", "404, REQUEST", "503, UNAVAILABLE"})
-    void classifiesHttpFailuresWithoutExposingTheResponse(int status, SearchFailure.Kind kind) {
-        respond(status, "{\"error\":\"synthetic private data\"}");
-        assertFailure(kind, () -> index.bm25(INDEX, "synthetic private data", SCOPES, 8));
+    @Test
+    void classifiesHttpFailuresWithoutExposingTheResponse() {
+        var expected = java.util.Map.of(401, SearchFailure.Kind.AUTHENTICATION,
+                403, SearchFailure.Kind.AUTHORIZATION, 404, SearchFailure.Kind.REQUEST,
+                503, SearchFailure.Kind.UNAVAILABLE);
+        expected.forEach((status, kind) -> {
+            respond(status, "{\"error\":\"synthetic private data\"}");
+            assertFailure(kind, () -> index.bm25(INDEX, "synthetic private data", SCOPES, 8));
+        });
     }
 
     @Test

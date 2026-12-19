@@ -1,0 +1,76 @@
+import { NavigationIcon } from "@project2/ui/shell";
+import { useRouter } from "@tanstack/react-router";
+import { isFeedbackUuid } from "../features/feedback/api";
+import { FeedbackDisputeSection } from "../features/feedback/FeedbackDisputeForm";
+import {
+  FeedbackDetailLoadError,
+  FeedbackDetailLoading,
+  FeedbackDetailUnavailable,
+  FeedbackFacts,
+  FeedbackHistoryPanel,
+  MaterialRevisions,
+  isFeedbackUnavailable,
+} from "../features/feedback/FeedbackDetailDisplay";
+import { useFeedbackDetail, useFeedbackIdentity } from "../features/feedback/hooks";
+
+export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
+  const router = useRouter();
+  function goBack() {
+    if (router.history.canGoBack()) {
+      router.history.back();
+    } else {
+      void router.navigate({ to: "/feedback", replace: true });
+    }
+  }
+
+  const identity = useFeedbackIdentity();
+  const validId = isFeedbackUuid(feedbackId);
+  const detail = useFeedbackDetail(identity, validId ? feedbackId : "");
+
+  if (!validId) return <FeedbackDetailUnavailable />;
+  if (detail.isPending) return <FeedbackDetailLoading />;
+  if (detail.isError && isFeedbackUnavailable(detail.error)) {
+    return <FeedbackDetailUnavailable />;
+  }
+  if (detail.isError) {
+    return <FeedbackDetailLoadError error={detail.error} onRetry={() => void detail.refetch()} />;
+  }
+
+  const value = detail.data;
+  if (!value) return <FeedbackDetailUnavailable />;
+  const revisions = "materialRevisions" in value ? value.materialRevisions : [];
+  const canDispute = "canDispute" in value && value.canDispute;
+
+  return (
+    <section className="page">
+      <header className="page-head">
+        <div className="feedback-detail-heading">
+          <h1>反馈详情</h1>
+          <button
+            type="button"
+            className="navigation-icon-link button button-secondary"
+            aria-label="返回上一页"
+            title="返回上一页"
+            onClick={goBack}
+          >
+            <NavigationIcon name="back" />
+          </button>
+        </div>
+        <p className="lead">查看反馈进展、处理结论与异议记录。</p>
+      </header>
+      <div className="panel">
+        <div className="panel-heading">
+          <h2>反馈详情</h2>
+        </div>
+        <FeedbackFacts detail={value} />
+        <FeedbackHistoryPanel detail={value} />
+        <MaterialRevisions revisions={revisions} />
+        <FeedbackDisputeSection
+          feedbackId={value.feedbackId}
+          identity={identity}
+          canDispute={canDispute}
+        />
+      </div>
+    </section>
+  );
+}

@@ -6,6 +6,8 @@ import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 public class JpaRuntimeStateStore implements RuntimeStateStore {
 
@@ -22,6 +24,7 @@ public class JpaRuntimeStateStore implements RuntimeStateStore {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public Optional<AsyncRuntimeState> lockCurrent() {
         var state = entities.find(AsyncRuntimeStateEntity.class, Boolean.TRUE);
         if (state != null) {

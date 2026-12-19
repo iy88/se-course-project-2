@@ -6,9 +6,19 @@
   "exports": {
     "./not-found-page": "./src/not-found-page.tsx",
     "./notifications": "./src/notifications.tsx",
+    "./notification-badge": "./src/notification-badge.tsx",
+    "./notification-inbox": "./src/notification-inbox.tsx",
+    "./maintenance-types": "./src/maintenance-types.ts",
+    "./maintenance-labels": "./src/maintenance-labels.ts",
+    "./maintenance-queue": "./src/maintenance-queue.tsx",
+    "./maintenance-detail": "./src/maintenance-detail.tsx",
+    "./maintenance-actions": "./src/maintenance-actions.tsx",
     "./shell": "./src/shell.tsx",
     "./shell.css": "./src/shell.css",
-    "./site-footer": "./src/site-footer.tsx"
+    "./site-footer": "./src/site-footer.tsx",
+    "./publication-failure": "./src/publication-failure.ts",
+    "./course-markdown": "./src/course-markdown.tsx",
+    "./course-markdown.css": "./src/course-markdown.css"
   },
   "scripts": {
     "typecheck": "tsc"

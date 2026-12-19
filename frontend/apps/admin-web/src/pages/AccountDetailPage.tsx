@@ -1,5 +1,5 @@
 import { toast } from "@project2/ui/notifications";
-import { BackLinkLabel } from "@project2/ui/shell";
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { AccountAvatar } from "../components/Avatar";
@@ -110,8 +110,14 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
     <section className="panel">
       <div className="panel-heading">
         <h2>账号详情</h2>
-        <Link to="/accounts" search={{ page: 1, size: 20 }} className="back-link">
-          <BackLinkLabel />
+        <Link
+          to="/accounts"
+          search={{ page: 1, size: 20 }}
+          className="navigation-icon-link back-link"
+          aria-label="返回账号列表"
+          title="返回账号列表"
+        >
+          <NavigationIcon name="back" />
         </Link>
       </div>
       <AccountFacts account={value} />

@@ -1,8 +1,10 @@
 package io.github.iy88.project2.maintenance.cli;
 
 import io.github.iy88.project2.maintenance.config.DatabaseSettings;
+import io.github.iy88.project2.maintenance.config.ExternalSettings;
 import io.github.iy88.project2.maintenance.config.MessagingSettings;
 import io.github.iy88.project2.maintenance.database.AccountSetup;
+import io.github.iy88.project2.maintenance.database.DemoSeed;
 import io.github.iy88.project2.maintenance.database.PostgresMaintenance;
 import io.github.iy88.project2.maintenance.messaging.MessagingProbe;
 import io.github.iy88.project2.maintenance.messaging.RabbitMqProvisioner;
@@ -20,12 +22,13 @@ import java.util.Map;
 public final class Maintenance {
 
     private static final String ENV_FILE = "--env-file=";
+    private static final String OUTPUT_DIR = "--output-dir=";
     private static final String OSS_MODE = "--oss-mode=";
     private static final String CONFIRM = "--confirm=";
     private static final String INTERACTIVE = "--interactive";
     private static final String INIT_ADMIN = " (--interactive | --admin-user <login>)";
     private static final String USAGE = "Usage: db init --env-file=<path>" + INIT_ADMIN
-            + " | db migrate|seed --env-file=<path>"
+            + " | db migrate --env-file=<path> | db seed --env-file=<path> [--output-dir=<path>]"
             + " | account create-admin --env-file=<path> --email <email>"
             + " | mq init|provision --env-file=<path>" + INIT_ADMIN
             + " | es init --env-file=<path>" + INIT_ADMIN
@@ -52,7 +55,15 @@ public final class Maintenance {
             return withAdministrator("RabbitMQ", configured, (admin, password) ->
                     provisionMessaging(file, environment, admin, new String(password)));
         }
-        if (args.length >= 2 && "es".equals(args[0]) && "init".equals(args[1])) {
+        if (args.length >= 2 && "es".equals(args[0])) {
+            return runSearch(args, environment);
+        }
+        return runDatabase(args, environment);
+    }
+
+    private static String runSearch(String[] args, Map<String, String> environment)
+            throws IOException, SQLException {
+        if ("init".equals(args[1])) {
             String configured = initAdministrator(args);
             var settings = ElasticsearchProvisioner.Settings.load(envPath(args[2]), environment);
             return withAdministrator("Elasticsearch", configured, (admin, password) -> {
@@ -60,7 +71,7 @@ public final class Maintenance {
                 return "Initialized Elasticsearch runtime account";
             });
         }
-        return runDatabase(args, environment);
+        throw new IllegalArgumentException(USAGE);
     }
 
     private static String initAdministrator(String[] args) {
@@ -155,7 +166,7 @@ public final class Maintenance {
             throw new IllegalArgumentException(USAGE);
         }
         boolean init = args[1].equals("init");
-        if (!init && args.length != 3) {
+        if (!init && args.length != 3 && !("seed".equals(args[1]) && args.length == 4)) {
             throw new IllegalArgumentException(USAGE);
         }
         String admin = init ? initAdministrator(args) : null;
@@ -164,9 +175,19 @@ public final class Maintenance {
         return switch (args[1]) {
             case "init" -> initializeDatabase(settings, admin, environment.get("POSTGRES_INIT_ADMIN_PASSWORD"));
             case "migrate" -> "Applied migrations: " + new PostgresMaintenance(settings).migrate();
-            case "seed" -> AccountSetup.seedDemo(settings, file);
+            case "seed" -> DemoSeed.seed(settings, ExternalSettings.load(file, environment), seedOutput(args, file));
             default -> throw new IllegalArgumentException(USAGE);
         };
+    }
+
+    private static Path seedOutput(String[] args, Path file) {
+        if (args.length == 3) {
+            return file.toAbsolutePath().getParent().resolve(".project2");
+        }
+        if (!args[3].startsWith(OUTPUT_DIR) || args[3].substring(OUTPUT_DIR.length()).isBlank()) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        return Path.of(args[3].substring(OUTPUT_DIR.length())).toAbsolutePath().normalize();
     }
 
     private static String initializeDatabase(DatabaseSettings settings, String admin, String injectedPassword)

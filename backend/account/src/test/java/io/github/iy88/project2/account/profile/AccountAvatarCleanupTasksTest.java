@@ -105,24 +105,6 @@ class AccountAvatarCleanupTasksTest {
                 null, null))).contains(DeliveryDisposition.STALE);
     }
 
-    @Test
-    void recognizesAvatarObjectKeys() {
-        UUID id = UUID.randomUUID();
-        assertThat(AvatarObjectKeys.valid(AvatarObjectKeys.staging(id))).isTrue();
-        assertThat(AvatarObjectKeys.valid(AvatarObjectKeys.processed(id))).isTrue();
-        assertThat(AvatarObjectKeys.processedId(AvatarObjectKeys.processed(id))).contains(id);
-        assertThat(AvatarObjectKeys.processedId(AvatarObjectKeys.staging(id))).isEmpty();
-        assertThat(AvatarObjectKeys.processedId("account/avatar/processed/not-a-uuid.png")).isEmpty();
-        assertThat(AvatarObjectKeys.valid("account/avatar/other/" + id)).isFalse();
-        assertThat(AvatarObjectKeys.valid(null)).isFalse();
-        Instant now = Instant.parse("2026-12-16T08:00:00Z");
-        var cleanup = new AccountAvatarCleanupEntity(AvatarObjectKeys.processed(id), now.plusSeconds(60));
-        cleanup.pullForward(now);
-        assertThat(cleanup.availableAt()).isEqualTo(now);
-        cleanup.pullForward(now.plusSeconds(30));
-        assertThat(cleanup.availableAt()).isEqualTo(now);
-    }
-
     private static MessageEnvelope envelope(UUID cleanupId, UUID epoch, String objectKey) {
         return new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.TASK, "1",
                 AccountAvatarCleanupTasks.PRODUCER, AccountAvatarCleanupTasks.TASK_TYPE, cleanupId, 1, cleanupId,

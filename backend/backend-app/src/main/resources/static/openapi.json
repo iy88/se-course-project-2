@@ -703,7 +703,7 @@
       "post": {
         "operationId": "retryMaterialPublication",
         "summary": "Retry an eligible failed material publication",
-        "description": "Administrator only. Register or replay the same attempt in the publication workflow; a 202 does not activate the candidate. Refuse superseded candidates and concurrent active attempts.",
+        "description": "Administrator only. Register or replay the same attempt for a failed candidate; a 202 does not activate it. Refuse invalidated or superseded candidates, candidates that are not retryable, and concurrent active attempts.",
         "security": [
           {
             "session": []
@@ -1326,124 +1326,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CourseSnapshotDetails"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          }
-        },
-        "x-iteration": "I02"
-      }
-    },
-    "/maintenance-items/{itemId}/assignee/avatar": {
-      "get": {
-        "operationId": "getMaintenanceAssigneeAvatar",
-        "summary": "C-16 read authorized assignee avatar",
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "x-implementation-status": "planned",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "itemId",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Authorized avatar signed URL",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AvatarUrl"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          }
-        },
-        "x-iteration": "I02"
-      }
-    },
-    "/feedbacks/{feedbackId}/assignee/avatar": {
-      "get": {
-        "operationId": "getFeedbackAssigneeAvatar",
-        "summary": "FB-03 read authorized feedback-handler avatar",
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "x-implementation-status": "planned",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "feedbackId",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Authorized avatar signed URL",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AvatarUrl"
                 }
               }
             }
@@ -2240,14 +2122,6 @@
             "required": false
           },
           {
-            "in": "query",
-            "name": "fallback",
-            "schema": {
-              "type": "boolean"
-            },
-            "required": false
-          },
-          {
             "$ref": "#/components/parameters/Page"
           },
           {
@@ -2357,34 +2231,29 @@
         "x-iteration": "I02"
       }
     },
-    "/me/learning-records": {
+    "/me/recent-browsing": {
       "get": {
-        "operationId": "getOwnLearningRecords",
-        "summary": "ST-01 read own course and material activity; I02 question lists stay empty",
+        "operationId": "getRecentBrowsing",
+        "summary": "Recent visible browsing grouped by Asia/Shanghai natural day",
+        "description": "The limit is bounded by PAGINATION_MAX_ITEMS. A page may contain fewer courses than requested and still return a next cursor when the internal scan budget is reached.",
         "security": [
           {
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
-            "name": "from",
+            "name": "cursor",
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "maxLength": 512
             },
             "required": false
           },
           {
-            "in": "query",
-            "name": "to",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            },
-            "required": false
+            "$ref": "#/components/parameters/PageItemLimit"
           }
         ],
         "responses": {
@@ -2398,13 +2267,49 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PersonalLearningRecords"
+                  "$ref": "#/components/schemas/RecentBrowsingPage"
                 }
               }
             }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/me/recent-courses": {
+      "get": {
+        "operationId": "getRecentCourses",
+        "summary": "Recent visible courses for continue learning",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentCourses"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -4231,6 +4136,325 @@
                 }
               }
             }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/draft/materials": {
+      "post": {
+        "operationId": "createCourseDraftMaterial",
+        "summary": "Create a material inside a course draft",
+        "description": "Teacher maintainer only. Creates the material and its editable first version through the material slice public contract while keeping the course draft revision unchanged; the existing upload confirmation flow continues with the returned ticket.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaterialCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedCourseDraftMaterial"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The upload or idempotency request conflicts.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/draft/cover-uploads": {
+      "post": {
+        "operationId": "issueCourseCoverUpload",
+        "summary": "C-05a issue signed course cover upload",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CourseCoverUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseCoverUploadTicket"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/draft/cover": {
+      "put": {
+        "operationId": "saveCourseDraftCover",
+        "summary": "C-05b bind or clear course draft cover",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CourseCoverUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseDraftRevision"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
+    "/courses/{courseId}/covers/{contentId}": {
+      "get": {
+        "operationId": "openCourseCover",
+        "summary": "C-05c open authorized course content cover",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "contentId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to a short-lived signed cover URL.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
@@ -6717,7 +6941,7 @@
         "operationId": "listPublicCourseCategories",
         "summary": "Public categories",
         "security": [],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "responses": {
           "200": {
             "description": "Success",
@@ -6816,12 +7040,62 @@
         ]
       }
     },
+    "/public/course-covers/{courseId}": {
+      "get": {
+        "operationId": "openPublicCourseCover",
+        "summary": "Open published course cover",
+        "security": [],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to a short-lived signed cover URL.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "public, max-age=60"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
     "/public/course-discovery": {
       "get": {
         "operationId": "discoverCourses",
         "summary": "Course discovery",
         "security": [],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -6889,7 +7163,7 @@
         "operationId": "searchPublicCourses",
         "summary": "Public course search",
         "security": [],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -6928,6 +7202,20 @@
           },
           {
             "$ref": "#/components/parameters/PageItemLimit"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "in": "header",
+            "name": "X-Course-Index-Version",
+            "description": "For a keyword search, repeat the previous indexVersion for the same query and audience to request another page. A missing or stale version always returns page 1 with the requested size, current indexVersion and pageResetReason. Ignored for directory browsing.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6941,26 +7229,76 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": ["items"],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/PublicCourse"
-                      }
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "items"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PublicCourse"
+                          }
+                        },
+                        "nextCursor": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
                     },
-                    "nextCursor": {
-                      "type": "string"
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "size",
+                        "total",
+                        "hasNext",
+                        "indexVersion"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PublicCourse"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "size": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "description": "Number of distinct courses in the pageable Top 100 ranking, not the corpus hit count."
+                        },
+                        "hasNext": {
+                          "type": "boolean"
+                        },
+                        "indexVersion": {
+                          "type": "string",
+                          "description": "Opaque index version for keyword paging."
+                        },
+                        "pageResetReason": {
+                          "$ref": "#/components/schemas/CoursePageResetReason"
+                        }
+                      },
+                      "additionalProperties": false
                     }
-                  },
-                  "additionalProperties": false
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid request",
+            "description": "INVALID_REQUEST for incompatible paging modes, malformed parameters, or an out-of-range page with a matching index version. An empty ranking permits page 1 only.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -6975,7 +7313,7 @@
             }
           },
           "500": {
-            "description": "Required search dependency unavailable",
+            "description": "COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -6993,7 +7331,8 @@
             "$ref": "#/components/responses/Unavailable"
           }
         },
-        "x-iteration": "I02"
+        "x-iteration": "I02",
+        "description": "Blank keyword uses cursor/limit and returns items and optional nextCursor. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. PostgreSQL supplies the current index revision and model generation on every request. A matching Redis ranking is sliced directly and its 300-second TTL is renewed. A miss rebuilds a verified ranking of at most 100 distinct courses. Only a matching request version preserves the requested page, even on a cache miss. Otherwise use the returned first page without another request."
       }
     },
     "/courses": {
@@ -7069,7 +7408,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -7104,6 +7443,14 @@
           },
           {
             "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "in": "header",
+            "name": "X-Course-Index-Version",
+            "description": "For a keyword search, repeat the previous indexVersion for the same query and audience to request another page. A missing or stale version always returns page 1 with the requested size, current indexVersion and pageResetReason. Ignored for directory browsing.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7118,7 +7465,13 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["items", "page", "size", "total", "hasNext"],
+                  "required": [
+                    "items",
+                    "page",
+                    "size",
+                    "total",
+                    "hasNext"
+                  ],
                   "properties": {
                     "items": {
                       "type": "array",
@@ -7136,10 +7489,18 @@
                     },
                     "total": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "description": "Number of directory entries for blank keywords, or the number of ranked courses available for paging (at most 100) for keyword searches."
                     },
                     "hasNext": {
                       "type": "boolean"
+                    },
+                    "indexVersion": {
+                      "type": "string",
+                      "description": "Opaque index version for keyword paging. Omitted for directory browsing."
+                    },
+                    "pageResetReason": {
+                      "$ref": "#/components/schemas/CoursePageResetReason"
                     }
                   },
                   "additionalProperties": false
@@ -7148,7 +7509,7 @@
             }
           },
           "400": {
-            "description": "Invalid request",
+            "description": "INVALID_REQUEST for incompatible paging modes, malformed parameters, or an out-of-range page with a matching index version. An empty ranking permits page 1 only.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7166,7 +7527,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "500": {
-            "description": "Required search dependency unavailable",
+            "description": "COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -7184,7 +7545,8 @@
             "$ref": "#/components/responses/Unavailable"
           }
         },
-        "x-iteration": "I02"
+        "x-iteration": "I02",
+        "description": "Blank keyword keeps session page/size browsing. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. PostgreSQL supplies the current index revision and model generation on every request. A matching Redis ranking is sliced directly and its 300-second TTL is renewed. A miss rebuilds a verified ranking of at most 100 distinct courses. Only a matching request version preserves the requested page, even on a cache miss. Otherwise use the returned first page without another request."
       }
     },
     "/courses/{courseId}": {
@@ -7205,13 +7567,6 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            }
-          },
-          {
-            "in": "query",
-            "name": "materialType",
-            "schema": {
-              "type": "string"
             }
           },
           {
@@ -8391,7 +8746,7 @@
               "type": "boolean",
               "default": false
             },
-            "description": "Include UTC daily buckets for the same filter. Maximum interval for this option is 31 days."
+            "description": "Include Asia/Shanghai daily buckets for the same filter. Only days with matching facts are returned and bucket bounds are clipped to the filter. Maximum interval for this option is 31 days."
           }
         ],
         "responses": {
@@ -8446,37 +8801,16 @@
                       "minimum": 0
                     },
                     "tokensIn": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
+                      "type": "integer",
+                      "minimum": 0
                     },
                     "tokensOut": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
+                      "type": "integer",
+                      "minimum": 0
                     },
                     "totalTokens": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
+                      "type": "integer",
+                      "minimum": 0
                     },
                     "unknownUsage": {
                       "type": "integer",
@@ -8532,37 +8866,16 @@
                             "minimum": 0
                           },
                           "tokensIn": {
-                            "anyOf": [
-                              {
-                                "type": "integer",
-                                "minimum": 0
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
+                            "type": "integer",
+                            "minimum": 0
                           },
                           "tokensOut": {
-                            "anyOf": [
-                              {
-                                "type": "integer",
-                                "minimum": 0
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
+                            "type": "integer",
+                            "minimum": 0
                           },
                           "totalTokens": {
-                            "anyOf": [
-                              {
-                                "type": "integer",
-                                "minimum": 0
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
+                            "type": "integer",
+                            "minimum": 0
                           },
                           "unknownUsage": {
                             "type": "integer",
@@ -8578,6 +8891,7 @@
                     },
                     "daily": {
                       "type": "array",
+                      "description": "Only days with matching facts; bucket bounds are clipped to the filter.",
                       "items": {
                         "$ref": "#/components/schemas/AdminModelDailyUsage"
                       }
@@ -8773,6 +9087,7 @@
             "required": [
               "name",
               "intro",
+              "cover",
               "chapters",
               "sections"
             ],
@@ -8782,6 +9097,16 @@
               },
               "intro": {
                 "type": "string"
+              },
+              "cover": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "chapters": {
                 "type": "array",
@@ -8867,6 +9192,108 @@
                 "type": "null"
               }
             ]
+          },
+          "attachedMaterials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FrozenReviewMaterial"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FrozenReviewMaterial": {
+        "type": "object",
+        "required": [
+          "materialId",
+          "materialVersionId",
+          "materialFileId",
+          "materialName",
+          "versionNo",
+          "fileName",
+          "mediaType",
+          "sizeBytes",
+          "materialUploadState",
+          "materialExtractionState",
+          "materialVersionStatus",
+          "previewPath"
+        ],
+        "properties": {
+          "materialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialFileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialName": {
+            "type": "string"
+          },
+          "versionNo": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "materialUploadState": {
+            "$ref": "#/components/schemas/MaterialUploadState"
+          },
+          "materialExtractionState": {
+            "$ref": "#/components/schemas/MaterialExtractionState"
+          },
+          "materialVersionStatus": {
+            "$ref": "#/components/schemas/MaterialVersionStatus"
+          },
+          "previewPath": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CoursePublicationProgress": {
+        "type": "string",
+        "enum": [
+          "NOT_STARTED",
+          "PENDING",
+          "PARTIAL_FAILURE",
+          "PUBLISHED",
+          "FAILED",
+          "SUPERSEDED",
+          "INVALIDATED",
+          "OFFLINE"
+        ]
+      },
+      "CreatedCourseDraftMaterial": {
+        "type": "object",
+        "required": [
+          "materialId",
+          "versionId",
+          "upload"
+        ],
+        "properties": {
+          "materialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "upload": {
+            "$ref": "#/components/schemas/MaterialUploadTicket"
           }
         },
         "additionalProperties": false
@@ -9010,6 +9437,16 @@
               }
             ]
           },
+          "activeVersionNo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updatedAt": {
             "type": "string",
             "format": "date-time"
@@ -9021,6 +9458,7 @@
           "versionId",
           "versionStatus",
           "activeVersionId",
+          "activeVersionNo",
           "updatedAt"
         ],
         "additionalProperties": false
@@ -9142,35 +9580,28 @@
             "format": "uuid"
           },
           "subjectType": {
-            "type": "string"
+            "type": "string",
+            "description": "Opaque subject type. Known values: COURSE_MAINTENANCE_ITEM, COURSE_REVIEW_REQUEST, FEEDBACK."
           },
           "subjectId": {
             "type": "string",
             "format": "uuid"
           },
           "eventType": {
-            "type": "string"
+            "type": "string",
+            "description": "Opaque event type. Known values: COURSE_REVIEW_SUBMITTED, COURSE_POOL_AVAILABLE, COURSE_ADMIN_FALLBACK, COURSE_TRANSFER_REQUESTED, COURSE_ASSIGNED, COURSE_CLAIMED, COURSE_TRANSFER_RESOLVED, COURSE_PROGRESS_UPDATED, COURSE_COMPLETED, FEEDBACK_ADMIN_FALLBACK, FEEDBACK_DISPUTED, FEEDBACK_TRANSFER_REQUESTED, FEEDBACK_ASSIGNED, FEEDBACK_REPLIED."
           },
           "transferId": {
             "type": "string",
-            "format": "uuid"
-          },
-          "feedbackId": {
-            "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "Original transfer request ID for COURSE_TRANSFER_REQUESTED only; omitted for all other events."
           },
           "summary": {
-            "type": "string"
-          },
-          "reason": {
             "type": "string"
           },
           "createdAt": {
             "type": "string",
             "format": "date-time"
-          },
-          "read": {
-            "type": "boolean"
           },
           "readAt": {
             "anyOf": [
@@ -9190,9 +9621,7 @@
           "subjectId",
           "eventType",
           "summary",
-          "reason",
           "createdAt",
-          "read",
           "readAt"
         ],
         "additionalProperties": false
@@ -9540,9 +9969,6 @@
               }
             ]
           },
-          "assigneeAvatarPath": {
-            "type": "string"
-          },
           "revision": {
             "type": "integer",
             "minimum": 0
@@ -9877,6 +10303,7 @@
             "required": [
               "name",
               "intro",
+              "cover",
               "chapters",
               "sections"
             ],
@@ -9886,6 +10313,16 @@
               },
               "intro": {
                 "type": "string"
+              },
+              "cover": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "chapters": {
                 "type": "array",
@@ -9926,6 +10363,16 @@
             "items": {
               "$ref": "#/components/schemas/CourseSnapshotBinding"
             }
+          },
+          "taxonomy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CourseDraftTaxonomyView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -10335,11 +10782,25 @@
             "type": "string",
             "format": "uuid"
           },
+          "contentId": {
+            "type": "string",
+            "format": "uuid"
+          },
           "name": {
             "type": "string"
           },
           "intro": {
             "type": "string"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "draftRevision": {
             "type": "integer",
@@ -10361,6 +10822,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CourseDraftBindingView"
+            }
+          },
+          "materials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CourseDraftMaterialView"
             }
           },
           "published": {
@@ -10446,12 +10913,60 @@
                 "type": "null"
               }
             ]
+          },
+          "publication": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "candidateContentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "PENDING",
+                      "FAILED",
+                      "SUPERSEDED",
+                      "INVALIDATED"
+                    ]
+                  },
+                  "failureCode": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "attempt": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "candidateContentId",
+                  "status",
+                  "failureCode",
+                  "attempt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "courseId",
+          "contentId",
           "name",
           "intro",
+          "cover",
           "draftRevision",
           "maintainers",
           "chapters",
@@ -10460,6 +10975,157 @@
           "openReviewRequest",
           "pendingOfflineRequest"
         ],
+        "additionalProperties": false
+      },
+      "CourseDraftMaterialView": {
+        "type": "object",
+        "required": [
+          "materialId",
+          "materialName",
+          "logicalFileId",
+          "fileName",
+          "mediaType",
+          "availableVersionId",
+          "availableVersionNo",
+          "targetVersionId",
+          "targetVersionNo",
+          "targetVersionStatus",
+          "targetFileId",
+          "targetFileUploadState",
+          "targetFileExtractionState",
+          "bindable",
+          "maintainedByActor",
+          "shared",
+          "waitingForTargetVersion"
+        ],
+        "properties": {
+          "materialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "materialName": {
+            "type": "string"
+          },
+          "logicalFileId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fileName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mediaType": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "availableVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "availableVersionNo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetVersionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetVersionNo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetVersionStatus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MaterialVersionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetFileId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetFileUploadState": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MaterialUploadState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetFileExtractionState": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MaterialExtractionState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bindable": {
+            "type": "boolean"
+          },
+          "maintainedByActor": {
+            "type": "boolean"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "waitingForTargetVersion": {
+            "type": "boolean"
+          }
+        },
         "additionalProperties": false
       },
       "CourseMaintainerChanges": {
@@ -10519,31 +11185,6 @@
         ],
         "additionalProperties": false
       },
-      "MaterialExtractionImageRef": {
-        "type": "object",
-        "properties": {
-          "fileId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "unitRef": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "relationType": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "fileId",
-          "unitRef",
-          "kind",
-          "relationType"
-        ],
-        "additionalProperties": false
-      },
       "MaterialExtractionBlock": {
         "type": "object",
         "properties": {
@@ -10574,12 +11215,6 @@
           },
           "text": {
             "type": "string"
-          },
-          "imageRefs": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MaterialExtractionImageRef"
-            }
           }
         },
         "required": [
@@ -10590,8 +11225,7 @@
           "ordinal",
           "unitType",
           "unitRef",
-          "text",
-          "imageRefs"
+          "text"
         ],
         "additionalProperties": false
       },
@@ -10652,12 +11286,6 @@
             "items": {
               "$ref": "#/components/schemas/MaterialExtractionBlock"
             }
-          },
-          "warnings": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           }
         },
         "required": [
@@ -10669,8 +11297,7 @@
           "extractorVersion",
           "blockCount",
           "charCount",
-          "blocks",
-          "warnings"
+          "blocks"
         ],
         "additionalProperties": false
       },
@@ -11172,93 +11799,23 @@
         ],
         "additionalProperties": false
       },
-      "PersonalSectionVisit": {
+      "RecentCourses": {
         "type": "object",
         "properties": {
-          "sectionId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "title": {
-            "type": "string"
-          },
-          "visitedAt": {
-            "type": "string",
-            "format": "date-time"
+          "items": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/components/schemas/RecentCourse"
+            }
           }
         },
         "required": [
-          "sectionId",
-          "title",
-          "visitedAt"
+          "items"
         ],
         "additionalProperties": false
       },
-      "PersonalMaterialVisit": {
-        "type": "object",
-        "properties": {
-          "materialId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "title": {
-            "type": "string"
-          },
-          "sectionId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "visitedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "materialId",
-          "title",
-          "sectionId",
-          "visitedAt"
-        ],
-        "additionalProperties": false
-      },
-      "PersonalUncategorizedMaterialVisit": {
-        "type": "object",
-        "properties": {
-          "materialId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "title": {
-            "type": "string"
-          },
-          "visitedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "PUBLIC_LINK",
-              "UNKNOWN"
-            ]
-          }
-        },
-        "required": [
-          "materialId",
-          "title",
-          "visitedAt",
-          "source"
-        ],
-        "additionalProperties": false
-      },
-      "PersonalCourseVisit": {
+      "RecentCourse": {
         "type": "object",
         "properties": {
           "courseId": {
@@ -11268,63 +11825,234 @@
           "title": {
             "type": "string"
           },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "visitedAt": {
             "type": "string",
             "format": "date-time"
           },
-          "sections": {
+          "resumeSection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecentResumeSection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visitedSectionIds": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PersonalSectionVisit"
+              "type": "string",
+              "format": "uuid"
             }
-          },
-          "materials": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PersonalMaterialVisit"
-            }
-          },
-          "questions": {
-            "type": "array",
-            "items": false,
-            "maxItems": 0
           }
         },
         "required": [
           "courseId",
           "title",
+          "cover",
           "visitedAt",
-          "sections",
-          "materials",
-          "questions"
+          "resumeSection",
+          "visitedSectionIds"
         ],
         "additionalProperties": false
       },
-      "PersonalLearningRecords": {
+      "RecentResumeSection": {
         "type": "object",
         "properties": {
-          "courses": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PersonalCourseVisit"
-            }
+          "sectionId": {
+            "type": "string",
+            "format": "uuid"
           },
-          "uncategorizedMaterials": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PersonalUncategorizedMaterialVisit"
-            }
+          "title": {
+            "type": "string"
           },
-          "uncategorizedQuestions": {
-            "type": "array",
-            "items": false,
-            "maxItems": 0
+          "visitedAt": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
-          "courses",
-          "uncategorizedMaterials",
-          "uncategorizedQuestions"
+          "sectionId",
+          "title",
+          "visitedAt"
+        ],
+        "additionalProperties": false
+      },
+      "RecentBrowsingPage": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrowseDay"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "asOf",
+          "items",
+          "nextCursor"
+        ],
+        "additionalProperties": false
+      },
+      "BrowseDay": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "period": {
+            "$ref": "#/components/schemas/BrowsePeriod"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BrowseCourseItem"
+            }
+          }
+        },
+        "required": [
+          "date",
+          "period",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "BrowsePeriod": {
+        "type": "string",
+        "enum": [
+          "TODAY",
+          "YESTERDAY",
+          "LAST_WEEK"
+        ]
+      },
+      "BrowseCourseItem": {
+        "type": "object",
+        "properties": {
+          "itemType": {
+            "type": "string",
+            "const": "COURSE"
+          },
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visitedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrowseSectionVisit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "material": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrowseMaterialVisit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "itemType",
+          "courseId",
+          "title",
+          "cover",
+          "visitedAt",
+          "section",
+          "material"
+        ],
+        "additionalProperties": false
+      },
+      "BrowseSectionVisit": {
+        "type": "object",
+        "properties": {
+          "sectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "visitedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "sectionId",
+          "title",
+          "visitedAt"
+        ],
+        "additionalProperties": false
+      },
+      "BrowseMaterialVisit": {
+        "type": "object",
+        "properties": {
+          "materialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "visitedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "materialId",
+          "title",
+          "visitedAt"
         ],
         "additionalProperties": false
       },
@@ -11620,37 +12348,16 @@
             "minimum": 0
           },
           "tokensIn": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "integer",
+            "minimum": 0
           },
           "tokensOut": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "integer",
+            "minimum": 0
           },
           "totalTokens": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "integer",
+            "minimum": 0
           },
           "unknownUsage": {
             "type": "integer",
@@ -11699,32 +12406,6 @@
           "OFFLINE"
         ]
       },
-      "CourseReviewHandoff": {
-        "type": "object",
-        "required": [
-          "itemId"
-        ],
-        "properties": {
-          "itemId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "assignee": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ContentAccountSummary"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "requirement": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
       "CourseReviewPrecheck": {
         "type": "object",
         "required": [
@@ -11737,6 +12418,17 @@
           },
           "message": {
             "type": "string"
+          },
+          "failureCode": {
+            "description": "Optional diagnostic code for PUBLICATION_FAILED or PUBLICATION_INVALIDATED. Clients display a localized reason or a generic fallback.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -11746,6 +12438,7 @@
         "required": [
           "requestId",
           "courseId",
+          "courseName",
           "type",
           "status",
           "targetRevision",
@@ -11760,6 +12453,9 @@
           "courseId": {
             "type": "string",
             "format": "uuid"
+          },
+          "courseName": {
+            "type": "string"
           },
           "type": {
             "$ref": "#/components/schemas/CourseReviewType"
@@ -11824,9 +12520,6 @@
             "type": "string",
             "format": "uuid"
           },
-          "handoff": {
-            "$ref": "#/components/schemas/CourseReviewHandoff"
-          },
           "submittedAt": {
             "type": "string",
             "format": "date-time"
@@ -11855,6 +12548,19 @@
             "items": {
               "$ref": "#/components/schemas/CourseReviewPrecheck"
             }
+          },
+          "jointReview": {
+            "type": "boolean"
+          },
+          "publicationProgress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoursePublicationProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -11931,6 +12637,8 @@
           "EDITING",
           "PENDING_REVIEW",
           "APPROVED_PENDING_PUBLICATION",
+          "PUBLICATION_FAILED",
+          "PUBLICATION_INVALIDATED",
           "AVAILABLE",
           "REJECTED",
           "WITHDRAWN",
@@ -13187,6 +13895,106 @@
           "draftRevision": {
             "type": "integer",
             "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseCoverUploadRequest": {
+        "type": "object",
+        "required": [
+          "sizeBytes",
+          "mediaType"
+        ],
+        "properties": {
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5242880
+          },
+          "mediaType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseCoverUploadTicket": {
+        "type": "object",
+        "required": [
+          "uploadId",
+          "mediaType",
+          "putUrl",
+          "requiredHeaders",
+          "expiresAt"
+        ],
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mediaType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ]
+          },
+          "putUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "requiredHeaders": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CourseCoverUpdate": {
+        "type": "object",
+        "required": [
+          "draftRevision",
+          "uploadId",
+          "mediaType"
+        ],
+        "properties": {
+          "draftRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uploadId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mediaType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "image/jpeg",
+                  "image/png"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -14576,6 +15384,11 @@
         },
         "additionalProperties": false
       },
+      "CoursePageResetReason": {
+        "type": "string",
+        "enum": ["MISSING_INDEX_VERSION", "INDEX_VERSION_CHANGED"],
+        "description": "MISSING_INDEX_VERSION starts at page 1, including first requests. INDEX_VERSION_CHANGED restarts at page 1 and notifies the user. Omitted on matching versions and directory pages."
+      },
       "CourseSearchResult": {
         "type": "object",
         "required": ["courseId", "name", "intro", "category", "tagIds", "cover"],
@@ -14699,7 +15512,7 @@
       },
       "SectionMaterialReference": {
         "type": "object",
-        "required": ["referenceId", "logicalFileId", "displayMode"],
+        "required": ["referenceId", "logicalFileId", "displayMode", "materialName"],
         "properties": {
           "referenceId": {
             "type": "string",
@@ -14712,13 +15525,16 @@
           "displayMode": {
             "type": "string",
             "enum": ["IMAGE", "PDF", "DOWNLOAD"]
+          },
+          "materialName": {
+            "type": "string"
           }
         },
         "additionalProperties": false
       },
       "CourseSectionBody": {
         "type": "object",
-        "required": ["courseId", "contentId", "sectionId", "title", "bodyMarkdown", "references"],
+        "required": ["courseId", "contentId", "sectionId", "title", "bodyMarkdown", "references", "prefetchBytes"],
         "properties": {
           "courseId": {
             "type": "string",
@@ -14899,16 +15715,13 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["materialId", "materialName", "materialType", "targetType"],
+              "required": ["materialId", "materialName", "targetType"],
               "properties": {
                 "materialId": {
                   "type": "string",
                   "format": "uuid"
                 },
                 "materialName": {
-                  "type": "string"
-                },
-                "materialType": {
                   "type": "string"
                 },
                 "targetType": {
@@ -15488,8 +16301,7 @@
           "disputes": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": true
+              "$ref": "#/components/schemas/FeedbackDispute"
             }
           },
           "canDispute": {
@@ -15668,8 +16480,7 @@
           "disputes": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": true
+              "$ref": "#/components/schemas/FeedbackDispute"
             }
           },
           "canDispute": {
@@ -15678,8 +16489,7 @@
           "evidence": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": true
+              "$ref": "#/components/schemas/FeedbackEvidence"
             }
           }
         },
@@ -15696,8 +16506,11 @@
           {
             "type": "object",
             "required": [
+              "feedbackId",
               "type",
               "stage",
+              "revision",
+              "targetType",
               "assignee",
               "transferReason",
               "conclusion",
@@ -15788,6 +16601,68 @@
             "additionalProperties": false
           }
         ]
+      },
+      "FeedbackDispute": {
+        "type": "object",
+        "required": [
+          "reason",
+          "disputedAt"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "disputedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FeedbackEvidence": {
+        "type": "object",
+        "required": [
+          "versionId",
+          "targetType",
+          "targetId",
+          "label",
+          "fileId",
+          "relatedMaterials"
+        ],
+        "properties": {
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "targetType": {
+            "type": "string"
+          },
+          "targetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "fileId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relatedMaterials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeedbackRelatedMaterial"
+            }
+          }
+        },
+        "additionalProperties": false
       }
     },
     "responses": {

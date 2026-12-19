@@ -49,7 +49,7 @@ class AccountLifecycleSecurityControllerTest {
     void setup() {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessionAccess", access);
-        var auth = new ApiSecurity(beans.getBeanProvider(SessionAccess.class));
+        var auth = new ApiSecurity(beans.getBean(SessionAccess.class));
         mvc = MockMvcBuilders.standaloneSetup(new AccountLifecycleSecurityController(lifecycle, sessions, auth))
                 .addFilters(new RequestCorrelation()).addInterceptors(auth)
                 .setControllerAdvice(new ApiErrorAdvice()).build();

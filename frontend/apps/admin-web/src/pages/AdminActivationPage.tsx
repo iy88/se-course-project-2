@@ -1,5 +1,5 @@
 import { toast } from "@project2/ui/notifications";
-import { BackLinkLabel } from "@project2/ui/shell";
+import { NavigationIcon } from "@project2/ui/shell";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ApiError, type components } from "@project2/api-client";
@@ -366,8 +366,14 @@ export function AdminActivationPage({ incomingToken }: { incomingToken?: string 
         <AdminInvitationFlow token={token} entry={entry.data} refreshEntry={refreshEntry} />
       )}
       <div className="actions">
-        <Link to="/sign-in" search={{}} className="back-link">
-          <BackLinkLabel />
+        <Link
+          to="/sign-in"
+          search={{}}
+          className="navigation-icon-link back-link"
+          aria-label="返回登录"
+          title="返回登录"
+        >
+          <NavigationIcon name="back" />
         </Link>
       </div>
     </section>

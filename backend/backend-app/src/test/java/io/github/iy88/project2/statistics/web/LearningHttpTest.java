@@ -1,0 +1,249 @@
+package io.github.iy88.project2.statistics.web;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.core.security.session.SessionAccess;
+import io.github.iy88.project2.http.ApiErrorAdvice;
+import io.github.iy88.project2.http.ApiSecurity;
+import io.github.iy88.project2.http.PaginationLimits;
+import io.github.iy88.project2.http.RequestCorrelation;
+import io.github.iy88.project2.modelusage.ModelUsageController;
+import io.github.iy88.project2.modelusage.ModelUsageQueries;
+import io.github.iy88.project2.statistics.CourseStudentCounts;
+import io.github.iy88.project2.statistics.LearningVisits;
+import io.github.iy88.project2.statistics.LearningViews;
+import io.github.iy88.project2.statistics.RecentBrowsing;
+import io.github.iy88.project2.statistics.RecentCourses;
+
+import jakarta.servlet.http.Cookie;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+class LearningHttpTest {
+    private static final String ORIGIN = "https://admin.example.test";
+
+    private final SessionAccess sessions = mock(SessionAccess.class);
+    private final LearningVisits visits = mock(LearningVisits.class);
+    private final CourseStudentCounts counts = mock(CourseStudentCounts.class);
+    private final RecentCourses recentCourses = mock(RecentCourses.class);
+    private final RecentBrowsing recentBrowsing = mock(RecentBrowsing.class);
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("sessions", sessions);
+        ModelUsageQueries queries = new ModelUsageQueries(mock(ModelUsagePort.class),
+                mock(ModelUsagePort.DailyAnalytics.class), new PaginationLimits(100));
+        mvc = MockMvcBuilders.standaloneSetup(new LearningController(visits, counts, recentCourses, recentBrowsing,
+                        new PaginationLimits(150)),
+                        new ModelUsageController(queries))
+                .setControllerAdvice(new LearningErrorAdvice(), new ApiErrorAdvice())
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
+                .addFilters(new RequestCorrelation()).build();
+        when(sessions.resolve("student")).thenReturn(Optional.of(identity(AccessLevel.STUDENT)));
+        when(sessions.resolve("admin")).thenReturn(Optional.of(identity(AccessLevel.ADMIN)));
+        when(sessions.matchesSessionCsrf("student", "student-csrf")).thenReturn(true);
+    }
+
+    @Test
+    void anonymousConfirmationIsRejected() throws Exception {
+        mvc.perform(post("/api/v1/learning/visits").contentType(MediaType.APPLICATION_JSON)
+                        .content(visitJson())).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void confirmationRequiresMatchingOriginAndCsrf() throws Exception {
+        String url = ORIGIN + ":443/api/v1/learning/visits";
+        mvc.perform(post(url).cookie(session("student"))
+                        .header("Origin", ORIGIN).header("X-CSRF-Token", "wrong")
+                        .contentType(MediaType.APPLICATION_JSON).content(visitJson()))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post(url).cookie(session("student"))
+                        .header("Origin", ORIGIN).header("X-CSRF-Token", "student-csrf")
+                        .contentType(MediaType.APPLICATION_JSON).content(visitJson()))
+                .andExpect(status().isNoContent());
+        verify(visits).confirm(any(), any(), any());
+    }
+
+    @Test
+    void statisticsRequireAdministrator() throws Exception {
+        mvc.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("student"))
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void modelUsageSummaryIsProjectedForAdministrators() throws Exception {
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0);
+        var summary = new ModelUsagePort.Summary(java.time.Instant.parse("2026-12-08T00:00:00Z"), totals,
+                java.util.List.of(new ModelUsagePort.ModelTotals("dashscope", "qwen3.7-text-embedding-flash", totals)));
+        ModelUsagePort port = mock(ModelUsagePort.class);
+        when(port.summarize(any())).thenReturn(summary);
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("sessions", sessions);
+        var custom = MockMvcBuilders
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(port, mock(ModelUsagePort.DailyAnalytics.class), new PaginationLimits(100))))
+                .setControllerAdvice(new ApiErrorAdvice())
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
+                .addFilters(new RequestCorrelation()).build();
+
+        custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.calls").value(1))
+                .andExpect(jsonPath("$.tokensOut").value(0))
+                .andExpect(jsonPath("$.byModel[0].model").value("qwen3.7-text-embedding-flash"));
+    }
+
+    @Test
+    void modelUsageAttemptsArePagedForAdministrators() throws Exception {
+        ModelUsagePort port = mock(ModelUsagePort.class);
+        when(port.read(any(), any(Integer.class), any(Integer.class))).thenReturn(new ModelUsagePort.AttemptPage(
+                java.util.List.of(), 0, false, java.time.Instant.now()));
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("sessions", sessions);
+        var custom = MockMvcBuilders
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(port, mock(ModelUsagePort.DailyAnalytics.class),
+                        new PaginationLimits(100))))
+                .setControllerAdvice(new ApiErrorAdvice())
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
+                .addFilters(new RequestCorrelation()).build();
+
+        custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z")
+                        .param("page", "1").param("size", "20"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0))
+                .andExpect(jsonPath("$.hasNext").value(false))
+                .andExpect(jsonPath("$.items").isArray());
+        custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
+                        .param("from", "2026-12-08T00:00:00Z").param("to", "2026-12-01T00:00:00Z"))
+                .andExpect(status().isBadRequest());
+        custom.perform(get("/api/v1/admin/llm-calls").cookie(session("admin"))
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z")
+                        .param("page", "502").param("size", "20"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void modelUsageSummaryIncludesDailyBucketsWhenRequested() throws Exception {
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0);
+        var summary = new ModelUsagePort.Summary(java.time.Instant.now(), totals, java.util.List.of());
+        var bucket = new ModelUsagePort.DailyBucket(java.time.Instant.now(), java.time.Instant.now(), totals);
+        var analytics = mock(ModelUsagePort.DailyAnalytics.class);
+        when(analytics.summarizeWithDaily(any())).thenReturn(
+                new ModelUsagePort.SummaryWithDaily(summary, java.util.List.of(bucket)));
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("sessions", sessions);
+        var custom = MockMvcBuilders
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(mock(ModelUsagePort.class), analytics, new PaginationLimits(100))))
+                .setControllerAdvice(new ApiErrorAdvice())
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
+                .addFilters(new RequestCorrelation()).build();
+
+        custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
+                        .param("from", "2026-12-01T00:00:00Z").param("to", "2026-12-08T00:00:00Z")
+                        .param("includeDaily", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.daily[0].calls").value(1));
+    }
+
+    @Test
+    void modelUsageDailySummaryRejectsWindowLongerThan31DaysBeforeQueryingProvider() throws Exception {
+        var analytics = mock(ModelUsagePort.DailyAnalytics.class);
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("sessions", sessions);
+        var custom = MockMvcBuilders
+                .standaloneSetup(new ModelUsageController(new ModelUsageQueries(mock(ModelUsagePort.class), analytics, new PaginationLimits(100))))
+                .setControllerAdvice(new ApiErrorAdvice())
+                .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
+                .addFilters(new RequestCorrelation()).build();
+
+        custom.perform(get("/api/v1/admin/llm-calls/summary").cookie(session("admin"))
+                        .param("from", "2026-11-01T00:00:00Z").param("to", "2026-12-02T00:00:00.001Z")
+                        .param("includeDaily", "true"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        verifyNoInteractions(analytics);
+    }
+
+    @Test
+    void recentCoursesAndBrowsingAreSessionOnlyAndKeepTheirContracts() throws Exception {
+        UUID course = UUID.fromString("00000000-0000-4000-8000-000000000101");
+        Instant now = Instant.parse("2026-12-17T04:00:00Z");
+        when(recentCourses.read(any())).thenReturn(new LearningViews.RecentCourses(List.of(
+                new LearningViews.RecentCourse(course, "Data structures", "/api/v1/public/course-covers/" + course,
+                        now, new LearningViews.RecentResumeSection(UUID.randomUUID(), "Section", now),
+                        List.of(UUID.randomUUID())))));
+        when(recentBrowsing.read(any(), any(Integer.class), any())).thenReturn(new LearningViews.RecentBrowsing(
+                now, List.of(new LearningViews.BrowseDay(LocalDate.parse("2026-12-17"),
+                        LearningViews.BrowsePeriod.TODAY,
+                        List.of(new LearningViews.BrowseCourseItem(course, "Data structures", null, now, null,
+                                new LearningViews.BrowseMaterialVisit(UUID.randomUUID(), "Material", now))))),
+                "next-cursor"));
+
+        mvc.perform(get("/api/v1/me/recent-courses")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/me/recent-browsing")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/me/recent-courses").cookie(session("student")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].courseId").value(course.toString()))
+                .andExpect(jsonPath("$.items[0].title").value("Data structures"))
+                .andExpect(jsonPath("$.items[0].resumeSection.title").value("Section"));
+        mvc.perform(get("/api/v1/me/recent-browsing").cookie(session("student"))
+                        .param("limit", "5").param("cursor", "abc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.asOf").value("2026-12-17T04:00:00Z"))
+                .andExpect(jsonPath("$.items[0].date").value("2026-12-17"))
+                .andExpect(jsonPath("$.items[0].period").value("TODAY"))
+                .andExpect(jsonPath("$.items[0].items[0].itemType").value("COURSE"))
+                .andExpect(jsonPath("$.nextCursor").value("next-cursor"));
+        verify(recentBrowsing).read(any(), any(Integer.class), any());
+    }
+
+    @Test
+    void recentBrowsingValidatesLimitAndOldRecordsRouteIsGone() throws Exception {
+        when(recentBrowsing.read(any(), any(Integer.class), any())).thenReturn(new LearningViews.RecentBrowsing(
+                Instant.parse("2026-12-17T04:00:00Z"), List.of(), null));
+        mvc.perform(get("/api/v1/me/recent-browsing").cookie(session("student")).param("limit", "101"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        verify(recentBrowsing).read(any(), org.mockito.ArgumentMatchers.eq(101), any());
+        mvc.perform(get("/api/v1/me/recent-browsing").cookie(session("student")).param("limit", "151"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(get("/api/v1/me/learning-records").cookie(session("student")))
+                .andExpect(status().isNotFound());
+    }
+
+    private static String visitJson() {
+        return "{\"visitId\":\"" + UUID.randomUUID() + "\",\"courseId\":\"" + UUID.randomUUID()
+                + "\",\"contentId\":\"" + UUID.randomUUID() + "\"}";
+    }
+
+    private static SessionAccess.Identity identity(AccessLevel level) {
+        return new SessionAccess.Identity(UUID.randomUUID(), level);
+    }
+
+    private static Cookie session(String token) {
+        return new Cookie(SessionAccess.SESSION_COOKIE, token);
+    }
+
+
+}

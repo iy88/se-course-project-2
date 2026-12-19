@@ -1,0 +1,246 @@
+.recent-browsing-page {
+  min-inline-size: 0;
+}
+
+.browse-page-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 1rem;
+  text-align: start;
+}
+
+.browse-timeline {
+  position: relative;
+  display: grid;
+  gap: 2rem;
+  min-inline-size: 0;
+  --browse-rail: 6.5rem;
+  --browse-gap: 1.5rem;
+}
+
+.browse-timeline::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0.35rem;
+  inline-size: 2px;
+  background: var(--line);
+}
+
+.browse-period {
+  display: grid;
+  grid-template-columns: var(--browse-rail) minmax(0, 1fr);
+  column-gap: var(--browse-gap);
+  align-items: start;
+  min-inline-size: 0;
+}
+
+.browse-period-rail {
+  position: sticky;
+  top: 5.5rem;
+  align-self: start;
+  z-index: 1;
+}
+
+.browse-period-node {
+  position: relative;
+  padding-inline-start: 1.25rem;
+}
+
+.browse-period-dot {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 0.35rem;
+  inline-size: 0.7rem;
+  block-size: 0.7rem;
+  border: 2px solid var(--brand);
+  border-radius: 50%;
+  background: var(--surface);
+  box-sizing: border-box;
+}
+
+.browse-period-label {
+  margin: 0;
+  color: var(--brand-strong);
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.browse-period-content,
+.browse-day {
+  display: grid;
+  gap: 1.25rem;
+  min-inline-size: 0;
+}
+
+.browse-day {
+  gap: 0.75rem;
+}
+
+.browse-day-heading {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.browse-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  min-inline-size: 0;
+}
+
+.browse-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  min-inline-size: 0;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.browse-card:hover {
+  border-color: var(--brand);
+  box-shadow: 0 8px 22px rgb(16 32 58 / 8%);
+}
+
+.browse-card-cover-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+.browse-card-cover {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: var(--brand-50);
+}
+
+.browse-card-cover.learning-course-cover-empty {
+  display: grid;
+  place-items: center;
+}
+
+.browse-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1rem;
+  min-inline-size: 0;
+}
+
+.browse-card-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.browse-card-title a,
+.browse-card-section a,
+.browse-card-material {
+  text-decoration: none;
+}
+
+.browse-card-title a:hover,
+.browse-card-section a:hover,
+.browse-card-material:hover {
+  text-decoration: underline;
+}
+
+.browse-card-section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.5rem;
+  margin: 0;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
+.browse-card-label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.browse-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-start: auto;
+  padding-block-start: 0.65rem;
+  border-block-start: 1px solid var(--line);
+  font-size: 0.8rem;
+  min-inline-size: 0;
+}
+
+.browse-card-material-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.5rem;
+  min-inline-size: 0;
+}
+
+.browse-card-footer time {
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.browse-load-area {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  margin-inline-start: calc(var(--browse-rail) + var(--browse-gap));
+}
+
+.browse-scroll-anchor {
+  block-size: 1px;
+  inline-size: 100%;
+}
+
+.browse-load-error {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browse-card {
+    transition: none;
+  }
+}
+
+@media (width < 720px) {
+  .browse-timeline {
+    --browse-rail: 4.5rem;
+    --browse-gap: 1rem;
+  }
+
+  .browse-period-rail {
+    top: 4.5rem;
+  }
+
+  .browse-period-node {
+    padding-inline-start: 1rem;
+  }
+
+  .browse-period-label {
+    font-size: 0.9rem;
+  }
+}

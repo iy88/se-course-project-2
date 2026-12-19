@@ -1,22 +1,47 @@
 import { useId, useRef, type ReactNode } from "react";
 
-export function BackLinkLabel() {
+export function NavigationIcon({
+  name = "back",
+}: {
+  name?:
+    | "back"
+    | "forward"
+    | "notifications"
+    | "tasks"
+    | "feedback"
+    | "chapter"
+    | "material"
+    | "course"
+    | "cover"
+    | "category"
+    | "tag";
+}) {
+  const paths = {
+    course: "M2 9l10-5 10 5-10 5z M6 11v6q6 5 12 0v-6 M22 9v7",
+    cover: "M3 4h18v16H3z M3 17l5-5 4 4 4-6 5 6 M8 8h.1",
+    category: "M3 5h7l2 3h9v11H3z",
+    tag: "M3 3h9l9 9-9 9-9-9z M8 8h.1",
+    back: "M19 12H5m7-7-7 7 7 7",
+    forward: "M5 12h14m-7-7 7 7-7 7",
+    notifications: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9m-8 12a2 2 0 0 0 4 0",
+    tasks: "M10 6h10m-10 6h10m-10 6h10M4 6h1m-1 6h1m-1 6h1",
+    feedback: "M20 4H4v12h4l4 4 4-4h4z M8 8h8m-8 4h6",
+    chapter: "M12 6v14m0-14C9 4 6 4 3 5v13c3-1 6-1 9 2 3-3 6-3 9-2V5c-3-1-6-1-9 1z",
+    material: "M7 3h7l5 5v13H5V3h2m7 0v6h5M8 13h8m-8 4h8",
+  };
   return (
-    <>
-      <svg
-        className="back-icon"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="m15 18-6-6 6-6" />
-      </svg>
-      <span>返回</span>
-    </>
+    <svg
+      className="navigation-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
   );
 }
 

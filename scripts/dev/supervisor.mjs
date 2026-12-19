@@ -277,11 +277,12 @@ async function run(action, ...args) {
     const prefix = "--env-file=";
     const file = args[0]?.startsWith(prefix) ? args[0].slice(prefix.length) : "";
     if (args.length !== 1 || !file.trim()) throw new Error("Specify --env-file=<path>");
-    const backendPort = readBackendPort();
+    const envPath = resolve(file);
+    const backendPort = readBackendPort(envPath);
     if ([...Object.values(spaPorts), controlPort].includes(backendPort)) {
       throw new Error("APP_BACKEND_PORT conflicts with a local development port (3000–3002)");
     }
-    const envFile = prefix + resolve(file);
+    const envFile = prefix + envPath;
     if (action === "start") return startDaemon(envFile);
     return supervise(envFile, backendPort, action === "background");
   }

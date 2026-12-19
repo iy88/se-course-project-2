@@ -10,10 +10,6 @@ public record AccountVerificationSettings(Duration invitationTtl, Duration email
         requirePositive("ACCOUNT_VERIFICATION_RETENTION", expiredVerificationRetention);
     }
 
-    public AccountVerificationSettings(Duration invitationTtl, Duration emailVerificationTtl) {
-        this(invitationTtl, emailVerificationTtl, Duration.ofDays(1));
-    }
-
     public static AccountVerificationSettings parse(String invitationTtl, String emailVerificationTtl,
             String expiredVerificationRetention) {
         return new AccountVerificationSettings(duration("ACCOUNT_INVITATION_TTL", invitationTtl),

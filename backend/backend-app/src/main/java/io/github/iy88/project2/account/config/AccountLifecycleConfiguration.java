@@ -1,6 +1,5 @@
 package io.github.iy88.project2.account.config;
 
-import io.github.iy88.project2.account.profile.AccountAvatarStorage;
 import io.github.iy88.project2.account.profile.OssAccountAvatarStorage;
 import io.github.iy88.project2.account.session.AccountRateLimitSettings;
 import io.github.iy88.project2.account.verification.AccountVerificationSettings;
@@ -14,7 +13,6 @@ import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 
 import jakarta.persistence.EntityManager;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -31,15 +29,14 @@ class AccountLifecycleConfiguration {
 
     @Bean
     AccountVerificationSettings accountVerificationSettings(
-            @Value("${ACCOUNT_INVITATION_TTL:P1D}") String invitationTtl,
-            @Value("${ACCOUNT_EMAIL_VERIFICATION_TTL:PT10M}") String emailVerificationTtl,
-            @Value("${ACCOUNT_VERIFICATION_RETENTION:P1D}") String expiredVerificationRetention) {
+            @Value("${ACCOUNT_INVITATION_TTL}") String invitationTtl,
+            @Value("${ACCOUNT_EMAIL_VERIFICATION_TTL}") String emailVerificationTtl,
+            @Value("${ACCOUNT_VERIFICATION_RETENTION}") String expiredVerificationRetention) {
         return AccountVerificationSettings.parse(invitationTtl, emailVerificationTtl,
                 expiredVerificationRetention);
     }
 
     @Bean(destroyMethod = "close")
-    @ConditionalOnMissingBean(AccountAvatarStorage.class)
     OssAccountAvatarStorage accountAvatarStorage(Environment environment) {
         return new OssAccountAvatarStorage(environment);
     }

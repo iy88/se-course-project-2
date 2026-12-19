@@ -50,7 +50,14 @@ def atomic_write(path, contents):
         with os.fdopen(fd, "w") as stream:
             stream.write(contents)
             os.fchmod(stream.fileno(), 0o644)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(name, path)
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     finally:
         Path(name).unlink(missing_ok=True)
 
@@ -147,6 +154,12 @@ def migrate(release):
 def activate(sha, digest, upload):
     previous = ROUTE.read_text()
     old = active_port(previous)
+    recovery = ROOT / "recovery.conf"
+    if old is None and recovery.exists():
+        raise RuntimeError(
+            "Maintenance mode follows a failed activation; restore matching data "
+            "and the saved route in recovery.conf before releasing again"
+        )
     if old and previous.splitlines()[0].split()[3].startswith(sha + "-"):
         print(f"{sha} is already active")
         return
@@ -160,6 +173,8 @@ def activate(sha, digest, upload):
     next_slot.unlink(missing_ok=True)
     next_slot.symlink_to(release, target_is_directory=True)
     os.replace(next_slot, slot)
+    if old:
+        atomic_write(recovery, previous)
     try:
         atomic_write(ROUTE, (CONFIG / "maintenance-nginx.conf").read_text())
         reload_nginx()
@@ -174,19 +189,20 @@ def activate(sha, digest, upload):
         if old:
             unit("disable", old)
         atomic_write(ROOT / "previous.conf", previous)
+        recovery.unlink(missing_ok=True)
     except BaseException:
-        # A failed recovery leaves the maintenance response in front of the database.
+        # Failed rebuilds leave the database changed; keep maintenance in front.
+        # recovery.conf was persisted before maintenance so an ordinary retry cannot
+        # overwrite the recovery slot even after a hard interruption.
         atomic_write(ROUTE, (CONFIG / "maintenance-nginx.conf").read_text())
         reload_nginx()
         unit("stop", candidate)
         unit("disable", candidate)
-        if old:
-            unit("start", old)
-            health(old)
-            unit("enable", old)
-        atomic_write(ROUTE, previous)
-        reload_nginx()
-        print("Restored previous route; database migrations were not rolled back", file=sys.stderr)
+        print(
+            "Kept maintenance mode after failed activation; restore matching data and "
+            "the saved route in recovery.conf before releasing again",
+            file=sys.stderr,
+        )
         raise
     print(f"Activated {sha} on port {candidate}. Previous release files retained.")
 

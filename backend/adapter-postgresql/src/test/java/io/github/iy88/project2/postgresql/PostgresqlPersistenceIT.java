@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -56,6 +57,7 @@ class PostgresqlPersistenceIT {
         try {
             createDatabase(adminJdbc, database, ownerRole, ownerPassword, appRole, appPassword);
             var ownerSource = admin.source(database, ownerRole, ownerPassword);
+            new JdbcTemplate(admin.source(database)).execute("CREATE EXTENSION IF NOT EXISTS vector");
             migrate(ownerSource);
             grantApplicationAccess(new JdbcTemplate(ownerSource), appRole);
             var app = new JdbcTemplate(admin.source(database, appRole, appPassword));
@@ -78,6 +80,16 @@ class PostgresqlPersistenceIT {
                     assertThat(state.recoveryEpoch()).isEqualTo(epoch);
                     assertThat(state.topologyVersion()).isEqualTo("adapter-it");
                 });
+
+                var competing = new JdbcTemplate(admin.source(database, appRole, appPassword));
+                String lock = "SELECT singleton FROM public.async_runtime_state FOR UPDATE NOWAIT";
+                transactions.executeWithoutResult(status -> {
+                    assertThat(runtime.lockCurrent().orElseThrow().recoveryEpoch()).isEqualTo(epoch);
+                    assertThatThrownBy(() -> competing.queryForObject(lock, Boolean.class))
+                            .cause().isInstanceOfSatisfying(java.sql.SQLException.class,
+                                    failure -> assertThat(failure.getSQLState()).isEqualTo("55P03"));
+                });
+                assertThat(competing.queryForObject(lock, Boolean.class)).isTrue();
 
                 assertOutbox(outbox, transactions, app, admin.source(database, appRole, appPassword), epoch);
                 assertReceipts(receipts, transactions, app);
@@ -173,6 +185,10 @@ class PostgresqlPersistenceIT {
         var unfiltered = transactions.execute(status -> outbox.due(epoch, 5, NOW.plusSeconds(20)));
         assertThat(unfiltered).extracting(record -> record.envelope().messageId())
                 .containsExactlyElementsOf(older.stream().map(item -> item.envelope().messageId()).toList());
+        Optional<Instant> earliest = transactions.execute(status -> outbox.nextPendingAt(epoch, route));
+        assertThat(earliest).contains(NOW.plusSeconds(10));
+        Optional<Instant> missing = transactions.execute(status -> outbox.nextPendingAt(UUID.randomUUID(), route));
+        assertThat(missing).isEmpty();
         List<OutboxRecord> stale = transactions.execute(
                 status -> outbox.due(UUID.randomUUID(), route, 10, NOW.plusSeconds(20)));
         assertThat(stale).isEmpty();

@@ -3,6 +3,7 @@ package io.github.iy88.project2.redis;
 import io.lettuce.core.ScanArgs;
 import io.lettuce.core.ScanCursor;
 import io.lettuce.core.api.sync.RedisCommands;
+import java.util.Objects;
 
 public final class RedisNamespace {
 
@@ -10,7 +11,10 @@ public final class RedisNamespace {
     private final String namespace;
 
     public RedisNamespace(RedisCommands<String, String> commands, String namespace) {
-        this.commands = commands;
+        this.commands = Objects.requireNonNull(commands, "commands");
+        if (namespace == null || namespace.isBlank()) {
+            throw new IllegalArgumentException("Redis namespace must not be blank");
+        }
         this.namespace = namespace;
     }
 

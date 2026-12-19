@@ -1,7 +1,9 @@
 package io.github.iy88.project2.account.kernel;
 
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
@@ -62,6 +64,18 @@ public class AccountLifecycleRepository {
     public Optional<AccountInvitationEntity> invitation(UUID id, boolean lock) {
         return Optional.ofNullable(em.find(AccountInvitationEntity.class, id,
                 lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
+    }
+
+    /** Returns enabled administrators ordered by account id; an empty set is a valid result. */
+    public Set<UUID> activeAdministratorIds() {
+        return java.util.Collections.unmodifiableSet(new LinkedHashSet<>(em.createQuery("""
+                SELECT a.id FROM AccountEntity a
+                WHERE a.role = :admin AND a.accountStatus = :enabled
+                ORDER BY a.id
+                """, UUID.class)
+                .setParameter("admin", AccountSessionIdentity.Role.ADMIN)
+                .setParameter("enabled", AccountSessionIdentity.AccountStatus.ENABLED)
+                .getResultList()));
     }
 
     /**

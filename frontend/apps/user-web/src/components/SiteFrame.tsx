@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { BackLinkLabel } from "@project2/ui/shell";
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 
 export function Brand({ signedIn = false }: { signedIn?: boolean }) {
@@ -22,8 +22,14 @@ type AccountCardProps = {
 
 export function AccountCard({ children, heading, returnToLogin }: AccountCardProps) {
   const backLink = returnToLogin ? (
-    <Link to="/login" search={returnToLogin} className="back-link" aria-label="返回登录">
-      <BackLinkLabel />
+    <Link
+      to="/login"
+      search={returnToLogin}
+      className="navigation-icon-link back-link"
+      aria-label="返回登录"
+      title="返回登录"
+    >
+      <NavigationIcon name="back" />
     </Link>
   ) : null;
   return (

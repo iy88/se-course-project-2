@@ -12,12 +12,12 @@ class AccountAvatarMessagingConfiguration {
     @Bean(destroyMethod = "close")
     AccountAvatarMessaging accountAvatarMessaging(AccountAvatarCleanupTasks tasks, AccountAvatarCleanup cleanup,
             SessionSettings settings, Environment environment) {
+        var limits = AccountAvatarMessaging.Limits.from(environment);
         var publish = rabbit(environment, "RABBITMQ_PUBLISHER");
         publish.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
         publish.setPublisherReturns(true);
         var consume = rabbit(environment, "RABBITMQ_CONSUMER");
-        return new AccountAvatarMessaging(tasks, cleanup, publish, consume, settings.clock(),
-                AccountAvatarMessaging.Limits.defaults());
+        return new AccountAvatarMessaging(tasks, cleanup, publish, consume, settings.clock(), limits);
     }
 
     private static CachingConnectionFactory rabbit(Environment environment, String role) {

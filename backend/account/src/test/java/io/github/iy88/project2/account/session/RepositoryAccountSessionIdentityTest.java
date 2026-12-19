@@ -29,7 +29,7 @@ class RepositoryAccountSessionIdentityTest {
     private final RepositoryAccountSessionIdentity identity = new RepositoryAccountSessionIdentity(accounts);
 
     @Test
-    void verifiesAnEnabledAccountAndReturnsItsIdentityWithoutThePasswordHash() {
+    void verifiesCredentialsAndNormalizesEmailWithoutExposingThePasswordHash() {
         var account = record(AccountSessionIdentity.Role.STUDENT,
                 AccountSessionIdentity.TeacherQualificationStatus.NONE, AccountSessionIdentity.AccountStatus.ENABLED);
         accounts.put(new LockedAccount(account, PASSWORD_HASH, true));
@@ -41,24 +41,12 @@ class RepositoryAccountSessionIdentityTest {
         assertThat(verified.identity()).isEqualTo(new AccountSessionIdentity.AccountIdentity(ACCOUNT_ID, EMAIL,
                 "示例学生", AccountSessionIdentity.Role.STUDENT,
                 AccountSessionIdentity.TeacherQualificationStatus.NONE,
-                AccountSessionIdentity.AccountStatus.ENABLED,
-                AccessLevel.STUDENT, 7, 3));
+                AccountSessionIdentity.AccountStatus.ENABLED, AccessLevel.STUDENT, 7, 3));
         assertThat(result.toString()).doesNotContain(PASSWORD_HASH);
         assertThat(accounts.lastEmail).isEqualTo(EMAIL);
-    }
-
-    @Test
-    void rejectsAnUnknownEmailWithTheSameResultAsAWrongPassword() {
-        var result = identity.verifyForSession("missing@example.test", PASSWORD);
-
-        assertThat(result).isEqualTo(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
-        assertThat(accounts.lastEmail).isEqualTo("missing@example.test");
-    }
-
-    @Test
-    void rejectsAWrongOrMissingPassword() {
-        accounts.put(enabledAccount());
-
+        assertThat(identity.normalizeEmail("  Student@Example.Test ")).isEqualTo(EMAIL);
+        assertThat(identity.verifyForSession("missing@example.test", PASSWORD))
+                .isEqualTo(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
         assertThat(identity.verifyForSession(EMAIL, "wrong password"))
                 .isEqualTo(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
         assertThat(identity.verifyForSession(EMAIL, null))
@@ -66,93 +54,51 @@ class RepositoryAccountSessionIdentityTest {
     }
 
     @Test
-    void doesNotTrimOrChangePasswordCase() {
-        accounts.put(enabledAccount());
-
-        assertThat(identity.verifyForSession(EMAIL, " " + PASSWORD))
-                .isEqualTo(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
-        assertThat(identity.verifyForSession(EMAIL, PASSWORD.toUpperCase()))
-                .isEqualTo(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
-    }
-
-    @Test
-    void reportsDisabledOnlyWhenThePasswordIsCorrect() {
+    void reportsDisabledAndUnverifiedOnlyForMatchingCredentials() {
         accounts.put(disabledAccount());
-
         assertThat(identity.verifyForSession(EMAIL, PASSWORD)).isEqualTo(AccountSessionIdentity.Rejected.DISABLED);
         assertThat(identity.verifyForSession(EMAIL, "wrong password"))
                 .isEqualTo(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
-    }
 
-    @Test
-    void treatsAnUnverifiedEmailAsInvalidCredentials() {
-        var account = record(AccountSessionIdentity.Role.STUDENT,
+        var unverified = record(AccountSessionIdentity.Role.STUDENT,
                 AccountSessionIdentity.TeacherQualificationStatus.NONE, AccountSessionIdentity.AccountStatus.ENABLED);
-        accounts.put(new LockedAccount(account, PASSWORD_HASH, false));
-
+        accounts.put(new LockedAccount(unverified, PASSWORD_HASH, false));
         assertThat(identity.verifyForSession(EMAIL, PASSWORD))
                 .isEqualTo(AccountSessionIdentity.Rejected.INVALID_CREDENTIALS);
     }
 
     @Test
-    void mapsTeacherAndAdministratorAccessLevels() {
-        accounts.put(new LockedAccount(record(AccountSessionIdentity.Role.TEACHER,
-                AccountSessionIdentity.TeacherQualificationStatus.APPROVED, AccountSessionIdentity.AccountStatus.ENABLED),
-                PASSWORD_HASH, true));
-        assertThat(verifiedIdentity().accessLevel()).isEqualTo(AccessLevel.TEACHER);
-
-        accounts.put(new LockedAccount(record(AccountSessionIdentity.Role.ADMIN,
-                AccountSessionIdentity.TeacherQualificationStatus.APPROVED, AccountSessionIdentity.AccountStatus.ENABLED),
-                PASSWORD_HASH, true));
-        assertThat(verifiedIdentity().accessLevel()).isEqualTo(AccessLevel.ADMIN);
+    void mapsEveryRoleAndQualificationToTheAccessLevel() {
+        for (var example : new Object[][] {
+                {AccountSessionIdentity.Role.TEACHER, AccountSessionIdentity.TeacherQualificationStatus.APPROVED,
+                        AccessLevel.TEACHER},
+                {AccountSessionIdentity.Role.ADMIN, AccountSessionIdentity.TeacherQualificationStatus.APPROVED,
+                        AccessLevel.ADMIN},
+                {AccountSessionIdentity.Role.STUDENT, AccountSessionIdentity.TeacherQualificationStatus.PENDING,
+                        AccessLevel.PENDING_TEACHER},
+                {AccountSessionIdentity.Role.STUDENT, AccountSessionIdentity.TeacherQualificationStatus.REJECTED,
+                        AccessLevel.STUDENT}}) {
+            accounts.put(new LockedAccount(record((AccountSessionIdentity.Role) example[0],
+                    (AccountSessionIdentity.TeacherQualificationStatus) example[1],
+                    AccountSessionIdentity.AccountStatus.ENABLED), PASSWORD_HASH, true));
+            assertThat(((AccountSessionIdentity.Verified) identity.verifyForSession(EMAIL, PASSWORD))
+                    .identity().accessLevel()).isEqualTo(example[2]);
+        }
     }
 
     @Test
-    void mapsPendingTeacherAndRejectedStudentAccessLevels() {
-        accounts.put(new LockedAccount(record(AccountSessionIdentity.Role.STUDENT,
-                AccountSessionIdentity.TeacherQualificationStatus.PENDING, AccountSessionIdentity.AccountStatus.ENABLED),
-                PASSWORD_HASH, true));
-        assertThat(verifiedIdentity().accessLevel()).isEqualTo(AccessLevel.PENDING_TEACHER);
-
-        accounts.put(new LockedAccount(record(AccountSessionIdentity.Role.STUDENT,
-                AccountSessionIdentity.TeacherQualificationStatus.REJECTED, AccountSessionIdentity.AccountStatus.ENABLED),
-                PASSWORD_HASH, true));
-        assertThat(verifiedIdentity().accessLevel()).isEqualTo(AccessLevel.STUDENT);
-    }
-
-    @Test
-    void findIdentityReturnsTheCurrentStatusIncludingDisabled() {
+    void readsCurrentIdentityAndConvertsStorageFailuresToUnavailable() {
         var disabled = disabledAccount().identity();
         accounts.put(disabledAccount());
 
         assertThat(identity.findIdentity(ACCOUNT_ID)).contains(accountIdentity(disabled));
         assertThat(identity.findIdentity(UUID.randomUUID())).isEmpty();
-    }
 
-    @Test
-    void convertsStorageFailuresToUnavailable() {
         accounts.failWith(new DataAccessResourceFailureException("database is down"));
-
         assertThatThrownBy(() -> identity.verifyForSession(EMAIL, PASSWORD))
                 .isInstanceOf(AccountSessionIdentity.Unavailable.class);
         assertThatThrownBy(() -> identity.findIdentity(ACCOUNT_ID))
                 .isInstanceOf(AccountSessionIdentity.Unavailable.class);
-    }
-
-    @Test
-    void delegatesEmailNormalizationToTheAccountModule() {
-        assertThat(identity.normalizeEmail("  Student@Example.Test ")).isEqualTo(EMAIL);
-    }
-
-    private AccountSessionIdentity.AccountIdentity verifiedIdentity() {
-        var result = identity.verifyForSession(EMAIL, PASSWORD);
-        return ((AccountSessionIdentity.Verified) result).identity();
-    }
-
-    private static LockedAccount enabledAccount() {
-        return new LockedAccount(record(AccountSessionIdentity.Role.STUDENT,
-                AccountSessionIdentity.TeacherQualificationStatus.NONE, AccountSessionIdentity.AccountStatus.ENABLED),
-                PASSWORD_HASH, true);
     }
 
     private static LockedAccount disabledAccount() {

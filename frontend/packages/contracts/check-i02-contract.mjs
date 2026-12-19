@@ -17,6 +17,7 @@ function matches(shape, value) {
   }
   if (shape.oneOf)
     return shape.oneOf.filter((alternative) => matches(alternative, value)).length === 1;
+  if (shape.allOf) return shape.allOf.every((alternative) => matches(alternative, value));
   if (shape.anyOf) return shape.anyOf.some((alternative) => matches(alternative, value));
   if ("const" in shape && !Object.is(shape.const, value)) return false;
   if (shape.enum && !shape.enum.includes(value)) return false;
@@ -36,10 +37,17 @@ function matches(shape, value) {
     case "array":
       return Array.isArray(value) && value.every((item) => matches(shape.items, item));
     case "integer":
-      return Number.isSafeInteger(value) && value >= (shape.minimum ?? Number.MIN_SAFE_INTEGER);
+      return (
+        Number.isSafeInteger(value) &&
+        value >= (shape.minimum ?? Number.MIN_SAFE_INTEGER) &&
+        value <= (shape.maximum ?? Number.MAX_SAFE_INTEGER)
+      );
     case "number":
       return (
-        typeof value === "number" && Number.isFinite(value) && value >= (shape.minimum ?? -Infinity)
+        typeof value === "number" &&
+        Number.isFinite(value) &&
+        value >= (shape.minimum ?? -Infinity) &&
+        value <= (shape.maximum ?? Infinity)
       );
     case "string":
       return (
@@ -55,10 +63,43 @@ function matches(shape, value) {
   }
 }
 
+function resolveSchema(shape) {
+  if (!shape?.$ref) return shape;
+  const name = shape.$ref.split("/").at(-1);
+  return resolveSchema(spec.components.schemas[name]);
+}
+
+function responseShapes(shape) {
+  const resolved = resolveSchema(shape);
+  if (resolved.oneOf) return resolved.oneOf.flatMap(responseShapes);
+  if (resolved.allOf) return resolved.allOf.flatMap(responseShapes);
+  return [resolved];
+}
+
+function requiredFields(shape) {
+  return resolveSchema(shape).required ?? [];
+}
+
+function hasProperty(shape, name) {
+  return Object.hasOwn(resolveSchema(shape).properties ?? {}, name);
+}
+
+function operationParameter(operation, name) {
+  for (const parameter of operation.parameters ?? []) {
+    const resolved = parameter.$ref
+      ? spec.components.parameters[parameter.$ref.split("/").at(-1)]
+      : parameter;
+    if (resolved.name === name) return resolved;
+  }
+  return undefined;
+}
+
 for (const [name, schema] of [
   ["section", "CourseSectionResponse"],
   ["tooLarge", "CourseSectionResponse"],
   ["learningVisit", "LearningVisitRequest"],
+  ["recentCourses", "RecentCourses"],
+  ["recentBrowsing", "RecentBrowsingPage"],
   ["courseWithZero", "CourseDiscoveryItem"],
   ["courseUnknown", "CourseDiscoveryItem"],
   ["feedback", "SubmitFeedbackRequest"],
@@ -73,6 +114,31 @@ for (const [name, schema] of [
     `${name} does not match ${schema}`,
   );
 }
+
+assert.equal(spec.paths["/me/learning-records"], undefined);
+assert.equal(spec.components.schemas.PersonalLearningRecords, undefined);
+const recentCourses = spec.paths["/me/recent-courses"].get;
+assert.deepEqual(recentCourses.security, [{ session: [] }]);
+assert.equal(
+  recentCourses.responses[200].content["application/json"].schema.$ref,
+  "#/components/schemas/RecentCourses",
+);
+const recentBrowsing = spec.paths["/me/recent-browsing"].get;
+assert.deepEqual(recentBrowsing.security, [{ session: [] }]);
+assert.equal(
+  recentBrowsing.responses[200].content["application/json"].schema.$ref,
+  "#/components/schemas/RecentBrowsingPage",
+);
+assert.equal(operationParameter(recentBrowsing, "cursor").schema.maxLength, 512);
+assert.equal(operationParameter(recentBrowsing, "limit").name, "limit");
+assert.deepEqual(spec.components.schemas.BrowsePeriod.enum, ["TODAY", "YESTERDAY", "LAST_WEEK"]);
+assert.ok(
+  !matches(spec.components.schemas.RecentBrowsingPage, {
+    ...named.recentBrowsing,
+    items: [{ ...named.recentBrowsing.items[0], period: "OLDER" }],
+  }),
+);
+assert.ok(spec.components.schemas.RecentCourses.properties.items.maxItems === 4);
 
 for (const [name, fields] of [
   ["adminLearningStatistics", ["courseVisits", "sectionVisits", "materialVisits"]],
@@ -94,7 +160,13 @@ assert.ok(
   named.adminLearningStatistics.daily.reduce((sum, day) => sum + day.activeStudents, 0) >
     named.adminLearningStatistics.activeStudents,
 );
-assert.equal(named.adminModelDailyUsage.tokensOut, null);
+assert.equal(named.adminModelDailyUsage.unknownUsage, 1);
+assert.equal(named.adminModelDailyUsage.tokensIn, 0);
+assert.equal(named.adminModelDailyUsage.tokensOut, 0);
+assert.equal(named.adminModelDailyUsage.totalTokens, 0);
+for (const field of ["tokensIn", "tokensOut", "totalTokens"]) {
+  assert.equal(spec.components.schemas.AdminModelDailyUsage.properties[field].type, "integer");
+}
 for (const path of [
   "/admin/statistics",
   "/admin/statistics/objects",
@@ -187,6 +259,114 @@ for (const { path, redirect } of [boundaries.referenceOpen, boundaries.materialO
 assert.deepEqual(spec.paths["/public/courses"].get.security, []);
 assert.equal(spec.components.parameters.PageSize.schema.maximum, undefined);
 assert.equal(spec.components.parameters.PageItemLimit.schema.maximum, undefined);
+
+const pageFields = ["items", "page", "size", "total", "hasNext"];
+const pageSample = {
+  items: [],
+  page: 1,
+  size: 12,
+  total: 0,
+  hasNext: false,
+  indexVersion: "gtest:2",
+};
+
+for (const path of ["/public/courses", "/courses"]) {
+  const operation = spec.paths[path].get;
+  for (const name of ["page", "size"]) {
+    assert.ok(operationParameter(operation, name), `${path} is missing ${name}`);
+  }
+  assert.equal(
+    operationParameter(operation, "searchId"),
+    undefined,
+    `${path} must not accept a search id`,
+  );
+  const indexVersionHeader = operationParameter(operation, "X-Course-Index-Version");
+  assert.ok(indexVersionHeader, `${path} must accept the index version header`);
+  assert.equal(indexVersionHeader.in, "header");
+  assert.equal(indexVersionHeader.required, undefined);
+  assert.equal(indexVersionHeader.schema.type, "string");
+  assert.equal(
+    operation.responses["410"],
+    undefined,
+    `${path} must not expose a snapshot expiry response`,
+  );
+  assert.ok(operation.responses["500"], `${path} needs an unavailable dependency response`);
+}
+
+const publicCourseSearch = spec.paths["/public/courses"].get;
+assert.ok(operationParameter(publicCourseSearch, "cursor"));
+assert.ok(operationParameter(publicCourseSearch, "limit"));
+const publicPageShapes = responseShapes(
+  publicCourseSearch.responses["200"].content["application/json"].schema,
+);
+assert.equal(publicPageShapes.length, 2, "public search must publish both response shapes");
+const publicKeywordPage = publicPageShapes.find((shape) =>
+  pageFields.every((name) => requiredFields(shape).includes(name)),
+);
+assert.ok(publicKeywordPage, "public keyword search must publish a numeric page");
+assert.ok(
+  pageFields.every((name) => hasProperty(publicKeywordPage, name)),
+  "public keyword search must publish page, size, total and hasNext",
+);
+assert.equal(hasProperty(publicKeywordPage, "searchId"), false);
+assert.ok(
+  requiredFields(publicKeywordPage).includes("indexVersion"),
+  "public keyword paging must publish the index version",
+);
+assert.equal(
+  resolveSchema(publicKeywordPage.properties.total).maximum,
+  100,
+  "public keyword total must cap the pageable ranking at 100",
+);
+assert.ok(matches(publicKeywordPage, pageSample));
+assert.ok(!matches(publicKeywordPage, { ...pageSample, total: 101 }));
+const publicDirectoryPage = publicPageShapes.find((shape) => shape !== publicKeywordPage);
+assert.ok(publicDirectoryPage, "public directory search must keep the cursor page");
+assert.ok(hasProperty(publicDirectoryPage, "nextCursor"));
+assert.ok(matches(publicDirectoryPage, { items: [], nextCursor: "12" }));
+assert.ok(matches(publicDirectoryPage, { items: [] }));
+
+const sessionCourseSearch = spec.paths["/courses"].get;
+const sessionPageShapes = responseShapes(
+  sessionCourseSearch.responses["200"].content["application/json"].schema,
+);
+assert.equal(sessionPageShapes.length, 1, "session search must publish one page envelope");
+const sessionPage = sessionPageShapes[0];
+assert.ok(
+  pageFields.every((name) => requiredFields(sessionPage).includes(name)),
+  "signed-in search must require page, size, total and hasNext",
+);
+assert.ok(pageFields.every((name) => hasProperty(sessionPage, name)));
+assert.equal(hasProperty(sessionPage, "searchId"), false);
+assert.equal(requiredFields(sessionPage).includes("indexVersion"), false);
+assert.ok(hasProperty(sessionPage, "indexVersion"));
+assert.equal(
+  resolveSchema(sessionPage.properties.total).maximum,
+  undefined,
+  "the signed-in envelope total must not cap blank-keyword directories at 100",
+);
+assert.match(
+  resolveSchema(sessionPage.properties.total).description,
+  /at most 100/u,
+  "signed-in keyword total must document the 100 course ranking limit",
+);
+assert.ok(matches(sessionPage, pageSample));
+for (const shape of [publicKeywordPage, sessionPage]) {
+  assert.ok(hasProperty(shape, "pageResetReason"));
+  assert.equal(requiredFields(shape).includes("pageResetReason"), false);
+  for (const reason of ["MISSING_INDEX_VERSION", "INDEX_VERSION_CHANGED"]) {
+    assert.ok(matches(shape, { ...pageSample, pageResetReason: reason }));
+  }
+  assert.ok(!matches(shape, { ...pageSample, pageResetReason: "CACHE_MISS" }));
+}
+assert.equal(hasProperty(publicDirectoryPage, "pageResetReason"), false);
+const { indexVersion: _keywordVersion, ...directorySample } = pageSample;
+assert.ok(matches(sessionPage, directorySample), "signed-in directory pages omit the version");
+assert.equal(
+  matches(publicKeywordPage, directorySample),
+  false,
+  "public keyword pages require the version",
+);
 
 const run = fixtureApi({ named });
 const key = named.section;

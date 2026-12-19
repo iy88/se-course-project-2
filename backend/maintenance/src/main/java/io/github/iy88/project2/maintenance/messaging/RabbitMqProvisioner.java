@@ -1,5 +1,6 @@
 package io.github.iy88.project2.maintenance.messaging;
 
+import io.github.iy88.project2.account.kernel.IdentityChangeContract;
 import io.github.iy88.project2.maintenance.config.MessagingSettings;
 
 import java.io.IOException;
@@ -84,8 +85,24 @@ public final class RabbitMqProvisioner {
         putQueue("project2.dead.quarantine");
         putQueue("project2.task.account.email-verification");
         bindQueue("project2.task", "project2.task.account.email-verification", "account.email-verification");
+        putQueue("project2.task.material.extract");
+        bindQueue("project2.task", "project2.task.material.extract", "material.extract");
+        putQueue("project2.task.material.cleanup");
+        bindQueue("project2.task", "project2.task.material.cleanup", "material.cleanup");
+        putQueue("project2.task.course.search");
+        bindQueue("project2.task", "project2.task.course.search", "course.search");
+        putQueue("project2.task.qa.index.write");
+        bindQueue("project2.task", "project2.task.qa.index.write", "qa.index.write");
+        putQueue("project2.task.qa.index.cleanup");
+        bindQueue("project2.task", "project2.task.qa.index.cleanup", "qa.index.cleanup");
         putQueue("project2.task.account.avatar-cleanup");
         bindQueue("project2.task", "project2.task.account.avatar-cleanup", "account.avatar-cleanup");
+        putQueue("project2.task.notification.inbox");
+        bindQueue("project2.task", "project2.task.notification.inbox", "notification.inbox");
+        for (IdentityChangeContract.Consumer consumer : IdentityChangeContract.CONSUMERS) {
+            putQueue(consumer.queue());
+            bindQueue("project2.event", consumer.queue(), consumer.routingKey());
+        }
         putPermissions(settings.publisherUsername(), NONE, ALLOWED_EXCHANGES, NONE);
         putPermissions(settings.consumerUsername(), NONE, NONE, ALLOWED_QUEUES);
     }

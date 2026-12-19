@@ -2,11 +2,8 @@ package io.github.iy88.project2.maintenance.database;
 
 import io.github.iy88.project2.maintenance.config.DatabaseSettings;
 
-import java.io.IOException;
-import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Arrays;
 import java.util.List;
@@ -31,9 +28,6 @@ public final class AccountSetup {
      * ordinary table queries. Advisory locks, the ON CONFLICT duplicate-email behavior, invitation
      * expiry/update rules, and the demo manifest remain unchanged.
      */
-    static final String DEMO_ADMIN = "admin@example.test";
-    static final String DEMO_STUDENT = "student@example.test";
-
     private static final SecureRandom RANDOM = new SecureRandom();
     // Demo seeding relies on the database's duplicate-email constraint claim (ON CONFLICT).
     private static final String INSERT = """
@@ -106,25 +100,7 @@ public final class AccountSetup {
                 (ResultSetExtractor<Void>) row -> null, key);
     }
 
-    public static String seedDemo(DatabaseSettings settings, Path envFile) throws IOException {
-        var source = settings.dataSource();
-        var jdbc = new JdbcTemplate(source);
-        var transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
-        try (var manifest = new DemoAccountManifest(envFile)) {
-            Integer count = transactions.execute(status -> {
-                var accounts = new ArrayList<DemoAccountManifest.Credential>();
-                insertDemo(jdbc, accounts, DEMO_STUDENT, "示例学生", "STUDENT", "NONE");
-                insertDemo(jdbc, accounts, DEMO_ADMIN, "示例管理员", "ADMIN", "APPROVED");
-                if (!accounts.isEmpty()) {
-                    manifest.write(accounts);
-                }
-                return accounts.size();
-            });
-            return manifest.complete(count);
-        }
-    }
-
-    private static void insertDemo(JdbcTemplate jdbc, List<DemoAccountManifest.Credential> accounts,
+    static void insertDemo(JdbcTemplate jdbc, List<DemoAccountManifest.Credential> accounts,
             String email, String name, String role, String qualification) {
         var random = new byte[24];
         RANDOM.nextBytes(random);

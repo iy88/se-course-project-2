@@ -10,7 +10,7 @@ public final class PaginationLimits {
 
     private final int maxItems;
 
-    public PaginationLimits(@Value("${PAGINATION_MAX_ITEMS:100}") int maxItems) {
+    public PaginationLimits(@Value("${PAGINATION_MAX_ITEMS}") int maxItems) {
         if (maxItems < 1) {
             throw new IllegalArgumentException("PAGINATION_MAX_ITEMS must be a positive integer.");
         }

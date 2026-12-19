@@ -1,0 +1,133 @@
+import { expect, test } from "@playwright/test";
+import { mockAdminApi } from "./support/admin-api.mjs";
+
+const FEEDBACK_BASE = "/feedback";
+
+async function openFeedback(page) {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.goto(FEEDBACK_BASE);
+  await expect(page.getByRole("heading", { name: "反馈处理", level: 2 })).toBeVisible();
+  const inbox = page.getByRole("table", { name: "反馈处理列表" });
+  await expect(inbox.locator("tbody tr")).toHaveCount(20);
+  return { server, inbox };
+}
+
+function rowWithCell(page, label) {
+  return page
+    .getByRole("table", { name: "反馈处理列表" })
+    .locator("tbody tr")
+    .filter({ has: page.getByRole("cell", { name: label, exact: true }) });
+}
+
+async function openDetail(page, label) {
+  await rowWithCell(page, label).getByRole("button", { name: "查看" }).click();
+  await expect(page.getByRole("heading", { name: "反馈详情", level: 2 })).toBeVisible();
+}
+
+function facts(page) {
+  return page.locator(".detail").first();
+}
+
+test.describe("反馈列表与详情", () => {
+  test("列表分页、筛选后回到第 1 页并可清除", async ({ page }) => {
+    const { inbox } = await openFeedback(page);
+    const navigation = page.getByRole("navigation", { name: "管理功能" });
+    await expect(navigation.getByRole("link", { name: "反馈处理" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(page.getByText(/共 23 条/)).toBeVisible();
+
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(inbox.locator("tbody tr")).toHaveCount(3);
+    await expect(page.getByText(/第 2 \/ 2 页/)).toBeVisible();
+
+    await page.getByLabel("阶段").selectOption("in_progress");
+    await page.getByRole("button", { name: "查询" }).click();
+    await expect(page.getByText(/共 2 条/)).toBeVisible();
+    await expect(page.getByLabel("兜底范围")).toHaveCount(0);
+    await inbox.getByRole("button", { name: "查看" }).first().click();
+    await expect(inbox).toHaveCount(0);
+    await page.reload();
+    await page.getByRole("link", { name: "返回反馈列表" }).click();
+    await expect(page.getByLabel("阶段")).toHaveValue("in_progress");
+    await page.getByRole("button", { name: "清除" }).click();
+    await expect(page.getByText(/共 23 条/)).toBeVisible();
+  });
+
+  test("详情展示目标、证据摘要、处理历史与当前处理人", async ({ page }) => {
+    await openFeedback(page);
+    await openDetail(page, "示例课程 A");
+    const detail = facts(page);
+    await expect(detail).toContainText("示例课程 A");
+    await expect(detail).toContainText("课程信息");
+    await expect(detail).toContainText("待处理");
+    await expect(detail).toContainText("未分派");
+    await expect(detail).toContainText("2 条");
+    await expect(detail).toContainText("课程简介与实际情况不一致");
+    await expect(page.getByText("暂无处理记录。")).toBeVisible();
+  });
+
+  test("分派处理人后刷新列表与详情", async ({ page }) => {
+    await openFeedback(page);
+    await openDetail(page, "示例课程 A");
+
+    await page.getByLabel("分派操作").selectOption("take_over");
+    await page.getByRole("button", { name: "提交分派" }).click();
+    await expect(page.getByText("请填写分派原因。")).toBeVisible();
+
+    await page.getByLabel("分派原因").fill("由管理员处理");
+    await page.getByRole("button", { name: "提交分派" }).click();
+    await expect(page.getByText("已更新处理人。")).toBeVisible();
+    await expect(facts(page)).toContainText("示例管理员（管理员）");
+    await expect(facts(page)).toContainText("处理中");
+    await page.getByRole("link", { name: "返回反馈列表" }).click();
+    await expect(rowWithCell(page, "示例课程 A")).toContainText("处理中");
+  });
+
+  test("记录结论后进入已回复并刷新列表", async ({ page }) => {
+    await openFeedback(page);
+    await openDetail(page, "示例资料：讲义.pdf");
+    await page.getByLabel("结论结果").fill("已核对并修正引用");
+    await page.getByLabel("结论依据").fill("依据正文与资料第 3 页");
+    await page.getByLabel("需要修订").check();
+    await page.getByRole("button", { name: "提交结论" }).click();
+    await expect(page.getByText("已记录结论。")).toBeVisible();
+    await expect(page.locator(".detail").filter({ hasText: "结论结果" })).toContainText(
+      "已核对并修正引用",
+    );
+    await expect(facts(page)).toContainText("已回复");
+    await expect(page.getByText("该反馈已回复，提交人提出异议后可再次处理。")).toBeVisible();
+    await page.getByRole("link", { name: "返回反馈列表" }).click();
+    await expect(page.getByText(/共 22 条/)).toBeVisible();
+  });
+
+  test("查看异议并给出重新处理入口", async ({ page }) => {
+    await openFeedback(page);
+    await openDetail(page, "示例课程 A · 第 2 章 · 第 1 节");
+    await expect(facts(page)).toContainText("需要课程负责人复核");
+    await page.getByRole("button", { name: "查看异议（1）" }).click();
+    await expect(page.getByText("证据与正文不一致")).toBeVisible();
+    await expect(
+      page.getByText("异议已重新开启处理，可以重新记录结论或调整处理人。"),
+    ).toBeVisible();
+
+    await page.getByRole("link", { name: "返回反馈列表" }).click();
+    await openDetail(page, "示例课程 A");
+    await page.getByRole("button", { name: "查看异议（0）" }).click();
+    await expect(page.getByText("该反馈暂无异议。")).toBeVisible();
+  });
+});
+
+test("普通待办同时展示兜底原因和待转派标记", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  const item = server.state.feedback[0];
+  item.transferReason = "暂无合格维护人";
+  item.updatedAt = "2026-12-05T02:00:00Z";
+  await page.goto(FEEDBACK_BASE);
+  await expect(page.getByLabel("阶段")).toBeVisible();
+  await expect(rowWithCell(page, item.targetLabel)).toContainText("暂无合格维护人");
+  await expect(rowWithCell(page, "示例课程 A · 第 2 章 · 第 1 节")).toContainText("待转派");
+});

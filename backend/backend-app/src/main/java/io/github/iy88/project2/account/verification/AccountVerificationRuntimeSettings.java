@@ -1,9 +1,7 @@
 package io.github.iy88.project2.account.verification;
 
 import java.time.Duration;
-import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.PropertyResolver;
-import org.springframework.core.env.PropertySourcesPropertyResolver;
 
 /** Tunable background-mail batch, consumer, publish, and cleanup resources. */
 public record AccountVerificationRuntimeSettings(int publishBatch, int consumerConcurrency, int consumerPrefetch,
@@ -17,28 +15,25 @@ public record AccountVerificationRuntimeSettings(int publishBatch, int consumerC
         requireRange("ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS", cleanupIntervalMs, 3_600_000);
     }
 
-    public static AccountVerificationRuntimeSettings defaults() {
-        return from(new PropertySourcesPropertyResolver(new MutablePropertySources()));
-    }
 
     public static AccountVerificationRuntimeSettings from(PropertyResolver environment) {
         return new AccountVerificationRuntimeSettings(
-                integer(environment, "ACCOUNT_MQ_PUBLISH_BATCH", 10),
-                integer(environment, "ACCOUNT_MQ_CONSUMER_CONCURRENCY", 2),
-                integer(environment, "ACCOUNT_MQ_CONSUMER_PREFETCH", 2),
-                integer(environment, "ACCOUNT_MQ_PUBLISH_CONFIRM_TIMEOUT_MS", 3_000),
-                integer(environment, "ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS", 1_000),
-                integer(environment, "ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS", 60_000));
+                integer(environment, "ACCOUNT_MQ_PUBLISH_BATCH"),
+                integer(environment, "ACCOUNT_MQ_CONSUMER_CONCURRENCY"),
+                integer(environment, "ACCOUNT_MQ_CONSUMER_PREFETCH"),
+                integer(environment, "ACCOUNT_MQ_PUBLISH_CONFIRM_TIMEOUT_MS"),
+                integer(environment, "ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS"),
+                integer(environment, "ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS"));
     }
 
     public Duration publishConfirmTimeout() {
         return Duration.ofMillis(publishConfirmTimeoutMs);
     }
 
-    private static int integer(PropertyResolver environment, String key, int fallback) {
+    private static int integer(PropertyResolver environment, String key) {
         String value = environment.getProperty(key);
         if (value == null || value.isBlank()) {
-            return fallback;
+            throw new IllegalArgumentException(key + " must be configured");
         }
         try {
             return Integer.parseInt(value);

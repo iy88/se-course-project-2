@@ -15,21 +15,42 @@ import tools.jackson.databind.json.JsonMapper;
 
 public final class ElasticsearchProvisioner {
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final Set<String> CURRENT_INDEX_PRIVILEGES = Set.of(
+            "create_index", "index", "read", "maintenance", "view_index_metadata", "delete", "delete_index");
     private final Settings settings;
+    private final Connector connector;
 
     public ElasticsearchProvisioner(Settings settings) {
+        this(settings, settings.target()::connect);
+    }
+
+    ElasticsearchProvisioner(Settings settings, Connector connector) {
         this.settings = settings;
+        this.connector = connector;
     }
 
     public void initialize(String administrator, String password) throws IOException {
+        provision(administrator, password, true);
+    }
+
+    public void preview(String administrator, String password) throws IOException {
+        provision(administrator, password, false);
+    }
+
+    private void provision(String administrator, String password, boolean applyChanges) throws IOException {
         if (administrator.equals(settings.runtimeUsername())) {
             throw new IllegalArgumentException("Elasticsearch administrator and runtime usernames must differ");
         }
 
         var runtime = new Account(settings.runtimeUsername(), settings.runtimePassword(), roleName(),
-                Set.of("create_index", "index", "read", "maintenance"));
-        try (var admin = settings.target().connect(administrator, password)) {
-            apply(admin, inspect(admin, runtime));
+                CURRENT_INDEX_PRIVILEGES);
+        try (var admin = connector.connect(administrator, password)) {
+            Plan plan = inspect(admin, runtime);
+            if (!applyChanges) {
+                return;
+            }
+            apply(admin, plan);
+            verifyAccount(runtime);
         }
     }
 
@@ -39,7 +60,7 @@ public final class ElasticsearchProvisioner {
 
     private Plan inspect(ElasticsearchRest admin, Account account) throws IOException {
         var role = admin.find(new Request("GET", account.rolePath())).map(body -> body.required(account.roleName()));
-        role.ifPresent(existing -> requireRole(existing, account));
+        role.ifPresent(existing -> requireCurrentRole(existing, account));
         var user = admin.find(new Request("GET", account.userPath())).flatMap(body -> body.optional(account.username()));
         if (user.isPresent()) {
             if (role.isEmpty() || !user.get().path("enabled").asBoolean(false)
@@ -51,44 +72,64 @@ public final class ElasticsearchProvisioner {
         return new Plan(account, role.isEmpty(), user.isEmpty());
     }
 
-    private void requireRole(JsonNode role, Account account) {
+    private void requireCurrentRole(JsonNode role, Account account) {
         JsonNode indices = role.path("indices");
         if (!role.path("cluster").isEmpty()
                 || indices.size() != 1
-                || !matchesIndexGrant(indices.path(0), account)
+                || !matchesIndexGrant(indices.path(0))
                 || List.of("applications", "run_as", "remote_indices", "remote_cluster", "global", "restriction")
                         .stream().anyMatch(field -> !role.path(field).isEmpty())) {
             throw new IllegalStateException("Existing Elasticsearch role does not match the configured Project2 privileges");
         }
+        Set<String> privileges = strings(indices.path(0).path("privileges"));
+        if (!privileges.equals(account.indexPrivileges())) {
+            throw new IllegalStateException(
+                    "Existing Elasticsearch role privileges do not match the configured Project2 privileges");
+        }
     }
 
-    private boolean matchesIndexGrant(JsonNode grant, Account account) {
+    private boolean matchesIndexGrant(JsonNode grant) {
         return strings(grant.path("names")).equals(Set.of(settings.target().prefix() + "*"))
-                && strings(grant.path("privileges")).equals(account.indexPrivileges())
                 && !grant.path("allow_restricted_indices").asBoolean(false)
                 && !grant.hasNonNull("query") && !grant.hasNonNull("field_security");
     }
 
     private void apply(ElasticsearchRest admin, Plan plan) throws IOException {
         Account account = plan.account();
-        if (plan.createRole()) {
+        if (plan.writeRole()) {
             put(admin, account.rolePath(), Map.of("cluster", List.of(), "indices", List.of(
                     Map.of("names", List.of(settings.target().prefix() + "*"), "privileges", account.indexPrivileges()))));
         }
         if (plan.createUser()) {
             put(admin, account.userPath(), Map.of("password", account.password(), "roles", List.of(account.roleName())));
-            verifyLogin(account);
         }
     }
 
     private void verifyLogin(Account account) throws IOException {
-        try (var login = new ElasticsearchRest(settings.target().endpoint(), account.username(),
-                account.password(), settings.target().timeoutMillis())) {
+        try (var login = connector.connect(account.username(), account.password())) {
             var identity = login.send(new Request("GET", "/_security/_authenticate"));
             if (!account.username().equals(identity.path("username").asText())
                     || !strings(identity.path("roles")).equals(Set.of(account.roleName()))
                     || !"native".equals(identity.path("authentication_realm").path("type").asText())) {
                 throw new IllegalStateException("Elasticsearch runtime account authentication did not match");
+            }
+        }
+    }
+
+    private void verifyAccount(Account account) throws IOException {
+        try (var login = connector.connect(account.username(), account.password())) {
+            var identity = login.send(new Request("GET", "/_security/_authenticate"));
+            if (!account.username().equals(identity.path("username").asText())
+                    || !strings(identity.path("roles")).equals(Set.of(account.roleName()))
+                    || !"native".equals(identity.path("authentication_realm").path("type").asText())) {
+                throw new IllegalStateException("Elasticsearch runtime account authentication did not match");
+            }
+            var required = new Request("POST", "/_security/user/_has_privileges");
+            required.setJsonEntity(JSON.writeValueAsString(Map.of("index", List.of(Map.of(
+                    "names", List.of(settings.target().prefix() + "*"),
+                    "privileges", account.indexPrivileges())))));
+            if (!login.send(required).path("has_all_requested").asBoolean(false)) {
+                throw new IllegalStateException("Elasticsearch runtime role lacks required index privileges");
             }
         }
     }
@@ -136,5 +177,10 @@ public final class ElasticsearchProvisioner {
         }
     }
 
-    private record Plan(Account account, boolean createRole, boolean createUser) {}
+    @FunctionalInterface
+    interface Connector {
+        ElasticsearchRest connect(String username, String password);
+    }
+
+    private record Plan(Account account, boolean writeRole, boolean createUser) {}
 }

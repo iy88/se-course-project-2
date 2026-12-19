@@ -24,13 +24,16 @@ final class DemoAccountManifest implements AutoCloseable {
     private Path file;
     private boolean committed;
 
-    DemoAccountManifest(Path envFile) {
-        directory = envFile.toAbsolutePath().normalize().getParent().resolve(".project2");
+    DemoAccountManifest(Path output) {
+        directory = output.toAbsolutePath().normalize();
+        if (directory.getParent() == null) {
+            throw new IllegalArgumentException("Use a dedicated output directory");
+        }
     }
 
     void write(List<Credential> accounts) {
         try {
-            boolean posix = Files.getFileStore(directory.getParent()).supportsFileAttributeView("posix");
+            boolean posix = Files.getFileStore(existingParent()).supportsFileAttributeView("posix");
             prepareDirectory(posix);
             createPrivateFile(posix);
             Files.writeString(file, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(
@@ -39,6 +42,14 @@ final class DemoAccountManifest implements AutoCloseable {
         } catch (IOException failure) {
             throw new UncheckedIOException("Could not write the demo credential manifest", failure);
         }
+    }
+
+    private Path existingParent() {
+        Path parent = directory.getParent();
+        while (parent.getParent() != null && Files.notExists(parent)) {
+            parent = parent.getParent();
+        }
+        return parent;
     }
 
     private void prepareDirectory(boolean posix) throws IOException {

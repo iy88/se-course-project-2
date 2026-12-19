@@ -1,7 +1,52 @@
-// In-memory model of the account and management endpoints this SPA calls. It follows the published
-// contract for A-00, A-02/A-03/A-04, A-08—A-16, A-18 and A-19: entry context with a CSRF token,
-// session recovery, invitations, account listing and status changes, and teacher application
-// decisions. Nothing is persisted; every scenario starts from the same seed.
+// In-memory model of the account and teacher-application endpoints this SPA calls. It follows the
+// published contract for A-00, A-02/A-03/A-04, A-08—A-16, A-18 and A-19: entry context with a
+// CSRF token, session recovery, invitations, account listing, status changes, teacher application
+// decisions and the shared route table. Model usage, feedback and statistics handlers live in their
+// own modules. Nothing is persisted; every scenario starts from the same seed.
+
+import { failure, isFailure, now, ok, paginate, requireAdmin, sessionAccount } from "./http.mjs";
+import {
+  list as listModelCalls,
+  MODEL_CALL_IDS,
+  seedModelCalls,
+  summary as modelUsageSummary,
+} from "./model-usage-api.mjs";
+import {
+  assignment as assignFeedback,
+  acceptance as acceptFeedback,
+  byId as feedbackById,
+  conclusions as concludeFeedback,
+  detail as feedbackDetail,
+  FEEDBACK_IDS,
+  inbox as listFeedbackInbox,
+  seedFeedback,
+} from "./feedback-api.mjs";
+import {
+  MAINTENANCE_IDS,
+  maintenanceDetail,
+  maintenanceHistory,
+  maintainerAction,
+  listMaintenance,
+  seedMaintenance,
+} from "./maintenance-api.mjs";
+import {
+  NOTIFICATION_IDS,
+  TRANSFER_IDS,
+  listNotifications,
+  markRead,
+  seedNotifications,
+  unreadCount,
+} from "./notification-api.mjs";
+import {
+  courseCatalog,
+  courseDetail,
+  feedback as readFeedbackStatistics,
+  learning as readLearningStatistics,
+  materialCatalog,
+  materialDetail,
+  objects as readObjectStatistics,
+  STATISTICS_OBJECT_IDS,
+} from "./statistics-api.mjs";
 
 export const MOCK_ENTRY_TOKEN = "admin-entry-token";
 export const MOCK_PASSWORD = "mock-pass-1234";
@@ -29,18 +74,6 @@ const ACCOUNT_IDS = {
   pendingApplication: PENDING_APPLICATION_ID,
   decidedApplication: DECIDED_APPLICATION_ID,
 };
-
-function now() {
-  return "2026-12-07T02:00:00Z";
-}
-
-function ok(status, body, headers) {
-  return { status, json: body, headers };
-}
-
-function failure(status, code, message, extra = {}, headers = {}) {
-  return { status, json: { code, message, ...extra }, headers };
-}
 
 function rateLimited(code, message, seconds) {
   return failure(429, code, message, {}, { "Retry-After": String(seconds) });
@@ -217,13 +250,6 @@ function sortAccounts(rows, sort) {
   });
 }
 
-function paginate(rows, query) {
-  const page = Math.max(1, Number(query.page ?? 1));
-  const size = Math.max(1, Number(query.size ?? 20));
-  const start = (page - 1) * size;
-  return { items: rows.slice(start, start + size), page, size, total: rows.length };
-}
-
 function matchesText(account, text) {
   const needle = text.toLowerCase();
   return (
@@ -277,22 +303,6 @@ function accountById(state, accountId) {
 
 function accountByEmail(state, email) {
   return state.accounts.find((account) => account.email === email);
-}
-
-function sessionAccount(state) {
-  return state.session ? accountById(state, state.session.accountId) : undefined;
-}
-
-/** Returns the signed-in administrator, or the contract failure that refuses the request. */
-function requireAdmin(state) {
-  const account = sessionAccount(state);
-  if (!account) return failure(401, "AUTHENTICATION_REQUIRED", "需要登录。");
-  if (account.role !== "ADMIN") return failure(403, "FORBIDDEN", "当前身份没有该操作权限。");
-  return account;
-}
-
-function isFailure(value) {
-  return typeof value.status === "number" && value.json !== undefined;
 }
 
 function nextIssuedAt(state) {
@@ -598,12 +608,38 @@ const routes = [
   ["GET", /^\/admin\/teacher-applications$/, listApplications],
   ["GET", /^\/admin\/teacher-applications\/([0-9a-f-]+)$/, applicationDetail],
   ["POST", /^\/admin\/teacher-applications\/([0-9a-f-]+)\/(approve|reject)$/, decide],
+  ["GET", /^\/admin\/llm-calls\/summary$/, modelUsageSummary],
+  ["GET", /^\/admin\/llm-calls$/, listModelCalls],
+  ["GET", /^\/admin\/statistics$/, readLearningStatistics],
+  ["GET", /^\/admin\/statistics\/feedback$/, readFeedbackStatistics],
+  ["GET", /^\/admin\/statistics\/objects$/, readObjectStatistics],
+  ["GET", /^\/courses$/, courseCatalog],
+  ["GET", /^\/courses\/([0-9a-f-]+)$/, courseDetail],
+  ["GET", /^\/materials\/management$/, materialCatalog],
+  ["GET", /^\/materials\/([0-9a-f-]+)\/management$/, materialDetail],
+  ["GET", /^\/feedback-inbox$/, listFeedbackInbox],
+  ["GET", /^\/feedbacks\/([0-9a-f-]+)$/, feedbackDetail],
+  ["POST", /^\/feedbacks\/([0-9a-f-]+)\/acceptance$/, acceptFeedback],
+  ["POST", /^\/feedbacks\/([0-9a-f-]+)\/assignment$/, assignFeedback],
+  ["POST", /^\/feedbacks\/([0-9a-f-]+)\/conclusions$/, concludeFeedback],
+  ["GET", /^\/notifications$/, listNotifications],
+  ["GET", /^\/notifications\/unread-count$/, unreadCount],
+  ["POST", /^\/notifications\/([0-9a-f-]+)\/read$/, markRead],
+  ["GET", /^\/maintenance-items$/, listMaintenance],
+  ["GET", /^\/maintenance-items\/([0-9a-f-]+)$/, maintenanceDetail],
+  ["POST", /^\/maintenance-items\/([0-9a-f-]+)\/actions$/, maintainerAction],
+  ["GET", /^\/maintenance-items\/([0-9a-f-]+)\/history$/, maintenanceHistory],
 ];
 
 function dispatch(state, request) {
-  const injected = takeFailure(state, "admin");
-  const isAdminRoute = request.path.startsWith("/admin/");
-  if (isAdminRoute && injected) return injectedResponse(injected);
+  const isManagementRoute =
+    request.path.startsWith("/admin/") ||
+    request.path.startsWith("/feedback") ||
+    request.path.startsWith("/maintenance");
+  // Only a management request may consume an injected management failure; the session probe that
+  // guards the page must not clear it before the page's own request arrives.
+  const injected = isManagementRoute ? takeFailure(state, "admin") : undefined;
+  if (injected) return injectedResponse(injected);
   for (const [method, pattern, handler] of routes) {
     if (method !== request.method) continue;
     const match = pattern.exec(request.path);
@@ -617,10 +653,24 @@ function dispatch(state, request) {
  * and through the API for the behaviour under test.
  */
 export function createAdminServer() {
+  const accounts = seedAccounts();
+  const admin = accounts.find((account) => account.role === "ADMIN");
+  const maintenance = seedMaintenance(accounts, admin);
   const state = {
-    accounts: seedAccounts(),
+    accounts,
     applications: seedApplications(),
     invitations: seedInvitations(),
+    modelCalls: seedModelCalls(),
+    feedback: seedFeedback(accounts),
+    notifications: seedNotifications(),
+    notificationRequests: [],
+    notificationReadCalls: [],
+    maintenance: maintenance.items,
+    maintenanceEvents: maintenance.events,
+    maintenanceListRequests: [],
+    maintenanceActionCalls: [],
+    // Each statistics read appends its filters, so a spec can assert what the page requested.
+    statisticsRequests: [],
     session: null,
     issuedAt: null,
     failure: undefined,
@@ -630,6 +680,12 @@ export function createAdminServer() {
   return {
     state,
     accountIds: ACCOUNT_IDS,
+    modelCallIds: MODEL_CALL_IDS,
+    feedbackIds: FEEDBACK_IDS,
+    notificationIds: NOTIFICATION_IDS,
+    transferIds: TRANSFER_IDS,
+    maintenanceIds: MAINTENANCE_IDS,
+    statisticsObjectIds: STATISTICS_OBJECT_IDS,
     /** Signs a seeded account in on the server without going through the form. */
     signInAs(role) {
       const account = state.accounts.find(
@@ -656,6 +712,14 @@ export function createAdminServer() {
       const application = state.applications.find((row) => row.applicationId === applicationId);
       application.revision += 1;
       return application.revision;
+    },
+    bumpFeedbackRevision(feedbackId) {
+      const entry = feedbackById(state.feedback, feedbackId);
+      entry.revision += 1;
+      return entry.revision;
+    },
+    removeFeedback(feedbackId) {
+      state.feedback = state.feedback.filter((entry) => entry.feedbackId !== feedbackId);
     },
     currentIssuedAt() {
       return state.issuedAt;

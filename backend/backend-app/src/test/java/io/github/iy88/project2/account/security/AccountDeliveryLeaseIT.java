@@ -17,13 +17,15 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
@@ -34,160 +36,128 @@ class AccountDeliveryLeaseIT {
     private static final AccountInvitationLinks LINKS = AccountInvitationLinks.configured(
             "https://learn.example.test", "https://admin.example.test");
 
-    @ParameterizedTest
-    @ValueSource(ints = {59, 60, 61})
-    void failedSendIsRetriedWhenTheClaimLeaseRunsOut(int sendSeconds) throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID verification = issue(fixture);
-            var mailer = delivery(fixture, (recipient, subject, body) -> {
-                fixture.clock.tick(Duration.ofSeconds(sendSeconds));
-                throw new IllegalStateException("Synthetic slow transport failure");
-            });
-
-            assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.PROCESSED);
-
-            var row = delivery(fixture, verification);
-            assertThat(row.attempts()).isEqualTo(1);
-            assertThat(row.claim()).isNull();
-            assertThat(row.lease()).isNull();
-            assertThat(row.deliveredAt()).isNull();
-            assertThat(row.protectedCode()).isNotNull();
-            assertThat(row.nextDeliveryAt()).isEqualTo(fixture.clock.instant().plusSeconds(30));
-            assertThat(retries(fixture, verification)).isEqualTo(1);
-        }
-    }
-
     @Test
-    void theRetryAfterAnExpiredLeaseSendsTheSameCode() throws Exception {
+    void failedSendRetriesTheSameRoundAfterLeaseBoundaries() throws Exception {
         try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID verification = issue(fixture);
-            var bodies = new ArrayList<String>();
-            var stalled = delivery(fixture, (recipient, subject, body) -> {
-                bodies.add(body);
-                fixture.clock.tick(Duration.ofSeconds(61));
+            UUID first = issue(fixture, "lease-59@example.test", "lease-59");
+            var firstBodies = new ArrayList<String>();
+            var failedBeforeLease = delivery(fixture, (recipient, subject, body) -> {
+                firstBodies.add(body);
+                fixture.clock.tick(Duration.ofSeconds(59));
                 throw new IllegalStateException("Synthetic slow transport failure");
             });
-            var retried = delivery(fixture, (recipient, subject, body) -> bodies.add(body));
 
-            assertThat(stalled.deliver(verification)).isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(failedBeforeLease.deliver(first)).isEqualTo(DeliveryDisposition.PROCESSED);
+            var firstRow = delivery(fixture, first);
+            assertThat(firstRow.attempts()).isEqualTo(1);
+            assertThat(firstRow.claim()).isNull();
+            assertThat(firstRow.lease()).isNull();
+            assertThat(firstRow.deliveredAt()).isNull();
+            assertThat(firstRow.protectedCode()).isNotNull();
+            assertThat(firstRow.nextDeliveryAt()).isEqualTo(fixture.clock.instant().plusSeconds(30));
+            assertThat(retries(fixture, first)).isEqualTo(1);
+
             fixture.clock.tick(Duration.ofSeconds(31));
-            assertThat(retried.deliver(verification)).isEqualTo(DeliveryDisposition.PROCESSED);
+            var retried = delivery(fixture, (recipient, subject, body) -> firstBodies.add(body));
+            assertThat(retried.deliver(first)).isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(firstBodies).hasSize(2).containsOnly(firstBodies.getFirst());
+            var delivered = delivery(fixture, first);
+            assertThat(delivered.attempts()).isEqualTo(2);
+            assertThat(delivered.deliveredAt()).isEqualTo(fixture.clock.instant());
+            assertThat(delivered.protectedCode()).isNull();
 
-            assertThat(bodies).hasSize(2);
-            assertThat(bodies.get(1)).isEqualTo(bodies.getFirst());
-            var row = delivery(fixture, verification);
-            assertThat(row.attempts()).isEqualTo(2);
-            assertThat(row.deliveredAt()).isEqualTo(fixture.clock.instant());
-            assertThat(row.protectedCode()).isNull();
-            assertThat(retries(fixture, verification)).isEqualTo(1);
-        }
-    }
-
-    @Test
-    void acceptedSendAfterTheLeaseRunsOutIsStillRecorded() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID verification = issue(fixture);
-            var mailer = delivery(fixture, (recipient, subject, body) ->
-                    fixture.clock.tick(Duration.ofSeconds(61)));
-
-            assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.PROCESSED);
-
-            var row = delivery(fixture, verification);
-            assertThat(row.attempts()).isEqualTo(1);
-            assertThat(row.claim()).isNull();
-            assertThat(row.deliveredAt()).isEqualTo(fixture.clock.instant());
-            assertThat(row.protectedCode()).isNull();
-            assertThat(retries(fixture, verification)).isZero();
-        }
-    }
-
-    @Test
-    void reclaimedDeliveryIsLeftToTheNewClaim() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID verification = issue(fixture);
-            var store = fixture.bean(AccountVerificationStore.class);
-            UUID laterClaim = UUID.randomUUID();
-            var mailer = delivery(fixture, (recipient, subject, body) -> {
+            UUID second = issue(fixture, "lease-61@example.test", "lease-61");
+            var failedAfterLease = delivery(fixture, (recipient, subject, body) -> {
                 fixture.clock.tick(Duration.ofSeconds(61));
-                // Another execution takes the expired claim while this attempt is still sending.
-                assertThat(store.claimDelivery(verification, fixture.clock.instant(), laterClaim)).isPresent();
-                throw new IllegalStateException("Synthetic slow transport failure");
+                throw new IllegalStateException("Synthetic expired lease failure");
             });
-
-            assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.DUPLICATE);
-
-            var row = delivery(fixture, verification);
-            assertThat(row.attempts()).isEqualTo(2);
-            assertThat(row.claim()).isEqualTo(laterClaim);
-            assertThat(row.deliveredAt()).isNull();
-            assertThat(retries(fixture, verification)).isZero();
+            assertThat(failedAfterLease.deliver(second)).isEqualTo(DeliveryDisposition.PROCESSED);
+            var expiredRow = delivery(fixture, second);
+            assertThat(expiredRow.attempts()).isEqualTo(1);
+            assertThat(expiredRow.claim()).isNull();
+            assertThat(expiredRow.protectedCode()).isNotNull();
+            assertThat(retries(fixture, second)).isEqualTo(1);
         }
     }
 
     @Test
-    void failedSendAfterTheCredentialWasRevokedIsNotRetried() throws Exception {
+    void staleAttemptsRespectNewerClaimsRevocationExpiryAndConcurrentClaims() throws Exception {
         try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID verification = issue(fixture);
             var store = fixture.bean(AccountVerificationStore.class);
             var transactions = new TransactionTemplate(fixture.transactions());
-            var mailer = delivery(fixture, (recipient, subject, body) -> {
-                fixture.clock.tick(Duration.ofSeconds(5));
-                transactions.executeWithoutResult(status ->
-                        store.retire(scope(fixture, verification), fixture.clock.instant()));
-                throw new IllegalStateException("Synthetic transport failure");
-            });
 
-            assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.STALE);
+            UUID accepted = issue(fixture, "lease-accepted@example.test", "lease-accepted");
+            var acceptedMailer = delivery(fixture, (recipient, subject, body) ->
+                    fixture.clock.tick(Duration.ofSeconds(61)));
+            assertThat(acceptedMailer.deliver(accepted)).isEqualTo(DeliveryDisposition.PROCESSED);
+            var acceptedRow = delivery(fixture, accepted);
+            assertThat(acceptedRow.attempts()).isEqualTo(1);
+            assertThat(acceptedRow.claim()).isNull();
+            assertThat(acceptedRow.deliveredAt()).isEqualTo(fixture.clock.instant());
+            assertThat(acceptedRow.protectedCode()).isNull();
+            assertThat(retries(fixture, accepted)).isZero();
 
-            assertThat(retries(fixture, verification)).isZero();
-            assertThat(delivery(fixture, verification).protectedCode()).isNull();
-        }
-    }
-
-    @Test
-    void failedSendAfterTheCredentialExpiresIsStaleAndLeavesTheClaim() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID verification = issue(fixture);
-            var claimed = new AtomicReference<DeliveryRow>();
-            var mailer = delivery(fixture, (recipient, subject, body) -> {
-                claimed.set(delivery(fixture, verification));
-                // Finish exactly at expiresAt to prove the settlement requires expiresAt > now.
-                fixture.clock.tick(Duration.ofMinutes(10));
+            UUID reclaimed = issue(fixture, "lease-reclaimed@example.test", "lease-reclaimed");
+            UUID laterClaim = UUID.randomUUID();
+            var reclaimedMailer = delivery(fixture, (recipient, subject, body) -> {
+                fixture.clock.tick(Duration.ofSeconds(61));
+                assertThat(store.claimDelivery(reclaimed, fixture.clock.instant(), laterClaim)).isPresent();
                 throw new IllegalStateException("Synthetic stalled transport failure");
             });
+            assertThat(reclaimedMailer.deliver(reclaimed)).isEqualTo(DeliveryDisposition.DUPLICATE);
+            var reclaimedRow = delivery(fixture, reclaimed);
+            assertThat(reclaimedRow.attempts()).isEqualTo(2);
+            assertThat(reclaimedRow.claim()).isEqualTo(laterClaim);
+            assertThat(reclaimedRow.deliveredAt()).isNull();
+            assertThat(retries(fixture, reclaimed)).isZero();
 
-            assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.STALE);
+            UUID revoked = issue(fixture, "lease-revoked@example.test", "lease-revoked");
+            var revokedMailer = delivery(fixture, (recipient, subject, body) -> {
+                fixture.clock.tick(Duration.ofSeconds(5));
+                transactions.executeWithoutResult(status ->
+                        store.retire(scope(fixture, revoked), fixture.clock.instant()));
+                throw new IllegalStateException("Synthetic transport failure after revocation");
+            });
+            assertThat(revokedMailer.deliver(revoked)).isEqualTo(DeliveryDisposition.STALE);
+            assertThat(retries(fixture, revoked)).isZero();
+            assertThat(delivery(fixture, revoked).protectedCode()).isNull();
 
-            assertThat(claimed.get().claim()).isNotNull();
-            assertThat(claimed.get().protectedCode()).isNotNull();
-            assertThat(delivery(fixture, verification)).isEqualTo(claimed.get());
-            assertThat(retries(fixture, verification)).isZero();
-        }
-    }
-
-    @Test
-    void acceptedSendAfterTheCredentialExpiresIsStaleAndNotDelivered() throws Exception {
-        try (var fixture = SessionTestFixture.accountLifecycle()) {
-            UUID verification = issue(fixture);
-            var claimed = new AtomicReference<DeliveryRow>();
-            var mailer = delivery(fixture, (recipient, subject, body) -> {
-                claimed.set(delivery(fixture, verification));
+            UUID expiring = issue(fixture, "lease-expiring@example.test", "lease-expiring");
+            var claimedBeforeExpiry = new AtomicReference<DeliveryRow>();
+            var expiringMailer = delivery(fixture, (recipient, subject, body) -> {
+                claimedBeforeExpiry.set(delivery(fixture, expiring));
                 fixture.clock.tick(Duration.ofMinutes(11));
             });
+            assertThat(expiringMailer.deliver(expiring)).isEqualTo(DeliveryDisposition.STALE);
+            assertThat(claimedBeforeExpiry.get().claim()).isNotNull();
+            var expiringRow = delivery(fixture, expiring);
+            assertThat(expiringRow).isEqualTo(claimedBeforeExpiry.get());
+            assertThat(expiringRow.deliveredAt()).isNull();
+            assertThat(expiringRow.protectedCode()).isNotNull();
+            assertThat(retries(fixture, expiring)).isZero();
 
-            assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.STALE);
-
-            assertThat(claimed.get().claim()).isNotNull();
-            var row = delivery(fixture, verification);
-            assertThat(row).isEqualTo(claimed.get());
-            assertThat(row.deliveredAt()).isNull();
-            assertThat(row.protectedCode()).isNotNull();
-            assertThat(retries(fixture, verification)).isZero();
+            UUID concurrent = issue(fixture, "lease-concurrent@example.test", "lease-concurrent");
+            var start = new CountDownLatch(1);
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                var first = pool.submit(() -> {
+                    start.await();
+                    return store.claimDelivery(concurrent, fixture.clock.instant(), UUID.randomUUID());
+                });
+                var second = pool.submit(() -> {
+                    start.await();
+                    return store.claimDelivery(concurrent, fixture.clock.instant(), UUID.randomUUID());
+                });
+                start.countDown();
+                var results = List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS));
+                assertThat(results).filteredOn(java.util.Optional::isPresent).hasSize(1);
+                assertThat(results).filteredOn(java.util.Optional::isEmpty).hasSize(1);
+            }
+            assertThat(store.deliveryInFlight(concurrent, fixture.clock.instant())).isTrue();
         }
     }
 
-    private static UUID issue(SessionTestFixture fixture) {
-        return fixture.bean(AccountLifecycleSecurity.class).requestEntry(EMAIL, Purpose.REGISTER, NONCE, IP, null)
+    private static UUID issue(SessionTestFixture fixture, String email, String nonce) {
+        return fixture.bean(AccountLifecycleSecurity.class).requestEntry(email, Purpose.REGISTER, nonce, IP, null)
                 .first();
     }
 

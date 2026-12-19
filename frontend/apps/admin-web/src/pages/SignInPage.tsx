@@ -38,6 +38,22 @@ function useRestoreNavigation() {
       case "invite-teacher":
         await navigate({ to: "/invite-teacher", search: target.search });
         return;
+      case "courses":
+        await navigate({ to: "/courses", search: target.search });
+        return;
+      case "feedback-detail":
+        await navigate({
+          to: "/feedback/$feedbackId",
+          params: { feedbackId: target.feedbackId },
+        });
+        return;
+      case "maintenance-detail":
+        await navigate({
+          to: "/maintenance/$itemId",
+          params: { itemId: target.itemId },
+          search: target.transferId === undefined ? {} : { transferId: target.transferId },
+        });
+        return;
       default:
         await navigate({ to: "/accounts", search: target.search });
     }

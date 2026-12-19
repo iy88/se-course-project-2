@@ -189,7 +189,7 @@
       ]
     },
     "adminModelDailyUsage": {
-      "bucketFrom": "2026-12-05T12:00:00Z",
+      "bucketFrom": "2026-12-05T16:00:00Z",
       "bucketTo": "2026-12-06T00:00:00Z",
       "prepared": 0,
       "calls": 1,
@@ -198,9 +198,9 @@
       "unknown": 0,
       "retried": 0,
       "unknownUsage": 1,
-      "tokensIn": null,
-      "tokensOut": null,
-      "totalTokens": null
+      "tokensIn": 0,
+      "tokensOut": 0,
+      "totalTokens": 0
     },
     "publicTagRename": {
       "proposedName": "机器学习基础",
@@ -239,14 +239,15 @@
         {
           "referenceId": "00000000-0000-4000-8000-000000000006",
           "logicalFileId": "00000000-0000-4000-8000-000000000005",
-          "displayMode": "PDF"
+          "displayMode": "PDF",
+          "materialName": "示例资料"
         }
       ],
-      "prefetchBytes": 220
+      "prefetchBytes": 250
     },
     "tooLarge": {
       "prefetchOutcome": "TOO_LARGE",
-      "requiredBytes": 220,
+      "requiredBytes": 250,
       "contentId": "00000000-0000-4000-8000-000000000002"
     },
     "learningVisit": {
@@ -254,6 +255,53 @@
       "courseId": "00000000-0000-4000-8000-000000000001",
       "contentId": "00000000-0000-4000-8000-000000000002",
       "sectionId": "00000000-0000-4000-8000-000000000003"
+    },
+    "recentCourses": {
+      "items": [
+        {
+          "courseId": "00000000-0000-4000-8000-000000000001",
+          "title": "课程",
+          "cover": "/api/v1/public/course-covers/00000000-0000-4000-8000-000000000001",
+          "visitedAt": "2026-12-11T04:25:00Z",
+          "resumeSection": {
+            "sectionId": "00000000-0000-4000-8000-000000000003",
+            "title": "第一节",
+            "visitedAt": "2026-12-11T04:20:00Z"
+          },
+          "visitedSectionIds": [
+            "00000000-0000-4000-8000-000000000003"
+          ]
+        }
+      ]
+    },
+    "recentBrowsing": {
+      "asOf": "2026-12-11T04:25:00Z",
+      "items": [
+        {
+          "date": "2026-12-11",
+          "period": "TODAY",
+          "items": [
+            {
+              "itemType": "COURSE",
+              "courseId": "00000000-0000-4000-8000-000000000001",
+              "title": "课程",
+              "cover": "/api/v1/public/course-covers/00000000-0000-4000-8000-000000000001",
+              "visitedAt": "2026-12-11T04:25:00Z",
+              "section": {
+                "sectionId": "00000000-0000-4000-8000-000000000003",
+                "title": "第一节",
+                "visitedAt": "2026-12-11T04:20:00Z"
+              },
+              "material": {
+                "materialId": "00000000-0000-4000-8000-000000000004",
+                "title": "讲义.pdf",
+                "visitedAt": "2026-12-11T04:22:00Z"
+              }
+            }
+          ]
+        }
+      ],
+      "nextCursor": null
     },
     "courseWithZero": {
       "courseId": "00000000-0000-4000-8000-000000000001",
@@ -415,6 +463,7 @@
         "response": {
           "requestId": "00000000-0000-4000-8000-000000000011",
           "courseId": "00000000-0000-4000-8000-000000000011",
+          "courseName": "示例课程",
           "type": "FIRST_PUBLISH",
           "status": "OPEN",
           "targetRevision": 0,
@@ -435,6 +484,7 @@
         "response": {
           "requestId": "00000000-0000-4000-8000-000000000011",
           "courseId": "00000000-0000-4000-8000-000000000011",
+          "courseName": "示例课程",
           "type": "FIRST_PUBLISH",
           "status": "OPEN",
           "targetRevision": 0,
@@ -455,6 +505,7 @@
         "response": {
           "requestId": "00000000-0000-4000-8000-000000000011",
           "courseId": "00000000-0000-4000-8000-000000000011",
+          "courseName": "示例课程",
           "type": "FIRST_PUBLISH",
           "status": "OPEN",
           "targetRevision": 0,
@@ -472,6 +523,7 @@
         "response": {
           "requestId": "00000000-0000-4000-8000-000000000011",
           "courseId": "00000000-0000-4000-8000-000000000011",
+          "courseName": "示例课程",
           "type": "FIRST_PUBLISH",
           "status": "OPEN",
           "targetRevision": 0,
@@ -764,6 +816,7 @@
         "status": 200,
         "response": {
           "courseId": "00000000-0000-4000-8000-000000000011",
+          "contentId": "00000000-0000-4000-8000-000000000011",
           "name": "示例",
           "intro": "示例",
           "draftRevision": 0,
@@ -783,7 +836,9 @@
           "pendingOfflineRequest": {
             "requestId": "00000000-0000-4000-8000-000000000011",
             "submittedAt": "2026-12-11T04:00:00Z"
-          }
+          },
+          "publication": null,
+          "cover": null
         }
       },
       {
@@ -811,8 +866,7 @@
           "extractorVersion": "示例",
           "blockCount": 0,
           "charCount": 0,
-          "blocks": [],
-          "warnings": []
+          "blocks": []
         }
       },
       {
@@ -829,8 +883,7 @@
           "extractorVersion": "示例",
           "blockCount": 0,
           "charCount": 0,
-          "blocks": [],
-          "warnings": []
+          "blocks": []
         }
       },
       {
@@ -944,12 +997,59 @@
       },
       {
         "method": "GET",
-        "path": "/me/learning-records",
+        "path": "/me/recent-courses",
         "status": 200,
         "response": {
-          "courses": [],
-          "uncategorizedMaterials": [],
-          "uncategorizedQuestions": []
+          "items": [
+            {
+              "courseId": "00000000-0000-4000-8000-000000000001",
+              "title": "课程",
+              "cover": "/api/v1/public/course-covers/00000000-0000-4000-8000-000000000001",
+              "visitedAt": "2026-12-11T04:25:00Z",
+              "resumeSection": {
+                "sectionId": "00000000-0000-4000-8000-000000000003",
+                "title": "第一节",
+                "visitedAt": "2026-12-11T04:20:00Z"
+              },
+              "visitedSectionIds": [
+                "00000000-0000-4000-8000-000000000003"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/me/recent-browsing",
+        "status": 200,
+        "response": {
+          "asOf": "2026-12-11T04:25:00Z",
+          "items": [
+            {
+              "date": "2026-12-11",
+              "period": "TODAY",
+              "items": [
+                {
+                  "itemType": "COURSE",
+                  "courseId": "00000000-0000-4000-8000-000000000001",
+                  "title": "课程",
+                  "cover": "/api/v1/public/course-covers/00000000-0000-4000-8000-000000000001",
+                  "visitedAt": "2026-12-11T04:25:00Z",
+                  "section": {
+                    "sectionId": "00000000-0000-4000-8000-000000000003",
+                    "title": "第一节",
+                    "visitedAt": "2026-12-11T04:20:00Z"
+                  },
+                  "material": {
+                    "materialId": "00000000-0000-4000-8000-000000000004",
+                    "title": "讲义.pdf",
+                    "visitedAt": "2026-12-11T04:22:00Z"
+                  }
+                }
+              ]
+            }
+          ],
+          "nextCursor": null
         }
       },
       {
@@ -1241,27 +1341,11 @@
             "name": "示例",
             "intro": "示例",
             "chapters": [],
-            "sections": []
+            "sections": [],
+            "cover": null
           },
-          "bindings": []
-        }
-      },
-      {
-        "method": "GET",
-        "path": "/maintenance-items/{itemId}/assignee/avatar",
-        "status": 200,
-        "response": {
-          "url": "https://example.invalid/object",
-          "expiresAt": "2026-12-11T04:00:00Z"
-        }
-      },
-      {
-        "method": "GET",
-        "path": "/feedbacks/{feedbackId}/assignee/avatar",
-        "status": 200,
-        "response": {
-          "url": "https://example.invalid/object",
-          "expiresAt": "2026-12-11T04:00:00Z"
+          "bindings": [],
+          "taxonomy": null
         }
       },
       {
@@ -1445,7 +1529,8 @@
           "sectionId": "00000000-0000-4000-8000-000000000011",
           "title": "示例",
           "bodyMarkdown": "示例",
-          "references": []
+          "references": [],
+          "prefetchBytes": 220
         }
       },
       {
@@ -1700,6 +1785,7 @@
           "request": {
             "requestId": "00000000-0000-4000-8000-000000000045",
             "courseId": "00000000-0000-4000-8000-000000000046",
+            "courseName": "示例课程",
             "type": "FIRST_PUBLISH",
             "status": "OPEN",
             "targetRevision": 1,
@@ -1714,12 +1800,89 @@
               "name": "示例",
               "intro": "示例",
               "chapters": [],
-              "sections": []
+              "sections": [],
+              "cover": null
             },
             "bindings": []
           },
           "previous": null,
           "taxonomy": null
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/courses/{courseId}/draft/cover-uploads",
+        "status": 201,
+        "request": {
+          "sizeBytes": 1024,
+          "mediaType": "image/png"
+        },
+        "response": {
+          "uploadId": "00000000-0000-4000-8000-000000000011",
+          "mediaType": "image/png",
+          "putUrl": "https://example.invalid/cover",
+          "requiredHeaders": {
+            "Content-Type": "image/png"
+          },
+          "expiresAt": "2026-12-11T04:00:00Z"
+        }
+      },
+      {
+        "method": "PUT",
+        "path": "/courses/{courseId}/draft/cover",
+        "status": 200,
+        "request": {
+          "draftRevision": 0,
+          "uploadId": "00000000-0000-4000-8000-000000000011",
+          "mediaType": "image/png"
+        },
+        "response": {
+          "draftRevision": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/courses/{courseId}/covers/{contentId}",
+        "status": 302,
+        "headers": {
+          "Location": "https://example.invalid/signed-cover",
+          "Cache-Control": "private, no-store"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/public/course-covers/{courseId}",
+        "status": 302,
+        "public": true,
+        "headers": {
+          "Location": "https://example.invalid/signed-cover",
+          "Cache-Control": "public, max-age=60"
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/courses/{courseId}/draft/materials",
+        "status": 201,
+        "request": {
+          "name": "示例资料",
+          "versionNote": "示例",
+          "file": {
+            "fileName": "example.pdf",
+            "mediaType": "application/pdf",
+            "sizeBytes": 12
+          }
+        },
+        "response": {
+          "materialId": "00000000-0000-4000-8000-000000000033",
+          "versionId": "00000000-0000-4000-8000-000000000034",
+          "upload": {
+            "fileId": "00000000-0000-4000-8000-000000000035",
+            "fileName": "example.pdf",
+            "uploadId": "00000000-0000-4000-8000-000000000036",
+            "putUrl": "https://example.invalid/object",
+            "requiredHeaders": {},
+            "expiresAt": "2026-12-11T04:00:00Z"
+          }
         }
       }
     ]

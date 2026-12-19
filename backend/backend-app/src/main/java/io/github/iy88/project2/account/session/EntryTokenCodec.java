@@ -19,18 +19,10 @@ public final class EntryTokenCodec {
     private final byte[] key;
 
     public EntryTokenCodec(String base64Key) {
-        if (base64Key.isBlank()) {
-            key = null;
-        } else {
-            key = Base64.getUrlDecoder().decode(base64Key);
-            if (key.length < 32) {
-                throw new IllegalArgumentException("SESSION_ENTRY_SIGNING_KEY must contain at least 32 bytes");
-            }
+        key = Base64.getUrlDecoder().decode(base64Key);
+        if (key.length < 32) {
+            throw new IllegalArgumentException("SESSION_ENTRY_SIGNING_KEY must contain at least 32 bytes");
         }
-    }
-
-    public boolean configured() {
-        return key != null;
     }
 
     public Entry issue(Instant now) {

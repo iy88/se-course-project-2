@@ -88,7 +88,7 @@ async function attachProfileRoutes(page, state) {
     return route.fulfill({
       json: {
         accountId,
-        displayName,
+        displayName: state.displayName ?? displayName,
         email,
         revision,
         hasAvatar: false,
@@ -99,18 +99,27 @@ async function attachProfileRoutes(page, state) {
   await page.route("**/api/v1/account/teacher-applications?**", (route) =>
     route.fulfill({ json: { items: [], page: 1, size: 10, total: 0 } }),
   );
+  await page.route(/\/api\/v1\/me\/courses(?:\?.*)?$/u, (route) => {
+    if (!state.signedInEmail) {
+      return fail(route, { status: 401, code: "AUTHENTICATION_REQUIRED", message: "需要登录。" });
+    }
+    return route.fulfill({ json: { items: [], page: 1, size: 20, total: 0 } });
+  });
 }
 
-export function createAccountDouble() {
+export function createAccountDouble({ displayName } = {}) {
   const state = {
     signedInEmail: null,
     issuedAt: null,
+    displayName: displayName ?? null,
+    sessionGate: null,
     failure: { entry: null, session: null, signIn: null, signOut: null },
   };
 
   function withSession(identityView) {
     return {
       ...identityView,
+      displayName: state.displayName ?? identityView.displayName,
       session: {
         ...identityView.session,
         issuedAt: state.issuedAt ?? identityView.session.issuedAt,
@@ -118,72 +127,9 @@ export function createAccountDouble() {
     };
   }
 
-  async function attach(page) {
-    await page.route("**/api/v1/account/entry-context", (route) => {
-      if (state.failure.entry) return fail(route, state.failure.entry);
-      return route.fulfill({
-        json: {
-          csrfToken,
-          expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-          limits: { passwordMinLength: 12, passwordMaxLength: 256, displayNameMaxLength: 64 },
-        },
-      });
-    });
-
-    await attachProfileRoutes(page, state);
-    await page.route("**/api/v1/account/session", async (route) => {
-      const request = route.request();
-      switch (request.method()) {
-        case "POST": {
-          if (state.failure.signIn) return fail(route, state.failure.signIn);
-          if (request.headers()["x-csrf-token"] !== csrfToken) {
-            return route.fulfill({
-              status: 403,
-              json: { code: "CSRF_INVALID", message: "入口校验已失效。" },
-            });
-          }
-          const body = request.postDataJSON();
-          const account = accounts[body.email];
-          if (!account || account.password !== body.password) {
-            return route.fulfill({
-              status: 401,
-              json: { code: "INVALID_CREDENTIALS", message: "邮箱或密码不正确。" },
-            });
-          }
-          if (account.disabled) {
-            return route.fulfill({
-              status: 403,
-              json: { code: "ACCOUNT_DISABLED", message: "账号已停用。" },
-            });
-          }
-          state.signedInEmail = body.email;
-          state.issuedAt = new Date().toISOString();
-          return route.fulfill({ json: withSession(account.identity) });
-        }
-        case "DELETE": {
-          if (state.failure.signOut) return fail(route, state.failure.signOut);
-          state.signedInEmail = null;
-          state.issuedAt = null;
-          return route.fulfill({ status: 204 });
-        }
-        default: {
-          if (state.failure.session) return fail(route, state.failure.session);
-          const email = state.signedInEmail;
-          if (!email) {
-            return route.fulfill({
-              status: 401,
-              json: { code: "AUTHENTICATION_REQUIRED", message: "需要登录。" },
-            });
-          }
-          return route.fulfill({ json: withSession(accounts[email].identity) });
-        }
-      }
-    });
-  }
-
   return {
     state,
-    attach,
+    attach: (page) => attachAccountRoutes(page, state, withSession),
     /** Makes the tab look like it already has a live session, without driving the form. */
     signInAs(email) {
       state.signedInEmail = email;
@@ -195,7 +141,102 @@ export function createAccountDouble() {
     clearFailures() {
       state.failure = { entry: null, session: null, signIn: null, signOut: null };
     },
+    /** Holds the next session check until the returned function is called. */
+    holdSession() {
+      let release;
+      const promise = new Promise((resolve) => {
+        release = resolve;
+      });
+      state.sessionGate = { promise };
+      return () => {
+        state.sessionGate = null;
+        release();
+      };
+    },
   };
+}
+
+async function attachAccountRoutes(page, state, withSession) {
+  await attachEntryContext(page, state);
+  await attachProfileRoutes(page, state);
+  await page.route(/\/api\/v1\/me\/recent-courses(?:\?.*)?$/u, (route) =>
+    route.fulfill({
+      json: { items: [] },
+    }),
+  );
+  await page.route(/\/api\/v1\/me\/recent-browsing(?:\?.*)?$/u, (route) =>
+    route.fulfill({
+      json: { asOf: new Date().toISOString(), items: [], nextCursor: null },
+    }),
+  );
+  await page.route("**/api/v1/notifications/unread-count", (route) => {
+    if (!state.signedInEmail) {
+      return fail(route, { status: 401, code: "AUTHENTICATION_REQUIRED", message: "需要登录。" });
+    }
+    return route.fulfill({ json: { unreadCount: 0 } });
+  });
+  await page.route("**/api/v1/account/session", async (route) => {
+    const request = route.request();
+    switch (request.method()) {
+      case "POST": {
+        if (state.failure.signIn) return fail(route, state.failure.signIn);
+        if (request.headers()["x-csrf-token"] !== csrfToken) {
+          return route.fulfill({
+            status: 403,
+            json: { code: "CSRF_INVALID", message: "入口校验已失效。" },
+          });
+        }
+        const body = request.postDataJSON();
+        const account = accounts[body.email];
+        if (!account || account.password !== body.password) {
+          return route.fulfill({
+            status: 401,
+            json: { code: "INVALID_CREDENTIALS", message: "邮箱或密码不正确。" },
+          });
+        }
+        if (account.disabled) {
+          return route.fulfill({
+            status: 403,
+            json: { code: "ACCOUNT_DISABLED", message: "账号已停用。" },
+          });
+        }
+        state.signedInEmail = body.email;
+        state.issuedAt = new Date().toISOString();
+        return route.fulfill({ json: withSession(account.identity) });
+      }
+      case "DELETE": {
+        if (state.failure.signOut) return fail(route, state.failure.signOut);
+        state.signedInEmail = null;
+        state.issuedAt = null;
+        return route.fulfill({ status: 204 });
+      }
+      default: {
+        if (state.sessionGate) await state.sessionGate.promise;
+        if (state.failure.session) return fail(route, state.failure.session);
+        const email = state.signedInEmail;
+        if (!email) {
+          return route.fulfill({
+            status: 401,
+            json: { code: "AUTHENTICATION_REQUIRED", message: "需要登录。" },
+          });
+        }
+        return route.fulfill({ json: withSession(accounts[email].identity) });
+      }
+    }
+  });
+}
+
+async function attachEntryContext(page, state) {
+  await page.route("**/api/v1/account/entry-context", (route) => {
+    if (state.failure.entry) return fail(route, state.failure.entry);
+    return route.fulfill({
+      json: {
+        csrfToken,
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        limits: { passwordMinLength: 12, passwordMaxLength: 256, displayNameMaxLength: 64 },
+      },
+    });
+  });
 }
 
 async function fail(route, failure) {

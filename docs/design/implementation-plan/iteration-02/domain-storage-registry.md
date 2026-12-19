@@ -21,7 +21,7 @@
 
 ## 03 的 PG 快照与 ES 映射
 
-`search_index_attempt` 归 03，键 `(kind, subject_id, candidate_id, publication_epoch, attempt)`；`kind` 限 COURSE/MATERIAL。候选 ID 为课程内容或资料版本；`input_digest text`、`model_generation text`、`vector_dimensions int CHECK > 0`、`status text`、`index_scope text`、文档数量与核验摘要归该次执行。状态变化按当前 attempt 条件更新；终态回执记录不能由晚到消息覆盖。
+`search_index_attempt` 归 03，键 `(kind, subject_id, candidate_id, publication_epoch, attempt)`；`kind` 限 COURSE/MATERIAL。候选 ID 为课程内容或资料版本；`input_digest text`、`model_generation text`、`vector_dimensions int CHECK > 0`、`status text`、`index_scope text`、文档数量与核验摘要归该次执行。状态变化按当前 attempt 条件更新；终态回执记录不能由晚到消息覆盖。核验通过的执行另记 `projection_rules text`，即核验该 scope 时适用的投影规则版本；同一 attempt 因规则版本变化重建后，`projection_digest text?` 和 `projection_document_count int?` 保存最近一次核验的投影，回执优先给出它们，原始文档数量与核验摘要不改写。
 
 `search_vector_snapshot` 归 03，唯一键 `(kind, subject_id, candidate_id, publication_epoch, model_generation, chunk_key)`；`chunk_key` 从冻结来源、逻辑对象和片序稳定导出。保存输入摘要、定位、模型 ID、维度和 pgvector `vector`。仅对已校验向量入库，维度须等于活动模型代配置；不用 PG ANN。重建同一安全快照可复用向量，不同模型代或切片输入不可混用。这里只定义共享判断与数据键；迁移应把正整数、唯一、版本约束实际落 SQL。
 
@@ -37,3 +37,7 @@
 ## 迁移与验证归属
 
 表归属和主要关系不代表全部 DDL 已完成。[列级补充](domain-columns-contract.md) 与 [访问事实契约](storage-access-contract.md) 已收拢目录提案、模型与索引事实及学习游标。实际迁移仍须验证历史约束的兼容，并回归真实依赖。SQL 迁移、Java ORM、ES 程序配置均由各自实现切片落地，不从本文直接运行。
+
+## 检索排名版本
+
+03 负责 `public.search_index_revision`（迁移归并在 V32）。以 singleton=true 为单行主键，revision bigint 初值为 0。核验、退役、活动代切换及提供方通过 visibilityChanged 登记的资格变化随事务递增。版本只比较相等性，回滚不失效。

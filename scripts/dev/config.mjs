@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 
 export const root = fileURLToPath(new URL("../../", import.meta.url));
 export const stateDirectory = resolve(root, ".project2");
@@ -21,7 +23,12 @@ function portValue(name, value) {
   return port;
 }
 
-export function readBackendPort() {
-  const value = process.env.APP_BACKEND_PORT ?? "8080";
-  return portValue("APP_BACKEND_PORT", value);
+export function readBackendPort(envPath) {
+  let value;
+  try {
+    value = parseEnv(readFileSync(envPath, "utf8")).APP_BACKEND_PORT;
+  } catch {
+    throw new Error(`Could not read settings from ${envPath}`);
+  }
+  return portValue(`APP_BACKEND_PORT in ${envPath}`, value);
 }

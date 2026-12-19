@@ -194,16 +194,4 @@ public class AccountEmailVerificationEntity {
         return deliveryAttemptId != null && deliveryAttemptId.equals(attempt) && deliveryDeadline != null
                 && deliveryDeadline.isAfter(now) && protectedCode != null && active(now);
     }
-
-    public void finishDelivery(UUID attempt, boolean sent, Instant now, Instant nextDeliveryAt) {
-        if (sent) {
-            deliveredAt = now;
-        }
-        if (sent || deliveryAttempts >= 3) {
-            protectedCode = null;
-        }
-        deliveryAttemptId = null;
-        deliveryDeadline = null;
-        this.nextDeliveryAt = nextDeliveryAt;
-    }
 }

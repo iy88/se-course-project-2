@@ -23,6 +23,7 @@ class StorageConfiguration {
         databaseUsername = requireText(environment, "DATABASE_USERNAME");
         databasePassword = requireText(environment, "DATABASE_PASSWORD");
         redisUrl = requireText(environment, "REDIS_URL");
+        requireText(environment, "REDIS_NAMESPACE");
     }
 
     @Bean

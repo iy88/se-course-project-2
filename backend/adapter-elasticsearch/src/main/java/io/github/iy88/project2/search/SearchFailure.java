@@ -7,7 +7,7 @@ public final class SearchFailure extends RuntimeException {
 
     private final Kind kind;
 
-    SearchFailure(Kind kind, String diagnostic) {
+    public SearchFailure(Kind kind, String diagnostic) {
         super("Elasticsearch " + kind + " (" + diagnostic + ")");
         this.kind = kind;
     }

@@ -1,5 +1,7 @@
 package io.github.iy88.project2.account.verification;
 
+import io.github.iy88.project2.account.testsupport.RuntimeTestProperties;
+
 import io.github.iy88.project2.account.admin.AccountAdministration;
 import io.github.iy88.project2.account.admin.AdminAccountLifecycleController;
 import io.github.iy88.project2.account.enrollment.AccountEnrollment;
@@ -600,8 +602,8 @@ class AccountMailDeliveryIT {
             messaging = new AccountVerificationMessaging(outbox, store, delivery, publisherConnection,
                     consumerConnection, fixture.clock,
                     new AccountVerificationSettings(java.time.Duration.ofDays(1),
-                            java.time.Duration.ofMinutes(10)),
-                    AccountVerificationRuntimeSettings.defaults());
+                            java.time.Duration.ofMinutes(10), java.time.Duration.ofDays(1)),
+                    AccountVerificationRuntimeSettings.from(RuntimeTestProperties.environment()));
             consumer = new RabbitTestConsumer(environment.rabbitClient("CONSUMER"));
             publisher = new RabbitPublisher(publisherConnection);
             inbox = environment.inbox();

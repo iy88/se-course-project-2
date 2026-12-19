@@ -10,6 +10,7 @@ import java.util.Locale;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
@@ -28,6 +29,7 @@ class AccountVerificationDeliveryConfiguration {
     }
 
     @Bean
+    @Primary
     ThreadPoolTaskScheduler accountVerificationScheduler() {
         var scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(3);
@@ -45,9 +47,6 @@ class AccountVerificationDeliveryConfiguration {
             AccountVerificationCrypto crypto, AccountVerificationOutbox outbox, MailDelivery smtp,
             SessionSettings settings, AccountVerificationSettings verification, PlatformTransactionManager manager,
             AccountVerificationRuntimeSettings runtimeSettings, Environment environment) {
-        if (!crypto.configured()) {
-            throw new IllegalStateException("ACCOUNT_VERIFICATION_KEY is required for verification delivery");
-        }
         var publisher = rabbit(environment, "RABBITMQ_PUBLISHER");
         publisher.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
         publisher.setPublisherReturns(true);
@@ -83,16 +82,13 @@ class AccountVerificationDeliveryConfiguration {
 
     private static SmtpDelivery.Timeouts smtpTimeouts(Environment environment) {
         return new SmtpDelivery.Timeouts(
-                Duration.ofMillis(integer(environment, "SMTP_CONNECTION_TIMEOUT_MS", 10_000)),
-                Duration.ofMillis(integer(environment, "SMTP_READ_TIMEOUT_MS", 10_000)),
-                Duration.ofMillis(integer(environment, "SMTP_WRITE_TIMEOUT_MS", 10_000)));
+                Duration.ofMillis(integer(environment, "SMTP_CONNECTION_TIMEOUT_MS")),
+                Duration.ofMillis(integer(environment, "SMTP_READ_TIMEOUT_MS")),
+                Duration.ofMillis(integer(environment, "SMTP_WRITE_TIMEOUT_MS")));
     }
 
-    private static int integer(Environment environment, String key, int fallback) {
-        String value = environment.getProperty(key);
-        if (value == null || value.isBlank()) {
-            return fallback;
-        }
+    private static int integer(Environment environment, String key) {
+        String value = required(environment, key);
         try {
             return Integer.parseInt(value);
         } catch (NumberFormatException invalid) {

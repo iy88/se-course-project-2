@@ -40,9 +40,33 @@ class RabbitMqProvisionerTest {
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.account.email-verification",
                 "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
                         + "project2.task.account.email-verification",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.material.extract",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.material.extract",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.material.cleanup",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.material.cleanup",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.course.search",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.course.search",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.qa.index.write",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.qa.index.write",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.qa.index.cleanup",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.qa.index.cleanup",
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.account.avatar-cleanup",
                 "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
                         + "project2.task.account.avatar-cleanup",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.notification.inbox",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.notification.inbox",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.event.identity.changed.course.0",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.event/q/"
+                        + "project2.event.identity.changed.course.0",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.event.identity.changed.feedback.0",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.event/q/"
+                        + "project2.event.identity.changed.feedback.0",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/publisher",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/consumer"),
                 requests.stream().map(request -> request.method() + " " + request.uri()).toList());
@@ -51,10 +75,32 @@ class RabbitMqProvisionerTest {
         assertEquals("{\"password\":\"publisher-secret\",\"tags\":\"\"}", requests.get(2).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^(project2\\\\.task|project2\\\\.event)$\",\"read\":\"^$\"}",
-                requests.get(13).body());
+                requests.get(29).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^$\",\"read\":\"^project2\\\\.(task|event|dead)\\\\..+$\"}",
-                requests.get(14).body());
+                requests.get(30).body());
+        assertRequestBody(requests,
+                "/api/queues/%2Fproject2/project2.task.course.search",
+                "{\"durable\":true,\"auto_delete\":false,\"arguments\":{"
+                        + "\"x-queue-type\":\"quorum\",\"x-quorum-initial-group-size\":1}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.course.search",
+                "{\"routing_key\":\"course.search\",\"arguments\":{}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.qa.index.write",
+                "{\"routing_key\":\"qa.index.write\",\"arguments\":{}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.qa.index.cleanup",
+                "{\"routing_key\":\"qa.index.cleanup\",\"arguments\":{}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.notification.inbox",
+                "{\"routing_key\":\"notification.inbox\",\"arguments\":{}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.event/q/project2.event.identity.changed.course.0",
+                "{\"routing_key\":\"identity.changed.course.0\",\"arguments\":{}}");
+        assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.event/q/project2.event.identity.changed.feedback.0",
+                "{\"routing_key\":\"identity.changed.feedback.0\",\"arguments\":{}}");
     }
 
     @Test
@@ -96,7 +142,7 @@ class RabbitMqProvisionerTest {
         assertEquals("/api/vhosts//project2", requests.getFirst().uri().getPath());
         org.junit.jupiter.api.Assertions.assertTrue(requests.stream()
                 .noneMatch(request -> request.uri().getPath().startsWith("/api/users/")));
-        assertEquals(12, requests.size());
+        assertEquals(28, requests.size());
     }
 
     @Test
@@ -220,6 +266,14 @@ class RabbitMqProvisionerTest {
         busy.set(true);
         var failure = assertThrows(IllegalStateException.class, rabbit::checkResetTarget);
         assertEquals("Stop all RabbitMQ connections to the target vhost before reset", failure.getMessage());
+    }
+
+    private static void assertRequestBody(List<Request> requests, String path, String expected) {
+        assertEquals(expected, requests.stream()
+                .filter(request -> request.uri().getRawPath().equals(path))
+                .findFirst()
+                .orElseThrow()
+                .body());
     }
 
     private static MessagingSettings settings() {

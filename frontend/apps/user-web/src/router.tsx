@@ -1,85 +1,39 @@
-import { courseDetailRoute, courseSectionRoute } from "@project2/api-client";
-import type { ComponentType } from "react";
-import { NotFoundPage } from "@project2/ui/not-found-page";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import {
-  createRootRouteWithContext,
-  createRoute,
-  createRouter,
-  Link,
-  redirect,
-  useRouter,
-} from "@tanstack/react-router";
-import { AppShell } from "./AppShell";
-import { IdentityFailure } from "./components/IdentityFailure";
+import type { QueryClient } from "@tanstack/react-query";
+import { Outlet, createRoute, createRouter, redirect, useNavigate } from "@tanstack/react-router";
+import { CourseWorkbench } from "./features/course-authoring/CourseWorkbench";
+import { Discovery } from "./components/Discovery";
 import { LoadingScreen } from "./components/StatusPanel";
-import { canEnter, hasFullAccess, identityQuery, type Identity } from "./identity";
+import { UserNotFound } from "./components/UserNotFound";
+import {
+  CourseDraftEditor,
+  isDraftTab,
+  type DraftTab,
+} from "./features/course-authoring/CourseDraftEditor";
+import {
+  SectionWorkspaceIndex,
+  SectionWorkspaceLayout,
+  SectionWorkspaceSection,
+} from "./features/course-authoring/SectionWorkspace";
+import { hasFullAccess, targetPath } from "./identity";
 import { AccountEntryPage } from "./pages/AccountEntryPage";
-import { QualificationPage } from "./pages/QualificationPage";
 import { AccountPage } from "./pages/AccountPage";
-import { DashboardPage } from "./pages/DashboardPage";
 import { CoursesPage } from "./pages/CoursesPage";
+import { DashboardPage } from "./pages/DashboardPage";
+import { FeedbackDetailPage } from "./pages/FeedbackDetailPage";
+import { FeedbackListPage } from "./pages/FeedbackListPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { HomePage, QuestionsPage } from "./pages/HomePage";
 import { LoginPage, loginNoticeOf } from "./pages/LoginPage";
-import { TeacherPage } from "./pages/TeacherPage";
+import { MaintenanceDetailPage } from "./pages/MaintenanceDetailPage";
+import { MaintenanceQueuePage } from "./pages/MaintenanceQueuePage";
+import { NotificationsPage } from "./pages/NotificationsPage";
+import { QualificationPage } from "./pages/QualificationPage";
+import { RecentBrowsingPage } from "./pages/RecentBrowsingPage";
 import { TeacherActivationPage } from "./pages/TeacherActivationPage";
 
-type RouterContext = { queryClient: QueryClient };
-
-/**
- * Waits for the identity check and only then lets a guarded route render. An anonymous visitor is
- * sent to the sign-in page with the requested in-app target; a failing check throws so the route
- * shows its retry state instead of guarded content.
- */
-async function requireIdentity(queryClient: QueryClient, pathname: string): Promise<Identity> {
-  const identity = await queryClient.ensureQueryData(identityQuery);
-  if (!identity) {
-    throw redirect({ to: "/login", search: { redirect: pathname } });
-  }
-  return identity;
-}
-
-async function requireGuest(queryClient: QueryClient): Promise<void> {
-  const identity = await queryClient.ensureQueryData(identityQuery);
-  if (identity) {
-    throw redirect({ to: "/" });
-  }
-}
-
-async function requireEntry(
-  queryClient: QueryClient,
-  target: string,
-  path: Parameters<typeof canEnter>[1],
-): Promise<Identity> {
-  const identity = await requireIdentity(queryClient, target);
-  if (!canEnter(identity, path)) {
-    throw redirect({ to: "/forbidden" });
-  }
-  return identity;
-}
-
-/** Route-level fallback for a failed guard; the shell owns the identity check itself. */
-function RouteFailure({ error }: { error: unknown }) {
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  return (
-    <IdentityFailure
-      error={error}
-      onRetry={() => {
-        void queryClient
-          .resetQueries({ queryKey: identityQuery.queryKey })
-          .then(() => router.invalidate())
-          .catch(() => undefined);
-      }}
-    />
-  );
-}
-
-const rootRoute = createRootRouteWithContext<RouterContext>()({
-  component: AppShell,
-  errorComponent: ({ error }) => <RouteFailure error={error} />,
-});
+import { courseReadingRoutes, type CourseReading } from "./routing/course-reading-routes";
+import { requireEntry, requireGuest, requireIdentity } from "./routing/guards";
+import { rootRoute, RouteFailure } from "./routing/root-route";
 
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -90,15 +44,30 @@ const homeRoute = createRoute({
 const coursesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/courses",
-  validateSearch: (search: Record<string, unknown>): { category?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { category?: string; keyword?: string; tagIds?: string[] } => ({
     category: typeof search.category === "string" ? search.category : undefined,
+    keyword:
+      typeof search.keyword === "string" && search.keyword !== "" ? search.keyword : undefined,
+    tagIds: Array.isArray(search.tagIds)
+      ? search.tagIds.filter((value): value is string => typeof value === "string")
+      : typeof search.tagIds === "string"
+        ? [search.tagIds]
+        : undefined,
   }),
   component: CourseResults,
 });
 
 function CourseResults() {
   const search = coursesRoute.useSearch();
-  return <CoursesPage category={search.category} />;
+  return (
+    <CoursesPage
+      category={search.category}
+      keyword={search.keyword ?? ""}
+      tagIds={search.tagIds ?? []}
+    />
+  );
 }
 
 const questionsRoute = createRoute({
@@ -183,9 +152,117 @@ const dashboardRoute = createRoute({
   beforeLoad: async ({ context, location }) => {
     await requireEntry(context.queryClient, location.pathname, "/dashboard");
   },
-  component: DashboardPage,
+  component: () => <DashboardPage discovery={<Discovery />} />,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
+
+const recentBrowsingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/recent-browsing",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(context.queryClient, location.pathname, "/recent-browsing");
+  },
+  component: RecentBrowsingPage,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const notificationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/notifications",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(
+      context.queryClient,
+      targetPath(location.pathname, location.search),
+      "/notifications",
+    );
+  },
+  component: NotificationsPage,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const feedbackRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/feedback",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(
+      context.queryClient,
+      targetPath(location.pathname, location.search),
+      "/feedback",
+    );
+  },
+  component: FeedbackListPage,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+function FeedbackDetailRouteComponent() {
+  const { feedbackId } = feedbackDetailRoute.useParams();
+  return <FeedbackDetailPage feedbackId={feedbackId} />;
+}
+
+const feedbackDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/feedback/$feedbackId",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(
+      context.queryClient,
+      targetPath(location.pathname, location.search),
+      location.pathname,
+    );
+  },
+  component: FeedbackDetailRouteComponent,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const teacherRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/teacher",
+  component: Outlet,
+});
+
+const teacherIndexRoute = createRoute({
+  getParentRoute: () => teacherRoute,
+  path: "/",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(context.queryClient, location.pathname, "/teacher");
+  },
+  component: CourseWorkbench,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const maintenanceRoute = createRoute({
+  getParentRoute: () => teacherRoute,
+  path: "maintenance",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(
+      context.queryClient,
+      targetPath(location.pathname, location.search),
+      "/teacher/maintenance",
+    );
+  },
+  component: MaintenanceQueuePage,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+function MaintenanceDetailRouteComponent() {
+  const { itemId } = maintenanceDetailRoute.useParams();
+  const search = maintenanceDetailRoute.useSearch();
+  return <MaintenanceDetailPage itemId={itemId} transferId={search.transferId} />;
+}
+
+const maintenanceDetailRoute = createRoute({
+  getParentRoute: () => teacherRoute,
+  path: "maintenance/$itemId",
+  validateSearch: maintenanceDetailSearch,
+  beforeLoad: async ({ context, location }) => {
+    await requireIdentity(context.queryClient, targetPath(location.pathname, location.search));
+  },
+  component: MaintenanceDetailRouteComponent,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+function maintenanceDetailSearch(search: Record<string, unknown>): { transferId?: string } {
+  return typeof search.transferId === "string" ? { transferId: search.transferId } : {};
+}
 
 const accountRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -198,15 +275,88 @@ const accountRoute = createRoute({
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
-const teacherRoute = createRoute({
+function draftTabSearch(search: Record<string, unknown>): { tab?: DraftTab } {
+  return isDraftTab(search.tab) ? { tab: search.tab } : {};
+}
+
+function TeacherCourseRouteComponent() {
+  const { courseId } = teacherCourseRoute.useParams();
+  const search = teacherCourseRoute.useSearch();
+  const navigate = useNavigate();
+  return (
+    <section className="page">
+      <header className="page-head">
+        <h1>教师工作区</h1>
+        <p className="lead">维护课程设置、目录结构与审核发布。</p>
+      </header>
+      <CourseDraftEditor
+        courseId={courseId}
+        tab={search.tab ?? "metadata"}
+        onTabChange={(tab) =>
+          void navigate({
+            to: "/teacher/courses/$courseId",
+            params: { courseId },
+            search: { tab },
+            replace: true,
+          })
+        }
+        onBack={() => void navigate({ to: "/teacher" })}
+      />
+    </section>
+  );
+}
+
+const teacherCourseRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/teacher",
-  beforeLoad: async ({ context, location }) => {
-    return { identity: await requireEntry(context.queryClient, location.pathname, "/teacher") };
-  },
-  component: TeacherPage,
+  path: "/teacher/courses/$courseId",
+  validateSearch: draftTabSearch,
+  beforeLoad: async ({ context, location }) => ({
+    identity: await requireEntry(context.queryClient, location.pathname, location.pathname),
+  }),
+  component: TeacherCourseRouteComponent,
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
+
+function TeacherSectionsLayoutRoute() {
+  const { courseId } = teacherSectionsRoute.useParams();
+  return <SectionWorkspaceLayout courseId={courseId} />;
+}
+
+const teacherSectionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/teacher/courses/$courseId/sections",
+  beforeLoad: async ({ context, location }) => ({
+    identity: await requireEntry(context.queryClient, location.pathname, location.pathname),
+  }),
+  component: TeacherSectionsLayoutRoute,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const teacherSectionsIndexRoute = createRoute({
+  getParentRoute: () => teacherSectionsRoute,
+  path: "/",
+  component: SectionWorkspaceIndex,
+});
+
+function TeacherSectionRouteComponent() {
+  const { sectionId } = teacherSectionRoute.useParams();
+  return <SectionWorkspaceSection sectionId={sectionId} />;
+}
+
+const teacherSectionRoute = createRoute({
+  getParentRoute: () => teacherSectionsRoute,
+  path: "$sectionId",
+  beforeLoad: async ({ context, location }) => ({
+    identity: await requireEntry(context.queryClient, location.pathname, location.pathname),
+  }),
+  component: TeacherSectionRouteComponent,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
+const teacherSectionsWithChildren = teacherSectionsRoute.addChildren([
+  teacherSectionsIndexRoute,
+  teacherSectionRoute,
+]);
 
 const forbiddenRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -224,45 +374,14 @@ const forbiddenRoute = createRoute({
 const fallbackRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$",
-  component: () => (
-    <NotFoundPage>
-      <Link to="/" className="not-found-link">
-        返回
-      </Link>
-    </NotFoundPage>
-  ),
+  component: UserNotFound,
 });
-
-type CourseReading = {
-  CoursePage: ComponentType<{ courseId: string }>;
-  SectionPage: ComponentType<{ courseId: string; sectionId: string }>;
-};
-
-function courseReadingRoutes({ CoursePage, SectionPage }: CourseReading) {
-  const details = createRoute({
-    getParentRoute: () => rootRoute,
-    path: courseDetailRoute,
-    beforeLoad: ({ context, location }) =>
-      requireEntry(context.queryClient, location.pathname, "/dashboard"),
-    component: () => <CoursePage {...details.useParams()} />,
-    errorComponent: ({ error }) => <RouteFailure error={error} />,
-  });
-  const section = createRoute({
-    getParentRoute: () => rootRoute,
-    path: courseSectionRoute,
-    beforeLoad: ({ context, location }) =>
-      requireEntry(context.queryClient, location.pathname, "/dashboard"),
-    component: () => <SectionPage {...section.useParams()} />,
-    errorComponent: ({ error }) => <RouteFailure error={error} />,
-  });
-  return [details, section] as const;
-}
 
 export function createAppRouter(queryClient: QueryClient, courseReading?: CourseReading) {
   const routeTree = rootRoute.addChildren([
     homeRoute,
     coursesRoute,
-    ...(courseReading ? courseReadingRoutes(courseReading) : []),
+    ...courseReadingRoutes(courseReading),
     questionsRoute,
     loginRoute,
     registrationRoute,
@@ -270,8 +389,14 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     invitationRoute,
     qualificationRoute,
     dashboardRoute,
+    recentBrowsingRoute,
+    notificationsRoute,
+    feedbackRoute,
+    feedbackDetailRoute,
     accountRoute,
-    teacherRoute,
+    teacherRoute.addChildren([teacherIndexRoute, maintenanceRoute, maintenanceDetailRoute]),
+    teacherCourseRoute,
+    teacherSectionsWithChildren,
     forbiddenRoute,
     fallbackRoute,
   ]);

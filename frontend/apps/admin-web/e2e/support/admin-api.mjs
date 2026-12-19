@@ -36,6 +36,8 @@ export async function mockAdminApi(target, { invitations } = {}) {
     const response = { status: result.status, headers: result.headers ?? {} };
     if (result.json !== undefined) {
       response.json = result.json;
+    } else if (result.body !== undefined) {
+      response.body = result.body;
     }
     await route.fulfill(response);
   });

@@ -195,7 +195,7 @@ export interface paths {
         put?: never;
         /**
          * Retry an eligible failed material publication
-         * @description Administrator only. Register or replay the same attempt in the publication workflow; a 202 does not activate the candidate. Refuse superseded candidates and concurrent active attempts.
+         * @description Administrator only. Register or replay the same attempt for a failed candidate; a 202 does not activate it. Refuse invalidated or superseded candidates, candidates that are not retryable, and concurrent active attempts.
          */
         post: operations["retryMaterialPublication"];
         delete?: never;
@@ -355,40 +355,6 @@ export interface paths {
         };
         /** C-14 read immutable course snapshot */
         get: operations["getCourseSnapshot"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/maintenance-items/{itemId}/assignee/avatar": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** C-16 read authorized assignee avatar */
-        get: operations["getMaintenanceAssigneeAvatar"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/feedbacks/{feedbackId}/assignee/avatar": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** FB-03 read authorized feedback-handler avatar */
-        get: operations["getFeedbackAssigneeAvatar"];
         put?: never;
         post?: never;
         delete?: never;
@@ -585,15 +551,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/me/learning-records": {
+    "/me/recent-browsing": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** ST-01 read own course and material activity; I02 question lists stay empty */
-        get: operations["getOwnLearningRecords"];
+        /**
+         * Recent visible browsing grouped by Asia/Shanghai natural day
+         * @description The limit is bounded by PAGINATION_MAX_ITEMS. A page may contain fewer courses than requested and still return a next cursor when the internal scan budget is reached.
+         */
+        get: operations["getRecentBrowsing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/recent-courses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent visible courses for continue learning */
+        get: operations["getRecentCourses"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1021,6 +1007,77 @@ export interface paths {
         get: operations["getCourseDraft"];
         /** C-06 save course draft metadata */
         put: operations["saveCourseDraftMetadata"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/materials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a material inside a course draft
+         * @description Teacher maintainer only. Creates the material and its editable first version through the material slice public contract while keeping the course draft revision unchanged; the existing upload confirmation flow continues with the returned ticket.
+         */
+        post: operations["createCourseDraftMaterial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/cover-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** C-05a issue signed course cover upload */
+        post: operations["issueCourseCoverUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/draft/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** C-05b bind or clear course draft cover */
+        put: operations["saveCourseDraftCover"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/covers/{contentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** C-05c open authorized course content cover */
+        get: operations["openCourseCover"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1635,6 +1692,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/course-covers/{courseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Open published course cover */
+        get: operations["openPublicCourseCover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/course-discovery": {
         parameters: {
             query?: never;
@@ -1659,7 +1733,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Public course search */
+        /**
+         * Public course search
+         * @description Blank keyword uses cursor/limit and returns items and optional nextCursor. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. PostgreSQL supplies the current index revision and model generation on every request. A matching Redis ranking is sliced directly and its 300-second TTL is renewed. A miss rebuilds a verified ranking of at most 100 distinct courses. Only a matching request version preserves the requested page, even on a cache miss. Otherwise use the returned first page without another request.
+         */
         get: operations["searchPublicCourses"];
         put?: never;
         post?: never;
@@ -1676,7 +1753,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** C-02 session course search */
+        /**
+         * C-02 session course search
+         * @description Blank keyword keeps session page/size browsing. For a nonblank keyword, send the same keyword and filters with page/size on every request. The server shares rankings by normalized query, category, tags and the current anonymous or signed-in scope. PostgreSQL supplies the current index revision and model generation on every request. A matching Redis ranking is sliced directly and its 300-second TTL is renewed. A miss rebuilds a verified ranking of at most 100 distinct courses. Only a matching request version preserves the requested page, even on a cache miss. Otherwise use the returned first page without another request.
+         */
         get: operations["searchCourses"];
         put?: never;
         /** C-01 create course draft */
@@ -1904,6 +1984,7 @@ export interface components {
             content: {
                 name: string;
                 intro: string;
+                cover: string | null;
                 chapters: {
                     /** Format: uuid */
                     chapterId: string;
@@ -1919,6 +2000,33 @@ export interface components {
             candidate: components["schemas"]["FrozenCourseCandidate"] | null;
             previous: components["schemas"]["CourseSnapshotDetails"] | null;
             taxonomy: components["schemas"]["CourseDraftTaxonomyView"] | null;
+            attachedMaterials?: components["schemas"]["FrozenReviewMaterial"][];
+        };
+        FrozenReviewMaterial: {
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            materialVersionId: string;
+            /** Format: uuid */
+            materialFileId: string;
+            materialName: string;
+            versionNo: number;
+            fileName: string;
+            mediaType: string;
+            sizeBytes: number;
+            materialUploadState: components["schemas"]["MaterialUploadState"];
+            materialExtractionState: components["schemas"]["MaterialExtractionState"];
+            materialVersionStatus: components["schemas"]["MaterialVersionStatus"];
+            previewPath: string;
+        };
+        /** @enum {string} */
+        CoursePublicationProgress: "NOT_STARTED" | "PENDING" | "PARTIAL_FAILURE" | "PUBLISHED" | "FAILED" | "SUPERSEDED" | "INVALIDATED" | "OFFLINE";
+        CreatedCourseDraftMaterial: {
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            versionId: string;
+            upload: components["schemas"]["MaterialUploadTicket"];
         };
         CourseAuthoringRow: {
             /** Format: uuid */
@@ -1950,6 +2058,7 @@ export interface components {
             versionId: string;
             versionStatus: components["schemas"]["MaterialVersionStatus"];
             activeVersionId: string | null;
+            activeVersionNo: number | null;
             /** Format: date-time */
             updatedAt: string;
         };
@@ -1982,19 +2091,20 @@ export interface components {
         SiteNotification: {
             /** Format: uuid */
             notificationId: string;
+            /** @description Opaque subject type. Known values: COURSE_MAINTENANCE_ITEM, COURSE_REVIEW_REQUEST, FEEDBACK. */
             subjectType: string;
             /** Format: uuid */
             subjectId: string;
+            /** @description Opaque event type. Known values: COURSE_REVIEW_SUBMITTED, COURSE_POOL_AVAILABLE, COURSE_ADMIN_FALLBACK, COURSE_TRANSFER_REQUESTED, COURSE_ASSIGNED, COURSE_CLAIMED, COURSE_TRANSFER_RESOLVED, COURSE_PROGRESS_UPDATED, COURSE_COMPLETED, FEEDBACK_ADMIN_FALLBACK, FEEDBACK_DISPUTED, FEEDBACK_TRANSFER_REQUESTED, FEEDBACK_ASSIGNED, FEEDBACK_REPLIED. */
             eventType: string;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Original transfer request ID for COURSE_TRANSFER_REQUESTED only; omitted for all other events.
+             */
             transferId?: string;
-            /** Format: uuid */
-            feedbackId?: string;
             summary: string;
-            reason: string;
             /** Format: date-time */
             createdAt: string;
-            read: boolean;
             readAt: string | null;
         };
         SiteNotificationPage: {
@@ -2083,7 +2193,6 @@ export interface components {
             /** @enum {string} */
             status: "OPEN" | "CLOSED";
             assignee?: components["schemas"]["ContentAccountSummary"] | null;
-            assigneeAvatarPath?: string;
             revision: number;
             progress?: string | null;
             conclusion?: string | null;
@@ -2162,6 +2271,7 @@ export interface components {
             content: {
                 name: string;
                 intro: string;
+                cover: string | null;
                 chapters: {
                     /** Format: uuid */
                     chapterId: string;
@@ -2171,6 +2281,7 @@ export interface components {
                 sections: components["schemas"]["CourseSnapshotSection"][];
             };
             bindings: components["schemas"]["CourseSnapshotBinding"][];
+            taxonomy?: components["schemas"]["CourseDraftTaxonomyView"] | null;
         };
         CourseSnapshotPage: {
             items: components["schemas"]["CourseSnapshotSummary"][];
@@ -2259,12 +2370,16 @@ export interface components {
         CourseDraftView: {
             /** Format: uuid */
             courseId: string;
+            /** Format: uuid */
+            contentId: string;
             name: string;
             intro: string;
+            cover: string | null;
             draftRevision: number;
             maintainers: components["schemas"]["ContentAccountSummary"][];
             chapters: components["schemas"]["CourseDraftChapterView"][];
             bindings: components["schemas"]["CourseDraftBindingView"][];
+            materials?: components["schemas"]["CourseDraftMaterialView"][];
             published: {
                 /** Format: uuid */
                 publishedContentId: string;
@@ -2285,6 +2400,35 @@ export interface components {
                 /** Format: date-time */
                 submittedAt: string;
             } | null;
+            publication?: {
+                /** Format: uuid */
+                candidateContentId: string;
+                /** @enum {string} */
+                status: "PENDING" | "FAILED" | "SUPERSEDED" | "INVALIDATED";
+                failureCode: string | null;
+                attempt: number;
+            } | null;
+        };
+        CourseDraftMaterialView: {
+            /** Format: uuid */
+            materialId: string;
+            materialName: string;
+            /** Format: uuid */
+            logicalFileId: string;
+            fileName: string | null;
+            mediaType: string | null;
+            availableVersionId: string | null;
+            availableVersionNo: number | null;
+            targetVersionId: string | null;
+            targetVersionNo: number | null;
+            targetVersionStatus: components["schemas"]["MaterialVersionStatus"] | null;
+            targetFileId: string | null;
+            targetFileUploadState: components["schemas"]["MaterialUploadState"] | null;
+            targetFileExtractionState: components["schemas"]["MaterialExtractionState"] | null;
+            bindable: boolean;
+            maintainedByActor: boolean;
+            shared: boolean;
+            waitingForTargetVersion: boolean;
         };
         CourseMaintainerChanges: {
             add: {
@@ -2299,13 +2443,6 @@ export interface components {
         CourseMaintainersView: {
             maintainers: components["schemas"]["ContentAccountSummary"][];
         };
-        MaterialExtractionImageRef: {
-            /** Format: uuid */
-            fileId: string;
-            unitRef: string;
-            kind: string;
-            relationType: string;
-        };
         MaterialExtractionBlock: {
             /** Format: uuid */
             blockId: string;
@@ -2318,7 +2455,6 @@ export interface components {
             unitType: string;
             unitRef: string;
             text: string;
-            imageRefs: components["schemas"]["MaterialExtractionImageRef"][];
         };
         MaterialExtractionView: {
             /** Format: uuid */
@@ -2331,7 +2467,6 @@ export interface components {
             blockCount: number;
             charCount: number;
             blocks: components["schemas"]["MaterialExtractionBlock"][];
-            warnings: string[];
         };
         MaterialExtractionRetry: {
             /** Format: uuid */
@@ -2447,44 +2582,65 @@ export interface components {
             /** Format: date-time */
             acceptedAt: string;
         };
-        PersonalSectionVisit: {
+        RecentCourses: {
+            items: components["schemas"]["RecentCourse"][];
+        };
+        RecentCourse: {
+            /** Format: uuid */
+            courseId: string;
+            title: string;
+            cover: string | null;
+            /** Format: date-time */
+            visitedAt: string;
+            resumeSection: components["schemas"]["RecentResumeSection"] | null;
+            visitedSectionIds: string[];
+        };
+        RecentResumeSection: {
             /** Format: uuid */
             sectionId: string;
             title: string;
             /** Format: date-time */
             visitedAt: string;
         };
-        PersonalMaterialVisit: {
-            /** Format: uuid */
-            materialId: string;
-            title: string;
-            sectionId: string | null;
+        RecentBrowsingPage: {
             /** Format: date-time */
-            visitedAt: string;
+            asOf: string;
+            items: components["schemas"]["BrowseDay"][];
+            nextCursor: string | null;
         };
-        PersonalUncategorizedMaterialVisit: {
-            /** Format: uuid */
-            materialId: string;
-            title: string;
-            /** Format: date-time */
-            visitedAt: string;
-            /** @enum {string} */
-            source: "PUBLIC_LINK" | "UNKNOWN";
+        BrowseDay: {
+            /** Format: date */
+            date: string;
+            period: components["schemas"]["BrowsePeriod"];
+            items: components["schemas"]["BrowseCourseItem"][];
         };
-        PersonalCourseVisit: {
+        /** @enum {string} */
+        BrowsePeriod: "TODAY" | "YESTERDAY" | "LAST_WEEK";
+        BrowseCourseItem: {
+            /** @constant */
+            itemType: "COURSE";
             /** Format: uuid */
             courseId: string;
             title: string;
+            cover: string | null;
             /** Format: date-time */
             visitedAt: string;
-            sections: components["schemas"]["PersonalSectionVisit"][];
-            materials: components["schemas"]["PersonalMaterialVisit"][];
-            questions: unknown[];
+            section: components["schemas"]["BrowseSectionVisit"] | null;
+            material: components["schemas"]["BrowseMaterialVisit"] | null;
         };
-        PersonalLearningRecords: {
-            courses: components["schemas"]["PersonalCourseVisit"][];
-            uncategorizedMaterials: components["schemas"]["PersonalUncategorizedMaterialVisit"][];
-            uncategorizedQuestions: unknown[];
+        BrowseSectionVisit: {
+            /** Format: uuid */
+            sectionId: string;
+            title: string;
+            /** Format: date-time */
+            visitedAt: string;
+        };
+        BrowseMaterialVisit: {
+            /** Format: uuid */
+            materialId: string;
+            title: string;
+            /** Format: date-time */
+            visitedAt: string;
         };
         AdminLearningStatistics: {
             activeStudents: number;
@@ -2563,9 +2719,9 @@ export interface components {
             failed: number;
             unknown: number;
             retried: number;
-            tokensIn: number | null;
-            tokensOut: number | null;
-            totalTokens: number | null;
+            tokensIn: number;
+            tokensOut: number;
+            totalTokens: number;
             unknownUsage: number;
         };
         ContentAccountSummary: {
@@ -2575,21 +2731,18 @@ export interface components {
         };
         /** @enum {string} */
         CourseReviewType: "FIRST_PUBLISH" | "UPDATE_PUBLISH" | "REPUBLISH" | "OFFLINE";
-        CourseReviewHandoff: {
-            /** Format: uuid */
-            itemId: string;
-            assignee?: components["schemas"]["ContentAccountSummary"] | null;
-            requirement?: string;
-        };
         CourseReviewPrecheck: {
             code: string;
             message: string;
+            /** @description Optional diagnostic code for PUBLICATION_FAILED or PUBLICATION_INVALIDATED. Clients display a localized reason or a generic fallback. */
+            failureCode?: string | null;
         };
         CourseReviewRequestView: {
             /** Format: uuid */
             requestId: string;
             /** Format: uuid */
             courseId: string;
+            courseName: string;
             type: components["schemas"]["CourseReviewType"];
             /** @enum {string} */
             status: "OPEN" | "APPROVED" | "REJECTED" | "WITHDRAWN";
@@ -2601,7 +2754,6 @@ export interface components {
             modificationRequirement?: string | null;
             /** Format: uuid */
             maintenanceItemId?: string;
-            handoff?: components["schemas"]["CourseReviewHandoff"];
             /** Format: date-time */
             submittedAt: string;
             decidedAt?: string | null;
@@ -2610,6 +2762,8 @@ export interface components {
             /** Format: uuid */
             snapshotId?: string;
             precheck?: components["schemas"]["CourseReviewPrecheck"][];
+            jointReview?: boolean;
+            publicationProgress?: components["schemas"]["CoursePublicationProgress"] | null;
         };
         CourseReviewSubmission: {
             /** @enum {string} */
@@ -2629,7 +2783,7 @@ export interface components {
             modificationRequirement?: string;
         };
         /** @enum {string} */
-        MaterialVersionStatus: "EDITING" | "PENDING_REVIEW" | "APPROVED_PENDING_PUBLICATION" | "AVAILABLE" | "REJECTED" | "WITHDRAWN" | "SUPERSEDED" | "OFF_SHELF";
+        MaterialVersionStatus: "EDITING" | "PENDING_REVIEW" | "APPROVED_PENDING_PUBLICATION" | "PUBLICATION_FAILED" | "PUBLICATION_INVALIDATED" | "AVAILABLE" | "REJECTED" | "WITHDRAWN" | "SUPERSEDED" | "OFF_SHELF";
         /** @enum {string} */
         MaterialUploadState: "ISSUED" | "CONFIRMED" | "REPLACED" | "REMOVED" | "FAILED";
         /** @enum {string} */
@@ -2919,6 +3073,29 @@ export interface components {
             /** Format: uuid */
             courseId: string;
             draftRevision: number;
+        };
+        CourseCoverUploadRequest: {
+            sizeBytes: number;
+            /** @enum {string} */
+            mediaType: "image/jpeg" | "image/png";
+        };
+        CourseCoverUploadTicket: {
+            /** Format: uuid */
+            uploadId: string;
+            /** @enum {string} */
+            mediaType: "image/jpeg" | "image/png";
+            /** Format: uri */
+            putUrl: string;
+            requiredHeaders: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        CourseCoverUpdate: {
+            draftRevision: number;
+            uploadId: string | null;
+            mediaType: ("image/jpeg" | "image/png") | null;
         };
         CourseDraftMetadataUpdate: {
             name: string;
@@ -3378,6 +3555,11 @@ export interface components {
                 excerpt: string;
             };
         };
+        /**
+         * @description MISSING_INDEX_VERSION starts at page 1, including first requests. INDEX_VERSION_CHANGED restarts at page 1 and notifies the user. Omitted on matching versions and directory pages.
+         * @enum {string}
+         */
+        CoursePageResetReason: "MISSING_INDEX_VERSION" | "INDEX_VERSION_CHANGED";
         CourseSearchResult: {
             /** Format: uuid */
             courseId: string;
@@ -3415,6 +3597,7 @@ export interface components {
             logicalFileId: string;
             /** @enum {string} */
             displayMode: "IMAGE" | "PDF" | "DOWNLOAD";
+            materialName: string;
         };
         CourseSectionBody: {
             /** Format: uuid */
@@ -3427,7 +3610,7 @@ export interface components {
             chapterTitle?: string;
             bodyMarkdown: string;
             references: components["schemas"]["SectionMaterialReference"][];
-            prefetchBytes?: number;
+            prefetchBytes: number;
             prev?: {
                 /** Format: uuid */
                 sectionId: string;
@@ -3478,7 +3661,6 @@ export interface components {
                 /** Format: uuid */
                 materialId: string;
                 materialName: string;
-                materialType: string;
                 /** @enum {string} */
                 targetType: "COURSE" | "SECTION";
                 /** Format: uuid */
@@ -3636,9 +3818,7 @@ export interface components {
             /** Format: uuid */
             targetVersion: string;
             description: string;
-            disputes: {
-                [key: string]: unknown;
-            }[];
+            disputes: components["schemas"]["FeedbackDispute"][];
             canDispute: boolean;
             materialRevisions: {
                 /** Format: uuid */
@@ -3682,22 +3862,18 @@ export interface components {
             /** Format: uuid */
             targetVersion: string;
             description: string;
-            disputes: {
-                [key: string]: unknown;
-            }[];
+            disputes: components["schemas"]["FeedbackDispute"][];
             canDispute: boolean;
-            evidence: {
-                [key: string]: unknown;
-            }[];
+            evidence: components["schemas"]["FeedbackEvidence"][];
         };
         FeedbackDetail: components["schemas"]["StudentFeedbackDetail"] | components["schemas"]["HandlerFeedbackDetail"] | {
             /** Format: uuid */
-            feedbackId?: string;
+            feedbackId: string;
             type: string;
             stage: string;
-            revision?: number;
+            revision: number;
             /** @enum {string} */
-            targetType?: "course" | "chapter" | "section" | "material";
+            targetType: "course" | "chapter" | "section" | "material";
             assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
@@ -3712,6 +3888,21 @@ export interface components {
                 /** Format: uuid */
                 versionId?: string;
             };
+        };
+        FeedbackDispute: {
+            reason: string;
+            /** Format: date-time */
+            disputedAt: string;
+        };
+        FeedbackEvidence: {
+            /** Format: uuid */
+            versionId: string;
+            targetType: string;
+            /** Format: uuid */
+            targetId: string;
+            label: string;
+            fileId: string | null;
+            relatedMaterials: components["schemas"]["FeedbackRelatedMaterial"][];
         };
     };
     responses: {
@@ -4439,62 +4630,6 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
-    getMaintenanceAssigneeAvatar: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                itemId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Authorized avatar signed URL */
-            200: {
-                headers: {
-                    "Cache-Control"?: "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AvatarUrl"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            503: components["responses"]["Unavailable"];
-        };
-    };
-    getFeedbackAssigneeAvatar: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                feedbackId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Authorized avatar signed URL */
-            200: {
-                headers: {
-                    "Cache-Control"?: "no-store";
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AvatarUrl"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            503: components["responses"]["Unavailable"];
-        };
-    };
     getCourseDraftTaxonomy: {
         parameters: {
             query?: never;
@@ -4856,7 +4991,6 @@ export interface operations {
         parameters: {
             query?: {
                 stage?: "pending" | "in_progress";
-                fallback?: boolean;
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
@@ -4916,11 +5050,12 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
-    getOwnLearningRecords: {
+    getRecentBrowsing: {
         parameters: {
             query?: {
-                from?: string;
-                to?: string;
+                cursor?: string;
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                limit?: components["parameters"]["PageItemLimit"];
             };
             header?: never;
             path?: never;
@@ -4935,10 +5070,33 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PersonalLearningRecords"];
+                    "application/json": components["schemas"]["RecentBrowsingPage"];
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getRecentCourses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentCourses"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             503: components["responses"]["Unavailable"];
         };
@@ -5816,6 +5974,153 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createCourseDraftMaterial: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key"?: string;
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaterialCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedCourseDraftMaterial"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The upload or idempotency request conflicts. */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    issueCourseCoverUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseCoverUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseCoverUploadTicket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveCourseDraftCover: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CourseCoverUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftRevision"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    openCourseCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+                contentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to a short-lived signed cover URL. */
+            302: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    Location: string;
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["Unavailable"];
         };
     };
@@ -7181,6 +7486,31 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    openPublicCourseCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to a short-lived signed cover URL. */
+            302: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    Location: string;
+                    "Cache-Control": "public, max-age=60";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     discoverCourses: {
         parameters: {
             query: {
@@ -7228,8 +7558,14 @@ export interface operations {
                 cursor?: string;
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 limit?: components["parameters"]["PageItemLimit"];
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
             };
-            header?: never;
+            header?: {
+                /** @description For a keyword search, repeat the previous indexVersion for the same query and audience to request another page. A missing or stale version always returns page 1 with the requested size, current indexVersion and pageResetReason. Ignored for directory browsing. */
+                "X-Course-Index-Version"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7245,10 +7581,20 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["PublicCourse"][];
                         nextCursor?: string;
+                    } | {
+                        items: components["schemas"]["PublicCourse"][];
+                        page: number;
+                        size: number;
+                        /** @description Number of distinct courses in the pageable Top 100 ranking, not the corpus hit count. */
+                        total: number;
+                        hasNext: boolean;
+                        /** @description Opaque index version for keyword paging. */
+                        indexVersion: string;
+                        pageResetReason?: components["schemas"]["CoursePageResetReason"];
                     };
                 };
             };
-            /** @description Invalid request */
+            /** @description INVALID_REQUEST for incompatible paging modes, malformed parameters, or an out-of-range page with a matching index version. An empty ranking permits page 1 only. */
             400: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7258,7 +7604,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Required search dependency unavailable */
+            /** @description COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking. */
             500: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7281,7 +7627,10 @@ export interface operations {
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
             };
-            header?: never;
+            header?: {
+                /** @description For a keyword search, repeat the previous indexVersion for the same query and audience to request another page. A missing or stale version always returns page 1 with the requested size, current indexVersion and pageResetReason. Ignored for directory browsing. */
+                "X-Course-Index-Version"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7298,12 +7647,16 @@ export interface operations {
                         items: components["schemas"]["CourseSearchResult"][];
                         page: number;
                         size: number;
+                        /** @description Number of directory entries for blank keywords, or the number of ranked courses available for paging (at most 100) for keyword searches. */
                         total: number;
                         hasNext: boolean;
+                        /** @description Opaque index version for keyword paging. Omitted for directory browsing. */
+                        indexVersion?: string;
+                        pageResetReason?: components["schemas"]["CoursePageResetReason"];
                     };
                 };
             };
-            /** @description Invalid request */
+            /** @description INVALID_REQUEST for incompatible paging modes, malformed parameters, or an out-of-range page with a matching index version. An empty ranking permits page 1 only. */
             400: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7314,7 +7667,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Required search dependency unavailable */
+            /** @description COURSE_SEARCH_UNAVAILABLE on Redis or other required dependency failure. No partial results or fallback ranking. */
             500: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -7364,7 +7717,6 @@ export interface operations {
     getCourse: {
         parameters: {
             query?: {
-                materialType?: string;
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
@@ -7968,7 +8320,7 @@ export interface operations {
                 model?: string;
                 purpose?: components["schemas"]["ModelCallPurpose"];
                 outcome?: components["schemas"]["ModelCallOutcome"];
-                /** @description Include UTC daily buckets for the same filter. Maximum interval for this option is 31 days. */
+                /** @description Include Asia/Shanghai daily buckets for the same filter. Only days with matching facts are returned and bucket bounds are clipped to the filter. Maximum interval for this option is 31 days. */
                 includeDaily?: boolean;
             };
             header?: never;
@@ -7991,9 +8343,9 @@ export interface operations {
                         failed: number;
                         unknown: number;
                         retried: number;
-                        tokensIn: number | null;
-                        tokensOut: number | null;
-                        totalTokens: number | null;
+                        tokensIn: number;
+                        tokensOut: number;
+                        totalTokens: number;
                         unknownUsage: number;
                         byModel: {
                             provider: string;
@@ -8004,13 +8356,14 @@ export interface operations {
                             failed: number;
                             unknown: number;
                             retried: number;
-                            tokensIn: number | null;
-                            tokensOut: number | null;
-                            totalTokens: number | null;
+                            tokensIn: number;
+                            tokensOut: number;
+                            totalTokens: number;
                             unknownUsage: number;
                         }[];
                         /** Format: date-time */
                         asOf: string;
+                        /** @description Only days with matching facts; bucket bounds are clipped to the filter. */
                         daily?: components["schemas"]["AdminModelDailyUsage"][];
                     };
                 };

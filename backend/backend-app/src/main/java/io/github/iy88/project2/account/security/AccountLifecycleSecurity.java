@@ -31,7 +31,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -44,7 +43,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 class AccountLifecycleSecurity implements AccountEmailCodes {
-    private final ObjectProvider<AccountSecurityAccounts> accounts;
+    private final AccountSecurityAccounts accounts;
     private final AccountVerificationStore codes;
     private final AccountVerificationCrypto crypto;
     private final AccountVerificationOutbox outbox;
@@ -57,7 +56,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
     private final TransactionTemplate tx;
     private final TransactionTemplate independent;
 
-    AccountLifecycleSecurity(ObjectProvider<AccountSecurityAccounts> accounts, AccountVerificationStore codes,
+    AccountLifecycleSecurity(AccountSecurityAccounts accounts, AccountVerificationStore codes,
             AccountVerificationCrypto crypto, AccountVerificationOutbox outbox, SessionRedis redis,
             SessionSettings settings, AccountVerificationSettings verificationSettings,
             AccountRateLimitSettings rateLimits,
@@ -118,9 +117,8 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         if (!state.expired()) {
             return Optional.of(state);
         }
-        var provider = accounts.getIfAvailable();
-        return provider != null && provider.findRenewableInvitation(retained.email(), retained.purpose(),
-                        retained.invitationId(), now, now.minus(verificationSettings.expiredVerificationRetention()))
+        return accounts.findRenewableInvitation(retained.email(), retained.purpose(), retained.invitationId(), now,
+                        now.minus(verificationSettings.expiredVerificationRetention()))
                 .isPresent() ? Optional.of(state) : Optional.empty();
     }
 
@@ -140,7 +138,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
             return 0;
         }
         return transact(() -> {
-            var provider = requireAccounts();
+            var provider = accounts;
             provider.lockEmail(normalized);
             Instant now = now();
             Instant retainedAfter = now.minus(verificationSettings.expiredVerificationRetention());
@@ -265,7 +263,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         Function<Instant, AccountVerificationStore.Outcome> operation = now -> {
             checkEntryCodeRateLimit(email, purpose, nonce, ip);
             outbox.openEpoch().orElseThrow(AccountSecurityFailures::unavailable);
-            var provider = requireAccounts();
+            var provider = accounts;
             provider.lockEmail(email);
             Instant expiresAt = now.plus(verificationSettings.emailVerificationTtl());
             UUID id = UUID.randomUUID();
@@ -299,7 +297,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
     AccountVerificationStore.Outcome requestEmailChange(AccountSessionService.Actor actor, String newEmail,
             String ip, String key) {
         return idempotent(actor.accountId().toString(), "REQUEST_EMAIL_CHANGE", key, now -> {
-            var provider = requireAccounts();
+            var provider = accounts;
             lockEmails(provider, actor.email(), newEmail);
             var account = lockedActor(provider, actor);
             String currentEmail = account.email();
@@ -334,7 +332,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
 
     void changePassword(AccountSessionService.Actor actor, String currentPassword, String newPassword) {
         transact(() -> {
-            var provider = requireAccounts();
+            var provider = accounts;
             var account = lockedActor(provider, actor);
             if (!provider.currentPasswordMatches(account.accountId(), currentPassword)) {
                 throw new ApiFailure(HttpStatus.UNPROCESSABLE_ENTITY, "CURRENT_PASSWORD_INVALID",
@@ -355,7 +353,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
             String code, String password) {
         String entryDigest = entryDigest(nonce);
         return idempotent(entryDigest, "PASSWORD_RESET", key, now -> {
-            var provider = requireAccounts();
+            var provider = accounts;
             var preview = (verificationId == null ? codes.activePasswordReset(email, entryDigest, now)
                     : codes.read(verificationId, now)).filter(row -> row.purpose() == Purpose.PASSWORD_RESET
                             && entryDigest.equals(row.entryDigest()) && (email == null || email.equals(row.email())))
@@ -400,7 +398,7 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
 
     private AccountVerificationStore.Outcome applyEmailChange(AccountSessionService.Actor actor, String email,
             UUID oldId, String oldCode, UUID newId, String newCode, Instant now) {
-        var provider = requireAccounts();
+        var provider = accounts;
         lockEmails(provider, actor.email(), email);
         var account = lockedActor(provider, actor);
         limit("ACCOUNT_ENTRY_RATE_LIMITED", List.of(
@@ -582,14 +580,6 @@ class AccountLifecycleSecurity implements AccountEmailCodes {
         if (wait > 0) {
             throw new RateLimited(wait, code);
         }
-    }
-
-    private AccountSecurityAccounts requireAccounts() {
-        var port = accounts.getIfAvailable();
-        if (port == null) {
-            throw AccountSecurityFailures.unavailable();
-        }
-        return port;
     }
 
     private <T> T transact(Supplier<T> action) {

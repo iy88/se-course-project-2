@@ -85,7 +85,8 @@
 - FB-06 transfer or assign feedback：`POST /feedbacks/{feedbackId}/assignment`
 - FB-07 list assigned or fallback feedback：`GET /feedback-inbox`
 - FB-09 accept feedback for processing：`POST /feedbacks/{feedbackId}/acceptance`
-- ST-01 read own course and material activity; I02 question lists stay empty：`GET /me/learning-records`
+- ST-01a read recent visible courses for continue learning：`GET /me/recent-courses`
+- ST-01b read recent visible browsing grouped by Shanghai day：`GET /me/recent-browsing`
 - ST-05 read aggregate statistics; I02 question count is zero：`GET /admin/statistics`
 
 - C-16 list course maintenance items：`GET /maintenance-items`
@@ -110,6 +111,7 @@
 - List materials in the authoring workbench：`GET /materials/management`
 - List candidate versions for material review：`GET /admin/material-reviews`
 - List available choices for the current course draft：`GET /courses/{courseId}/draft/material-options`
+- Create a material inside a course draft through the material slice contract（Q-05 preview）：`POST /courses/{courseId}/draft/materials`
 - Preview a confirmed material version without recording a visit：`GET /material-versions/{versionId}/preview`
 - Preview a material referenced by the current authorized draft：`GET /courses/{courseId}/draft/sections/{sectionId}/references/{referenceId}/preview`
 - Retry an eligible failed course publication：`POST /admin/course-publications/{contentId}/retry`
@@ -133,3 +135,5 @@
 | 04 反馈和统计 | 访问回执及聚合、共享 HTTP 与组件类型、模型汇总读契约 | 反馈迁移、统计消费、重复投递及四类用户可见结果 |
 
 每条切片的负责人在自己的实施任务细化独立验证脚本、夹具和证据。共享 PR 的契约检查验证接口形状与接缝，不替代各实现 PR 的独立测试，也不调整真实依赖验收或 #77 的合流安排。后续发现新冲突，按既有契约 Issue 流程处理。
+
+索引交接按[Q-03](../../decisions/questions/Q-03-索引消息负载格式与投递交接.md)核对三路公共编解码、自动投递归属、lockLatestReceipt 最新尝试及 visibilityChanged 同事务失效。

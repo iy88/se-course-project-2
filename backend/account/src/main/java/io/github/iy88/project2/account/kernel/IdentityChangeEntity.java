@@ -37,4 +37,24 @@ public class IdentityChangeEntity {
         this.reason = reason;
         this.occurredAt = occurredAt;
     }
+
+    public UUID changeId() {
+        return changeId;
+    }
+
+    public UUID accountId() {
+        return accountId;
+    }
+
+    public String changeType() {
+        return changeType;
+    }
+
+    public String reason() {
+        return reason;
+    }
+
+    public Instant occurredAt() {
+        return occurredAt;
+    }
 }
