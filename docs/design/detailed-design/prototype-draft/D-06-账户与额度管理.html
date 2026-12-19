@@ -161,7 +161,7 @@ footer.foot{max-inline-size:1180px;margin:0 auto;padding:10px 16px 40px;color:va
     <div class="notice">系统与管理员调用豁免账号额度但仍计量。测试、CI 和本地自动化禁止调用真实模型。</div>
     <div class="grid" style="margin-top:12px">
       <div class="metric"><div class="k">受限学生／教师</div><div class="v">1,284</div><div class="s">管理员账号不进入预算拒绝</div></div>
-      <div class="metric"><div class="k">活动额度窗口</div><div class="v">327</div><div class="s">首次消耗后启动计时</div></div>
+      <div class="metric"><div class="k">活动额度窗口</div><div class="v">327</div><div class="s">首次获得模型调用授权时开始计时</div></div>
       <div class="metric"><div class="k">额度不足</div><div class="v">18</div><div class="s">7 日或 5 小时任一耗尽</div></div>
       <div class="metric"><div class="k">未知用量</div><div class="v">3</div><div class="s">保留预留，不重复调用补齐</div></div>
     </div>
@@ -226,7 +226,7 @@ footer.foot{max-inline-size:1180px;margin:0 auto;padding:10px 16px 40px;color:va
             <th scope="row"><label class="select-box"><input type="checkbox" class="row-check" aria-label="选择王蕾"><span class="user"><strong>王蕾</strong><span>wanglei@example.com</span></span></label></th>
             <td data-label="角色 / 状态"><span class="badge">教师</span><br><span class="badge ok">启用</span></td>
             <td data-label="7 日额度"><strong>0 / 6250</strong><br><span class="hint">未开始</span></td>
-            <td data-label="5 小时额度"><strong>0 / 1250</strong><br><span class="hint">首次消耗时启动</span></td>
+            <td data-label="5 小时额度"><strong>0 / 1250</strong><br><span class="hint">首次获得模型调用授权时开始计时</span></td>
             <td data-label="窗口与最近使用"><span>两个窗口尚未开始</span><br><span class="hint">最近使用：—</span></td>
             <td data-label="操作"><div class="actions"><button class="secondary detail" type="button" data-user="王蕾" aria-label="详情：王蕾">详情</button><button class="secondary toggle-status" type="button" data-user="王蕾" aria-label="停用账号：王蕾">停用</button><button class="secondary reset-one" type="button" data-user="王蕾" aria-label="重置额度：王蕾">重置额度</button></div></td>
           </tr>
@@ -260,7 +260,7 @@ footer.foot{max-inline-size:1180px;margin:0 auto;padding:10px 16px 40px;color:va
         <dl>
           <dt>7 日额度</dt><dd>6250 credit / 用户</dd>
           <dt>5 小时额度</dt><dd>1250 credit / 用户</dd>
-          <dt>窗口规则</dt><dd>首次消耗同时启动；之后各自滚动</dd>
+          <dt>窗口规则</dt><dd>首次获得模型调用授权时同时开始计时；之后各自滚动</dd>
           <dt>计价版本</dt><dd>price-2026-12-05</dd>
           <dt>策略 revision</dt><dd>7</dd>
           <dt>全局 reset epoch</dt><dd>12</dd>
