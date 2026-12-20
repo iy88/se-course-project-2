@@ -21,6 +21,8 @@ import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.outbox.OutboxOwnership;
 import jakarta.persistence.EntityManager;
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,15 +40,16 @@ public class JpaOutboxStore implements OutboxStore {
     private final EntityManager entities;
     private final PostgresOutboxNotification notifications;
     private final TransactionTemplate transactions;
-    private final OutboxOwnership ownership;
+    private final @Nullable OutboxOwnership ownership;
 
     public JpaOutboxStore(EntityManager entities, PostgresOutboxNotification notifications,
             PlatformTransactionManager transactionManager) {
         this(entities, notifications, transactionManager, null);
     }
 
+    @Autowired
     public JpaOutboxStore(EntityManager entities, PostgresOutboxNotification notifications,
-            PlatformTransactionManager transactionManager, OutboxOwnership ownership) {
+            PlatformTransactionManager transactionManager, @Nullable OutboxOwnership ownership) {
         this.entities = entities;
         this.notifications = notifications;
         this.transactions = new TransactionTemplate(transactionManager);
