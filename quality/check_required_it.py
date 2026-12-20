@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Require successful Failsafe reports for both Elasticsearch integration probes."""
+"""Require successful Failsafe reports for required Elasticsearch and RabbitMQ probes."""
 
 from pathlib import Path
 from xml.etree import ElementTree
 
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 SUITES = {
+    "backend-app": "io.github.iy88.project2.statistics.StatisticsMaterialOpenRabbitIT",
     "adapter-elasticsearch": "io.github.iy88.project2.search.ElasticsearchIndexIT",
     "maintenance": "io.github.iy88.project2.maintenance.search.ElasticsearchResetIT",
 }

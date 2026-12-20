@@ -1,6 +1,6 @@
 # I03 运行时与可靠消息
 
-不实施 #111；沿用同一应用、现有 Outbox、MessageEnvelope、PG LISTEN/NOTIFY 提交后唤醒、RabbitMQ Spring AMQP、恢复扫描仅兜底。参照 [I02 runtime](../iteration-02/runtime-dependencies-contract.md)、[ADR-05](../../decisions/adr/ADR-05-问答增量持久化与分发.md)、[ADR-06](../../decisions/adr/ADR-06-公共运行时与模块专用执行适配.md)。现有 exchange project2.task Direct、project2.event Topic、project2.dead Direct。任务 queueGroup.shard，事件 eventType.subscriber.shard，按 I02 UUID SHA-256 前四字节取模；登记时固定路由。信封原字段及 payloadRef，载荷由 PG 冻结引用读，不发正文、图片、向量、签名、凭据或收件名单。以下新逻辑路由待共享基线编解码和 .env 拓扑一次注册。
+角色重构由 [#111](../09-运行角色隔离.md) 交付，部署验证归 [I03-05](05-release.md#生产发布与发布后验证)。沿用同一应用、现有 Outbox、MessageEnvelope、PG LISTEN/NOTIFY 提交后唤醒、RabbitMQ Spring AMQP、恢复扫描仅兜底。参照 [I02 runtime](../iteration-02/runtime-dependencies-contract.md)、[ADR-05](../../decisions/adr/ADR-05-问答增量持久化与分发.md)、[ADR-06](../../decisions/adr/ADR-06-公共运行时与模块专用执行适配.md)。现有 exchange project2.task Direct、project2.event Topic、project2.dead Direct。任务 queueGroup.shard，事件 eventType.subscriber.shard，按 I02 UUID SHA-256 前四字节取模；登记时固定路由。信封原字段及 payloadRef，载荷由 PG 冻结引用读，不发正文、图片、向量、签名、凭据或收件名单。以下新逻辑路由待共享基线编解码和 .env 拓扑一次注册。
 
 | 逻辑路由（后接 shard） | 生产→消费 | payloadRef 所指记录/校验 |
 |---|---|---|

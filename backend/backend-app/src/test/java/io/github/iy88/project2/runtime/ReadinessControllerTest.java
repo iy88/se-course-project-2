@@ -17,6 +17,7 @@ import java.util.List;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.http.HttpStatus;
 
 class ReadinessControllerTest {
@@ -128,6 +129,24 @@ class ReadinessControllerTest {
         var partiallyReady = new ReadinessController(readiness, dataSource, redisConnection,
                 List.of(() -> true, () -> false));
         assertThat(partiallyReady.readiness().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    @Test
+    void startsAndReportsReadyWhenTheApiRoleHasNoRoleReadinessBeans() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(ReadinessController.class)
+                .withBean(RuntimeReadiness.class, () -> {
+                    var ready = new RuntimeReadiness();
+                    ready.markReady();
+                    return ready;
+                })
+                .withBean(DataSource.class, () -> dataSource)
+                .withBean(StatefulRedisConnection.class, () -> redisConnection)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(ReadinessController.class).readiness().getStatusCode())
+                            .isEqualTo(HttpStatus.OK);
+                });
     }
 
     private void assertDown() {

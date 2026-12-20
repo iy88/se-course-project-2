@@ -1,6 +1,7 @@
 package io.github.iy88.project2.statistics;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rabbitmq.client.AMQP;
 import io.github.iy88.project2.contracts.course.LearningPorts;
@@ -26,13 +27,14 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import org.flywaydb.core.Flyway;
 import org.hibernate.jpa.HibernatePersistenceProvider;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -41,14 +43,17 @@ import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 
-/** Real RabbitMQ redelivery regression for the material-open statistics consumer. */
-@EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
-@EnabledIfSystemProperty(named = "it.testRabbitPort", matches = "[0-9]+")
+/**
+ * Real RabbitMQ redelivery regression for the material-open statistics consumer. Legacy runs use
+ * it.dbInitEnvFile and it.testRabbitPort; explicit runs use -Dit.statisticsRabbit=true with the
+ * isolated local RabbitMQ settings loaded from it.envFile.
+ */
 class StatisticsMaterialOpenRabbitIT {
 
     @Test
     void interruptedProjectionIsRedeliveredAndProjectsReceiptOnce() throws Exception {
-        var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
+        var environment = loadTestEnvironment();
+        var admin = environment.admin();
         String database = "statistics_material_open_it_" + UUID.randomUUID().toString().replace("-", "");
         var adminJdbc = new JdbcTemplate(admin.source(admin.database()));
         adminJdbc.execute("CREATE DATABASE " + database);
@@ -69,78 +74,113 @@ class StatisticsMaterialOpenRabbitIT {
             }
             facts.add(materialOpen(factId));
             try (var factory = entityManagerFactory(source)) {
-                var manager = new JpaTransactionManager(factory);
-                var entities = SharedEntityManagerCreator.createSharedEntityManager(factory);
-                var projector = new MaterialOpenProjector(new LearningRepository(entities), facts);
-                var worker = new MaterialOpenProjectionWorker(projector, ignored -> { });
-                var runtime = new JpaRuntimeStateStore(entities);
-                var storedReceipts = new JpaConsumerReceiptStore(entities);
-                var failNextCompletion = new AtomicBoolean(true);
-                ConsumerReceiptStore receipts = new ConsumerReceiptStore() {
-                    @Override
-                    public boolean claim(ConsumerReceiptKey key, Instant claimedAt) {
-                        return storedReceipts.claim(key, claimedAt);
-                    }
-
-                    @Override
-                    public void complete(ConsumerReceiptKey key) {
-                        if (failNextCompletion.getAndSet(false)) {
-                            throw new IllegalStateException("receipt completion interrupted before commit");
-                        }
-                        storedReceipts.complete(key);
-                    }
-                };
-                var client = new com.rabbitmq.client.ConnectionFactory();
-                client.setHost("127.0.0.1");
-                client.setPort(Integer.getInteger("it.testRabbitPort"));
-                client.setUsername(System.getProperty("it.testRabbitUsername", "guest"));
-                client.setPassword(System.getProperty("it.testRabbitPassword", "guest"));
-                String vhost = System.getProperty("it.testRabbitVhost");
-                if (vhost != null && !vhost.isBlank()) {
-                    client.setVirtualHost(vhost);
-                }
-                try (var connection = client.newConnection();
-                        var channel = connection.createChannel()) {
-                    declareTopology(channel);
-                    assertThat(queueMessageCount(channel)).isZero();
-                    var consumerFactory = new CachingConnectionFactory(client);
-                    try (var messaging = new StatisticsMessaging(runtime, receipts,
-                            new SpringTransactionRunner(manager), worker, Clock.systemUTC(),
-                            consumerFactory, new StatisticsMessaging.Limits(1, 4))) {
-                        messaging.start();
-                        await("consumer subscribed", () -> Boolean.TRUE.equals(
-                                messaging.queueSubscriptions().get(StatisticsMessaging.QUEUE)));
-                        MessageEnvelope envelope = validEnvelope(epoch, factId);
-                        publish(channel, envelope);
-
-                        await("redelivered projection committed", () -> projectionCount(jdbc, factId) == 1
-                                && completedReceiptCount(jdbc, factId) == 1);
-                        assertThat(failNextCompletion.get()).isFalse();
-                        assertThat(facts.readCount()).isEqualTo(2);
-                        assertThat(facts.scanCount()).isZero();
-                        assertThat(projectionCount(jdbc, factId)).isOne();
-                        assertThat(receiptCount(jdbc, factId)).isOne();
-
-                        publish(channel, envelope);
-                        await("duplicate delivery acknowledged", () -> queueMessageCount(channel) == 0);
-                        Thread.sleep(150);
-                        assertThat(projectionCount(jdbc, factId)).isOne();
-                        assertThat(receiptCount(jdbc, factId)).isOne();
-                        assertThat(facts.readCount()).isEqualTo(2);
-                        assertThat(facts.scanCount()).isZero();
-
-                        consumerFactory.resetConnection();
-                        await("lost subscription is unready", () -> !Boolean.TRUE.equals(
-                                messaging.queueSubscriptions().get(StatisticsMessaging.QUEUE)));
-                        await("consumer resubscribed", () -> Boolean.TRUE.equals(
-                                messaging.queueSubscriptions().get(StatisticsMessaging.QUEUE)));
-                    }
-                    await("processed delivery acknowledged before close", () -> queueMessageCount(channel) == 0);
-                }
+                runBrokerScenario(jdbc, factory, environment.rabbit(), facts, factId, epoch);
             }
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    private static TestEnvironment loadTestEnvironment() throws IOException {
+        boolean explicitRabbit = Boolean.getBoolean("it.statisticsRabbit");
+        if (!explicitRabbit) {
+            String port = System.getProperty("it.testRabbitPort");
+            String dbFile = System.getProperty("it.dbInitEnvFile");
+            assumeTrue(dbFile != null && !dbFile.isBlank() && port != null && port.matches("[0-9]+"),
+                    "Set -Dit.statisticsRabbit=true or provide it.dbInitEnvFile and it.testRabbitPort");
+        }
+        String dbInitFile = System.getProperty("it.dbInitEnvFile");
+        if (dbInitFile == null || dbInitFile.isBlank()) {
+            throw new IllegalStateException("it.dbInitEnvFile is required when it.statisticsRabbit=true");
+        }
+        var admin = AdminSettings.load(Path.of(dbInitFile));
+        var rabbit = explicitRabbit ? loadRabbitFromEnvFile() : StatisticsRabbitTestEnvironment.legacy();
+        return new TestEnvironment(admin, rabbit);
+    }
+
+    private static void runBrokerScenario(JdbcTemplate jdbc, EntityManagerFactory factory,
+            StatisticsRabbitTestEnvironment rabbit, CommittedFactsWithoutScan facts,
+            UUID factId, UUID epoch) throws Exception {
+        var manager = new JpaTransactionManager(factory);
+        var entities = SharedEntityManagerCreator.createSharedEntityManager(factory);
+        var projector = new MaterialOpenProjector(new LearningRepository(entities), facts);
+        var worker = new MaterialOpenProjectionWorker(projector, ignored -> { });
+        var runtime = new JpaRuntimeStateStore(entities);
+        var receipts = new InterruptingReceiptStore(new JpaConsumerReceiptStore(entities));
+        var client = rabbit.connectionFactory();
+        try (var connection = client.newConnection();
+                var channel = connection.createChannel()) {
+            declareTopology(channel);
+            assertThat(queueMessageCount(channel)).isZero();
+            var consumerFactory = new CachingConnectionFactory(client);
+            try (var messaging = new StatisticsMessaging(runtime, receipts,
+                    new SpringTransactionRunner(manager), worker, Clock.systemUTC(),
+                    consumerFactory, new StatisticsMessaging.Limits(1, 4))) {
+                messaging.start();
+                await("consumer subscribed", () -> Boolean.TRUE.equals(
+                        messaging.queueSubscriptions().get(StatisticsMessaging.QUEUE)));
+                MessageEnvelope envelope = validEnvelope(epoch, factId);
+                publish(channel, envelope);
+                verifyInterruptedDelivery(jdbc, rabbit, facts, receipts, factId);
+                verifyRedeliveredCommit(jdbc, rabbit, facts, receipts, factId);
+                verifyDuplicateDelivery(channel, jdbc, rabbit, facts, envelope, factId);
+                verifyReconnectResubscribes(messaging, consumerFactory);
+            }
+            await("processed delivery acknowledged before close", () -> queueMessageCount(channel) == 0);
+        }
+    }
+
+    private static void verifyInterruptedDelivery(JdbcTemplate jdbc, StatisticsRabbitTestEnvironment rabbit,
+            CommittedFactsWithoutScan facts, InterruptingReceiptStore receipts, UUID factId) {
+        try {
+            await("failed delivery requeued and redelivered",
+                    () -> receipts.redeliveredClaimEntered.getCount() == 0);
+            assertThat(receipts.failNextCompletion.get()).isFalse();
+            assertThat(receipts.claimAttempts.get()).isEqualTo(2);
+            assertThat(rabbit.requeuedNacks()).isOne();
+            assertThat(rabbit.redeliveries()).isOne();
+            assertThat(projectionCount(jdbc, factId)).isZero();
+            assertThat(receiptCount(jdbc, factId)).isZero();
+            assertThat(completedReceiptCount(jdbc, factId)).isZero();
+            assertThat(facts.readCount()).isEqualTo(1);
+            assertThat(facts.scanCount()).isZero();
+        } finally {
+            receipts.releaseRedeliveredClaim.countDown();
+        }
+    }
+
+    private static void verifyRedeliveredCommit(JdbcTemplate jdbc, StatisticsRabbitTestEnvironment rabbit,
+            CommittedFactsWithoutScan facts, InterruptingReceiptStore receipts, UUID factId) {
+        await("redelivered projection committed", () -> projectionCount(jdbc, factId) == 1
+                && completedReceiptCount(jdbc, factId) == 1);
+        assertThat(receipts.failNextCompletion.get()).isFalse();
+        assertThat(facts.readCount()).isEqualTo(2);
+        assertThat(facts.scanCount()).isZero();
+        assertThat(projectionCount(jdbc, factId)).isOne();
+        assertThat(receiptCount(jdbc, factId)).isOne();
+        assertThat(rabbit.redeliveries()).isOne();
+    }
+
+    private static void verifyDuplicateDelivery(com.rabbitmq.client.Channel channel, JdbcTemplate jdbc,
+            StatisticsRabbitTestEnvironment rabbit, CommittedFactsWithoutScan facts,
+            MessageEnvelope envelope, UUID factId) throws IOException {
+        publish(channel, envelope);
+        await("duplicate delivery acknowledged", () -> queueMessageCount(channel) == 0
+                && rabbit.acknowledgements() >= 2);
+        assertThat(projectionCount(jdbc, factId)).isOne();
+        assertThat(receiptCount(jdbc, factId)).isOne();
+        assertThat(facts.readCount()).isEqualTo(2);
+        assertThat(facts.scanCount()).isZero();
+        assertThat(rabbit.redeliveries()).isOne();
+    }
+
+    private static void verifyReconnectResubscribes(
+            StatisticsMessaging messaging, CachingConnectionFactory consumerFactory) {
+        consumerFactory.resetConnection();
+        await("lost subscription is unready", () -> !Boolean.TRUE.equals(
+                messaging.queueSubscriptions().get(StatisticsMessaging.QUEUE)));
+        await("consumer resubscribed", () -> Boolean.TRUE.equals(
+                messaging.queueSubscriptions().get(StatisticsMessaging.QUEUE)));
     }
 
     private static void declareTopology(com.rabbitmq.client.Channel channel) throws IOException {
@@ -222,6 +262,25 @@ class StatisticsMaterialOpenRabbitIT {
         throw new AssertionError("Timed out waiting for " + description);
     }
 
+    private static StatisticsRabbitTestEnvironment loadRabbitFromEnvFile() throws IOException {
+        String envFile = System.getProperty("it.envFile");
+        if (envFile == null || envFile.isBlank()) {
+            throw new IllegalStateException("it.envFile is required when it.statisticsRabbit=true");
+        }
+        return StatisticsRabbitTestEnvironment.load(Path.of(envFile));
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            if (!latch.await(20, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting for the redelivered claim to be released");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for the redelivered claim", interrupted);
+        }
+    }
+
     private static EntityManagerFactory entityManagerFactory(PGSimpleDataSource source) {
         var factory = new LocalContainerEntityManagerFactoryBean();
         factory.setDataSource(source);
@@ -266,6 +325,37 @@ class StatisticsMaterialOpenRabbitIT {
             throw new AssertionError("The broker test does not run the feed scan");
         }
     }
+
+    private static final class InterruptingReceiptStore implements ConsumerReceiptStore {
+        private final ConsumerReceiptStore delegate;
+        private final AtomicBoolean failNextCompletion = new AtomicBoolean(true);
+        private final AtomicInteger claimAttempts = new AtomicInteger();
+        private final CountDownLatch redeliveredClaimEntered = new CountDownLatch(1);
+        private final CountDownLatch releaseRedeliveredClaim = new CountDownLatch(1);
+
+        InterruptingReceiptStore(ConsumerReceiptStore delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public boolean claim(ConsumerReceiptKey key, Instant claimedAt) {
+            if (claimAttempts.incrementAndGet() == 2) {
+                redeliveredClaimEntered.countDown();
+                awaitLatch(releaseRedeliveredClaim);
+            }
+            return delegate.claim(key, claimedAt);
+        }
+
+        @Override
+        public void complete(ConsumerReceiptKey key) {
+            if (failNextCompletion.getAndSet(false)) {
+                throw new IllegalStateException("receipt completion interrupted before commit");
+            }
+            delegate.complete(key);
+        }
+    }
+
+    private record TestEnvironment(AdminSettings admin, StatisticsRabbitTestEnvironment rabbit) { }
 
     private record AdminSettings(String url, String username, String password) {
         static AdminSettings load(Path file) throws IOException {

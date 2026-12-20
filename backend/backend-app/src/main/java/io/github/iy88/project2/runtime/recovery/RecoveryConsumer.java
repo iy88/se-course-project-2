@@ -9,14 +9,15 @@ import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.postgresql.SpringTransactionRunner;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
-import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 
 import java.time.Clock;
 import java.util.Map;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationEventPublisher;
@@ -29,7 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
 @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
-final class RecoveryConsumer implements QueueSubscriptionSource, AutoCloseable {
+final class RecoveryConsumer implements QueueSubscriptionSource, AutoCloseable, DisposableBean {
     private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
     private final IdempotentConsumer consumer;
     private final Clock clock;
@@ -77,9 +78,7 @@ final class RecoveryConsumer implements QueueSubscriptionSource, AutoCloseable {
             return DeliveryDisposition.STALE;
         }
         if (envelope == null || !message.messageId().equals(envelope.messageId())
-                || !RecoveryTrigger.ROUTE.equals(envelope.routingKey()) || envelope.kind() != MessageKind.TASK
-                || !"project2.task".equals(envelope.destination()) || !"1".equals(envelope.schemaVersion())
-                || !"runtime_recovery".equals(envelope.sourceType()) || !"runtime".equals(envelope.producer())) {
+                || !validEnvelope(envelope)) {
             return DeliveryDisposition.STALE;
         }
         // Handler transactions must commit independently before the receipt can be completed.
@@ -90,6 +89,15 @@ final class RecoveryConsumer implements QueueSubscriptionSource, AutoCloseable {
     @Override
     public Map<String, Boolean> queueSubscriptions() {
         return pushConsumer == null ? Map.of() : pushConsumer.queueSubscriptions();
+    }
+
+    private static boolean validEnvelope(MessageEnvelope envelope) {
+        return RecoveryTrigger.ROUTE.equals(envelope.routingKey()) && envelope.kind() == MessageKind.TASK
+                && "project2.task".equals(envelope.destination()) && "1".equals(envelope.schemaVersion())
+                && "runtime_recovery".equals(envelope.sourceType()) && "runtime".equals(envelope.producer())
+                && envelope.sourceVersion() == 1
+                && envelope.sourceId().equals(envelope.eventOrTaskId())
+                && envelope.eventOrTaskId().toString().equals(envelope.payloadRef());
     }
 
     @Override
@@ -106,5 +114,10 @@ final class RecoveryConsumer implements QueueSubscriptionSource, AutoCloseable {
                 connection = null;
             }
         }
+    }
+
+    @Override
+    public void destroy() {
+        close();
     }
 }

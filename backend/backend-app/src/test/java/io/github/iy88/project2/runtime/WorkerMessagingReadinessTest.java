@@ -56,4 +56,15 @@ class WorkerMessagingReadinessTest {
                     assertThat(context.getBean(WorkerMessagingReadiness.class).ready()).isTrue();
                 });
     }
+
+    @Test
+    void isNotReadyWhenTheWorkerContextHasNoSubscriptionSources() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(WorkerMessagingReadiness.class)
+                .withPropertyValues("APP_ROLE=worker")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(WorkerMessagingReadiness.class).ready()).isFalse();
+                });
+    }
 }

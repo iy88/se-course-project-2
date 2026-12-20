@@ -7,11 +7,14 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.core.async.consumer.ConsumerReceiptStore;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
+import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
@@ -20,6 +23,7 @@ import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -78,6 +82,30 @@ class RecoveryDeliveryTest {
         assertThatThrownBy(() -> worker.consume(delivery(epoch))).hasMessage("retry");
         verify(receipts, never()).complete(any());
         verify(transactions, org.mockito.Mockito.times(2)).rollback(any());
+    }
+
+    @Test
+    void rejectsEnvelopesThatViolateTheRecoveryTaskContract() {
+        prepare(AsyncRuntimeState.GateState.OPEN);
+        var valid = RecoveryTrigger.intent(epoch, Instant.EPOCH, 5000).envelope();
+        var wrongSource = new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.TASK,
+                valid.schemaVersion(), valid.producer(), valid.sourceType(), UUID.randomUUID(), 1,
+                valid.eventOrTaskId(), valid.destination(), valid.routingKey(), 1, valid.payloadRef(),
+                null, null);
+        var wrongPayload = new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.TASK,
+                valid.schemaVersion(), valid.producer(), valid.sourceType(), valid.sourceId(), 1,
+                valid.eventOrTaskId(), valid.destination(), valid.routingKey(), 1,
+                UUID.randomUUID().toString(), null, null);
+        var wrongVersion = new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.TASK,
+                valid.schemaVersion(), valid.producer(), valid.sourceType(), valid.sourceId(), 2,
+                valid.eventOrTaskId(), valid.destination(), valid.routingKey(), 1, valid.payloadRef(),
+                null, null);
+
+        for (MessageEnvelope envelope : List.of(wrongSource, wrongPayload, wrongVersion)) {
+            assertThat(worker.consume(new ReceivedMessage(envelope.messageId(), false,
+                    new MessageEnvelopeCodec().encode(envelope)))).isEqualTo(DeliveryDisposition.STALE);
+        }
+        verifyNoInteractions(receipts, events);
     }
 
     private void prepare(AsyncRuntimeState.GateState gate) {

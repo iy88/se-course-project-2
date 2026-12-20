@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.30
-Version-Datetime: 2026-12-13T13:19:41+08:00
+Version: 0.1.31
+Version-Datetime: 2026-12-20T21:53:00+08:00
 -->
 
 # 课笺（Kejian）
@@ -104,7 +104,7 @@ pnpm --dir frontend build
 
 后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `APP_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。
 
-单独启动一个 API 的示例如下。完整部署按[三角色发布说明](scripts/deploy/README.md)执行，先使用 Maintenance 完成数据库迁移与 MQ 拓扑配置。各 JVM 的 `/readyz` 检查生命周期、PG 运行门和 Redis，后台进程只在回环地址提供健康检查。
+单独启动一个 API 的示例如下。完整部署按[三角色发布说明](scripts/deploy/README.md)执行，先使用 Maintenance 完成数据库迁移与 MQ 拓扑配置。各 JVM 的 `/readyz` 检查生命周期、PG 运行门和 Redis。Worker 还要求全部必需队列已订阅，Scheduler 要求持有独占锁、LISTEN 已连接且 RabbitMQ 发布通道可用。未就绪返回 HTTP 503。后台进程只在回环地址提供健康检查。
 
 ```sh
 APP_ROLE=api java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar --env-file=backend/.env.prod
@@ -218,6 +218,8 @@ Elasticsearch 的运行时和维护文件必须使用同一个部署独占 `ELAS
 执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令删除并重建 PostgreSQL 专用库，从头执行迁移，旧 Flyway 历史和自定义 schema 均会丢失，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，按所选范围分页批量删除两个 OSS 桶中的对象并保留桶配置，每批最多 1,000 个，逐项核对成功结果，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
 开发环境如与当前结构不匹配，先停服务，核对专属目标并确认可丢弃范围后再按需执行 init 或 reset。保留 Flyway 增量迁移。统一 reset 会重建整个专用数据库和 vhost，删除自建 schema、迁移历史、消息、Redis 命名空间数据、指定前缀的 ES 索引以及两个 OSS 目标选中范围的对象。仅需重建单项时避免扩大清理范围。参见[下一次 Demo 更新清单](scripts/deploy/README.md#下一次-demo-更新清单)。
+
+统计重投回归在 CI 中显式启用 `-Dit.statisticsRabbit=true`，仅使用回环地址和独立的 `sk03-ci` vhost。配置和复跑命令见[三角色补验](docs/design/implementation-plan/03-阶段准入与验收安排.md#111-补验与移交2026-12-20)。
 
 真实集成验证需要一份独立环境文件，设置 `APP_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。运行整个后端的真实集成测试时，把下文的 RabbitMQ 测试配置也放在同一份环境文件中。各适配器可单独运行。
 
