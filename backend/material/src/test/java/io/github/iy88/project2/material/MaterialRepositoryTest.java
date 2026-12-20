@@ -170,6 +170,8 @@ class MaterialRepositoryTest {
         assertEquals(1, files.picker(id, true, "name", 0, 10).size());
         assertEquals(0L, files.countPicker(id, false, null));
         assertEquals(0L, files.countPicker(id, true, "name"));
+        stubQuery(List.of(file.versionId()), null);
+        assertEquals(List.of(file.versionId()), files.extractionMissing(4));
         stubQuery(List.of(), null);
         assertEquals(List.of(), materials.byIds(List.of(id)));
         assertEquals(List.of(), materials.lockByIds(List.of()));
@@ -195,8 +197,10 @@ class MaterialRepositoryTest {
         stubQuery(List.of(extraction), null);
         assertEquals(extraction, extractions.latest(id).orElseThrow());
         assertEquals(extraction, extractions.attempt(id, 0).orElseThrow());
+        assertEquals(extraction, extractions.attemptLocked(id, 0).orElseThrow());
         assertEquals(List.of(extraction), extractions.byVersion(id));
         assertEquals(List.of(extraction), extractions.waiting(NOW, 4));
+        assertEquals(List.of(extraction), extractions.recoverable(NOW, NOW.minusSeconds(120), 4));
         stubQuery(List.of(block), null);
         assertEquals(List.of(block), blocks.byExtraction(id));
         blocks.persist(block);

@@ -9,8 +9,11 @@ import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
-import jakarta.annotation.PostConstruct;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,7 +25,7 @@ import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
  * The payload is decoded by the shared {@link IndexMessageCodec}; this consumer owns delivery
  * guards, registration, retirement, and retry rather than payload parsing.
  */
-public final class SearchMessaging implements AutoCloseable {
+public final class SearchMessaging implements QueueSubscriptionSource, AutoCloseable {
     public static final String COURSE_QUEUE = "project2.task.course.search";
     public static final String MATERIAL_QUEUE = "project2.task.qa.index.write";
     public static final String CLEANUP_QUEUE = "project2.task.qa.index.cleanup";
@@ -35,34 +38,34 @@ public final class SearchMessaging implements AutoCloseable {
     private final RabbitPushConsumer consumer;
     private final Runnable wake;
     private final List<SimpleMessageListenerContainer> containers = new java.util.ArrayList<>(3);
-    private boolean started;
+    private final CachingConnectionFactory connection;
+    private final int concurrency;
+    private final int prefetch;
 
     public SearchMessaging(PublicationPort publications, RuntimeStateStore runtime,
             CachingConnectionFactory connection, Runnable wake) {
+        this(publications, runtime, connection, wake, 2, 8);
+    }
+
+    SearchMessaging(PublicationPort publications, RuntimeStateStore runtime,
+            CachingConnectionFactory connection, Runnable wake, int concurrency, int prefetch) {
+        this.connection = connection;
+        this.concurrency = concurrency;
+        this.prefetch = prefetch;
         this.publications = publications;
         this.runtime = runtime;
         this.wake = Objects.requireNonNull(wake);
         consumer = new RabbitPushConsumer(connection);
     }
 
-    @PostConstruct
+    @EventListener(ApplicationReadyEvent.class)
     public synchronized void start() {
-        if (started) {
-            return;
-        }
-        started = true;
-        // A missing queue must not stall application startup; the consumer keeps its bounded
-        // broker retry while HTTP and indexing remain available.
-        Thread.ofVirtual().name("search-index-consumers").start(this::startConsumers);
-    }
-
-    private synchronized void startConsumers() {
         if (!containers.isEmpty()) {
             return;
         }
-        containers.add(consumer.start(COURSE_QUEUE, 1, 8, this::process));
-        containers.add(consumer.start(MATERIAL_QUEUE, 1, 8, this::process));
-        containers.add(consumer.start(CLEANUP_QUEUE, 1, 8, this::process));
+        containers.add(consumer.start(COURSE_QUEUE, concurrency, prefetch, this::process));
+        containers.add(consumer.start(MATERIAL_QUEUE, concurrency, prefetch, this::process));
+        containers.add(consumer.start(CLEANUP_QUEUE, concurrency, prefetch, this::process));
     }
 
     DeliveryDisposition process(ReceivedMessage received) {
@@ -149,11 +152,17 @@ public final class SearchMessaging implements AutoCloseable {
     }
 
     @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return consumer.queueSubscriptions();
+    }
+
+    @Override
     public synchronized void close() {
         for (SimpleMessageListenerContainer container : containers) {
             container.stop();
             container.destroy();
         }
         containers.clear();
+        connection.destroy();
     }
 }

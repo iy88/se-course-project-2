@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -15,8 +14,6 @@ import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
-import io.github.iy88.project2.core.async.outbox.OutboxStore;
-import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
@@ -27,10 +24,8 @@ import io.github.iy88.project2.material.upload.MaterialObjectEntity;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -44,7 +39,6 @@ import org.springframework.mock.env.MockEnvironment;
 class MaterialMessagingTest {
     private static final Instant NOW = Instant.parse("2026-12-11T04:25:00Z");
     private static final UUID EPOCH = UUID.fromString("00000000-0000-4000-8000-000000000001");
-    private final OutboxStore outbox = mock(OutboxStore.class);
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final ConsumerReceiptStore receipts = mock(ConsumerReceiptStore.class);
     private final MaterialExtractions extractions = mock(MaterialExtractions.class);
@@ -63,10 +57,9 @@ class MaterialMessagingTest {
         when(runtime.current()).thenReturn(Optional.of(
                 new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "v1")));
         when(receipts.claim(any(), any())).thenReturn(true);
-        messaging = new MaterialMessaging(outbox, runtime, receipts, transactions, extractions, cleanups,
+        messaging = new MaterialMessaging(runtime, receipts, transactions, extractions, cleanups,
                 Clock.fixed(NOW, ZoneOffset.UTC), mock(CachingConnectionFactory.class),
-                mock(CachingConnectionFactory.class), Duration.ofSeconds(3),
-                new MaterialMessaging.Limits(20, 1, 1, 1, 1), mock(javax.sql.DataSource.class));
+                new MaterialMessaging.Limits(1, 1, 1, 1));
     }
 
     @Test
@@ -133,28 +126,10 @@ class MaterialMessagingTest {
     }
 
     @Test
-    void publishesOnlyTheOwnedRoutesIncludingIndexWriteAndCleanup() {
-        when(outbox.nextPendingAt(eq(EPOCH), any(OutboxRoute.class))).thenReturn(Optional.of(NOW));
-        when(outbox.due(eq(EPOCH), any(OutboxRoute.class), anyInt(), eq(NOW))).thenReturn(List.of());
-
-        messaging.publishDue();
-
-        verify(outbox).due(EPOCH, MaterialTasks.EXTRACT_ROUTE, 20, NOW);
-        verify(outbox).due(EPOCH, MaterialTasks.CLEANUP_ROUTE, 20, NOW);
-        verify(outbox).due(EPOCH, MaterialTasks.INDEX_WRITE_ROUTE, 20, NOW);
-        verify(outbox).due(EPOCH, MaterialTasks.INDEX_CLEANUP_ROUTE, 20, NOW);
-        verify(outbox, never()).due(eq(EPOCH), eq(new OutboxRoute(
-                io.github.iy88.project2.contracts.course.IndexMessageCodec.DESTINATION,
-                io.github.iy88.project2.contracts.course.IndexMessageCodec.COURSE_ROUTING_KEY)),
-                anyInt(), eq(NOW));
-    }
-
-    @Test
-    void configurationRequiresRabbitBrokerSettings() {
+    void configurationRequiresRabbitConsumerSettings() {
         var configuration = new MaterialMessagingConfiguration();
-        assertThrows(IllegalStateException.class, () -> configuration.materialMessaging(outbox, runtime, receipts,
-                mock(TransactionRunner.class), extractions, cleanups, Clock.systemUTC(), new MockEnvironment(),
-                mock(javax.sql.DataSource.class)));
+        assertThrows(IllegalStateException.class, () -> configuration.materialMessaging(runtime, receipts,
+                mock(TransactionRunner.class), extractions, cleanups, Clock.systemUTC(), new MockEnvironment()));
     }
 
     private ReceivedMessage received(MessageEnvelope envelope) {

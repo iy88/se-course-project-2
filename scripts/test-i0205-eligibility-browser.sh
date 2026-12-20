@@ -153,16 +153,18 @@ if [[ "$backend_port" == "$user_web_port" || "$backend_port" == "$admin_web_port
 fi
 
 backend_pid=""
+worker_pid=""
+scheduler_pid=""
 user_web_pid=""
 admin_web_pid=""
 cleanup() {
   local pid
-  for pid in "$admin_web_pid" "$user_web_pid" "$backend_pid"; do
+  for pid in "$admin_web_pid" "$user_web_pid" "$backend_pid" "$scheduler_pid" "$worker_pid"; do
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
       kill "$pid" 2>/dev/null || true
     fi
   done
-  for pid in "$admin_web_pid" "$user_web_pid" "$backend_pid"; do
+  for pid in "$admin_web_pid" "$user_web_pid" "$backend_pid" "$scheduler_pid" "$worker_pid"; do
     if [[ -n "$pid" ]]; then
       wait "$pid" 2>/dev/null || true
     fi
@@ -190,15 +192,28 @@ wait_for_http() {
   done
 }
 
-echo "Starting candidate backend on loopback port $backend_port..."
-APP_BACKEND_PORT="$backend_port" \
-NOTIFICATION_MQ_PUBLISH_SCAN_INTERVAL_MS="${I0205_NOTIFICATION_SCAN_INTERVAL_MS:-3600000}" \
-  java -jar "$backend_jar" --env-file="$env_file" \
-  >"$acceptance_dir/logs/backend.log" 2>&1 &
-backend_pid=$!
+start_role() {
+  local role=$1 port=$2
+  APP_ROLE="$role" APP_BACKEND_PORT="$port" \
+  OUTBOX_RECOVERY_INTERVAL_MS="${I0205_NOTIFICATION_SCAN_INTERVAL_MS:-3600000}" \
+    java -jar "$backend_jar" --env-file="$env_file" \
+    >"$acceptance_dir/logs/$role.log" 2>&1 &
+  role_pid=$!
+}
 
+start_role api "$backend_port"
+backend_pid=$role_pid
 wait_for_http "backend" "http://127.0.0.1:${backend_port}/api/v1/account/entry-context" \
   "$backend_pid" 120 "200 429"
+
+worker_port=$(free_port)
+start_role worker "$worker_port"
+worker_pid=$role_pid
+wait_for_http worker "http://127.0.0.1:$worker_port/actuator/health" "$worker_pid"
+scheduler_port=$(free_port)
+start_role scheduler "$scheduler_port"
+scheduler_pid=$role_pid
+wait_for_http scheduler "http://127.0.0.1:$scheduler_port/actuator/health" "$scheduler_pid"
 
 echo "Starting user-web and admin-web dev same-origin proxies..."
 (

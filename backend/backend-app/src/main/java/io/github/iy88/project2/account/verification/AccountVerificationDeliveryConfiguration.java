@@ -4,22 +4,21 @@ import io.github.iy88.project2.account.session.SessionSettings;
 import io.github.iy88.project2.smtp.MailDelivery;
 import io.github.iy88.project2.smtp.SmtpDelivery;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Locale;
 
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
-import org.springframework.scheduling.annotation.EnableScheduling;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.PlatformTransactionManager;
 
 @Configuration(proxyBeanMethods = false)
-@EnableScheduling
 class AccountVerificationDeliveryConfiguration {
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     MailDelivery accountSmtpDelivery(Environment environment) {
         return new SmtpDelivery(required(environment, "SMTP_HOST"),
                 Integer.parseInt(required(environment, "SMTP_PORT")),
@@ -29,42 +28,38 @@ class AccountVerificationDeliveryConfiguration {
     }
 
     @Bean
-    @Primary
-    ThreadPoolTaskScheduler accountVerificationScheduler() {
-        var scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(3);
-        scheduler.setThreadNamePrefix("account-verification-");
-        return scheduler;
-    }
-
-    @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     AccountVerificationRuntimeSettings accountVerificationRuntimeSettings(Environment environment) {
         return AccountVerificationRuntimeSettings.from(environment);
     }
 
-    @Bean(destroyMethod = "close")
+    @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     AccountVerificationMessaging accountVerificationMessaging(AccountVerificationStore store,
             AccountVerificationCrypto crypto, AccountVerificationOutbox outbox, MailDelivery smtp,
-            SessionSettings settings, AccountVerificationSettings verification, PlatformTransactionManager manager,
+            SessionSettings settings, PlatformTransactionManager manager,
             AccountVerificationRuntimeSettings runtimeSettings, Environment environment) {
-        var publisher = rabbit(environment, "RABBITMQ_PUBLISHER");
-        publisher.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
-        publisher.setPublisherReturns(true);
-        var consumer = rabbit(environment, "RABBITMQ_CONSUMER");
+        var consumer = rabbit(environment);
         var links = AccountInvitationLinks.configured(required(environment, "ACCOUNT_TEACHER_ACTIVATION_ORIGIN"),
                 required(environment, "ACCOUNT_ADMIN_ACTIVATION_ORIGIN"));
         var delivery = new AccountVerificationDelivery(store, crypto, outbox, smtp, settings.clock(), manager, links);
-        return new AccountVerificationMessaging(outbox, store, delivery, publisher, consumer, settings.clock(),
-                verification, runtimeSettings);
+        return new AccountVerificationMessaging(outbox, delivery, consumer, runtimeSettings);
     }
 
-    private static CachingConnectionFactory rabbit(Environment environment, String role) {
+    @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "scheduler")
+    AccountVerificationCleanupJob accountVerificationCleanupJob(AccountVerificationStore store,
+            AccountVerificationSettings verificationSettings, Clock clock) {
+        return new AccountVerificationCleanupJob(store, verificationSettings, clock);
+    }
+
+    private static CachingConnectionFactory rabbit(Environment environment) {
         var client = new com.rabbitmq.client.ConnectionFactory();
         client.setHost(required(environment, "RABBITMQ_HOST"));
         client.setPort(Integer.parseInt(required(environment, "RABBITMQ_PORT")));
         client.setVirtualHost(required(environment, "RABBITMQ_VHOST"));
-        client.setUsername(required(environment, role + "_USERNAME"));
-        client.setPassword(required(environment, role + "_PASSWORD"));
+        client.setUsername(required(environment, "RABBITMQ_CONSUMER_USERNAME"));
+        client.setPassword(required(environment, "RABBITMQ_CONSUMER_PASSWORD"));
         client.setAutomaticRecoveryEnabled(false);
         client.setConnectionTimeout(3000);
         return new CachingConnectionFactory(client);

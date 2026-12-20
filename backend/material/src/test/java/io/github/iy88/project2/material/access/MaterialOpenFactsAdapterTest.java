@@ -3,6 +3,7 @@ package io.github.iy88.project2.material.access;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -12,6 +13,7 @@ import io.github.iy88.project2.contracts.course.LearningPorts;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -50,6 +52,31 @@ class MaterialOpenFactsAdapterTest {
 
         assertEquals(0, page.items().size());
         assertNull(page.nextCursor());
+    }
+
+    @Test
+    void findsACommittedFactByEventIdAndOmitsUnknownEvents() {
+        UUID course = UUID.randomUUID();
+        UUID content = UUID.randomUUID();
+        UUID section = UUID.randomUUID();
+        MaterialOpenFactEntity fact = fact(4, "TEACHER", "SECTION_PAGE", course, content, section);
+        UUID unknown = UUID.randomUUID();
+        when(facts.byEventId(fact.eventId())).thenReturn(Optional.of(fact));
+        when(facts.byEventId(unknown)).thenReturn(Optional.empty());
+
+        LearningPorts.MaterialOpen found = adapter.findCommitted(fact.eventId()).orElseThrow();
+
+        assertEquals(fact.eventId(), found.eventId());
+        assertEquals(fact.visitId(), found.visitId());
+        assertEquals(fact.actorId(), found.actorId());
+        assertEquals(LearningPorts.ActorRole.TEACHER, found.actorRoleSnapshot());
+        assertEquals(LearningPorts.MaterialSource.SECTION_PAGE, found.source());
+        assertEquals(course, found.courseId());
+        assertEquals(content, found.contentId());
+        assertEquals(section, found.sectionId());
+        assertTrue(adapter.findCommitted(unknown).isEmpty());
+        verify(facts).byEventId(fact.eventId());
+        verify(facts).byEventId(unknown);
     }
 
     @Test

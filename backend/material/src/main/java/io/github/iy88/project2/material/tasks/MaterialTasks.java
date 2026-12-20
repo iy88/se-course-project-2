@@ -62,19 +62,38 @@ public class MaterialTasks {
         UUID epoch = openEpoch().orElseThrow(() -> MaterialFailure.unavailable(
                 "Material extraction is temporarily unavailable."));
         String payloadRef = versionId + ":" + attempt;
+        int actualDispatchNo = nextDispatchNo(epoch, EXTRACT_ROUTE, versionId, dispatchNo);
         var envelope = new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.TASK, "1", PRODUCER,
-                EXTRACTION_TYPE, versionId, 1, versionId, EXCHANGE, EXTRACT_ROUTING_KEY, dispatchNo, payloadRef,
-                null, null);
-        store.persist(new MessageIntent(envelope, digest(payloadRef + ":" + dispatchNo), when));
+                EXTRACTION_TYPE, versionId, 1, versionId, EXCHANGE, EXTRACT_ROUTING_KEY, actualDispatchNo,
+                payloadRef, null, null);
+        store.persist(new MessageIntent(envelope, digest(payloadRef + ":" + actualDispatchNo), when));
     }
 
     public void cleanup(UUID objectId, String objectKey, Instant when) {
+        cleanup(objectId, objectKey, 1, when);
+    }
+
+    public void cleanup(UUID objectId, String objectKey, int dispatchNo, Instant when) {
         UUID epoch = openEpoch().orElseThrow(() -> MaterialFailure.unavailable(
                 "Object cleanup is temporarily unavailable."));
         String payloadRef = objectId + ":" + objectKey;
         var envelope = new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.TASK, "1", PRODUCER,
-                CLEANUP_TYPE, objectId, 1, objectId, EXCHANGE, CLEANUP_ROUTING_KEY, 1, payloadRef, null, null);
+                CLEANUP_TYPE, objectId, 1, objectId, EXCHANGE, CLEANUP_ROUTING_KEY, dispatchNo, payloadRef, null,
+                null);
         store.persist(new MessageIntent(envelope, digest(payloadRef), when));
+    }
+
+    public Optional<OutboxStore.Dispatch> latestDispatch(OutboxRoute route, UUID eventOrTaskId) {
+        return openEpoch().flatMap(epoch -> {
+            var latest = store.latestDispatch(epoch, route, eventOrTaskId);
+            return latest == null ? Optional.empty() : latest;
+        });
+    }
+
+    private int nextDispatchNo(UUID epoch, OutboxRoute route, UUID eventOrTaskId, int proposed) {
+        var latest = store.latestDispatch(epoch, route, eventOrTaskId);
+        return latest == null ? proposed
+                : latest.map(dispatch -> Math.max(proposed, dispatch.dispatchNo() + 1)).orElse(proposed);
     }
 
     public void indexWrite(PublicationPort.Intent intent, Instant when) {

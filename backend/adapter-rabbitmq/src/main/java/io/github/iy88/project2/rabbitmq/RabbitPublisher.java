@@ -47,4 +47,13 @@ public final class RabbitPublisher {
             return Outcome.UNKNOWN;
         }
     }
+
+    /** Opens a channel through the publishing connection to prove broker reachability. */
+    public boolean isReady() {
+        try {
+            return Boolean.TRUE.equals(template.execute(channel -> channel != null && channel.isOpen()));
+        } catch (RuntimeException failure) {
+            return false;
+        }
+    }
 }

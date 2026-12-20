@@ -1,9 +1,9 @@
 package io.github.iy88.project2.statistics;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.LearningPorts;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -31,14 +31,11 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.EnableScheduling;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Verifies the durable material-open projection against a disposable PostgreSQL database. The
- * scheduled production polling entry is driven by Spring scheduling against an explicit committed
- * feed test fixture; the real HTTP/OSS material provider belongs to the material integration PR.
+ * Verifies the durable material-open projection against a disposable PostgreSQL database. Worker
+ * recovery hints drive the bounded asynchronous projector from the persisted checkpoint; the real
+ * HTTP/OSS material provider belongs to the material integration PR.
  */
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class MaterialOpenProjectionIT {
@@ -76,7 +73,7 @@ class MaterialOpenProjectionIT {
     }
 
     @Test
-    void scheduledPollingPersistsCursorRetriesRollbackReplaysAndResumesAfterRestart() throws Exception {
+    void recoveryHintProjectsCommittedFeedRetriesRollbacksReplaysAndResumesAfterRestart() throws Exception {
         assertThat(cursor(jdbc)).isNull();
 
         var feed = new CommittedFeedFixture();
@@ -86,12 +83,17 @@ class MaterialOpenProjectionIT {
         feed.commit(first);
         feed.commit(second);
 
-        try (var context = scheduledContext(source, feed)) {
+        try (var context = workerContext(source, feed)) {
+            assertThat(feed.readInvocationCount()).isZero();
+            context.publishEvent(new RecoveryRequested());
             await("initial committed page projected", () ->
                     materialOpenCount(jdbc) == 2 && "seq-2".equals(cursor(jdbc)));
             assertThat(feed.readCursors().getFirst()).isNull();
+            assertThat(feed.readThreads()).isNotEmpty()
+                    .allMatch(thread -> thread.startsWith("material-open-projection-"));
+            assertThat(feed.readThreads()).doesNotContain(Thread.currentThread().getName());
 
-            await("empty page polled without resetting cursor", () -> feed.readCursors().size() >= 3);
+            await("empty continuation page read preserves cursor", () -> feed.readCursors().size() >= 2);
             assertThat(feed.readCursors().get(1)).isEqualTo("seq-2");
             var statistics = context.getBean(LearningStatistics.class);
             assertThat(materialVisits(statistics)).isEqualTo(2);
@@ -101,6 +103,7 @@ class MaterialOpenProjectionIT {
             var third = materialOpen(student);
             feed.commit(third);
             feed.commit(first);
+            context.publishEvent(new RecoveryRequested());
             await("replayed event ignored and cursor advanced", () ->
                     materialOpenCount(jdbc) == 3 && "seq-4".equals(cursor(jdbc)));
             assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
@@ -110,12 +113,14 @@ class MaterialOpenProjectionIT {
             installTransientCheckpointFault(jdbc);
             var fourth = materialOpen(student);
             feed.commit(fourth);
+            context.publishEvent(new RecoveryRequested());
             await("faulted checkpoint update attempted", () -> faultAttempts(jdbc) >= 1);
             assertThat(cursor(jdbc)).isEqualTo("seq-4");
             assertThat(materialOpenCount(jdbc)).isEqualTo(3);
             assertThat(eventCount(jdbc, fourth.eventId())).isZero();
 
             jdbc.update("UPDATE public.test_projection_fault SET fail = false");
+            context.publishEvent(new RecoveryRequested());
             await("rolled back batch retried from persisted cursor", () ->
                     materialOpenCount(jdbc) == 4 && "seq-5".equals(cursor(jdbc)));
             assertThat(eventCount(jdbc, fourth.eventId())).isEqualTo(1);
@@ -125,7 +130,8 @@ class MaterialOpenProjectionIT {
         var sixth = materialOpen(student);
         feed.clearReadCursors();
         feed.commit(sixth);
-        try (var restarted = scheduledContext(source, feed)) {
+        try (var restarted = workerContext(source, feed)) {
+            restarted.publishEvent(new RecoveryRequested());
             await("restart resumes from persisted cursor", () ->
                     materialOpenCount(jdbc) == 5 && "seq-6".equals(cursor(jdbc)));
             assertThat(feed.readCursors().getFirst()).isEqualTo("seq-5");
@@ -137,7 +143,8 @@ class MaterialOpenProjectionIT {
         feed.reset();
         var afterReset = materialOpen(student);
         feed.commit(afterReset);
-        try (var afterResetContext = scheduledContext(source, feed)) {
+        try (var afterResetContext = workerContext(source, feed)) {
+            afterResetContext.publishEvent(new RecoveryRequested());
             await("reset recreates null checkpoint and reprocesses new feed", () ->
                     materialOpenCount(jdbc) == 1 && "seq-1".equals(cursor(jdbc)));
             assertThat(feed.readCursors().getFirst()).isNull();
@@ -147,32 +154,16 @@ class MaterialOpenProjectionIT {
     }
 
     @Test
-    void committedWriteEventProjectsAsynchronouslyAndRollbackDoesNotWake() throws Exception {
+    void recoveryHintReplaysWithoutDuplicatingAndRequiresNoProducerEvent() throws Exception {
         var feed = new CommittedFeedFixture();
         UUID student = UUID.randomUUID();
+        var first = materialOpen(student);
+        feed.commit(first);
 
-        try (var context = eventContext(source, feed)) {
-            var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
-
-            assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
-                context.publishEvent(new LearningPorts.MaterialOpenWritten());
-                throw new IllegalStateException("rollback event");
-            })).isInstanceOf(IllegalStateException.class);
-            Thread.sleep(250);
-            assertThat(feed.readInvocationCount())
-                    .as("rolled-back transaction must not invoke projection reads").isZero();
-            assertThat(feed.readThreads()).isEmpty();
-            assertThat(materialOpenCount(jdbc)).isZero();
-            assertThat(cursor(jdbc)).isNull();
-
-            var first = materialOpen(student);
-            transactions.executeWithoutResult(status -> {
-                feed.commit(first);
-                context.publishEvent(new LearningPorts.MaterialOpenWritten());
-                assertThat(feed.readInvocationCount())
-                        .as("listener must wait for the committing transaction").isZero();
-            });
-            await("committed write event projects asynchronously", () ->
+        try (var context = workerContext(source, feed)) {
+            assertThat(feed.readInvocationCount()).isZero();
+            context.publishEvent(new RecoveryRequested());
+            await("recovery hint projects committed facts asynchronously", () ->
                     materialOpenCount(jdbc) == 1 && "seq-1".equals(cursor(jdbc))
                             && feed.readInvocationCount() >= 2);
             assertThat(feed.readThreads()).isNotEmpty()
@@ -181,13 +172,10 @@ class MaterialOpenProjectionIT {
             assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
 
             int readsAfterFirst = feed.readInvocationCount();
-            transactions.executeWithoutResult(status -> {
-                feed.commit(first);
-                context.publishEvent(new LearningPorts.MaterialOpenWritten());
-            });
-            await("replayed committed event adds no duplicate", () ->
-                    materialOpenCount(jdbc) == 1 && "seq-2".equals(cursor(jdbc))
-                            && feed.readInvocationCount() > readsAfterFirst);
+            context.publishEvent(new RecoveryRequested());
+            await("replayed hint reads the committed feed again", () ->
+                    feed.readInvocationCount() > readsAfterFirst);
+            assertThat(materialOpenCount(jdbc)).isEqualTo(1);
             assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
             assertThat(materialVisits(context.getBean(LearningStatistics.class))).isEqualTo(1);
         }
@@ -284,37 +272,17 @@ class MaterialOpenProjectionIT {
         throw new AssertionError("Timed out waiting for " + description);
     }
 
-    private static AnnotationConfigApplicationContext scheduledContext(PGSimpleDataSource source,
+    private static AnnotationConfigApplicationContext workerContext(PGSimpleDataSource source,
             LearningPorts.MaterialOpenFacts facts) {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("material-projection-it", Map.of(
                 "spring.flyway.enabled", "false",
                 "spring.jpa.hibernate.ddl-auto", "none",
                 "spring.jpa.open-in-view", "false",
-                "MATERIAL_OPEN_PROJECTION_RECOVERY_INTERVAL_MS", "100")));
+                "APP_ROLE", "worker")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(LearningPorts.MaterialOpenFacts.class, () -> facts);
-        context.register(ScheduledJpaIntegrationConfiguration.class, MaterialOpenProjectionConfiguration.class,
-                LearningRepository.class, LearningStatistics.class, MaterialOpenProjector.class,
-                MaterialOpenProjectionWorker.class, MaterialOpenProjectionListener.class,
-                MaterialOpenProjectionScheduler.class);
-        context.refresh();
-        return context;
-    }
-
-    private static AnnotationConfigApplicationContext eventContext(PGSimpleDataSource source,
-            LearningPorts.MaterialOpenFacts facts) {
-        var context = new AnnotationConfigApplicationContext();
-        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("material-projection-event-it",
-                Map.of(
-                        "spring.flyway.enabled", "false",
-                        "spring.jpa.hibernate.ddl-auto", "none",
-                        "spring.jpa.open-in-view", "false",
-                        // Recovery is disabled for the event test; only committed write hints project facts.
-                        "MATERIAL_OPEN_PROJECTION_RECOVERY_INTERVAL_MS", "3600000")));
-        context.registerBean(PGSimpleDataSource.class, () -> source);
-        context.registerBean(LearningPorts.MaterialOpenFacts.class, () -> facts);
-        context.register(EventJpaIntegrationConfiguration.class, MaterialOpenProjectionConfiguration.class,
+        context.register(WorkerJpaIntegrationConfiguration.class, MaterialOpenProjectionConfiguration.class,
                 LearningRepository.class, LearningStatistics.class, MaterialOpenProjector.class,
                 MaterialOpenProjectionWorker.class, MaterialOpenProjectionListener.class);
         context.refresh();
@@ -323,15 +291,8 @@ class MaterialOpenProjectionIT {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @EnableScheduling
     @EntityScan(basePackages = "io.github.iy88.project2.statistics")
-    static class ScheduledJpaIntegrationConfiguration {
-    }
-
-    @Configuration(proxyBeanMethods = false)
-    @EnableAutoConfiguration
-    @EntityScan(basePackages = "io.github.iy88.project2.statistics")
-    static class EventJpaIntegrationConfiguration {
+    static class WorkerJpaIntegrationConfiguration {
     }
 
     private static int migrate(PGSimpleDataSource source) {
@@ -379,6 +340,11 @@ class MaterialOpenProjectionIT {
 
         synchronized List<String> readThreads() {
             return new ArrayList<>(readThreads);
+        }
+
+        @Override
+        public synchronized java.util.Optional<LearningPorts.MaterialOpen> findCommitted(UUID eventId) {
+            return committed.stream().map(Committed::fact).filter(fact -> fact.eventId().equals(eventId)).findFirst();
         }
 
         @Override

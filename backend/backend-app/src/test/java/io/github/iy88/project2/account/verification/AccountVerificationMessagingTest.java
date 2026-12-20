@@ -20,7 +20,6 @@ import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -32,7 +31,6 @@ class AccountVerificationMessagingTest {
         var state = mock(RuntimeStateStore.class);
         var outbox = new AccountVerificationOutbox(state, mock(OutboxStore.class));
         var delivery = mock(AccountVerificationDelivery.class);
-        var publisher = mock(CachingConnectionFactory.class);
         var consumer = mock(CachingConnectionFactory.class);
         var event = UUID.randomUUID();
         var id = UUID.randomUUID();
@@ -40,9 +38,7 @@ class AccountVerificationMessagingTest {
                 AccountVerificationOutbox.EVENT_TYPE, event, 1, event, AccountVerificationOutbox.EXCHANGE,
                 AccountVerificationOutbox.ROUTING_KEY, 1, event.toString(), null, null);
         byte[] body = new MessageEnvelopeCodec().encode(message);
-        try (var runtime = new AccountVerificationMessaging(outbox, mock(AccountVerificationStore.class), delivery,
-                publisher, consumer, Clock.systemUTC(),
-                new AccountVerificationSettings(java.time.Duration.ofDays(1), java.time.Duration.ofMinutes(10), java.time.Duration.ofDays(1)),
+        try (var runtime = new AccountVerificationMessaging(outbox, delivery, consumer,
                 AccountVerificationRuntimeSettings.from(RuntimeTestProperties.environment()))) {
             assertThat(runtime.process(new ReceivedMessage(id, false, new byte[] {0})))
                     .isEqualTo(DeliveryDisposition.STALE);
@@ -65,27 +61,15 @@ class AccountVerificationMessagingTest {
     }
 
     @Test
-    void publishesOnlyWhenGateOpenAndCleansExpiredVerifications() throws Exception {
-        var outbox = mock(AccountVerificationOutbox.class);
+    void schedulerCleanupJobCleansExpiredVerifications() throws Exception {
         var store = mock(AccountVerificationStore.class);
-        var persisted = mock(OutboxStore.class);
-        var publisher = mock(CachingConnectionFactory.class);
-        var consumer = mock(CachingConnectionFactory.class);
         Instant now = Instant.parse("2026-12-07T13:00:00Z");
-        UUID epoch = UUID.randomUUID();
-        when(outbox.store()).thenReturn(persisted);
-        when(outbox.openEpoch()).thenReturn(Optional.empty(), Optional.of(epoch));
-        when(persisted.due(epoch, AccountVerificationOutbox.ROUTE, 10, now)).thenReturn(List.of());
         var verification = new AccountVerificationSettings(java.time.Duration.ofDays(1),
                 java.time.Duration.ofMinutes(10), java.time.Duration.ofDays(1));
-        try (var runtime = new AccountVerificationMessaging(outbox, store, mock(AccountVerificationDelivery.class),
-                publisher, consumer, Clock.fixed(now, ZoneOffset.UTC), verification,
-                AccountVerificationRuntimeSettings.from(RuntimeTestProperties.environment()))) {
-            runtime.publishDue();
-            runtime.publishDue();
-            runtime.cleanup();
-        }
-        verify(persisted).due(epoch, AccountVerificationOutbox.ROUTE, 10, now);
+        var job = new AccountVerificationCleanupJob(store, verification, Clock.fixed(now, ZoneOffset.UTC));
+
+        job.cleanup();
+
         verify(store).cleanExpired(now, verification.expiredVerificationRetention());
     }
 

@@ -21,6 +21,7 @@ import io.github.iy88.project2.material.version.MaterialVersionEntity;
 import io.github.iy88.project2.material.version.MaterialVersionRepository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -132,6 +133,77 @@ class MaterialExtractionsTest {
         verify(extractions).persist(next.capture());
         assertEquals(NOW.plusSeconds(5), next.getValue().nextAttemptAt());
         verify(tasks).extraction(eq(VERSION), eq(1), eq(2), eq(NOW.plusSeconds(5)));
+    }
+
+    @Test
+    void anExpiredClaimEndsTheOldAttemptAndSchedulesTheBoundedRetry() {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        attempt.start(NOW.minusSeconds(121), "project2-material-text", "1");
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(extractions.byVersion(VERSION)).thenReturn(List.of(attempt));
+
+        assertTrue(service.recoverExpiredClaim(VERSION, 0, NOW, Duration.ofSeconds(120)));
+
+        assertEquals(MaterialExtractionState.FAILED, attempt.status());
+        org.mockito.ArgumentCaptor<MaterialExtractionEntity> next =
+                org.mockito.ArgumentCaptor.forClass(MaterialExtractionEntity.class);
+        verify(extractions).persist(next.capture());
+        assertEquals(NOW.plusSeconds(5), next.getValue().nextAttemptAt());
+        verify(tasks).extraction(eq(VERSION), eq(1), eq(2), eq(NOW.plusSeconds(5)));
+    }
+
+    @Test
+    void anActiveClaimIsNotExpired() {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        attempt.start(NOW.minusSeconds(10), "project2-material-text", "1");
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+
+        assertFalse(service.recoverExpiredClaim(VERSION, 0, NOW, Duration.ofSeconds(120)));
+
+        assertEquals(MaterialExtractionState.RUNNING, attempt.status());
+        verify(extractions, never()).persist(any(MaterialExtractionEntity.class));
+        verify(tasks, never()).extraction(any(), anyInt(), anyInt(), any());
+    }
+
+    @Test
+    void aWithdrawnVersionIsNotExtractedByTheWorker() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        MaterialVersionEntity version = version();
+        version.withdraw("withdrawn", NOW);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+
+        service.run(VERSION, 0, NOW);
+
+        assertEquals(MaterialExtractionState.WAITING, attempt.status());
+        verify(storage, never()).read(any(), anyLong(), any());
+    }
+
+    @Test
+    void duplicateDeliveryAfterReadyDoesNotReadOrExtractAgain() throws Exception {
+        MaterialFileEntity file = confirmedFile();
+        MaterialExtractionEntity attempt = waitingAttempt(file);
+        when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(attempt));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
+        when(files.active(VERSION, true)).thenReturn(Optional.of(file));
+        when(objects.find(OBJECT, false)).thenReturn(Optional.of(object()));
+        readContent();
+        when(extractor.extract(eq("notes.pdf"), eq("application/pdf"), any())).thenReturn(
+                new MaterialTextExtractor.Result("project2-material-text", "1",
+                        List.of(new MaterialTextExtractor.Unit("PAGE", "p=1", "hello"))));
+
+        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, NOW);
+
+        assertEquals(MaterialExtractionState.READY, attempt.status());
+        verify(storage).read(eq("project2/dev/material/original/object"), eq((long) PDF_CONTENT.length), any());
+        verify(extractor).extract(eq("notes.pdf"), eq("application/pdf"), any());
     }
 
     @Test

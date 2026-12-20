@@ -12,7 +12,10 @@ import io.github.iy88.project2.account.kernel.AccountSessionIdentity.AccountStat
 import io.github.iy88.project2.account.kernel.IdentityChangeContract;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
+import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.core.async.consumer.ConsumerReceiptStore;
+import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
+import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
@@ -29,6 +32,8 @@ import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.postgresql.SpringTransactionRunner;
+import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
+import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.time.Clock;
@@ -129,7 +134,8 @@ class IdentityChangeHandoffIT {
             channel.queuePurge(IdentityChangeContract.COURSE_QUEUE);
             channel.queuePurge(IdentityChangeContract.FEEDBACK_QUEUE);
             installFailOnceCourseTrigger(jdbc, itemB);
-            var messaging = messaging(context, source, client);
+            publishPending(context, client);
+            var messaging = messaging(context, client);
             try {
                 messaging.start();
                 await("feedback completes while course fails partially", Duration.ofSeconds(20), () ->
@@ -213,7 +219,8 @@ class IdentityChangeHandoffIT {
                 """, UUID.class, teacher);
         // Simulate a later legal state change before this handoff is processed.
         jdbc.update("UPDATE public.account SET account_status = 'ENABLED' WHERE id = ?", teacher);
-        var messaging = messaging(context, source, client);
+        publishPending(context, client);
+        var messaging = messaging(context, client);
         try {
             messaging.start();
             await("restart replays pending outbox and converges current state", Duration.ofSeconds(20), () ->
@@ -294,18 +301,32 @@ class IdentityChangeHandoffIT {
                 """, changeId)).isOne();
     }
 
-    private static IdentityChangeMessaging messaging(AnnotationConfigApplicationContext context,
-            PGSimpleDataSource source, com.rabbitmq.client.ConnectionFactory client) {
+    private static void publishPending(AnnotationConfigApplicationContext context,
+            com.rabbitmq.client.ConnectionFactory client) throws Exception {
         var publish = new CachingConnectionFactory(client);
         publish.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
         publish.setPublisherReturns(true);
+        try {
+            var outbox = new OutboxPublisher(context.getBean(OutboxStore.class),
+                    new OutboxRabbitTransport(new RabbitPublisher(publish), Duration.ofSeconds(5)),
+                    new MessageEnvelopeCodec());
+            var epoch = context.getBean(RuntimeStateStore.class).current().orElseThrow().recoveryEpoch();
+            for (var route : IdentityChangeContract.ROUTES) {
+                outbox.publishDue(epoch, route, 20, Instant.now());
+            }
+        } finally {
+            publish.destroy();
+        }
+    }
+
+    private static IdentityChangeMessaging messaging(AnnotationConfigApplicationContext context,
+            com.rabbitmq.client.ConnectionFactory client) {
         var consume = new CachingConnectionFactory(client);
-        return new IdentityChangeMessaging(context.getBean(OutboxStore.class),
-                context.getBean(RuntimeStateStore.class), context.getBean(ConsumerReceiptStore.class),
+        return new IdentityChangeMessaging(context.getBean(RuntimeStateStore.class),
+                context.getBean(ConsumerReceiptStore.class),
                 context.getBean(TransactionRunner.class), context.getBean(AccountIdentityChangeService.class),
                 context.getBean(CourseMaintenanceService.class), context.getBean(FeedbackHandling.class),
-                Clock.systemUTC(), publish, consume, Duration.ofSeconds(5),
-                new IdentityChangeMessaging.Limits(20, 1, 1, 1, 1), source);
+                Clock.systemUTC(), consume, IdentityChangeMessaging.Limits.defaults());
     }
 
     private static com.rabbitmq.client.ConnectionFactory rabbitClient() {
@@ -397,6 +418,7 @@ class IdentityChangeHandoffIT {
         var context = new AnnotationConfigApplicationContext();
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(TestEvidence.class, TestEvidence::new);
+        context.registerBean(MaterialPorts.class, () -> org.mockito.Mockito.mock(MaterialPorts.class));
         context.register(ItConfiguration.class, NotificationDomainConfiguration.class,
                 BusinessDomainConfiguration.class);
         context.refresh();
@@ -509,6 +531,7 @@ class IdentityChangeHandoffIT {
                 @ComponentScan.Filter(type = FilterType.ANNOTATION, classes = Configuration.class),
                 @ComponentScan.Filter(type = FilterType.REGEX,
                         pattern = "io[.]github[.]iy88[.]project2[.](course[.](CoursePortsAdapter|web[.].*"
+                                + "|Course(Cover|Authoring|Read|Publication|Review)Service|CourseIndexOutbox"
                                 + "|publication[.].*)|feedback[.]web[.].*)")
             })
     static class BusinessDomainConfiguration { }

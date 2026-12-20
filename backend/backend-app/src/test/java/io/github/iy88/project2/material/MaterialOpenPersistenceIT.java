@@ -21,6 +21,7 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.material.access.MaterialAccess;
 import io.github.iy88.project2.material.access.MaterialOpenFactRepository;
 import io.github.iy88.project2.material.access.MaterialOpenFeedHeadRepository;
+import io.github.iy88.project2.material.access.MaterialOpenProjectionOutbox;
 import io.github.iy88.project2.material.access.MaterialPortsImpl;
 import io.github.iy88.project2.material.access.MaterialRecordTitlesAdapter;
 import io.github.iy88.project2.material.audit.MaterialChangeLogRepository;
@@ -38,6 +39,9 @@ import io.github.iy88.project2.material.version.MaterialFileRepository;
 import io.github.iy88.project2.material.version.MaterialRepository;
 import io.github.iy88.project2.material.version.MaterialVersionRepository;
 import io.github.iy88.project2.material.version.MaterialVersions;
+import io.github.iy88.project2.postgresql.JpaOutboxStore;
+import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
+import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -79,6 +83,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class MaterialOpenPersistenceIT {
     private static final Instant NOW = Instant.parse("2026-12-11T04:25:00Z");
+    private static final UUID EPOCH = UUID.fromString("00000000-0000-4000-8000-000000000010");
     private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-000000000001");
     private static final UUID MATERIAL = UUID.fromString("00000000-0000-4000-8000-000000000002");
     private static final UUID VERSION = UUID.fromString("00000000-0000-4000-8000-000000000003");
@@ -130,8 +135,14 @@ class MaterialOpenPersistenceIT {
                     public.material_extraction_block, public.material_extraction,
                     public.material_feedback_revision, public.material_review, public.material_create_request,
                     public.material_change_log, public.material_takedown_request, public.material_upload_ticket,
-                    public.material_file, public.material_version, public.material_object, public.material CASCADE
+                    public.material_file, public.material_version, public.material_object, public.material,
+                    public.async_outbox CASCADE
                 """);
+        jdbc.update("DELETE FROM public.async_runtime_state");
+        jdbc.update("""
+                INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
+                VALUES (true, 'OPEN', ?, 'material-open-it')
+                """, EPOCH);
         jdbc.update("INSERT INTO public.material_open_feed_head (id, last_seq) VALUES (1, 0)");
         seedMaterial(MATERIAL, VERSION, FILE);
         var uploads = context.getBean(MaterialUploads.class);
@@ -197,6 +208,56 @@ class MaterialOpenPersistenceIT {
         assertEquals(nextVersion, fact.get("material_version_id"));
         assertEquals(nextFile, fact.get("file_id"));
         assertEquals("REFERENCE", fact.get("source"));
+    }
+
+    @Test
+    void materialOpenFactAndProjectionIntentCommitTogetherAndReplayAddsNeither() {
+        UUID visitId = UUID.randomUUID();
+        assertEquals("https://signed.example/object", access.open(ACTOR, AccessLevel.STUDENT, MATERIAL, null,
+                null, "DIRECT_LINK", null, null, visitId, NOW));
+
+        Map<String, Object> fact = jdbc.queryForMap(
+                "SELECT event_id, visit_id, source FROM public.material_open_fact");
+        UUID eventId = (UUID) fact.get("event_id");
+        assertEquals(visitId, fact.get("visit_id"));
+        assertEquals("DIRECT_LINK", fact.get("source"));
+        Map<String, Object> outbox = jdbc.queryForMap("""
+                SELECT recovery_epoch, kind, schema_version, producer, source_type, source_id, source_version,
+                       event_or_task_id, destination, routing_key, dispatch_no, payload_ref, publish_state
+                FROM public.async_outbox
+                """);
+        assertEquals(EPOCH, outbox.get("recovery_epoch"));
+        assertEquals("TASK", outbox.get("kind"));
+        assertEquals("1", outbox.get("schema_version"));
+        assertEquals("material", outbox.get("producer"));
+        assertEquals("statistics_material_open", outbox.get("source_type"));
+        assertEquals(eventId, outbox.get("source_id"));
+        assertEquals(1L, ((Number) outbox.get("source_version")).longValue());
+        assertEquals(eventId, outbox.get("event_or_task_id"));
+        assertEquals("project2.task", outbox.get("destination"));
+        assertEquals("statistics.material-open", outbox.get("routing_key"));
+        assertEquals(1, ((Number) outbox.get("dispatch_no")).intValue());
+        assertEquals(eventId.toString(), outbox.get("payload_ref"));
+        assertEquals("PENDING", outbox.get("publish_state"));
+
+        assertEquals("https://signed.example/object", access.open(ACTOR, AccessLevel.STUDENT, MATERIAL, null,
+                null, "DIRECT_LINK", null, null, visitId, NOW));
+        assertEquals(1, count("SELECT count(*) FROM public.material_open_fact"));
+        assertEquals(1, count("SELECT count(*) FROM public.async_outbox"));
+    }
+
+    @Test
+    void fencedRuntimeRollsBackFactAndProjectionIntentTogether() {
+        jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED' WHERE singleton");
+
+        MaterialFailure failure = assertThrows(MaterialFailure.class, () -> access.open(ACTOR,
+                AccessLevel.STUDENT, MATERIAL, null, null, "DIRECT_LINK", null, null, null, NOW));
+
+        assertEquals(503, failure.statusCode());
+        assertEquals("DEPENDENCY_UNAVAILABLE", failure.code());
+        assertEquals(0, count("SELECT count(*) FROM public.material_open_fact"));
+        assertEquals(0, count("SELECT count(*) FROM public.async_outbox"));
+        assertEquals(0, count("SELECT last_seq FROM public.material_open_feed_head WHERE id = 1"));
     }
 
     @Test
@@ -573,7 +634,8 @@ class MaterialOpenPersistenceIT {
                 MaterialFileRepository.class, MaterialOpenFactRepository.class, MaterialOpenFeedHeadRepository.class,
                 MaterialExtractionRepository.class, MaterialExtractionBlockRepository.class, MaterialPortsImpl.class,
                 MaterialRecordTitlesAdapter.class, MaterialReviewRepository.class, MaterialChangeLogRepository.class,
-                MaterialObjectRepository.class);
+                MaterialObjectRepository.class, JpaRuntimeStateStore.class, PostgresOutboxNotification.class,
+                JpaOutboxStore.class, MaterialOpenProjectionOutbox.class);
         MaterialUploads uploads = mock(MaterialUploads.class);
         CoursePorts ports = mock(CoursePorts.class);
         MaterialVersions versions = mock(MaterialVersions.class);
@@ -600,7 +662,8 @@ class MaterialOpenPersistenceIT {
                 application.getBean(MaterialRepository.class), application.getBean(MaterialVersionRepository.class),
                 application.getBean(MaterialFileRepository.class), application.getBean(MaterialOpenFactRepository.class),
                 application.getBean(MaterialOpenFeedHeadRepository.class), uploads, ports,
-                application.getBean(PlatformTransactionManager.class), application));
+                application.getBean(PlatformTransactionManager.class),
+                application.getBean(MaterialOpenProjectionOutbox.class)));
         application.refresh();
         return application;
     }
@@ -677,6 +740,6 @@ class MaterialOpenPersistenceIT {
     @TestConfiguration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     @EnableTransactionManagement
-    @EntityScan(basePackages = "io.github.iy88.project2.material")
+    @EntityScan(basePackages = {"io.github.iy88.project2.material", "io.github.iy88.project2.postgresql"})
     static class JpaConfiguration { }
 }
