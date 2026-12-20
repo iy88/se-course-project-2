@@ -73,10 +73,6 @@ class RabbitMqProvisionerTest {
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.event.identity.changed.feedback.0",
                 "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.event/q/"
                         + "project2.event.identity.changed.feedback.0",
-                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/"
-                        + "project2.event.qa.question-accepted.statistics.0",
-                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.event/q/"
-                        + "project2.event.qa.question-accepted.statistics.0",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/publisher",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/consumer"),
                 requests.stream().map(request -> request.method() + " " + request.uri()).toList());
@@ -85,10 +81,10 @@ class RabbitMqProvisionerTest {
         assertEquals("{\"password\":\"publisher-secret\",\"tags\":\"\"}", requests.get(2).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^(project2\\\\.task|project2\\\\.event)$\",\"read\":\"^$\"}",
-                requests.get(35).body());
+                requests.get(33).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^$\",\"read\":\"^project2\\\\.(task|event|dead)\\\\..+$\"}",
-                requests.get(36).body());
+                requests.get(34).body());
         assertRequestBody(requests,
                 "/api/queues/%2Fproject2/project2.task.course.search",
                 "{\"durable\":true,\"auto_delete\":false,\"arguments\":{"
@@ -111,35 +107,6 @@ class RabbitMqProvisionerTest {
         assertRequestBody(requests,
                 "/api/bindings/%2Fproject2/e/project2.event/q/project2.event.identity.changed.feedback.0",
                 "{\"routing_key\":\"identity.changed.feedback.0\",\"arguments\":{}}");
-        assertRequestBody(requests,
-                "/api/bindings/%2Fproject2/e/project2.event/q/"
-                        + "project2.event.qa.question-accepted.statistics.0",
-                "{\"routing_key\":\"qa.question-accepted.statistics.0\",\"arguments\":{}}");
-    }
-
-    @Test
-    void provisionsEveryConfiguredQuestionActivityShard() throws Exception {
-        var requests = new ArrayList<Request>();
-        var provisioner = new RabbitMqProvisioner(settings(3), (method, uri, authorization, body) -> {
-            requests.add(new Request(method, uri, authorization, body));
-            return new RabbitMqProvisioner.Response(method.equals("GET") ? 404 : 204);
-        });
-
-        provisioner.provision();
-
-        assertEquals(3, requests.stream()
-                .filter(request -> request.uri().getRawPath().startsWith(
-                        "/api/queues/%2Fproject2/project2.event.qa.question-accepted.statistics."))
-                .count());
-        for (int shard = 0; shard < 3; shard++) {
-            String routingKey = "qa.question-accepted.statistics." + shard;
-            String queue = "project2.event." + routingKey;
-            assertRequestBody(requests, "/api/queues/%2Fproject2/" + queue,
-                    "{\"durable\":true,\"auto_delete\":false,\"arguments\":{"
-                            + "\"x-queue-type\":\"quorum\",\"x-quorum-initial-group-size\":1}}");
-            assertRequestBody(requests, "/api/bindings/%2Fproject2/e/project2.event/q/" + queue,
-                    "{\"routing_key\":\"" + routingKey + "\",\"arguments\":{}}");
-        }
     }
 
     @Test
@@ -181,7 +148,7 @@ class RabbitMqProvisionerTest {
         assertEquals("/api/vhosts//project2", requests.getFirst().uri().getPath());
         org.junit.jupiter.api.Assertions.assertTrue(requests.stream()
                 .noneMatch(request -> request.uri().getPath().startsWith("/api/users/")));
-        assertEquals(34, requests.size());
+        assertEquals(32, requests.size());
     }
 
     @Test
@@ -316,13 +283,9 @@ class RabbitMqProvisionerTest {
     }
 
     private static MessagingSettings settings() {
-        return settings(1);
-    }
-
-    private static MessagingSettings settings(int qaShardCount) {
         return new MessagingSettings("127.0.0.1", 5672, "/project2",
                 URI.create("http://127.0.0.1:15672"), "admin", "admin-secret",
-                "publisher", "publisher-secret", "consumer", "consumer-secret", qaShardCount);
+                "publisher", "publisher-secret", "consumer", "consumer-secret");
     }
 
     private record Request(String method, URI uri, String authorization, String body) {}

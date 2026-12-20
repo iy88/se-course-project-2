@@ -27,12 +27,10 @@ DEFAULT_CONTRACT = {
     "requiredQueues": [
         "project2.task.runtime.recover",
         "project2.task.statistics.material-open",
-        "project2.event.qa.question-accepted.statistics.0",
     ],
     "drainQueues": [
         "project2.task.runtime.recover",
         "project2.task.statistics.material-open",
-        "project2.event.qa.question-accepted.statistics.0",
     ],
 }
 
@@ -857,18 +855,6 @@ class ReleaseTest(unittest.TestCase):
             self.assertNotIn("start", [event[0] for event in origin.events])
             self.assertTrue(origin.recovery.exists())
 
-    def test_rollback_refuses_inflight_question_activity_work(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            origin = Origin(Path(tmp))
-            origin.recovery.write_text(origin.old_route_text)
-            origin.route.write_text((Path(tmp) / "maintenance-nginx.conf").read_text())
-            origin.non_empty = ("project2.event.qa.question-accepted.statistics.0",)
-            with patched(origin):
-                with self.assertRaisesRegex(RuntimeError, "in-flight work"):
-                    release.rollback()
-            self.assertNotIn("start", [event[0] for event in origin.events])
-            self.assertTrue(origin.recovery.exists())
-
     def test_rollback_refuses_incompatible_mq_protocol(self):
         with tempfile.TemporaryDirectory() as tmp:
             origin = Origin(Path(tmp), contract=dict(DEFAULT_CONTRACT, mqProtocolVersion=2))
@@ -928,10 +914,6 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(contract["mqProtocolVersion"], 1)
         self.assertIn("project2.task.runtime.recover", contract["requiredQueues"])
         self.assertIn("project2.task.statistics.material-open", contract["requiredQueues"])
-        self.assertIn("project2.event.qa.question-accepted.statistics.0",
-                      contract["requiredQueues"])
-        self.assertIn("project2.event.qa.question-accepted.statistics.0",
-                      contract["drainQueues"])
         self.assertTrue(set(contract["drainQueues"]) <= set(contract["requiredQueues"]))
         package = (DEPLOY / "package-release.sh").read_text()
         self.assertIn("release-contract.json", package)

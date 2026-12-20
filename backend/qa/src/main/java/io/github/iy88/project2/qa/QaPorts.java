@@ -158,7 +158,7 @@ public interface QaPorts {
         void publish(QuestionActivity activity);
     }
 
-    /** Shared messaging topology supplies the event exchange and shard routing key. */
+    /** Shared messaging topology supplies the logical event destination and shard routing key. */
     interface ActivityRouter {
         String destination();
 

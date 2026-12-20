@@ -9,21 +9,7 @@ import java.util.Properties;
 
 public record MessagingSettings(String host, int port, String vhost,
         URI managementUrl, String adminUsername, String adminPassword,
-        String publisherUsername, String publisherPassword, String consumerUsername, String consumerPassword,
-        int qaShardCount) {
-
-    public MessagingSettings(String host, int port, String vhost, URI managementUrl, String adminUsername,
-            String adminPassword, String publisherUsername, String publisherPassword, String consumerUsername,
-            String consumerPassword) {
-        this(host, port, vhost, managementUrl, adminUsername, adminPassword, publisherUsername,
-                publisherPassword, consumerUsername, consumerPassword, 1);
-    }
-
-    public MessagingSettings {
-        if (qaShardCount < 1 || qaShardCount > 256) {
-            throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be an integer from 1 to 256");
-        }
-    }
+        String publisherUsername, String publisherPassword, String consumerUsername, String consumerPassword) {
 
     public static MessagingSettings load(Path file, Map<String, String> environment, String admin, String adminPassword)
             throws IOException {
@@ -63,28 +49,10 @@ public record MessagingSettings(String host, int port, String vhost,
         if (java.util.Set.of("/", ".", "..").contains(vhost)) {
             throw new IllegalArgumentException("RabbitMQ maintenance requires a dedicated vhost");
         }
-        int qaShardCount = qaShardCount(properties);
         return new MessagingSettings(required(properties, "RABBITMQ_HOST"), port, vhost, managementUrl,
                 admin, adminPassword,
                 publisher, required(properties, "RABBITMQ_PUBLISHER_PASSWORD"),
-                consumer, required(properties, "RABBITMQ_CONSUMER_PASSWORD"), qaShardCount);
-    }
-
-    private static int qaShardCount(Properties properties) {
-        String configured = properties.getProperty("QA_MQ_SHARD_COUNT");
-        if (configured == null || configured.isBlank()) {
-            return 1;
-        }
-        int shards;
-        try {
-            shards = Integer.parseInt(configured.trim());
-        } catch (NumberFormatException invalid) {
-            throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be an integer from 1 to 256");
-        }
-        if (shards < 1 || shards > 256) {
-            throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be an integer from 1 to 256");
-        }
-        return shards;
+                consumer, required(properties, "RABBITMQ_CONSUMER_PASSWORD"));
     }
 
     private static URI managementUrl(Properties properties) {

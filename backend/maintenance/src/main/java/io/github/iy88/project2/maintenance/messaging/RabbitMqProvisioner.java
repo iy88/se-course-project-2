@@ -107,12 +107,6 @@ public final class RabbitMqProvisioner {
             putQueue(consumer.queue());
             bindQueue("project2.event", consumer.queue(), consumer.routingKey());
         }
-        for (int shard = 0; shard < settings.qaShardCount(); shard++) {
-            String routingKey = "qa.question-accepted.statistics." + shard;
-            String queue = "project2.event." + routingKey;
-            putQueue(queue);
-            bindQueue("project2.event", queue, routingKey);
-        }
         putPermissions(settings.publisherUsername(), NONE, ALLOWED_EXCHANGES, NONE);
         putPermissions(settings.consumerUsername(), NONE, NONE, ALLOWED_QUEUES);
     }

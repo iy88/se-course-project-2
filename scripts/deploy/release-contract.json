@@ -12,12 +12,10 @@
     "project2.task.runtime.recover",
     "project2.task.statistics.material-open",
     "project2.event.identity.changed.course.0",
-    "project2.event.identity.changed.feedback.0",
-    "project2.event.qa.question-accepted.statistics.0"
+    "project2.event.identity.changed.feedback.0"
   ],
   "drainQueues": [
     "project2.task.runtime.recover",
-    "project2.task.statistics.material-open",
-    "project2.event.qa.question-accepted.statistics.0"
+    "project2.task.statistics.material-open"
   ]
 }
