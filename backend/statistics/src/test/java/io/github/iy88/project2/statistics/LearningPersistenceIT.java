@@ -211,8 +211,8 @@ class LearningPersistenceIT {
         UUID student = UUID.randomUUID();
         UUID session = UUID.randomUUID();
         UUID question = UUID.randomUUID();
-        var ask = new QuestionActivityProjector.AcceptedQuestion(UUID.randomUUID(), student,
-                LearningPorts.ActorRole.STUDENT, true, session, question, midnight);
+        var ask = new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), student,
+                "STUDENT", true, session, question, UUID.randomUUID(), null, null, null, midnight);
         try (var pool = Executors.newFixedThreadPool(2)) {
             var start = new CountDownLatch(1);
             List<Future<Boolean>> results = new ArrayList<>();
@@ -225,11 +225,12 @@ class LearningPersistenceIT {
             start.countDown();
             assertThat(List.of(results.getFirst().get(), results.getLast().get())).containsExactlyInAnyOrder(true, false);
         }
-        assertThat(projector.consume(new QuestionActivityProjector.AcceptedQuestion(UUID.randomUUID(), student,
-                LearningPorts.ActorRole.STUDENT, true, session, question, midnight.plusSeconds(1)))).isFalse();
-        for (LearningPorts.ActorRole role : LearningPorts.ActorRole.values()) {
-            assertThat(projector.consume(new QuestionActivityProjector.AcceptedQuestion(UUID.randomUUID(), student,
-                    role, role != LearningPorts.ActorRole.STUDENT, session, UUID.randomUUID(), midnight))).isFalse();
+        assertThat(projector.consume(new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), student,
+                "STUDENT", true, session, question, UUID.randomUUID(), null, null, null, midnight.plusSeconds(1)))).isFalse();
+        for (AccessLevel role : AccessLevel.values()) {
+            assertThat(projector.consume(new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), student,
+                    role.name(), role != AccessLevel.STUDENT, session, UUID.randomUUID(), UUID.randomUUID(),
+                    null, null, null, midnight))).isFalse();
         }
         jdbc.update("""
                 INSERT INTO public.material_open_projection

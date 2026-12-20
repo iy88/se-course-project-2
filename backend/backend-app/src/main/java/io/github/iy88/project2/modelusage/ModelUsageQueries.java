@@ -8,10 +8,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
-import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -21,36 +18,24 @@ public class ModelUsageQueries {
     private final ModelUsagePort usage;
     private final ModelUsagePort.DailyAnalytics daily;
     private final PaginationLimits limits;
-    private final Optional<UsageFacts> extended;
 
     public ModelUsageQueries(ModelUsagePort usage, ModelUsagePort.DailyAnalytics daily, PaginationLimits limits) {
-        this(usage, daily, limits, Optional.empty());
-    }
-
-    @Autowired
-    ModelUsageQueries(ModelUsagePort usage, ModelUsagePort.DailyAnalytics daily, PaginationLimits limits,
-            Optional<UsageFacts> extended) {
-        this.extended = extended;
         this.usage = usage;
         this.daily = daily;
         this.limits = limits;
     }
 
-    UsageFacts.Snapshot summary(Window window, boolean includeDaily) {
+    public ModelUsagePort.Summary summary(Window window) {
+        return usage.summarize(window.filter());
+    }
+
+    public ModelUsagePort.SummaryWithDaily summaryWithDaily(Window window) {
         ModelUsagePort.Filter filter = window.filter();
-        if (includeDaily && Duration.between(filter.from(), filter.to()).compareTo(ModelUsagePort.MAX_DAILY_WINDOW) > 0) {
+        if (Duration.between(filter.from(), filter.to()).compareTo(ModelUsagePort.MAX_DAILY_WINDOW) > 0) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
                     "Daily usage supports at most 31 days.");
         }
-        if (extended.isPresent()) {
-            return extended.get().summarize(window, includeDaily);
-        }
-        window.requireLegacySupport();
-        if (includeDaily) {
-            var snapshot = daily.summarizeWithDaily(filter);
-            return UsageFacts.Snapshot.legacy(snapshot.summary(), snapshot.daily());
-        }
-        return UsageFacts.Snapshot.legacy(usage.summarize(filter), List.of());
+        return daily.summarizeWithDaily(filter);
     }
 
     /** The HTTP page and size delegate to one bounded provider read. */
@@ -64,37 +49,18 @@ public class ModelUsageQueries {
         if (offset > ModelUsagePort.MAX_PAGE_OFFSET) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Page is too deep.");
         }
-        UsageFacts.Page result = extended.map(source -> source.read(window, number, limit))
-                .orElseGet(() -> readLegacy(window, number, limit));
+        ModelUsagePort.AttemptPage result = usage.read(window.filter(), number, limit);
         return new Attempts(result.items(), number, limit, result.total(), result.hasNext(), result.asOf());
     }
 
-    private UsageFacts.Page readLegacy(Window window, int number, int limit) {
-        window.requireLegacySupport();
-        var page = usage.read(window.filter(), number, limit);
-        return new UsageFacts.Page(page.items().stream().map(UsageFacts.Attempt::legacy).toList(), page.total(),
-                page.hasNext(), page.asOf());
-    }
-
-    public record Window(ModelUsagePort.Filter filter, String qaPurpose) {
-        private static final Set<String> QA_PURPOSES = Set.of("QA_PLAN", "QA_QUERY", "QA_RERANK", "QA_GENERATION");
-
-        void requireLegacySupport() {
-            if (qaPurpose != null) {
-                throw new ApiFailure(HttpStatus.SERVICE_UNAVAILABLE, "STATISTICS_UNAVAILABLE",
-                        "Question usage facts are unavailable.");
-            }
-        }
-
+    public record Window(ModelUsagePort.Filter filter) {
         public static Window of(Instant from, Instant to, String provider, String model, String purpose,
                 String outcome) {
             if (from == null || to == null || !from.isBefore(to)) {
                 throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Invalid time window.");
             }
-            String requested = purpose == null ? "" : purpose.strip().toUpperCase(Locale.ROOT);
-            String qa = QA_PURPOSES.contains(requested) ? requested : null;
-            return new Window(new ModelUsagePort.Filter(from, to, blank(provider), blank(model),
-                    qa == null ? purpose(requested) : null, outcome(outcome)), qa);
+            return new Window(new ModelUsagePort.Filter(from, to, blank(provider), blank(model), purpose(purpose),
+                    outcome(outcome)));
         }
 
         /** Model-only callers keep exact model ID filtering across all providers. */
@@ -129,7 +95,7 @@ public class ModelUsageQueries {
         }
     }
 
-    public record Attempts(List<UsageFacts.Attempt> items, int page, int size, long total, boolean hasNext,
+    public record Attempts(List<ModelUsagePort.Attempt> items, int page, int size, long total, boolean hasNext,
             Instant asOf) {
     }
 }

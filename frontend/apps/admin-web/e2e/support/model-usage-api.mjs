@@ -132,6 +132,7 @@ function minutesAgoIso(minutes) {
 
 function modelCall(seed) {
   const { minutesAgo, ...row } = seed;
+  const startedAt = minutesAgoIso(minutesAgo);
   return {
     latencyMs: 200,
     inputCount: 1,
@@ -142,9 +143,12 @@ function modelCall(seed) {
     providerRequestId: null,
     errorCode: null,
     retryOfCallId: null,
-    sent: row.outcome !== "PREPARED",
+    sentAt: row.outcome === "PREPARED" ? null : startedAt,
+    endedAt:
+      row.latencyMs == null ? null : new Date(Date.parse(startedAt) + row.latencyMs).toISOString(),
+    cacheHitInputTokens: null,
     ...row,
-    startedAt: minutesAgoIso(minutesAgo),
+    startedAt,
   };
 }
 
@@ -192,11 +196,10 @@ function filterModelCalls(rows, query) {
   });
 }
 
-/** A sent call is an outbound attempt; PREPARED is counted on its own and never as usage. */
+/** Only confirmed dispatches contribute usage; the remaining rows have separate counters. */
 function usageTotals(rows) {
-  const sent = rows.filter((row) =>
-    row.sent === undefined ? row.outcome !== "PREPARED" : row.sent === true,
-  );
+  const sent = rows.filter((row) => row.sentAt != null);
+  const prepared = rows.filter((row) => row.sentAt == null && row.outcome === "PREPARED").length;
   const sumOf = (key) => {
     let total = 0;
     for (const row of sent) {
@@ -206,7 +209,8 @@ function usageTotals(rows) {
     return total;
   };
   return {
-    prepared: rows.filter((row) => row.outcome === "PREPARED").length,
+    prepared,
+    authorizedUnsentCount: rows.length - sent.length - prepared,
     calls: sent.length,
     succeeded: sent.filter((row) => row.outcome === "SUCCEEDED").length,
     failed: sent.filter((row) => row.outcome === "FAILED").length,
@@ -214,9 +218,7 @@ function usageTotals(rows) {
     retried: rows.filter((row) => row.retryOfCallId !== null).length,
     tokensIn: sumOf("tokensIn"),
     tokensOut: sumOf("tokensOut"),
-    cacheHitInputTokens: sent.some((row) => row.cacheHitInputTokens != null)
-      ? sent.reduce((total, row) => total + (row.cacheHitInputTokens ?? 0), 0)
-      : null,
+    cacheHitInputTokens: sumOf("cacheHitInputTokens"),
     totalTokens: sumOf("totalTokens"),
     unknownUsage: sent.filter((row) => row.totalTokens === null).length,
   };

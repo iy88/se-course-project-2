@@ -19,14 +19,18 @@ export const modelCallPurposeLabels = { ...existingLabels, ...qaLabels };
 export type ModelCallPurpose = Purpose | keyof typeof qaLabels;
 export type ModelUsageFilters = Omit<Filters, "purpose"> & { purpose?: ModelCallPurpose };
 export type ModelCallQuery = ModelUsageFilters & { page: number; size: number };
-type CacheTokens = { cacheHitInputTokens?: number | null };
-export type ModelCallAttempt = Omit<Attempt, "purpose"> &
-  CacheTokens & { purpose: ModelCallPurpose; sent?: boolean | null };
+export type ModelCallAttempt = Omit<Attempt, "purpose"> & {
+  purpose: ModelCallPurpose;
+  sentAt: string | null;
+  endedAt: string | null;
+  cacheHitInputTokens: number | null;
+};
 export type ModelCallPage = Omit<Page, "items"> & { items: ModelCallAttempt[] };
-export type ModelDailyUsage = NonNullable<Summary["daily"]>[number] & CacheTokens;
+type UsageTotals = { cacheHitInputTokens: number; authorizedUnsentCount: number };
+export type ModelDailyUsage = NonNullable<Summary["daily"]>[number] & UsageTotals;
 export type ModelUsageSummary = Omit<Summary, "byModel" | "daily"> &
-  CacheTokens & {
-    byModel: (Summary["byModel"][number] & CacheTokens)[];
+  UsageTotals & {
+    byModel: (Summary["byModel"][number] & UsageTotals)[];
     daily?: ModelDailyUsage[];
   };
 export const modelUsage = {

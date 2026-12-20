@@ -1,9 +1,6 @@
 package io.github.iy88.project2.statistics;
 
-import io.github.iy88.project2.contracts.course.LearningPorts;
-
-import java.time.Instant;
-import java.util.UUID;
+import io.github.iy88.project2.statistics.QuestionActivityPort.QuestionActivity;
 
 import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Service;
@@ -18,12 +15,9 @@ public class QuestionActivityProjector {
         this.em = em;
     }
 
-    public record AcceptedQuestion(UUID eventId, UUID actorId, LearningPorts.ActorRole actorRole,
-            boolean countsAsStudent, UUID sessionId, UUID questionId, Instant occurredAt) { }
-
     @Transactional
-    public boolean consume(AcceptedQuestion fact) {
-        if (!fact.countsAsStudent() || fact.actorRole() != LearningPorts.ActorRole.STUDENT) {
+    public boolean consume(QuestionActivity fact) {
+        if (!fact.countsAsStudent() || !"STUDENT".equals(fact.actorRoleSnapshot())) {
             return false;
         }
         // PostgreSQL checks both replay keys atomically without aborting the consuming transaction.

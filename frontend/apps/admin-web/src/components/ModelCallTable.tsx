@@ -37,16 +37,12 @@ function CallInternals({ call }: { call: ModelCallAttempt }) {
       <div className="detail-row">
         <dt>发送状态</dt>
         <dd>
-          {call.sent === true
-            ? "已发送"
-            : call.sent === false || call.outcome === "PREPARED"
-              ? "未出站"
-              : "未确认"}
+          {call.sentAt != null ? "已发送" : call.outcome === "PREPARED" ? "未出站" : "未确认"}
         </dd>
       </div>
       <div className="detail-row">
         <dt>缓存命中输入 Token</dt>
-        <dd>{tokenValueText(call.cacheHitInputTokens ?? null)}</dd>
+        <dd>{tokenValueText(call.cacheHitInputTokens)}</dd>
       </div>
       <div className="detail-row">
         <dt>是否重试</dt>

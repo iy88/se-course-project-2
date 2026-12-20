@@ -17,8 +17,6 @@ import io.github.iy88.project2.http.PaginationLimits;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -38,7 +36,7 @@ class ModelUsageQueriesTest {
                 List.of(new ModelUsagePort.ModelTotals("dashscope", "qwen3.7-text-embedding-flash", totals)));
         when(port.summarize(filter)).thenReturn(summary);
 
-        assertThat(queries.summary(window(), false).summary().totals().sentCount()).isEqualTo(2);
+        assertThat(queries.summary(window()).totals().sentCount()).isEqualTo(2);
     }
 
     @Test
@@ -49,7 +47,7 @@ class ModelUsageQueriesTest {
         when(analytics.summarizeWithDaily(filter))
                 .thenReturn(new ModelUsagePort.SummaryWithDaily(summary, List.of(bucket)));
 
-        var result = queries.summary(window(), true);
+        var result = queries.summaryWithDaily(window());
 
         assertThat(result.daily()).containsExactly(bucket);
         verify(port, never()).summarize(any());
@@ -66,12 +64,12 @@ class ModelUsageQueriesTest {
         when(analytics.summarizeWithDaily(window.filter()))
                 .thenReturn(new ModelUsagePort.SummaryWithDaily(summary, List.of(bucket)));
 
-        assertThat(queries.summary(window, true).daily()).containsExactly(bucket);
+        assertThat(queries.summaryWithDaily(window).daily()).containsExactly(bucket);
         verify(analytics).summarizeWithDaily(window.filter());
         org.mockito.Mockito.reset(analytics);
 
         var oversized = ModelUsageQueries.Window.of(start, end.plusNanos(1), null, null, null);
-        assertThatThrownBy(() -> queries.summary(oversized, true))
+        assertThatThrownBy(() -> queries.summaryWithDaily(oversized))
                 .isInstanceOfSatisfying(ApiFailure.class, failure -> {
                     assertThat(failure.status().value()).isEqualTo(400);
                     assertThat(failure.code()).isEqualTo("INVALID_REQUEST");
@@ -89,7 +87,7 @@ class ModelUsageQueriesTest {
         when(port.read(filter, 1, 20)).thenReturn(new ModelUsagePort.AttemptPage(List.of(), 0, false,
                 Instant.now()));
 
-        assertThat(queries.summary(window, false).summary().totals().sentCount()).isZero();
+        assertThat(queries.summary(window).totals().sentCount()).isZero();
         assertThat(queries.attempts(window, 1, 20).total()).isZero();
 
         verify(port).summarize(filter);
@@ -108,7 +106,7 @@ class ModelUsageQueriesTest {
 
         ModelUsageQueries.Attempts page = queries.attempts(window(), 2, 2);
 
-        assertThat(page.items()).extracting(UsageFacts.Attempt::callId).containsExactly(first.callId(), second.callId());
+        assertThat(page.items()).containsExactly(first, second);
         assertThat(page.page()).isEqualTo(2);
         assertThat(page.size()).isEqualTo(2);
         assertThat(page.total()).isEqualTo(7);
@@ -185,6 +183,14 @@ class ModelUsageQueriesTest {
     }
 
     @Test
+    void allQaPurposesAreExactFiltersOnTheSharedPort() {
+        for (String purpose : List.of("QA_PLAN", "QA_QUERY", "QA_RERANK", "QA_GENERATION")) {
+            var window = ModelUsageQueries.Window.of(from, to, "provider-a", "shared-model", purpose, null);
+            assertThat(window.filter().purpose()).isEqualTo(ModelUsagePort.Purpose.valueOf(purpose));
+        }
+    }
+
+    @Test
     void providerAndModelFilterIsSharedBySummaryDailyAndAttempts() {
         var filtered = ModelUsageQueries.Window.of(from, to, "provider-a", "shared-model",
                 "search_query", "succeeded").filter();
@@ -202,8 +208,8 @@ class ModelUsageQueriesTest {
 
         var window = ModelUsageQueries.Window.of(from, to, "provider-a", "shared-model",
                 "search_query", "succeeded");
-        assertThat(queries.summary(window, false).summary().byModel().getFirst().provider()).isEqualTo("provider-a");
-        assertThat(queries.summary(window, true).daily()).containsExactly(bucket);
+        assertThat(queries.summary(window).byModel().getFirst().provider()).isEqualTo("provider-a");
+        assertThat(queries.summaryWithDaily(window).daily()).containsExactly(bucket);
         assertThat(queries.attempts(window, 1, 20).total()).isOne();
 
         verify(port).summarize(filtered);
@@ -211,54 +217,8 @@ class ModelUsageQueriesTest {
         verify(port).read(filtered, 1, 20);
     }
 
-    @Test
-    void qaFiltersNeverFallBackToUnfilteredLegacyFacts() {
-        for (String purpose : List.of("QA_PLAN", "QA_QUERY", "QA_RERANK", "QA_GENERATION")) {
-            var window = ModelUsageQueries.Window.of(from, to, "provider-a", "shared-model", purpose, null);
-            assertThat(window.qaPurpose()).isEqualTo(purpose);
-            assertThatThrownBy(() -> queries.summary(window, false)).isInstanceOfSatisfying(ApiFailure.class,
-                    failure -> assertThat(failure.status().value()).isEqualTo(503));
-            assertThatThrownBy(() -> queries.attempts(window, 1, 20)).isInstanceOfSatisfying(ApiFailure.class,
-                    failure -> assertThat(failure.status().value()).isEqualTo(503));
-        }
-        verifyNoInteractions(port, analytics);
-    }
-
-    @Test
-    void keepsReportedCacheZeroAndUnconfirmedDispatchDistinctWithOneFilteredReadPerView() {
-        var source = mock(UsageFacts.class);
-        var reader = new ModelUsageQueries(port, analytics, new PaginationLimits(100), Optional.of(source));
-        var controller = new ModelUsageController(reader);
-        var window = ModelUsageQueries.Window.of(from, to, "provider-a", "shared-model", "QA_GENERATION", null);
-        var totals = new ModelUsagePort.UsageTotals(1, 2, 1, 0, 1, 0, 4L, 1L, 5L, 1);
-        var summary = new ModelUsagePort.Summary(to, totals,
-                List.of(new ModelUsagePort.ModelTotals("provider-a", "shared-model", totals)));
-        when(source.summarize(window, true)).thenReturn(new UsageFacts.Snapshot(summary,
-                List.of(new ModelUsagePort.DailyBucket(from, from.plusSeconds(3600), totals)), 0L,
-                Map.of(new UsageFacts.ModelKey("provider-a", "shared-model"), 0L), Map.of(from, 0L)));
-        var item = new UsageFacts.Attempt(UUID.randomUUID(), "provider-a", "shared-model",
-                ModelUsagePort.Operation.GENERATION, "QA_GENERATION", from, ModelUsagePort.Outcome.UNKNOWN,
-                null, 1, null, null, null, null, null, null, null, null, null);
-        when(source.read(window, 2, 1)).thenReturn(new UsageFacts.Page(List.of(item), 4, true, to));
-
-        var view = controller.summary(from, to, "provider-a", "shared-model", "QA_GENERATION", null, true);
-        assertThat(view.calls()).isEqualTo(2);
-        assertThat(view.prepared()).isOne();
-        assertThat(view.unknownUsage()).isOne();
-        assertThat(view.cacheHitInputTokens()).isZero();
-        assertThat(view.byModel().getFirst().cacheHitInputTokens()).isZero();
-        assertThat(view.daily().getFirst().cacheHitInputTokens()).isZero();
-        var page = controller.attempts(from, to, "provider-a", "shared-model", "QA_GENERATION", null, 2, 1);
-        assertThat(page.total()).isEqualTo(4);
-        assertThat(page.items().getFirst().cacheHitInputTokens()).isNull();
-        assertThat(page.items().getFirst().sent()).isNull();
-        verify(source).read(window, 2, 1);
-        verify(source).summarize(window, true);
-        verifyNoInteractions(port, analytics);
-    }
-
     private ModelUsageQueries.Window window() {
-        return new ModelUsageQueries.Window(filter, null);
+        return new ModelUsageQueries.Window(filter);
     }
 
     private static List<ModelUsagePort.Attempt> attempts(int count) {
