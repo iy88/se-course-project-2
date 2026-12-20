@@ -25,6 +25,17 @@ export function useMessageScroll(
     if (atBottomRef.current) container.scrollTop = container.scrollHeight;
   }, [signature, activeSessionId, snapshot]);
 
+  useEffect(() => {
+    const container = scrollRef.current;
+    const content = container?.firstElementChild;
+    if (!container || !content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (atBottomRef.current) container.scrollTop = container.scrollHeight;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+
   function onScroll(event: React.UIEvent<HTMLDivElement>) {
     const target = event.currentTarget;
     const nearBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 80;

@@ -4,6 +4,8 @@ import { qaErrorMessage } from "./api";
 import { HistoryItem } from "./HistoryItem";
 import { flattenHistory, groupSessions } from "./history-utils";
 import { useQaHistory } from "./hooks";
+import { CloseIcon, PlusIcon, RefreshIcon } from "./icons";
+import { QaIconButton } from "./message-components";
 import { useQaHistoryDelete } from "./useQaHistoryDelete";
 
 export type QaHistorySidebarProps = {
@@ -31,28 +33,29 @@ function SidebarHeader({
     <>
       <div className="qa-sidebar-head">
         <h2>问答记录</h2>
-        <button
-          type="button"
+        <QaIconButton
           className="qa-drawer-close"
-          aria-label="关闭历史"
+          label="关闭历史"
+          title="关闭历史"
           onClick={onCloseMobile}
         >
-          关闭
-        </button>
+          <CloseIcon />
+        </QaIconButton>
       </div>
       <div className="qa-sidebar-actions">
-        <a href="/qa" className="button button-sm" onClick={onNavigate}>
-          新建问答
+        <a href="/qa" className="qa-sidebar-new" onClick={onNavigate}>
+          <PlusIcon />
+          <span>新建问答</span>
         </a>
-        <button
-          type="button"
-          className="button button-secondary button-sm"
-          aria-label="刷新历史"
+        <QaIconButton
+          className="qa-sidebar-refresh"
+          label={refreshing ? "正在刷新历史" : "刷新历史"}
+          title="刷新历史"
           disabled={refreshing}
           onClick={onRefresh}
         >
-          {refreshing ? "刷新中…" : "刷新"}
-        </button>
+          <RefreshIcon />
+        </QaIconButton>
       </div>
     </>
   );
@@ -126,7 +129,7 @@ export function QaHistorySidebar({
       {history.hasNextPage ? (
         <button
           type="button"
-          className="button button-secondary button-sm qa-history-more"
+          className="qa-history-more"
           disabled={history.isFetchingNextPage}
           onClick={() => void history.fetchNextPage()}
         >

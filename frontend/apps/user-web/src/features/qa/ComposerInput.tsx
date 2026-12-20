@@ -31,7 +31,8 @@ export function ComposerInput({
       className="qa-composer-textarea"
       rows={1}
       aria-label="输入问题"
-      placeholder={editing ? "修改你的问题…" : "输入问题，回答会附上引用来源…"}
+      title="Enter 发送，Shift + Enter 换行"
+      placeholder={editing ? "修改你的问题…" : "输入问题…"}
       value={draft}
       disabled={disabled}
       onChange={(event) => onDraftChange(event.target.value)}

@@ -26,6 +26,18 @@ const ROUTES = [
   ["DELETE", /^\/api\/v1\/qa\/sessions\/([^/]+)$/u, "deleteSession"],
 ];
 
+function shanghaiNoonDaysAgo(days) {
+  const shanghaiNow = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  return new Date(
+    Date.UTC(
+      shanghaiNow.getUTCFullYear(),
+      shanghaiNow.getUTCMonth(),
+      shanghaiNow.getUTCDate() - days,
+      4,
+    ),
+  );
+}
+
 function firstQuestionText(snapshot) {
   const first = snapshot.messages.find((message) => message.role === "USER");
   if (!first) return null;
@@ -58,9 +70,11 @@ class QaFakeServer {
   }
 
   seedDefaultSessions(now) {
+    const yesterday = shanghaiNoonDaysAgo(1);
+    const earlier = shanghaiNoonDaysAgo(6);
     this.seedSession(completedSnapshot(), {
       title: "解释低通滤波",
-      lastActivityAt: new Date(now.getTime() - 10 * 60 * 1000).toISOString(),
+      lastActivityAt: now.toISOString(),
     });
     this.seedSession(
       completedSnapshot({
@@ -73,7 +87,7 @@ class QaFakeServer {
             role: "USER",
             text: "昨天的提问",
             attachments: [],
-            createdAt: new Date(now.getTime() - 25 * 60 * 60 * 1000).toISOString(),
+            createdAt: yesterday.toISOString(),
           },
         ],
         tailAnswerVersionId: null,
@@ -84,7 +98,7 @@ class QaFakeServer {
       }),
       {
         title: "昨天的提问",
-        lastActivityAt: new Date(now.getTime() - 25 * 60 * 60 * 1000).toISOString(),
+        lastActivityAt: yesterday.toISOString(),
       },
     );
     this.seedSession(
@@ -98,7 +112,7 @@ class QaFakeServer {
             role: "USER",
             text: "更早的提问",
             attachments: [],
-            createdAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000).toISOString(),
+            createdAt: earlier.toISOString(),
           },
         ],
         tailAnswerVersionId: null,
@@ -109,7 +123,7 @@ class QaFakeServer {
       }),
       {
         title: "更早的提问",
-        lastActivityAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000).toISOString(),
+        lastActivityAt: earlier.toISOString(),
       },
     );
   }

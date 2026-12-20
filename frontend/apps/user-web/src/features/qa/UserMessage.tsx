@@ -1,75 +1,77 @@
+import { MessagePrimitive } from "@assistant-ui/react";
+import { EditIcon, TrashIcon } from "./icons";
+import { BranchNavigation, QaIconButton } from "./message-components";
+import { useQaMessageView, useThreadQaMessage } from "./QaMessageContext";
 import { qaApi } from "./api";
-import type { MessageRendererProps } from "./message-types";
-import { UserMessageMeta } from "./message-components";
-import type { QaAttachmentView, QaUserMessage } from "./types";
+import type { QaAttachmentView } from "./types";
 
-function UserAttachments({
-  sessionId,
-  attachments,
-  onOpenAttachment,
-  AttachmentCard,
-}: {
-  sessionId: string | null;
-  attachments: QaAttachmentView[];
-  onOpenAttachment?: (attachment: QaAttachmentView) => void;
-  AttachmentCard: MessageRendererProps["components"]["AttachmentCard"];
-}) {
-  if (attachments.length === 0) return null;
+export function QaUserThreadMessage() {
+  const message = useThreadQaMessage();
+  const view = useQaMessageView();
+  if (!message || message.role !== "USER" || !view) return null;
+  const siblings = view.siblings.get(message.messageId);
+  const AttachmentCard = view.AttachmentCard;
+  const attachments = message.attachments ?? [];
+  const actionsVisible =
+    !view.archived && (view.onEdit !== undefined || view.onDelete !== undefined);
   return (
-    <ul className="qa-message-attachments" aria-label="消息附件">
-      {attachments.map((attachment) => (
-        <li key={attachment.attachmentId}>
-          <AttachmentCard
-            sessionId={sessionId}
-            attachment={attachment}
-            onOpen={
-              onOpenAttachment ??
-              (attachment.availability === "AVAILABLE" && sessionId
-                ? (item) => void qaApi.openAttachment(sessionId, item.attachmentId)
-                : undefined)
-            }
-          />
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-export function UserMessageRenderer({
-  sessionId,
-  message,
-  readOnly,
-  busy,
-  archived,
-  siblings,
-  onEdit,
-  onDelete,
-  onActivateAnswer,
-  onOpenAttachment,
-  components,
-}: MessageRendererProps & { message: QaUserMessage }) {
-  const AttachmentCard = components.AttachmentCard;
-  return (
-    <article className="qa-message qa-message-user" data-message-id={message.messageId}>
+    <MessagePrimitive.Root className="qa-message qa-message-user">
       <div className="qa-user-bubble">
         <p className="qa-user-text">{message.text}</p>
-        <UserAttachments
-          sessionId={sessionId}
-          attachments={message.attachments}
-          onOpenAttachment={onOpenAttachment}
-          AttachmentCard={AttachmentCard}
-        />
+        {attachments.length > 0 ? (
+          <ul className="qa-message-attachments" aria-label="消息附件">
+            {attachments.map((attachment: QaAttachmentView) => (
+              <li key={attachment.attachmentId}>
+                <AttachmentCard
+                  sessionId={view.sessionId}
+                  attachment={attachment}
+                  onOpen={
+                    attachment.availability === "AVAILABLE" && view.sessionId
+                      ? (item) => void qaApi.openAttachment(view.sessionId ?? "", item.attachmentId)
+                      : undefined
+                  }
+                />
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
-      <UserMessageMeta
-        message={message}
-        readOnly={readOnly}
-        archived={archived}
-        busy={busy}
-        siblings={siblings}
-        onEdit={onEdit}
-        onDelete={onDelete}
-        onActivateAnswer={onActivateAnswer}
-      />
-    </article>
+      {actionsVisible || siblings ? (
+        <div className="qa-message-footer qa-message-footer-end">
+          {actionsVisible ? (
+            <div className="qa-message-actions">
+              {view.onEdit ? (
+                <QaIconButton
+                  label="编辑"
+                  title="编辑问题"
+                  disabled={view.busy}
+                  onClick={() => view.onEdit?.(message)}
+                >
+                  <EditIcon />
+                </QaIconButton>
+              ) : null}
+              {view.onDelete ? (
+                <QaIconButton
+                  label="删除"
+                  title="删除提问"
+                  disabled={view.busy}
+                  onClick={() => view.onDelete?.(message)}
+                >
+                  <TrashIcon />
+                </QaIconButton>
+              ) : null}
+            </div>
+          ) : null}
+          {siblings ? (
+            <BranchNavigation
+              messageId={message.messageId}
+              siblings={siblings}
+              disabled={view.busy || view.archived}
+              onActivateAnswer={view.onActivateAnswer}
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </MessagePrimitive.Root>
   );
 }

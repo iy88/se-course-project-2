@@ -1,15 +1,46 @@
-import type { ComponentType } from "react";
-import type { CitationMarkProps } from "./component-types";
-import { QaMarkdown } from "./markdown";
-import { partKindLabel } from "./stream";
-import type {
-  QaAssistantMessage,
-  QaCitationView,
-  QaPartView,
-  QaQueryTokenUsage,
-  QaSiblingNavigation,
-  QaUserMessage,
-} from "./types";
+import { useState, type ReactNode } from "react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  FeedbackIcon,
+  InfoIcon,
+  RefreshIcon,
+} from "./icons";
+import type { QaMessageViewValue } from "./QaMessageContext";
+import type { QaAssistantMessage, QaQueryTokenUsage, QaSiblingNavigation } from "./types";
+
+export function QaIconButton({
+  label,
+  title,
+  onClick,
+  disabled,
+  expanded,
+  className,
+  children,
+}: {
+  label: string;
+  title?: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  expanded?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={`qa-icon-button${className ? ` ${className}` : ""}`}
+      aria-label={label}
+      title={title ?? label}
+      aria-expanded={expanded}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
 
 function usageField(label: string, status: QaQueryTokenUsage["inputStatus"], value: number | null) {
   if (status === "KNOWN") return `${label} ${value ?? 0}`;
@@ -19,13 +50,35 @@ function usageField(label: string, status: QaQueryTokenUsage["inputStatus"], val
   return `${label} 未知`;
 }
 
-export function QueryTokenUsageLine({ usage }: { usage: QaQueryTokenUsage }) {
+function hasUsage(usage: QaQueryTokenUsage): boolean {
+  return (
+    usage.inputStatus !== "UNKNOWN" ||
+    usage.outputStatus !== "UNKNOWN" ||
+    usage.cacheHitStatus !== "UNKNOWN"
+  );
+}
+
+export function TokenUsageToggle({ usage }: { usage: QaQueryTokenUsage }) {
+  const [open, setOpen] = useState(false);
+  if (!hasUsage(usage)) return null;
   const text = [
     usageField("输入", usage.inputStatus, usage.inputTokens),
     usageField("输出", usage.outputStatus, usage.outputTokens),
     usageField("缓存命中", usage.cacheHitStatus, usage.cacheHitInputTokens),
   ].join(" · ");
-  return <p className="qa-token-usage">{text}</p>;
+  return (
+    <span className="qa-usage">
+      <QaIconButton
+        label="查看用量"
+        title="查看本轮 Token 用量"
+        expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <InfoIcon />
+      </QaIconButton>
+      {open ? <span className="qa-token-usage">{text}</span> : null}
+    </span>
+  );
 }
 
 export function BranchNavigation({
@@ -41,75 +94,74 @@ export function BranchNavigation({
 }) {
   if (siblings.siblingIds.length <= 1) return null;
   const index = Math.max(0, Math.min(siblings.siblingIds.length - 1, siblings.selectedIndex));
-  const previousIndex = index - 1;
-  const nextIndex = index + 1;
   const targetFor = (targetIndex: number): string | undefined =>
     siblings.siblingAnswerIds?.[targetIndex] ?? siblings.siblingIds[targetIndex];
-  const previous = previousIndex >= 0 ? targetFor(previousIndex) : undefined;
-  const next = nextIndex < siblings.siblingIds.length ? targetFor(nextIndex) : undefined;
+  const previous = index > 0 ? targetFor(index - 1) : undefined;
+  const next = index + 1 < siblings.siblingIds.length ? targetFor(index + 1) : undefined;
   return (
     <div className="qa-branch-nav" aria-label={`消息 ${messageId} 的版本`}>
-      <button
-        type="button"
-        className="button button-secondary button-sm"
+      <QaIconButton
+        label="上一版本"
         disabled={!onActivateAnswer || !previous || disabled}
         onClick={() => previous && onActivateAnswer?.(previous)}
       >
-        上一版本
-      </button>
+        <ChevronLeftIcon />
+      </QaIconButton>
       <span className="qa-branch-position">
         版本 {index + 1} / {siblings.siblingIds.length}
       </span>
-      <button
-        type="button"
-        className="button button-secondary button-sm"
+      <QaIconButton
+        label="下一版本"
         disabled={!onActivateAnswer || !next || disabled}
         onClick={() => next && onActivateAnswer?.(next)}
       >
-        下一版本
-      </button>
+        <ChevronRightIcon />
+      </QaIconButton>
     </div>
   );
 }
 
-export function PartView({
-  part,
-  citations,
-  onCitationSelect,
-  answerVersionId,
-  CitationMark,
+export function AssistantActions({
+  message,
+  view,
 }: {
-  part: QaPartView;
-  citations: readonly QaCitationView[];
-  onCitationSelect?: (citationId: string, answerVersionId: string) => void;
-  answerVersionId: string;
-  CitationMark: ComponentType<CitationMarkProps>;
+  message: QaAssistantMessage;
+  view: QaMessageViewValue;
 }) {
-  const positions = new Map<string, number>();
-  citations.forEach((citation, index) => {
-    if (!positions.has(citation.citationId)) positions.set(citation.citationId, index + 1);
-  });
+  const terminal = message.status === "COMPLETED" || message.status === "FAILED";
+  function copy() {
+    if (view.onCopy) view.onCopy(message);
+    else if (typeof navigator !== "undefined" && navigator.clipboard) {
+      const text = message.parts.map((part) => part.markdown).join("\n\n");
+      void navigator.clipboard.writeText(text);
+    }
+  }
   return (
-    <div className={`qa-answer-part qa-part-${part.kind.toLowerCase()}`} data-part-id={part.partId}>
-      {part.kind !== "REASONING_SUMMARY" ? (
-        <span className="qa-part-tag">{partKindLabel(part.kind)}</span>
+    <div className="qa-message-actions">
+      {terminal ? (
+        <QaIconButton label="复制" title="复制回答" disabled={view.busy} onClick={copy}>
+          <CopyIcon />
+        </QaIconButton>
       ) : null}
-      <QaMarkdown markdown={part.markdown} />
-      {part.citationIds.length > 0 ? (
-        <div className="qa-citation-marks" aria-label="引用">
-          {part.citationIds.map((citationId, index) => {
-            const found = citations.findIndex((citation) => citation.citationId === citationId);
-            const label = positions.get(citationId) ?? (found >= 0 ? found + 1 : index + 1);
-            return (
-              <CitationMark
-                key={`${citationId}-${index}`}
-                citationId={citationId}
-                label={String(label)}
-                onSelect={(selected) => onCitationSelect?.(selected, answerVersionId)}
-              />
-            );
-          })}
-        </div>
+      {message.status === "COMPLETED" && !view.archived && view.onRegenerate ? (
+        <QaIconButton
+          label="重新生成"
+          title="重新生成回答"
+          disabled={view.busy}
+          onClick={() => view.onRegenerate?.(message)}
+        >
+          <RefreshIcon />
+        </QaIconButton>
+      ) : null}
+      {terminal && !view.archived && view.onFeedback ? (
+        <QaIconButton
+          label="反馈"
+          title="反馈回答"
+          disabled={view.busy}
+          onClick={() => view.onFeedback?.("answer", message.messageId)}
+        >
+          <FeedbackIcon />
+        </QaIconButton>
       ) : null}
     </div>
   );
@@ -161,70 +213,6 @@ export function FailureBox({
         >
           重试
         </button>
-      ) : null}
-    </div>
-  );
-}
-
-export function UserMessageMeta({
-  message,
-  readOnly,
-  archived,
-  busy,
-  siblings,
-  onEdit,
-  onDelete,
-  onActivateAnswer,
-}: {
-  message: QaUserMessage;
-  readOnly?: boolean;
-  archived?: boolean;
-  busy?: boolean;
-  siblings?: QaSiblingNavigation;
-  onEdit?: (message: QaUserMessage) => void;
-  onDelete?: (message: QaUserMessage) => void;
-  onActivateAnswer?: (answerVersionId: string) => void;
-}) {
-  return (
-    <div className="qa-message-meta">
-      <time dateTime={message.createdAt}>
-        {new Date(message.createdAt).toLocaleTimeString("zh-CN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: false,
-        })}
-      </time>
-      {!readOnly && !archived ? (
-        <div className="qa-message-actions">
-          {onEdit ? (
-            <button
-              type="button"
-              className="link-button"
-              disabled={busy}
-              onClick={() => onEdit(message)}
-            >
-              编辑
-            </button>
-          ) : null}
-          {onDelete ? (
-            <button
-              type="button"
-              className="link-button qa-danger-link"
-              disabled={busy}
-              onClick={() => onDelete(message)}
-            >
-              删除
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-      {siblings ? (
-        <BranchNavigation
-          messageId={message.messageId}
-          siblings={siblings}
-          disabled={busy || archived || readOnly}
-          onActivateAnswer={onActivateAnswer}
-        />
       ) : null}
     </div>
   );

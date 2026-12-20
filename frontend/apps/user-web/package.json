@@ -11,6 +11,7 @@
     "test:screenshots": "playwright test --project screenshots && playwright test --config playwright.qa.config.mjs --project screenshots"
   },
   "dependencies": {
+    "@assistant-ui/react": "0.15.44",
     "@project2/account-ui": "workspace:*",
     "@project2/api-client": "workspace:*",
     "@project2/ui": "workspace:*",

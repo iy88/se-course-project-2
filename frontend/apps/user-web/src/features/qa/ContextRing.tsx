@@ -122,6 +122,10 @@ export function ContextRing({ usage }: { usage: QaContextUsage | null | undefine
         aria-label={model.ariaLabel}
         aria-describedby={open ? tooltipId : undefined}
         aria-expanded={open}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(":focus-visible")) setOpen(true);
+        }}
+        onBlur={() => setOpen(false)}
         onClick={() => setOpen((value) => !value)}
       >
         <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">

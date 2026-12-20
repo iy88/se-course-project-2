@@ -242,3 +242,45 @@ test("captures QA stream-closed recovery entry", async ({ page }) => {
   await expect(page.getByRole("button", { name: "重新连接" })).toBeVisible();
   await capture(page, "67-qa-stream-reconnected");
 });
+
+test("captures QA streaming answer state", async ({ page }) => {
+  const qa = await attachQaScreenshotDoubles(page);
+  const now = new Date().toISOString();
+  qa.seedSession(
+    completedSnapshot({
+      activeGeneration: { answerVersionId: QA_IDS.answer, state: "RUNNING" },
+      messages: [
+        {
+          messageId: QA_IDS.question,
+          parentMessageId: null,
+          role: "USER",
+          text: "解释低通滤波",
+          attachments: [],
+          createdAt: now,
+        },
+        {
+          messageId: QA_IDS.answer,
+          parentMessageId: QA_IDS.question,
+          role: "ASSISTANT",
+          status: "RUNNING",
+          parts: [
+            {
+              partId: "99999999-9999-4999-8999-999999999983",
+              kind: "GENERAL",
+              markdown: "低通滤波会保留低频成分，抑制高频噪声，",
+              citationIds: [],
+            },
+          ],
+          queryTokenUsage: unknownUsage(),
+          createdAt: now,
+        },
+      ],
+      sourceSummaries: [],
+    }),
+    { title: "流式回答" },
+  );
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.getByText("正在生成回答…")).toBeVisible();
+  await expect(page.getByText("低通滤波会保留低频成分，抑制高频噪声，")).toBeVisible();
+  await capture(page, "68-qa-streaming");
+});

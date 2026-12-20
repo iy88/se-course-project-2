@@ -78,6 +78,7 @@ export function useComposerActions(
     beginEdit,
     cancelEdit,
     submitGeneration: () => void performSubmit(runtime()),
+    submitText: (text: string) => void performSubmit({ ...runtime(), draft: text }),
     regenerate: (messageId: string) => void performRegenerate(runtime(), messageId),
     changeAttachments: (value: QaAttachmentView[]) => {
       setAttachments(value);

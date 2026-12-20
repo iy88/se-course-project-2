@@ -1,13 +1,21 @@
 import { useMemo, type RefObject } from "react";
 import type { QaComponents } from "./component-types";
 import { QaArchivedBanner, QaLoadError, QaWelcome } from "./QaMessageStates";
+import {
+  QaMessageViewProvider,
+  type QaMessageAnswerNotice,
+  type QaMessageViewValue,
+} from "./QaMessageContext";
 import { QaVirtualMessages } from "./QaVirtualMessages";
 import type {
   QaAssistantMessage,
+  QaCitationView,
   QaSessionSnapshot,
   QaSiblingNavigation,
   QaUserMessage,
 } from "./types";
+
+const EMPTY_CITATIONS: readonly QaCitationView[] = [];
 
 export type QaMessageListContentProps = {
   scrollRef?: RefObject<HTMLDivElement | null>;
@@ -16,8 +24,9 @@ export type QaMessageListContentProps = {
   loadError: unknown;
   generating: boolean;
   busy?: boolean;
-  answerNotices: Record<string, { message?: string; retryable?: boolean }>;
+  answerNotices: Record<string, QaMessageAnswerNotice>;
   activeSessionId: string | null;
+  selectedCitationId?: string | null;
   onReload: () => void;
   onCitationSelect: (citationId: string, answerVersionId: string) => void;
   onEdit: (message: QaUserMessage) => void;
@@ -64,7 +73,28 @@ function QaMessageState({
   return null;
 }
 
-type FeedProps = Pick<
+function buildViewValue(props: QaMessageFeedProps, archived: boolean): QaMessageViewValue {
+  return {
+    sessionId: props.activeSessionId,
+    archived,
+    busy: props.busy ?? props.generating,
+    answerNotices: props.answerNotices,
+    siblings: props.siblings,
+    citations: props.snapshot?.sourceSummaries ?? EMPTY_CITATIONS,
+    selectedCitationId: props.selectedCitationId ?? null,
+    AttachmentCard: props.components.AttachmentCard,
+    CitationMark: props.components.CitationMark,
+    onCitationSelect: props.onCitationSelect,
+    onEdit: props.onEdit,
+    onDelete: props.onDelete,
+    onRegenerate: props.onRegenerate,
+    onFeedback: props.onFeedback,
+    onActivateAnswer: props.onActivateAnswer,
+    onCopy: props.onCopy,
+  };
+}
+
+type QaMessageFeedProps = Pick<
   QaMessageListContentProps,
   | "scrollRef"
   | "snapshot"
@@ -72,6 +102,7 @@ type FeedProps = Pick<
   | "generating"
   | "busy"
   | "answerNotices"
+  | "selectedCitationId"
   | "onCitationSelect"
   | "onEdit"
   | "onDelete"
@@ -81,57 +112,24 @@ type FeedProps = Pick<
   | "onCopy"
 > & {
   siblings: Map<string, QaSiblingNavigation>;
-  components: NonNullable<NonNullable<QaMessageListContentProps["components"]>>;
+  components: QaComponents;
   archived: boolean;
 };
 
-function QaMessageFeed({
-  scrollRef,
-  snapshot,
-  activeSessionId,
-  generating,
-  busy,
-  answerNotices,
-  siblings,
-  onCitationSelect,
-  onEdit,
-  onDelete,
-  onRegenerate,
-  onFeedback,
-  onActivateAnswer,
-  onCopy,
-  components,
-  archived,
-}: FeedProps) {
+function QaMessageFeed(props: QaMessageFeedProps) {
+  const { snapshot, scrollRef, generating, archived } = props;
+  const view = useMemo(() => buildViewValue(props, archived), [props, archived]);
   if (!snapshot || !scrollRef) return null;
-  const messageComponents = {
-    AttachmentCard: components.AttachmentCard,
-    CitationMark: components.CitationMark,
-  };
   return (
     <>
       {snapshot.messages.length > 0 ? (
-        <QaVirtualMessages
-          scrollRef={scrollRef}
-          messages={snapshot.messages}
-          sessionId={activeSessionId}
-          archived={archived}
-          busy={busy ?? generating}
-          answerNotices={answerNotices}
-          siblings={siblings}
-          citations={snapshot.sourceSummaries}
-          components={messageComponents}
-          onCitationSelect={onCitationSelect}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          onRegenerate={onRegenerate}
-          onFeedback={onFeedback}
-          onActivateAnswer={onActivateAnswer}
-          onCopy={onCopy}
-        />
+        <QaMessageViewProvider value={view}>
+          <QaVirtualMessages scrollRef={scrollRef} messages={snapshot.messages} />
+        </QaMessageViewProvider>
       ) : null}
       {generating ? (
         <p className="qa-generation-status" role="status">
+          <span className="qa-processing-dot" aria-hidden="true" />
           正在生成回答…
         </p>
       ) : null}
@@ -148,6 +146,7 @@ export function QaMessageListContent({
   busy,
   answerNotices,
   activeSessionId,
+  selectedCitationId,
   onReload,
   onCitationSelect,
   onEdit,
@@ -175,6 +174,7 @@ export function QaMessageListContent({
         generating={generating}
         busy={busy}
         answerNotices={answerNotices}
+        selectedCitationId={selectedCitationId}
         siblings={siblingsByMessage}
         onCitationSelect={onCitationSelect}
         onEdit={onEdit}

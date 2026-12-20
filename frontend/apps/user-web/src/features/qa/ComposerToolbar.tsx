@@ -1,4 +1,6 @@
+import type { ReactNode } from "react";
 import { ContextRing } from "./ContextRing";
+import { EyeIcon, SendIcon } from "./icons";
 import type { QaContextUsage, QaSseStatus } from "./types";
 
 function sendLabel(
@@ -14,6 +16,7 @@ function sendLabel(
 }
 
 export function ComposerToolbar({
+  attachmentPicker,
   preview,
   onTogglePreview,
   streamStatus,
@@ -24,6 +27,7 @@ export function ComposerToolbar({
   attachmentBusy,
   canSubmit,
 }: {
+  attachmentPicker: ReactNode;
   preview: boolean;
   onTogglePreview: () => void;
   streamStatus: QaSseStatus;
@@ -34,15 +38,19 @@ export function ComposerToolbar({
   attachmentBusy: boolean;
   canSubmit: boolean;
 }) {
+  const label = sendLabel(editing, sending, generating, attachmentBusy);
   return (
     <div className="qa-composer-toolbar">
+      <div className="qa-composer-attachments">{attachmentPicker}</div>
       <button
         type="button"
-        className="link-button"
+        className={`qa-icon-button qa-preview-toggle${preview ? " is-active" : ""}`}
+        aria-label={preview ? "返回编辑" : "预览"}
+        title={preview ? "返回编辑" : "预览"}
         aria-pressed={preview}
         onClick={onTogglePreview}
       >
-        {preview ? "返回编辑" : "预览"}
+        <EyeIcon />
       </button>
       <span className="qa-composer-spacer" />
       {streamStatus === "reconnecting" ? (
@@ -53,11 +61,12 @@ export function ComposerToolbar({
       <ContextRing usage={contextUsage} />
       <button
         type="submit"
-        className="button button-sm qa-send-button"
+        className={`qa-send-button${canSubmit ? " is-ready" : ""}`}
         disabled={!canSubmit}
-        aria-label={editing ? "发送修改" : "发送"}
+        aria-label={label}
+        title={label}
       >
-        {sendLabel(editing, sending, generating, attachmentBusy)}
+        <SendIcon />
       </button>
     </div>
   );

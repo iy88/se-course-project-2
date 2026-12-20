@@ -1,3 +1,4 @@
+import { ThreadPrimitive } from "@assistant-ui/react";
 import { QaBanners } from "./QaBanners";
 import { QaComposerSlot } from "./QaComposerSlot";
 import type { QaComposerProps } from "./QaComposer";
@@ -8,6 +9,7 @@ import type { QaSessionSnapshot } from "./types";
 
 export type QaMainColumnProps = {
   snapshot: QaSessionSnapshot | null;
+  newSession: boolean;
   historyCollapsed: boolean;
   onToggleHistory: () => void;
   onOpenMobileHistory: () => void;
@@ -24,7 +26,7 @@ export type QaMainColumnProps = {
 
 export function QaMainColumn(props: QaMainColumnProps) {
   return (
-    <main className="qa-main">
+    <main className={`qa-main${props.newSession ? " is-new-session" : ""}`}>
       <QaTopbar
         snapshot={props.snapshot}
         historyCollapsed={props.historyCollapsed}
@@ -39,8 +41,10 @@ export function QaMainColumn(props: QaMainColumnProps) {
         onDismissNotice={props.onDismissNotice}
         onDismissError={props.onDismissError}
       />
-      <QaMessageArea {...props.messageArea} />
-      <QaComposerSlot archived={props.archived} composerProps={props.composer} />
+      <ThreadPrimitive.Root className="qa-thread">
+        <QaMessageArea {...props.messageArea} />
+        <QaComposerSlot archived={props.archived} composerProps={props.composer} />
+      </ThreadPrimitive.Root>
     </main>
   );
 }

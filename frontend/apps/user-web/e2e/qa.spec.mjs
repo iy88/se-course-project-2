@@ -107,14 +107,23 @@ test("渲染会话、引用面板、上下文圆环、编辑分支和重新生�
   await page.goto(`/qa/${QA_IDS.session}`);
   await expect(page.getByRole("heading", { name: "数据结构", level: 1 })).toBeVisible();
   const messageList = page.locator(".qa-message-list");
+  await expect(page.locator("[data-aui-thread-root]")).toHaveCount(1);
   await expect(messageList.getByText("解释低通滤波")).toBeVisible();
   await expect(messageList.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  await expect(messageList.locator(".qa-message-assistant")).toHaveAttribute(
+    "data-message-id",
+    QA_IDS.answer,
+  );
+  await expect(page.getByText("已完成")).toHaveCount(0);
+  await expect(page.getByText("输入 30 · 输出 12 · 缓存命中 4")).toHaveCount(0);
+  await page.getByRole("button", { name: "查看用量" }).click();
   await expect(page.getByText("输入 30 · 输出 12 · 缓存命中 4")).toBeVisible();
   await expect(page.getByRole("button", { name: "展开思考摘要" })).toBeVisible();
   await expect(page.getByText("先核对定义。")).toHaveCount(0);
   await page.getByRole("button", { name: "展开思考摘要" }).click();
   await expect(page.getByText("先核对定义。")).toBeVisible();
   await page.getByRole("button", { name: "收起思考摘要" }).click();
+  await expect(page.getByText("先核对定义。")).toHaveCount(0);
 
   const ring = page.getByRole("button", { name: /上下文用量 15%/ });
   await ring.click();
@@ -320,7 +329,8 @@ test("SSE 增量幂等、完成事件与游标缺口重连", async ({ page }) =>
   await page.goto(`/qa/${QA_IDS.session}`);
   await expect(page.getByText("低通滤波。")).toBeVisible();
   await expect(page.getByText("重复")).toHaveCount(0);
-  await expect(page.getByText("已完成")).toBeVisible();
+  await expect(page.getByText("已完成")).toHaveCount(0);
+  await page.getByRole("button", { name: "查看用量" }).click();
   await expect(page.getByText("输入 30 · 输出 12 · 缓存命中 4")).toBeVisible();
   await expect(page.getByRole("button", { name: /上下文用量 18%/ })).toBeVisible();
   await expect(page.getByText("正在生成回答…")).toHaveCount(0);
@@ -418,9 +428,7 @@ test("附件上传繁忙、失败与过期状态", async ({ page }) => {
     buffer: Buffer.from("sample pdf bytes"),
   });
   await expect(page.locator(".qa-upload-list").getByText("正在上传…")).toBeVisible();
-  const sendButton = page.getByRole("button", { name: "发送" });
-  await expect(sendButton).toHaveText("附件上传中…");
-  await expect(sendButton).toBeDisabled();
+  await expect(page.getByRole("button", { name: "附件上传中…" })).toBeDisabled();
   release();
   await expect(page.locator(".qa-selected-attachments")).toContainText("notes.pdf");
   await expect(page.getByRole("button", { name: "发送" })).toBeEnabled();
@@ -490,7 +498,12 @@ test("历史分组、分页、删除与移动端抽屉和长历史", async ({ pa
   await expect(page.locator(".qa-history-item")).toHaveCount(25);
 
   await page.goto(`/qa/${QA_IDS.session}`);
-  await page.getByRole("button", { name: "删除会话 解释低通滤波" }).click();
+  await page.mouse.move(640, 420);
+  const deleteSession = page.getByRole("button", { name: "删除会话 解释低通滤波" });
+  await expect(deleteSession).toHaveCSS("opacity", "0");
+  await deleteSession.focus();
+  await expect(deleteSession).toHaveCSS("opacity", "1");
+  await deleteSession.click();
   await page.getByRole("button", { name: "确认删除" }).click();
   await expect(page).toHaveURL(/\/qa$/);
   const deletion = qa.state.requests.find(
@@ -580,15 +593,19 @@ test("移动端引用底部抽屉与历史抽屉互斥", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/qa/${QA_IDS.session}`);
   await expect(page.getByRole("button", { name: "打开历史会话" })).toBeVisible();
-  await page.getByRole("button", { name: "打开历史会话" }).click();
+  const historyTrigger = page.getByRole("button", { name: "打开历史会话" });
+  await historyTrigger.click();
   await expect(page.locator(".qa-sidebar")).toHaveClass(/is-open/);
   await page.keyboard.press("Escape");
   await expect(page.locator(".qa-sidebar")).not.toHaveClass(/is-open/);
-  await page.getByRole("button", { name: "查看引用 1" }).click();
+  await expect(historyTrigger).toBeFocused();
+  const citationTrigger = page.getByRole("button", { name: "查看引用 1" });
+  await citationTrigger.click();
   await expect(page.locator(".qa-citation-panel")).toBeVisible();
   await expect(page.locator(".qa-sidebar")).not.toHaveClass(/is-open/);
   await page.keyboard.press("Escape");
   await expect(page.locator(".qa-citation-panel")).toHaveCount(0);
+  await expect(citationTrigger).toBeFocused();
   expect(qa.state.requests.some((item) => item.pathname.endsWith("/events"))).toBe(true);
 });
 
@@ -747,6 +764,7 @@ test("千条长历史仅挂载视口消息并滚动到最新", async ({ page }) 
   );
   await page.goto(`/qa/${QA_IDS.earlierSession}`);
   await expect(page.getByText("第 500 个回答。")).toBeVisible();
+  await expect(page.locator(".qa-message-slot [data-message-id]").first()).toBeVisible();
   const mounted = await page.locator(".qa-message-slot").count();
   expect(mounted).toBeGreaterThan(0);
   expect(mounted).toBeLessThan(80);

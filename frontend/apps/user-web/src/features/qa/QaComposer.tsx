@@ -2,6 +2,7 @@ import type { FormEvent, KeyboardEvent } from "react";
 import { ComposerInput } from "./ComposerInput";
 import { ComposerToolbar } from "./ComposerToolbar";
 import type { QaComponents } from "./component-types";
+import { CloseIcon } from "./icons";
 import type { QaAttachmentView, QaContextUsage, QaSseStatus } from "./types";
 import { useComposerEditor } from "./useComposerEditor";
 
@@ -88,6 +89,17 @@ export function QaComposer({
     }
   }
 
+  const attachmentPicker = (
+    <AttachmentPicker
+      sessionId={sessionId}
+      disabled={disabled || sending || generating}
+      value={attachments}
+      onChange={onAttachmentsChange}
+      onBusyChange={onAttachmentBusyChange}
+      ensureSession={ensureSession}
+    />
+  );
+
   return (
     <form className="qa-composer" onSubmit={handleSubmit} aria-label="提问输入区">
       {error ? (
@@ -95,25 +107,20 @@ export function QaComposer({
           {error}
         </p>
       ) : null}
-      {editing ? (
-        <div className="qa-editing-banner" role="status">
-          <span>正在编辑问题，提交后将生成新的版本分支。</span>
-          <button type="button" className="link-button" onClick={onCancelEdit}>
-            取消编辑
-          </button>
-        </div>
-      ) : null}
-      <div className="qa-attachment-row">
-        <AttachmentPicker
-          sessionId={sessionId}
-          disabled={disabled || sending || generating}
-          value={attachments}
-          onChange={onAttachmentsChange}
-          onBusyChange={onAttachmentBusyChange}
-          ensureSession={ensureSession}
-        />
-      </div>
-      <div className="qa-composer-box">
+      <div className={`qa-composer-box${editing ? " is-editing" : ""}`}>
+        {editing ? (
+          <div className="qa-editing-banner" role="status">
+            <span>正在编辑问题，发送后将生成新版本。</span>
+            <button
+              type="button"
+              className="qa-text-button qa-editing-cancel"
+              onClick={onCancelEdit}
+            >
+              <CloseIcon />
+              <span>取消编辑</span>
+            </button>
+          </div>
+        ) : null}
         <ComposerInput
           draft={draft}
           preview={editor.preview}
@@ -124,6 +131,7 @@ export function QaComposer({
           onKeyDown={handleKeyDown}
         />
         <ComposerToolbar
+          attachmentPicker={attachmentPicker}
           preview={editor.preview}
           onTogglePreview={editor.togglePreview}
           streamStatus={streamStatus}
@@ -135,7 +143,6 @@ export function QaComposer({
           canSubmit={canSubmit}
         />
       </div>
-      <p className="qa-composer-hint muted">Enter 发送，Shift + Enter 换行</p>
     </form>
   );
 }

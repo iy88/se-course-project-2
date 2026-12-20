@@ -1,4 +1,6 @@
 import { historyTimeFormatter, originLabel } from "./history-utils";
+import { TrashIcon } from "./icons";
+import { QaIconButton } from "./message-components";
 import type { QaSessionListItem } from "./types";
 
 export function HistoryItem({
@@ -42,25 +44,25 @@ export function HistoryItem({
           <span className="qa-history-confirm">
             <button
               type="button"
-              className="button button-secondary button-sm"
+              className="qa-confirm-button"
               disabled={deleting}
               onClick={() => onConfirmDelete(item.sessionId)}
             >
               {deleting ? "删除中…" : "确认删除"}
             </button>
-            <button type="button" className="link-button" onClick={onCancelDelete}>
+            <button type="button" className="qa-text-button" onClick={onCancelDelete}>
               取消
             </button>
           </span>
         ) : (
-          <button
-            type="button"
-            className="link-button qa-history-delete"
-            aria-label={`删除会话 ${title}`}
+          <QaIconButton
+            className="qa-history-delete"
+            label={`删除会话 ${title}`}
+            title="删除会话"
             onClick={() => onRequestDelete(item.sessionId)}
           >
-            删除
-          </button>
+            <TrashIcon />
+          </QaIconButton>
         )}
       </div>
     </li>

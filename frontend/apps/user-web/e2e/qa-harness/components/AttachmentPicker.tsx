@@ -1,6 +1,7 @@
 import { useId, useRef, type ChangeEvent } from "react";
 import type { AttachmentPickerProps } from "../../../src/features/qa/component-types";
 import { formatFileSize } from "../../../src/features/qa/format";
+import { PaperclipIcon } from "../../../src/features/qa/icons";
 import type { QaAttachmentView } from "../../../src/features/qa/types";
 import { useAttachmentUploads, type PendingUpload } from "./useAttachmentUploads";
 
@@ -107,17 +108,6 @@ export function DefaultAttachmentPicker({
 
   return (
     <div className="qa-attachment-picker">
-      <SelectedAttachments value={value} disabled={disabled} onRemove={uploads.removeAttachment} />
-      <PendingUploads
-        pending={uploads.pending}
-        onRetry={uploads.retry}
-        onRemove={uploads.removePending}
-      />
-      {uploads.sessionError ? (
-        <p className="qa-upload-error" role="alert">
-          {uploads.sessionError}
-        </p>
-      ) : null}
       <input
         ref={inputRef}
         id={inputId}
@@ -129,10 +119,23 @@ export function DefaultAttachmentPicker({
       />
       <label
         htmlFor={inputId}
-        className={`button button-secondary button-sm qa-attach-button${disabled || uploads.busy ? " is-disabled" : ""}`}
+        title={uploads.busy ? "正在上传…" : "添加附件"}
+        className={`qa-icon-button qa-attach-button${disabled || uploads.busy ? " is-disabled" : ""}`}
       >
-        {uploads.busy ? "正在上传…" : "添加附件"}
+        <PaperclipIcon />
+        <span className="qa-sr-only">{uploads.busy ? "正在上传…" : "添加附件"}</span>
       </label>
+      <SelectedAttachments value={value} disabled={disabled} onRemove={uploads.removeAttachment} />
+      <PendingUploads
+        pending={uploads.pending}
+        onRetry={uploads.retry}
+        onRemove={uploads.removePending}
+      />
+      {uploads.sessionError ? (
+        <p className="qa-upload-error" role="alert">
+          {uploads.sessionError}
+        </p>
+      ) : null}
     </div>
   );
 }

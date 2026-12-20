@@ -26,6 +26,7 @@ export function buildMessageAreaProps(
     busy: generating || composer.sending || gateway.conversation.reconnectAvailable,
     answerNotices: gateway.conversation.answerNotices,
     activeSessionId: gateway.activeSessionId,
+    selectedCitationId: actions.citationPanel?.citationId ?? null,
     onReload: gateway.conversation.reload,
     onCitationSelect: openCitation,
     onEdit: composer.beginEdit,
