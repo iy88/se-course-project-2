@@ -58,8 +58,8 @@ final class QuestionActivityMessaging {
         if (connection != null) {
             return;
         }
-        // A deployment without QA has no question queues provisioned yet.
-        if (facts.getIfAvailable() == null && !environment.containsProperty("QA_MQ_SHARD_COUNT")) {
+        // Leave queued events untouched until the QA reader is installed.
+        if (facts.getIfAvailable() == null) {
             return;
         }
         int shards = environment.getRequiredProperty("QA_MQ_SHARD_COUNT", Integer.class);

@@ -53,6 +53,13 @@ public class ModelUsageService implements ModelUsagePort, ModelUsagePort.DailyAn
     }
 
     private static Attempt attempt(ModelCall call) {
+        // Recovery could not establish dispatch; the legacy aggregate excludes these calls as well.
+        if ("EMBEDDING_RECOVERY_UNKNOWN".equals(call.errorCode())) {
+            return new Attempt(call.callId(), call.provider(), call.model(), call.operation(), call.purpose(),
+                    call.startedAt(), call.outcome(), call.latencyMs(), call.inputCount(), call.dimensions(),
+                    call.tokensIn(), call.tokensOut(), call.totalTokens(), call.providerRequestId(), call.errorCode(),
+                    call.retryOfCallId(), null, null, null);
+        }
         return new Attempt(call.callId(), call.provider(), call.model(), call.operation(), call.purpose(),
                 call.startedAt(), call.outcome(), call.latencyMs(), call.inputCount(), call.dimensions(),
                 call.tokensIn(), call.tokensOut(), call.totalTokens(), call.providerRequestId(), call.errorCode(),

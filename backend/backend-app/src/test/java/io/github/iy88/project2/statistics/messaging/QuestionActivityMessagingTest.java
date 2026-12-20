@@ -66,6 +66,17 @@ class QuestionActivityMessagingTest {
     }
 
     @Test
+    void configuredQueuesStayIdleUntilTheQuestionReaderIsAvailable() {
+        var beans = new DefaultListableBeanFactory();
+        var settings = new MockEnvironment().withProperty("QA_MQ_SHARD_COUNT", "2");
+        var messaging = new QuestionActivityMessaging(runtime, receipts, mock(TransactionRunner.class),
+                beans.getBeanProvider(QuestionActivityPort.class), projector, Clock.systemUTC(), settings);
+        messaging.start();
+        messaging.close();
+        verifyNoInteractions(runtime, receipts, projector);
+    }
+
+    @Test
     void differentSessionCannotCompleteReceipt() {
         when(receipts.claim(any(), any())).thenReturn(true);
         when(facts.read(event)).thenReturn(ask(UUID.randomUUID()));
