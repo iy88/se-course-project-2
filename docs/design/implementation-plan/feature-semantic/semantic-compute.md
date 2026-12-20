@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.0
-Version-Datetime: 2026-12-20T22:34:00+08:00
+Version: 0.1.1
+Version-Datetime: 2026-12-20T23:00:00+08:00
 -->
 
 # 统一语义计算与异步投影
@@ -42,6 +42,8 @@ flowchart TD
 
 输入只取当前成功上线、活动 search scope、当前模型代次的 COURSE 向量快照。对每节取 SECTION_BODY 切片，按 locator.sectionId 分组，OUTLINE 仅作为无正文切片时的已有向量回退。没有可用非零有限向量则节点仍可作为结构节点但不参与相似度计算。资料及问答、个人输入不纳入课程向量，防止重复绑定、泄露、污染。零向量/非有限数/维度错误排除并登记，禁止使用随机或虚假向量。
 
+每次 VECTOR_PROJECT 首次读取通过 [冻结来源契约](contracts.md#11-冻结向量来源) 固定 contentId、publicationEpoch、modelGeneration、精确 manifestId/digest/count，先持久化再分页。跨页、重试、Worker 重启只能继续同一 manifest；旧版不可读/失效即丢弃整轮候选与部分聚合 checkpoint，从新活动版本重新登记任务，不可混入新版页。最终发布前核对完整性与当前资格。
+
 - 节 s = normalize(avg(normalize(v_i)))。
 - 章仅为分组和聚合中间量，不另建语义节点；章向量由有效节向量等权聚合，课程 c = normalize(avg(有效章向量))。空课程可使用既有课程公开摘要向量（若实际存在且同代）；否则暂不推荐、不构造语义边。
 - 固定算法版本、输入类型（DOCUMENT）、模型 ID、模型代次、维度及预处理规则。相似度以同代 DOCUMENT 向量之间比较；不混用 QUERY 向量。模型对 DOCUMENT-DOCUMENT 的聚类能力须在真实语料验证；失败不通过质量准入，不临时调用 LLM。
@@ -57,7 +59,7 @@ u_1 = s_1；u_t = (1-alpha) u_(t-1) + alpha s_t，alpha 初值 0.2。存未反�
 
 基于归一化 EMA 对活动课程聚合向量做精确 cosine kNN；过滤本人已访问课程与无资格候选，再按相似度降序、courseId 升序选 Top-20（Dashboard 4）。推荐原因：从本轮有效近期节中选择与候选课程相似度最高者，平分用最近时间及 ID；后台计算并持久化真实 reasonCourseId、reasonSectionId、reasonContentId。不调用生成模型，不展示匹配百分比。后台结果可能重复于发现课程，不改变发现排序。API 仅在已计算 Top-20 里按固定顺序复核、补位，不足实际返回，不临时 kNN。
 
-初期无有效信号隐藏推荐；有旧榜单且仍有效时可读旧榜。用户全部学习信号失效/账户删除时必须失效投影。课程集合变化合并为一个 corpus dirty revision 后，以持久游标按 accountId 分页后台刷新已有用户画像及尚有合格学习事实的用户；不为每次课程发布同步遍历用户，不要求登录触发；优先近期活跃账号，保证其他批次不会饿死。每页冻结目标版本、游标和完成水位，重启续接。每个账号合并与该全局任务重叠的刷新需求。
+初期无有效信号隐藏推荐；有旧榜单且仍有效时可读旧榜。用户全部学习信号失效/账户删除时必须失效投影。课程集合变化合并为一个 corpus dirty revision 后，以持久游标按 accountId 分页后台刷新已有用户画像及尚有合格学习事实的用户；不为每次课程发布同步遍历用户，不要求登录触发；优先近期活跃账号，保证其他批次不会饿死。按 [账号发现契约](contracts.md#12-全局推荐账号发现) 使用 statistics 的独立账号发现 Port 与 semantic 本域画像扫描，各自冻结上界、保存 keyset 游标；两路按 (generation, corpusRevision, accountId) 去重，每页登记与游标推进同事务，重启续接。扫描期间新进入或恢复资格账号由独立访问/资格事件登记当前语料版本，扫描后语料再变更由下一全局窗口补齐，不要求重新登录。个人任务与全局刷新按账号合并 desiredCorpusRevision；全局分页完成不等于个人榜单全部完成。
 
 ## 4. 跨课程语义网络
 
@@ -87,7 +89,7 @@ Query 指后台向量近邻检索，不是用户搜索词或 LLM rewrite。Key =
 
 ## 6. 后台合并、节流与运行恢复
 
-消费业务提交事件只在短事务更新 dirty 水位并登记一个到期 Outbox；不调用向量运算。按 scopeKey 合并，使用数据库时钟。固定首次变脏时间 f、最近变化 l、静默窗口 w、硬期限 h，due=min(l+w,f+h)。后续事件更新 l、revision，允许重设更晚 due，但不得超过硬期限。已有延迟投递可在到达时核对新 due 并仅重新登记唯一下一唤醒；旧 dispatch/token 到达无效果，禁止每个事件派发一个执行任务。连续更新无法无限延迟。执行期间新事件另记 nextDirtyFirst/Last，完成后只推进本次捕获水位，安排下一窗口。
+消费业务提交事件只在短事务更新 dirty 水位并登记一个到期 Outbox；不调用向量运算。按 scopeKey 合并，使用数据库时钟。固定首次变脏时间 f、最近变化 l、静默窗口 w、硬期限 h，due=min(l+w,f+h)。后续事件更新 l、revision，允许重设更晚 due，但不得超过硬期限。已有延迟投递可在到达时核对新 due 并仅重新登记唯一下一唤醒；旧 dispatch/token 到达无效果，禁止每个事件派发一个执行任务。连续更新无法无限延迟。执行期间新事件登记独立 pendingBatchId 与 pendingFrom/ToRevision、first/last/hardDue，活动批次的捕获范围、截止及 checkpoint 不改变。完成、失败或废弃时只收口活动批次，并按保留的 pending 时间登记下一 Outbox；已到期立即派发，不重新起算最大等待。
 
 | 任务 | 合并范围 | 静默窗口 / 最大等候（初值） |
 | --- | --- | --- |
@@ -98,7 +100,7 @@ Query 指后台向量近邻检索，不是用户搜索词或 LLM rewrite。Key =
 
 窗口是正常情况下最迟开始派发的目标，非故障下完成 SLA；依赖未就绪/队列拥塞/退避另计并观测。先完成课程聚合向量的可用代次再派生 graph/recommend dirty，不在业务发布链路等待。初次部署和模型切换按后台全量任务有界分页；无定期轮询常规任务，不引入定时服务。现有 Outbox available_at 到期唤醒，采用 RabbitMQ 手动 ACK、稳定任务 ID、重复投递回执、模块专用执行适配；现有低频对账仅恢复遗漏/异常，不作为正常计算触发。当前 API/Worker/Scheduler 角色按既有部署装配，不以 #111 为依赖。
 
-任务表持久 dirty/processedRevision、first/lastDirtyAt、due、dispatchNo、executionEpoch、computeTaskStatus、retryAt/attempt、冻结输入清单/游标。行锁领用/比较写回，长计算不持有业务事务；执行超时/崩溃按现有可靠事件与恢复协议重新派发，旧 epoch 写回拒绝。成功提交结果、推进水位、完成回执与后续意图同事务，再 ACK。网络失败按 5/30/120s 有界重试（初始值）；失败耗尽登记脱敏错误与现有死信，保留仍合法的上一结果；恢复按既有维护入口补投。禁止无界重试。设置计算并发、批次、查询超时、内存/DB 负载上限和队列背压，不能占满 API 连接池或阻断 I03 问答。
+任务按 [持久执行协议](contracts.md#31-持久执行协议) 分 scope 合并行和独立 batch 执行行；冻结 captured revision、稳定 batchId、executionAttemptId、dispatchNo、executionEpoch、attemptDeadlineAt/taskDeadlineAt，pending 窗口单独持久。行锁领用、计算事务外，原 SAC channel 持未 ACK 投递；watchdog 到期关闭 channel，经 broker 重投才可接手。锁后 fencing 校验覆盖每页 checkpoint、结果与终态。成功提交结果、推进捕获水位、回执与下一窗口 Outbox 同事务后 ACK；重试不重置 pending 首次/末次时间或硬期限，耗尽失败不伪推进水位。网络失败按 5/30/120s 有界重试（初始值）；失败耗尽登记脱敏错误与现有死信，保留仍合法的上一结果；恢复按既有维护入口补投。禁止无界重试。设置计算并发、批次、查询超时、内存/DB 负载上限和队列背压，不能占满 API 连接池或阻断 I03 问答。
 
 ## 7. 一致性与版本
 
