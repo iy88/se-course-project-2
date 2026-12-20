@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.search.SearchProjection;
 import java.time.Clock;
 import java.time.Instant;
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 class IndexWorkerSchedulingTest {
     @Test
@@ -90,6 +92,23 @@ class IndexWorkerSchedulingTest {
         var scheduler = mock(IndexWorkScheduler.class);
         var worker = new IndexWorker(store, executor, projection, generations, scheduler, Clock.systemUTC());
         worker.reconcile();
+        verify(scheduler).wake();
+        verifyNoInteractions(store, executor);
+    }
+
+    @Test
+    void recoveryRequestedEventOnlySignalsTheWorkerScheduler() {
+        var store = mock(IndexExecutionStore.class);
+        var executor = mock(IndexExecutor.class);
+        var generations = mock(IndexGenerationStore.class);
+        var projection = mock(SearchProjection.class);
+        var scheduler = mock(IndexWorkScheduler.class);
+        var worker = new IndexWorker(store, executor, projection, generations, scheduler, Clock.systemUTC());
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(IndexWorker.class, () -> worker);
+            context.refresh();
+            context.publishEvent(new RecoveryRequested());
+        }
         verify(scheduler).wake();
         verifyNoInteractions(store, executor);
     }

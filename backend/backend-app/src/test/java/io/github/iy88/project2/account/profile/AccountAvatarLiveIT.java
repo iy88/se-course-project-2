@@ -2,11 +2,16 @@ package io.github.iy88.project2.account.profile;
 
 import io.github.iy88.project2.account.testsupport.SessionTestFixture;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
+import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
+import io.github.iy88.project2.core.async.outbox.OutboxStore;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess.Identity;
 import io.github.iy88.project2.http.ApiAccess;
 import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
 import io.github.iy88.project2.postgresql.PostgresNotificationListener;
+import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
@@ -21,8 +26,8 @@ import java.io.FileNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -67,10 +72,23 @@ class AccountAvatarLiveIT {
 
     private static void verifyDelivery(SessionTestFixture fixture, OssAccountAvatarStorage storage,
             List<String> keys) throws Exception {
-        var publisher = connection();
+        var publishConnection = connection();
+        var consumeConnection = connection();
         var deliveries = new LinkedBlockingQueue<Result>();
+        var runtime = fixture.bean(RuntimeStateStore.class);
+        var outboxPublisher = new OutboxPublisher(fixture.bean(OutboxStore.class),
+                new OutboxRabbitTransport(new RabbitPublisher(publishConnection), Duration.ofSeconds(5)),
+                new MessageEnvelopeCodec());
+        Runnable publishDue = () -> {
+            try {
+                var epoch = runtime.current().orElseThrow().recoveryEpoch();
+                outboxPublisher.publishDue(epoch, AccountAvatarCleanupTasks.ROUTE, 10, Instant.now());
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        };
         try (var messaging = new AccountAvatarMessaging(fixture.bean(AccountAvatarCleanupTasks.class),
-                fixture.bean(AccountAvatarCleanup.class), publisher, connection(), Clock.systemUTC(),
+                fixture.bean(AccountAvatarCleanup.class), consumeConnection,
                 AccountAvatarMessaging.Limits.defaults()) {
             @Override
             DeliveryDisposition process(ReceivedMessage message) {
@@ -79,8 +97,8 @@ class AccountAvatarLiveIT {
                 return result;
             }
         }; var listener = new PostgresNotificationListener(fixture.jdbc().getDataSource(),
-                Map.of(PostgresNotificationChannels.OUTBOX, messaging::publishImmediately))) {
-            var admin = new RabbitAdmin(publisher);
+                Map.of(PostgresNotificationChannels.OUTBOX, publishDue), publishDue)) {
+            var admin = new RabbitAdmin(publishConnection);
             var exchange = new DirectExchange(AccountAvatarCleanupTasks.EXCHANGE);
             var queue = new Queue(AccountAvatarCleanupTasks.QUEUE);
             admin.declareExchange(exchange);
@@ -98,7 +116,7 @@ class AccountAvatarLiveIT {
             assertThat(first).isNotNull();
             assertThat(first.disposition()).isEqualTo(DeliveryDisposition.PROCESSED);
             assertThatThrownBy(() -> storage.readBounded(old, 1024)).isInstanceOf(FileNotFoundException.class);
-            replay(publisher, first.message());
+            replay(publishConnection, first.message());
             var duplicate = deliveries.poll(20, TimeUnit.SECONDS);
             assertThat(duplicate).isNotNull();
             assertThat(duplicate.message().messageId()).isEqualTo(first.message().messageId());

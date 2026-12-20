@@ -24,7 +24,6 @@ import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -123,6 +122,7 @@ class AccountAvatarCleanupIT {
         assertThat(storage.hasObject(key)).isTrue();
         assertThat(cleanupCount(fixture.jdbc(), key)).isEqualTo(1);
         assertThat(cleanupAttempts(fixture.jdbc(), key)).isZero();
+        assertThat(outboxRows(fixture.jdbc(), cleanupId, 1)).isZero();
         assertThat(cleanup.consume(cleanupId, key, oldEpoch)).isEqualTo(DeliveryDisposition.DEFERRED);
         var blocked = cleanupEnvelope(cleanupId, oldEpoch, key);
         assertThat(messaging.process(new ReceivedMessage(blocked.messageId(), false,
@@ -148,10 +148,16 @@ class AccountAvatarCleanupIT {
 
         String scanKey = processedKey(UUID.randomUUID());
         storage.putPng(scanKey, image);
+        UUID scanCleanup = UUID.randomUUID();
         fixture.jdbc().update("""
                 INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)
-                """, UUID.randomUUID(), scanKey, Timestamp.from(Instant.now().minusSeconds(1)));
+                """, scanCleanup, scanKey, Timestamp.from(Instant.now().minusSeconds(1)));
         cleanup.cleanupOne();
+        assertThat(storage.deleteAttempts(scanKey)).isZero();
+        assertThat(storage.hasObject(scanKey)).isTrue();
+        assertThat(cleanupCount(fixture.jdbc(), scanKey)).isEqualTo(1);
+        assertThat(outboxRows(fixture.jdbc(), scanCleanup, 1)).isEqualTo(1);
+        assertThat(cleanup.consume(scanCleanup, scanKey, newEpoch)).isEqualTo(DeliveryDisposition.PROCESSED);
         assertThat(storage.deleteAttempts(scanKey)).isEqualTo(1);
         assertThat(cleanupCount(fixture.jdbc(), scanKey)).isZero();
         assertThat(storage.hasObject(scanKey)).isFalse();
@@ -251,7 +257,9 @@ class AccountAvatarCleanupIT {
         storage.blockDelete(objectKey);
         try (var pool = Executors.newFixedThreadPool(2)) {
             try {
-                var scanning = pool.submit(cleanup::cleanupOne);
+                var id = cleanupId(fixture.jdbc(), objectKey);
+                var currentEpoch = epoch(fixture);
+                var consuming = pool.submit(() -> cleanup.consume(id, objectKey, currentEpoch));
                 assertThat(storage.awaitDeleteStarted(objectKey, Duration.ofSeconds(5))).isTrue();
                 UUID newEpoch = UUID.randomUUID();
                 var recovering = pool.submit(() -> fixture.jdbc().update("""
@@ -264,7 +272,7 @@ class AccountAvatarCleanupIT {
                 assertThatThrownBy(() -> recovering.get(200, TimeUnit.MILLISECONDS))
                         .isInstanceOf(TimeoutException.class);
                 storage.allowDelete(objectKey);
-                scanning.get(5, TimeUnit.SECONDS);
+                assertThat(consuming.get(5, TimeUnit.SECONDS)).isEqualTo(DeliveryDisposition.PROCESSED);
                 assertThat(recovering.get(5, TimeUnit.SECONDS)).isEqualTo(1);
                 assertThat(storage.deleteAttempts(objectKey)).isEqualTo(1);
                 assertThat(storage.hasObject(objectKey)).isFalse();
@@ -400,20 +408,26 @@ class AccountAvatarCleanupIT {
         }
     }
 
-    private static void assertRecoveryScan(Rig rig) {
+    private static void assertRecoveryScan(Rig rig) throws Exception {
         String recoveryKey = processedKey(UUID.randomUUID());
+        UUID recoveryId = UUID.randomUUID();
         rig.jdbc().update("""
                 INSERT INTO public.account_avatar_cleanup (id, object_key, available_at) VALUES (?, ?, ?)
-                """, UUID.randomUUID(), recoveryKey, Timestamp.from(Instant.now().minusSeconds(1)));
+                """, recoveryId, recoveryKey, Timestamp.from(Instant.now().minusSeconds(1)));
         rig.cleanup().cleanupOne();
-        assertThat(rig.storage().deleteAttempts(recoveryKey)).isEqualTo(1);
-        assertThat(cleanupCount(rig.jdbc(), recoveryKey)).isZero();
+        assertThat(rig.storage().deleteAttempts(recoveryKey)).isZero();
+        assertThat(outboxRows(rig.jdbc(), recoveryId, 1)).isEqualTo(1);
+        rig.worker().wake();
+        awaitTrue(Duration.ofSeconds(5),
+                () -> cleanupCount(rig.jdbc(), recoveryKey) == 0
+                        && rig.storage().deleteAttempts(recoveryKey) == 1);
+        assertThat(rig.storage().hasObject(recoveryKey)).isFalse();
     }
 
     private static AccountAvatarMessaging messaging(SessionTestFixture fixture) {
         return new AccountAvatarMessaging(fixture.bean(AccountAvatarCleanupTasks.class),
                 fixture.bean(AccountAvatarCleanup.class), mock(CachingConnectionFactory.class),
-                mock(CachingConnectionFactory.class), Clock.systemUTC(), AccountAvatarMessaging.Limits.defaults());
+                AccountAvatarMessaging.Limits.defaults());
     }
 
     private static UUID epoch(SessionTestFixture fixture) {

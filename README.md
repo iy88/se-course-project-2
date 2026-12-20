@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.30
-Version-Datetime: 2026-12-13T13:19:41+08:00
+Version: 0.1.31
+Version-Datetime: 2026-12-20T21:53:00+08:00
 -->
 
 # 课笺（Kejian）
@@ -22,7 +22,7 @@ pnpm --dir frontend build
 
 在 Windows 原生 PowerShell 中使用 `& ./backend/mvnw.cmd -f backend/pom.xml clean verify`，pnpm 命令相同。单独构建某一端时，执行 `pnpm --dir frontend --filter user-web build` 或 `pnpm --dir frontend --filter admin-web build`。产物位于各应用的 `dist/` 目录。
 
-生产拓扑沿用 Project1 的双域名模式。业务端和管理端各在自己的 HTTPS 主机名根路径部署，并将本域的 `/api/v1/` 转发至同一个后端。详见 [双端部署与路由](docs/design/detailed-design/key-designs/双端前端与质量门禁.md#部署与路由)。
+生产拓扑沿用 Project1 的双域名模式。业务端和管理端各在自己的 HTTPS 主机名根路径部署，并将本域的 `/api/v1/` 转发至同一组 API 实例。详见 [双端部署与路由](docs/design/detailed-design/key-designs/双端前端与质量门禁.md#部署与路由)。
 
 ### 启动与停止
 
@@ -50,7 +50,7 @@ pnpm --dir frontend build
 
 后台启动在后端和两个 SPA 均能响应后返回，日志写入 `.project2/dev.log`。退出码 `0` 表示成功，`1` 表示失败，状态查询返回 `3` 表示已停止。若进程管理器被强制终止后遗留 `.project2/control-token`，确认该工作区的服务进程均已退出，再删除该文件并重启。
 
-前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列默认地址。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `APP_BACKEND_PORT=8080 pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理通过进程环境变量 `APP_BACKEND_PORT` 获取后端端口。整套启动时，`scripts/dev/supervisor.mjs` 通过 `PROJECT2_DEV_HOST`、`PROJECT2_DEV_PORT` 和 `APP_BACKEND_PORT` 向各应用下发端口参数；应用代码不导入 `scripts/`。
+前端安装、构建和浏览器运行均无需 `.env`。开发启动器使用下列默认地址。开发和生产中的浏览器都向当前站点的 `/api/v1/` 发请求，API 无需 CORS 配置。独立启动业务端可运行 `APP_BACKEND_PORT=8080 pnpm --dir frontend --filter user-web dev`，管理端将过滤器改为 `admin-web`。两端的开发代理按进程环境变量 `APP_BACKEND_PORTS` 中的端口轮询健康 API，单端口兼容 `APP_BACKEND_PORT`。整套启动时，`scripts/dev/supervisor.mjs` 通过 `PROJECT2_DEV_HOST`、`PROJECT2_DEV_PORT` 和 `APP_BACKEND_PORTS` 向各应用下发端口参数；应用代码不导入 `scripts/`。
 
 整套启动时，在 `backend/.env.dev` 修改 `APP_BACKEND_PORT` 并重启即可切换后端端口。单独启动 SPA 时，通过进程环境指定已经运行的后端端口。
 
@@ -92,22 +92,22 @@ pnpm --dir frontend build
 | `RABBITMQ_TOPOLOGY_VERSION` | 供维护入口的 `db init` 和统一 `reset` 使用。数据库 `async_runtime_state` 是应用核对版本的事实源，生产应用文件不重复保存。 |
 | `ACCOUNT_INVITATION_TTL`、`ACCOUNT_EMAIL_VERIFICATION_TTL` | ISO-8601 时长。前者同时决定邀请记录和邀请链接；后者统一决定注册、找回密码和换邮箱验证码。维护入口只需 `ACCOUNT_INVITATION_TTL`。 |
 | `ACCOUNT_VERIFICATION_RETENTION` | 过期验证记录保留和邀请补发窗口。 |
-| `ACCOUNT_MQ_PUBLISH_CONFIRM_TIMEOUT_MS`、`ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS`、`ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS` | 邮件发布确认超时、待发扫描间隔和过期凭证清理间隔，单位均为毫秒；均须显式配置。 |
-| `IDENTITY_CHANGE_MQ_PUBLISH_BATCH`、`IDENTITY_CHANGE_MQ_PUBLISH_CONFIRM_TIMEOUT_MS`、`IDENTITY_CHANGE_MQ_PUBLISH_SCAN_INTERVAL_MS`、`IDENTITY_CHANGE_MQ_CONNECTION_TIMEOUT_MS`、`IDENTITY_CHANGE_MQ_COURSE_CONSUMER_CONCURRENCY`、`IDENTITY_CHANGE_MQ_COURSE_CONSUMER_PREFETCH`、`IDENTITY_CHANGE_MQ_FEEDBACK_CONSUMER_CONCURRENCY`、`IDENTITY_CHANGE_MQ_FEEDBACK_CONSUMER_PREFETCH` | 身份变化交接 Topic 发布批量、确认超时、待发兜底扫描、连接超时及课程／反馈消费者并发与预取；样例值 `20`、`3000`、`3000`、`3000`、`1`、`1`、`1`、`1`。 |
 | `SESSION_ENTRY_SIGNING_KEY`、`ACCOUNT_VERIFICATION_KEY`、`SESSION_ABSOLUTE_TTL`、`SESSION_IDLE_TTL`、`SESSION_RENEW_INTERVAL` | 后端启动必填。使用独立生成的密钥及有效的会话时间。 |
 | `OSS_REGION`、`OSS_ENDPOINT`、`OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`、`OSS_MATERIAL_BUCKET`、`OSS_PREFIX` | 后端启动必填。头像存储使用配置的存储桶与路径前缀。 |
 | `SMTP_CONNECTION_TIMEOUT_MS`、`SMTP_READ_TIMEOUT_MS`、`SMTP_WRITE_TIMEOUT_MS` | 后端启动必填。分别限制 SMTP 建连、读取和写入时间。 |
-| `SEARCH_INDEX_SCAN_INTERVAL_MS`、`PAGINATION_MAX_ITEMS` | 后端启动必填。分别控制索引任务兜底扫描间隔（毫秒）和单页结果上限。新索引任务由消息唤醒，自动重试按到期时间调度。 |
-| `COURSE_MQ_PUBLISH_BATCH`、`COURSE_MQ_PUBLISH_CONFIRM_TIMEOUT_MS`、`COURSE_MQ_PUBLISH_SCAN_INTERVAL_MS` | 课程索引发布器每批条数、发布确认超时和待发扫描间隔，单位均为毫秒；默认 `10`、`3000`、`1000`。 |
-| `COURSE_RECEIPT_BATCH`、`COURSE_RECEIPT_SCAN_INTERVAL_MS` | 课程索引回执恢复每批候选数和扫描间隔（毫秒）；默认 `20`、`1000`。 |
+| `APP_ROLE` | 进程显式提供 `api`、`worker` 或 `scheduler`，不写入共享环境文件。 |
+| `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT` | 默认各 2。开发端口从 `APP_BACKEND_PORT` 依次分给 API、Worker、唯一 Scheduler，默认 8080–8084。 |
+| `OUTBOX_PUBLISH_BATCH_SIZE`、`OUTBOX_PUBLISH_CONFIRM_TIMEOUT_MS`、`OUTBOX_RECOVERY_INTERVAL_MS` | Scheduler 每路批量、确认超时及补偿间隔，默认 20、3000、3000。补偿设 0 仍按提交、到期与重连唤醒。 |
+| `RUNTIME_RECOVERY_INTERVAL_MS`、`COURSE_RECEIPT_BATCH` | Worker 按恢复命令对账，默认每 30000 毫秒触发，课程每批 20 个候选。 |
+| `PAGINATION_MAX_ITEMS`、`ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS` | 单页上限和过期凭证清理间隔（毫秒）。 |
 | `APP_ENV` | 必填。开发和测试用 `dev`，生产运行和维护用 `prod`。应用据此选择 Spring profile，维护 CLI 据此限制开发样例命令。 |
 
 后端启动时校验 PostgreSQL 和 Redis 配置并连接两个服务，任一服务连接失败都会中止启动。双端前端不读取这些文件。本地共用文件设置 `APP_ENV=dev` 时，后端会排除迁移账号字段。生产运行文件只配置应用账号，迁移账号只写入生产维护文件。
 
-直接运行后端时也必须指定文件，例如生产中运行：
+单独启动一个 API 的示例如下。完整部署按[三角色发布说明](scripts/deploy/README.md)执行，先使用 Maintenance 完成数据库迁移与 MQ 拓扑配置。各 JVM 的 `/readyz` 检查生命周期、PG 运行门和 Redis。Worker 还要求全部必需队列已订阅，Scheduler 要求持有独占锁、LISTEN 已连接且 RabbitMQ 发布通道可用。未就绪返回 HTTP 503。后台进程只在回环地址提供健康检查。
 
 ```sh
-java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar --env-file=backend/.env.prod
+APP_ROLE=api java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar --env-file=backend/.env.prod
 ```
 
 #### 资料上传与提取
@@ -218,6 +218,8 @@ Elasticsearch 的运行时和维护文件必须使用同一个部署独占 `ELAS
 执行前停止应用、消费者、发布器和上传写入，并等待已发放的直传授权失效。生产执行前备份并核对可用的恢复点，确认两个桶和数据库均为该部署专用。命令删除并重建 PostgreSQL 专用库，从头执行迁移，旧 Flyway 历史和自定义 schema 均会丢失，重建 RabbitMQ vhost、拓扑和权限，保留运行账号及密码，清理 Redis 命名空间，按所选范围分页批量删除两个 OSS 桶中的对象并保留桶配置，每批最多 1,000 个，逐项核对成功结果，然后删除维护前缀下的 Elasticsearch 检索投影索引。所有步骤完成后初始化异步运行时状态。跨组件步骤无法一起回滚，失败时保持应用停止，根据报错阶段修复后重跑，或从一致的备份恢复数据库、对象与消息状态并重新生成缓存。
 
 开发环境如与当前结构不匹配，先停服务，核对专属目标并确认可丢弃范围后再按需执行 init 或 reset。保留 Flyway 增量迁移。统一 reset 会重建整个专用数据库和 vhost，删除自建 schema、迁移历史、消息、Redis 命名空间数据、指定前缀的 ES 索引以及两个 OSS 目标选中范围的对象。仅需重建单项时避免扩大清理范围。参见[下一次 Demo 更新清单](scripts/deploy/README.md#下一次-demo-更新清单)。
+
+统计重投回归在 CI 中显式启用 `-Dit.statisticsRabbit=true`，仅使用回环地址和独立的 `sk03-ci` vhost。配置和复跑命令见[三角色补验](docs/design/implementation-plan/03-阶段准入与验收安排.md#111-补验与移交2026-12-20)。
 
 真实集成验证需要一份独立环境文件，设置 `APP_ENV=dev`，指向空的本地 PostgreSQL 数据库及带显式端口的本地 Redis 8。为集成测试预先创建应用角色、迁移角色和由迁移角色拥有的空库，并在空库安装 `vector` 扩展。PostgreSQL 需启用密码验证，以验证错误凭据路径。每次重跑都使用新的空库。运行整个后端的真实集成测试时，把下文的 RabbitMQ 测试配置也放在同一份环境文件中。各适配器可单独运行。
 

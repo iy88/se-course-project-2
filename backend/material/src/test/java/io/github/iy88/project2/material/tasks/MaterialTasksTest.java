@@ -69,6 +69,38 @@ class MaterialTasksTest {
     }
 
     @Test
+    void extractionDispatchNumberStaysAboveExistingDispatchesForTheVersion() {
+        UUID version = UUID.randomUUID();
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "v1")));
+        when(store.latestDispatch(EPOCH, MaterialTasks.EXTRACT_ROUTE, version)).thenReturn(Optional.of(
+                new OutboxStore.Dispatch(4, version + ":0", "CONFIRMED", NOW)));
+
+        tasks.extraction(version, 1, 2, NOW);
+
+        ArgumentCaptor<MessageIntent> captor = ArgumentCaptor.forClass(MessageIntent.class);
+        verify(store).persist(captor.capture());
+        assertEquals(5, captor.getValue().envelope().dispatchNo());
+        assertEquals(version + ":1", captor.getValue().envelope().payloadRef());
+    }
+
+    @Test
+    void cleanupRedispatchUsesTheNextDispatchWithTheSameObjectReference() {
+        UUID object = UUID.randomUUID();
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "v1")));
+
+        tasks.cleanup(object, "key", 3, NOW);
+
+        ArgumentCaptor<MessageIntent> captor = ArgumentCaptor.forClass(MessageIntent.class);
+        verify(store).persist(captor.capture());
+        var envelope = captor.getValue().envelope();
+        assertEquals(3, envelope.dispatchNo());
+        assertEquals(object + ":key", envelope.payloadRef());
+        assertEquals(MaterialTasks.CLEANUP_ROUTING_KEY, envelope.routingKey());
+    }
+
+    @Test
     void publishedRoutesIncludeMaterialIndexRoutesAndNeverCourseSearch() {
         assertEquals(MaterialTasks.PUBLISHED_ROUTES, List.of(MaterialTasks.EXTRACT_ROUTE,
                 MaterialTasks.CLEANUP_ROUTE, MaterialTasks.INDEX_WRITE_ROUTE,

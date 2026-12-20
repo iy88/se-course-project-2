@@ -1,5 +1,6 @@
 package io.github.iy88.project2.search.index;
 
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.search.SearchProjection;
 import java.time.Clock;
 import java.time.Instant;
@@ -7,7 +8,7 @@ import java.util.Objects;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.context.event.EventListener;
 
 public final class IndexWorker {
     private static final Logger LOG = LoggerFactory.getLogger(IndexWorker.class);
@@ -32,8 +33,13 @@ public final class IndexWorker {
         scheduler.bind(this::runScheduled);
     }
 
-    /** Low-frequency recovery for startup, lost wakes and failures; normal work is woken on commit. */
-    @Scheduled(fixedDelayString = "${SEARCH_INDEX_SCAN_INTERVAL_MS}")
+    /** Recovery entry for startup, lost wakes and failures; normal work is woken on commit. */
+    @EventListener
+    public void recoveryRequested(RecoveryRequested event) {
+        reconcile();
+    }
+
+    /** Local recovery hook that only queues a scheduler wake. */
     public void reconcile() {
         wake();
     }

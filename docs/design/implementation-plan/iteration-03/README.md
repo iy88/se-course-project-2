@@ -1,6 +1,6 @@
 # I03 实施计划：问答、模型执行与学习反馈闭环
 
-状态：设计评审候选，非开工批准。以 #114 合并后的 `main@a9d1ff56` 核对实际 I02 实现与契约。[#112](https://github.com/iy88/se-course-project-2/issues/112) 已结案，[#76](https://github.com/iy88/se-course-project-2/issues/76) 保留生产验收交接；[I03-05](05-release.md#生产发布与发布后验证)统一承担 I02 和 I03 的生产发布及发布后验收。[#111](https://github.com/iy88/se-course-project-2/issues/111) 单列，不是本轮依赖；不引入 ZooKeeper、微服务或运行角色重构。
+状态：设计评审候选，非开工批准。以 #114 合并后的 `main@a9d1ff56` 核对实际 I02 实现与契约。[#112](https://github.com/iy88/se-course-project-2/issues/112) 已结案，[#76](https://github.com/iy88/se-course-project-2/issues/76) 保留生产验收交接；[I03-05](05-release.md#生产发布与发布后验证)统一承担 I02 和 I03 的生产发布及发布后验收。[#111](https://github.com/iy88/se-course-project-2/issues/111) 独立交付角色重构，I03-05 承接三角色部署、发布及回退验证。
 
 ## 范围
 
@@ -26,7 +26,7 @@ I03 完成现有详细设计基线中尚未交付的业务设计及其公共接�
 | 04 | 回答与引用反馈、通知、提问和模型统计、账户管理及额度 reset；沿用本人额度接口，冻结管理端 A-29～A-32 和 A-13／A-14 扩展。 |
 | 05 | 固定合流候选，完整迁移、隔离真依赖、生产发布与停机 seed、上线后双端回归、性能与安全验收、恢复切流。 |
 
-I02 合并后的具体契约差异见 [封板门禁](contract-closure-checklist.md#114-合并后契约对齐)。#111 仍是独立架构演化任务。
+I02 合并后的具体契约差异见 [封板门禁](contract-closure-checklist.md#114-合并后契约对齐)。01–04 按[三角色运行契约](../09-运行角色隔离.md)接线，部署证据统一记入 #121。
 
 ## 开工规则
 

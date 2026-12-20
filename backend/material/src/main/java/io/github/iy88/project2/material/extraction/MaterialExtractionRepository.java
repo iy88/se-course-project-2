@@ -1,5 +1,8 @@
 package io.github.iy88.project2.material.extraction;
 
+import io.github.iy88.project2.material.kernel.MaterialExtractionState;
+import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -44,6 +47,20 @@ public class MaterialExtractionRepository {
                 .getResultList().stream().findFirst();
     }
 
+    /** Locks and refreshes one attempt so recovery rechecks the committed claim state. */
+    public Optional<MaterialExtractionEntity> attemptLocked(UUID versionId, int attempt) {
+        List<MaterialExtractionEntity> rows = em.createQuery("""
+                FROM MaterialExtractionEntity e
+                WHERE e.materialVersionId = :versionId AND e.attempt = :attempt
+                """, MaterialExtractionEntity.class)
+                .setParameter("versionId", versionId)
+                .setParameter("attempt", attempt)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList();
+        rows.forEach(row -> em.refresh(row, LockModeType.PESSIMISTIC_WRITE));
+        return rows.stream().findFirst();
+    }
+
     public List<MaterialExtractionEntity> byVersion(UUID versionId) {
         return em.createQuery("""
                 FROM MaterialExtractionEntity e WHERE e.materialVersionId = :versionId ORDER BY e.attempt
@@ -60,10 +77,35 @@ public class MaterialExtractionRepository {
         return em.createQuery("""
                 FROM MaterialExtractionEntity e
                 WHERE e.extractionStatus = :status AND e.nextAttemptAt <= :now
+                  AND e.attempt = (SELECT MAX(other.attempt) FROM MaterialExtractionEntity other
+                                   WHERE other.materialVersionId = e.materialVersionId)
                 ORDER BY e.nextAttemptAt, e.createdAt
                 """, MaterialExtractionEntity.class)
-                .setParameter("status", io.github.iy88.project2.material.kernel.MaterialExtractionState.WAITING)
+                .setParameter("status", MaterialExtractionState.WAITING)
                 .setParameter("now", now)
+                .setMaxResults(limit)
+                .getResultList();
+    }
+
+    /** Latest attempts whose wait expired or whose worker claim outlived its lease. */
+    public List<MaterialExtractionEntity> recoverable(Instant now, Instant staleBefore, int limit) {
+        return em.createQuery("""
+                FROM MaterialExtractionEntity e
+                WHERE EXISTS (SELECT v.id FROM MaterialVersionEntity v
+                              WHERE v.id = e.materialVersionId AND v.versionStatus IN :eligible)
+                  AND e.attempt = (SELECT MAX(other.attempt) FROM MaterialExtractionEntity other
+                                   WHERE other.materialVersionId = e.materialVersionId)
+                  AND ((e.extractionStatus = :waiting AND e.nextAttemptAt <= :now)
+                    OR (e.extractionStatus = :running
+                        AND (e.startedAt IS NULL OR e.startedAt <= :staleBefore)))
+                ORDER BY e.createdAt, e.id
+                """, MaterialExtractionEntity.class)
+                .setParameter("waiting", MaterialExtractionState.WAITING)
+                .setParameter("eligible", List.of(MaterialVersionStatus.EDITING,
+                        MaterialVersionStatus.PENDING_REVIEW))
+                .setParameter("running", MaterialExtractionState.RUNNING)
+                .setParameter("now", now)
+                .setParameter("staleBefore", staleBefore)
                 .setMaxResults(limit)
                 .getResultList();
     }

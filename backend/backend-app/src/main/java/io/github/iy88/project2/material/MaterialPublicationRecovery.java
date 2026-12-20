@@ -1,6 +1,7 @@
 package io.github.iy88.project2.material;
 
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.material.review.MaterialReviews;
 
 import java.time.Clock;
@@ -9,17 +10,18 @@ import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.event.EventListener;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
  * Applies persisted search receipts for approved candidates. The provider's post-commit wake
- * drives the normal path immediately; the periodic sweep is only the fallback for missed wakes,
- * restarts, or unavailable listeners. Each candidate runs in its own material transaction and
- * locks the latest receipt under the same transaction that updates the version.
+ * drives the normal path immediately; worker recovery hints resume persisted progress after
+ * missed wakes, restarts, or unavailable listeners. Each candidate runs in its own material
+ * transaction and locks the latest receipt under the same transaction that updates the version.
  */
 @Component
+@ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
 public class MaterialPublicationRecovery {
     private static final Logger LOG = LoggerFactory.getLogger(MaterialPublicationRecovery.class);
     private final MaterialReviews reviews;
@@ -45,7 +47,11 @@ public class MaterialPublicationRecovery {
         }
     }
 
-    @Scheduled(fixedDelayString = "${MATERIAL_INDEX_RECEIPT_RECOVERY_INTERVAL_MS:1000}")
+    @EventListener
+    public void recoveryRequested(RecoveryRequested event) {
+        recover();
+    }
+
     public void recover() {
         Instant now = clock.instant();
         List<UUID> pending;

@@ -55,6 +55,18 @@ public class MaterialOpenProjector {
         return new BatchResult(true, applied);
     }
 
+    @Transactional
+    public void projectFact(UUID eventId) {
+        // The feed scan and broker consumers share this row lock when inserting projections.
+        repository.lockMaterialOpenCheckpoint();
+        if (!repository.materialOpenEventIds(List.of(eventId)).isEmpty()) {
+            return;
+        }
+        LearningPorts.MaterialOpen fact = facts.findCommitted(eventId)
+                .orElseThrow(() -> new IllegalStateException("Material open fact is unavailable."));
+        repository.insertMaterialOpen(new MaterialOpenEntity(fact));
+    }
+
     private int project(List<LearningPorts.MaterialOpen> items) {
         List<UUID> eventIds = new ArrayList<>(items.size());
         for (LearningPorts.MaterialOpen fact : items) {

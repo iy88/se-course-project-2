@@ -1,5 +1,6 @@
 package io.github.iy88.project2;
 
+import io.github.iy88.project2.runtime.AppRole;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,6 +41,9 @@ final class ApplicationEnvFile {
         if (!"dev".equals(mode) && !"prod".equals(mode)) {
             throw new IllegalArgumentException("Set APP_ENV=dev or APP_ENV=prod in the specified environment file");
         }
+        if (settings.containsKey(AppRole.PROPERTY)) {
+            throw new IllegalArgumentException(AppRole.PROPERTY + " must be provided by the process environment");
+        }
         for (String key : MAINTENANCE_KEYS) {
             if (settings.remove(key) != null && "prod".equals(mode)) {
                 throw new IllegalArgumentException(key + " belongs in the maintenance environment file");
@@ -64,7 +68,20 @@ final class ApplicationEnvFile {
                 throw new IllegalArgumentException(key + " is only for the maintenance CLI");
             }
         }
+        AppRole role = AppRole.require(environment.getProperty(AppRole.PROPERTY));
+        Properties runtime = new Properties();
+        runtime.putAll(settings);
+        if (role != AppRole.SCHEDULER) {
+            runtime.remove("RABBITMQ_PUBLISHER_USERNAME");
+            runtime.remove("RABBITMQ_PUBLISHER_PASSWORD");
+        }
+        if (role != AppRole.WORKER) {
+            runtime.remove("RABBITMQ_CONSUMER_USERNAME");
+            runtime.remove("RABBITMQ_CONSUMER_PASSWORD");
+            runtime.remove("SMTP_USERNAME");
+            runtime.remove("SMTP_PASSWORD");
+        }
         environment.getPropertySources().addAfter(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
-                new PropertiesPropertySource("project2EnvFile", settings));
+                new PropertiesPropertySource("project2EnvFile", runtime));
     }
 }

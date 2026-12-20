@@ -1,23 +1,59 @@
 package io.github.iy88.project2.rabbitmq;
 
 import java.io.IOException;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.ShutdownSignalException;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.core.Message;
-import org.springframework.amqp.rabbit.listener.api.ChannelAwareMessageListener;
+import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
+import org.springframework.amqp.rabbit.connection.ConnectionListener;
+import org.springframework.amqp.rabbit.listener.AsyncConsumerRestartedEvent;
+import org.springframework.amqp.rabbit.listener.AsyncConsumerStoppedEvent;
+import org.springframework.amqp.rabbit.listener.ConsumeOkEvent;
+import org.springframework.amqp.rabbit.listener.ListenerContainerConsumerFailedEvent;
+import org.springframework.amqp.rabbit.listener.ListenerContainerConsumerTerminatedEvent;
+import org.springframework.amqp.rabbit.listener.MissingQueueEvent;
+import org.springframework.amqp.rabbit.listener.api.ChannelAwareMessageListener;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 
-public final class RabbitPushConsumer {
+public final class RabbitPushConsumer implements QueueSubscriptionSource {
     private final ConnectionFactory connectionFactory;
+    private final Map<String, SubscriptionState> subscriptions = new java.util.concurrent.ConcurrentHashMap<>();
 
     public RabbitPushConsumer(ConnectionFactory connectionFactory) {
-        this.connectionFactory = connectionFactory;
+        this.connectionFactory = Objects.requireNonNull(connectionFactory);
+        connectionFactory.addConnectionListener(new ConnectionListener() {
+            @Override
+            public void onCreate(Connection connection) {
+                // A new connection is not subscribed until each queue reports ConsumeOkEvent.
+            }
+
+            @Override
+            public void onClose(Connection connection) {
+                connectionLost();
+            }
+
+            @Override
+            public void onShutDown(ShutdownSignalException signal) {
+                connectionLost();
+            }
+
+            @Override
+            public void onFailed(Exception exception) {
+                connectionLost();
+            }
+        });
     }
 
     /**
@@ -27,8 +63,16 @@ public final class RabbitPushConsumer {
     public SimpleMessageListenerContainer start(String queue, int concurrency, int prefetch,
             Function<ReceivedMessage, DeliveryDisposition> work) {
         var container = container(queue, concurrency, prefetch, work);
+        var state = new SubscriptionState(queue, container);
+        subscriptions.put(queue, state);
+        container.setApplicationEventPublisher(event -> handleEvent(state, event));
         container.afterPropertiesSet();
-        container.start();
+        try {
+            container.start();
+        } catch (RuntimeException failure) {
+            state.subscribed.set(false);
+            throw failure;
+        }
         return container;
     }
 
@@ -52,6 +96,59 @@ public final class RabbitPushConsumer {
             }
         });
         return container;
+    }
+
+    void handleEvent(String queue, Object event) {
+        SubscriptionState state = subscriptions.get(queue);
+        if (state != null) {
+            handleEvent(state, event);
+        }
+    }
+
+    private void handleEvent(SubscriptionState state, Object event) {
+        if (event instanceof ConsumeOkEvent consumeOk) {
+            if (state.queue.equals(consumeOk.getQueue())) {
+                state.subscribed.set(true);
+            }
+        } else if (event instanceof MissingQueueEvent missing) {
+            if (state.queue.equals(missing.getQueue())) {
+                state.subscribed.set(false);
+            }
+        } else if (event instanceof ListenerContainerConsumerFailedEvent
+                || event instanceof AsyncConsumerStoppedEvent
+                || event instanceof AsyncConsumerRestartedEvent
+                || event instanceof ListenerContainerConsumerTerminatedEvent) {
+            state.subscribed.set(false);
+        }
+    }
+
+    void connectionLost() {
+        subscriptions.values().forEach(state -> state.subscribed.set(false));
+    }
+
+    /** Registers a queue and container for tests that exercise subscription state transitions. */
+    void track(String queue, SimpleMessageListenerContainer container) {
+        subscriptions.put(queue, new SubscriptionState(queue, container));
+    }
+
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        Map<String, Boolean> snapshot = new LinkedHashMap<>();
+        subscriptions.forEach((queue, state) -> snapshot.put(queue,
+                state.subscribed.get() && state.container.isRunning()
+                        && state.container.getActiveConsumerCount() > 0));
+        return Collections.unmodifiableMap(snapshot);
+    }
+
+    private static final class SubscriptionState {
+        private final String queue;
+        private final SimpleMessageListenerContainer container;
+        private final AtomicBoolean subscribed = new AtomicBoolean();
+
+        private SubscriptionState(String queue, SimpleMessageListenerContainer container) {
+            this.queue = queue;
+            this.container = container;
+        }
     }
 
     private static DeliveryDisposition process(Message message,

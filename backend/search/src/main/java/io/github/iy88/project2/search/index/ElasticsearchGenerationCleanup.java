@@ -1,6 +1,7 @@
 package io.github.iy88.project2.search.index;
 
 import co.elastic.clients.transport.rest5_client.low_level.Request;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.search.ElasticsearchIndexNames;
 import io.github.iy88.project2.search.ElasticsearchRest;
 import java.io.IOException;
@@ -9,10 +10,15 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import javax.sql.DataSource;
-import org.springframework.scheduling.annotation.Scheduled;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.event.EventListener;
 
 /** Removes the Elasticsearch projection of a committed, retired generation. */
+@ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
 public final class ElasticsearchGenerationCleanup implements AutoCloseable {
+    private static final Logger LOG = LoggerFactory.getLogger(ElasticsearchGenerationCleanup.class);
     private final DataSource database;
     private final ElasticsearchRest elasticsearch;
     private final String prefix;
@@ -23,7 +29,15 @@ public final class ElasticsearchGenerationCleanup implements AutoCloseable {
         this.prefix = ElasticsearchIndexNames.requirePrefix(prefix);
     }
 
-    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    @EventListener
+    public void recoveryRequested(RecoveryRequested event) {
+        try {
+            runDue();
+        } catch (SQLException | RuntimeException failure) {
+            LOG.warn("Search generation cleanup deferred ({})", failure.getClass().getSimpleName());
+        }
+    }
+
     public void runDue() throws SQLException {
         clearRetired();
     }

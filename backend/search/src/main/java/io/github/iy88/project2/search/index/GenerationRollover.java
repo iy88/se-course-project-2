@@ -2,6 +2,7 @@ package io.github.iy88.project2.search.index;
 
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.search.SearchProjection;
@@ -12,12 +13,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
 
 public final class GenerationRollover {
+    private static final Logger LOG = LoggerFactory.getLogger(GenerationRollover.class);
     private final JdbcTemplate jdbc;
     private final GenerationRolloverStore store;
     private final IndexGenerationStore generations;
@@ -39,7 +43,15 @@ public final class GenerationRollover {
         this.runtime = runtime;
     }
 
-    @Scheduled(fixedDelay = 60_000, scheduler = "generationScheduler")
+    @EventListener
+    public void recoveryRequested(RecoveryRequested event) {
+        try {
+            runDue();
+        } catch (RuntimeException failure) {
+            LOG.warn("Search generation recovery deferred ({})", failure.getClass().getSimpleName());
+        }
+    }
+
     public void runDue() {
         // Recovery owns the index while the gate is closed: no target is registered, repaired or built.
         var state = runtime.current()

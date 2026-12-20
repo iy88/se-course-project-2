@@ -43,6 +43,12 @@ class RabbitMqProvisionerTest {
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.material.extract",
                 "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
                         + "project2.task.material.extract",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.runtime.recover",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.runtime.recover",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.statistics.material-open",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.statistics.material-open",
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.material.cleanup",
                 "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
                         + "project2.task.material.cleanup",
@@ -75,10 +81,10 @@ class RabbitMqProvisionerTest {
         assertEquals("{\"password\":\"publisher-secret\",\"tags\":\"\"}", requests.get(2).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^(project2\\\\.task|project2\\\\.event)$\",\"read\":\"^$\"}",
-                requests.get(29).body());
+                requests.get(33).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^$\",\"read\":\"^project2\\\\.(task|event|dead)\\\\..+$\"}",
-                requests.get(30).body());
+                requests.get(34).body());
         assertRequestBody(requests,
                 "/api/queues/%2Fproject2/project2.task.course.search",
                 "{\"durable\":true,\"auto_delete\":false,\"arguments\":{"
@@ -142,7 +148,7 @@ class RabbitMqProvisionerTest {
         assertEquals("/api/vhosts//project2", requests.getFirst().uri().getPath());
         org.junit.jupiter.api.Assertions.assertTrue(requests.stream()
                 .noneMatch(request -> request.uri().getPath().startsWith("/api/users/")));
-        assertEquals(28, requests.size());
+        assertEquals(32, requests.size());
     }
 
     @Test

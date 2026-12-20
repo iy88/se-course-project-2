@@ -60,6 +60,25 @@ public class AccountAvatarCleanupTasks {
                 digest(cleanupId + ":" + objectKey + ":" + dispatchNo), availableAt));
     }
 
+    void recover(AccountAvatarCleanupEntity row, UUID epoch, Instant now) {
+        var latest = store.latestDispatch(epoch, ROUTE, row.id());
+        if (latest.isPresent()) {
+            var dispatch = latest.get();
+            if ("PENDING".equals(dispatch.publishState()) || (dispatch.confirmedAt() != null
+                    && dispatch.confirmedAt().isAfter(now.minusSeconds(30)))) {
+                return;
+            }
+        }
+        int next = latest.map(dispatch -> dispatch.dispatchNo() + 1).orElse(row.attempts() + 1);
+        schedule(row.id(), row.objectKey(), next, row.availableAt());
+    }
+
+    void retry(AccountAvatarCleanupEntity row, UUID epoch) {
+        int next = store.latestDispatch(epoch, ROUTE, row.id())
+                .map(dispatch -> dispatch.dispatchNo() + 1).orElse(row.attempts() + 1);
+        schedule(row.id(), row.objectKey(), next, row.availableAt());
+    }
+
     public Optional<DeliveryDisposition> deliveryFence(MessageEnvelope envelope) {
         if (!isCleanupTask(envelope)) {
             return Optional.of(DeliveryDisposition.STALE);

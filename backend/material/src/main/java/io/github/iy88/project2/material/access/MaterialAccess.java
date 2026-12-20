@@ -1,7 +1,6 @@
 package io.github.iy88.project2.material.access;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
-import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
@@ -21,7 +20,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,7 +28,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Authorized opening of a material. A formal open reads the current context, signs outside any
  * transaction, then locks and revalidates the binding and original before committing one material
- * open fact. Any change during signing rejects the old request instead of returning a stale link.
+ * open fact with its projection task. Any change during signing rejects the old request instead of
+ * returning a stale link.
  */
 @Service
 public class MaterialAccess {
@@ -42,13 +41,13 @@ public class MaterialAccess {
     private final MaterialUploads uploads;
     private final CoursePorts courses;
     private final TransactionTemplate transactions;
-    private final ApplicationEventPublisher events;
+    private final MaterialOpenProjectionOutbox projectionOutbox;
 
     public MaterialAccess(MaterialRepository materials, MaterialVersionRepository versions,
             MaterialFileRepository files, MaterialOpenFactRepository facts,
             MaterialOpenFeedHeadRepository feedHead, MaterialUploads uploads,
             CoursePorts courses, PlatformTransactionManager transactionManager,
-            ApplicationEventPublisher events) {
+            MaterialOpenProjectionOutbox projectionOutbox) {
         this.materials = materials;
         this.versions = versions;
         this.files = files;
@@ -57,7 +56,7 @@ public class MaterialAccess {
         this.uploads = uploads;
         this.courses = courses;
         this.transactions = new TransactionTemplate(transactionManager);
-        this.events = events;
+        this.projectionOutbox = projectionOutbox;
     }
 
     /**
@@ -284,11 +283,12 @@ public class MaterialAccess {
             if (existing == null) {
                 long seq = head.nextSeq();
                 boolean countsAsStudent = level == io.github.iy88.project2.core.security.access.AccessLevel.STUDENT;
-                facts.persist(new MaterialOpenFactEntity(UUID.randomUUID(), visitId, actorId, level.name(),
+                UUID eventId = UUID.randomUUID();
+                facts.persist(new MaterialOpenFactEntity(eventId, visitId, actorId, level.name(),
                         countsAsStudent, now, selection.materialId(), selection.versionId(), selection.file().id(),
                         selection.source(), selection.courseId(), selection.contentId(), selection.sectionId(), seq,
                         selection.digest(), selection.referenceId()));
-                events.publishEvent(new LearningPorts.MaterialOpenWritten());
+                projectionOutbox.record(eventId, now);
                 return;
             }
         }

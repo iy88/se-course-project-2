@@ -14,6 +14,7 @@ import io.github.iy88.project2.contracts.course.LearningPorts;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -77,6 +78,48 @@ class MaterialOpenProjectorTest {
         verify(repository).insertMaterialOpen(inserted.capture());
         assertThat(inserted.getValue().eventId()).isEqualTo(fresh.eventId());
         verify(checkpoint).advanceCursor(eq("c2"), any(Instant.class));
+    }
+
+    @Test
+    void projectsDeliveredFactOnceWithoutAdvancingTheFeedCursor() {
+        var fresh = materialOpen();
+        when(repository.lockMaterialOpenCheckpoint()).thenReturn(checkpoint);
+        when(repository.materialOpenEventIds(List.of(fresh.eventId()))).thenReturn(List.of());
+        when(facts.findCommitted(fresh.eventId())).thenReturn(Optional.of(fresh));
+
+        projector().projectFact(fresh.eventId());
+
+        ArgumentCaptor<MaterialOpenEntity> inserted = ArgumentCaptor.forClass(MaterialOpenEntity.class);
+        verify(repository).insertMaterialOpen(inserted.capture());
+        assertThat(inserted.getValue().eventId()).isEqualTo(fresh.eventId());
+        verify(repository).lockMaterialOpenCheckpoint();
+        verify(checkpoint, never()).advanceCursor(any(), any());
+    }
+
+    @Test
+    void skipsAlreadyProjectedDeliveredFactWithoutReadingTheFeed() {
+        UUID eventId = UUID.randomUUID();
+        when(repository.lockMaterialOpenCheckpoint()).thenReturn(checkpoint);
+        when(repository.materialOpenEventIds(List.of(eventId))).thenReturn(List.of(eventId));
+
+        projector().projectFact(eventId);
+
+        verify(facts, never()).findCommitted(eventId);
+        verify(repository, never()).insertMaterialOpen(any());
+        verify(checkpoint, never()).advanceCursor(any(), any());
+    }
+
+    @Test
+    void rejectsDeliveredFactThatIsNotCommitted() {
+        UUID eventId = UUID.randomUUID();
+        when(repository.lockMaterialOpenCheckpoint()).thenReturn(checkpoint);
+        when(repository.materialOpenEventIds(List.of(eventId))).thenReturn(List.of());
+        when(facts.findCommitted(eventId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> projector().projectFact(eventId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unavailable");
+        verify(repository, never()).insertMaterialOpen(any());
     }
 
     private MaterialOpenProjector projector() {

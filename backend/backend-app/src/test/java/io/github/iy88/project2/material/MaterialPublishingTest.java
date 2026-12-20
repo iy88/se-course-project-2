@@ -3,6 +3,7 @@ package io.github.iy88.project2.material;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.material.access.MaterialPortsImpl;
 import io.github.iy88.project2.material.audit.MaterialChangeLogRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
@@ -40,26 +41,18 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ScheduledFuture;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.invocation.InvocationOnMock;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
-import org.springframework.scheduling.TaskScheduler;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -332,42 +325,21 @@ class MaterialPublishingTest {
     }
 
     @Test
-    void springReceiptEventActivatesTheCandidateImmediatelyWithoutWaitingForTheRecoverySweep() throws Exception {
+    void recoveryEventAndReceiptWakeDriveActivationWithoutScheduledScans() throws Exception {
         ActivationFixture fixture = successfulActivationFixture();
         when(versions.pendingApprovedVersionIds()).thenReturn(List.of(VERSION));
         doReturn(Optional.empty()).when(publications).lockLatestReceipt(fixture.candidateKey());
 
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-        List<InvocationOnMock> schedules = new ArrayList<>();
-        TaskScheduler scheduler = mock(TaskScheduler.class, invocation -> {
-            if (ScheduledFuture.class.isAssignableFrom(invocation.getMethod().getReturnType())) {
-                schedules.add(invocation);
-                return mock(ScheduledFuture.class);
-            }
-            if (Clock.class.isAssignableFrom(invocation.getMethod().getReturnType())) {
-                return clock;
-            }
-            return null;
-        });
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test",
-                    Map.of("MATERIAL_INDEX_RECEIPT_RECOVERY_INTERVAL_MS", "3600000")));
+                    Map.of("APP_ROLE", "worker")));
             context.registerBean(MaterialReviews.class, fixture::service);
             context.registerBean(Clock.class, () -> clock);
-            context.registerBean(TaskScheduler.class, () -> scheduler);
-            context.register(SchedulingConfiguration.class);
             context.register(MaterialPublicationRecovery.class);
             context.refresh();
 
-            assertEquals(1, schedules.size());
-            Object[] arguments = schedules.getFirst().getArguments();
-            assertTrue(Arrays.stream(arguments).anyMatch(Duration.ofMillis(3_600_000L)::equals));
-            Runnable startupSweep = Arrays.stream(arguments)
-                    .filter(Runnable.class::isInstance)
-                    .map(Runnable.class::cast)
-                    .findFirst()
-                    .orElseThrow();
-            startupSweep.run();
+            context.publishEvent(new RecoveryRequested());
             assertEquals(MaterialVersionStatus.APPROVED_PENDING_PUBLICATION, fixture.candidate().status());
             assertEquals(MaterialVersionStatus.AVAILABLE, fixture.current().status());
             assertEquals(0, fixture.material().sourceRevision());
@@ -759,8 +731,4 @@ class MaterialPublishingTest {
             PublicationPort.Receipt oldReceipt, MaterialReviews service) {
     }
 
-    @Configuration(proxyBeanMethods = false)
-    @EnableScheduling
-    static class SchedulingConfiguration {
-    }
 }

@@ -31,6 +31,7 @@ public final class PostgresNotificationListener implements AutoCloseable {
     private final Map<String, Runnable> handlers;
     private final Runnable onListening;
     private final AtomicBoolean running = new AtomicBoolean();
+    private final AtomicBoolean listening = new AtomicBoolean();
     private final CountDownLatch ready = new CountDownLatch(1);
     private Thread thread;
 
@@ -61,6 +62,10 @@ public final class PostgresNotificationListener implements AutoCloseable {
         return ready.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
+    public boolean isListening() {
+        return running.get() && listening.get();
+    }
+
     private void listen() {
         while (running.get()) {
             try (Connection connection = dataSource.getConnection()) {
@@ -70,19 +75,25 @@ public final class PostgresNotificationListener implements AutoCloseable {
                         statement.execute("LISTEN " + channel);
                     }
                 }
-                listening();
-                ready.countDown();
                 PGConnection postgres = connection.unwrap(PGConnection.class);
-                while (running.get()) {
-                    PGNotification[] notifications = postgres.getNotifications(1_000);
-                    if (notifications == null) {
-                        continue;
+                listening.set(true);
+                try {
+                    listening();
+                    ready.countDown();
+                    while (running.get()) {
+                        PGNotification[] notifications = postgres.getNotifications(1_000);
+                        if (notifications == null) {
+                            continue;
+                        }
+                        for (PGNotification notification : notifications) {
+                            dispatch(notification.getName());
+                        }
                     }
-                    for (PGNotification notification : notifications) {
-                        dispatch(notification.getName());
-                    }
+                } finally {
+                    listening.set(false);
                 }
             } catch (SQLException | RuntimeException failure) {
+                listening.set(false);
                 if (running.get()) {
                     LOGGER.warn("PostgreSQL notification listener will reconnect");
                     pause();
@@ -126,6 +137,7 @@ public final class PostgresNotificationListener implements AutoCloseable {
     @Override
     public synchronized void close() {
         running.set(false);
+        listening.set(false);
         if (thread != null) {
             thread.interrupt();
             try {

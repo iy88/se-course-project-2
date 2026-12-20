@@ -77,8 +77,10 @@ pipeline {
         stage('Deploy on ubuntu-pve') {
             steps {
                 dir('source') {
-                    sshagent(credentials: ['project2-deploy-ssh']) {
-                        sh 'bash scripts/deploy/upload-release.sh'
+                    timeout(time: 20, unit: 'MINUTES') {
+                        sshagent(credentials: ['project2-deploy-ssh']) {
+                            sh 'bash scripts/deploy/upload-release.sh'
+                        }
                     }
                 }
             }

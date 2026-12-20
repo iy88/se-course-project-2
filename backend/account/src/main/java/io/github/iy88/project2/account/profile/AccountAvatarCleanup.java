@@ -33,7 +33,8 @@ public class AccountAvatarCleanup {
     @Transactional
     public void cleanupOne() {
         Instant now = Instant.now();
-        cleanupRows.nextDue(now).ifPresent(entry -> deleteProtected(entry, now, null, false));
+        tasks.openEpoch().ifPresent(epoch -> cleanupRows.nextDue(now)
+                .ifPresent(entry -> tasks.recover(entry, epoch, now)));
     }
 
     @Transactional
@@ -52,18 +53,17 @@ public class AccountAvatarCleanup {
         if (entry.availableAt().isAfter(now)) {
             return DeliveryDisposition.STALE;
         }
-        return deleteProtected(entry, now, recoveryEpoch, true);
+        return deleteProtected(entry, now, recoveryEpoch);
     }
 
-    private DeliveryDisposition deleteProtected(AccountAvatarCleanupEntity entry, Instant now, UUID expectedEpoch,
-            boolean retryOnFailure) {
-        // Scan and consumer lock the cleanup row first, then hold a share lock on the runtime gate
+    private DeliveryDisposition deleteProtected(AccountAvatarCleanupEntity entry, Instant now, UUID expectedEpoch) {
+        // Consumers lock the cleanup row first, then hold a share lock on the runtime gate
         // row through OSS deletion so gate or epoch updates cannot interleave with deletion.
         var state = runtime.lockCurrent();
         if (state.isEmpty()) {
             return DeliveryDisposition.DEFERRED;
         }
-        if (expectedEpoch != null && !state.get().recoveryEpoch().equals(expectedEpoch)) {
+        if (!state.get().recoveryEpoch().equals(expectedEpoch)) {
             return DeliveryDisposition.STALE;
         }
         if (state.get().gateState() != AsyncRuntimeState.GateState.OPEN) {
@@ -72,15 +72,14 @@ public class AccountAvatarCleanup {
         if (currentlyUsed(entry)) {
             // Keep the record for a later replacement instead of deleting the active avatar.
             entry.defer(1, now);
+            tasks.retry(entry, expectedEpoch);
             return DeliveryDisposition.PROCESSED;
         }
         try {
             storage.delete(entry.objectKey());
         } catch (AccountLifecycleFailure unavailable) {
             defer(entry, now);
-            if (retryOnFailure) {
-                tasks.schedule(entry.id(), entry.objectKey(), entry.attempts() + 1, entry.availableAt());
-            }
+            tasks.retry(entry, expectedEpoch);
             return DeliveryDisposition.PROCESSED;
         }
         cleanupRows.remove(entry);
