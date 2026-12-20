@@ -33,7 +33,7 @@ public class AccountAvatarMessaging implements QueueSubscriptionSource, AutoClos
         }
 
         static Limits defaults() {
-            return new Limits(1, 1);
+            return new Limits(2, 2);
         }
 
         private static int integer(PropertyResolver environment, String key) {

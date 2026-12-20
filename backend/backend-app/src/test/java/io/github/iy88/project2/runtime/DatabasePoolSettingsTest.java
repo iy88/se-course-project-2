@@ -13,13 +13,25 @@ class DatabasePoolSettingsTest {
     @Test
     void usesDocumentedDefaults() {
         var settings = DatabasePoolSettings.from(new MockEnvironment());
-        assertThat(settings.maxSize()).isEqualTo(DatabasePoolSettings.DEFAULT_MAX_SIZE);
+        assertThat(settings.maxSize()).isEqualTo(16);
         assertThat(settings.minIdle()).isEqualTo(DatabasePoolSettings.DEFAULT_MIN_IDLE);
         assertThat(settings.connectionTimeoutMs())
                 .isEqualTo(DatabasePoolSettings.DEFAULT_CONNECTION_TIMEOUT_MS);
         assertThat(settings.maxLifetimeMs()).isEqualTo(DatabasePoolSettings.DEFAULT_MAX_LIFETIME_MS);
         assertThat(settings.leakDetectionThresholdMs())
                 .isEqualTo(DatabasePoolSettings.DEFAULT_LEAK_DETECTION_THRESHOLD_MS);
+    }
+
+    @Test
+    void roleOverridesTakePrecedenceOverSharedLimitsAndPresets() {
+        var environment = new MockEnvironment().withProperty("APP_ROLE", "worker");
+        assertThat(DatabasePoolSettings.from(environment).maxSize()).isEqualTo(22);
+        environment.setProperty("APP_ROLE", "scheduler");
+        assertThat(DatabasePoolSettings.from(environment).maxSize()).isEqualTo(8);
+        environment.setProperty("DATABASE_POOL_MAX_SIZE", "12");
+        assertThat(DatabasePoolSettings.from(environment).maxSize()).isEqualTo(12);
+        environment.setProperty("SCHEDULER_DATABASE_POOL_MAX_SIZE", "10");
+        assertThat(DatabasePoolSettings.from(environment).maxSize()).isEqualTo(10);
     }
 
     @Test

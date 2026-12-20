@@ -30,7 +30,7 @@ class StatisticsMessagingConfigurationTest {
         var environment = environment();
         try (var messaging = configuration.statisticsMessaging(runtime, receipts, transactions, worker, clock,
                 environment)) {
-            assertThat(messaging.limits()).isEqualTo(new StatisticsMessaging.Limits(1, 1));
+            assertThat(messaging.limits()).isEqualTo(new StatisticsMessaging.Limits(1, 4));
         }
 
         var custom = environment

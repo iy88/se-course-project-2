@@ -21,8 +21,8 @@ class NotificationMessagingConfiguration {
             TransactionRunner transactions, NotificationInboxService inbox, Clock clock, Environment environment) {
         var consume = rabbit(environment);
         var limits = new NotificationMessaging.Limits(
-                environment.getProperty("NOTIFICATION_MQ_CONSUMER_CONCURRENCY", Integer.class, 1),
-                environment.getProperty("NOTIFICATION_MQ_CONSUMER_PREFETCH", Integer.class, 1));
+                environment.getProperty("NOTIFICATION_MQ_CONSUMER_CONCURRENCY", Integer.class, 3),
+                environment.getProperty("NOTIFICATION_MQ_CONSUMER_PREFETCH", Integer.class, 4));
         return new NotificationMessaging(runtime, receipts, transactions, inbox, clock, consume, limits);
     }
 

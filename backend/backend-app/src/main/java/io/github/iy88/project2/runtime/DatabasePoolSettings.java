@@ -16,7 +16,7 @@ public record DatabasePoolSettings(
     public static final String LEAK_DETECTION_THRESHOLD_MS_KEY = "DATABASE_POOL_LEAK_DETECTION_THRESHOLD_MS";
 
     public static final int DEFAULT_MAX_SIZE = 20;
-    public static final int DEFAULT_MIN_IDLE = 5;
+    public static final int DEFAULT_MIN_IDLE = 3;
     public static final long DEFAULT_CONNECTION_TIMEOUT_MS = 10_000L;
     public static final long DEFAULT_MAX_LIFETIME_MS = 1_800_000L;
     public static final long DEFAULT_LEAK_DETECTION_THRESHOLD_MS = 0L;
@@ -41,8 +41,14 @@ public record DatabasePoolSettings(
 
     public static DatabasePoolSettings from(Environment environment) {
         String role = environment.getProperty("APP_ROLE", "api");
+        int roleDefault = switch (role) {
+            case "api" -> 16;
+            case "worker" -> 22;
+            case "scheduler" -> 8;
+            default -> DEFAULT_MAX_SIZE;
+        };
         int maximum = integer(environment, role.toUpperCase(java.util.Locale.ROOT) + "_" + MAX_SIZE_KEY,
-                integer(environment, MAX_SIZE_KEY, DEFAULT_MAX_SIZE));
+                integer(environment, MAX_SIZE_KEY, roleDefault));
         if (("scheduler".equals(role) && maximum < 4) || ("worker".equals(role) && maximum < 2)) {
             throw new IllegalArgumentException("Database pool cannot serve the configured runtime role");
         }

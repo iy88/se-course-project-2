@@ -44,7 +44,7 @@ public final class SearchMessaging implements QueueSubscriptionSource, AutoClose
 
     public SearchMessaging(PublicationPort publications, RuntimeStateStore runtime,
             CachingConnectionFactory connection, Runnable wake) {
-        this(publications, runtime, connection, wake, 1, 8);
+        this(publications, runtime, connection, wake, 2, 8);
     }
 
     SearchMessaging(PublicationPort publications, RuntimeStateStore runtime,

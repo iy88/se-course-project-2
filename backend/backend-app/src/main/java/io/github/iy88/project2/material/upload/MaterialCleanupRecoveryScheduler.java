@@ -21,7 +21,7 @@ public class MaterialCleanupRecoveryScheduler {
     private final int batchSize;
 
     public MaterialCleanupRecoveryScheduler(MaterialCleanupRecovery recovery, Clock clock,
-            @Value("${MATERIAL_CLEANUP_SCAN_BATCH_SIZE:8}") int batchSize) {
+            @Value("${MATERIAL_CLEANUP_SCAN_BATCH_SIZE:16}") int batchSize) {
         if (batchSize < 1) {
             throw new IllegalArgumentException("Scan batch size must be positive.");
         }

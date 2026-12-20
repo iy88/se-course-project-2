@@ -565,7 +565,7 @@ class NotificationRabbitDeliveryIT {
                 var clock = context.getBean(Clock.class);
                 var messaging = new NotificationMessaging(runtime, context.getBean(ConsumerReceiptStore.class),
                         context.getBean(TransactionRunner.class), inbox, clock, consumeConnection,
-                        new NotificationMessaging.Limits(1, 1));
+                        new NotificationMessaging.Limits(3, 4));
                 try (var publisher = new NotificationTestPublisher(source, publishConnection, outbox, runtime, clock)) {
                     publisher.start();
                     messaging.start();

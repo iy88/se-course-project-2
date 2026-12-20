@@ -52,7 +52,7 @@ public final class IdentityChangeMessaging implements QueueSubscriptionSource, A
         }
 
         public static Limits defaults() {
-            return new Limits(1, 1, 1, 1);
+            return new Limits(2, 2, 2, 2);
         }
     }
 

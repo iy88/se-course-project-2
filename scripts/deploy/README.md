@@ -26,6 +26,30 @@
 - 全部实例共用同一个发布目录和同一个 `backend/backend-app.jar`。健康检查统一为回环 `http://127.0.0.1:<port>/readyz`，要求 `status=UP`；只有 API 端口进入 Nginx `project2_api` 上游。
 - 实例数或端口变化通过下一次发布器执行：发布器会停止并禁用旧端口和新端口并集上的所有角色 unit，再按新数量启动并启用目标 unit。
 
+### 单机 20 vCPU、16 GiB 预设
+
+按下表的常驻实例数估算。JVM 参数在 systemd 模板中，连接池和队列参数见 [生产样例](../../backend/.env.prod.example)。已有主机需同步调整应用配置和 unit 模板，重新加载 systemd 配置并重启相应实例后才生效。
+
+| 角色 | 实例数 | 单实例堆上限 | ActiveProcessorCount | 单实例数据库连接上限 |
+| --- | ---: | ---: | ---: | ---: |
+| API | 2 | 1024 MiB | 4 | 16 |
+| Worker | 2 | 1792 MiB | 5 | 22 |
+| Scheduler | 1 | 768 MiB | 2 | 8 |
+
+五个 JVM 堆上限合计 6.25 GiB。线程栈、直接内存、元空间、操作系统和同机中间件另占内存。ActiveProcessorCount 用于 JVM 线程池等并行度计算，不绑定 CPU。应用池合计最多 84 个连接，另须为维护、迁移及其他客户端保留 PostgreSQL 连接。角色专用值优先，其次是显式的 DATABASE_POOL_MAX_SIZE，均省略时按上表回退。
+
+| 队列 | 队列数 | 每 Worker 每队列消费者 | 每消费者预取 |
+| --- | ---: | ---: | ---: |
+| 验证码、头像清理、资料清理、课程及反馈身份变更 | 5 | 2 | 2 |
+| 课程搜索、资料索引写入及清理 | 3 | 2 | 8 |
+| 站内通知 | 1 | 3 | 4 |
+| 访问统计 | 1 | 1 | 4 |
+| 资料提取、运行恢复 | 2 | 1 | 1 |
+
+每个 Worker 共 22 个消费者，最多 86 条未确认投递。搜索并发控制任务登记，索引执行仍由本地调度器驱动。统计投影共用 checkpoint 写锁，资料提取可能展开大文件，因此两者保留单实例单消费者。Outbox 依次处理各路由，每路保持 20 条，限制单路积压对其他队列的影响。
+
+这些值是容量规划起点。增加实例或并发前，按实例数重算堆、连接及预取总量，在代表性负载下检查进程常驻内存、GC、数据库连接等待、锁等待、各队列积压和端到端延迟。
+
 ## Jenkins 与发布输入
 
 - 由负责人核对要发布的提交，然后在本地执行 `git push gitea main`。在 Jenkins 配置 Pipeline script from SCM：Gitea SSH 仓库 `git@192.168.3.223:iy88/se-course-project-2.git`，分支 `*/main`，脚本 `Jenkinsfile`，凭据 `project2-gitea-readonly`。Jenkinsfile 使用相同的内网地址；Job 不需要另设环境变量。GitHub Actions 独立跑开发检查；Jenkins 不读 GitHub、不查 Actions 状态。

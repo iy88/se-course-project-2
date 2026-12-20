@@ -10,7 +10,7 @@ class CoursePublicationRuntimeSettingsTest {
     @Test
     void defaultsAndOverridesStayWithinTheBoundedRanges() {
         CoursePublicationRuntimeSettings defaults = CoursePublicationRuntimeSettings.defaults();
-        assertThat(defaults.receiptBatch()).isEqualTo(20);
+        assertThat(defaults.receiptBatch()).isEqualTo(40);
         var environment = new MockEnvironment()
                 .withProperty("COURSE_RECEIPT_BATCH", "4");
         var settings = CoursePublicationRuntimeSettings.from(environment);

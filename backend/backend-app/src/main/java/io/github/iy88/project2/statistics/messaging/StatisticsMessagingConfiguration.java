@@ -31,7 +31,7 @@ class StatisticsMessagingConfiguration {
         client.setConnectionTimeout(positive(environment, "STATISTICS_MQ_CONNECTION_TIMEOUT_MS", 3000));
         var limits = new StatisticsMessaging.Limits(
                 positive(environment, "STATISTICS_MQ_CONSUMER_CONCURRENCY", 1),
-                positive(environment, "STATISTICS_MQ_CONSUMER_PREFETCH", 1));
+                positive(environment, "STATISTICS_MQ_CONSUMER_PREFETCH", 4));
         var connection = new CachingConnectionFactory(client);
         return new StatisticsMessaging(runtime, receipts, new SpringTransactionRunner(transactions),
                 projection, clock, connection, limits);

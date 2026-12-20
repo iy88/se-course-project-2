@@ -29,7 +29,7 @@ class SearchMessagingConfiguration {
         client.setAutomaticRecoveryEnabled(false);
         client.setConnectionTimeout(3000);
         return new SearchMessaging(publications, runtime, new CachingConnectionFactory(client), wake,
-                environment.getProperty("SEARCH_MQ_CONSUMER_CONCURRENCY", Integer.class, 1),
+                environment.getProperty("SEARCH_MQ_CONSUMER_CONCURRENCY", Integer.class, 2),
                 environment.getProperty("SEARCH_MQ_CONSUMER_PREFETCH", Integer.class, 8));
     }
 

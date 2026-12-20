@@ -14,7 +14,7 @@ class CoursePublicationConfigurationTest {
     void assemblesOnlyReceiptRecoveryWithoutOpeningARabbitConnection() {
         var config = new CoursePublicationConfiguration();
         var settings = config.coursePublicationRuntimeSettings(new MockEnvironment());
-        assertThat(settings.receiptBatch()).isEqualTo(20);
+        assertThat(settings.receiptBatch()).isEqualTo(40);
         assertThat(config.courseReceiptRecovery(mock(CoursePublicationService.class), settings)).isNotNull();
     }
 

@@ -32,8 +32,8 @@ class MaterialMessagingConfiguration {
         var limits = new MaterialMessaging.Limits(
                 environment.getProperty("MATERIAL_MQ_EXTRACTION_CONCURRENCY", Integer.class, 1),
                 environment.getProperty("MATERIAL_MQ_EXTRACTION_PREFETCH", Integer.class, 1),
-                environment.getProperty("MATERIAL_MQ_CLEANUP_CONCURRENCY", Integer.class, 1),
-                environment.getProperty("MATERIAL_MQ_CLEANUP_PREFETCH", Integer.class, 1));
+                environment.getProperty("MATERIAL_MQ_CLEANUP_CONCURRENCY", Integer.class, 2),
+                environment.getProperty("MATERIAL_MQ_CLEANUP_PREFETCH", Integer.class, 2));
         return new MaterialMessaging(runtime, receipts, transactions, extractions, cleanups, clock,
                 consume, limits);
     }

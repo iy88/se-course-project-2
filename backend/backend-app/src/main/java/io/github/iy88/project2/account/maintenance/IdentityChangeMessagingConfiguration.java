@@ -26,10 +26,10 @@ class IdentityChangeMessagingConfiguration {
             CourseMaintenanceService courseMaintenance, FeedbackHandling feedbackHandling, Environment environment) {
         var consume = rabbit(environment);
         var limits = new IdentityChangeMessaging.Limits(
-                positive(environment, "IDENTITY_CHANGE_MQ_COURSE_CONSUMER_CONCURRENCY", 1),
-                positive(environment, "IDENTITY_CHANGE_MQ_COURSE_CONSUMER_PREFETCH", 1),
-                positive(environment, "IDENTITY_CHANGE_MQ_FEEDBACK_CONSUMER_CONCURRENCY", 1),
-                positive(environment, "IDENTITY_CHANGE_MQ_FEEDBACK_CONSUMER_PREFETCH", 1));
+                positive(environment, "IDENTITY_CHANGE_MQ_COURSE_CONSUMER_CONCURRENCY", 2),
+                positive(environment, "IDENTITY_CHANGE_MQ_COURSE_CONSUMER_PREFETCH", 2),
+                positive(environment, "IDENTITY_CHANGE_MQ_FEEDBACK_CONSUMER_CONCURRENCY", 2),
+                positive(environment, "IDENTITY_CHANGE_MQ_FEEDBACK_CONSUMER_PREFETCH", 2));
         TransactionRunner runner = new SpringTransactionRunner(transactions);
         return new IdentityChangeMessaging(runtime, receipts, runner, changes, courseMaintenance,
                 feedbackHandling, Clock.systemUTC(), consume, limits);

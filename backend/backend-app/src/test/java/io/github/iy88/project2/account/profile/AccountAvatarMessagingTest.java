@@ -81,7 +81,7 @@ class AccountAvatarMessagingTest {
 
     @Test
     void readsAvatarMessagingLimitsFromTheEnvironment() {
-        assertThat(AccountAvatarMessaging.Limits.from(limitsEnvironment("1", "1")))
+        assertThat(AccountAvatarMessaging.Limits.from(limitsEnvironment("2", "2")))
                 .isEqualTo(AccountAvatarMessaging.Limits.defaults());
         assertThat(AccountAvatarMessaging.Limits.from(limitsEnvironment("3", "5")))
                 .isEqualTo(new AccountAvatarMessaging.Limits(3, 5));

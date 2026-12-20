@@ -16,7 +16,7 @@ public record CoursePublicationRuntimeSettings(int receiptBatch) {
 
     public static CoursePublicationRuntimeSettings from(PropertyResolver environment) {
         return new CoursePublicationRuntimeSettings(
-                integer(environment, "COURSE_RECEIPT_BATCH", 20));
+                integer(environment, "COURSE_RECEIPT_BATCH", 40));
     }
 
     private static int integer(PropertyResolver environment, String key, int fallback) {

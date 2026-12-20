@@ -10,7 +10,7 @@ Group=project2
 WorkingDirectory=/srv/project2/slots/%i
 Environment=APP_ROLE=api
 Environment=APP_BACKEND_PORT=%i
-ExecStart=/opt/project2/java/bin/java -jar backend/backend-app.jar --env-file=/etc/project2/application.env --server.shutdown=graceful --spring.lifecycle.timeout-per-shutdown-phase=20s
+ExecStart=/opt/project2/java/bin/java -Xmx1024m -XX:ActiveProcessorCount=4 -jar backend/backend-app.jar --env-file=/etc/project2/application.env --server.shutdown=graceful --spring.lifecycle.timeout-per-shutdown-phase=20s
 SuccessExitStatus=143
 Restart=on-failure
 RestartSec=5s

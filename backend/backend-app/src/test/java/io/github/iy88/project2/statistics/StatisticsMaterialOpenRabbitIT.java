@@ -106,7 +106,7 @@ class StatisticsMaterialOpenRabbitIT {
                     var consumerFactory = new CachingConnectionFactory(client);
                     try (var messaging = new StatisticsMessaging(runtime, receipts,
                             new SpringTransactionRunner(manager), worker, Clock.systemUTC(),
-                            consumerFactory, new StatisticsMessaging.Limits(1, 1))) {
+                            consumerFactory, new StatisticsMessaging.Limits(1, 4))) {
                         messaging.start();
                         await("consumer subscribed", () -> Boolean.TRUE.equals(
                                 messaging.queueSubscriptions().get(StatisticsMessaging.QUEUE)));
