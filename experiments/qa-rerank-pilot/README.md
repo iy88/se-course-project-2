@@ -52,3 +52,27 @@ python3 experiments/qa-rerank-pilot/pilot.py --trace /tmp/qa-rerank-trace.json
 | 复合题 | 那它能延多长、最高几分，复核又多久？ | 2026 年软件工程实验报告补交窗口和成绩上限；实验报告成绩复核期限 | 2/2 → 2/2 |
 
 两题在该候选集中的证据覆盖持平。消解查询由人工给定，此处未测 PLAN 模型的实际消解质量；生产阶段的冻结计划、重排实参和指纹恢复另由阶段入口测试覆盖。
+
+## 真实 PLAN 追问对照
+
+以 `ebc638f` 的 PLAN 提示词为基准，用实验语料构造两段对话，每题运行一次 OFF 和一次 ON。OFF 直接检索原问题。ON 将历史对话和原问题发给百炼 `qwen3.8-flash`，保留原问题并执行模型实际给出的补充查询。每条查询均在本地 Elasticsearch 9.5.7 独立取 BM25 和 kNN 各最多六条，按 RRF 合并后交给百炼 `qwen3.7-text-rerank`。向量由 `qwen3.7-text-embedding-flash` 生成。两组使用同一批语料、0.60 阈值和最多四条证据。ON 用补充查询按换行拼接作为重排输入，并按查询覆盖优先选证据。
+
+| 用例 | 实际补充查询（ON） | 前四条入选证据 OFF → ON | 标注覆盖 OFF → ON |
+| --- | --- | --- | --- |
+| 指代追问「那它一次最多能用几个小时？」 | 校园计算中心 GPU 实验指南 一次最多能用几个小时 | `gpu-lab:0`、`library:0`、`library:2` → `gpu-lab:0` | 1/1 → 1/1 |
+| 复合追问「那它能补交到多久、最高几分？如果对成绩有异议，多久内可以复核？」 | 2026年秋季软件工程课程实验报告补交截止日期<br>2026年秋季软件工程课程实验报告补交最高得分限制<br>2026年秋季软件工程课程实验报告成绩复核申请时限 | `course-lab:0`、`course-lab:2`、`course-lab-archive:0` → `course-lab:0`、`course-lab:2` | 2/2 → 2/2 |
+
+两组均覆盖全部标注证据。ON 消解了两题的指代、拆分了复合追问，且本次选中的未标注切片从三条降到零条。两次 PLAN 分别用时 951 ms、1788 ms，供应商报告总用量分别为 155、284 Token。本次保留 0.60 预选值。
+
+这是隔离的文本检索实验，使用 CJK 分词和实验脚本的选择预算。样本量仅两题，结果只说明这两次对照的证据覆盖情况。完整召回顺序、重排分数、PLAN JSON 和入选证据见 [运行记录](plan_comparison_result.json)。
+
+在仓库根目录执行以下命令。三个 curl 配置分别指向获授权的百炼多模态生成、Embedding 和 Rerank API，包含对应的授权头。Elasticsearch 使用本地隔离实例，脚本会移除本次生成的临时索引。
+
+```sh
+python3 experiments/qa-rerank-pilot/plan_comparison.py \
+  --plan-config /path/to/plan.curl \
+  --embedding-config /path/to/embedding.curl \
+  --rerank-config /path/to/rerank.curl \
+  --es http://127.0.0.1:59224 \
+  --output /tmp/plan-comparison.json
+```

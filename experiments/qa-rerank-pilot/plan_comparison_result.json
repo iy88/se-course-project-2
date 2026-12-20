@@ -1,0 +1,346 @@
+[
+  {
+    "case": "指代追问",
+    "question": "那它一次最多能用几个小时？",
+    "expected": [
+      "gpu-lab:0"
+    ],
+    "plan": "{\"subqueries\":[{\"query\":\"校园计算中心 GPU 实验指南 一次最多能用几个小时\",\"facts\":[\"单次使用时长限制\"]}]}",
+    "plan_ms": 951,
+    "plan_usage": {
+      "input_tokens": 128,
+      "output_tokens": 27,
+      "total_tokens": 155,
+      "output_tokens_details": {
+        "text_tokens": 27
+      },
+      "input_tokens_details": {
+        "text_tokens": 128
+      },
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "off": {
+      "queries": [
+        "那它一次最多能用几个小时？"
+      ],
+      "channels": {
+        "那它一次最多能用几个小时？": {
+          "bm25": [
+            "gpu-lab:0",
+            "library:1",
+            "course-lab-archive:0",
+            "library:0",
+            "course-lab:0"
+          ],
+          "knn": [
+            "library:1",
+            "library:2",
+            "gpu-lab:0",
+            "library:0",
+            "course-lab:0",
+            "lab-safety:0"
+          ]
+        }
+      },
+      "candidates": [
+        "library:1",
+        "gpu-lab:0",
+        "library:0",
+        "course-lab:0",
+        "library:2",
+        "course-lab-archive:0",
+        "lab-safety:0"
+      ],
+      "rerank_query": "那它一次最多能用几个小时？",
+      "rerank_ms": 239,
+      "selected": [
+        "gpu-lab:0",
+        "library:0",
+        "library:2"
+      ],
+      "rerank_scores": {
+        "library:1": 0.36941641733320857,
+        "gpu-lab:0": 0.88075308466621,
+        "library:0": 0.779166897246879,
+        "course-lab:0": 0.30203166611471266,
+        "library:2": 0.6085224444183944,
+        "course-lab-archive:0": 0.3018375689915965,
+        "lab-safety:0": 0.45551465795736096
+      },
+      "covered": [
+        "gpu-lab:0"
+      ]
+    },
+    "on": {
+      "queries": [
+        "那它一次最多能用几个小时？",
+        "校园计算中心 GPU 实验指南 一次最多能用几个小时"
+      ],
+      "channels": {
+        "那它一次最多能用几个小时？": {
+          "bm25": [
+            "gpu-lab:0",
+            "library:1",
+            "course-lab-archive:0",
+            "library:0",
+            "course-lab:0"
+          ],
+          "knn": [
+            "library:1",
+            "library:2",
+            "gpu-lab:0",
+            "library:0",
+            "course-lab:0",
+            "lab-safety:0"
+          ]
+        },
+        "校园计算中心 GPU 实验指南 一次最多能用几个小时": {
+          "bm25": [
+            "gpu-lab:0",
+            "gpu-lab:1",
+            "lab-safety:0",
+            "course-lab-archive:0",
+            "course-lab:0",
+            "library:1"
+          ],
+          "knn": [
+            "gpu-lab:0",
+            "gpu-lab:1",
+            "lab-safety:0",
+            "course-lab:0",
+            "course-lab:2",
+            "library:1"
+          ]
+        }
+      },
+      "candidates": [
+        "gpu-lab:0",
+        "library:1",
+        "course-lab:0",
+        "lab-safety:0",
+        "gpu-lab:1",
+        "course-lab-archive:0",
+        "library:0",
+        "library:2",
+        "course-lab:2"
+      ],
+      "rerank_query": "校园计算中心 GPU 实验指南 一次最多能用几个小时",
+      "rerank_ms": 191,
+      "selected": [
+        "gpu-lab:0"
+      ],
+      "rerank_scores": {
+        "gpu-lab:0": 0.9999999992012365,
+        "library:1": 0.2126722758514613,
+        "course-lab:0": 0.22561884939453053,
+        "lab-safety:0": 0.4794136807438864,
+        "gpu-lab:1": 0.46211087947274915,
+        "course-lab-archive:0": 0.453852277241736,
+        "library:0": 0.4699072270450361,
+        "library:2": 0.21492690960981808,
+        "course-lab:2": 0.22443974659862553
+      },
+      "covered": [
+        "gpu-lab:0"
+      ]
+    }
+  },
+  {
+    "case": "指代与复合题",
+    "question": "那它能补交到多久、最高几分？如果对成绩有异议，多久内可以复核？",
+    "expected": [
+      "course-lab:0",
+      "course-lab:2"
+    ],
+    "plan": "{\n  \"subqueries\": [\n    {\n      \"query\": \"2026年秋季软件工程课程实验报告补交截止日期\",\n      \"facts\": [\n        \"补交截止时间\"\n      ]\n    },\n    {\n      \"query\": \"2026年秋季软件工程课程实验报告补交最高得分限制\",\n      \"facts\": [\n        \"补交成绩上限\"\n      ]\n    },\n    {\n      \"query\": \"2026年秋季软件工程课程实验报告成绩复核申请时限\",\n      \"facts\": [\n        \"复核申请截止期限\"\n      ]\n    }\n  ]\n}",
+    "plan_ms": 1788,
+    "plan_usage": {
+      "input_tokens": 143,
+      "output_tokens": 141,
+      "total_tokens": 284,
+      "output_tokens_details": {
+        "text_tokens": 141
+      },
+      "input_tokens_details": {
+        "text_tokens": 143
+      },
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "off": {
+      "queries": [
+        "那它能补交到多久、最高几分？如果对成绩有异议，多久内可以复核？"
+      ],
+      "channels": {
+        "那它能补交到多久、最高几分？如果对成绩有异议，多久内可以复核？": {
+          "bm25": [
+            "course-lab:2",
+            "course-lab:0",
+            "course-lab-archive:0",
+            "library:1",
+            "lab-safety:1"
+          ],
+          "knn": [
+            "course-lab:0",
+            "course-lab:2",
+            "course-lab-archive:0",
+            "library:1",
+            "library:2",
+            "project-rubric:0"
+          ]
+        }
+      },
+      "candidates": [
+        "course-lab:0",
+        "course-lab:2",
+        "course-lab-archive:0",
+        "library:1",
+        "lab-safety:1",
+        "library:2",
+        "project-rubric:0"
+      ],
+      "rerank_query": "那它能补交到多久、最高几分？如果对成绩有异议，多久内可以复核？",
+      "rerank_ms": 172,
+      "selected": [
+        "course-lab:0",
+        "course-lab:2",
+        "course-lab-archive:0"
+      ],
+      "rerank_scores": {
+        "course-lab:0": 0.8734213355578117,
+        "course-lab:2": 0.838358306909831,
+        "course-lab-archive:0": 0.8240173221983704,
+        "library:1": 0.2209842663051752,
+        "lab-safety:1": 0.2213612091703746,
+        "library:2": 0.10428266479467646,
+        "project-rubric:0": 0.2431212485550296
+      },
+      "covered": [
+        "course-lab:0",
+        "course-lab:2"
+      ]
+    },
+    "on": {
+      "queries": [
+        "那它能补交到多久、最高几分？如果对成绩有异议，多久内可以复核？",
+        "2026年秋季软件工程课程实验报告补交截止日期",
+        "2026年秋季软件工程课程实验报告补交最高得分限制",
+        "2026年秋季软件工程课程实验报告成绩复核申请时限"
+      ],
+      "channels": {
+        "那它能补交到多久、最高几分？如果对成绩有异议，多久内可以复核？": {
+          "bm25": [
+            "course-lab:2",
+            "course-lab:0",
+            "course-lab-archive:0",
+            "library:1",
+            "lab-safety:1"
+          ],
+          "knn": [
+            "course-lab:0",
+            "course-lab:2",
+            "course-lab-archive:0",
+            "library:1",
+            "library:2",
+            "project-rubric:0"
+          ]
+        },
+        "2026年秋季软件工程课程实验报告补交截止日期": {
+          "bm25": [
+            "course-lab:0",
+            "course-lab-archive:0",
+            "course-lab-archive:1",
+            "course-lab:1",
+            "course-lab:2",
+            "lab-safety:1"
+          ],
+          "knn": [
+            "course-lab:0",
+            "course-lab-archive:0",
+            "course-lab-archive:1",
+            "course-lab:2",
+            "course-lab:1",
+            "lab-safety:1"
+          ]
+        },
+        "2026年秋季软件工程课程实验报告补交最高得分限制": {
+          "bm25": [
+            "course-lab:0",
+            "course-lab-archive:0",
+            "course-lab-archive:1",
+            "course-lab:1",
+            "course-lab:2",
+            "lab-safety:1"
+          ],
+          "knn": [
+            "course-lab:0",
+            "course-lab-archive:0",
+            "course-lab-archive:1",
+            "course-lab:2",
+            "course-lab:1",
+            "gpu-lab:1"
+          ]
+        },
+        "2026年秋季软件工程课程实验报告成绩复核申请时限": {
+          "bm25": [
+            "course-lab:0",
+            "course-lab-archive:0",
+            "course-lab:2",
+            "course-lab-archive:1",
+            "course-lab:1",
+            "project-rubric:1"
+          ],
+          "knn": [
+            "course-lab:2",
+            "course-lab:0",
+            "course-lab-archive:0",
+            "course-lab-archive:1",
+            "course-lab:1",
+            "gpu-lab:0"
+          ]
+        }
+      },
+      "candidates": [
+        "course-lab:0",
+        "course-lab-archive:0",
+        "course-lab:2",
+        "course-lab-archive:1",
+        "course-lab:1",
+        "lab-safety:1",
+        "library:1",
+        "library:2",
+        "gpu-lab:0",
+        "gpu-lab:1",
+        "project-rubric:0",
+        "project-rubric:1"
+      ],
+      "rerank_query": "2026年秋季软件工程课程实验报告补交截止日期\n2026年秋季软件工程课程实验报告补交最高得分限制\n2026年秋季软件工程课程实验报告成绩复核申请时限",
+      "rerank_ms": 314,
+      "selected": [
+        "course-lab:0",
+        "course-lab:2"
+      ],
+      "rerank_scores": {
+        "course-lab:0": 0.9916510330616083,
+        "course-lab-archive:0": 0.5992598819922857,
+        "course-lab:2": 0.8381986928744174,
+        "course-lab-archive:1": 0.3503954899101933,
+        "course-lab:1": 0.2527428469371482,
+        "lab-safety:1": 0.20382139093604013,
+        "library:1": 0.00404195493872167,
+        "library:2": 0.0016079510356319382,
+        "gpu-lab:0": 0.06666691703557304,
+        "gpu-lab:1": 0.07007272435710749,
+        "project-rubric:0": 0.11417129377983654,
+        "project-rubric:1": 0.22590035189826363
+      },
+      "covered": [
+        "course-lab:0",
+        "course-lab:2"
+      ]
+    }
+  }
+]
