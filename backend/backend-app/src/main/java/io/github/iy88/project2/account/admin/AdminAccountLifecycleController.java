@@ -19,6 +19,8 @@ import io.github.iy88.project2.core.security.session.SessionAccess.Identity;
 import io.github.iy88.project2.http.ApiAccess;
 import io.github.iy88.project2.http.PaginationLimits;
 
+import io.github.iy88.project2.account.kernel.AccountLifecycleViews.QuotaState;
+
 import java.util.Set;
 import java.util.UUID;
 
@@ -38,7 +40,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/admin/accounts")
 @ApiAccess(minimum = AccessLevel.ADMIN)
 public class AdminAccountLifecycleController {
-    private static final Set<String> ACCOUNT_SORTS = Set.of("displayName", "createdAt", "accountId");
+    private static final Set<String> ACCOUNT_SORTS = Set.of("displayName", "createdAt", "accountId",
+            "lastActivityAt", "sevenDayUsed", "fiveHourUsed");
     private static final Set<String> INVITATION_SORTS = Set.of("email", "createdAt", "expiresAt");
     private final AccountAdministration accounts;
     private final AccountEnrollment enrollment;
@@ -57,13 +60,21 @@ public class AdminAccountLifecycleController {
     ResultPage<AdminAccount> list(@RequestParam(required = false) String query,
             @RequestParam(required = false) String role,
             @RequestParam(required = false) String teacherQualificationStatus,
-            @RequestParam(required = false) String accountStatus, @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) String accountStatus,
+            @RequestParam(required = false) String quotaState,
+            @RequestParam(required = false) Boolean hasActiveQuotaWindow,
+            @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size, @RequestParam(required = false) String sort) {
-        return accounts.search(query, AccountLifecycleRequests.filter(Role.class, role, "role"),
-                AccountLifecycleRequests.filter(TeacherQualificationStatus.class, teacherQualificationStatus,
-                        "teacherQualificationStatus"),
-                AccountLifecycleRequests.filter(AccountStatus.class, accountStatus, "accountStatus"),
-                AccountLifecycleRequests.page(page, size, sort, ACCOUNT_SORTS, "createdAt,desc", paginationLimits));
+        var roleFilter = AccountLifecycleRequests.filter(Role.class, role, "role");
+        var qualification = AccountLifecycleRequests.filter(TeacherQualificationStatus.class,
+                teacherQualificationStatus, "teacherQualificationStatus");
+        var statusFilter = AccountLifecycleRequests.filter(AccountStatus.class, accountStatus, "accountStatus");
+        var pagination = AccountLifecycleRequests.page(page, size, sort, ACCOUNT_SORTS, "createdAt,desc", paginationLimits);
+        if (quotaState == null && hasActiveQuotaWindow == null) {
+            return accounts.search(query, roleFilter, qualification, statusFilter, pagination);
+        }
+        return accounts.search(query, roleFilter, qualification, statusFilter,
+                AccountLifecycleRequests.filter(QuotaState.class, quotaState, "quotaState"), hasActiveQuotaWindow, pagination);
     }
 
     @GetMapping("/{accountId}")

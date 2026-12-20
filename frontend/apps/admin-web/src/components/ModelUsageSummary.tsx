@@ -1,4 +1,5 @@
-import type { ModelUsageSummary } from "../api";
+import { tokenValueText } from "../labels";
+import type { ModelUsageSummary } from "../model-usage-api";
 import { formatDateTime, statisticsTokenText } from "../labels";
 import {
   ModelComparisonChart,
@@ -82,6 +83,7 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
         {metric("输入 Token", statisticsTokenText(summary.tokensIn))}
         {metric("输出 Token", statisticsTokenText(summary.tokensOut))}
         {metric("总 Token", statisticsTokenText(summary.totalTokens))}
+        {metric("缓存命中 Token（输入）", tokenValueText(summary.cacheHitInputTokens ?? null))}
         {metric("用量未知条数", String(summary.unknownUsage))}
       </dl>
       {summary.byModel.length === 0 ? (
@@ -131,6 +133,7 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
                   <th scope="col">输入 Token</th>
                   <th scope="col">输出 Token</th>
                   <th scope="col">总 Token</th>
+                  <th scope="col">缓存命中 Token（输入）</th>
                   <th scope="col">用量未知</th>
                 </tr>
               </thead>
@@ -147,6 +150,7 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
                     <td>{statisticsTokenText(row.tokensIn)}</td>
                     <td>{statisticsTokenText(row.tokensOut)}</td>
                     <td>{statisticsTokenText(row.totalTokens)}</td>
+                    <td>{tokenValueText(row.cacheHitInputTokens ?? null)}</td>
                     <td>{row.unknownUsage}</td>
                   </tr>
                 ))}

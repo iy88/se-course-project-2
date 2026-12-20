@@ -24,6 +24,9 @@ class FeedbackMaterialScope implements FeedbackPorts.FeedbackScope {
         if (feedback == null) {
             return false;
         }
+        if (feedback.qa != null) {
+            return feedback.qa.materialIds().contains(materialId);
+        }
         var related = feedbacks.relatedMaterials(feedbackId);
         if (related != null && !related.isEmpty()) {
             return related.stream().anyMatch(material -> materialId.equals(material.materialId()));

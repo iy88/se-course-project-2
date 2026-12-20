@@ -5,7 +5,6 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeSet;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -22,28 +21,19 @@ public class LearningStatistics {
 
     @Transactional(readOnly = true)
     public LearningViews.LearningOverview overview(Instant from, Instant to) {
-        Map<LocalDate, long[]> learningDays = new HashMap<>();
-        for (Object[] row : repository.dailyLearning(from, to)) {
-            LocalDate day = DayBuckets.dateOf(row[0]);
-            long[] counts = learningDays.computeIfAbsent(day, ignored -> new long[3]);
-            counts[0] = ((Number) row[1]).longValue();
-            counts[1] = ((Number) row[2]).longValue();
-            counts[2] = ((Number) row[3]).longValue();
-        }
-        Map<LocalDate, Long> materialDays = dailyVisits(repository.dailyMaterialVisits(from, to));
-        var factDays = new TreeSet<LocalDate>();
-        factDays.addAll(learningDays.keySet());
-        factDays.addAll(materialDays.keySet());
-        List<LearningViews.DailyLearning> daily = factDays.stream().map(day -> {
-            DayBuckets.Window window = DayBuckets.clip(day, from, to);
-            long[] counts = learningDays.get(day);
-            return new LearningViews.DailyLearning(window.from(), window.to(),
-                    counts == null ? 0L : counts[0], counts == null ? 0L : counts[1],
-                    counts == null ? 0L : counts[2], materialDays.getOrDefault(day, 0L));
+        List<Object[]> rows = repository.learningTotals(from, to);
+        Object[] totals = rows.getFirst();
+        List<LearningViews.DailyLearning> daily = rows.stream().skip(1).map(row -> {
+            DayBuckets.Window window = DayBuckets.clip(DayBuckets.dateOf(row[0]), from, to);
+            return new LearningViews.DailyLearning(window.from(), window.to(), count(row, 1), count(row, 2),
+                    count(row, 3), count(row, 4), count(row, 5));
         }).toList();
-        return new LearningViews.LearningOverview(repository.activeStudents(from, to),
-                repository.courseVisitsInPeriod(from, to), repository.sectionVisitsInPeriod(from, to),
-                repository.materialVisitsInPeriod(from, to), from, to, Instant.now(), daily);
+        return new LearningViews.LearningOverview(count(totals, 1), count(totals, 2), count(totals, 3),
+                count(totals, 4), count(totals, 5), from, to, Instant.now(), daily);
+    }
+
+    private static long count(Object[] row, int index) {
+        return ((Number) row[index]).longValue();
     }
 
     @Transactional(readOnly = true)

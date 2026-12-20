@@ -39,6 +39,7 @@ public class FeedbackHandling {
     public FeedbackViews.FeedbackAccepted accept(UUID actorId, AccessLevel accessLevel, UUID feedbackId,
             Long expectedRevision) {
         FeedbackEntity feedback = locked(feedbackId);
+        requireQaAdministrator(feedback, actorId, accessLevel);
         requireActiveAssignee(feedback, actorId);
         if (expectedRevision != null) {
             requireRevision(feedback, expectedRevision);
@@ -56,6 +57,7 @@ public class FeedbackHandling {
     public FeedbackViews.FeedbackConcluded conclude(UUID actorId, AccessLevel accessLevel, UUID feedbackId,
             FeedbackCommands.Conclusion command) {
         FeedbackEntity feedback = locked(feedbackId);
+        requireQaAdministrator(feedback, actorId, accessLevel);
         requireActiveAssignee(feedback, actorId);
         if (command == null) {
             throw FeedbackFailure.input("result");
@@ -104,6 +106,7 @@ public class FeedbackHandling {
         if (command == null) {
             throw FeedbackFailure.input("action");
         }
+        requireQaAdministrator(feedback, actorId, accessLevel);
         FeedbackAssignmentAction action = FeedbackAssignmentAction.parse(command.action());
         String reason = requiredText(command.reason(), "reason", REASON_MAX_LENGTH);
         requireRevision(feedback, command.expectedRevision());
@@ -262,17 +265,8 @@ public class FeedbackHandling {
         if (assigneeId == null) {
             throw FeedbackFailure.input("assigneeId");
         }
-        List<FeedbackPorts.RelatedMaterial> materials = feedbacks.relatedMaterials(feedback.id()).stream()
-                .map(material -> new FeedbackPorts.RelatedMaterial(material.materialId(), material.materialVersionId()))
-                .toList();
-        FeedbackPorts.Evidence evidence = targets.resolve(actorId, feedback.type(), feedback.targetId(),
-                feedback.targetCourseId(), feedback.targetContentId(), materials);
-        if (!targets.isCurrentMaintainer(evidence, assigneeId)) {
-            throw new FeedbackFailure(409, "FEEDBACK_ASSIGNEE_INELIGIBLE", "目标处理方不是当前合格维护人。",
-                    Map.of("assigneeId", assigneeId));
-        }
+        FeedbackViews.FeedbackAssignee assignee = resolveAssignee(feedback, actorId, assigneeId);
         closeTransferRequests(feedback.id(), actorId, "REASSIGNED", now);
-        FeedbackViews.FeedbackAssignee assignee = targets.actor(assigneeId, "teacher");
         FeedbackStage from = feedback.stage();
         UUID previousAssignee = feedback.assigneeId();
         feedback.assign(assignee, reason, now);
@@ -283,6 +277,32 @@ public class FeedbackHandling {
                     NotificationEvents.FEEDBACK_ASSIGNED, now, assigneeId);
         }
         return result(feedback, null);
+    }
+
+    private FeedbackViews.FeedbackAssignee resolveAssignee(FeedbackEntity feedback, UUID actorId, UUID assigneeId) {
+        if (feedback.type().isQa()) {
+            if (!notifications.activeAdministratorIds().contains(assigneeId)) {
+                throw new FeedbackFailure(409, "FB-4409", "请选择有效的管理员。");
+            }
+            return targets.administrator(assigneeId);
+        }
+        List<FeedbackPorts.RelatedMaterial> materials = feedbacks.relatedMaterials(feedback.id()).stream()
+                .map(material -> new FeedbackPorts.RelatedMaterial(material.materialId(), material.materialVersionId()))
+                .toList();
+        FeedbackPorts.Evidence evidence = targets.resolve(actorId, feedback.type(), feedback.targetId(),
+                feedback.targetCourseId(), feedback.targetContentId(), materials);
+        if (!targets.isCurrentMaintainer(evidence, assigneeId)) {
+            throw new FeedbackFailure(409, "FEEDBACK_ASSIGNEE_INELIGIBLE", "目标处理方不是当前合格维护人。",
+                    Map.of("assigneeId", assigneeId));
+        }
+        return targets.actor(assigneeId, "teacher");
+    }
+
+    private void requireQaAdministrator(FeedbackEntity feedback, UUID actorId, AccessLevel accessLevel) {
+        if (feedback.type().isQa() && (accessLevel != AccessLevel.ADMIN
+                || !notifications.activeAdministratorIds().contains(actorId))) {
+            throw FeedbackFailure.forbidden();
+        }
     }
 
     private static FeedbackViews.FeedbackAssignmentResult result(FeedbackEntity feedback,

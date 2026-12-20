@@ -3,8 +3,11 @@ import type { components } from "@project2/api-client";
 import { api } from "../api";
 import { protectedQueryKey } from "../identity";
 
-export type AccountRecord = components["schemas"]["AdminAccountView"];
-export type AccountPage = components["schemas"]["AdminAccountViewPage"];
+import type { Summary, QuotaState } from "../features/quota/api";
+export type AccountRecord = components["schemas"]["AdminAccountView"] & { quotaSummary?: Summary };
+export type AccountPage = Omit<components["schemas"]["AdminAccountViewPage"], "items"> & {
+  items: AccountRecord[];
+};
 export type AccountRole = components["schemas"]["AccountRole"];
 export type AccountStatus = components["schemas"]["AccountStatus"];
 export type TeacherQualificationStatus = components["schemas"]["TeacherQualificationStatus"];
@@ -14,6 +17,8 @@ export type AccountFilters = {
   role?: AccountRole;
   teacherQualificationStatus?: TeacherQualificationStatus;
   accountStatus?: AccountStatus;
+  quotaState?: QuotaState;
+  hasActiveQuotaWindow?: "true" | "false";
   page: number;
   size: number;
   sort?: string;
@@ -29,6 +34,8 @@ export function submittedFilters(filters: AccountFilters) {
       ? { teacherQualificationStatus: filters.teacherQualificationStatus }
       : {}),
     ...(filters.accountStatus ? { accountStatus: filters.accountStatus } : {}),
+    ...(filters.quotaState ? { quotaState: filters.quotaState } : {}),
+    ...(filters.hasActiveQuotaWindow ? { hasActiveQuotaWindow: filters.hasActiveQuotaWindow } : {}),
     page: filters.page,
     size: filters.size,
     ...(filters.sort ? { sort: filters.sort } : {}),
@@ -53,7 +60,7 @@ export function useAccounts(filters: AccountFilters) {
   return useQuery({
     queryKey: accountsQueryKey(filters),
     queryFn: () => api.adminAccounts.list(submittedFilters(filters)),
-    placeholderData: (previousData) => previousData,
+
     retry: false,
   });
 }

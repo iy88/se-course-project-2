@@ -1,0 +1,12 @@
+.model-call-scroll {
+  container-type: inline-size;
+}
+
+/* Keep expanded details readable at the horizontal position of the disclosure button. */
+.model-call-scroll .model-call-detail {
+  position: sticky;
+  left: 12px;
+  width: calc(100cqi - 24px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

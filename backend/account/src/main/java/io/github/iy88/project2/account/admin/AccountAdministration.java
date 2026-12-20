@@ -16,6 +16,8 @@ import io.github.iy88.project2.account.kernel.LockedAccountPair;
 import io.github.iy88.project2.account.session.AccountSessionRevoker;
 import io.github.iy88.project2.account.verification.AccountEmailCodes;
 
+import io.github.iy88.project2.account.kernel.AccountLifecycleViews.QuotaState;
+
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
@@ -47,12 +49,18 @@ public class AccountAdministration {
     @Transactional(readOnly = true)
     public ResultPage<AdminAccount> search(String query, Role role, TeacherQualificationStatus qualification,
             AccountStatus accountStatus, PageQuery page) {
+        return search(query, role, qualification, accountStatus, null, null, page);
+    }
+
+    @Transactional(readOnly = true)
+    public ResultPage<AdminAccount> search(String query, Role role, TeacherQualificationStatus qualification,
+            AccountStatus accountStatus, QuotaState quotaState, Boolean active, PageQuery page) {
         String normalized = query == null || query.isBlank() ? null : query.strip().toLowerCase(Locale.ROOT);
-        if (normalized != null && normalized.length() > 254) {
+        if (normalized != null && (normalized.codePointCount(0, normalized.length()) < 2 || normalized.length() > 254)) {
             throw AccountLifecycleFailure.input("query");
         }
         return adminAccounts.search(new AdminAccountRepository.Search(normalized, role, qualification,
-                accountStatus), page);
+                accountStatus, quotaState, active), page);
     }
 
     @Transactional(readOnly = true)

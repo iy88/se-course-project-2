@@ -142,6 +142,7 @@ function modelCall(seed) {
     providerRequestId: null,
     errorCode: null,
     retryOfCallId: null,
+    sent: row.outcome !== "PREPARED",
     ...row,
     startedAt: minutesAgoIso(minutesAgo),
   };
@@ -193,7 +194,9 @@ function filterModelCalls(rows, query) {
 
 /** A sent call is an outbound attempt; PREPARED is counted on its own and never as usage. */
 function usageTotals(rows) {
-  const sent = rows.filter((row) => row.outcome !== "PREPARED");
+  const sent = rows.filter((row) =>
+    row.sent === undefined ? row.outcome !== "PREPARED" : row.sent === true,
+  );
   const sumOf = (key) => {
     let total = 0;
     for (const row of sent) {
@@ -203,7 +206,7 @@ function usageTotals(rows) {
     return total;
   };
   return {
-    prepared: rows.length - sent.length,
+    prepared: rows.filter((row) => row.outcome === "PREPARED").length,
     calls: sent.length,
     succeeded: sent.filter((row) => row.outcome === "SUCCEEDED").length,
     failed: sent.filter((row) => row.outcome === "FAILED").length,
@@ -211,6 +214,9 @@ function usageTotals(rows) {
     retried: rows.filter((row) => row.retryOfCallId !== null).length,
     tokensIn: sumOf("tokensIn"),
     tokensOut: sumOf("tokensOut"),
+    cacheHitInputTokens: sent.some((row) => row.cacheHitInputTokens != null)
+      ? sent.reduce((total, row) => total + (row.cacheHitInputTokens ?? 0), 0)
+      : null,
     totalTokens: sumOf("totalTokens"),
     unknownUsage: sent.filter((row) => row.totalTokens === null).length,
   };

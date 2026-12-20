@@ -67,6 +67,11 @@ public final class FeedbackFailure extends RuntimeException {
                 Map.of("existingFeedbackId", existingFeedbackId, "existingStage", existingStage));
     }
 
+    static FeedbackFailure qaDuplicate(FeedbackEntity existing) {
+        return new FeedbackFailure(409, "FB-4409", "已提交过同一反馈，请查看原反馈或提出异议。",
+                Map.of("existingFeedbackId", existing.id(), "existingStage", existing.stage().wireValue()));
+    }
+
     public static FeedbackFailure unavailable() {
         return new FeedbackFailure(503, "FEEDBACK_UNAVAILABLE", "暂时无法提交反馈，请稍后重试。");
     }

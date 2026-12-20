@@ -150,6 +150,9 @@ public class FeedbackController {
         if (relatedMaterials == null) {
             return List.of();
         }
+        if (relatedMaterials.stream().anyMatch(java.util.Objects::isNull)) {
+            throw FeedbackFailure.input("relatedMaterials");
+        }
         return relatedMaterials.stream()
                 .map(material -> new FeedbackCommands.RelatedMaterial(material.materialId(),
                         material.materialVersionId()))

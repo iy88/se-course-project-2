@@ -32,8 +32,24 @@ public final class FeedbackViews {
 
     public record FeedbackRelatedMaterial(UUID materialId, UUID materialVersionId) { }
 
+    public sealed interface Evidence permits FeedbackEvidence, QuestionEvidence, AnswerEvidence, CitationEvidence {
+        UUID versionId();
+
+        List<FeedbackRelatedMaterial> relatedMaterials();
+    }
+
+    public record QuestionEvidence(UUID versionId, String targetType, UUID targetId, String label, UUID fileId,
+            List<FeedbackRelatedMaterial> relatedMaterials, String text) implements Evidence { }
+
+    public record AnswerEvidence(UUID versionId, String targetType, UUID targetId, String label, UUID fileId,
+            List<FeedbackRelatedMaterial> relatedMaterials, List<QaFeedbackEvidence.Part> parts) implements Evidence { }
+
+    public record CitationEvidence(UUID versionId, String targetType, UUID targetId, String label, UUID fileId,
+            List<FeedbackRelatedMaterial> relatedMaterials, List<QaFeedbackEvidence.Locator> locators)
+            implements Evidence { }
+
     public record FeedbackEvidence(UUID versionId, String targetType, UUID targetId, String label, UUID fileId,
-            List<FeedbackRelatedMaterial> relatedMaterials) { }
+            List<FeedbackRelatedMaterial> relatedMaterials) implements Evidence { }
 
     public sealed interface FeedbackDetail
             permits StudentFeedbackDetail, HandlerFeedbackDetail, AdminFeedbackDetail { }
@@ -47,7 +63,7 @@ public final class FeedbackViews {
     public record HandlerFeedbackDetail(UUID feedbackId, String type, String stage, long revision, String targetType,
             FeedbackAssignee assignee, String transferReason, FeedbackConclusion conclusion,
             FeedbackEvidenceSummary evidenceSummary, UUID targetVersion, String description,
-            List<FeedbackDispute> disputes, boolean canDispute, List<FeedbackEvidence> evidence)
+            List<FeedbackDispute> disputes, boolean canDispute, List<Evidence> evidence)
             implements FeedbackDetail { }
 
     public record AdminFeedbackDetail(UUID feedbackId, String type, String stage, long revision, String targetType,
@@ -74,7 +90,7 @@ public final class FeedbackViews {
 
     static FeedbackListItem listItem(FeedbackEntity feedback) {
         return new FeedbackListItem(feedback.id(), feedback.type().wireValue(), feedback.stage().wireValue(),
-                feedback.revision(), FeedbackType.wire(feedback.targetType()), feedback.targetLabel(),
+                feedback.revision(), feedback.type().targetWireValue(), feedback.targetLabel(),
                 feedback.updatedAt(), feedback.handler());
     }
 
@@ -90,6 +106,9 @@ public final class FeedbackViews {
     }
 
     static FeedbackEvidenceSummary evidenceSummary(FeedbackEntity feedback, int relatedMaterialCount) {
+        if (feedback.type().isQa()) {
+            return new FeedbackEvidenceSummary(2L + feedback.qa.citationIds().size(), feedback.targetId());
+        }
         UUID versionId = feedback.targetContentId() != null ? feedback.targetContentId() : feedback.targetId();
         return new FeedbackEvidenceSummary(1L + relatedMaterialCount, versionId);
     }

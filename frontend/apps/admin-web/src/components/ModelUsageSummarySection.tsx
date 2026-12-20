@@ -1,4 +1,4 @@
-import type { ModelUsageFilters } from "../api";
+import type { ModelUsageFilters } from "../model-usage-api";
 import { useModelUsageSummary } from "../hooks/use-model-usage";
 import { apiStatusMessage } from "../messages";
 import { ModelUsageSummaryPanel } from "./ModelUsageSummary";

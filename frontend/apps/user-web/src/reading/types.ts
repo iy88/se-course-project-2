@@ -8,7 +8,11 @@ export type MarkdownDisplayProps<RenderResult = ReactNode> =
 export type MarkdownRenderer = ComponentType<MarkdownDisplayProps<ReactNode>>;
 
 /** Feedback targets available from teaching content: course/chapter/section and a section reference. */
+export type QaTarget =
+  | { targetType: "answer"; type: "answer_error"; targetId: string }
+  | { targetType: "citation"; type: "citation_issue"; targetId: string };
 export type FeedbackTarget =
+  | QaTarget
   | { targetType: "course"; type: "course_metadata"; targetId: string; contentId: string }
   | {
       targetType: "chapter";

@@ -64,7 +64,7 @@ test.describe("模型用量汇总与明细", () => {
     await expect(rerankRow.locator("td").nth(7)).toHaveText("0");
     await expect(rerankRow.locator("td").nth(8)).toHaveText("0");
     await expect(rerankRow.locator("td").nth(9)).toHaveText("0");
-    await expect(rerankRow.locator("td").nth(10)).toHaveText("1");
+    await expect(rerankRow.locator("td").nth(11)).toHaveText("1");
 
     const resultChart = page.locator('figure.model-comparison-chart[data-chart="results"]');
     const tokenChart = page.locator('figure.model-comparison-chart[data-chart="tokens"]');
@@ -140,6 +140,43 @@ test.describe("模型用量明细与筛选", () => {
     await expect(page.getByText(/共 26 条/)).toBeVisible();
     await expect(page.getByLabel("用途")).toHaveValue("");
     await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
+  });
+
+  test("按问答用途查看实际发送和缓存命中，零与未知分开", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    await page.setViewportSize({ width: 390, height: 850 });
+    const [first, second] = sharedModelCalls();
+    server.state.modelCalls.push(
+      { ...first, purpose: "QA_GENERATION", sent: true, cacheHitInputTokens: 0 },
+      {
+        ...second,
+        purpose: "QA_PLAN",
+        sent: null,
+        outcome: "UNKNOWN",
+        tokensIn: null,
+        tokensOut: null,
+        totalTokens: null,
+      },
+    );
+    server.signInAs("ADMIN");
+    await page.goto(USAGE_BASE);
+    const calls = page.getByRole("table", { name: "模型调用明细" });
+    for (const [purpose, label, cache, sent] of [
+      ["QA_GENERATION", "回答生成", "0", "已发送"],
+      ["QA_PLAN", "问答规划", "未知", "未确认"],
+    ]) {
+      await page.getByLabel("用途").selectOption(purpose);
+      await page.getByRole("button", { name: "查询" }).click();
+      await expect(calls.locator("tbody tr")).toHaveCount(1);
+      await expect(metric(page, "缓存命中 Token")).toHaveText(cache);
+      await rowByText(calls, label).getByRole("button", { name: "展开" }).click();
+      await expect(detailValue(calls, "缓存命中输入 Token")).toHaveText(cache);
+      await expect(detailValue(calls, "发送状态")).toHaveText(sent);
+      const detail = detailValue(calls, "发送状态");
+      const bounds = await detail.boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+    }
   });
 
   test("相同模型 ID 的不同供应商作为独立选项筛选并重置分页", checkSharedModelFilters);

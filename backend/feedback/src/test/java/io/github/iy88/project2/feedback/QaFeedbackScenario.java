@@ -1,0 +1,158 @@
+package io.github.iy88.project2.feedback;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.notification.ActiveAdministratorReader;
+import io.github.iy88.project2.notification.NotificationRegistration;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import org.springframework.context.ApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/** Test-only QA owner using the same PostgreSQL transaction and a separate session row. */
+final class QaFeedbackScenario implements QaFeedbackEvidence {
+    private final UUID question = UUID.randomUUID();
+    private final UUID answer = UUID.randomUUID();
+    private final UUID citation = UUID.randomUUID();
+    private final UUID material = UUID.randomUUID();
+    private final UUID version = UUID.randomUUID();
+    private final UUID file = UUID.randomUUID();
+    private final CountDownLatch locked = new CountDownLatch(1);
+    private final CountDownLatch release = new CountDownLatch(1);
+    private final JdbcTemplate jdbc;
+    private int reads;
+
+    QaFeedbackScenario(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+        jdbc.execute("CREATE TABLE test_session (deleted boolean NOT NULL)");
+        jdbc.update("INSERT INTO test_session VALUES (false)");
+        jdbc.execute("CREATE TABLE test_binding (feedback_id uuid PRIMARY KEY)");
+    }
+
+    @Override
+    public EvidenceBinding bindInTx(UUID feedbackId, UUID actorId, String targetType, UUID targetId) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT deleted FROM test_session FOR UPDATE", Boolean.class))) {
+            throw new FeedbackFailure(409, "FB-4412", "会话已删除。");
+        }
+        if (targetId.equals(citation)) {
+            locked.countDown();
+            try {
+                assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(failure);
+            }
+        }
+        jdbc.update("INSERT INTO test_binding VALUES (?)", feedbackId);
+        return new EvidenceBinding(targetId.toString(), question, answer, Set.of(citation), Set.of(material));
+    }
+
+    @Override
+    public ReadOnlyEvidence readFeedbackEvidence(UUID feedbackId, UUID viewer) {
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM test_binding WHERE feedback_id = ?", Integer.class,
+                feedbackId)).isOne();
+        reads++;
+        var part = new Part("p", "MATERIAL", "示例回答", List.of(citation));
+        var source = new Citation(citation, material, version, file, "示例资料", List.of(new Locator("p1", 1, 4)));
+        return new ReadOnlyEvidence(feedbackId, question, "示例问题", answer, List.of(part), List.of(source));
+    }
+
+    void exercise(ApplicationContext context, UUID student, UUID admin) throws Exception {
+        var submissions = context.getBean(FeedbackSubmissions.class);
+        var handling = context.getBean(FeedbackHandling.class);
+        var queries = context.getBean(FeedbackQueries.class);
+        var registration = context.getBean(NotificationRegistration.class);
+        var administrators = context.getBean(ActiveAdministratorReader.class);
+        reset(registration);
+        var request = new FeedbackCommands.SubmitFeedback("answer", answer, "answer_error", "答案错误", null, null, List.of());
+        var receipt = submissions.submit(student, AccessLevel.STUDENT, "answer", request);
+        verifyNoInteractions(registration);
+        UUID id = receipt.feedbackId();
+        assertThat(queries.detail(student, AccessLevel.STUDENT, id)).isInstanceOf(FeedbackViews.StudentFeedbackDetail.class);
+        assertThat(queries.detail(admin, AccessLevel.ADMIN, id)).isInstanceOf(FeedbackViews.AdminFeedbackDetail.class);
+        assertThat(reads).isZero();
+        var scope = context.getBean(FeedbackMaterialScope.class);
+        assertThat(scope.allowsMaterial(id, material)).isTrue();
+        assertThat(scope.allowsMaterial(id, UUID.randomUUID())).isFalse();
+        var takeover = handling.assign(admin, AccessLevel.ADMIN, id,
+                new FeedbackCommands.Assignment("take_over", "接手", receipt.revision(), null));
+        assertThatThrownBy(() -> handling.assign(admin, AccessLevel.ADMIN, id,
+                new FeedbackCommands.Assignment("reassign", "转派", takeover.revision(), student)))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure -> assertThat(failure.status()).isEqualTo(409));
+        when(administrators.listActiveAdministratorIds()).thenReturn(Set.of());
+        assertThatThrownBy(() -> queries.detail(admin, AccessLevel.ADMIN, id)).isInstanceOf(FeedbackFailure.class);
+        assertThat(reads).isZero();
+        when(administrators.listActiveAdministratorIds()).thenReturn(Set.of(admin));
+        var accepted = handling.accept(admin, AccessLevel.ADMIN, id, takeover.revision());
+        assertThatThrownBy(() -> queries.detail(admin, AccessLevel.TEACHER, id))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
+        var conclusion = new FeedbackCommands.Conclusion("已确认", "依据资料", true, accepted.revision());
+        doThrow(new IllegalStateException("registration unavailable")).when(registration).register(any());
+        assertThatThrownBy(() -> handling.conclude(admin, AccessLevel.ADMIN, id, conclusion))
+                .isInstanceOf(IllegalStateException.class);
+        reset(registration);
+        handling.conclude(admin, AccessLevel.ADMIN, id, conclusion);
+        assertThatThrownBy(() -> submissions.submit(student, AccessLevel.STUDENT, "other", request))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
+                    assertThat(failure.code()).isEqualTo("FB-4409");
+                    assertThat(failure.details().get("existingFeedbackId")).isEqualTo(id);
+                    assertThat(failure.details().get("existingStage")).isEqualTo("replied");
+                });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM test_binding", Integer.class)).isOne();
+        handling.dispute(student, AccessLevel.STUDENT, id, new FeedbackCommands.Dispute("复核"));
+        assertThat(queries.detail(admin, AccessLevel.ADMIN, id)).isInstanceOf(FeedbackViews.AdminFeedbackDetail.class);
+        assertThat(reads).isZero();
+        deletionRace(submissions, handling, queries, student, admin);
+        assertThat(submissions.submit(student, AccessLevel.STUDENT, "answer", request)).isEqualTo(receipt);
+    }
+
+    private void deletionRace(FeedbackSubmissions submissions, FeedbackHandling handling, FeedbackQueries queries,
+            UUID student, UUID admin) throws Exception {
+        var request = new FeedbackCommands.SubmitFeedback("citation", citation, "citation_issue", "引用有误", null, null, List.of());
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var submitted = threads.submit(() -> submissions.submit(student, AccessLevel.STUDENT, "citation", request));
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+            var deleted = threads.submit(() -> jdbc.update("UPDATE test_session SET deleted = true"));
+            try {
+                awaitBlockedDeletion();
+            } finally {
+                release.countDown();
+            }
+            var result = submitted.get(10, TimeUnit.SECONDS);
+            assertThat(deleted.get(10, TimeUnit.SECONDS)).isOne();
+            assertThatThrownBy(() -> submissions.submit(student, AccessLevel.STUDENT, "late", request))
+                    .isInstanceOfSatisfying(FeedbackFailure.class, failure -> assertThat(failure.code()).isEqualTo("FB-4412"));
+            handling.assign(admin, AccessLevel.ADMIN, result.feedbackId(),
+                    new FeedbackCommands.Assignment("take_over", "接手", result.revision(), null));
+            var detail = (FeedbackViews.HandlerFeedbackDetail) queries.detail(admin, AccessLevel.ADMIN, result.feedbackId());
+            assertThat(detail.evidence()).extracting(FeedbackViews.Evidence::versionId)
+                    .containsExactly(question, answer, version);
+        }
+    }
+
+    private void awaitBlockedDeletion() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            Integer blocked = jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                    + " AND query LIKE 'UPDATE test_session%' AND cardinality(pg_blocking_pids(pid)) > 0", Integer.class);
+            if (Integer.valueOf(1).equals(blocked)) {
+                return;
+            }
+            TimeUnit.MILLISECONDS.sleep(20);
+        }
+        throw new AssertionError("Expected deletion to wait for the binding transaction");
+    }
+}

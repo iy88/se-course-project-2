@@ -19,6 +19,7 @@ import {
 } from "../labels";
 import { apiErrorMessage, isConflict } from "../messages";
 
+import { QuotaDetail } from "../features/quota/Usage";
 function row(label: string, value: string) {
   return (
     <div className="detail-row">
@@ -121,6 +122,7 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
         </Link>
       </div>
       <AccountFacts account={value} />
+      <QuotaDetail accountId={accountId} key={accountId} />
       {needsRefresh ? (
         <div className="notice notice-error" role="alert">
           <button type="button" className="link-button" onClick={() => void account.refetch()}>

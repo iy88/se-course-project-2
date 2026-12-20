@@ -1,6 +1,13 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { api, isUuid, type ObjectStatisticsQuery, type StatisticsPeriod } from "../api";
+import {
+  api,
+  isUuid,
+  type LearningStatistics,
+  type LearningDailyBucket,
+  type ObjectStatisticsQuery,
+  type StatisticsPeriod,
+} from "../api";
 import { protectedQueryKey } from "../identity";
 import type { CatalogCourse, CatalogMaterial } from "../statistics-object-selection";
 
@@ -120,10 +127,14 @@ export function useMaterialDetail(materialId: string | undefined) {
   });
 }
 
+type QuestionCount = { newQuestionCount?: number };
+type LearningSummary = Omit<LearningStatistics, "daily"> &
+  QuestionCount & { daily: (LearningDailyBucket & QuestionCount)[] };
+
 export function useLearningStatistics(period: StatisticsPeriod, requestRevision: number) {
   return useQuery({
     queryKey: learningStatisticsQueryKey(period, requestRevision),
-    queryFn: () => api.adminStatistics.learning(period),
+    queryFn: () => api.request<LearningSummary>("/admin/statistics", { query: { period } }),
     retry: false,
   });
 }

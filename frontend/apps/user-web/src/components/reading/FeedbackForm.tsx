@@ -1,4 +1,5 @@
-import { useId, useState, type FormEvent } from "react";
+import { ApiError } from "@project2/api-client";
+import { useRef, useId, useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { feedbackErrorMessage } from "../../messages";
 import {
@@ -14,11 +15,15 @@ const MAX_DESCRIPTION = 2000;
 type Props = {
   target: FeedbackTarget;
   title: string;
+  onSubmitted?: (feedbackId: string) => void;
   onDismiss: () => void;
 };
 
 function requestBody(target: FeedbackTarget, description: string): FeedbackSubmitRequest {
   switch (target.targetType) {
+    case "answer":
+    case "citation":
+      return { ...target, description };
     case "course":
       return {
         targetType: "course",
@@ -60,10 +65,11 @@ function requestBody(target: FeedbackTarget, description: string): FeedbackSubmi
  * Shared FB-01 correction form for course/chapter/section/material targets. The idempotency key is
  * created when the form opens and reused by a retry, so a retried submit returns the same receipt.
  */
-export function FeedbackForm({ target, title, onDismiss }: Props) {
+export function FeedbackForm({ target, title, onDismiss, onSubmitted }: Props) {
   const titleId = useId();
   const counterId = useId();
-  const [idempotencyKey] = useState(() => crypto.randomUUID());
+  const retry = useRef<{ description: string; key: string } | null>(null);
+  const [existing, setExisting] = useState<string>();
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,37 +86,37 @@ export function FeedbackForm({ target, title, onDismiss }: Props) {
     setSubmitting(true);
     setError(null);
     try {
-      setResult(await submitFeedback(requestBody(target, description.trim()), idempotencyKey));
+      const text = description.trim();
+      if (retry.current?.description !== text)
+        retry.current = { description: text, key: crypto.randomUUID() };
+      const response = await submitFeedback(requestBody(target, text), retry.current.key);
+      setResult(response);
+      if (event.target instanceof HTMLFormElement && event.target.isConnected)
+        onSubmitted?.(response.feedbackId);
     } catch (failure) {
+      if (
+        failure instanceof ApiError &&
+        ["FEEDBACK_ALREADY_SUBMITTED", "FB-4409"].includes(failure.code) &&
+        typeof failure.details?.existingFeedbackId === "string"
+      ) {
+        setExisting(failure.details.existingFeedbackId);
+        return;
+      }
       setError(feedbackErrorMessage(failure));
     } finally {
       setSubmitting(false);
     }
   }
 
-  if (result) {
+  if (existing || result)
     return (
-      <section className="feedback-panel" aria-labelledby={titleId}>
-        <h3 id={titleId}>{title}</h3>
-        <p className="feedback-result" role="status">
-          已提交，反馈编号 {result.feedbackId}。可在我的反馈中查看。
-        </p>
-        <div className="actions">
-          <Link
-            to="/feedback/$feedbackId"
-            params={{ feedbackId: result.feedbackId }}
-            className="button button-sm"
-          >
-            查看反馈详情
-          </Link>
-          <button type="button" className="button button-secondary button-sm" onClick={onDismiss}>
-            关闭
-          </button>
-        </div>
-      </section>
+      <FeedbackReceipt
+        feedbackId={existing ?? result?.feedbackId ?? ""}
+        duplicate={Boolean(existing)}
+        title={title}
+        onDismiss={onDismiss}
+      />
     );
-  }
-
   return (
     <section className="feedback-panel" aria-labelledby={titleId}>
       <h3 id={titleId}>{title}</h3>
@@ -122,6 +128,7 @@ export function FeedbackForm({ target, title, onDismiss }: Props) {
           <label htmlFor={`${titleId}-description`}>反馈说明</label>
           <textarea
             id={`${titleId}-description`}
+            disabled={submitting}
             value={description}
             rows={5}
             aria-describedby={counterId}
@@ -154,6 +161,38 @@ export function FeedbackForm({ target, title, onDismiss }: Props) {
           </button>
         </div>
       </form>
+    </section>
+  );
+}
+
+function FeedbackReceipt({
+  feedbackId,
+  duplicate,
+  title,
+  onDismiss,
+}: {
+  feedbackId: string;
+  duplicate: boolean;
+  title: string;
+  onDismiss: () => void;
+}) {
+  const titleId = useId();
+  return (
+    <section className="feedback-panel" aria-labelledby={titleId}>
+      <h3 id={titleId}>{title}</h3>
+      <p className="feedback-result" role="status">
+        {duplicate
+          ? "已提交过这条反馈。如对回复有异议，可在原反馈中提出。"
+          : `已提交，反馈编号 ${feedbackId}。可在我的反馈中查看。`}
+      </p>
+      <div className="actions">
+        <Link to="/feedback/$feedbackId" params={{ feedbackId }} className="button button-sm">
+          {duplicate ? "查看原反馈" : "查看反馈详情"}
+        </Link>
+        <button type="button" className="button button-secondary button-sm" onClick={onDismiss}>
+          关闭
+        </button>
+      </div>
     </section>
   );
 }

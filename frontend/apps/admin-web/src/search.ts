@@ -6,11 +6,19 @@ type TeacherQualificationStatus = components["schemas"]["TeacherQualificationSta
 type ApplicationStatus = components["schemas"]["TeacherApplicationStatus"];
 type TeacherInvitationStatus = components["schemas"]["TeacherInvitationStatus"];
 
+import { quotaStates, type QuotaState } from "./features/quota/api";
+
 export const accountSorts = [
   "createdAt,desc",
   "createdAt,asc",
   "displayName,asc",
   "displayName,desc",
+  "lastActivityAt,asc",
+  "lastActivityAt,desc",
+  "sevenDayUsed,asc",
+  "sevenDayUsed,desc",
+  "fiveHourUsed,asc",
+  "fiveHourUsed,desc",
 ] as const;
 export const applicationSorts = ["submittedAt,asc", "submittedAt,desc"] as const;
 export const pageSizes = [10, 20, 50] as const;
@@ -23,6 +31,8 @@ export type AccountSearch = {
   role?: AccountRole;
   teacherQualificationStatus?: TeacherQualificationStatus;
   accountStatus?: AccountStatus;
+  quotaState?: QuotaState;
+  hasActiveQuotaWindow?: "true" | "false";
 };
 
 export type ApplicationSearch = {
@@ -86,12 +96,14 @@ function text(value: unknown): string | undefined {
 export function parseAccountSearch(search: Record<string, unknown>): AccountSearch {
   return {
     page: positiveInteger(search.page, 1),
-    size: pageSize(search.size),
+    size: Number(search.size) === 100 ? 100 : pageSize(search.size),
     sort: oneOf(search.sort, accountSorts),
     query: text(search.query),
     role: oneOf(search.role, roles),
     teacherQualificationStatus: oneOf(search.teacherQualificationStatus, qualificationStatuses),
     accountStatus: oneOf(search.accountStatus, accountStatuses),
+    quotaState: oneOf(search.quotaState, quotaStates),
+    hasActiveQuotaWindow: oneOf(String(search.hasActiveQuotaWindow), ["true", "false"] as const),
   };
 }
 

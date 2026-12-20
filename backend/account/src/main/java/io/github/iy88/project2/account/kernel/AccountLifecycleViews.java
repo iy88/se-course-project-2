@@ -5,6 +5,7 @@ import io.github.iy88.project2.account.kernel.AccountSessionIdentity.Role;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.TeacherQualificationStatus;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -20,7 +21,29 @@ public final class AccountLifecycleViews {
 
     public record AdminAccount(UUID accountId, String email, String displayName, Role role,
             TeacherQualificationStatus teacherQualificationStatus, AccountStatus accountStatus,
-            String accessLevel, boolean hasAvatar, long revision, Instant createdAt, Instant updatedAt) {}
+            String accessLevel, boolean hasAvatar, long revision, Instant createdAt, Instant updatedAt,
+            @JsonInclude(JsonInclude.Include.NON_NULL) QuotaSummary quotaSummary) {
+        public AdminAccount(UUID accountId, String email, String displayName, Role role,
+                TeacherQualificationStatus teacherQualificationStatus, AccountStatus accountStatus,
+                String accessLevel, boolean hasAvatar, long revision, Instant createdAt, Instant updatedAt) {
+            this(accountId, email, displayName, role, teacherQualificationStatus, accountStatus, accessLevel,
+                    hasAvatar, revision, createdAt, updatedAt, null);
+        }
+    }
+
+    public enum QuotaState {
+        UNSTARTED, ACTIVE, FIVE_HOUR_EXHAUSTED, SEVEN_DAY_EXHAUSTED, BOTH_EXHAUSTED, DEBT, EXEMPT
+    }
+
+    public record QuotaSummary(String quotaMode, QuotaState quotaState, AdminWindow sevenDay,
+            AdminWindow fiveHour, Instant lastActivityAt) {}
+
+    public record AdminWindow(BigDecimal limit, BigDecimal settledCost, BigDecimal reservedCost,
+            BigDecimal remainingCost, Instant windowStartedAt, Instant windowEndsAt, String quotaWindowState) {
+        public BigDecimal debt() {
+            return settledCost.subtract(limit).max(BigDecimal.ZERO);
+        }
+    }
 
     public record Profile(UUID accountId, String displayName, String email, Instant emailVerifiedAt,
             boolean hasAvatar, long revision) {}

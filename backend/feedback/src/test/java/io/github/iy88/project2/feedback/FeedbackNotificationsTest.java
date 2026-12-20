@@ -50,7 +50,7 @@ class FeedbackNotificationsTest {
         when(targets.actor(any(), any())).thenReturn(
                 new FeedbackViews.FeedbackAssignee(SUBMITTER, "学生", "student"));
         when(repo.findByBusinessKey(any(), any(), any())).thenReturn(Optional.empty());
-        FeedbackSubmissionWriter writer = new FeedbackSubmissionWriter(repo, targets, registration, admins);
+        FeedbackSubmissionWriter writer = new FeedbackSubmissionWriter(repo, targets, registration, admins, java.util.Optional.empty());
         FeedbackDraft draft = new FeedbackDraft(FeedbackType.MATERIAL_CONTENT, MATERIAL, "内容不一致",
                 COURSE, CONTENT);
 
@@ -71,7 +71,7 @@ class FeedbackNotificationsTest {
         when(targets.maintainer(evidence)).thenReturn(
                 new FeedbackViews.FeedbackAssignee(MAINTAINER, "教师", "teacher"));
         NotificationRegistration normalRegistration = mock(NotificationRegistration.class);
-        FeedbackSubmissionWriter normal = new FeedbackSubmissionWriter(repo, targets, normalRegistration, admins);
+        FeedbackSubmissionWriter normal = new FeedbackSubmissionWriter(repo, targets, normalRegistration, admins, java.util.Optional.empty());
         when(repo.findByBusinessKey(any(), any(), any())).thenReturn(Optional.empty());
         normal.create(SUBMITTER, AccessLevel.STUDENT, "key-2", "hash2", draft, evidence, "fingerprint2",
                 List.of());
@@ -99,7 +99,7 @@ class FeedbackNotificationsTest {
         when(targets.actor(any(), any())).thenReturn(
                 new FeedbackViews.FeedbackAssignee(SUBMITTER, "学生", "student"));
         when(repo.findByBusinessKey(any(), any(), any())).thenReturn(Optional.empty());
-        FeedbackSubmissionWriter writer = new FeedbackSubmissionWriter(repo, targets, registration, admins);
+        FeedbackSubmissionWriter writer = new FeedbackSubmissionWriter(repo, targets, registration, admins, java.util.Optional.empty());
         writer.create(SUBMITTER, AccessLevel.STUDENT, "key", "hash",
                 new FeedbackDraft(FeedbackType.MATERIAL_CONTENT, MATERIAL, "说明", COURSE, CONTENT),
                 evidence, "fingerprint", List.of());
@@ -190,7 +190,7 @@ class FeedbackNotificationsTest {
 
     private static FeedbackEntity feedback(FeedbackViews.FeedbackAssignee assignee) {
         return FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
+                new SubmissionDetails(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
                         "内容不一致", Instant.now()),
                 assignee, null, FeedbackDigests.sha256("v1"), "submit-key", FeedbackDigests.sha256("payload"));
     }

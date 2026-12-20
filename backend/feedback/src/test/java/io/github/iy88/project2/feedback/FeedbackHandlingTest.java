@@ -48,7 +48,7 @@ class FeedbackHandlingTest {
         when(actors.find(MAINTAINER)).thenReturn(Optional.of(
                 new FeedbackActors.Actor(MAINTAINER, "李老师", "teacher")));
         feedback = FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
+                new SubmissionDetails(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
                         "本节示例与课程表述不一致", Instant.now()),
                 new FeedbackViews.FeedbackAssignee(MAINTAINER, "李老师", "teacher"), null,
                 FeedbackDigests.sha256("v1"), "submit-key-1", FeedbackDigests.sha256("payload"));

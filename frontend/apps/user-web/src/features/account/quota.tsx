@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import type { components } from "@project2/api-client";
 import { NavigationIcon } from "@project2/ui/shell";
 import { useId } from "react";
@@ -54,8 +54,13 @@ function validDate(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function AccountQuotaPanel({ identity }: { identity: Identity }) {
-  const query = useQuery({
+export function invalidateQuota(client: QueryClient, identity: Identity) {
+  return client.invalidateQueries({ queryKey: protectedQueryKey(identity, "llm-quota") });
+}
+export function useMyQuota(identity: Identity) {
+  return useQuery({
+    enabled: identity.accessLevel !== "ADMIN",
+    refetchOnWindowFocus: true,
     queryKey: protectedQueryKey(identity, "llm-quota"),
     queryFn: async () => {
       const view = await api.account.llmQuota();
@@ -68,7 +73,54 @@ export function AccountQuotaPanel({ identity }: { identity: Identity }) {
     gcTime: 0,
     retry: false,
   });
-
+}
+type IndicatorProps = {
+  view: QuotaView | null;
+  admin?: boolean;
+  loading?: boolean;
+  failed?: boolean;
+  onRefresh?: () => void;
+};
+export function QuotaIndicator({ view, admin, loading, failed, onRefresh }: IndicatorProps) {
+  if (admin) return <p>管理员额度豁免</p>;
+  if (!view && loading) return <p role="status">正在加载额度…</p>;
+  if (failed || !view)
+    return (
+      <div role="alert">
+        额度暂不可用。
+        {onRefresh ? (
+          <button type="button" className="link-button" disabled={loading} onClick={onRefresh}>
+            重试
+          </button>
+        ) : null}
+      </div>
+    );
+  return (
+    <aside aria-label="剩余额度" className="quota-panel" aria-busy={loading}>
+      {onRefresh ? (
+        <button className="link-button" type="button" disabled={loading} onClick={onRefresh}>
+          刷新额度
+        </button>
+      ) : null}
+      <QuotaWindows view={view} />
+    </aside>
+  );
+}
+export function SidebarQuota({ identity }: { identity: Identity }) {
+  const query = useMyQuota(identity);
+  return (
+    <QuotaIndicator
+      view={query.data ?? null}
+      admin={identity.accessLevel === "ADMIN"}
+      loading={query.isFetching}
+      failed={query.isError}
+      onRefresh={() => void query.refetch()}
+    />
+  );
+}
+export function AccountQuotaPanel({ identity }: { identity: Identity }) {
+  const query = useMyQuota(identity);
+  if (identity.accessLevel === "ADMIN") return <p>管理员额度豁免</p>;
   return (
     <section
       id="model-quota"
@@ -214,7 +266,7 @@ function QuotaWindowCard({ label, window }: { label: string; window?: QuotaWindo
       </dl>
       {state === "UNSTARTED" ? (
         <p className="muted account-note">
-          当前没有进行中的窗口；首次成功调用模型后开始计时，已到期的窗口也会在下次调用时重新开始。
+          首次获得模型调用授权时开始计时。窗口到期后，下次获得授权时重新计时。
         </p>
       ) : null}
       {state === "EXHAUSTED" && resetAt ? (
