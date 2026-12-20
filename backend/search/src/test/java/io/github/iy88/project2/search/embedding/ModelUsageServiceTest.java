@@ -45,7 +45,7 @@ class ModelUsageServiceTest {
     void recoveryWithoutDispatchEvidenceDoesNotCountAsSentInDetails() {
         var recovered = new ModelCall(UUID.randomUUID(), "provider", "model-a", ModelUsagePort.Operation.EMBEDDING,
                 ModelUsagePort.Purpose.SEARCH_QUERY, FROM, ModelUsagePort.Outcome.UNKNOWN, null, 1, 3,
-                null, null, null, null, "EMBEDDING_RECOVERY_UNKNOWN", null);
+                null, null, null, null, "EMBEDDING_RECOVERY_UNKNOWN", null, null, null, null, null, null);
         var service = new ModelUsageService(new MemoryRepository(List.of(recovered)));
         var attempt = service.read(filter(null), 1, 10).items().getFirst();
         assertThat(attempt.sentAt()).isNull();
