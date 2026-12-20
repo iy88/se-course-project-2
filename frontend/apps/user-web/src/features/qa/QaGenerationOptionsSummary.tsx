@@ -19,7 +19,6 @@ export function QaGenerationOptionsSummary({
     <div className="qa-generation-summary" aria-label="本条回答的生成选项">
       <span>查询改写：{summary.queryRewriteLabel}</span>
       <span>思考档位：{summary.effectiveThinkingLabel}</span>
-      <span>选项版本：{summary.version}</span>
       {summary.differsFromRequested ? (
         <span className="qa-generation-summary-warning">
           请求配置与实际生效不同（请求：查询改写
