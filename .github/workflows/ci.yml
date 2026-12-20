@@ -150,6 +150,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - name: Test development supervisor and API failover
+        run: node --test ../scripts/dev/tests/*.test.mjs
       - run: pnpm run lint
       - run: pnpm run format:check
       - run: pnpm run check:contracts

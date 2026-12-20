@@ -37,7 +37,6 @@ import io.github.iy88.project2.notification.NotificationViews;
 import io.github.iy88.project2.postgresql.JpaConsumerReceiptStore;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
-import io.github.iy88.project2.postgresql.PostgresNotificationListener;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.postgresql.SpringTransactionRunner;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
@@ -561,20 +560,19 @@ class NotificationRabbitDeliveryIT {
                 publishConnection.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
                 publishConnection.setPublisherReturns(true);
                 var consumeConnection = new CachingConnectionFactory(client);
-                var messaging = new NotificationMessaging(context.getBean(OutboxStore.class),
-                        context.getBean(RuntimeStateStore.class), context.getBean(ConsumerReceiptStore.class),
-                        context.getBean(TransactionRunner.class), inbox, context.getBean(Clock.class),
-                        publishConnection, consumeConnection, Duration.ofSeconds(5),
-                        new NotificationMessaging.Limits(20, 1, 1), source);
-                try {
+                var outbox = context.getBean(OutboxStore.class);
+                var runtime = context.getBean(RuntimeStateStore.class);
+                var clock = context.getBean(Clock.class);
+                var messaging = new NotificationMessaging(runtime, context.getBean(ConsumerReceiptStore.class),
+                        context.getBean(TransactionRunner.class), inbox, clock, consumeConnection,
+                        new NotificationMessaging.Limits(1, 1));
+                try (var publisher = new NotificationTestPublisher(source, publishConnection, outbox, runtime, clock)) {
+                    publisher.start();
                     messaging.start();
-                    PostgresNotificationListener listener = listenerOf(messaging);
-                    assertThat(listener.awaitReady(Duration.ofSeconds(5)))
-                            .as("LISTEN connection did not become ready")
-                            .isTrue();
                     scenario.run(new MessagingSession(channel, probe, jdbc, context, publishConnection));
                 } finally {
                     messaging.close();
+                    publishConnection.destroy();
                 }
             }
         }
@@ -918,16 +916,6 @@ class NotificationRabbitDeliveryIT {
                                 + "|publication[.].*)|feedback[.]web[.].*)")
             })
     static class BusinessItConfiguration {
-    }
-
-    private static PostgresNotificationListener listenerOf(NotificationMessaging messaging) {
-        try {
-            var field = NotificationMessaging.class.getDeclaredField("listener");
-            field.setAccessible(true);
-            return (PostgresNotificationListener) field.get(messaging);
-        } catch (ReflectiveOperationException failure) {
-            throw new IllegalStateException(failure);
-        }
     }
 
     private static void declareQueue(Channel channel, String queue, String routingKey) throws IOException {

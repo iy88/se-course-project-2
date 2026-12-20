@@ -11,9 +11,6 @@ import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
-import io.github.iy88.project2.core.async.outbox.OutboxPublishLauncher;
-import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
-import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
@@ -21,109 +18,75 @@ import io.github.iy88.project2.course.CourseFailure;
 import io.github.iy88.project2.course.CourseMaintenanceService;
 import io.github.iy88.project2.feedback.FeedbackFailure;
 import io.github.iy88.project2.feedback.FeedbackHandling;
-import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
-import io.github.iy88.project2.postgresql.PostgresNotificationListener;
-import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
-import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.scheduling.annotation.Scheduled;
 
 /**
- * Publishes the two identity.changed routes and runs independent course/feedback consumers.
+ * Runs the independent course and feedback consumers for identity.changed routes on the worker role.
  * Each object and the root confirmation commit in their own PostgreSQL transactions.
  */
 public final class IdentityChangeMessaging implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(IdentityChangeMessaging.class);
 
-    public record Limits(int publishBatch, int courseConcurrency, int coursePrefetch,
-            int feedbackConcurrency, int feedbackPrefetch) {
+    public record Limits(int courseConcurrency, int coursePrefetch, int feedbackConcurrency, int feedbackPrefetch) {
         public Limits {
-            if (publishBatch < 1 || publishBatch > 1000 || courseConcurrency < 1 || coursePrefetch < 1
-                    || feedbackConcurrency < 1 || feedbackPrefetch < 1) {
+            if (courseConcurrency < 1 || coursePrefetch < 1 || feedbackConcurrency < 1 || feedbackPrefetch < 1) {
                 throw new IllegalArgumentException("Identity change messaging limits must be valid.");
             }
         }
 
         public static Limits defaults() {
-            return new Limits(20, 1, 1, 1, 1);
+            return new Limits(1, 1, 1, 1);
         }
     }
 
+    private final RuntimeStateStore runtime;
     private final ConsumerReceiptStore receipts;
     private final TransactionRunner transactions;
     private final AccountIdentityChangeService changes;
     private final CourseMaintenanceService courseMaintenance;
     private final FeedbackHandling feedbackHandling;
     private final Clock clock;
-    private final CachingConnectionFactory publishConnection;
     private final CachingConnectionFactory consumeConnection;
-    private final OutboxPublishLauncher launcher;
-    private final PostgresNotificationListener listener;
     private final RabbitPushConsumer pushConsumer;
+    private final Limits limits;
     private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
     private SimpleMessageListenerContainer courseContainer;
     private SimpleMessageListenerContainer feedbackContainer;
 
-    public IdentityChangeMessaging(OutboxStore outbox, RuntimeStateStore runtime, ConsumerReceiptStore receipts,
+    public IdentityChangeMessaging(RuntimeStateStore runtime, ConsumerReceiptStore receipts,
             TransactionRunner transactions, AccountIdentityChangeService changes,
             CourseMaintenanceService courseMaintenance, FeedbackHandling feedbackHandling, Clock clock,
-            CachingConnectionFactory publishConnection, CachingConnectionFactory consumeConnection,
-            Duration confirmTimeout, Limits limits, DataSource dataSource) {
+            CachingConnectionFactory consumeConnection, Limits limits) {
+        this.runtime = runtime;
         this.receipts = receipts;
         this.transactions = transactions;
         this.changes = changes;
-        this.runtime = runtime;
         this.courseMaintenance = courseMaintenance;
         this.feedbackHandling = feedbackHandling;
         this.clock = clock;
-        this.publishConnection = publishConnection;
         this.consumeConnection = consumeConnection;
-        OutboxPublisher publisher = new OutboxPublisher(outbox,
-                new OutboxRabbitTransport(new RabbitPublisher(publishConnection), confirmTimeout), codec);
-        this.launcher = new OutboxPublishLauncher(outbox, publisher, runtime, clock,
-                IdentityChangeContract.ROUTES, limits.publishBatch());
-        this.listener = new PostgresNotificationListener(dataSource,
-                Map.of(PostgresNotificationChannels.OUTBOX, launcher::signalChanged),
-                launcher::signalChanged);
-        this.pushConsumer = new RabbitPushConsumer(consumeConnection);
         this.limits = limits;
+        this.pushConsumer = new RabbitPushConsumer(consumeConnection);
     }
-
-    private final Limits limits;
 
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
         startConsumers();
-        launcher.start();
-        listener.start();
-        launcher.recoverNow();
-    }
-
-    @Scheduled(fixedDelayString = "${IDENTITY_CHANGE_MQ_PUBLISH_SCAN_INTERVAL_MS:3000}")
-    public void publishDue() {
-        launcher.recoverNow();
-    }
-
-    public void publishImmediately() {
-        launcher.recoverNow();
     }
 
     public synchronized void startConsumer() {
@@ -306,8 +269,6 @@ public final class IdentityChangeMessaging implements AutoCloseable {
         return runtime.current();
     }
 
-    private final RuntimeStateStore runtime;
-
     private MessageEnvelope decode(ReceivedMessage message) {
         MessageEnvelope envelope;
         try {
@@ -331,8 +292,6 @@ public final class IdentityChangeMessaging implements AutoCloseable {
 
     @Override
     public synchronized void close() {
-        listener.close();
-        launcher.close();
         if (courseContainer != null) {
             courseContainer.stop();
             courseContainer.destroy();
@@ -343,11 +302,7 @@ public final class IdentityChangeMessaging implements AutoCloseable {
             feedbackContainer.destroy();
             feedbackContainer = null;
         }
-        try {
-            consumeConnection.destroy();
-        } finally {
-            publishConnection.destroy();
-        }
+        consumeConnection.destroy();
     }
 
     private record BeginOutcome(DeliveryDisposition disposition, IdentityChangeView view,

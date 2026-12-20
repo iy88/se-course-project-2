@@ -23,7 +23,6 @@ import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
-import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
@@ -33,7 +32,6 @@ import io.github.iy88.project2.feedback.FeedbackHandling;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -44,7 +42,6 @@ import java.util.function.Supplier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import javax.sql.DataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -57,7 +54,6 @@ class IdentityChangeMessagingTest {
     private static final UUID COURSE_A = UUID.fromString("00000000-0000-4000-8000-000000000001");
     private static final UUID COURSE_B = UUID.fromString("00000000-0000-4000-8000-000000000002");
 
-    private final OutboxStore outbox = mock(OutboxStore.class);
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final ConsumerReceiptStore receipts = mock(ConsumerReceiptStore.class);
     private final AccountIdentityChangeService changes = mock(AccountIdentityChangeService.class);
@@ -65,7 +61,7 @@ class IdentityChangeMessagingTest {
     private final FeedbackHandling feedback = mock(FeedbackHandling.class);
     private final AtomicInteger transactions = new AtomicInteger();
     private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
-    private final IdentityChangeMessaging messaging = new IdentityChangeMessaging(outbox, runtime, receipts,
+    private final IdentityChangeMessaging messaging = new IdentityChangeMessaging(runtime, receipts,
             new TransactionRunner() {
                 @Override
                 public <T> T inTransaction(Supplier<T> work) {
@@ -73,8 +69,7 @@ class IdentityChangeMessagingTest {
                     return work.get();
                 }
             }, changes, courses, feedback, Clock.fixed(NOW, ZoneOffset.UTC), mock(CachingConnectionFactory.class),
-            mock(CachingConnectionFactory.class), Duration.ofSeconds(3), IdentityChangeMessaging.Limits.defaults(),
-            mock(DataSource.class));
+            IdentityChangeMessaging.Limits.defaults());
 
     @BeforeEach
     void setUp() {
@@ -213,11 +208,10 @@ class IdentityChangeMessagingTest {
     @Test
     void messagingConfigurationRequiresRabbitBrokerConfiguration() {
         var config = new IdentityChangeMessagingConfiguration();
-        assertThatThrownBy(() -> config.identityChangeMessaging(mock(OutboxStore.class),
-                mock(RuntimeStateStore.class), mock(ConsumerReceiptStore.class),
+        assertThatThrownBy(() -> config.identityChangeMessaging(mock(RuntimeStateStore.class),
+                mock(ConsumerReceiptStore.class),
                 mock(PlatformTransactionManager.class), mock(AccountIdentityChangeService.class),
-                mock(CourseMaintenanceService.class), mock(FeedbackHandling.class), new MockEnvironment(),
-                mock(DataSource.class)))
+                mock(CourseMaintenanceService.class), mock(FeedbackHandling.class), new MockEnvironment()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("RABBITMQ_HOST");
     }

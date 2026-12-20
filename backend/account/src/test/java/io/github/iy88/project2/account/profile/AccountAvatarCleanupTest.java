@@ -8,11 +8,11 @@ import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -39,39 +39,21 @@ class AccountAvatarCleanupTest {
     private final AccountAvatarCleanup cleanup = new AccountAvatarCleanup(rows, accounts, tasks, runtime, storage);
 
     @Test
-    void scanDeletesDueObjectsAndDefersFailuresAndFencedRuns() {
-        openGate();
+    void scheduledMaintenanceOnlyRequeuesDueCleanupTasks() {
         String key = AvatarObjectKeys.processed(UUID.randomUUID());
         var entry = new AccountAvatarCleanupEntity(key, Instant.now().minusSeconds(60));
         when(rows.nextDue(any(Instant.class))).thenReturn(Optional.of(entry));
+        when(tasks.openEpoch()).thenReturn(Optional.of(EPOCH));
         cleanup.cleanupOne();
-        verify(storage).delete(key);
-        verify(rows).remove(entry);
+        verify(tasks).recover(eq(entry), eq(EPOCH), any());
+        verify(rows, never()).remove(entry);
+        verifyNoInteractions(accounts, storage);
 
-        UUID currentAvatar = UUID.randomUUID();
-        var current = new AccountAvatarCleanupEntity(AvatarObjectKeys.processed(currentAvatar),
-                Instant.now().minusSeconds(60));
-        when(accounts.avatarObjectInUse(currentAvatar)).thenReturn(true);
-        when(rows.nextDue(any(Instant.class))).thenReturn(Optional.of(current));
+        when(tasks.openEpoch()).thenReturn(Optional.empty());
+        clearInvocations(tasks);
         cleanup.cleanupOne();
-        verify(storage, never()).delete(current.objectKey());
-        verify(rows, never()).remove(current);
-        assertThat(current.attempts()).isEqualTo(1);
-
-        var failed = new AccountAvatarCleanupEntity(AvatarObjectKeys.staging(UUID.randomUUID()),
-                Instant.now().minusSeconds(60));
-        doThrow(AccountLifecycleFailure.unavailable()).when(storage).delete(failed.objectKey());
-        when(rows.nextDue(any(Instant.class))).thenReturn(Optional.of(failed));
-        cleanup.cleanupOne();
-        assertThat(failed.attempts()).isEqualTo(1);
-        assertThat(failed.availableAt()).isAfter(Instant.now().plusSeconds(30));
-        verify(rows, never()).remove(failed);
-
-        when(runtime.lockCurrent()).thenReturn(Optional.empty());
-        cleanup.cleanupOne();
-        verify(storage, times(1)).delete(key);
-        verify(storage, times(1)).delete(failed.objectKey());
-        assertThat(failed.attempts()).isEqualTo(1);
+        verifyNoInteractions(accounts, storage);
+        verify(tasks, never()).schedule(any(), anyString(), anyInt(), any());
     }
 
     @Test
@@ -125,7 +107,7 @@ class AccountAvatarCleanupTest {
         verifyNoInteractions(accounts);
         assertThat(entry.attempts()).isEqualTo(1);
         assertThat(entry.availableAt()).isAfter(Instant.now().plusSeconds(30));
-        verify(tasks).schedule(eq(entry.id()), eq(key), eq(2), eq(entry.availableAt()));
+        verify(tasks).retry(entry, EPOCH);
 
         var repeated = new AccountAvatarCleanupEntity(AvatarObjectKeys.processed(UUID.randomUUID()),
                 Instant.now().minusSeconds(60));
@@ -154,7 +136,7 @@ class AccountAvatarCleanupTest {
 
         verify(storage, never()).delete(anyString());
         verify(rows, never()).remove(entry);
-        verifyNoInteractions(tasks);
+        verify(tasks).retry(entry, EPOCH);
         assertThat(entry.attempts()).isEqualTo(1);
     }
 

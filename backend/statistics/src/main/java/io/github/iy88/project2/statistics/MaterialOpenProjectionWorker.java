@@ -5,6 +5,7 @@ import java.util.concurrent.Executor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
@@ -14,7 +15,8 @@ import org.springframework.stereotype.Component;
  * progress after failures, restarts, or rejected wakes.
  */
 @Component
-class MaterialOpenProjectionWorker {
+@ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
+public class MaterialOpenProjectionWorker {
     static final int MAX_BATCHES_PER_RUN = 10;
     private static final Logger LOGGER = LoggerFactory.getLogger(MaterialOpenProjectionWorker.class);
 
@@ -24,13 +26,13 @@ class MaterialOpenProjectionWorker {
     private boolean active;
     private boolean wakePending;
 
-    MaterialOpenProjectionWorker(MaterialOpenProjector projector,
+    public MaterialOpenProjectionWorker(MaterialOpenProjector projector,
             @Qualifier(MaterialOpenProjectionConfiguration.EXECUTOR_BEAN) Executor executor) {
         this.projector = projector;
         this.executor = executor;
     }
 
-    void wake() {
+    public void wake() {
         boolean dispatch;
         synchronized (monitor) {
             wakePending = true;

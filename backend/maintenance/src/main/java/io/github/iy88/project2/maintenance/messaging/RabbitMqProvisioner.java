@@ -87,6 +87,10 @@ public final class RabbitMqProvisioner {
         bindQueue("project2.task", "project2.task.account.email-verification", "account.email-verification");
         putQueue("project2.task.material.extract");
         bindQueue("project2.task", "project2.task.material.extract", "material.extract");
+        putQueue("project2.task.runtime.recover");
+        bindQueue("project2.task", "project2.task.runtime.recover", "runtime.recover");
+        putQueue("project2.task.statistics.material-open");
+        bindQueue("project2.task", "project2.task.statistics.material-open", "statistics.material-open");
         putQueue("project2.task.material.cleanup");
         bindQueue("project2.task", "project2.task.material.cleanup", "material.cleanup");
         putQueue("project2.task.course.search");

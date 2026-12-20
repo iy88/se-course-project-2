@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { createRsbuild, loadConfig } from "@rsbuild/core";
+import { createDevApiProxy, parseBackendPorts } from "./dev-proxy.mjs";
 
 const app = basename(process.cwd());
 const defaultPorts = {
@@ -19,10 +20,21 @@ const host = process.env.PROJECT2_DEV_HOST ?? "127.0.0.1";
 const port = process.env.PROJECT2_DEV_PORT
   ? integerPort("PROJECT2_DEV_PORT", process.env.PROJECT2_DEV_PORT)
   : defaultPorts[app];
-const backendPort = integerPort("APP_BACKEND_PORT", process.env.APP_BACKEND_PORT);
+const backendPorts = parseBackendPorts(process.env);
 
 if (!port) {
   throw new Error(`No default development port is configured for ${app}`);
+}
+
+let apiProxy;
+let backendTarget = `http://${host}:${backendPorts[0]}`;
+if (backendPorts.length > 1) {
+  apiProxy = createDevApiProxy({ host, ports: backendPorts });
+  const proxyPort = await apiProxy.start();
+  backendTarget = `http://${host}:${proxyPort}`;
+  process.once("exit", () => {
+    void apiProxy.close();
+  });
 }
 
 const server = {
@@ -31,7 +43,7 @@ const server = {
   strictPort: true,
   proxy: {
     "/api/v1": {
-      target: `http://${host}:${backendPort}`,
+      target: backendTarget,
       // Preserve the browser-facing host and port for the API origin check.
       changeOrigin: false,
     },
@@ -53,5 +65,10 @@ async function createDevBuild() {
   });
 }
 
-const rsbuild = await createDevBuild();
-await rsbuild.startDevServer();
+try {
+  const rsbuild = await createDevBuild();
+  await rsbuild.startDevServer();
+} catch (error) {
+  await apiProxy?.close();
+  throw error;
+}

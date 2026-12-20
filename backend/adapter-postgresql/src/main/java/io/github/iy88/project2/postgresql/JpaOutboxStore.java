@@ -191,6 +191,32 @@ public class JpaOutboxStore implements OutboxStore {
         }));
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<OutboxStore.Dispatch> latestDispatch(UUID recoveryEpoch, OutboxRoute route,
+            UUID eventOrTaskId) {
+        List<Object[]> rows = entities.createQuery("""
+                SELECT entity.dispatchNo, entity.payloadRef, entity.publishState, entity.confirmedAt
+                FROM AsyncOutboxEntity entity
+                WHERE entity.recoveryEpoch = :recoveryEpoch AND entity.destination = :destination
+                  AND entity.routingKey = :routingKey AND entity.eventOrTaskId = :eventOrTaskId
+                ORDER BY entity.dispatchNo DESC
+                """, Object[].class)
+                .setParameter("recoveryEpoch", recoveryEpoch)
+                .setParameter("destination", route.destination())
+                .setParameter("routingKey", route.routingKey())
+                .setParameter("eventOrTaskId", eventOrTaskId)
+                .setMaxResults(1)
+                .getResultList();
+        if (rows.isEmpty()) {
+            return Optional.empty();
+        }
+        Object[] row = rows.getFirst();
+        return Optional.of(new OutboxStore.Dispatch(((Number) row[0]).intValue(), (String) row[1],
+                (String) row[2],
+                (Instant) row[3]));
+    }
+
     private static void requireTransaction() {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Outbox persistence requires the surrounding transaction");

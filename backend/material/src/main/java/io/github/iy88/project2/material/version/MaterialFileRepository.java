@@ -1,5 +1,6 @@
 package io.github.iy88.project2.material.version;
 
+import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
@@ -78,6 +79,25 @@ public class MaterialFileRepository {
                 FROM MaterialFileEntity f WHERE f.versionId = :versionId ORDER BY f.createdAt
                 """, MaterialFileEntity.class)
                 .setParameter("versionId", versionId)
+                .getResultList();
+    }
+
+    /** Confirmed files whose extraction is unfinished but has no extraction record yet. */
+    public List<UUID> extractionMissing(int limit) {
+        return em.createQuery("""
+                SELECT f.versionId FROM MaterialFileEntity f, MaterialVersionEntity v
+                WHERE f.versionId = v.id AND f.uploadState = :confirmed AND f.objectId IS NOT NULL
+                  AND v.versionStatus IN :statuses AND f.extractionState IN :states
+                  AND NOT EXISTS (SELECT e.id FROM MaterialExtractionEntity e
+                                  WHERE e.materialVersionId = v.id)
+                ORDER BY f.createdAt, f.id
+                """, UUID.class)
+                .setParameter("confirmed", MaterialUploadState.CONFIRMED)
+                .setParameter("statuses", List.of(MaterialVersionStatus.EDITING,
+                        MaterialVersionStatus.PENDING_REVIEW))
+                .setParameter("states", List.of(MaterialExtractionState.WAITING,
+                        MaterialExtractionState.RUNNING))
+                .setMaxResults(limit)
                 .getResultList();
     }
 

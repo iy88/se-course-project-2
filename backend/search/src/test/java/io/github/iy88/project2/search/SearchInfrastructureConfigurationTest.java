@@ -10,6 +10,10 @@ import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
+import io.github.iy88.project2.search.index.GenerationRollover;
+import io.github.iy88.project2.search.index.IndexExecutionStore;
+import io.github.iy88.project2.search.index.IndexWorker;
+import io.github.iy88.project2.search.index.IndexWorkScheduler;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.util.Arrays;
@@ -36,6 +40,24 @@ class SearchInfrastructureConfigurationTest {
             assertThat(application).hasSingleBean(SearchSnapshotStore.class);
             assertThat(application.getBean(ModelUsagePort.DailyAnalytics.class))
                     .isSameAs(application.getBean(ModelUsagePort.class));
+        });
+    }
+
+    @Test
+    void workerRecoveryAndIndexingBeansExistOnlyInTheWorkerRole() {
+        context(SETTINGS).withPropertyValues("APP_ROLE=worker").run(application -> {
+            assertThat(application).hasSingleBean(IndexWorkScheduler.class);
+            assertThat(application).hasSingleBean(IndexWorker.class);
+            assertThat(application).hasSingleBean(GenerationRollover.class);
+            assertThat(application).hasSingleBean(EmbeddingReservationRecovery.class);
+            assertThat(application).hasSingleBean(IndexExecutionStore.class);
+        });
+        context(SETTINGS).withPropertyValues("APP_ROLE=api").run(application -> {
+            assertThat(application).doesNotHaveBean(IndexWorkScheduler.class);
+            assertThat(application).doesNotHaveBean(IndexWorker.class);
+            assertThat(application).doesNotHaveBean(GenerationRollover.class);
+            assertThat(application).doesNotHaveBean(EmbeddingReservationRecovery.class);
+            assertThat(application).hasSingleBean(IndexExecutionStore.class);
         });
     }
 

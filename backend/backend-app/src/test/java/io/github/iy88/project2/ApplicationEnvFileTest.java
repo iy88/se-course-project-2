@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -42,10 +43,12 @@ class ApplicationEnvFileTest {
 
         var environment = new StandardEnvironment();
         environment.getPropertySources().replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
-                new SystemEnvironmentPropertySource("systemEnvironment", Map.of("DATABASE_USERNAME", "override")));
+                new SystemEnvironmentPropertySource("systemEnvironment",
+                        Map.of("DATABASE_USERNAME", "override", "APP_ROLE", "api")));
         ApplicationEnvFile.load(new String[]{"--env-file=" + file}).applyTo(environment);
 
         assertThat(environment.getProperty("DATABASE_USERNAME")).isEqualTo("override");
+        assertThat(environment.getProperty("APP_ROLE")).isEqualTo("api");
         assertThat(environment.getProperty("REDIS_NAMESPACE")).isEqualTo("课程:开发");
         assertThat(environment.containsProperty("DATABASE_OWNER_USERNAME")).isFalse();
         assertThat(environment.containsProperty("DATABASE_OWNER_PASSWORD")).isFalse();
@@ -75,6 +78,74 @@ class ApplicationEnvFileTest {
         environment.setActiveProfiles("dev");
         assertThat(production.mode()).isEqualTo("prod");
         assertThatThrownBy(() -> production.applyTo(environment)).hasMessageContaining("conflicts");
+    }
+
+    @Test
+    void rejectsMissingOrInvalidProcessRole() throws IOException {
+        var file = write("APP_ENV=dev\n");
+        var loaded = ApplicationEnvFile.load(new String[]{"--env-file=" + file});
+
+        assertThatThrownBy(() -> loaded.applyTo(environmentWithoutRole()))
+                .hasMessageContaining("APP_ROLE");
+        for (String role : List.of("", "API", "admin", "api ")) {
+            var environment = environmentWithRole(role);
+            assertThatThrownBy(() -> loaded.applyTo(environment)).hasMessageContaining("APP_ROLE");
+        }
+    }
+
+    @Test
+    void acceptsEachStrictRoleIndependentlyOfAppEnv() throws IOException {
+        var production = ApplicationEnvFile.load(new String[]{"--env-file=" + write("APP_ENV=prod\n")});
+        for (String role : List.of("api", "worker", "scheduler")) {
+            var environment = environmentWithRole(role);
+            production.applyTo(environment);
+            assertThat(environment.getProperty("APP_ROLE")).isEqualTo(role);
+        }
+    }
+
+    @Test
+    void limitsSharedFileBrokerAndMailPropertiesToTheirOwningRoles() throws IOException {
+        var file = write("""
+                APP_ENV=dev
+                RABBITMQ_PUBLISHER_USERNAME=publisher
+                RABBITMQ_PUBLISHER_PASSWORD=placeholder
+                RABBITMQ_CONSUMER_USERNAME=consumer
+                RABBITMQ_CONSUMER_PASSWORD=placeholder
+                SMTP_USERNAME=mail
+                SMTP_PASSWORD=placeholder
+                """);
+        var loaded = ApplicationEnvFile.load(new String[]{"--env-file=" + file});
+        for (String role : List.of("api", "worker", "scheduler")) {
+            var environment = environmentWithRole(role);
+            loaded.applyTo(environment);
+            for (String suffix : List.of("_USERNAME", "_PASSWORD")) {
+                assertThat(environment.containsProperty("RABBITMQ_PUBLISHER" + suffix)).isEqualTo(role.equals("scheduler"));
+                assertThat(environment.containsProperty("RABBITMQ_CONSUMER" + suffix)).isEqualTo(role.equals("worker"));
+                assertThat(environment.containsProperty("SMTP" + suffix)).isEqualTo(role.equals("worker"));
+            }
+        }
+    }
+
+    @Test
+    void rejectsRoleSuppliedByEnvironmentFile() throws IOException {
+        var file = write("APP_ENV=dev\nAPP_ROLE=api\n");
+        assertThatThrownBy(() -> ApplicationEnvFile.load(new String[]{"--env-file=" + file}))
+                .hasMessageContaining("APP_ROLE")
+                .hasMessageContaining("process environment");
+    }
+
+    private static StandardEnvironment environmentWithRole(String role) {
+        var environment = new StandardEnvironment();
+        environment.getPropertySources().replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                new SystemEnvironmentPropertySource("systemEnvironment", Map.of("APP_ROLE", role)));
+        return environment;
+    }
+
+    private static StandardEnvironment environmentWithoutRole() {
+        var environment = new StandardEnvironment();
+        environment.getPropertySources().replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                new SystemEnvironmentPropertySource("systemEnvironment", Map.of()));
+        return environment;
     }
 
     private Path write(String contents) throws IOException {

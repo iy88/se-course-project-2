@@ -1,11 +1,13 @@
 <!--
-Version: 0.1.0
-Version-Datetime: 2026-12-07T10:47:00+08:00
+Version: 0.2.0
+Version-Datetime: 2026-12-20T16:57:52+08:00
 -->
 
 # 开发环境初始化 SOP
 
 适用于开发机的新 checkout，不用于生产，也不是跨任务联调或部署验收。先安装 JDK 27、Node.js（以 [`.node-version`](../../../../.node-version) 为准，目前为 26.15.1）和 pnpm 12.26.0。后端与双 SPA 用当前宿主机启动；服务装在哪一侧，以从**启动后端的同一个终端**能访问为准。
+
+后端按进程环境 `APP_ROLE` 分为 `api`、`worker`、`scheduler` 三种运行角色（`APP_ENV` 独立）；以下角色启动、多实例端口与健康核对为 [#111 运行角色隔离](../09-运行角色隔离.md) 冻结目标，本地实测结果另行登记。
 
 ## 1. 选择依赖运行方式
 
@@ -51,7 +53,7 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
 
 ## 3. 受控初始化
 
-1. 从仓库根目录复制 [样例](../../../../backend/.env.dev.example) 到 `backend/.env.dev`，保留 `APP_ENV=dev`。填实际 PG、Redis、RabbitMQ AMQP／Management、ES 回环地址和端口，以及专用数据库、Redis 命名空间、RabbitMQ vhost、ES 索引前缀和运行账号。管理员密码从终端输入，不填入运行配置；秘密不提交 Git，注意进程环境可能覆盖文件。OSS、SMTP 和模型仅在需要时按 [外部服务配置](../07-SK-04外部服务配置与验收.md) 填非生产资源。
+1. 从仓库根目录复制 [样例](../../../../backend/.env.dev.example) 到 `backend/.env.dev`，保留 `APP_ENV=dev`。填实际 PG、Redis、RabbitMQ AMQP／Management、ES 回环地址和端口，以及专用数据库、Redis 命名空间、RabbitMQ vhost、ES 索引前缀和运行账号。启动每个后端进程前由进程环境显式提供 `APP_ROLE`（严格 `api`、`worker` 或 `scheduler`，无默认值，不得依赖文件回退）；其余角色相关配置按最终样例填写：`API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT` 默认各 2，Scheduler 固定 1；`APP_BACKEND_PORT` 为每进程端口；`OUTBOX_RECOVERY_INTERVAL_MS=0` 关闭 Outbox 周期兜底。角色装配统一使用 `@ConditionalOnProperty(name="APP_ROLE",havingValue="api")` 等条件，缺失或非法 `APP_ROLE` 使启动失败。管理员密码从终端输入，不填入运行配置；秘密不提交 Git，注意进程环境可能覆盖文件。OSS、SMTP 和模型仅在需要时按 [外部服务配置](../07-SK-04外部服务配置与验收.md) 填非生产资源。
 2. 运行 `./backend/mvnw -f backend/pom.xml clean verify`（PowerShell 用 `.\backend\mvnw.cmd`），以及 `pnpm --dir frontend install --frozen-lockfile`。从仓库根运行下列命令，在终端分别输入管理员用户名和密码。密码无回显。也可用 `--admin-user <login>` 预先指定用户名。
 
    ```text
@@ -60,11 +62,15 @@ Version-Datetime: 2026-12-07T10:47:00+08:00
    java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar es init --env-file=backend/.env.dev --interactive
    ```
 
-   `db init` 会同时初始化异步运行状态；已有完成标记时直接跳过，包括内部 Flyway。需要升级已有库时用 `db migrate`，不靠重跑 `init`。准备本地真实测试时，初始化依赖后执行 `db seed --env-file=backend/.env.dev`；教学生产环境由运维手动用同一入口准备演示数据，Jenkins 不执行。账号为 `student@example.test`、`admin@example.test`，各自的随机密码只写到命令返回路径指向的私有 manifest。正式管理员命令见 [README](../../../../README.md#本地-postgresqlredis-和示例数据)。开发环境初始化无需执行统一 `reset`，不要指向正式生产库。
+   `db init` 会同时初始化异步运行状态；已有完成标记时直接跳过，包括内部 Flyway。需要升级已有库时用 `db migrate`，不靠重跑 `init`。拓扑由维护入口在启动角色前预建，包含新增 `project2.task.runtime.recover` 与 `project2.task.statistics.material-open` 队列；先完成 provision 和迁移再启动新角色，Maintenance 与 seed 独立，审核提交不等待向量。准备本地真实测试时，初始化依赖后执行 `db seed --env-file=backend/.env.dev`；教学生产环境由运维手动用同一入口准备演示数据，Jenkins 不执行。账号为 `student@example.test`、`admin@example.test`，各自的随机密码只写到命令返回路径指向的私有 manifest。正式管理员命令见 [README](../../../../README.md#本地-postgresqlredis-和示例数据)。开发环境初始化无需执行统一 `reset`，不要指向正式生产库。
 
 ## 4. 最小验收
 
 真实登录用本次 seed 的私有 manifest，不用假 API 响应代替。账号与会话端点完成后，任选一端跑通登录 → 刷新恢复身份 → 退出 → 再访问受保护入口被拒。若选择管理端，用演示管理员账号；换端调试前清除本地 Cookie 或使用独立浏览器会话。两端的假 API 浏览器测试仍各自执行。
 
-- 用 [README 的开发启动方式](../../../../README.md#本地开发)：macOS 执行 `./scripts/daemon.sh start --env-file=backend/.env.dev`，Windows 执行 `.\scripts\daemon.ps1 start --env-file=backend/.env.dev`。核对后端 `http://127.0.0.1:8080/actuator/health` 为 UP，双端 `3000`／`3001` 能访问。健康接口通过不能代替 RabbitMQ、ES 的独立验证。
+- 用 [README 的开发启动方式](../../../../README.md#本地开发)：macOS 执行 `./scripts/daemon.sh start --env-file=backend/.env.dev`，Windows 执行 `.\scripts\daemon.ps1 start --env-file=backend/.env.dev`。同一 JAR 按角色启动：API 与 Worker 默认各 2 实例，Scheduler 固定 1；每个进程由启动器在进程环境提供 `APP_ROLE` 和独立 `APP_BACKEND_PORT`。手工单独启动某角色时显式传 `APP_ROLE=api|worker|scheduler`；缺失或非法角色应启动失败，不得依赖文件默认角色，也不得同时启动两个 Scheduler。
+- 核对 API 的 `http://127.0.0.1:<APP_BACKEND_PORT>/actuator/health` 为 UP（样例端口 8080），双端 `3000`／`3001` 能访问；仅 API 暴露 `/api/v1/` 业务入口，Worker、Scheduler 只在各自回环 `APP_BACKEND_PORT` 开放 `/actuator/health`。健康接口通过不能代替 RabbitMQ、ES 的独立验证。
+- 角色隔离最小核对：无角色、错角色、重复 Scheduler 均拒绝启动或停机；停旧启新不得 Scheduler 重叠；停止 Worker 时停领后等待 ACK、未完成交 broker 重投；迁移只由维护入口执行一次；回退前核对数据库版本、拓扑及新队列在途工作。
 - 在实际启动后端的环境记录测试提交、各依赖版本、地址与端口、原生／WSL／容器方式及 ES 堆，不记密码。退出用对应脚本 `stop`，保留依赖数据；隔离集成测试用自己的测试库、前缀、vhost 或测试节点，不直接指向当前日常开发数据。
+
+实测范围见[阶段验收记录](../03-阶段准入与验收安排.md)。

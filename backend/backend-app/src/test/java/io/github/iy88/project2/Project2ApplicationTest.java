@@ -2,8 +2,6 @@ package io.github.iy88.project2;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess;
-import io.github.iy88.project2.account.verification.MockAccountDelivery;
-import io.github.iy88.project2.search.messaging.SearchMessaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -32,8 +30,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @TestPropertySource("/runtime-test.properties")
-@MockAccountDelivery
-@MockCoursePublication
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ELASTICSEARCH_URL=http://127.0.0.1:1",
         "ELASTICSEARCH_USERNAME=synthetic",
@@ -70,8 +66,6 @@ class Project2ApplicationTest {
     @MockitoBean(answers = Answers.RETURNS_DEEP_STUBS)
     StatefulRedisConnection<String, String> redisConnection;
 
-    @MockitoBean(enforceOverride = true)
-    SearchMessaging searchMessaging;
 
     @MockitoBean
     SessionAccess sessions;

@@ -13,7 +13,7 @@ import org.springframework.test.context.ContextConfiguration;
 // same opt-in acceptance fixtures without replacing provider-owned beans.
 /** Explicitly targeted local server; intentionally outside the default *Test pattern. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT, properties = {
-        "server.port=18081", "server.address=127.0.0.1", "spring.main.banner-mode=off",
+        "APP_ROLE=api", "server.port=18081", "server.address=127.0.0.1", "spring.main.banner-mode=off",
         "logging.level.root=INFO"
 })
 @ContextConfiguration(initializers = AcceptanceEnvironmentInitializer.class)

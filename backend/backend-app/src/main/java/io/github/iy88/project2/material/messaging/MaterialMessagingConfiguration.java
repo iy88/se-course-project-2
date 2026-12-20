@@ -1,7 +1,6 @@
 package io.github.iy88.project2.material.messaging;
 
 import io.github.iy88.project2.core.async.consumer.ConsumerReceiptStore;
-import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
@@ -9,16 +8,16 @@ import io.github.iy88.project2.material.upload.MaterialCleanups;
 import io.github.iy88.project2.postgresql.SpringTransactionRunner;
 
 import java.time.Clock;
-import java.time.Duration;
-import javax.sql.DataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.transaction.PlatformTransactionManager;
 
-/** RabbitMQ wiring for material tasks; every configured broker dependency is required at startup. */
+/** RabbitMQ wiring for worker-only material task consumers. */
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
 class MaterialMessagingConfiguration {
     @Bean
     TransactionRunner materialTransactionRunner(PlatformTransactionManager transactions) {
@@ -26,31 +25,26 @@ class MaterialMessagingConfiguration {
     }
 
     @Bean(destroyMethod = "close")
-    MaterialMessaging materialMessaging(OutboxStore outbox, RuntimeStateStore runtime, ConsumerReceiptStore receipts,
+    MaterialMessaging materialMessaging(RuntimeStateStore runtime, ConsumerReceiptStore receipts,
             TransactionRunner transactions, MaterialExtractions extractions, MaterialCleanups cleanups, Clock clock,
-            Environment environment, DataSource dataSource) {
-        var publish = rabbit(environment, "RABBITMQ_PUBLISHER");
-        publish.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
-        publish.setPublisherReturns(true);
-        var consume = rabbit(environment, "RABBITMQ_CONSUMER");
-        int confirmTimeout = positive(environment, "MATERIAL_MQ_PUBLISH_CONFIRM_TIMEOUT_MS", 3000);
+            Environment environment) {
+        var consume = rabbit(environment);
         var limits = new MaterialMessaging.Limits(
-                environment.getProperty("MATERIAL_OUTBOX_PUBLISH_BATCH_SIZE", Integer.class, 20),
                 environment.getProperty("MATERIAL_MQ_EXTRACTION_CONCURRENCY", Integer.class, 1),
                 environment.getProperty("MATERIAL_MQ_EXTRACTION_PREFETCH", Integer.class, 1),
                 environment.getProperty("MATERIAL_MQ_CLEANUP_CONCURRENCY", Integer.class, 1),
                 environment.getProperty("MATERIAL_MQ_CLEANUP_PREFETCH", Integer.class, 1));
-        return new MaterialMessaging(outbox, runtime, receipts, transactions, extractions, cleanups, clock,
-                publish, consume, Duration.ofMillis(confirmTimeout), limits, dataSource);
+        return new MaterialMessaging(runtime, receipts, transactions, extractions, cleanups, clock,
+                consume, limits);
     }
 
-    private static CachingConnectionFactory rabbit(Environment environment, String role) {
+    private static CachingConnectionFactory rabbit(Environment environment) {
         var client = new com.rabbitmq.client.ConnectionFactory();
         client.setHost(required(environment, "RABBITMQ_HOST"));
         client.setPort(Integer.parseInt(required(environment, "RABBITMQ_PORT")));
         client.setVirtualHost(required(environment, "RABBITMQ_VHOST"));
-        client.setUsername(required(environment, role + "_USERNAME"));
-        client.setPassword(required(environment, role + "_PASSWORD"));
+        client.setUsername(required(environment, "RABBITMQ_CONSUMER_USERNAME"));
+        client.setPassword(required(environment, "RABBITMQ_CONSUMER_PASSWORD"));
         client.setAutomaticRecoveryEnabled(false);
         client.setConnectionTimeout(positive(environment, "MATERIAL_MQ_CONNECTION_TIMEOUT_MS", 3000));
         return new CachingConnectionFactory(client);

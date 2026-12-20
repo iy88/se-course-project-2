@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -47,6 +49,23 @@ class GenerationRolloverGateTest {
         rollover().runDue();
 
         verifyNoInteractions(store, generations, executor, projection, embedding, jdbc);
+    }
+
+    @Test
+    void recoveryRequestedEventRunsTheRollover() {
+        when(runtime.current()).thenReturn(Optional.of(state(AsyncRuntimeState.GateState.OPEN)));
+        when(embedding.settings()).thenReturn(target);
+        when(store.register(target)).thenReturn(target);
+        when(store.pending("gnext")).thenReturn(false);
+        when(generations.active()).thenReturn(Optional.of(new IndexGeneration("gnext", "model", 4,
+                target.indexName(), "ACTIVE")));
+        var rollover = rollover();
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(GenerationRollover.class, () -> rollover);
+            context.refresh();
+            context.publishEvent(new RecoveryRequested());
+        }
+        verify(store).register(target);
     }
 
     @Test

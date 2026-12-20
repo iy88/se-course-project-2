@@ -1,16 +1,18 @@
 package io.github.iy88.project2.course;
 
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.event.EventListener;
-import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * Applies persisted search receipts in bounded per-candidate transactions without in-memory state.
- * A provider post-commit wake drives the normal path; the periodic scan is only the recovery
- * fallback for missed wakes and restarts.
+ * A provider post-commit wake drives the normal path; worker recovery hints scan persisted
+ * progress for missed wakes and restarts.
  */
+@ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
 public class CourseReceiptRecovery {
     private static final Logger LOGGER = LoggerFactory.getLogger(CourseReceiptRecovery.class);
 
@@ -25,10 +27,14 @@ public class CourseReceiptRecovery {
         this.batch = batch;
     }
 
-    @Scheduled(fixedDelayString = "#{@coursePublicationRuntimeSettings.receiptScanIntervalMs()}",
-            scheduler = "coursePublicationScheduler")
-    public void recoverDue() {
-        recoverOnce();
+    @EventListener
+    public void recoveryRequested(RecoveryRequested event) {
+        try {
+            recoverOnce();
+        } catch (RuntimeException failure) {
+            LOGGER.warn("Course receipt recovery could not read pending candidates ({})",
+                    failure.getClass().getSimpleName());
+        }
     }
 
     public void recoverOnce() {

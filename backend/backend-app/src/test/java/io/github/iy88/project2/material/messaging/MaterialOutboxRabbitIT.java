@@ -3,22 +3,19 @@ package io.github.iy88.project2.material.messaging;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
 
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.GetResponse;
 import io.github.iy88.project2.contracts.course.IndexMessageCodec;
 import io.github.iy88.project2.contracts.course.PublicationPort;
-import io.github.iy88.project2.core.async.consumer.ConsumerReceiptStore;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
+import io.github.iy88.project2.core.async.outbox.OutboxPublishLauncher;
 import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
-import io.github.iy88.project2.core.async.transaction.TransactionRunner;
-import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
-import io.github.iy88.project2.material.upload.MaterialCleanups;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
+import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
 import io.github.iy88.project2.postgresql.PostgresNotificationListener;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
@@ -32,10 +29,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Supplier;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -106,19 +103,16 @@ class MaterialOutboxRabbitIT {
             var publish = new CachingConnectionFactory(client);
             publish.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
             publish.setPublisherReturns(true);
-            var consume = new CachingConnectionFactory(client);
-            TransactionRunner runner = new TransactionRunner() {
-                @Override
-                public <T> T inTransaction(Supplier<T> work) {
-                    return work.get();
-                }
-            };
-            var messaging = new MaterialMessaging(outbox, runtime, mock(ConsumerReceiptStore.class), runner,
-                    mock(MaterialExtractions.class), mock(MaterialCleanups.class), Clock.systemUTC(), publish,
-                    consume, Duration.ofSeconds(5), new MaterialMessaging.Limits(20, 1, 1, 1, 1), source);
+            var outboxPublisher = new OutboxPublisher(outbox,
+                    new OutboxRabbitTransport(new RabbitPublisher(publish), Duration.ofSeconds(5)),
+                    new MessageEnvelopeCodec());
+            var launcher = new OutboxPublishLauncher(outbox, outboxPublisher, runtime, Clock.systemUTC(),
+                    MaterialTasks.PUBLISHED_ROUTES, 20);
+            launcher.start();
+            var listener = new PostgresNotificationListener(source,
+                    Map.of(PostgresNotificationChannels.OUTBOX, launcher::signalChanged), launcher::recoverNow);
+            listener.start();
             try {
-                messaging.start();
-                PostgresNotificationListener listener = listenerOf(messaging);
                 assertTrue(listener.awaitReady(Duration.ofSeconds(5)), "LISTEN connection did not become ready");
 
                 UUID rolledBack = UUID.randomUUID();
@@ -169,21 +163,10 @@ class MaterialOutboxRabbitIT {
                 assertEquals(retry, early.getFirst().sourceId());
                 assertFalse(Instant.now().isBefore(due), "future retry was delivered early");
             } finally {
-                if (listenerOf(messaging) != null) {
-                    listenerOf(messaging).close();
-                }
-                messaging.close();
+                listener.close();
+                launcher.close();
+                publish.destroy();
             }
-        }
-    }
-
-    private static PostgresNotificationListener listenerOf(MaterialMessaging messaging) {
-        try {
-            var field = MaterialMessaging.class.getDeclaredField("listener");
-            field.setAccessible(true);
-            return (PostgresNotificationListener) field.get(messaging);
-        } catch (ReflectiveOperationException failure) {
-            throw new IllegalStateException(failure);
         }
     }
 
