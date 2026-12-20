@@ -19,26 +19,41 @@ public final class OutboxPublisher {
     private final MessageEnvelopeCodec codec;
     private final Duration initialRetry;
     private final Duration maximumRetry;
+    private final OutboxOwnership ownership;
 
     public OutboxPublisher(OutboxStore outbox, MessagePublisher publisher, MessageEnvelopeCodec codec) {
-        this(outbox, publisher, codec, Duration.ofSeconds(1), Duration.ofMinutes(1));
+        this(outbox, publisher, codec, Duration.ofSeconds(1), Duration.ofMinutes(1),
+                OutboxOwnership.unrestricted());
+    }
+
+    public OutboxPublisher(OutboxStore outbox, MessagePublisher publisher, MessageEnvelopeCodec codec,
+            OutboxOwnership ownership) {
+        this(outbox, publisher, codec, Duration.ofSeconds(1), Duration.ofMinutes(1), ownership);
     }
 
     public OutboxPublisher(OutboxStore outbox, MessagePublisher publisher, MessageEnvelopeCodec codec,
             Duration initialRetry, Duration maximumRetry) {
+        this(outbox, publisher, codec, initialRetry, maximumRetry, OutboxOwnership.unrestricted());
+    }
+
+    public OutboxPublisher(OutboxStore outbox, MessagePublisher publisher, MessageEnvelopeCodec codec,
+            Duration initialRetry, Duration maximumRetry, OutboxOwnership ownership) {
         this.outbox = Objects.requireNonNull(outbox);
         this.publisher = Objects.requireNonNull(publisher);
         this.codec = Objects.requireNonNull(codec);
-        this.initialRetry = initialRetry;
-        this.maximumRetry = maximumRetry;
+        this.initialRetry = Objects.requireNonNull(initialRetry);
+        this.maximumRetry = Objects.requireNonNull(maximumRetry);
+        this.ownership = Objects.requireNonNull(ownership);
     }
 
     public BatchResult publishDue(UUID recoveryEpoch, int limit, Instant now) throws InterruptedException {
+        ownership.requireOwned();
         return publish(outbox.due(recoveryEpoch, limit, now), recoveryEpoch, now);
     }
 
     public BatchResult publishDue(UUID recoveryEpoch, OutboxRoute route, int limit, Instant now)
             throws InterruptedException {
+        ownership.requireOwned();
         return publish(outbox.due(recoveryEpoch, route, limit, now), recoveryEpoch, now);
     }
 
@@ -51,7 +66,8 @@ public final class OutboxPublisher {
             if (!recoveryEpoch.equals(envelope.recoveryEpoch())) {
                 continue;
             }
-            PublishOutcome outcome = publisher.publish(envelope, codec.encode(envelope));
+            byte[] encodedEnvelope = codec.encode(envelope);
+            PublishOutcome outcome = ownership.publish(() -> publisher.publish(envelope, encodedEnvelope));
             if (outcome == PublishOutcome.CONFIRMED) {
                 if (outbox.recordConfirmed(envelope.messageId(), recoveryEpoch, now)) {
                     published++;

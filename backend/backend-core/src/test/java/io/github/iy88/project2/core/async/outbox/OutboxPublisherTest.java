@@ -7,6 +7,7 @@ import io.github.iy88.project2.core.async.message.MessageKind;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
@@ -14,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 
@@ -75,6 +77,82 @@ class OutboxPublisherTest {
         assertFalse(store.confirmed.contains(other.envelope().messageId()));
     }
 
+    @Test
+    void doesNotDequeueOrPublishAfterOwnershipIsLost() {
+        UUID epoch = UUID.randomUUID();
+        var store = new RecordingStore(List.of(record(epoch)));
+        var published = new ArrayList<UUID>();
+        var ownership = ownership(new AtomicBoolean(false));
+        var publisher = new OutboxPublisher(store, (envelope, body) -> {
+            published.add(envelope.messageId());
+            return PublishOutcome.CONFIRMED;
+        }, new MessageEnvelopeCodec(), ownership);
+
+        assertThrows(OutboxOwnership.OwnershipLostException.class,
+                () -> publisher.publishDue(epoch, 10, Instant.now()));
+
+        assertFalse(store.dueCalled);
+        assertTrue(published.isEmpty());
+        assertTrue(store.confirmed.isEmpty());
+    }
+
+    @Test
+    void rejectsBrokerPublishWhenOwnershipIsLostDuringDequeue() {
+        UUID epoch = UUID.randomUUID();
+        var owned = new AtomicBoolean(true);
+        var store = new RecordingStore(List.of(record(epoch)));
+        store.afterDue = () -> owned.set(false);
+        var published = new ArrayList<UUID>();
+        var publisher = new OutboxPublisher(store, (envelope, body) -> {
+            published.add(envelope.messageId());
+            return PublishOutcome.CONFIRMED;
+        }, new MessageEnvelopeCodec(), ownership(owned));
+
+        assertThrows(OutboxOwnership.OwnershipLostException.class,
+                () -> publisher.publishDue(epoch, 10, Instant.now()));
+
+        assertTrue(published.isEmpty());
+        assertTrue(store.confirmed.isEmpty());
+        assertFalse(store.failureRecorded);
+    }
+
+    @Test
+    void rejectsLateConfirmationWhenOwnershipIsLostDuringBrokerPublish() {
+        UUID epoch = UUID.randomUUID();
+        var owned = new AtomicBoolean(true);
+        var record = record(epoch);
+        var store = new RecordingStore(List.of(record));
+        var published = new ArrayList<UUID>();
+        var publisher = new OutboxPublisher(store, (envelope, body) -> {
+            published.add(envelope.messageId());
+            owned.set(false);
+            return PublishOutcome.CONFIRMED;
+        }, new MessageEnvelopeCodec(), ownership(owned));
+
+        assertThrows(OutboxOwnership.OwnershipLostException.class,
+                () -> publisher.publishDue(epoch, 10, Instant.now()));
+
+        assertEquals(List.of(record.envelope().messageId()), published);
+        assertTrue(store.confirmed.isEmpty());
+        assertFalse(store.failureRecorded);
+    }
+
+    private static OutboxOwnership ownership(AtomicBoolean owned) {
+        return new OutboxOwnership() {
+            @Override
+            public void requireOwned() {
+                if (!owned.get()) {
+                    throw new OwnershipLostException("lost");
+                }
+            }
+
+            @Override
+            public <T> T inOwnedTransaction(OwnedWork<T> work) {
+                throw new UnsupportedOperationException();
+            }
+        };
+    }
+
     private static OutboxRecord record(UUID epoch) {
         return record(epoch, "project2.event", "fixture.test.0");
     }
@@ -92,6 +170,9 @@ class OutboxPublisherTest {
         private final List<UUID> confirmed = new ArrayList<>();
         private Instant nextPublishAt;
         private String errorCode;
+        private Runnable afterDue = () -> { };
+        private boolean dueCalled;
+        private boolean failureRecorded;
 
         private RecordingStore(List<OutboxRecord> records) {
             this.records = records;
@@ -104,13 +185,21 @@ class OutboxPublisherTest {
 
         @Override
         public List<OutboxRecord> due(UUID recoveryEpoch, int limit, Instant now) {
-            return records;
+            dueCalled = true;
+            List<OutboxRecord> result = records;
+            afterDue.run();
+            return result;
         }
 
         @Override
         public List<OutboxRecord> due(UUID recoveryEpoch, OutboxRoute route, int limit, Instant now) {
-            return records.stream().filter(record -> route.destination().equals(record.envelope().destination())
-                    && route.routingKey().equals(record.envelope().routingKey())).toList();
+            dueCalled = true;
+            List<OutboxRecord> result = records.stream()
+                    .filter(record -> route.destination().equals(record.envelope().destination())
+                            && route.routingKey().equals(record.envelope().routingKey()))
+                    .toList();
+            afterDue.run();
+            return result;
         }
 
         @Override
@@ -127,6 +216,7 @@ class OutboxPublisherTest {
         @Override
         public boolean recordFailure(UUID messageId, UUID recoveryEpoch, String errorCode,
                 Instant nextPublishAt) {
+            failureRecorded = true;
             this.errorCode = errorCode;
             this.nextPublishAt = nextPublishAt;
             return true;

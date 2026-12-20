@@ -255,7 +255,13 @@ def patched(origin, failure=None, probe_factory=None):
 
     def health(port):
         events.append(("health", port))
-        if failure == "health" and port == origin.desired_ports["api"][0]:
+        failed_health = {
+            "health": "api",
+            "worker-health": "worker",
+            "scheduler-health": "scheduler",
+        }
+        role = failed_health.get(failure)
+        if role and port == origin.desired_ports[role][0]:
             raise RuntimeError("health")
 
     def smoke(release_dir, ports):
@@ -665,6 +671,32 @@ class ReleaseTest(unittest.TestCase):
             self.assertNotIn("start", [event[0] for event in origin.events if event[0] == "start"
                                        and event[1] == "api" and event[2] == "18180"
                                        and origin.events.index(event) > origin.events.index(("health", "18180"))])
+
+    def test_async_role_not_ready_keeps_maintenance(self):
+        for role in ("worker", "scheduler"):
+            with self.subTest(role=role), tempfile.TemporaryDirectory() as tmp:
+                origin = Origin(Path(tmp))
+                with patched(origin, failure=f"{role}-health"):
+                    with self.assertRaises(RuntimeError):
+                        release.activate(SHA, DIGEST, UPLOAD)
+                self.assertIn(("health", origin.desired_ports[role][0]), origin.events)
+                self.assertFalse(any(event[0] == "route" and event[1] == CANDIDATE_NAME
+                                     for event in origin.events))
+                self.assertIsNone(release.parse_route(origin.route.read_text()))
+                self.assertTrue(origin.recovery.exists())
+                self.assertEqual(origin.recovery.read_text(), origin.old_route_text)
+                self.assertNotIn("enable", [event[0] for event in origin.events])
+
+    def test_health_rejects_down_and_http_errors(self):
+        with patch.object(release, "run") as curl, patch.object(release.time, "sleep"):
+            curl.return_value.stdout = '{"status":"DOWN"}'
+            with self.assertRaises(RuntimeError):
+                release.health("18280")
+            self.assertIn("http://127.0.0.1:18280/readyz", curl.call_args.args)
+            curl.side_effect = release.subprocess.CalledProcessError(22, "curl")
+            with self.assertRaises(RuntimeError):
+                release.health("18380")
+            self.assertIn("http://127.0.0.1:18380/readyz", curl.call_args.args)
 
     def test_failed_smoke_keeps_maintenance(self):
         with tempfile.TemporaryDirectory() as tmp:

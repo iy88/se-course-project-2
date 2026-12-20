@@ -9,9 +9,11 @@ import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,7 +25,7 @@ import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
  * The payload is decoded by the shared {@link IndexMessageCodec}; this consumer owns delivery
  * guards, registration, retirement, and retry rather than payload parsing.
  */
-public final class SearchMessaging implements AutoCloseable {
+public final class SearchMessaging implements QueueSubscriptionSource, AutoCloseable {
     public static final String COURSE_QUEUE = "project2.task.course.search";
     public static final String MATERIAL_QUEUE = "project2.task.qa.index.write";
     public static final String CLEANUP_QUEUE = "project2.task.qa.index.cleanup";
@@ -147,6 +149,11 @@ public final class SearchMessaging implements AutoCloseable {
         return IndexMessageCodec.COURSE_ROUTING_KEY.equals(envelope.routingKey())
                 || IndexMessageCodec.MATERIAL_ROUTING_KEY.equals(envelope.routingKey())
                 || IndexMessageCodec.CLEANUP_ROUTING_KEY.equals(envelope.routingKey());
+    }
+
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return consumer.queueSubscriptions();
     }
 
     @Override

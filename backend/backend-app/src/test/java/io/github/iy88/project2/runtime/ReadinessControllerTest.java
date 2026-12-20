@@ -13,6 +13,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -102,7 +103,38 @@ class ReadinessControllerTest {
         assertDown();
     }
 
+    @Test
+    void isDownWhenWorkerOrSchedulerRoleReadinessFails() {
+        var workerController = new ReadinessController(readiness, dataSource, redisConnection,
+                List.of(() -> false));
+        assertDown(workerController);
+        var schedulerController = new ReadinessController(readiness, dataSource, redisConnection,
+                List.of(() -> false));
+        assertDown(schedulerController);
+        var failingCheck = new ReadinessController(readiness, dataSource, redisConnection,
+                List.of(() -> {
+                    throw new IllegalStateException("messaging unavailable");
+                }));
+        assertDown(failingCheck);
+    }
+
+    @Test
+    void isUpOnlyWhenAllRoleReadinessChecksPass() {
+        var allReady = new ReadinessController(readiness, dataSource, redisConnection, List.of(() -> true, () -> true));
+        var response = allReady.readiness();
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).containsEntry("status", "UP");
+
+        var partiallyReady = new ReadinessController(readiness, dataSource, redisConnection,
+                List.of(() -> true, () -> false));
+        assertThat(partiallyReady.readiness().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
     private void assertDown() {
+        assertDown(controller);
+    }
+
+    private static void assertDown(ReadinessController controller) {
         var response = controller.readiness();
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(response.getBody()).containsEntry("status", "DOWN");

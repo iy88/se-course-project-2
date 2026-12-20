@@ -12,9 +12,11 @@ import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.material.access.MaterialOpenProjectionOutbox;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 import io.github.iy88.project2.statistics.MaterialOpenProjectionWorker;
 
 import java.time.Clock;
+import java.util.Map;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,10 +26,10 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 
 /**
- * Worker consumer for statistics.material-open task hints. The task carries only the fact
- * identifier; the projection worker advances the durable checkpoint from the committed feed.
+ * Worker consumer for material-open tasks. The receipt commits with the projection of the
+ * delivered fact. The separate feed scan advances the durable checkpoint.
  */
-public final class StatisticsMessaging implements AutoCloseable {
+public final class StatisticsMessaging implements QueueSubscriptionSource, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(StatisticsMessaging.class);
     public static final String QUEUE = MaterialOpenProjectionOutbox.QUEUE;
     public static final String CONSUMER_NAME = MaterialOpenProjectionOutbox.CONSUMER_NAME;
@@ -87,17 +89,27 @@ public final class StatisticsMessaging implements AutoCloseable {
         if (state.get().gateState() != AsyncRuntimeState.GateState.OPEN) {
             return DeliveryDisposition.DEFERRED;
         }
+        DeliveryDisposition disposition;
         try {
-            DeliveryDisposition disposition = consumer.consumeOnce(envelope, CONSUMER_NAME, SCOPE_KEY,
-                    clock.instant(), () -> { });
-            if (disposition == DeliveryDisposition.PROCESSED || disposition == DeliveryDisposition.DUPLICATE) {
-                projection.wake();
-            }
-            return disposition;
+            disposition = consumer.consumeOnce(envelope, CONSUMER_NAME, SCOPE_KEY,
+                    clock.instant(), () -> projection.projectNow(envelope.eventOrTaskId()));
         } catch (RuntimeException failure) {
             LOG.warn("Material open statistics task {} will retry ({})", envelope.eventOrTaskId(),
                     failure.getClass().getSimpleName());
             return DeliveryDisposition.DEFERRED;
+        }
+        if (disposition == DeliveryDisposition.PROCESSED || disposition == DeliveryDisposition.DUPLICATE) {
+            wakeProjection();
+        }
+        return disposition;
+    }
+
+    private void wakeProjection() {
+        try {
+            // The receipt and projection already committed; a lost wake only delays the feed scan.
+            projection.wake();
+        } catch (RuntimeException failure) {
+            LOG.warn("Material open projection wake failed ({})", failure.getClass().getSimpleName());
         }
     }
 
@@ -125,6 +137,11 @@ public final class StatisticsMessaging implements AutoCloseable {
                 && envelope.sourceVersion() == 1
                 && envelope.sourceId().equals(envelope.eventOrTaskId())
                 && envelope.payloadRef().equals(envelope.eventOrTaskId().toString());
+    }
+
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return pushConsumer.queueSubscriptions();
     }
 
     @Override

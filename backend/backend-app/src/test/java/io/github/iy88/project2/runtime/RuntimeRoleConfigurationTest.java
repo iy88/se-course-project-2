@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import javax.sql.DataSource;
+import io.github.iy88.project2.core.async.outbox.OutboxOwnership;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -68,6 +69,19 @@ class RuntimeRoleConfigurationTest {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(SchedulerLock.class);
                     assertThat(context.getBeansOfType(ScheduledAnnotationBeanPostProcessor.class)).hasSize(1);
+                });
+    }
+
+    @Test
+    void schedulerLockIsTheSingleOutboxOwnershipBean() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(RuntimeRoleConfiguration.class, SchedulerRoleConfiguration.class)
+                .withPropertyValues("APP_ROLE=scheduler", "SCHEDULER_LOCK_CHECK_INTERVAL_MS=3600000")
+                .withBean(DataSource.class, RuntimeRoleConfigurationTest::lockableDataSource)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(OutboxOwnership.class);
+                    assertThat(context.getBean(OutboxOwnership.class)).isSameAs(context.getBean(SchedulerLock.class));
                 });
     }
 

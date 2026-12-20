@@ -13,8 +13,10 @@ import io.github.iy88.project2.notification.NotificationInboxService;
 import io.github.iy88.project2.notification.NotificationRoutes;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 
 import java.time.Clock;
+import java.util.Map;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,7 +31,7 @@ import org.springframework.dao.DataIntegrityViolationException;
  * Consumes the notification.inbox task on the worker role. The recipient business key and durable
  * dispatch round make redelivery idempotent.
  */
-public final class NotificationMessaging implements AutoCloseable {
+public final class NotificationMessaging implements QueueSubscriptionSource, AutoCloseable {
     public record Limits(int consumerConcurrency, int consumerPrefetch) {
         public Limits {
             if (consumerConcurrency < 1 || consumerPrefetch < 1) {
@@ -147,6 +149,11 @@ public final class NotificationMessaging implements AutoCloseable {
             }
         }
         return "NOTIFICATION_DELIVERY_FAILED";
+    }
+
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return pushConsumer.queueSubscriptions();
     }
 
     @Override

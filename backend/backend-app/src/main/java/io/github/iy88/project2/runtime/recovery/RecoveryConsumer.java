@@ -11,8 +11,10 @@ import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.postgresql.SpringTransactionRunner;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 
 import java.time.Clock;
+import java.util.Map;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -27,13 +29,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
 @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
-final class RecoveryConsumer implements AutoCloseable {
+final class RecoveryConsumer implements QueueSubscriptionSource, AutoCloseable {
     private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
     private final IdempotentConsumer consumer;
     private final Clock clock;
     private final ApplicationEventPublisher events;
     private final TransactionTemplate detached;
     private final Environment environment;
+    private RabbitPushConsumer pushConsumer;
     private CachingConnectionFactory connection;
     private SimpleMessageListenerContainer container;
 
@@ -61,7 +64,8 @@ final class RecoveryConsumer implements AutoCloseable {
         client.setAutomaticRecoveryEnabled(false);
         client.setConnectionTimeout(3000);
         connection = new CachingConnectionFactory(client);
-        container = new RabbitPushConsumer(connection).start("project2.task." + RecoveryTrigger.ROUTE,
+        pushConsumer = new RabbitPushConsumer(connection);
+        container = pushConsumer.start("project2.task." + RecoveryTrigger.ROUTE,
                 1, 1, this::consume);
     }
 
@@ -81,6 +85,11 @@ final class RecoveryConsumer implements AutoCloseable {
         // Handler transactions must commit independently before the receipt can be completed.
         return consumer.consumeOnce(envelope, RecoveryTrigger.ROUTE, "global", clock.instant(),
                 () -> detached.executeWithoutResult(tx -> events.publishEvent(new RecoveryRequested())));
+    }
+
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return pushConsumer == null ? Map.of() : pushConsumer.queueSubscriptions();
     }
 
     @Override

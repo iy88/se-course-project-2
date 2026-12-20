@@ -13,9 +13,11 @@ import io.github.iy88.project2.material.upload.MaterialCleanups;
 import io.github.iy88.project2.material.upload.MaterialObjectEntity;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 
 import java.io.IOException;
 import java.time.Clock;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -26,7 +28,7 @@ import org.springframework.context.event.EventListener;
 /**
  * Consumes committed material extract and cleanup tasks on the worker role.
  */
-public final class MaterialMessaging implements AutoCloseable {
+public final class MaterialMessaging implements QueueSubscriptionSource, AutoCloseable {
     private final Limits limits;
 
     record Limits(int extractionConcurrency, int extractionPrefetch,
@@ -140,6 +142,11 @@ public final class MaterialMessaging implements AutoCloseable {
         } catch (NumberFormatException invalid) {
             return -1;
         }
+    }
+
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return pushConsumer.queueSubscriptions();
     }
 
     @Override

@@ -1,5 +1,6 @@
 package io.github.iy88.project2.statistics;
 
+import java.util.UUID;
 import java.util.concurrent.Executor;
 
 import org.slf4j.Logger;
@@ -44,6 +45,14 @@ public class MaterialOpenProjectionWorker {
         if (dispatch) {
             submit();
         }
+    }
+
+    /**
+     * Projects the delivered fact in the caller's transaction so a consumer receipt and its
+     * projection commit together before the broker delivery is acknowledged.
+     */
+    public void projectNow(UUID eventId) {
+        projector.projectFact(eventId);
     }
 
     private void submit() {

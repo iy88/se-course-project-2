@@ -8,6 +8,7 @@ import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.message.MessagePublisher;
 import io.github.iy88.project2.core.async.outbox.OutboxRecord;
 import io.github.iy88.project2.core.async.outbox.OutboxRoute;
+import io.github.iy88.project2.core.async.outbox.OutboxOwnership;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.outbox.PublishOutcome;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
@@ -26,6 +27,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -258,11 +260,77 @@ class SchedulerOutboxPublisherTest {
         assertThat(connectionCleanups).hasValue(1);
     }
 
+    @Test
+    void readinessRequiresListenerAndRabbitPublisherReadiness() throws Exception {
+        var notifications = new FakeNotifications();
+        var rabbitReady = new AtomicBoolean(false);
+        var publisher = new SchedulerOutboxPublisher(new MemoryOutboxStore(), runtimeStore(),
+                SchedulerOutboxRouteRegistry.baseline(), new SchedulerOutboxSettings(20, 3_000, 0),
+                new MutableClock(NOW), (envelope, body) -> PublishOutcome.CONFIRMED,
+                notifications.factory(), () -> { }, rabbitReady::get, OutboxOwnership.unrestricted());
+        assertThat(publisher.ready()).isFalse();
+        publisher.start();
+        notifications.awaitStarted();
+        assertThat(publisher.ready()).isFalse();
+        rabbitReady.set(true);
+        assertThat(publisher.ready()).isTrue();
+        notifications.setReady(false);
+        assertThat(publisher.ready()).isFalse();
+        notifications.setReady(true);
+        assertThat(publisher.ready()).isTrue();
+        publisher.close();
+        assertThat(publisher.ready()).isFalse();
+    }
+
+    @Test
+    void stopsPublishingWhenOwnershipIsLost() throws Exception {
+        var store = new MemoryOutboxStore();
+        var delivered = new CopyOnWriteArrayList<UUID>();
+        var owned = new AtomicBoolean(true);
+        var ownership = new OutboxOwnership() {
+            @Override
+            public void requireOwned() {
+                if (!owned.get()) {
+                    throw new OwnershipLostException("lost");
+                }
+            }
+
+            @Override
+            public <T> T inOwnedTransaction(OwnedWork<T> work) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        var notifications = new FakeNotifications();
+        try (var publisher = newPublisher(store, new MutableClock(NOW), notifications.factory(),
+                (envelope, body) -> {
+                    delivered.add(envelope.messageId());
+                    return PublishOutcome.CONFIRMED;
+                }, new SchedulerOutboxSettings(20, 3_000, 0), () -> { }, () -> true, ownership)) {
+            publisher.start();
+            notifications.awaitStarted();
+            UUID id = store.enqueue(SchedulerOutboxRouteRegistry.COURSE_SEARCH, NOW);
+            owned.set(false);
+            notifications.notifyOutbox();
+            notifications.reconnect();
+            Thread.sleep(120);
+            assertThat(delivered).isEmpty();
+            assertThat(store.pending()).contains(id);
+        }
+    }
+
     private static SchedulerOutboxPublisher newPublisher(MemoryOutboxStore store, Clock clock,
             SchedulerOutboxPublisher.NotificationSubscriptionFactory notifications,
             MessagePublisher transport, SchedulerOutboxSettings settings, Runnable connectionCleanup) {
+        return newPublisher(store, clock, notifications, transport, settings, connectionCleanup,
+                () -> true, OutboxOwnership.unrestricted());
+    }
+
+    private static SchedulerOutboxPublisher newPublisher(MemoryOutboxStore store, Clock clock,
+            SchedulerOutboxPublisher.NotificationSubscriptionFactory notifications,
+            MessagePublisher transport, SchedulerOutboxSettings settings, Runnable connectionCleanup,
+            BooleanSupplier publishReady, OutboxOwnership ownership) {
         return new SchedulerOutboxPublisher(store, runtimeStore(), SchedulerOutboxRouteRegistry.baseline(),
-                settings, clock, transport, notifications, connectionCleanup);
+                settings, clock, transport, notifications, connectionCleanup, publishReady, ownership);
     }
 
     private static RuntimeStateStore runtimeStore() {
@@ -295,6 +363,7 @@ class SchedulerOutboxPublisherTest {
         private final CountDownLatch started = new CountDownLatch(1);
         private final AtomicInteger startCount = new AtomicInteger();
         private final AtomicInteger closeCount = new AtomicInteger();
+        private final AtomicBoolean ready = new AtomicBoolean(true);
         private volatile Runnable onNotification = () -> { };
         private volatile Runnable onListening = () -> { };
 
@@ -323,6 +392,15 @@ class SchedulerOutboxPublisherTest {
 
         int closes() {
             return closeCount.get();
+        }
+
+        void setReady(boolean value) {
+            ready.set(value);
+        }
+
+        @Override
+        public boolean isReady() {
+            return ready.get();
         }
 
         void awaitStarted() throws InterruptedException {

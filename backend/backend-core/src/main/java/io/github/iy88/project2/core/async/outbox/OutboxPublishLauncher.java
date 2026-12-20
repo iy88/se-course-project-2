@@ -32,6 +32,7 @@ public final class OutboxPublishLauncher implements AutoCloseable {
     private final OutboxStore outbox;
     private final OutboxPublisher publisher;
     private final RuntimeStateStore runtime;
+    private final OutboxOwnership ownership;
     private final Clock clock;
     private final List<OutboxRoute> routes;
     private final int batchSize;
@@ -43,12 +44,19 @@ public final class OutboxPublishLauncher implements AutoCloseable {
     private Instant timerDue;
     private boolean started;
     private volatile boolean closed;
+    private volatile boolean ownershipLost;
 
     public OutboxPublishLauncher(OutboxStore outbox, OutboxPublisher publisher, RuntimeStateStore runtime,
             Clock clock, List<OutboxRoute> routes, int batchSize) {
+        this(outbox, publisher, runtime, clock, routes, batchSize, OutboxOwnership.unrestricted());
+    }
+
+    public OutboxPublishLauncher(OutboxStore outbox, OutboxPublisher publisher, RuntimeStateStore runtime,
+            Clock clock, List<OutboxRoute> routes, int batchSize, OutboxOwnership ownership) {
         this.outbox = Objects.requireNonNull(outbox, "outbox");
         this.publisher = Objects.requireNonNull(publisher, "publisher");
         this.runtime = Objects.requireNonNull(runtime, "runtime");
+        this.ownership = Objects.requireNonNull(ownership, "ownership");
         this.clock = Objects.requireNonNull(clock, "clock");
         if (routes == null || routes.isEmpty() || routes.stream().anyMatch(Objects::isNull)) {
             throw new IllegalArgumentException("Owned outbox routes are required");
@@ -84,12 +92,12 @@ public final class OutboxPublishLauncher implements AutoCloseable {
 
     /** Signals that a committed outbox change happened; coalesces into the single timer. */
     public void signalChanged() {
-        if (closed) {
+        if (closed || ownershipLost) {
             return;
         }
         signals.incrementAndGet();
         synchronized (stateLock) {
-            if (!started || closed) {
+            if (!started || closed || ownershipLost) {
                 return;
             }
             arm(clock.instant());
@@ -98,7 +106,7 @@ public final class OutboxPublishLauncher implements AutoCloseable {
 
     /** Scheduled recovery and boot catch-up path; serialized with the timer by the publish lock. */
     public void recoverNow() {
-        if (closed) {
+        if (closed || ownershipLost) {
             return;
         }
         runCycle();
@@ -108,7 +116,7 @@ public final class OutboxPublishLauncher implements AutoCloseable {
         synchronized (stateLock) {
             timer = null;
             timerDue = null;
-            if (closed || !started) {
+            if (closed || !started || ownershipLost) {
                 return;
             }
         }
@@ -118,9 +126,10 @@ public final class OutboxPublishLauncher implements AutoCloseable {
     private void runCycle() {
         publishLock.lock();
         try {
-            if (closed) {
+            if (closed || ownershipLost) {
                 return;
             }
+            ownership.requireOwned();
             long observed = signals.get();
             AsyncRuntimeState state = runtime.current()
                     .orElseThrow(() -> new IllegalStateException("Async runtime state is not initialized"));
@@ -139,7 +148,10 @@ public final class OutboxPublishLauncher implements AutoCloseable {
             if (earliest.isPresent()) {
                 for (OutboxRoute route : routes) {
                     try {
+                        ownership.requireOwned();
                         publisher.publishDue(epoch, route, batchSize, now);
+                    } catch (OutboxOwnership.OwnershipLostException lost) {
+                        throw lost;
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
                         finishCycle(null, observed);
@@ -151,6 +163,7 @@ public final class OutboxPublishLauncher implements AutoCloseable {
                 }
             }
             Instant after = clock.instant();
+            ownership.requireOwned();
             Optional<Instant> next = earliestPending(epoch);
             if (failed) {
                 Instant retry = after.plusSeconds(1);
@@ -158,6 +171,8 @@ public final class OutboxPublishLauncher implements AutoCloseable {
             } else {
                 finishCycle(next.orElse(null), observed);
             }
+        } catch (OutboxOwnership.OwnershipLostException lost) {
+            markOwnershipLost();
         } catch (RuntimeException failure) {
             LOGGER.log(Level.WARNING, "Outbox publish cycle failed", failure);
             finishCycle(clock.instant().plusSeconds(1), signals.get());
@@ -169,6 +184,7 @@ public final class OutboxPublishLauncher implements AutoCloseable {
     private Optional<Instant> earliestPending(UUID epoch) {
         Instant earliest = null;
         for (OutboxRoute route : routes) {
+            ownership.requireOwned();
             Optional<Instant> candidate = outbox.nextPendingAt(epoch, route);
             if (candidate.isPresent() && (earliest == null || candidate.get().isBefore(earliest))) {
                 earliest = candidate.get();
@@ -179,7 +195,7 @@ public final class OutboxPublishLauncher implements AutoCloseable {
 
     private void finishCycle(Instant nextDue, long observed) {
         synchronized (stateLock) {
-            if (!started || closed) {
+            if (!started || closed || ownershipLost) {
                 return;
             }
             if (signals.get() != observed) {
@@ -195,7 +211,7 @@ public final class OutboxPublishLauncher implements AutoCloseable {
     }
 
     private void arm(Instant due) {
-        if (!started || closed) {
+        if (!started || closed || ownershipLost) {
             return;
         }
         if (timer != null && !timer.isDone()) {
@@ -220,6 +236,14 @@ public final class OutboxPublishLauncher implements AutoCloseable {
             timer = null;
             timerDue = null;
         }
+    }
+
+    private void markOwnershipLost() {
+        ownershipLost = true;
+        synchronized (stateLock) {
+            cancelTimer();
+        }
+        LOGGER.warning("Outbox publisher lost database ownership; stopping publication");
     }
 
     private static long delayMillis(Instant now, Instant due) {

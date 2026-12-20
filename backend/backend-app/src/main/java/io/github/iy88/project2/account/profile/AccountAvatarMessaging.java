@@ -5,7 +5,9 @@ import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 
+import java.util.Map;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
@@ -17,7 +19,7 @@ import org.springframework.core.env.PropertyResolver;
  * Consumes committed avatar cleanup tasks on the worker role. The account maintenance job only
  * re-registers due rows into the outbox; object deletion belongs to this consumer.
  */
-public class AccountAvatarMessaging implements AutoCloseable {
+public class AccountAvatarMessaging implements QueueSubscriptionSource, AutoCloseable {
     record Limits(int consumerConcurrency, int consumerPrefetch) {
         Limits {
             requireRange("ACCOUNT_AVATAR_MQ_CONSUMER_CONCURRENCY", consumerConcurrency, 64);
@@ -103,6 +105,11 @@ public class AccountAvatarMessaging implements AutoCloseable {
             LoggerFactory.getLogger(AccountAvatarMessaging.class).warn("Account avatar cleanup will retry", failure);
             return DeliveryDisposition.DEFERRED;
         }
+    }
+
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return consumer.queueSubscriptions();
     }
 
     @Override

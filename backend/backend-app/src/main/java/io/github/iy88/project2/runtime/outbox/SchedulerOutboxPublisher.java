@@ -2,6 +2,7 @@ package io.github.iy88.project2.runtime.outbox;
 
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessagePublisher;
+import io.github.iy88.project2.core.async.outbox.OutboxOwnership;
 import io.github.iy88.project2.core.async.outbox.OutboxPublishLauncher;
 import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
@@ -16,6 +17,7 @@ import java.util.Objects;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +35,10 @@ public final class SchedulerOutboxPublisher implements AutoCloseable {
     interface NotificationSubscription extends AutoCloseable {
         void start();
 
+        default boolean isReady() {
+            return true;
+        }
+
         @Override
         void close();
     }
@@ -46,6 +52,7 @@ public final class SchedulerOutboxPublisher implements AutoCloseable {
     private final OutboxPublishLauncher launcher;
     private final NotificationSubscription notifications;
     private final Runnable connectionCleanup;
+    private final BooleanSupplier publishReady;
     private final Object lifecycleLock = new Object();
     private boolean started;
     private volatile boolean closed;
@@ -55,16 +62,47 @@ public final class SchedulerOutboxPublisher implements AutoCloseable {
     public SchedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,
             SchedulerOutboxRouteRegistry routes, SchedulerOutboxSettings settings,
             DataSource dataSource, CachingConnectionFactory publishConnection, Clock clock, Runnable enqueueInvitation) {
-        this(outbox, runtime, routes, settings, clock,
-                rabbitTransport(publishConnection, settings),
-                postgresNotifications(dataSource, enqueueInvitation),
-                connectionCleanup(publishConnection));
+        this(outbox, runtime, routes, settings, dataSource, publishConnection, clock, enqueueInvitation,
+                OutboxOwnership.unrestricted());
+    }
+
+    public SchedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,
+            SchedulerOutboxRouteRegistry routes, SchedulerOutboxSettings settings,
+            DataSource dataSource, CachingConnectionFactory publishConnection, Clock clock, Runnable enqueueInvitation,
+            OutboxOwnership ownership) {
+        this(outbox, runtime, routes, settings, clock, publishSetup(publishConnection, settings),
+                postgresNotifications(dataSource, enqueueInvitation), ownership);
     }
 
     SchedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,
             SchedulerOutboxRouteRegistry routes, SchedulerOutboxSettings settings, Clock clock,
             MessagePublisher transport, NotificationSubscriptionFactory notificationFactory,
             Runnable connectionCleanup) {
+        this(outbox, runtime, routes, settings, clock, transport, () -> true, notificationFactory,
+                connectionCleanup, OutboxOwnership.unrestricted());
+    }
+
+    SchedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,
+            SchedulerOutboxRouteRegistry routes, SchedulerOutboxSettings settings, Clock clock,
+            MessagePublisher transport, NotificationSubscriptionFactory notificationFactory,
+            Runnable connectionCleanup, BooleanSupplier publishReady, OutboxOwnership ownership) {
+        this(outbox, runtime, routes, settings, clock, transport, publishReady, notificationFactory,
+                connectionCleanup, ownership);
+    }
+
+    private SchedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,
+            SchedulerOutboxRouteRegistry routes, SchedulerOutboxSettings settings, Clock clock,
+            PublishSetup publishSetup, NotificationSubscriptionFactory notificationFactory,
+            OutboxOwnership ownership) {
+        this(outbox, runtime, routes, settings, clock, publishSetup.transport(), publishSetup.ready(),
+                notificationFactory, publishSetup.cleanup(), ownership);
+    }
+
+    private SchedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,
+            SchedulerOutboxRouteRegistry routes, SchedulerOutboxSettings settings, Clock clock,
+            MessagePublisher transport, BooleanSupplier publishReady,
+            NotificationSubscriptionFactory notificationFactory, Runnable connectionCleanup,
+            OutboxOwnership ownership) {
         Objects.requireNonNull(outbox, "outbox");
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(routes, "routes");
@@ -73,9 +111,11 @@ public final class SchedulerOutboxPublisher implements AutoCloseable {
         Objects.requireNonNull(transport, "transport");
         Objects.requireNonNull(notificationFactory, "notificationFactory");
         this.connectionCleanup = Objects.requireNonNull(connectionCleanup, "connectionCleanup");
-        OutboxPublisher publisher = new OutboxPublisher(outbox, transport, new MessageEnvelopeCodec());
+        this.publishReady = Objects.requireNonNull(publishReady, "publishReady");
+        Objects.requireNonNull(ownership, "ownership");
+        OutboxPublisher publisher = new OutboxPublisher(outbox, transport, new MessageEnvelopeCodec(), ownership);
         OutboxPublishLauncher createdLauncher = new OutboxPublishLauncher(outbox, publisher, runtime,
-                clock, routes.routes(), settings.publishBatchSize());
+                clock, routes.routes(), settings.publishBatchSize(), ownership);
         NotificationSubscription createdNotifications;
         try {
             createdNotifications = Objects.requireNonNull(
@@ -108,6 +148,20 @@ public final class SchedulerOutboxPublisher implements AutoCloseable {
         }
         // Boot catches up rows committed without a notification before this process started.
         launcher.recoverNow();
+    }
+
+    /** Reports whether LISTEN and the Rabbit publisher dependency are both ready for publication. */
+    public boolean ready() {
+        synchronized (lifecycleLock) {
+            if (!started || closed) {
+                return false;
+            }
+        }
+        try {
+            return notifications.isReady() && publishReady.getAsBoolean();
+        } catch (RuntimeException failure) {
+            return false;
+        }
     }
 
     @Override
@@ -203,12 +257,15 @@ public final class SchedulerOutboxPublisher implements AutoCloseable {
         return current;
     }
 
-    private static MessagePublisher rabbitTransport(CachingConnectionFactory publishConnection,
+    private record PublishSetup(MessagePublisher transport, BooleanSupplier ready, Runnable cleanup) { }
+
+    private static PublishSetup publishSetup(CachingConnectionFactory publishConnection,
             SchedulerOutboxSettings settings) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(publishConnection, "publishConnection");
-        return new OutboxRabbitTransport(new RabbitPublisher(publishConnection),
-                settings.publishConfirmTimeout());
+        RabbitPublisher publisher = new RabbitPublisher(publishConnection);
+        return new PublishSetup(new OutboxRabbitTransport(publisher, settings.publishConfirmTimeout()),
+                publisher::isReady, publishConnection::destroy);
     }
 
     private static NotificationSubscriptionFactory postgresNotifications(DataSource dataSource, Runnable enqueueInvitation) {
@@ -227,14 +284,14 @@ public final class SchedulerOutboxPublisher implements AutoCloseable {
             }
 
             @Override
+            public boolean isReady() {
+                return listener.isListening();
+            }
+
+            @Override
             public void close() {
                 listener.close();
             }
         };
-    }
-
-    private static Runnable connectionCleanup(CachingConnectionFactory publishConnection) {
-        CachingConnectionFactory required = Objects.requireNonNull(publishConnection, "publishConnection");
-        return required::destroy;
     }
 }

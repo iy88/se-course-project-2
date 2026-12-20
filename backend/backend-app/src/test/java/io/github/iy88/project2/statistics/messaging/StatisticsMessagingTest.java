@@ -2,9 +2,11 @@ package io.github.iy88.project2.statistics.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -25,6 +27,8 @@ import io.github.iy88.project2.statistics.MaterialOpenProjectionWorker;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -67,8 +71,24 @@ class StatisticsMessagingTest {
         var key = new ConsumerReceiptKey(FACT, StatisticsMessaging.CONSUMER_NAME, StatisticsMessaging.SCOPE_KEY);
         var order = inOrder(receipts, worker);
         order.verify(receipts).claim(key, NOW);
+        order.verify(worker).projectNow(FACT);
         order.verify(receipts).complete(key);
         order.verify(worker).wake();
+    }
+
+    @Test
+    void committedDeliveryAcknowledgesEvenWhenWakeFails() {
+        when(receipts.claim(any(), any())).thenReturn(true);
+        doThrow(new IllegalStateException("executor rejected")).when(worker).wake();
+        MessageEnvelope envelope = validEnvelope(FACT);
+
+        try (var messaging = messaging(transactions)) {
+            assertThat(messaging.process(received(envelope))).isEqualTo(DeliveryDisposition.PROCESSED);
+        }
+
+        verify(receipts).complete(any());
+        verify(worker).projectNow(FACT);
+        verify(worker).wake();
     }
 
     @Test
@@ -81,6 +101,7 @@ class StatisticsMessagingTest {
         }
 
         verify(receipts, never()).complete(any());
+        verify(worker, never()).projectNow(FACT);
         verify(worker).wake();
     }
 
@@ -157,6 +178,61 @@ class StatisticsMessagingTest {
 
         verify(receipts, never()).complete(any());
         verifyNoInteractions(worker);
+    }
+
+    @Test
+    void projectionFailureRollsBackReceiptAndRedeliveryProjectsOnceWithoutRecoveryHint() {
+        var state = new HashMap<ConsumerReceiptKey, String>();
+        var transactionalReceipts = new ConsumerReceiptStore() {
+            @Override
+            public boolean claim(ConsumerReceiptKey key, Instant claimedAt) {
+                return state.putIfAbsent(key, "PROCESSING") == null;
+            }
+
+            @Override
+            public void complete(ConsumerReceiptKey key) {
+                if (!"PROCESSING".equals(state.get(key))) {
+                    throw new IllegalStateException("Consumer receipt claim was lost before completion");
+                }
+                state.put(key, "COMPLETED");
+            }
+        };
+        var transactionalRunner = new TransactionRunner() {
+            @Override
+            public <T> T inTransaction(Supplier<T> work) {
+                var snapshot = new HashMap<>(state);
+                try {
+                    return work.get();
+                } catch (RuntimeException failure) {
+                    state.clear();
+                    state.putAll(snapshot);
+                    throw failure;
+                }
+            }
+        };
+        var workingWorker = mock(MaterialOpenProjectionWorker.class);
+        doThrow(new IllegalStateException("projection interrupted"))
+                .doNothing()
+                .when(workingWorker).projectNow(FACT);
+        MessageEnvelope envelope = validEnvelope(FACT);
+        var key = new ConsumerReceiptKey(FACT, StatisticsMessaging.CONSUMER_NAME, StatisticsMessaging.SCOPE_KEY);
+
+        try (var messaging = new StatisticsMessaging(runtime, transactionalReceipts, transactionalRunner,
+                workingWorker, Clock.fixed(NOW, ZoneOffset.UTC), mock(CachingConnectionFactory.class),
+                new StatisticsMessaging.Limits(1, 1))) {
+            assertThat(messaging.process(received(envelope))).isEqualTo(DeliveryDisposition.DEFERRED);
+            assertThat(state).isEmpty();
+            verify(workingWorker, never()).wake();
+
+            assertThat(messaging.process(received(envelope))).isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(state).containsEntry(key, "COMPLETED");
+            verify(workingWorker, times(2)).projectNow(FACT);
+            verify(workingWorker, times(1)).wake();
+
+            assertThat(messaging.process(received(envelope))).isEqualTo(DeliveryDisposition.DUPLICATE);
+            assertThat(state).containsEntry(key, "COMPLETED");
+            verify(workingWorker, times(2)).projectNow(FACT);
+        }
     }
 
     private StatisticsMessaging messaging(TransactionRunner runner) {

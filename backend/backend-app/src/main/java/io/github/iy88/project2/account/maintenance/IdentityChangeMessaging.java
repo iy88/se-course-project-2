@@ -20,11 +20,13 @@ import io.github.iy88.project2.feedback.FeedbackFailure;
 import io.github.iy88.project2.feedback.FeedbackHandling;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 
 import java.time.Clock;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,7 +41,7 @@ import org.springframework.context.event.EventListener;
  * Runs the independent course and feedback consumers for identity.changed routes on the worker role.
  * Each object and the root confirmation commit in their own PostgreSQL transactions.
  */
-public final class IdentityChangeMessaging implements AutoCloseable {
+public final class IdentityChangeMessaging implements QueueSubscriptionSource, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(IdentityChangeMessaging.class);
 
     public record Limits(int courseConcurrency, int coursePrefetch, int feedbackConcurrency, int feedbackPrefetch) {
@@ -288,6 +290,11 @@ public final class IdentityChangeMessaging implements AutoCloseable {
                 && consumer.routingKey().equals(envelope.routingKey())
                 && envelope.payloadRef().equals(IdentityChangeContract.payloadRef(envelope.eventOrTaskId()))
                 && envelope.dispatchNo() >= IdentityChangeContract.INITIAL_DISPATCH;
+    }
+
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return pushConsumer.queueSubscriptions();
     }
 
     @Override

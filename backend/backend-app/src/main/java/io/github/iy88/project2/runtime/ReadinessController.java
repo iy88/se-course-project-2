@@ -5,8 +5,10 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import java.util.Map;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -21,17 +23,25 @@ class ReadinessController {
     private final RuntimeReadiness readiness;
     private final DataSource dataSource;
     private final StatefulRedisConnection<String, String> redisConnection;
+    private final List<RoleReadiness> roleReadiness;
 
     ReadinessController(RuntimeReadiness readiness, DataSource dataSource,
             StatefulRedisConnection<String, String> redisConnection) {
+        this(readiness, dataSource, redisConnection, List.of());
+    }
+
+    @Autowired
+    ReadinessController(RuntimeReadiness readiness, DataSource dataSource,
+            StatefulRedisConnection<String, String> redisConnection, List<RoleReadiness> roleReadiness) {
         this.readiness = readiness;
         this.dataSource = dataSource;
         this.redisConnection = redisConnection;
+        this.roleReadiness = List.copyOf(roleReadiness);
     }
 
     @GetMapping(path = "/readyz", produces = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<Map<String, String>> readiness() {
-        boolean ready = readiness.acceptingTraffic() && databaseReady() && redisReady();
+        boolean ready = readiness.acceptingTraffic() && databaseReady() && redisReady() && roleReady();
         HttpStatus status = ready ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE;
         return ResponseEntity.status(status)
                 .header("Cache-Control", "no-store")
@@ -58,5 +68,18 @@ class ReadinessController {
         } catch (RuntimeException failure) {
             return false;
         }
+    }
+
+    private boolean roleReady() {
+        for (RoleReadiness check : roleReadiness) {
+            try {
+                if (!check.ready()) {
+                    return false;
+                }
+            } catch (RuntimeException failure) {
+                return false;
+            }
+        }
+        return true;
     }
 }

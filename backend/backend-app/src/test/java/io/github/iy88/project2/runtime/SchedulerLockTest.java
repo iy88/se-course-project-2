@@ -18,6 +18,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.DataSource;
+import io.github.iy88.project2.core.async.outbox.OutboxOwnership;
+import io.github.iy88.project2.core.async.outbox.PublishOutcome;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -56,8 +58,8 @@ class SchedulerLockTest {
         try (var lock = new SchedulerLock(dataSource, FAR_FUTURE_MS, () -> { })) {
             lock.start();
             assertThat(lock.checkLock()).isTrue();
-            verify(acquireStatement).setInt(1, SchedulerLock.LOCK_CLASS_ID);
-            verify(acquireStatement).setInt(2, SchedulerLock.LOCK_OBJECT_ID);
+            verify(acquireStatement).setInt(3, SchedulerLock.LOCK_CLASS_ID);
+            verify(acquireStatement).setInt(4, SchedulerLock.LOCK_OBJECT_ID);
             lock.close();
             verify(connection).close();
             lock.close();
@@ -119,5 +121,65 @@ class SchedulerLockTest {
     void rejectsNonPositiveCheckInterval() {
         assertThatThrownBy(() -> new SchedulerLock(dataSource, 0L, () -> { }))
                 .hasMessageContaining("SCHEDULER_LOCK_CHECK_INTERVAL_MS");
+    }
+
+    @Test
+    void ownedTransactionCommitsOnTheLockSession() throws Exception {
+        try (var lock = new SchedulerLock(dataSource, FAR_FUTURE_MS, () -> { })) {
+            lock.start();
+            org.mockito.Mockito.clearInvocations(connection);
+            String result = lock.inOwnedTransaction(connection -> {
+                assertThat(connection).isSameAs(this.connection);
+                return "committed";
+            });
+            assertThat(result).isEqualTo("committed");
+            verify(connection).setAutoCommit(false);
+            verify(connection).commit();
+            verify(connection).setAutoCommit(true);
+        }
+    }
+
+    @Test
+    void rejectsOwnedTransactionAfterTheLockSessionIsNoLongerHeld() throws Exception {
+        var shuttingDown = new CountDownLatch(1);
+        var lock = new SchedulerLock(dataSource, FAR_FUTURE_MS, shuttingDown::countDown);
+        lock.start();
+        when(heldResult.getBoolean(1)).thenReturn(false);
+
+        assertThatThrownBy(() -> lock.inOwnedTransaction(connection -> "never"))
+                .isInstanceOf(OutboxOwnership.OwnershipLostException.class);
+
+        verify(connection, never()).commit();
+        verify(connection).close();
+        assertThat(shuttingDown.await(2, TimeUnit.SECONDS)).isTrue();
+        lock.close();
+    }
+
+    @Test
+    void publishRejectsOwnershipLostDuringBrokerSendAndReleasesHandoffGuard() throws Exception {
+        var barrier = mock(Connection.class);
+        var guardStatement = mock(PreparedStatement.class);
+        var guardResult = mock(ResultSet.class);
+        when(barrier.prepareStatement(contains("pg_try_advisory_xact_lock_shared"))).thenReturn(guardStatement);
+        when(guardStatement.executeQuery()).thenReturn(guardResult);
+        when(guardResult.next()).thenReturn(true);
+        when(guardResult.getBoolean(1)).thenReturn(true);
+        var shuttingDown = new CountDownLatch(1);
+        var lock = new SchedulerLock(dataSource, FAR_FUTURE_MS, shuttingDown::countDown);
+        lock.start();
+        when(dataSource.getConnection()).thenReturn(barrier);
+        when(heldResult.getBoolean(1)).thenReturn(true, false);
+        var sent = new AtomicBoolean();
+
+        assertThatThrownBy(() -> lock.publish(() -> {
+            sent.set(true);
+            return PublishOutcome.CONFIRMED;
+        })).isInstanceOf(OutboxOwnership.OwnershipLostException.class);
+
+        assertThat(sent).isTrue();
+        verify(barrier).rollback();
+        verify(barrier).close();
+        assertThat(shuttingDown.await(2, TimeUnit.SECONDS)).isTrue();
+        lock.close();
     }
 }

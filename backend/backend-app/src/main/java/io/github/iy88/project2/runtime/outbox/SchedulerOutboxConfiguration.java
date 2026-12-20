@@ -2,6 +2,7 @@ package io.github.iy88.project2.runtime.outbox;
 
 import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
 import io.github.iy88.project2.core.async.outbox.OutboxRoute;
+import io.github.iy88.project2.core.async.outbox.OutboxOwnership;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import java.time.Clock;
@@ -48,9 +49,10 @@ class SchedulerOutboxConfiguration {
     @Bean(destroyMethod = "close")
     SchedulerOutboxPublisher schedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,
             SchedulerOutboxRouteRegistry routes, SchedulerOutboxSettings settings,
-            DataSource dataSource, Environment environment, PendingAdminInvitations invitations) {
+            DataSource dataSource, Environment environment, PendingAdminInvitations invitations,
+            OutboxOwnership ownership) {
         return new SchedulerOutboxPublisher(outbox, runtime, routes, settings, dataSource,
-                rabbit(environment), Clock.systemUTC(), invitations::enqueueOne);
+                rabbit(environment), Clock.systemUTC(), invitations::enqueueOne, ownership);
     }
 
     private static CachingConnectionFactory rabbit(Environment environment) {

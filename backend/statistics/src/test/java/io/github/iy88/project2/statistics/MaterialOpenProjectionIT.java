@@ -343,6 +343,11 @@ class MaterialOpenProjectionIT {
         }
 
         @Override
+        public synchronized java.util.Optional<LearningPorts.MaterialOpen> findCommitted(UUID eventId) {
+            return committed.stream().map(Committed::fact).filter(fact -> fact.eventId().equals(eventId)).findFirst();
+        }
+
+        @Override
         public synchronized LearningPorts.MaterialOpenPage readCommitted(String cursor, int limit) {
             readInvocations++;
             readCursors.add(cursor);

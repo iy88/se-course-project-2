@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.core.async.outbox.OutboxRoute;
+import io.github.iy88.project2.core.async.outbox.OutboxOwnership;
 import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
@@ -20,6 +21,7 @@ class SchedulerOutboxConfigurationTest {
             .withBean(OutboxStore.class, () -> mock(OutboxStore.class))
             .withBean(RuntimeStateStore.class, () -> mock(RuntimeStateStore.class))
             .withBean(PendingAdminInvitations.class, () -> mock(PendingAdminInvitations.class))
+            .withBean(OutboxOwnership.class, OutboxOwnership::unrestricted)
             .withBean(DataSource.class, () -> mock(DataSource.class));
 
     @Test

@@ -3,6 +3,7 @@ package io.github.iy88.project2.contracts.course;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface LearningPorts {
@@ -29,6 +30,8 @@ public interface LearningPorts {
     record Counts(Instant asOf, List<Count> items) { }
 
     interface MaterialOpenFacts {
+        Optional<MaterialOpen> findCommitted(UUID eventId);
+
         MaterialOpenPage readCommitted(String cursor, int limit);
     }
 

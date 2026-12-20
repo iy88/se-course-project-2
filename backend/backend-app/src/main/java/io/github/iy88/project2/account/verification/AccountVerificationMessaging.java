@@ -5,7 +5,9 @@ import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 
+import java.util.Map;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
@@ -13,7 +15,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 
 /** Consumes committed account verification mail tasks on the worker role. */
-public class AccountVerificationMessaging implements AutoCloseable {
+public class AccountVerificationMessaging implements QueueSubscriptionSource, AutoCloseable {
     private final AccountVerificationOutbox outbox;
     private final AccountVerificationDelivery delivery;
     private final CachingConnectionFactory consumeConnection;
@@ -61,6 +63,11 @@ public class AccountVerificationMessaging implements AutoCloseable {
                     .warn("Account verification delivery will retry");
             return DeliveryDisposition.DEFERRED;
         }
+    }
+
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return consumer.queueSubscriptions();
     }
 
     @Override
