@@ -42,7 +42,7 @@ flowchart TD
 
 输入只取当前成功上线、活动 search scope、当前模型代次的 COURSE 向量快照。对每节取 SECTION_BODY 切片，按 locator.sectionId 分组，OUTLINE 仅作为无正文切片时的已有向量回退。没有可用非零有限向量则节点仍可作为结构节点但不参与相似度计算。资料及问答、个人输入不纳入课程向量，防止重复绑定、泄露、污染。零向量/非有限数/维度错误排除并登记，禁止使用随机或虚假向量。
 
-每次 VECTOR_PROJECT 首次读取通过 [冻结来源契约](contracts.md#11-冻结向量来源) 固定 contentId、publicationEpoch、modelGeneration、精确 manifestId/digest/count，先持久化再分页。跨页、重试、Worker 重启只能继续同一 manifest；旧版不可读/失效即丢弃整轮候选与部分聚合 checkpoint，从新活动版本重新登记任务，不可混入新版页。最终发布前核对完整性与当前资格。
+每次 VECTOR_PROJECT 首次读取通过 [冻结来源契约](contracts.md#11-冻结向量来源) 固定 contentId、publicationEpoch、modelGeneration、精确 manifestId/digest/count，先持久化再分页。跨页、重试、Worker 重启只能继续同一 manifest；旧版不可读/失效即丢弃整轮候选与部分聚合 checkpoint，从新活动版本重新登记任务（尚无可用活动来源则等待现有发布/恢复事件唤醒），不可混入新版页。最终发布前核对完整性与当前资格。
 
 - 节 s = normalize(avg(normalize(v_i)))。
 - 章仅为分组和聚合中间量，不另建语义节点；章向量由有效节向量等权聚合，课程 c = normalize(avg(有效章向量))。空课程可使用既有课程公开摘要向量（若实际存在且同代）；否则暂不推荐、不构造语义边。
@@ -59,7 +59,7 @@ u_1 = s_1；u_t = (1-alpha) u_(t-1) + alpha s_t，alpha 初值 0.2。存未反�
 
 基于归一化 EMA 对活动课程聚合向量做精确 cosine kNN；过滤本人已访问课程与无资格候选，再按相似度降序、courseId 升序选 Top-20（Dashboard 4）。推荐原因：从本轮有效近期节中选择与候选课程相似度最高者，平分用最近时间及 ID；后台计算并持久化真实 reasonCourseId、reasonSectionId、reasonContentId。不调用生成模型，不展示匹配百分比。后台结果可能重复于发现课程，不改变发现排序。API 仅在已计算 Top-20 里按固定顺序复核、补位，不足实际返回，不临时 kNN。
 
-初期无有效信号隐藏推荐；有旧榜单且仍有效时可读旧榜。用户全部学习信号失效/账户删除时必须失效投影。课程集合变化合并为一个 corpus dirty revision 后，以持久游标按 accountId 分页后台刷新已有用户画像及尚有合格学习事实的用户；不为每次课程发布同步遍历用户，不要求登录触发；优先近期活跃账号，保证其他批次不会饿死。按 [账号发现契约](contracts.md#12-全局推荐账号发现) 使用 statistics 的独立账号发现 Port 与 semantic 本域画像扫描，各自冻结上界、保存 keyset 游标；两路按 (generation, corpusRevision, accountId) 去重，每页登记与游标推进同事务，重启续接。扫描期间新进入或恢复资格账号由独立访问/资格事件登记当前语料版本，扫描后语料再变更由下一全局窗口补齐，不要求重新登录。个人任务与全局刷新按账号合并 desiredCorpusRevision；全局分页完成不等于个人榜单全部完成。
+初期无有效信号隐藏推荐；有旧榜单且仍有效时可读旧榜。用户全部学习信号失效/账户删除时必须失效投影。课程集合变化合并为一个 corpus dirty revision 后，以持久游标按 accountId 分页后台刷新已有用户画像及尚有合格学习事实的用户；不为每次课程发布同步遍历用户，不要求登录触发；个人近期访问产生的刷新可优先调度，但全局账号扫描仍保持稳定 accountId 顺序与独立公平配额，保证非活跃账号不会饿死。按 [账号发现契约](contracts.md#12-全局推荐账号发现) 使用 statistics 的独立账号发现 Port 与 semantic 本域画像扫描，各自冻结上界、保存 keyset 游标；两路按 (generation, corpusRevision, accountId) 去重，每页登记与游标推进同事务，重启续接。扫描期间新进入或恢复资格账号由独立访问/资格事件登记当前语料版本，扫描后语料再变更由下一全局窗口补齐，不要求重新登录。个人任务与全局刷新按账号合并 desiredCorpusRevision；全局分页完成不等于个人榜单全部完成。
 
 ## 4. 跨课程语义网络
 
