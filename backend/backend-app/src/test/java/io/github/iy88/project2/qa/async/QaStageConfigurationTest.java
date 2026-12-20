@@ -15,6 +15,7 @@ import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.stream.QaAnswerBasisReader;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
@@ -47,6 +48,7 @@ class QaStageConfigurationTest {
                 GenerationProvider.class,
                 EmbeddingService.class,
                 EvidenceSearchPort.class,
+                QaAnswerBasisReader.class,
                 StreamWriter.class,
                 StreamBatchPolicy.class,
                 GenerationStreamPort.class,
@@ -110,6 +112,7 @@ class QaStageConfigurationTest {
                 beans.getBeanProvider(GenerationProvider.class),
                 beans.getBeanProvider(EmbeddingService.class),
                 beans.getBeanProvider(EvidenceSearchPort.class),
+                beans.getBeanProvider(QaAnswerBasisReader.class),
                 beans.getBeanProvider(StreamWriter.class),
                 beans.getBeanProvider(StreamBatchPolicy.class),
                 beans.getBeanProvider(GenerationStreamPort.class),
@@ -133,6 +136,7 @@ class QaStageConfigurationTest {
                 GenerationProvider.class,
                 EmbeddingService.class,
                 EvidenceSearchPort.class,
+                QaAnswerBasisReader.class,
                 StreamWriter.class,
                 StreamBatchPolicy.class,
                 GenerationStreamPort.class,

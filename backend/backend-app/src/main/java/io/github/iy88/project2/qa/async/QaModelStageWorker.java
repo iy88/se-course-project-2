@@ -17,6 +17,7 @@ import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.qa.rag.RagException;
 import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.stream.QaAnswerBasisReader;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
 import io.github.iy88.project2.qa.stream.StreamException;
 import io.github.iy88.project2.qa.stream.StreamWriter;
@@ -61,6 +62,19 @@ public final class QaModelStageWorker implements ModelStageHandler {
             StreamWriter streams, StreamBatchPolicy batchPolicy, GenerationStreamPort stream,
             GenerationOutbox outbox, QaGenerationBridgeSettings settings, Clock clock,
             int maxAttempts, Duration retryDelay) {
+        this(transactions, generations, contexts, stageStore, mutations, reads, dependencies, search,
+                ragPipeline, queryEmbedding, modelGateway, streams, batchPolicy, stream, outbox,
+                settings, clock, maxAttempts, retryDelay, answerVersionId -> java.util.List.of());
+    }
+
+    public QaModelStageWorker(TransactionRunner transactions, QaGenerationRepository generations,
+            QaGenerationContextRepository contexts, QaGenerationModelStageRepository stageStore,
+            QaPorts.QaMutationPort mutations, QaPorts.QaReadPort reads,
+            QaPorts.DependencyAccess dependencies, EvidenceSearchPort search,
+            RagPipeline ragPipeline, QaQueryEmbedding queryEmbedding, QaModelCallGateway modelGateway,
+            StreamWriter streams, StreamBatchPolicy batchPolicy, GenerationStreamPort stream,
+            GenerationOutbox outbox, QaGenerationBridgeSettings settings, Clock clock,
+            int maxAttempts, Duration retryDelay, QaAnswerBasisReader basisReader) {
         Objects.requireNonNull(search);
         Objects.requireNonNull(ragPipeline);
         Objects.requireNonNull(queryEmbedding);
@@ -74,7 +88,7 @@ public final class QaModelStageWorker implements ModelStageHandler {
         QaStageGuard guard = new QaStageGuard(transactions, generations, stageStore, mutations, reads,
                 dependencies, ragPipeline, clock);
         this.execution = new QaStageExecution(guard, new QaStageResults(stageStore), search, ragPipeline,
-                queryEmbedding, modelGateway, streams, batchPolicy, settings, clock);
+                queryEmbedding, modelGateway, streams, batchPolicy, settings, clock, basisReader);
     }
 
     @Override

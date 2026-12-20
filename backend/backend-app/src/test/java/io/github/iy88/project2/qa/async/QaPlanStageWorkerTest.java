@@ -47,6 +47,8 @@ import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalPlan;
 import io.github.iy88.project2.qa.rag.RetrievalTarget;
 import io.github.iy88.project2.qa.rag.Utf8UpperBoundTokenCounter;
+import io.github.iy88.project2.qa.stream.QaAnswerBasisReader;
+import io.github.iy88.project2.qa.stream.QaBasisEntry;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import java.time.Clock;
@@ -102,6 +104,8 @@ class QaPlanStageWorkerTest {
     private RagPipeline pipeline;
     private QaModelStageWorker worker;
     private QaPorts.FrozenPath path;
+    private final QaAnswerBasisReader basisReader =
+            mock(QaAnswerBasisReader.class);
 
     @BeforeEach
     void setUp() {
@@ -154,7 +158,7 @@ class QaPlanStageWorkerTest {
         };
         worker = new QaModelStageWorker(transactions, generations, contexts, stageStore, mutations, reads,
                 dependencies, search, pipeline, embedding, gateway, streams, batchPolicy, stream, outbox,
-                settings, CLOCK);
+                settings, CLOCK, 3, java.time.Duration.ofSeconds(1), basisReader);
         configureGateway();
     }
 
@@ -319,12 +323,29 @@ class QaPlanStageWorkerTest {
         verify(gateway, never()).plan(any(), any(), anyLong(), anyInt(), any(), any());
     }
 
-    @Test
-    void onFlowEmbedsPlannedQueriesRetrievesChannelsReranksAndRestoresV84Candidates() {
-        usePath(true, true, List.of(
-                userMessage("历史问题"),
-                new QaPorts.FrozenMessage("ASSISTANT", UUID.randomUUID(), "历史回答", List.of()),
-                userMessage("复合问题")));
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"same", "replaced", "first"})
+    void onFlowEmbedsPlannedQueriesRetrievesChannelsReranksAndRestoresV84Candidates(String previous) {
+        UUID prior = UUID.randomUUID();
+        UUID removedVersion = UUID.randomUUID();
+        if (!"first".equals(previous)) {
+            when(basisReader.readAnswerBasis(prior)).thenAnswer(invocation -> {
+                var current = evidenceById.values().stream().map(evidence ->
+                        new QaBasisEntry(
+                                evidence.materialId(), evidence.materialVersionId())).toList();
+                if ("same".equals(previous)) {
+                    return current;
+                }
+                return List.of(new QaBasisEntry(
+                        current.getFirst().materialId(), removedVersion));
+            });
+        }
+        List<QaPorts.FrozenMessage> messages = "first".equals(previous)
+                ? List.of(userMessage("复合问题"))
+                : List.of(userMessage("历史问题"),
+                        new QaPorts.FrozenMessage("ASSISTANT", prior, "历史回答", List.of()),
+                        userMessage("复合问题"));
+        usePath(true, true, messages);
         worker.processModel(QaGenerationTopology.MODEL_GENERATE, modelTask(currentStage));
         assertThat(currentStage.taskState()).isEqualTo(TaskState.SUCCEEDED);
         worker.processCompleted(receipt(currentStage));
@@ -343,6 +364,7 @@ class QaPlanStageWorkerTest {
         worker.processModel(rerankStage.route(), modelTask(rerankStage));
         assertThat(rerankStage.taskState()).isEqualTo(TaskState.SUCCEEDED);
         assertThat(searchedQueries).containsExactly("复合问题", "时长要求");
+        verify(gateway).rerank(any(), eq("时长要求"), any(), any(), any());
         assertThat(rerankStage.resultPayload()).contains("candidates", "sources", "planFingerprint",
                 "ev-current-bm25", "ev-time-knn").doesNotContain("复合问题正文", "时长正文");
         worker.processCompleted(receipt(rerankStage));
@@ -351,6 +373,11 @@ class QaPlanStageWorkerTest {
         assertThat(generateStage.stage()).isEqualTo(GenerationStage.GENERATE);
         worker.processModel(generateStage.route(), modelTask(generateStage));
         assertThat(generateStage.taskState()).isEqualTo(TaskState.SUCCEEDED);
+        verify(streams).sources(any(), org.mockito.ArgumentMatchers.argThat(event ->
+                event.basisChanged() == !"same".equals(previous)
+                        && event.removedVersionIds().equals("replaced".equals(previous)
+                                ? List.of(removedVersion) : List.of())));
+        verify(basisReader, times("first".equals(previous) ? 0 : 1)).readAnswerBasis(prior);
         assertThat(search.restoreCalls).isEqualTo(1);
         assertThat(search.searchCalls).isEqualTo(2);
         assertThat(search.lockCalls).isEqualTo(4);

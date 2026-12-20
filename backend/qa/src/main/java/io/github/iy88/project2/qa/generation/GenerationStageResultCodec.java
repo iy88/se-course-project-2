@@ -52,7 +52,7 @@ public final class GenerationStageResultCodec {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Rerank(String fingerprint, String embeddingFingerprint,
             List<CandidateRef> candidates, List<Score> scores, Map<String, List<EvidenceSource>> sources,
-            String planFingerprint) {
+            String planFingerprint, boolean contextualQuery) {
         public Rerank {
             Objects.requireNonNull(fingerprint, "fingerprint");
             Objects.requireNonNull(embeddingFingerprint, "embeddingFingerprint");
@@ -62,6 +62,11 @@ public final class GenerationStageResultCodec {
             if (planFingerprint != null && planFingerprint.isBlank()) {
                 throw new IllegalArgumentException("planFingerprint must not be blank");
             }
+        }
+
+        public Rerank(String fingerprint, String embeddingFingerprint, List<CandidateRef> candidates,
+                List<Score> scores, Map<String, List<EvidenceSource>> sources, String planFingerprint) {
+            this(fingerprint, embeddingFingerprint, candidates, scores, sources, planFingerprint, false);
         }
 
         public Rerank(String fingerprint, String embeddingFingerprint,

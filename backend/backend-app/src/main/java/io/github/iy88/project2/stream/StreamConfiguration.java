@@ -52,7 +52,7 @@ public class StreamConfiguration {
     }
 
     @Bean
-    QaPorts.ContentReader qaContentReader(EntityManager em, StreamPayloadCodec codec) {
+    JpaContentReader qaContentReader(EntityManager em, StreamPayloadCodec codec) {
         return new JpaContentReader(em, codec);
     }
 

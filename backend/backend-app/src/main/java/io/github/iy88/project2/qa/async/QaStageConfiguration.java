@@ -17,6 +17,7 @@ import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.stream.QaAnswerBasisReader;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
@@ -40,7 +41,7 @@ public class QaStageConfiguration {
             ObjectProvider<QaGenerationModelStageRepository> stageStore,
             ObjectProvider<QaModelCalls> modelCalls, ObjectProvider<GenerationProvider> providers,
             ObjectProvider<EmbeddingService> embeddings, ObjectProvider<EvidenceSearchPort> search,
-            ObjectProvider<StreamWriter> streams, ObjectProvider<StreamBatchPolicy> batchPolicies,
+            ObjectProvider<QaAnswerBasisReader> basisReaders, ObjectProvider<StreamWriter> streams, ObjectProvider<StreamBatchPolicy> batchPolicies,
             ObjectProvider<GenerationStreamPort> streamPorts, ObjectProvider<GenerationOutbox> outboxes,
             ObjectProvider<Clock> clocks, PlatformTransactionManager transactionManager,
             Environment environment) {
@@ -55,13 +56,14 @@ public class QaStageConfiguration {
         GenerationProvider provider = providers.getIfAvailable();
         EmbeddingService embedding = embeddings.getIfAvailable();
         EvidenceSearchPort evidenceSearch = search.getIfAvailable();
+        QaAnswerBasisReader basisReader = basisReaders.getIfAvailable();
         StreamWriter streamWriter = streams.getIfAvailable();
         StreamBatchPolicy batchPolicy = batchPolicies.getIfAvailable();
         GenerationStreamPort streamPort = streamPorts.getIfAvailable();
         GenerationOutbox outbox = outboxes.getIfAvailable();
         if (java.util.stream.Stream.of(pipeline, readPort, dependencyAccess, mutationPort, repository,
                 contextRepository, stages, calls, provider, embedding, evidenceSearch, streamWriter,
-                batchPolicy, streamPort, outbox).anyMatch(java.util.Objects::isNull)) {
+                batchPolicy, streamPort, outbox, basisReader).anyMatch(java.util.Objects::isNull)) {
             return null;
         }
         QaGenerationBridgeSettings settings = QaGenerationBridgeSettings.fromEnvironment(environment);
@@ -71,7 +73,7 @@ public class QaStageConfiguration {
         return new QaModelStageWorker(transactions, repository, contextRepository, stages, mutationPort,
                 readPort, dependencyAccess, evidenceSearch, pipeline, queryEmbedding, gateway, streamWriter,
                 batchPolicy, streamPort, outbox, settings, clocks.getIfAvailable(() -> Clock.systemUTC()),
-                positiveInt(environment, "MODEL_MAX_ATTEMPTS", 1), Duration.ofSeconds(1));
+                positiveInt(environment, "MODEL_MAX_ATTEMPTS", 1), Duration.ofSeconds(1), basisReader);
     }
 
     private static int positiveInt(Environment environment, String key, int fallback) {

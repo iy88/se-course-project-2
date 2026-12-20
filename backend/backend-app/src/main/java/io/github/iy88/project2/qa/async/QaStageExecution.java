@@ -22,6 +22,7 @@ import io.github.iy88.project2.qa.rag.RagException;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalContext;
 import io.github.iy88.project2.qa.rag.RetrievalTarget;
+import io.github.iy88.project2.qa.stream.QaAnswerBasisReader;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import java.time.Clock;
@@ -47,11 +48,12 @@ final class QaStageExecution {
     private final Clock clock;
     private final GenerationStageResultCodec resultCodec = new GenerationStageResultCodec();
     private final QaPlanStage planStage;
+    private final QaAnswerBasisReader basisReader;
 
     QaStageExecution(QaStageGuard guard, QaStageResults results, EvidenceSearchPort search,
             RagPipeline ragPipeline, QaQueryEmbedding queryEmbedding, QaModelCallGateway modelGateway,
             StreamWriter streams, StreamBatchPolicy batchPolicy, QaGenerationBridgeSettings settings,
-            Clock clock) {
+            Clock clock, QaAnswerBasisReader basisReader) {
         this.guard = Objects.requireNonNull(guard);
         this.results = Objects.requireNonNull(results);
         this.search = Objects.requireNonNull(search);
@@ -62,6 +64,7 @@ final class QaStageExecution {
         this.batchPolicy = Objects.requireNonNull(batchPolicy);
         this.settings = Objects.requireNonNull(settings);
         this.clock = Objects.requireNonNull(clock);
+        this.basisReader = Objects.requireNonNull(basisReader);
         this.planStage = new QaPlanStage(guard, results, modelGateway, settings, clock, resultCodec);
     }
 
@@ -159,14 +162,15 @@ final class QaStageExecution {
                 ragPipeline.retrieveCandidates(path, request(claim), vectors, retrieval);
         var evidence = RagPipeline.rerankRevalidation(path, retrieved.candidates());
         var candidates = RagPipeline.candidatesForRerank(retrieved.candidates());
-        String fingerprint = GenerationStageFingerprints.rerank(question, embedding.fingerprint(),
+        String rerankQuery = rerankQuery(question, plan);
+        String fingerprint = GenerationStageFingerprints.rerank(rerankQuery, embedding.fingerprint(),
                 candidates);
         List<GenerationStageResultCodec.Score> scores = new ArrayList<>();
         if (!candidates.isEmpty()) {
             guard.checkDeadline(deadline);
             guard.lockAndValidate(claim, dependencySet, stamp, evidence);
             guard.checkDeadline(deadline);
-            for (RagPipeline.RerankScore score : modelGateway.rerank(context, question, candidates,
+            for (RagPipeline.RerankScore score : modelGateway.rerank(context, rerankQuery, candidates,
                     deadline, () -> {
                         guard.lockAndValidate(claim, dependencySet, stamp, evidence);
                         guard.checkDeadline(deadline);
@@ -179,7 +183,7 @@ final class QaStageExecution {
                 .toList();
         String payload = resultCodec.encodeRerank(new GenerationStageResultCodec.Rerank(fingerprint,
                 embedding.fingerprint(), candidateRefs, scores, retrieved.sources(),
-                plan == null ? null : plan.fingerprint()));
+                plan == null ? null : plan.fingerprint(), !rerankQuery.equals(question)));
         return QaStageOutcome.succeeded(fingerprint, fingerprint, payload);
     }
 
@@ -201,7 +205,8 @@ final class QaStageExecution {
         List<CandidateRef> references = rerank.candidates();
         List<EvidenceSearchPort.Evidence> restored = ragPipeline.restoreCandidates(references);
         if (!matchesCandidateReferences(references, restored)
-                || !GenerationStageFingerprints.rerank(question, embedding.fingerprint(),
+                || !GenerationStageFingerprints.rerank(
+                        rerank.contextualQuery() ? rerankQuery(question, plan) : question, embedding.fingerprint(),
                         RagPipeline.candidatesForRerank(restored)).equals(rerank.fingerprint())) {
             throw new GenerationWorkFailure(QaModelStageWorker.FINGERPRINT_MISMATCH, false);
         }
@@ -235,6 +240,10 @@ final class QaStageExecution {
                             revalidation);
                     guard.checkDeadline(deadline);
                     if (publishSources) {
+                        UUID previous = QaGenerationStreamPublisher.previousCompleteAnswerVersion(path);
+                        if (previous != null) {
+                            publisher.notePreviousBasis(basisReader.readAnswerBasis(previous));
+                        }
                         publisher.publishSources(outcome.evidence());
                     }
                 }, delta -> {
@@ -253,6 +262,20 @@ final class QaStageExecution {
         String fingerprint = GenerationStageFingerprints.generate(claim.generationId(),
                 claim.stageRevision(), claim.executionEpoch(), publisher.committedBatchNo());
         return QaStageOutcome.succeeded(fingerprint, fingerprint, null);
+    }
+
+    private static String rerankQuery(String question, PersistedPlan plan) {
+        if (plan == null || plan.plan().fallback()) {
+            return question;
+        }
+        String resolved = plan.plan().queryTexts().stream()
+                .filter(query -> !query.equals(question.strip()))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        if (resolved.isEmpty()) {
+            return question;
+        }
+        return resolved.substring(0, resolved.offsetByCodePoints(0,
+                Math.min(2000, resolved.codePointCount(0, resolved.length()))));
     }
 
     private PersistedPlan loadPlan(QaStageClaim claim, QaPorts.FrozenPath path) {

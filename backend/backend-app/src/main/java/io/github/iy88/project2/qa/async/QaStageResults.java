@@ -56,7 +56,8 @@ final class QaStageResults {
             throw new GenerationWorkFailure(QaModelStageWorker.FINGERPRINT_MISMATCH, false);
         }
         return new PersistedRerank(decoded.fingerprint(), decoded.embeddingFingerprint(),
-                decoded.candidates(), decoded.scores(), decoded.sources(), decoded.planFingerprint());
+                decoded.candidates(), decoded.scores(), decoded.sources(), decoded.planFingerprint(),
+                decoded.contextualQuery());
     }
 
     Optional<PersistedPlan> findSucceededPlan(QaStageClaim claim, String expectedFingerprint) {
@@ -107,15 +108,15 @@ final class QaStageResults {
     record PersistedRerank(String fingerprint, String embeddingFingerprint,
             List<CandidateRef> candidates, List<GenerationStageResultCodec.Score> scores,
             java.util.Map<String, List<io.github.iy88.project2.qa.rag.EvidenceSource>> sources,
-            String planFingerprint) {
+            String planFingerprint, boolean contextualQuery) {
         PersistedRerank(String fingerprint, String embeddingFingerprint,
                 List<CandidateRef> candidates, List<GenerationStageResultCodec.Score> scores) {
-            this(fingerprint, embeddingFingerprint, candidates, scores, java.util.Map.of(), null);
+            this(fingerprint, embeddingFingerprint, candidates, scores, java.util.Map.of(), null, false);
         }
 
         PersistedRerank(String fingerprint, String embeddingFingerprint,
                 List<GenerationStageResultCodec.Score> scores) {
-            this(fingerprint, embeddingFingerprint, List.of(), scores, java.util.Map.of(), null);
+            this(fingerprint, embeddingFingerprint, List.of(), scores, java.util.Map.of(), null, false);
         }
     }
 
