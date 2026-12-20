@@ -6,8 +6,10 @@ import io.github.iy88.project2.core.async.consumer.IdempotentConsumer;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 import io.github.iy88.project2.statistics.QuestionActivityPort;
@@ -16,101 +18,155 @@ import io.github.iy88.project2.statistics.QuestionActivityProjector;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
-
-import jakarta.annotation.PreDestroy;
+import java.util.Map;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.core.env.Environment;
-import org.springframework.stereotype.Component;
 
-/** Consumes QA event references; the receipt and student projection share the same commit. */
-@Component
-final class QuestionActivityMessaging {
+/**
+ * Worker consumer for question-accepted activity references. Each shard subscribes to the
+ * matching route, the receipt and the student projection share one commit, and the fact is
+ * loaded from the QA reader instead of the message payload.
+ */
+public final class QuestionActivityMessaging implements QueueSubscriptionSource, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(QuestionActivityMessaging.class);
-    private static final String EXCHANGE = "project2.event";
-    private static final String ROUTE = "qa.question-accepted.statistics";
-    private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
-    private final List<SimpleMessageListenerContainer> containers = new ArrayList<>();
+    public static final String EXCHANGE = "project2.event";
+    public static final String ROUTE = "qa.question-accepted.statistics";
+    public static final String CONSUMER_NAME = ROUTE;
+    public static final String SCOPE_KEY = "student-questions";
+    private static final String SOURCE_TYPE = "qa.question-activity";
+    private static final String SCHEMA_VERSION = "1";
+    private static final String PRODUCER = "qa";
+
+    public record Limits(int consumerConcurrency, int consumerPrefetch) {
+        public Limits {
+            if (consumerConcurrency < 1 || consumerPrefetch < 1) {
+                throw new IllegalArgumentException("Question activity messaging limits must be positive.");
+            }
+        }
+    }
+
+    private final RuntimeStateStore runtime;
     private final IdempotentConsumer consumer;
-    private final ObjectProvider<QuestionActivityPort> facts;
+    private final QuestionActivityPort facts;
     private final QuestionActivityProjector projector;
     private final Clock clock;
-    private final Environment environment;
-    private CachingConnectionFactory connection;
+    private final RabbitPushConsumer pushConsumer;
+    private final CachingConnectionFactory connection;
+    private final int shardCount;
+    private final Limits limits;
+    private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
+    private final List<SimpleMessageListenerContainer> containers = new ArrayList<>();
+    private boolean started;
 
-    QuestionActivityMessaging(RuntimeStateStore runtime, ConsumerReceiptStore receipts, TransactionRunner transactions,
-            ObjectProvider<QuestionActivityPort> facts, QuestionActivityProjector projector, Clock clock,
-            Environment environment) {
+    public QuestionActivityMessaging(RuntimeStateStore runtime, ConsumerReceiptStore receipts,
+            TransactionRunner transactions, QuestionActivityPort facts, QuestionActivityProjector projector,
+            Clock clock, CachingConnectionFactory connection, int shardCount, Limits limits) {
+        this(runtime, receipts, transactions, facts, projector, clock, connection,
+                new RabbitPushConsumer(Objects.requireNonNull(connection, "connection")), shardCount, limits);
+    }
+
+    QuestionActivityMessaging(RuntimeStateStore runtime, ConsumerReceiptStore receipts,
+            TransactionRunner transactions, QuestionActivityPort facts, QuestionActivityProjector projector,
+            Clock clock, CachingConnectionFactory connection, RabbitPushConsumer pushConsumer, int shardCount,
+            Limits limits) {
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.consumer = new IdempotentConsumer(runtime, receipts, transactions);
         this.facts = facts;
-        this.projector = projector;
-        this.clock = clock;
-        this.environment = environment;
+        this.projector = Objects.requireNonNull(projector, "projector");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.connection = Objects.requireNonNull(connection, "connection");
+        this.pushConsumer = Objects.requireNonNull(pushConsumer, "pushConsumer");
+        if (shardCount < 1 || shardCount > 256) {
+            throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be between 1 and 256");
+        }
+        this.shardCount = shardCount;
+        this.limits = Objects.requireNonNull(limits, "limits");
+    }
+
+    public static String routingKey(int shard) {
+        if (shard < 0 || shard > 255) {
+            throw new IllegalArgumentException("Question activity shard must be between 0 and 255");
+        }
+        return ROUTE + "." + shard;
+    }
+
+    public static String queueName(int shard) {
+        return EXCHANGE + "." + routingKey(shard);
     }
 
     @EventListener(ApplicationReadyEvent.class)
-    synchronized void start() {
-        if (connection != null) {
+    public synchronized void start() {
+        if (facts == null) {
+            LOG.debug("Question activity consumer stays idle until the question activity reader is installed");
             return;
         }
-        // Leave queued events untouched until the QA reader is installed.
-        if (facts.getIfAvailable() == null) {
+        if (started) {
             return;
         }
-        int shards = environment.getRequiredProperty("QA_MQ_SHARD_COUNT", Integer.class);
-        var client = new com.rabbitmq.client.ConnectionFactory();
-        client.setHost(environment.getRequiredProperty("RABBITMQ_HOST"));
-        client.setPort(environment.getRequiredProperty("RABBITMQ_PORT", Integer.class));
-        client.setVirtualHost(environment.getRequiredProperty("RABBITMQ_VHOST"));
-        client.setUsername(environment.getRequiredProperty("RABBITMQ_CONSUMER_USERNAME"));
-        client.setPassword(environment.getRequiredProperty("RABBITMQ_CONSUMER_PASSWORD"));
-        client.setAutomaticRecoveryEnabled(false);
-        connection = new CachingConnectionFactory(client);
-        subscribe(new RabbitPushConsumer(connection), shards);
-    }
-
-    void subscribe(RabbitPushConsumer push, int shards) {
-        if (shards < 1 || shards > 256) {
-            throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be between 1 and 256");
-        }
-        for (int index = 0; index < shards; index++) {
-            String route = ROUTE + "." + index;
-            containers.add(push.start(EXCHANGE + "." + route, 1, 1, message -> process(message, route)));
-        }
-    }
-
-    DeliveryDisposition process(ReceivedMessage message, String route) {
-        MessageEnvelope envelope;
         try {
-            envelope = codec.decode(message.body());
-        } catch (IllegalArgumentException invalid) {
-            return DeliveryDisposition.STALE;
-        }
-        if (envelope == null || !message.messageId().equals(envelope.messageId()) || !matches(envelope, route)) {
-            return DeliveryDisposition.STALE;
-        }
-        try {
-            return consumer.consumeOnce(envelope, ROUTE, "student-questions", clock.instant(), () -> project(envelope));
+            for (int shard = 0; shard < shardCount; shard++) {
+                int shardIndex = shard;
+                containers.add(pushConsumer.start(queueName(shardIndex), limits.consumerConcurrency(),
+                        limits.consumerPrefetch(), message -> process(message, shardIndex)));
+            }
+            started = true;
         } catch (RuntimeException failure) {
-            LOG.warn("Question activity {} will retry ({})", envelope.eventOrTaskId(), failure.getClass().getSimpleName());
+            stopContainers();
+            throw failure;
+        }
+    }
+
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return pushConsumer.queueSubscriptions();
+    }
+
+    DeliveryDisposition process(ReceivedMessage message, int shard) {
+        if (shard < 0 || shard >= shardCount) {
+            return DeliveryDisposition.STALE;
+        }
+        MessageEnvelope envelope = decode(message);
+        if (envelope == null || !isQuestionActivity(envelope, shard)) {
+            return DeliveryDisposition.STALE;
+        }
+        var state = runtime.current();
+        if (state.isEmpty()) {
+            return DeliveryDisposition.DEFERRED;
+        }
+        if (!state.get().recoveryEpoch().equals(envelope.recoveryEpoch())) {
+            return DeliveryDisposition.STALE;
+        }
+        if (state.get().gateState() != AsyncRuntimeState.GateState.OPEN) {
+            return DeliveryDisposition.DEFERRED;
+        }
+        try {
+            return consumer.consumeOnce(envelope, CONSUMER_NAME, SCOPE_KEY, clock.instant(),
+                    () -> project(envelope));
+        } catch (RuntimeException failure) {
+            LOG.warn("Question activity {} will retry ({})", envelope.eventOrTaskId(),
+                    failure.getClass().getSimpleName());
             return DeliveryDisposition.DEFERRED;
         }
     }
 
-    private static boolean matches(MessageEnvelope envelope, String route) {
-        return envelope.kind() == MessageKind.EVENT && "1".equals(envelope.schemaVersion())
-                && "qa".equals(envelope.producer()) && "qa.question-activity".equals(envelope.sourceType())
-                && envelope.sourceVersion() == 1 && EXCHANGE.equals(envelope.destination())
-                && route.equals(envelope.routingKey()) && envelope.eventOrTaskId().toString().equals(envelope.payloadRef());
+    int shardCount() {
+        return shardCount;
+    }
+
+    Limits limits() {
+        return limits;
     }
 
     private void project(MessageEnvelope envelope) {
-        var fact = facts.getObject().read(envelope.eventOrTaskId());
+        if (facts == null) {
+            throw new IllegalStateException("Question activity reader is not installed");
+        }
+        var fact = facts.read(envelope.eventOrTaskId());
         if (fact == null || !envelope.eventOrTaskId().equals(fact.eventId())
                 || !envelope.sourceId().equals(fact.sessionId())) {
             throw new IllegalStateException("Question activity did not match the published reference");
@@ -118,16 +174,44 @@ final class QuestionActivityMessaging {
         projector.consume(fact);
     }
 
-    @PreDestroy
-    synchronized void close() {
-        for (var container : containers) {
+    private MessageEnvelope decode(ReceivedMessage message) {
+        MessageEnvelope envelope;
+        try {
+            envelope = codec.decode(message.body());
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+        if (envelope == null || !envelope.messageId().equals(message.messageId())) {
+            return null;
+        }
+        return envelope;
+    }
+
+    private static boolean isQuestionActivity(MessageEnvelope envelope, int shard) {
+        return envelope.kind() == MessageKind.EVENT
+                && SCHEMA_VERSION.equals(envelope.schemaVersion())
+                && PRODUCER.equals(envelope.producer())
+                && SOURCE_TYPE.equals(envelope.sourceType())
+                && envelope.sourceVersion() == 1
+                && EXCHANGE.equals(envelope.destination())
+                && routingKey(shard).equals(envelope.routingKey())
+                && envelope.eventOrTaskId().toString().equals(envelope.payloadRef());
+    }
+
+    private void stopContainers() {
+        for (SimpleMessageListenerContainer container : containers) {
             container.stop();
             container.destroy();
         }
         containers.clear();
-        if (connection != null) {
+    }
+
+    @Override
+    public synchronized void close() {
+        try {
+            stopContainers();
+        } finally {
             connection.destroy();
-            connection = null;
         }
     }
 }

@@ -128,7 +128,7 @@ jobs:
             awk '/Tests run: .* -- in / {sub(/^[^]]*] /, ""); print "- " $0}' \
               "$RUNNER_TEMP/project2-maven.log" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Require Elasticsearch and statistics RabbitMQ integration tests to pass
+      - name: Require Elasticsearch and RabbitMQ integration tests to pass
         run: python3 quality/check_required_it.py
       - name: Enforce coverage
         run: python3 quality/check_coverage.py

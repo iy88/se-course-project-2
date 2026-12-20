@@ -8,7 +8,10 @@ import java.util.Set;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-/** Verifies that every required worker queue has an active broker subscription. */
+/**
+ * Verifies that every required worker queue, plus any additional queue a subscription source
+ * reports such as the sharded question-activity queues, has an active broker subscription.
+ */
 @Component
 @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
 final class WorkerMessagingReadiness implements RoleReadiness {
@@ -49,6 +52,7 @@ final class WorkerMessagingReadiness implements RoleReadiness {
                 observed.merge(entry.getKey(), Boolean.TRUE.equals(entry.getValue()), Boolean::logicalAnd);
             }
         }
-        return REQUIRED_QUEUES.stream().allMatch(queue -> Boolean.TRUE.equals(observed.get(queue)));
+        return REQUIRED_QUEUES.stream().allMatch(queue -> Boolean.TRUE.equals(observed.get(queue)))
+                && observed.values().stream().allMatch(Boolean.TRUE::equals);
     }
 }
