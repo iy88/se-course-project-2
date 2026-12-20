@@ -18,12 +18,14 @@ import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.outbox.OutboxPublishLauncher;
+import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
 import io.github.iy88.project2.core.async.outbox.OutboxRecord;
 import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
+import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
 import io.github.iy88.project2.postgresql.PostgresNotificationListener;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.postgresql.SpringTransactionRunner;
@@ -37,13 +39,15 @@ import io.github.iy88.project2.qa.generation.GenerationState;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
+import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
-import java.lang.reflect.Field;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
@@ -102,12 +106,19 @@ class GenerationEventChainIT {
             ModelStageHandler handler = observe(worker, completionDeliveries, rerankGate);
             CachingConnectionFactory publishConnection = GenerationRabbitDeliveryIT.connectionFactory(port, true);
             CachingConnectionFactory consumeConnection = GenerationRabbitDeliveryIT.connectionFactory(port, false);
-            GenerationMessaging messaging = new GenerationMessaging(observed, runtime, topology, CLOCK,
-                    publishConnection, consumeConnection, Duration.ofSeconds(5),
-                    new GenerationMessaging.Limits(20, 1, 1, 10), source, null, handler);
-            PostgresNotificationListener listener =
-                    field(messaging, "listener", PostgresNotificationListener.class);
-            OutboxPublishLauncher launcher = field(messaging, "launcher", OutboxPublishLauncher.class);
+            GenerationMessaging messaging = new GenerationMessaging(runtime, topology, consumeConnection,
+                    new GenerationMessaging.Limits(1, 1), null, handler);
+            MessageEnvelopeCodec schedulerEnvelopes = new MessageEnvelopeCodec();
+            OutboxPublisher schedulerPublisher = new OutboxPublisher(observed,
+                    new OutboxRabbitTransport(new RabbitPublisher(publishConnection), Duration.ofSeconds(5)),
+                    schedulerEnvelopes);
+            List<OutboxRoute> schedulerRoutes = new ArrayList<>(topology.ownedTaskRoutes());
+            schedulerRoutes.addAll(topology.ownedEventRoutes());
+            OutboxPublishLauncher launcher = new OutboxPublishLauncher(observed, schedulerPublisher, runtime,
+                    CLOCK, schedulerRoutes, 20);
+            PostgresNotificationListener listener = new PostgresNotificationListener(source,
+                    Map.of(PostgresNotificationChannels.OUTBOX, launcher::signalChanged),
+                    launcher::signalChanged);
             try {
                 messaging.startConsumer();
                 listener.start();
@@ -156,6 +167,7 @@ class GenerationEventChainIT {
                 listener.close();
                 launcher.close();
                 messaging.close();
+                publishConnection.destroy();
             }
         } finally {
             jdbc.update("DELETE FROM public.async_outbox WHERE recovery_epoch = ?", epoch);
@@ -269,16 +281,6 @@ class GenerationEventChainIT {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted while waiting for the rerank stage gate", interrupted);
-        }
-    }
-
-    private static <T> T field(Object target, String name, Class<T> type) {
-        try {
-            Field field = target.getClass().getDeclaredField(name);
-            field.setAccessible(true);
-            return type.cast(field.get(target));
-        } catch (ReflectiveOperationException failure) {
-            throw new IllegalStateException(failure);
         }
     }
 

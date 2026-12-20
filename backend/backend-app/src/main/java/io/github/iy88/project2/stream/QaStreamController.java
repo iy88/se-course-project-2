@@ -11,6 +11,7 @@ import io.github.iy88.project2.qa.stream.StreamException;
 import java.time.Duration;
 import java.util.UUID;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -24,6 +25,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 
 /** QA-03 authenticated session SSE endpoint with snapshot recovery and bounded delivery. */
 @RestController
+@ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
 @ApiAccess(ApiAccess.Mode.SESSION)
 @RequestMapping("/api/v1")
 public class QaStreamController {

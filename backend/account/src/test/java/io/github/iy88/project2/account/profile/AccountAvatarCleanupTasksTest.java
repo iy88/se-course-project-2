@@ -25,6 +25,29 @@ import org.mockito.ArgumentCaptor;
 class AccountAvatarCleanupTasksTest {
 
     @Test
+    void onlyAnOverdueConfirmedDispatchIsReplaced() {
+        var runtime = mock(RuntimeStateStore.class);
+        var store = mock(OutboxStore.class);
+        var epoch = UUID.randomUUID();
+        var now = Instant.now();
+        var key = AvatarObjectKeys.staging(UUID.randomUUID());
+        var row = new AccountAvatarCleanupEntity(key, now.minusSeconds(90));
+        when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(
+                AsyncRuntimeState.GateState.OPEN, epoch, "test")));
+        when(store.latestDispatch(epoch, AccountAvatarCleanupTasks.ROUTE, row.id()))
+                .thenReturn(Optional.of(new OutboxStore.Dispatch(3, key, "PENDING", null)))
+                .thenReturn(Optional.of(new OutboxStore.Dispatch(3, key, "CONFIRMED", now)))
+                .thenReturn(Optional.of(new OutboxStore.Dispatch(3, key, "CONFIRMED", now.minusSeconds(60))));
+        var tasks = new AccountAvatarCleanupTasks(runtime, store);
+        tasks.recover(row, epoch, now);
+        tasks.recover(row, epoch, now);
+        tasks.recover(row, epoch, now);
+        var intent = ArgumentCaptor.forClass(MessageIntent.class);
+        verify(store).persist(intent.capture());
+        assertThat(intent.getValue().envelope().dispatchNo()).isEqualTo(4);
+    }
+
+    @Test
     void schedulesStableCleanupTaskOnTheOpenEpoch() {
         var runtime = mock(RuntimeStateStore.class);
         var store = mock(OutboxStore.class);

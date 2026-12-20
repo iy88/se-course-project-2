@@ -7,10 +7,12 @@ import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import jakarta.persistence.EntityManager;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.stereotype.Component;
 
 @Component
+@ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
 record CompletionReceiptReader(ModelAttemptStore attempts) implements GenerationCompletionReceipt.Reader {
     @Bean
     static ModelAttemptStore modelAttemptStore(EntityManager entities) {

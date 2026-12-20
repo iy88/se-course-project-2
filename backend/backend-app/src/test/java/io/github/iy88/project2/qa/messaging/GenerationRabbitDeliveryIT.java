@@ -20,7 +20,6 @@ import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import java.io.IOException;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -32,7 +31,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -85,9 +83,8 @@ class GenerationRabbitDeliveryIT {
             };
             CachingConnectionFactory publishConnection = connectionFactory(port, true);
             CachingConnectionFactory consumeConnection = connectionFactory(port, false);
-            GenerationMessaging messaging = new GenerationMessaging(outboxStore, runtime, topology,
-                    Clock.systemUTC(), publishConnection, consumeConnection, Duration.ofSeconds(5),
-                    new GenerationMessaging.Limits(20, 1, 1, 10), mock(DataSource.class), null, handler);
+            GenerationMessaging messaging = new GenerationMessaging(runtime, topology, consumeConnection,
+                    new GenerationMessaging.Limits(1, 1), null, handler);
             try {
                 messaging.startConsumer();
                 awaitConsumers(channel, topology);

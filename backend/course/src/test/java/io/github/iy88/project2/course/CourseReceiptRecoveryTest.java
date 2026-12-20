@@ -1,5 +1,6 @@
 package io.github.iy88.project2.course;
 
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -9,9 +10,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 class CourseReceiptRecoveryTest {
     private final CoursePublicationService publications = mock(CoursePublicationService.class);
@@ -55,6 +58,25 @@ class CourseReceiptRecoveryTest {
                 UUID.randomUUID(), UUID.randomUUID(), 1, "sha256:material");
         recovery.receiptAvailable(new PublicationPort.ReceiptAvailable(material));
         verify(publications, never()).applyLatestReceipt(material);
+    }
+
+    @Test
+    void recoveryRequestedEventSweepsPendingCandidates() {
+        when(publications.pendingReceiptCandidates(2)).thenReturn(List.of(first));
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.setEnvironment(new org.springframework.mock.env.MockEnvironment()
+                    .withProperty("APP_ROLE", "worker"));
+            context.registerBean(CourseReceiptRecovery.class, () -> recovery);
+            context.refresh();
+            context.publishEvent(new RecoveryRequested());
+        }
+        verify(publications).applyLatestReceipt(first);
+    }
+
+    @Test
+    void recoveryReadFailureDoesNotEscapeTheEvent() {
+        when(publications.pendingReceiptCandidates(2)).thenThrow(new IllegalStateException("database unavailable"));
+        assertThatCode(() -> recovery.recoveryRequested(new RecoveryRequested())).doesNotThrowAnyException();
     }
 
     private static PublicationPort.Candidate candidate() {

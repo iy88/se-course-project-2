@@ -32,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -39,10 +40,18 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.postgresql.ds.PGSimpleDataSource;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -109,6 +118,58 @@ class AccountSessionIT {
                 second.get(10, TimeUnit.SECONDS);
             }
             assertThat(fixture.count("session_revocation")).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void sharesLoginStateAcrossIndependentSpringContextsAndRevokesFromPeer() throws Exception {
+        try (var fixture = new SessionTestFixture(); var peer = peerContext(fixture)) {
+            assertThat(peer.getBean(SessionGuardStore.class)).isNotSameAs(fixture.guards());
+            assertThat(peer.getBean(PlatformTransactionManager.class)).isNotSameAs(fixture.transactions());
+            assertThat(peer.getBean(PGSimpleDataSource.class)).isNotSameAs(fixture.bean(PGSimpleDataSource.class));
+
+            var mvcA = build(fixture, fixture.redis, account(fixture.id, AccessLevel.STUDENT));
+            var serviceB = new AccountSessionService(account(fixture.id, AccessLevel.STUDENT),
+                    peer.getBean(SessionGuardStore.class), fixture.redis, fixture.settings(),
+                    AccountRateLimitSettings.from(RuntimeTestProperties.environment()),
+                    peer.getBean(PlatformTransactionManager.class));
+            var mvcB = build(serviceB);
+
+            var login = login(mvcA, entry(mvcA)).andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(jsonPath("$.role").value("STUDENT"))
+                    .andExpect(jsonPath("$.session.issuedAt").isString())
+                    .andExpect(jsonPath("$.credentialVersion").doesNotExist())
+                    .andReturn().getResponse();
+            String token = cookieValue(login, SessionAccess.SESSION_COOKIE, true);
+            assertThat(cookieValue(login, SessionAccess.CSRF_COOKIE, false)).isNotBlank();
+            assertThat(login.getHeaders("Set-Cookie")).anyMatch(cookie -> cookie.startsWith(SessionAccess.ENTRY_COOKIE
+                    + "=;") && cookie.contains("Max-Age=0"));
+            var session = new Cookie(SessionAccess.SESSION_COOKIE, token);
+            var issuedAt = json.readTree(login.getContentAsByteArray()).at("/session/issuedAt").asText();
+
+            mvcB.perform(get(SESSION_URL).cookie(session))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.role").value("STUDENT"))
+                    .andExpect(jsonPath("$.session.issuedAt").value(issuedAt));
+            var logout = mvcB.perform(delete(SESSION_URL).cookie(session).header("Origin", ORIGIN))
+                    .andExpect(status().isNoContent()).andReturn().getResponse();
+            assertThat(logout.getHeaders("Set-Cookie")).hasSize(2).allMatch(value -> value.contains("Max-Age=0"));
+            assertThat(fixture.count("session_revocation")).isEqualTo(1);
+
+            mvcA.perform(get(SESSION_URL).cookie(session)).andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+
+            // Restore a stale Redis projection to prove PostgreSQL revocation is authoritative across contexts.
+            String digest = EntryTokenCodec.digest(token);
+            UUID sessionId = fixture.jdbc().queryForObject(
+                    "SELECT session_id FROM public.session_guard WHERE token_digest = ?", UUID.class, digest);
+            fixture.redis.write(digest, new SessionRedis.Activity(sessionId, fixture.clock.instant()), 60_000);
+            mvcA.perform(get(SESSION_URL).cookie(session)).andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+            mvcB.perform(get(SESSION_URL).cookie(session)).andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+            assertThat(fixture.count("session_revocation")).isEqualTo(1);
         }
     }
 
@@ -249,13 +310,36 @@ class AccountSessionIT {
     }
 
     private static MockMvc build(SessionTestFixture fixture, SessionRedis redis, AccountSessionIdentity account) {
-        var service = fixture.service(redis, account);
+        return build(fixture.service(redis, account));
+    }
+
+    private static MockMvc build(AccountSessionService service) {
         var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
         beans.addBean("sessionAccess", new AccountSessionAccess(service));
         return MockMvcBuilders.standaloneSetup(new AccountSessionController(service), new GuardedController())
                 .addFilters(new RequestCorrelation())
                 .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .setControllerAdvice(new ApiErrorAdvice()).build();
+    }
+
+    private static AnnotationConfigApplicationContext peerContext(SessionTestFixture fixture) {
+        var primary = fixture.bean(PGSimpleDataSource.class);
+        var source = new PGSimpleDataSource();
+        source.setUrl(primary.getUrl());
+        source.setUser(primary.getUser());
+        source.setPassword(primary.getPassword());
+        var context = new AnnotationConfigApplicationContext();
+        try {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("session-peer-it", Map.of(
+                    "spring.flyway.enabled", "false", "spring.jpa.hibernate.ddl-auto", "none")));
+            context.registerBean(PGSimpleDataSource.class, () -> source);
+            context.register(PeerJpaConfiguration.class, SessionGuardStore.class);
+            context.refresh();
+            return context;
+        } catch (RuntimeException failure) {
+            context.close();
+            throw failure;
+        }
     }
 
     private static AccountSessionIdentity account(UUID id, AccessLevel level) {
@@ -272,6 +356,12 @@ class AccountSessionIT {
         return new AccountIdentity(id, EMAIL, "示例账号", role, AccountSessionIdentity.TeacherQualificationStatus.NONE,
                 AccountSessionIdentity.AccountStatus.ENABLED, level, 1, 1);
     }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @EnableTransactionManagement
+    @EntityScan(basePackages = {"io.github.iy88.project2.account", "io.github.iy88.project2.postgresql"})
+    static class PeerJpaConfiguration { }
 
     @RestController
     static class GuardedController {

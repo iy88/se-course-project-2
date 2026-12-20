@@ -24,12 +24,14 @@ import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
+import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
 import io.github.iy88.project2.core.security.session.SessionAccess;
 import io.github.iy88.project2.http.ApiErrorAdvice;
 import io.github.iy88.project2.http.PaginationLimits;
 import io.github.iy88.project2.http.ApiSecurity;
 import io.github.iy88.project2.http.RequestCorrelation;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
+import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
 import io.github.iy88.project2.smtp.MailDelivery;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -586,6 +588,8 @@ class AccountMailDeliveryIT {
     private static final class MailRig implements AutoCloseable {
         private final ProbeMail mail;
         private final AccountVerificationMessaging messaging;
+        private final AccountVerificationOutbox outbox;
+        private final OutboxPublisher outboxPublisher;
         private final RabbitTestConsumer consumer;
         private final RabbitPublisher publisher;
         private final MailpitInbox inbox;
@@ -594,23 +598,28 @@ class AccountMailDeliveryIT {
         MailRig(SessionTestFixture fixture, MailAcceptanceEnvironment environment, ProbeMail mail) {
             this.mail = mail;
             var store = fixture.bean(AccountVerificationStore.class);
-            var outbox = fixture.bean(AccountVerificationOutbox.class);
+            outbox = fixture.bean(AccountVerificationOutbox.class);
             var publisherConnection = environment.publisherConnection();
             var consumerConnection = environment.consumerConnection();
             var delivery = new AccountVerificationDelivery(store, fixture.crypto(), outbox, mail, fixture.clock,
                     fixture.transactions(), environment.links());
-            messaging = new AccountVerificationMessaging(outbox, store, delivery, publisherConnection,
-                    consumerConnection, fixture.clock,
-                    new AccountVerificationSettings(java.time.Duration.ofDays(1),
-                            java.time.Duration.ofMinutes(10), java.time.Duration.ofDays(1)),
-                    AccountVerificationRuntimeSettings.from(RuntimeTestProperties.environment()));
+            var runtimeSettings = AccountVerificationRuntimeSettings.from(RuntimeTestProperties.environment());
+            messaging = new AccountVerificationMessaging(outbox, delivery, consumerConnection, runtimeSettings);
+            outboxPublisher = new OutboxPublisher(outbox.store(),
+                    new OutboxRabbitTransport(new RabbitPublisher(publisherConnection), Duration.ofSeconds(5)), codec);
             consumer = new RabbitTestConsumer(environment.rabbitClient("CONSUMER"));
             publisher = new RabbitPublisher(publisherConnection);
             inbox = environment.inbox();
         }
 
         void publish() {
-            messaging.publishImmediately();
+            try {
+                var epoch = outbox.openEpoch().orElseThrow();
+                outboxPublisher.publishDue(epoch, AccountVerificationOutbox.ROUTE, 10, Instant.now());
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("RabbitMQ publication was interrupted", interrupted);
+            }
         }
 
         RabbitPublisher.Outcome publish(MessageEnvelope envelope) {

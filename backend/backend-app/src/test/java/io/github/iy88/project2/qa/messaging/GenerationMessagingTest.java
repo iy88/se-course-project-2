@@ -2,12 +2,8 @@ package io.github.iy88.project2.qa.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -17,39 +13,33 @@ import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
-import io.github.iy88.project2.core.async.outbox.OutboxRoute;
-import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloadCodec;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
+import io.github.iy88.project2.qa.generation.GenerationTimeoutScanner;
 import io.github.iy88.project2.qa.generation.GenerationWorker;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
-import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.env.MockEnvironment;
 
 class GenerationMessagingTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final UUID EPOCH = UUID.fromString("00000000-0000-4000-8000-000000000119");
-    private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
-    private final OutboxStore outbox = mock(OutboxStore.class);
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final GenerationWorker worker = mock(GenerationWorker.class);
     private final ModelStageHandler modelHandler = mock(ModelStageHandler.class);
@@ -257,44 +247,23 @@ class GenerationMessagingTest {
     }
 
     @Test
-    void recoversOverdueGenerationsWithinConfiguredLimit() {
-        when(worker.scanTimeouts(10)).thenReturn(2);
-        GenerationMessaging messaging = messaging(worker);
+    void recoversOverdueGenerationsFromWorkerRecoveryHint() {
+        GenerationTimeoutScanner scanner = mock(GenerationTimeoutScanner.class);
+        when(scanner.scan(10)).thenReturn(2);
+        QaGenerationRecovery recovery = new QaGenerationRecovery(scanner, 10);
 
-        assertThat(messaging.consumerEnabled()).isTrue();
-        assertThat(messaging.scanTimeouts()).isEqualTo(2);
-        verify(worker).scanTimeouts(10);
+        recovery.recoveryRequested(new RecoveryRequested());
+        verify(scanner).scan(10);
 
-        GenerationMessaging disabled = messaging(null);
-        assertThat(disabled.consumerEnabled()).isFalse();
-        assertThat(disabled.scanTimeouts()).isZero();
-        assertThat(disabled.processGeneration(received(generationEnvelope(UUID.randomUUID(), 0, 1))))
-                .isEqualTo(DeliveryDisposition.DEFERRED);
-    }
-
-    @Test
-    void publishesOnlyQaOwnedTaskAndEventRoutes() {
-        when(outbox.nextPendingAt(eq(EPOCH), any(OutboxRoute.class))).thenReturn(Optional.of(NOW));
-        when(outbox.due(eq(EPOCH), any(OutboxRoute.class), anyInt(), eq(NOW))).thenReturn(List.of());
-        GenerationMessaging messaging = messaging(worker);
-        List<OutboxRoute> routes = new ArrayList<>(topology.ownedTaskRoutes());
-        routes.addAll(topology.ownedEventRoutes());
-
-        messaging.publishDue();
-
-        for (OutboxRoute route : routes) {
-            verify(outbox).due(EPOCH, route, 20, NOW);
-        }
-        verify(outbox, times(routes.size())).due(eq(EPOCH), any(OutboxRoute.class), anyInt(), eq(NOW));
-        verify(outbox, never()).due(eq(EPOCH), eq(new OutboxRoute("project2.task", "material.extract")),
-                anyInt(), eq(NOW));
+        when(scanner.scan(10)).thenThrow(new IllegalStateException("recovery unavailable"));
+        assertThat(recovery.recover()).isZero();
     }
 
     @Test
     void configurationRequiresRabbitBrokerConfiguration() {
         var configuration = new GenerationMessagingConfiguration();
-        assertThatThrownBy(() -> configuration.generationMessaging(outbox, runtime, topology, CLOCK,
-                new MockEnvironment(), mock(DataSource.class), provider(worker), provider(null)))
+        assertThatThrownBy(() -> configuration.generationMessaging(runtime, topology,
+                new MockEnvironment(), provider(worker), provider(null)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("RABBITMQ_HOST");
     }
@@ -303,12 +272,12 @@ class GenerationMessagingTest {
     void configurationDisablesConsumptionWithoutTheProvidedWorkerBean() {
         var configuration = new GenerationMessagingConfiguration();
         var environment = rabbitEnvironment();
-        GenerationMessaging withWorker = configuration.generationMessaging(outbox, runtime, topology,
-                CLOCK, environment, mock(DataSource.class), provider(worker), provider(null));
-        GenerationMessaging withoutWorker = configuration.generationMessaging(outbox, runtime, topology,
-                CLOCK, environment, mock(DataSource.class), provider(null), provider(null));
-        GenerationMessaging withModelHandler = configuration.generationMessaging(outbox, runtime, topology,
-                CLOCK, environment, mock(DataSource.class), provider(null), provider(modelHandler));
+        GenerationMessaging withWorker = configuration.generationMessaging(runtime, topology,
+                environment, provider(worker), provider(null));
+        GenerationMessaging withoutWorker = configuration.generationMessaging(runtime, topology,
+                environment, provider(null), provider(null));
+        GenerationMessaging withModelHandler = configuration.generationMessaging(runtime, topology,
+                environment, provider(null), provider(modelHandler));
 
         assertThat(withWorker.consumerEnabled()).isTrue();
         assertThat(withoutWorker.consumerEnabled()).isFalse();
@@ -318,14 +287,41 @@ class GenerationMessagingTest {
         withModelHandler.close();
     }
 
+    @Test
+    void messagingWiringIsWorkerRoleOnly() {
+        var roleOnly = new ApplicationContextRunner()
+                .withUserConfiguration(GenerationMessagingConfiguration.class)
+                .withPropertyValues("APP_ROLE=api");
+        roleOnly.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(GenerationMessaging.class);
+            assertThat(context).doesNotHaveBean(QaGenerationRecovery.class);
+        });
+
+        var worker = new ApplicationContextRunner()
+                .withUserConfiguration(GenerationMessagingConfiguration.class)
+                .withBean(RuntimeStateStore.class, () -> runtime)
+                .withBean(QaGenerationTopology.class, () -> topology)
+                .withPropertyValues("APP_ROLE=worker",
+                        "RABBITMQ_HOST=127.0.0.1", "RABBITMQ_PORT=5672",
+                        "RABBITMQ_VHOST=/synthetic", "RABBITMQ_CONSUMER_USERNAME=synthetic-consumer",
+                        "RABBITMQ_CONSUMER_PASSWORD=synthetic-password");
+        worker.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(GenerationMessaging.class);
+            assertThat(context).doesNotHaveBean(io.github.iy88.project2.core.async.outbox.OutboxPublisher.class);
+            assertThat(context).doesNotHaveBean(io.github.iy88.project2.core.async.outbox.OutboxPublishLauncher.class);
+            assertThat(context).doesNotHaveBean(io.github.iy88.project2.postgresql.PostgresNotificationListener.class);
+        });
+    }
+
     private GenerationMessaging messaging(GenerationWorker generationWorker) {
         return messaging(generationWorker, null);
     }
 
     private GenerationMessaging messaging(GenerationWorker generationWorker, ModelStageHandler handler) {
-        return new GenerationMessaging(outbox, runtime, topology, CLOCK, mock(CachingConnectionFactory.class),
-                mock(CachingConnectionFactory.class), Duration.ofSeconds(3),
-                new GenerationMessaging.Limits(20, 1, 1, 10), mock(DataSource.class), generationWorker, handler);
+        return new GenerationMessaging(runtime, topology, mock(CachingConnectionFactory.class),
+                new GenerationMessaging.Limits(1, 1), generationWorker, handler);
     }
 
     @SuppressWarnings("unchecked")
@@ -384,8 +380,6 @@ class GenerationMessagingTest {
                 .withProperty("RABBITMQ_HOST", "127.0.0.1")
                 .withProperty("RABBITMQ_PORT", "5672")
                 .withProperty("RABBITMQ_VHOST", "/synthetic")
-                .withProperty("RABBITMQ_PUBLISHER_USERNAME", "synthetic-publisher")
-                .withProperty("RABBITMQ_PUBLISHER_PASSWORD", "synthetic-password")
                 .withProperty("RABBITMQ_CONSUMER_USERNAME", "synthetic-consumer")
                 .withProperty("RABBITMQ_CONSUMER_PASSWORD", "synthetic-password");
     }

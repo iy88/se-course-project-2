@@ -158,7 +158,7 @@ class EmbeddingServiceTest {
     void aTimeoutKeepsThePermitUntilTheModelTaskHasEnded() throws Exception {
         model.blockUntil = new CountDownLatch(1);
         var outcome = new CompletableFuture<Throwable>();
-        var caller = calling(outcome);
+        var caller = calling(outcome, SETTINGS);
         caller.start();
 
         assertThat(outcome.get(5, TimeUnit.SECONDS)).isInstanceOf(EmbeddingUnavailable.class);
@@ -173,17 +173,21 @@ class EmbeddingServiceTest {
     void anInterruptedCallerStopsTheModelTaskBeforeThePermitIsReleased() throws Exception {
         model.entered = new CountDownLatch(1);
         model.blockUntil = new CountDownLatch(1);
-        model.interruptible = true;
         var outcome = new CompletableFuture<Throwable>();
-        var caller = calling(outcome);
+        var settings = new EmbeddingSettings(SETTINGS.provider(), SETTINGS.model(), SETTINGS.dimensions(),
+                15_000, SETTINGS.indexPrefix(), SETTINGS.generation(), SETTINGS.indexName());
+        var caller = calling(outcome, settings);
         caller.start();
-        assertThat(model.entered.await(5, TimeUnit.SECONDS)).isTrue();
-
-        caller.interrupt();
-
-        assertThat(outcome.get(5, TimeUnit.SECONDS)).isInstanceOf(EmbeddingUnavailable.class)
-                .extracting(failure -> ((EmbeddingUnavailable) failure).code()).isEqualTo("EMBEDDING_INTERRUPTED");
-        assertThat(model.interrupted).isTrue();
+        try {
+            assertThat(model.entered.await(5, TimeUnit.SECONDS)).isTrue();
+            caller.interrupt();
+            assertThat(outcome.get(5, TimeUnit.SECONDS)).isInstanceOf(EmbeddingUnavailable.class)
+                    .extracting(failure -> ((EmbeddingUnavailable) failure).code()).isEqualTo("EMBEDDING_INTERRUPTED");
+            assertThat(model.interrupted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(admission.released()).isFalse();
+        } finally {
+            model.blockUntil.countDown();
+        }
         assertThat(admission.awaitRelease(5, TimeUnit.SECONDS)).isTrue();
     }
 
@@ -236,10 +240,11 @@ class EmbeddingServiceTest {
         assertThat(model.lastRequest.textType()).isEqualTo(TextEmbeddingModel.TextType.DOCUMENT);
     }
 
-    private Thread calling(CompletableFuture<Throwable> outcome) {
+    private Thread calling(CompletableFuture<Throwable> outcome, EmbeddingSettings settings) {
+        var service = new EmbeddingService(model, admission, repository, settings, Clock.fixed(NOW, ZoneOffset.UTC));
         return new Thread(() -> {
             try {
-                service().embed(attempt, call, null, ModelUsagePort.Purpose.COURSE_INDEX,
+                service.embed(attempt, call, null, ModelUsagePort.Purpose.COURSE_INDEX,
                         TextEmbeddingModel.TextType.DOCUMENT, List.of("正文"));
             } catch (RuntimeException failure) {
                 outcome.complete(failure);
@@ -286,8 +291,7 @@ class EmbeddingServiceTest {
         private Request lastRequest;
         private CountDownLatch entered;
         private CountDownLatch blockUntil;
-        private volatile boolean interrupted;
-        private volatile boolean interruptible;
+        private final CountDownLatch interrupted = new CountDownLatch(1);
 
         @Override
         public Result embed(Request request) {
@@ -297,6 +301,9 @@ class EmbeddingServiceTest {
             }
             if (blockUntil != null) {
                 awaitRelease();
+                if (interrupted.getCount() == 0) {
+                    throw new IllegalStateException("model task interrupted");
+                }
             }
             if (failure != null) {
                 throw failure;
@@ -304,7 +311,7 @@ class EmbeddingServiceTest {
             return result;
         }
 
-        /** Waits like a provider connection that an interrupt ends only when it can be stopped. */
+        /** Hold the provider task open after cancellation until the test permits cleanup. */
         private void awaitRelease() {
             boolean waiting = true;
             while (waiting) {
@@ -312,10 +319,7 @@ class EmbeddingServiceTest {
                     blockUntil.await();
                     waiting = false;
                 } catch (InterruptedException interrupted) {
-                    this.interrupted = true;
-                    if (interruptible) {
-                        throw new IllegalStateException("model task interrupted", interrupted);
-                    }
+                    this.interrupted.countDown();
                 }
             }
         }

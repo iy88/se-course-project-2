@@ -10,6 +10,7 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.QaModelCalls;
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.async.QaModelStageWorker;
 import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationWorkContext;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
@@ -205,7 +206,7 @@ class QaModelCallGatewayTest {
                 .isInstanceOf(GenerationWorkFailure.class)
                 .satisfies(failure -> {
                     GenerationWorkFailure workFailure = (GenerationWorkFailure) failure;
-                    assertThat(workFailure.failureCode()).isEqualTo(QaGenerationWork.STREAM_WRITE_FAILED);
+                    assertThat(workFailure.failureCode()).isEqualTo(QaModelStageWorker.STREAM_WRITE_FAILED);
                     assertThat(workFailure.retryable()).isFalse();
                 });
     }

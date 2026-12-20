@@ -4,56 +4,39 @@ import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
-import io.github.iy88.project2.core.async.outbox.OutboxPublishLauncher;
-import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
-import io.github.iy88.project2.core.async.outbox.OutboxRoute;
-import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
-import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
-import io.github.iy88.project2.postgresql.PostgresNotificationListener;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloadCodec;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
-import io.github.iy88.project2.qa.generation.GenerationTimeoutScanner;
 import io.github.iy88.project2.qa.generation.GenerationWorker;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
-import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
-import io.github.iy88.project2.rabbitmq.RabbitPublisher;
+import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
-import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.scheduling.annotation.Scheduled;
 
 /**
- * Publishes QA-owned outbox routes and consumes generation, deadline, model task and model
- * completion routes in independent containers. PostgreSQL LISTEN/NOTIFY wakes publication while
- * scheduled publish and timeout scans recover lost notifications. Delivery stays disabled until the
- * corresponding worker or model stage handler bean is provided.
+ * Consumes committed QA generation, deadline, model task and completion routes on the worker role.
+ * Publication and delivery recovery belong to the single scheduler outbox publisher.
  */
-public final class GenerationMessaging implements AutoCloseable {
-    public record Limits(int publishBatch, int consumerConcurrency, int consumerPrefetch,
-            int recoveryScanLimit) {
+public final class GenerationMessaging implements QueueSubscriptionSource, AutoCloseable {
+    public record Limits(int consumerConcurrency, int consumerPrefetch) {
         public Limits {
-            if (publishBatch < 1 || publishBatch > 1000
-                    || consumerConcurrency < 1 || consumerPrefetch < 1
-                    || recoveryScanLimit < 1 || recoveryScanLimit > 1000) {
-                throw new IllegalArgumentException("Generation messaging limits must be positive and bounded");
+            if (consumerConcurrency < 1 || consumerPrefetch < 1) {
+                throw new IllegalArgumentException("Generation messaging limits must be positive");
             }
         }
     }
@@ -63,48 +46,25 @@ public final class GenerationMessaging implements AutoCloseable {
     private final QaGenerationTopology topology;
     private final RuntimeStateStore runtime;
     private final Limits limits;
-    private final CachingConnectionFactory publishConnection;
     private final CachingConnectionFactory consumeConnection;
-    private final OutboxPublishLauncher launcher;
-    private final PostgresNotificationListener listener;
     private final RabbitPushConsumer pushConsumer;
     private final GenerationWorker worker;
     private final ModelStageHandler modelHandler;
-    private final GenerationTimeoutScanner scanner;
     private final GenerationPayloadCodec payloadCodec = new GenerationPayloadCodec();
     private final MessageEnvelopeCodec envelopeCodec = new MessageEnvelopeCodec();
     private final List<SimpleMessageListenerContainer> containers = new ArrayList<>();
     private boolean started;
     private boolean consumersStarted;
 
-    public GenerationMessaging(OutboxStore outbox, RuntimeStateStore runtime, QaGenerationTopology topology,
-            Clock clock, CachingConnectionFactory publishConnection, CachingConnectionFactory consumeConnection,
-            Duration confirmTimeout, Limits limits, DataSource dataSource, GenerationWorker worker) {
-        this(outbox, runtime, topology, clock, publishConnection, consumeConnection, confirmTimeout, limits,
-                dataSource, worker, null);
-    }
-
-    public GenerationMessaging(OutboxStore outbox, RuntimeStateStore runtime, QaGenerationTopology topology,
-            Clock clock, CachingConnectionFactory publishConnection, CachingConnectionFactory consumeConnection,
-            Duration confirmTimeout, Limits limits, DataSource dataSource, GenerationWorker worker,
+    public GenerationMessaging(RuntimeStateStore runtime, QaGenerationTopology topology,
+            CachingConnectionFactory consumeConnection, Limits limits, GenerationWorker worker,
             ModelStageHandler modelHandler) {
         this.runtime = Objects.requireNonNull(runtime);
         this.topology = Objects.requireNonNull(topology);
-        this.limits = Objects.requireNonNull(limits);
-        this.publishConnection = Objects.requireNonNull(publishConnection);
         this.consumeConnection = Objects.requireNonNull(consumeConnection);
+        this.limits = Objects.requireNonNull(limits);
         this.worker = worker;
         this.modelHandler = modelHandler;
-        this.scanner = worker == null ? null : new GenerationTimeoutScanner(worker);
-        List<OutboxRoute> routes = new ArrayList<>(topology.ownedTaskRoutes());
-        routes.addAll(topology.ownedEventRoutes());
-        OutboxPublisher publisher = new OutboxPublisher(Objects.requireNonNull(outbox),
-                new OutboxRabbitTransport(new RabbitPublisher(publishConnection), confirmTimeout), envelopeCodec);
-        this.launcher = new OutboxPublishLauncher(outbox, publisher, runtime, Objects.requireNonNull(clock),
-                routes, limits.publishBatch());
-        this.listener = new PostgresNotificationListener(Objects.requireNonNull(dataSource),
-                Map.of(PostgresNotificationChannels.OUTBOX, launcher::signalChanged),
-                launcher::signalChanged);
         this.pushConsumer = new RabbitPushConsumer(consumeConnection);
     }
 
@@ -115,9 +75,6 @@ public final class GenerationMessaging implements AutoCloseable {
         }
         started = true;
         startConsumer();
-        launcher.start();
-        listener.start();
-        launcher.recoverNow();
     }
 
     public boolean consumerEnabled() {
@@ -155,24 +112,6 @@ public final class GenerationMessaging implements AutoCloseable {
             consumersStarted = false;
             throw failure;
         }
-    }
-
-    @Scheduled(fixedDelayString = "${QA_GENERATION_MQ_PUBLISH_SCAN_INTERVAL_MS:3000}")
-    public void publishDue() {
-        launcher.recoverNow();
-    }
-
-    public synchronized void publishImmediately() {
-        launcher.recoverNow();
-    }
-
-    @Scheduled(fixedDelayString = "${QA_GENERATION_RECOVERY_SCAN_INTERVAL_MS:30000}")
-    public void recoverDue() {
-        scanTimeouts();
-    }
-
-    public int scanTimeouts() {
-        return scanner == null ? 0 : scanner.scan(limits.recoveryScanLimit());
     }
 
     DeliveryDisposition processGeneration(ReceivedMessage message) {
@@ -228,7 +167,7 @@ public final class GenerationMessaging implements AutoCloseable {
             return DeliveryDisposition.DEFERRED;
         }
         try {
-            return disposition(scanner.handleDeadline(deadline));
+            return disposition(worker.processDeadline(deadline));
         } catch (RuntimeException failure) {
             LOG.warn("Generation deadline delivery will retry ({})", failure.getClass().getSimpleName());
             return DeliveryDisposition.DEFERRED;
@@ -305,6 +244,11 @@ public final class GenerationMessaging implements AutoCloseable {
         }
     }
 
+    @Override
+    public Map<String, Boolean> queueSubscriptions() {
+        return pushConsumer.queueSubscriptions();
+    }
+
     private Optional<DeliveryDisposition> deliveryGate(MessageEnvelope envelope) {
         Optional<AsyncRuntimeState> state = runtime.current();
         if (state.isEmpty()) {
@@ -375,14 +319,8 @@ public final class GenerationMessaging implements AutoCloseable {
 
     @Override
     public synchronized void close() {
-        listener.close();
-        launcher.close();
         stopContainers();
         consumersStarted = false;
-        try {
-            consumeConnection.destroy();
-        } finally {
-            publishConnection.destroy();
-        }
+        consumeConnection.destroy();
     }
 }

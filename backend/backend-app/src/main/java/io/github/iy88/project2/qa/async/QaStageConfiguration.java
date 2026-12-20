@@ -24,6 +24,7 @@ import io.github.iy88.project2.search.embedding.EmbeddingService;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -31,6 +32,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 /** Wires the asynchronous QA model-stage worker without installing missing-dependency stand-ins. */
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
 public class QaStageConfiguration {
     @Bean
     ModelStageHandler qaModelStageHandler(ObjectProvider<RagPipeline> ragPipelines,

@@ -15,6 +15,7 @@ import io.github.iy88.project2.material.version.MaterialVersionRepository;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -99,6 +100,26 @@ public class MaterialExtractions {
         return schedule(version, file, latest.sourceFileSetFingerprint(), now);
     }
 
+    /** Ends an expired worker claim and registers the bounded retry for the same confirmed file. */
+    @Transactional
+    public boolean recoverExpiredClaim(UUID versionId, int attempt, Instant now, Duration claimTimeout) {
+        MaterialExtractionEntity extraction = extractions.attempt(versionId, attempt).orElse(null);
+        if (extraction == null || extraction.status() != MaterialExtractionState.RUNNING
+                || (extraction.startedAt() != null && extraction.startedAt().isAfter(now.minus(claimTimeout)))) {
+            return false;
+        }
+        MaterialVersionEntity version = versions.find(versionId, false).orElse(null);
+        MaterialFileEntity file = files.active(versionId, true).orElse(null);
+        if (version == null || !eligibleVersion(version) || file == null
+                || file.uploadState() != MaterialUploadState.CONFIRMED || file.objectId() == null
+                || !extraction.sourceFileSetFingerprint().equals(fingerprint(file))) {
+            extraction.failed("The extraction claim expired.", now);
+            return false;
+        }
+        failOrRetry(extraction, version, file, "The extraction claim expired.", now);
+        return true;
+    }
+
     @Transactional(readOnly = true)
     public MaterialExtractionEntity latest(UUID versionId) {
         return extractions.latest(versionId).orElse(null);
@@ -158,7 +179,7 @@ public class MaterialExtractions {
             extraction.failed("The confirmed original is missing.", now);
             return;
         }
-        if (!extraction.sourceFileSetFingerprint().equals(fingerprint(file))) {
+        if (!matchesSource(version, file, extraction.sourceFileSetFingerprint())) {
             return;
         }
         extraction.start(now, "project2-material-text", "1");
@@ -255,6 +276,21 @@ public class MaterialExtractions {
 
     private static UUID blockId(UUID extractionId, int ordinal) {
         return UUID.nameUUIDFromBytes((extractionId + ":" + ordinal).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static boolean matchesSource(MaterialVersionEntity version, MaterialFileEntity file, String expected) {
+        return eligibleVersion(version) && acceptsFingerprint(version, expected)
+                && expected.equals(fingerprint(file));
+    }
+
+    static boolean acceptsFingerprint(MaterialVersionEntity version, String fingerprint) {
+        return version.status() != MaterialVersionStatus.PENDING_REVIEW || version.fileSetFingerprint() == null
+                || version.fileSetFingerprint().equals(fingerprint);
+    }
+
+    static boolean eligibleVersion(MaterialVersionEntity version) {
+        return version.status() == MaterialVersionStatus.EDITING
+                || version.status() == MaterialVersionStatus.PENDING_REVIEW;
     }
 
     public static String sha256(String value) {

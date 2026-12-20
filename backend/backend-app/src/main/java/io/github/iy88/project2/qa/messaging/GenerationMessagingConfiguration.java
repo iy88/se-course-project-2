@@ -1,49 +1,52 @@
 package io.github.iy88.project2.qa.messaging;
 
-import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.qa.generation.GenerationTimeoutScanner;
 import io.github.iy88.project2.qa.generation.GenerationWorker;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 
-import java.time.Clock;
-import java.time.Duration;
-import javax.sql.DataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
-/** Wires QA generation outbox publication, delivery, and timeout recovery. */
+/** Worker-role wiring for QA generation delivery and recovery hints. */
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
 class GenerationMessagingConfiguration {
     @Bean(destroyMethod = "close")
-    GenerationMessaging generationMessaging(OutboxStore outbox, RuntimeStateStore runtime,
-            QaGenerationTopology topology, Clock clock, Environment environment, DataSource dataSource,
-            ObjectProvider<GenerationWorker> workers, ObjectProvider<ModelStageHandler> modelHandlers) {
-        var publish = rabbit(environment, "RABBITMQ_PUBLISHER");
-        publish.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
-        publish.setPublisherReturns(true);
-        var consume = rabbit(environment, "RABBITMQ_CONSUMER");
-        int confirmTimeout = positive(environment, "QA_GENERATION_MQ_PUBLISH_CONFIRM_TIMEOUT_MS", 3000);
+    GenerationMessaging generationMessaging(RuntimeStateStore runtime, QaGenerationTopology topology,
+            Environment environment, ObjectProvider<GenerationWorker> workers,
+            ObjectProvider<ModelStageHandler> modelHandlers) {
+        var consume = rabbit(environment);
         var limits = new GenerationMessaging.Limits(
-                environment.getProperty("QA_GENERATION_MQ_PUBLISH_BATCH", Integer.class, 20),
-                environment.getProperty("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", Integer.class, 1),
-                environment.getProperty("QA_GENERATION_MQ_CONSUMER_PREFETCH", Integer.class, 1),
-                environment.getProperty("QA_GENERATION_RECOVERY_SCAN_LIMIT", Integer.class, 100));
-        return new GenerationMessaging(outbox, runtime, topology, clock, publish, consume,
-                Duration.ofMillis(confirmTimeout), limits, dataSource, workers.getIfAvailable(),
-                modelHandlers.getIfAvailable());
+                positive(environment, "QA_GENERATION_MQ_CONSUMER_CONCURRENCY", 1),
+                positive(environment, "QA_GENERATION_MQ_CONSUMER_PREFETCH", 1));
+        return new GenerationMessaging(runtime, topology, consume, limits,
+                workers.getIfAvailable(), modelHandlers.getIfAvailable());
     }
 
-    private static CachingConnectionFactory rabbit(Environment environment, String role) {
+    @Bean
+    QaGenerationRecovery qaGenerationRecovery(ObjectProvider<GenerationTimeoutScanner> scanners,
+            Environment environment) {
+        GenerationTimeoutScanner scanner = scanners.getIfAvailable();
+        if (scanner == null) {
+            return null;
+        }
+        return new QaGenerationRecovery(scanner,
+                bounded(environment, "QA_GENERATION_RECOVERY_SCAN_LIMIT", 100, 1000));
+    }
+
+    private static CachingConnectionFactory rabbit(Environment environment) {
         var client = new com.rabbitmq.client.ConnectionFactory();
         client.setHost(required(environment, "RABBITMQ_HOST"));
         client.setPort(Integer.parseInt(required(environment, "RABBITMQ_PORT")));
         client.setVirtualHost(required(environment, "RABBITMQ_VHOST"));
-        client.setUsername(required(environment, role + "_USERNAME"));
-        client.setPassword(required(environment, role + "_PASSWORD"));
+        client.setUsername(required(environment, "RABBITMQ_CONSUMER_USERNAME"));
+        client.setPassword(required(environment, "RABBITMQ_CONSUMER_PASSWORD"));
         client.setAutomaticRecoveryEnabled(false);
         client.setConnectionTimeout(positive(environment, "QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS", 3000));
         return new CachingConnectionFactory(client);
@@ -53,6 +56,14 @@ class GenerationMessagingConfiguration {
         int value = environment.getProperty(key, Integer.class, fallback);
         if (value < 1) {
             throw new IllegalArgumentException(key + " must be positive.");
+        }
+        return value;
+    }
+
+    private static int bounded(Environment environment, String key, int fallback, int maximum) {
+        int value = positive(environment, key, fallback);
+        if (value > maximum) {
+            throw new IllegalArgumentException(key + " must not exceed " + maximum);
         }
         return value;
     }

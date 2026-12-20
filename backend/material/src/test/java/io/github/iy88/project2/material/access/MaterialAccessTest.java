@@ -11,7 +11,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
-import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
@@ -31,7 +30,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
@@ -58,13 +56,13 @@ class MaterialAccessTest {
     private final MaterialUploads uploads = mock(MaterialUploads.class);
     private final CoursePorts ports = mock(CoursePorts.class);
     private final TrackingTransactions transactions = new TrackingTransactions();
-    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    private final MaterialOpenProjectionOutbox projectionOutbox = mock(MaterialOpenProjectionOutbox.class);
     private MaterialAccess access;
 
     @BeforeEach
     void setup() {
         access = new MaterialAccess(materials, versions, files, facts, feedHead, uploads, ports, transactions,
-                events);
+                projectionOutbox);
         when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material()));
         when(materials.find(MATERIAL, true)).thenReturn(Optional.of(material()));
         when(versions.available(MATERIAL, false)).thenReturn(Optional.of(version()));
@@ -98,7 +96,7 @@ class MaterialAccessTest {
         assertEquals(CONTENT, fact.contentId());
         assertNull(fact.sectionId());
         assertEquals(7L, fact.feedSeq());
-        verify(events).publishEvent(new LearningPorts.MaterialOpenWritten());
+        verify(projectionOutbox).record(fact.eventId(), NOW);
         assertEquals(2, transactions.started);
         assertEquals(0, transactions.active);
     }
@@ -225,6 +223,7 @@ class MaterialAccessTest {
 
         verify(feedHead).lock();
         verify(facts, never()).persist(any());
+        verify(projectionOutbox, never()).record(any(), any());
     }
 
     @Test
@@ -236,6 +235,7 @@ class MaterialAccessTest {
         assertEquals(SIGNED, url);
         verify(facts, never()).persist(any());
         verify(feedHead, never()).lock();
+        verify(projectionOutbox, never()).record(any(), any());
         verify(uploads).signConfirmed(OBJECT, NOW);
     }
 
@@ -433,6 +433,7 @@ class MaterialAccessTest {
         assertEquals(SIGNED, access.open(ACTOR, AccessLevel.STUDENT, MATERIAL, null, null, "DIRECT_LINK", null,
                 null, visitId, NOW));
         verify(facts, never()).persist(any());
+        verify(projectionOutbox, never()).record(any(), any());
     }
 
     @Test

@@ -16,7 +16,6 @@ import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.outbox.PublishOutcome;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
-import io.github.iy88.project2.course.publication.CoursePublicationMessaging;
 import io.github.iy88.project2.course.publication.CoursePublicationRuntimeSettings;
 import io.github.iy88.project2.notification.ActiveAdministratorReader;
 import io.github.iy88.project2.notification.NotificationRegistration;
@@ -25,11 +24,12 @@ import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
 import io.github.iy88.project2.postgresql.PostgresNotificationListener;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
+import io.github.iy88.project2.runtime.outbox.SchedulerOutboxRouteRegistry;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -98,11 +98,15 @@ class CoursePublicationWakeIT {
         var reviews = context.getBean(CourseReviewService.class);
         var port = context.getBean(RecordingPort.class);
         var publisher = context.getBean(RecordingPublisher.class);
-        var messaging = context.getBean(CoursePublicationMessaging.class);
+        var outbox = context.getBean(OutboxStore.class);
+        var runtime = context.getBean(RuntimeStateStore.class);
         var source = context.getBean(PGSimpleDataSource.class);
         var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        var outboxPublisher = new OutboxPublisher(outbox, context.getBean(RecordingPublisher.class),
+                new MessageEnvelopeCodec());
+        Runnable publishCourse = () -> publishCourse(outboxPublisher, runtime);
         try (var listener = new PostgresNotificationListener(source,
-                Map.of(PostgresNotificationChannels.OUTBOX, messaging::publishImmediately))) {
+                Map.of(PostgresNotificationChannels.OUTBOX, publishCourse), publishCourse)) {
             listener.start();
             assertThat(listener.awaitReady(Duration.ofSeconds(5))).isTrue();
 
@@ -183,6 +187,15 @@ class CoursePublicationWakeIT {
                 String.class, messageId).stream().findFirst().orElse(null);
     }
 
+    private static void publishCourse(OutboxPublisher publisher, RuntimeStateStore runtime) {
+        try {
+            var epoch = runtime.current().orElseThrow().recoveryEpoch();
+            publisher.publishDue(epoch, SchedulerOutboxRouteRegistry.COURSE_SEARCH, 10, Instant.now());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private static String publicationStatus(JdbcTemplate jdbc, UUID contentId) {
         return jdbc.queryForObject("SELECT status FROM public.course_publication WHERE content_id = ?",
                 String.class, contentId);
@@ -209,7 +222,7 @@ class CoursePublicationWakeIT {
         context.registerBean(NotificationRegistration.class, () -> mock(NotificationRegistration.class));
         context.registerBean(ActiveAdministratorReader.class, () -> mock(ActiveAdministratorReader.class));
         context.registerBean(WakeSettings.class, () -> new WakeSettings(
-                new CoursePublicationRuntimeSettings(10, 3_000, 3_600_000, 20, 3_600_000)));
+                new CoursePublicationRuntimeSettings(20)));
         context.registerBean(CourseAccountNames.class, () -> new CourseAccountNames() {
             @Override
             public Map<UUID, String> displayNames(Collection<UUID> accountIds) {
@@ -323,14 +336,6 @@ class CoursePublicationWakeIT {
 
     @Configuration(proxyBeanMethods = false)
     static class WakeConfiguration {
-        @Bean
-        CoursePublicationMessaging coursePublicationMessaging(RuntimeStateStore runtime, OutboxStore outbox,
-                RecordingPublisher publisher, WakeSettings settings) {
-            var outboxPublisher = new OutboxPublisher(outbox, publisher, new MessageEnvelopeCodec());
-            return new CoursePublicationMessaging(runtime, Clock.systemUTC(), settings.settings(), outboxPublisher,
-                    null);
-        }
-
         @Bean
         CourseReceiptRecovery courseReceiptRecovery(CoursePublicationService publications, WakeSettings settings) {
             return new CourseReceiptRecovery(publications, settings.settings().receiptBatch());

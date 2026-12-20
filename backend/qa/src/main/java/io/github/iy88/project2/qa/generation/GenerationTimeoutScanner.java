@@ -2,7 +2,7 @@ package io.github.iy88.project2.qa.generation;
 
 import java.util.Objects;
 
-/** Scheduler-facing adapter for delayed deadline messages and recovery scans. */
+/** Worker recovery adapter for delayed deadline messages and timeout scans. */
 public final class GenerationTimeoutScanner {
     private final GenerationWorker worker;
 

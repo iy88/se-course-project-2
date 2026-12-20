@@ -26,6 +26,7 @@ import org.springframework.core.env.Environment;
 @ConditionalOnProperty(name = "MODEL_QUOTA_GROUP")
 class ModelExecutionConfiguration {
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     GenerationProvider generationProvider(Environment env) {
         return new DashScopeGenerationProvider(env.getRequiredProperty("DASHSCOPE_BASE_URL"),
                 env.getRequiredProperty("DASHSCOPE_API_KEY"),
@@ -33,16 +34,19 @@ class ModelExecutionConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     ModelTaskStore modelTaskStore(EntityManager entities) {
         return new JpaModelTaskStore(entities);
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     ModelTaskService modelTaskService(ModelTaskStore store, Clock clock, Environment env) {
         return new ModelTaskService(store, clock, timeout(env));
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     ModelProviderLimiter modelProviderLimiter(StatefulRedisConnection<String, String> redis,
             Environment env) {
         String namespace = env.getRequiredProperty("REDIS_NAMESPACE");
@@ -58,6 +62,7 @@ class ModelExecutionConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     QaModelCalls qaModelCalls(ModelAttemptStore attempts, ModelBudgetPort budget, Clock clock, Environment env,
             ModelTaskService tasks, ModelProviderLimiter limiter) {
         String group = env.getRequiredProperty("MODEL_QUOTA_GROUP");
@@ -66,16 +71,9 @@ class ModelExecutionConfiguration {
     }
 
     @Bean
-    AttemptRecovery attemptRecovery(QaModelCalls calls) {
-        return new AttemptRecovery(calls);
-    }
-
-    record AttemptRecovery(QaModelCalls calls) {
-        @org.springframework.scheduling.annotation.Scheduled(
-                fixedDelayString = "${QA_GENERATION_RECOVERY_SCAN_INTERVAL_MS:30000}")
-        public void recover() {
-            calls.recoverExpired();
-        }
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
+    QaModelAttemptRecovery qaModelAttemptRecovery(QaModelCalls calls) {
+        return new QaModelAttemptRecovery(calls);
     }
 
     private static Duration timeout(Environment env) {

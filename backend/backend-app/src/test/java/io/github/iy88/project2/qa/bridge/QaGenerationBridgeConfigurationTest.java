@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
-import io.github.iy88.project2.qa.generation.GenerationWork;
 import io.github.iy88.project2.qa.rag.QaMediaPort;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import java.util.List;
@@ -16,17 +15,17 @@ class QaGenerationBridgeConfigurationTest {
             .withUserConfiguration(QaGenerationBridgeConfiguration.class);
 
     @Test
-    void startsWithoutSessionAttachmentOrModelSlicesAndInstallsNoStandIns() {
-        runner.run(context -> {
+    void startsWithoutRetrievalAndMediaPortsAndInstallsNoStandIns() {
+        runner.withPropertyValues("APP_ROLE=worker").run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context.getBeanProvider(RagPipeline.class).getIfAvailable()).isNull();
-            assertThat(context.getBeanProvider(GenerationWork.class).getIfAvailable()).isNull();
         });
     }
 
     @Test
-    void assemblesRagPipelineWhenRetrievalAndMediaPortsExistButStillRequiresExecutionPorts() {
-        runner.withBean(EvidenceSearchPort.class, () -> new EvidenceSearchPort() {
+    void assemblesRagPipelineWhenRetrievalAndMediaPortsExist() {
+        runner.withPropertyValues("APP_ROLE=worker")
+                .withBean(EvidenceSearchPort.class, () -> new EvidenceSearchPort() {
                     @Override
                     public List<EvidenceSearchPort.Evidence> search(EvidenceSearchPort.Query query) {
                         return List.of();
@@ -36,7 +35,22 @@ class QaGenerationBridgeConfigurationTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(RagPipeline.class);
-                    assertThat(context.getBeanProvider(GenerationWork.class).getIfAvailable()).isNull();
+                });
+    }
+
+    @Test
+    void ragPipelineIsAbsentOutsideTheWorkerRole() {
+        runner.withPropertyValues("APP_ROLE=api")
+                .withBean(EvidenceSearchPort.class, () -> new EvidenceSearchPort() {
+                    @Override
+                    public List<EvidenceSearchPort.Evidence> search(EvidenceSearchPort.Query query) {
+                        return List.of();
+                    }
+                })
+                .withBean(QaMediaPort.class, () -> mock(QaMediaPort.class))
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBeanProvider(RagPipeline.class).getIfAvailable()).isNull();
                 });
     }
 }

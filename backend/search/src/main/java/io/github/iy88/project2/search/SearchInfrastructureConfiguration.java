@@ -23,6 +23,7 @@ import io.github.iy88.project2.search.index.GenerationRolloverStore;
 import io.github.iy88.project2.search.index.IndexExecutionStore;
 import io.github.iy88.project2.search.index.IndexExecutor;
 import io.github.iy88.project2.search.index.IndexGenerationStore;
+import io.github.iy88.project2.search.index.IndexWakeSignal;
 import io.github.iy88.project2.search.index.IndexWorkScheduler;
 import io.github.iy88.project2.search.index.IndexWorker;
 import io.github.iy88.project2.search.index.ProjectionWriter;
@@ -36,11 +37,11 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Clock;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 @Configuration(proxyBeanMethods = false)
 public class SearchInfrastructureConfiguration {
@@ -62,11 +63,14 @@ public class SearchInfrastructureConfiguration {
 
     @Bean
     IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime,
-            IndexWorkScheduler scheduler, ApplicationEventPublisher events) {
-        return new IndexExecutionStore(jdbc, clock, runtime, scheduler, events);
+            ObjectProvider<IndexWorkScheduler> scheduler, ApplicationEventPublisher events) {
+        IndexWorkScheduler available = scheduler.getIfAvailable();
+        return new IndexExecutionStore(jdbc, clock, runtime,
+                available == null ? IndexWakeSignal.NONE : available, events);
     }
 
     @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     IndexWorkScheduler indexWorkScheduler(Clock clock) {
         return new IndexWorkScheduler(clock);
     }
@@ -77,6 +81,7 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     SnapshotStore snapshotStore(JdbcTemplate jdbc) {
         return new SnapshotStore(jdbc);
     }
@@ -87,11 +92,13 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     ProjectionWriter projectionWriter(SearchProjection projection) {
         return new ProjectionWriter(projection);
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     IndexExecutor indexExecutor(CoursePorts courses, MaterialPorts materials, EmbeddingService embeddings,
             IndexGenerationStore generations,
             SnapshotStore snapshots, ProjectionWriter writer, IndexExecutionStore store) {
@@ -99,19 +106,14 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
-    ThreadPoolTaskScheduler generationScheduler() {
-        var scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setThreadNamePrefix("search-generation-");
-        return scheduler;
-    }
-
-    @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     GenerationRolloverStore generationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations,
             RuntimeStateStore runtime) {
         return new GenerationRolloverStore(jdbc, generations, runtime);
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     GenerationRollover generationRollover(JdbcTemplate jdbc, GenerationRolloverStore store,
             IndexGenerationStore generations, IndexExecutor executor, SearchProjection projection,
             EmbeddingService embeddings, RuntimeStateStore runtime) {
@@ -119,6 +121,7 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     IndexWorker indexWorker(IndexExecutionStore store, IndexExecutor executor,
             SearchProjection projections, IndexGenerationStore generations,
             IndexWorkScheduler scheduler, Clock clock) {
@@ -126,6 +129,7 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     EmbeddingReservationRecovery embeddingReservationRecovery(ModelCallRepository repository,
             ObjectProvider<ModelBudgetPort> budget) {
         return new EmbeddingReservationRecovery(repository, budget);

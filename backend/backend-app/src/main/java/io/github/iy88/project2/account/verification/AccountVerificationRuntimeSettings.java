@@ -1,33 +1,21 @@
 package io.github.iy88.project2.account.verification;
 
-import java.time.Duration;
 import org.springframework.core.env.PropertyResolver;
 
-/** Tunable background-mail batch, consumer, publish, and cleanup resources. */
-public record AccountVerificationRuntimeSettings(int publishBatch, int consumerConcurrency, int consumerPrefetch,
-        int publishConfirmTimeoutMs, int publishScanIntervalMs, int cleanupIntervalMs) {
+/** Tunable consumer and database cleanup resources for account verification. */
+public record AccountVerificationRuntimeSettings(int consumerConcurrency, int consumerPrefetch,
+        int cleanupIntervalMs) {
     public AccountVerificationRuntimeSettings {
-        requireRange("ACCOUNT_MQ_PUBLISH_BATCH", publishBatch, 100);
         requireRange("ACCOUNT_MQ_CONSUMER_CONCURRENCY", consumerConcurrency, 64);
         requireRange("ACCOUNT_MQ_CONSUMER_PREFETCH", consumerPrefetch, 64);
-        requireRange("ACCOUNT_MQ_PUBLISH_CONFIRM_TIMEOUT_MS", publishConfirmTimeoutMs, 60_000);
-        requireRange("ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS", publishScanIntervalMs, 3_600_000);
         requireRange("ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS", cleanupIntervalMs, 3_600_000);
     }
 
-
     public static AccountVerificationRuntimeSettings from(PropertyResolver environment) {
         return new AccountVerificationRuntimeSettings(
-                integer(environment, "ACCOUNT_MQ_PUBLISH_BATCH"),
                 integer(environment, "ACCOUNT_MQ_CONSUMER_CONCURRENCY"),
                 integer(environment, "ACCOUNT_MQ_CONSUMER_PREFETCH"),
-                integer(environment, "ACCOUNT_MQ_PUBLISH_CONFIRM_TIMEOUT_MS"),
-                integer(environment, "ACCOUNT_MQ_PUBLISH_SCAN_INTERVAL_MS"),
                 integer(environment, "ACCOUNT_VERIFICATION_CLEANUP_INTERVAL_MS"));
-    }
-
-    public Duration publishConfirmTimeout() {
-        return Duration.ofMillis(publishConfirmTimeoutMs);
     }
 
     private static int integer(PropertyResolver environment, String key) {

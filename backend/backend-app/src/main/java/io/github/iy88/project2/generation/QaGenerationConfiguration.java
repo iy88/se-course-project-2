@@ -16,9 +16,11 @@ import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.qa.stream.StreamWriter;
+import io.github.iy88.project2.runtime.outbox.SchedulerOutboxRouteContributor;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -36,6 +38,12 @@ public class QaGenerationConfiguration {
     }
 
     @Bean
+    SchedulerOutboxRouteContributor qaGenerationOutboxRoutes(QaGenerationTopology topology) {
+        return new QaGenerationOutboxRouteContributor(topology);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     QaPorts.ActivityRouter qaActivityRouter(QaGenerationTopology topology) {
         return new QaActivityRouter(topology);
     }
@@ -47,6 +55,7 @@ public class QaGenerationConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     GenerationIntake generationIntake(QaGenerationRepository generations,
             QaGenerationContextRepository contexts, GenerationOutbox outbox,
             ObjectProvider<QaGenerationOptions.Policy> optionsPolicies) {
@@ -60,6 +69,7 @@ public class QaGenerationConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     GenerationStreamPort generationStreamPort(ObjectProvider<StreamWriter> writers,
             QaGenerationRepository generations, ObjectProvider<QaPorts.QaMutationPort> mutations,
             ObjectProvider<QaPorts.ContentReader> content,
@@ -74,6 +84,7 @@ public class QaGenerationConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     GenerationWorker generationWorker(ObjectProvider<TransactionRunner> transactions,
             QaGenerationRepository generations, QaGenerationContextRepository contexts,
             QaGenerationModelStageRepository modelStages, GenerationOutbox outbox,
@@ -94,6 +105,7 @@ public class QaGenerationConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     GenerationTimeoutScanner generationTimeoutScanner(ObjectProvider<GenerationWorker> worker) {
         GenerationWorker available = worker.getIfAvailable();
         return available == null ? null : new GenerationTimeoutScanner(available);

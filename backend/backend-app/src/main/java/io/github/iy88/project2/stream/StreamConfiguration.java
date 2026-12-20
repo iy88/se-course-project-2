@@ -27,6 +27,7 @@ import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -57,6 +58,7 @@ public class StreamConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     SseSettings sseSettings(Environment environment) {
         return new SseSettings(
                 Duration.ofSeconds(positiveLong(environment, "QA_SSE_HEARTBEAT_SECONDS", 15L)),
@@ -81,29 +83,34 @@ public class StreamConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     SseConnectionLease sseConnectionLease(StatefulRedisConnection<String, String> connection,
             Environment environment) {
         return new RedisSseConnectionLease(connection, namespace(environment));
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     StreamWakePublisher streamWakePublisher(StatefulRedisConnection<String, String> connection,
             InMemoryStreamWakeHub hub, Environment environment) {
         return new RedisStreamWakePublisher(connection, namespace(environment), hub);
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     AfterCommitStreamWake afterCommitStreamWake(StreamWakePublisher publisher) {
         return new AfterCommitStreamWake(publisher);
     }
 
     @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     RedisStreamWakeSubscriber streamWakeSubscriber(RedisClient client, InMemoryStreamWakeHub hub,
             Environment environment) {
         return new RedisStreamWakeSubscriber(client, namespace(environment), hub);
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     GenerationStreamCallback generationStreamCallback(ObjectProvider<QaGenerationRepository> generations,
             GenerationCompletionReceipt.Reader receipts) {
         QaGenerationRepository repository = generations.getIfAvailable();
@@ -111,6 +118,7 @@ public class StreamConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     QaPorts.QaEventPort qaEventPort(ObjectProvider<QaPorts.QaMutationPort> mutations,
             StreamRepository repository, StreamPayloadCodec codec, AfterCommitStreamWake wake) {
         return new JpaQaEventPort(() -> mutations.getObject(), repository, codec, wake,
@@ -118,6 +126,7 @@ public class StreamConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     StreamWriter streamWriter(ObjectProvider<QaPorts.QaMutationPort> mutations,
             ObjectProvider<GenerationStreamCallback> callbacks,
             ObjectProvider<QaPorts.QaEventPort> events, StreamRepository repository,
@@ -133,6 +142,7 @@ public class StreamConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     SseSubscriptionService sseSubscriptionService(ObjectProvider<QaPorts.QaReadPort> reads,
             StreamReader stream, InMemoryStreamWakeHub hub, SseConnectionLease leases,
             StreamPayloadCodec codec, SseSettings settings) {
