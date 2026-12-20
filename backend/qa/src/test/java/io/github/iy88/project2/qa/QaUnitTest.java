@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageIntent;
+import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
@@ -76,7 +77,7 @@ class QaUnitTest {
         OutboxStore outbox = mock(OutboxStore.class);
         RuntimeStateStore runtime = mock(RuntimeStateStore.class);
         QaPorts.ActivityRouter router = mock(QaPorts.ActivityRouter.class);
-        when(router.destination()).thenReturn("qa.question-accepted.statistics");
+        when(router.destination()).thenReturn("project2.event");
         when(router.routingKey(activity.eventId()))
                 .thenReturn("qa.question-accepted.statistics.7");
         assertThatThrownBy(() -> new QaActivityOutbox(outbox, runtime, null).publish(activity))
@@ -96,9 +97,16 @@ class QaUnitTest {
         verify(outbox).persist(captor.capture());
         MessageEnvelope envelope = captor.getValue().envelope();
         assertThat(envelope.recoveryEpoch()).isEqualTo(epoch);
-        assertThat(envelope.destination()).isEqualTo("qa.question-accepted.statistics");
+        assertThat(envelope.kind()).isEqualTo(MessageKind.EVENT);
+        assertThat(envelope.schemaVersion()).isEqualTo("1");
+        assertThat(envelope.producer()).isEqualTo("qa");
+        assertThat(envelope.sourceType()).isEqualTo("qa.question-activity");
+        assertThat(envelope.destination()).isEqualTo("project2.event");
         assertThat(envelope.routingKey()).isEqualTo("qa.question-accepted.statistics.7");
+        assertThat(envelope.sourceId()).isEqualTo(activity.sessionId());
+        assertThat(envelope.sourceVersion()).isEqualTo(1L);
         assertThat(envelope.eventOrTaskId()).isEqualTo(activity.eventId());
+        assertThat(envelope.payloadRef()).isEqualTo(activity.eventId().toString());
         assertThat(captor.getValue().dedupeDigest())
                 .isEqualTo("qa-question-activity:" + activity.eventId());
     }

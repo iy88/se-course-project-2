@@ -370,8 +370,12 @@ final class QaTestDoubles {
     }
 
     static final class FakeActivityRoute implements QaPorts.ActivityRouter {
+        private static final String EVENT_EXCHANGE = "project2.event";
+        private static final String ROUTE = "qa.question-accepted.statistics";
+
         private final int shardCount;
         final List<UUID> routed = Collections.synchronizedList(new ArrayList<>());
+        volatile boolean routeAvailable = true;
 
         FakeActivityRoute(int shardCount) {
             if (shardCount < 1) {
@@ -382,11 +386,14 @@ final class QaTestDoubles {
 
         @Override
         public String destination() {
-            return "qa.question-accepted.statistics";
+            return routeAvailable ? EVENT_EXCHANGE : null;
         }
 
         @Override
         public String routingKey(UUID eventId) {
+            if (!routeAvailable) {
+                return null;
+            }
             routed.add(eventId);
             return expectedRoutingKey(eventId);
         }
@@ -399,7 +406,7 @@ final class QaTestDoubles {
                         | ((long) (digest[1] & 0xff) << 16)
                         | ((long) (digest[2] & 0xff) << 8)
                         | (digest[3] & 0xffL);
-                return destination() + "." + (prefix % shardCount);
+                return ROUTE + "." + (prefix % shardCount);
             } catch (NoSuchAlgorithmException failure) {
                 throw new IllegalStateException("SHA-256 is unavailable", failure);
             }

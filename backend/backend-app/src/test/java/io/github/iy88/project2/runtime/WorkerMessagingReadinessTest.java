@@ -25,6 +25,12 @@ class WorkerMessagingReadinessTest {
     }
 
     @Test
+    void keepsUnconsumedQuestionActivityQueueOutOfWorkerRequirements() {
+        assertThat(WorkerMessagingReadiness.REQUIRED_QUEUES)
+                .doesNotContain("project2.event.qa.question-accepted.statistics.0");
+    }
+
+    @Test
     void rejectsMissingConsumersOrSubscriptionSnapshotFailures() {
         var queues = allReadyQueues();
         var sources = new java.util.ArrayList<QueueSubscriptionSource>();

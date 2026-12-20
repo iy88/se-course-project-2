@@ -8,6 +8,8 @@ import io.github.iy88.project2.core.async.outbox.OutboxOwnership;
 import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.runtime.QaActivityRuntimeConfiguration;
 import java.util.List;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -66,6 +68,40 @@ class SchedulerOutboxConfigurationTest {
                     .contains(new OutboxRoute("project2.task", "future.route"),
                             new OutboxRoute("project2.task", "future.contributor.route"));
         });
+    }
+
+    @Test
+    void registersEveryConfiguredQaActivityShardWithoutChangingTheBaseline() {
+        schedulerRunner()
+                .withUserConfiguration(QaActivityRuntimeConfiguration.class)
+                .withPropertyValues("QA_MQ_SHARD_COUNT=3")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(SchedulerOutboxRouteRegistry.BASELINE_ROUTES).hasSize(12);
+                    assertThat(context.getBean(SchedulerOutboxRouteRegistry.class).routes())
+                            .hasSize(15)
+                            .contains(
+                                    new OutboxRoute("project2.event",
+                                            "qa.question-accepted.statistics.0"),
+                                    new OutboxRoute("project2.event",
+                                            "qa.question-accepted.statistics.1"),
+                                    new OutboxRoute("project2.event",
+                                            "qa.question-accepted.statistics.2"));
+                });
+    }
+
+    @Test
+    void apiRoleExposesTheActivityRouterWithoutCreatingASchedulerPublisher() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(QaActivityRuntimeConfiguration.class,
+                        SchedulerOutboxConfiguration.class)
+                .withPropertyValues("APP_ROLE=api")
+                .run(context -> {
+                    assertThat(context).hasNotFailed()
+                            .hasSingleBean(QaPorts.ActivityRouter.class)
+                            .doesNotHaveBean(SchedulerOutboxPublisher.class)
+                            .doesNotHaveBean(SchedulerOutboxRouteRegistry.class);
+                });
     }
 
     @Test

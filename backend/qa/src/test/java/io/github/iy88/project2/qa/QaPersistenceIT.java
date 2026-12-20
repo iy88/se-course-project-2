@@ -469,6 +469,67 @@ class QaPersistenceIT {
         assertThat(fixture.intake.createdFor(sessionId)).hasSize(1);
     }
 
+    @Test
+    void rollsBackAcceptanceWhenActivityRouteIsMissing() {
+        QaSessionService service = fixture.service;
+        QaViews.SessionSnapshot session = service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null));
+        UUID sessionId = session.sessionId();
+        GenerationCommand ask = new GenerationCommand(UUID.randomUUID(), "ASK", "缺路由回滚", null,
+                new GenerationBase(null, "0"), null);
+        fixture.activityRoute.routeAvailable = false;
+        try {
+            assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
+                    ask)).isInstanceOfSatisfying(QaFailure.class, failure -> {
+                        assertThat(failure.status()).isEqualTo(503);
+                        assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE");
+                    });
+        } finally {
+            fixture.activityRoute.routeAvailable = true;
+        }
+        assertThat(sessionCount("qa_question_version", sessionId)).isZero();
+        assertThat(sessionCount("qa_answer_version", sessionId)).isZero();
+        assertThat(sessionCount("qa_question_activity", sessionId)).isZero();
+        assertThat(outboxCount(sessionId)).isZero();
+        assertThat(fixture.intake.createdFor(sessionId)).isEmpty();
+        assertThat(fixture.events.events()).isEmpty();
+        QaViews.SessionSnapshot rolledBack = service.getSession(OWNER, sessionId, null);
+        assertThat(rolledBack.messages()).isEmpty();
+        assertThat(rolledBack.activeGeneration()).isNull();
+        assertThat(rolledBack.historyRevision()).isEqualTo("0");
+    }
+
+    @Test
+    void crossInstanceReplayCreatesOnlyOneActivityAndOutbox() {
+        QaViews.SessionSnapshot session = fixture.service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null));
+        UUID sessionId = session.sessionId();
+        GenerationCommand ask = new GenerationCommand(UUID.randomUUID(), "ASK", "跨实例重放", null,
+                new GenerationBase(null, "0"), null);
+        QaViews.GenerationAccepted accepted = fixture.service.acceptGeneration(OWNER,
+                AccessLevel.STUDENT, sessionId, ask);
+        UUID eventId = fixture.jdbc.queryForObject(
+                "SELECT event_id FROM qa_question_activity WHERE session_id = ?", UUID.class,
+                sessionId);
+
+        try (Fixture second = Fixture.open(fixture.dataSource, fixture.intake,
+                fixture.activityRoute)) {
+            QaViews.GenerationAccepted replay = second.service.acceptGeneration(OWNER,
+                    AccessLevel.STUDENT, sessionId, ask);
+            assertThat(replay.questionVersionId()).isEqualTo(accepted.questionVersionId());
+            assertThat(replay.answerVersionId()).isEqualTo(accepted.answerVersionId());
+        }
+
+        assertThat(fixture.count("qa_question_activity")).isEqualTo(1);
+        assertThat(fixture.count("async_outbox")).isEqualTo(1);
+        assertThat(fixture.intake.createdFor(sessionId)).hasSize(1);
+        assertThat(fixture.activityRoute.routed).containsExactly(eventId);
+        assertThat(fixture.jdbc.queryForObject("SELECT destination FROM async_outbox", String.class))
+                .isEqualTo("project2.event");
+        assertThat(fixture.jdbc.queryForObject("SELECT routing_key FROM async_outbox", String.class))
+                .isEqualTo(fixture.activityRoute.expectedRoutingKey(eventId));
+    }
+
     private Throwable runWithProbeChange(QaSessionService service, UUID sessionId,
             QaViews.GenerationAccepted seed, QaPorts.DependencyResult changedResult,
             String prompt, ExecutorService pool) throws Exception {
@@ -704,19 +765,23 @@ class QaPersistenceIT {
         }
 
         static Fixture open(PGSimpleDataSource source) {
+            return open(source, new QaTestDoubles.FakeGenerationIntake(),
+                    new QaTestDoubles.FakeActivityRoute(2));
+        }
+
+        static Fixture open(PGSimpleDataSource source, QaTestDoubles.FakeGenerationIntake intake,
+                QaTestDoubles.FakeActivityRoute activityRoute) {
             var jdbc = new JdbcTemplate(source);
             var sourceAccess = new QaTestDoubles.FakeSourceAccess();
             var attachments = new QaTestDoubles.FakeAttachments();
             var dependencies = new QaTestDoubles.FakeDependencyAccess();
             dependencies.jdbc = jdbc;
-            var intake = new QaTestDoubles.FakeGenerationIntake();
             var budget = new QaTestDoubles.FakeBudgetPrecheck();
             var meter = new QaTestDoubles.FakeContextMeter();
             var usage = new QaTestDoubles.FakeUsageProjection();
             var content = new QaTestDoubles.FakeContentReader();
             var events = new QaTestDoubles.FakeEventPort();
             var authorizer = new QaTestDoubles.FakeFeedbackAuthorizer();
-            var activityRoute = new QaTestDoubles.FakeActivityRoute(2);
             var context = new AnnotationConfigApplicationContext();
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("qa-it", Map.of(
                     "spring.flyway.enabled", "false",

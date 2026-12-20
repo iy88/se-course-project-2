@@ -15,6 +15,8 @@
 | qa.attachment-cleanup | 02 → 02 | objectId,cleanup intent；已缺失成功 |
 | notification.inbox（已有） | 04 → 现有通知模块 | intent ID；原事件键/接收快照 |
 
+`qa.question-accepted.statistics` 使用 `project2.event` Topic，路由键为 `qa.question-accepted.statistics.<shard>`，队列为 `project2.event.qa.question-accepted.statistics.<shard>`；`QA_MQ_SHARD_COUNT` 默认 1（范围 1..256），默认队列为 `.0`。变更分片数时须同步维护工具、Scheduler 路由登记、`release-contract.json` 和拓扑版本。
+
 索引及 I02 Embedding 队列不重复创建。每阶段提交业务状态/结果/下一 Outbox/消费回执后 ACK；重复/过时确认不再发调用，失败按既有重投/死信机制；等待下游不占 delivery。生成 QUEUED→RUNNING→COMPLETED/FAILED，stage ACCEPTED→PLAN（必要时）→QUERY_EMBEDDING→RETRIEVAL→RERANK→PREPARE→GENERATE→TERMINAL；无合格证据可走标注通用知识/资料不足分支，依赖故障不能伪装空命中。每阶段 CAS stageRevision+activeModelTaskId，固定总期限，超时复核完成凭证后成功或失败，不复活；后台自动重试仅明确可重试、未提交且能证明未落盘可见输出、供应商受理非未知；同 answer 新 attempt；迟到旧代次丢弃，显式重试新回答。Model 状态沿 D0 QUEUED/RUNNING/RETRY_WAIT/SUCCEEDED/PARTIAL_FAILED/FAILED。
 
 ## 流与 Redis

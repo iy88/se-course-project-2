@@ -153,7 +153,10 @@ java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --int
 | `project2.task` | `project2.task.statistics.material-open` | `statistics.material-open` |
 | `project2.event` | `project2.event.identity.changed.course.0` | `identity.changed.course.0` |
 | `project2.event` | `project2.event.identity.changed.feedback.0` | `identity.changed.feedback.0` |
+| `project2.event` | `project2.event.qa.question-accepted.statistics.0` | `qa.question-accepted.statistics.0` |
 | — | `project2.dead.quarantine` | 隔离队列（`mq init` 创建，无绑定） |
+
+`project2.event.qa.question-accepted.statistics.0` 由默认单分片 `QA_MQ_SHARD_COUNT=1` 生成；`mq provision` 按该值创建全部分片队列和绑定。变更分片数时须同步 Scheduler 路由、维护拓扑和 `release-contract.json` 的队列清单。API 登记并写 Outbox、Scheduler 发布该事件；Worker 消费端在 #124 合入前不订阅此队列，也不将其加入 Worker 就绪清单。
 
 4. 用 ES 运行账号确认仅部署前缀内具备 `create_index`、`index`、`read`、`maintenance`、`view_index_metadata`、`delete`、`delete_index`。教学演示按下节手动准备。启动后核对 OSS 对象与业务引用、课程搜索和资料下载。需重建的投影在启动后由当前候选重新索引并核验。
 5. 由发布负责人手动触发候选 Jenkins 发布，确认预检、迁移校验、2+2+1 实例健康、Nginx 上游和双站冒烟通过。检查上表全部队列的消费者和积压。用受控课程与资料走审核、自动投递、核验、上线、检索与退役，核对只移除退役范围。匿名与登录分别搜同一词并跳页，验证同版复用、同代更新后重搜、回填并返回第 1 页、过期后自动重建并继续翻页。失败时停止放量，保持维护态，按 [I02 发布前重建与恢复](#i02-发布前重建与恢复)使用同一恢复点恢复。
