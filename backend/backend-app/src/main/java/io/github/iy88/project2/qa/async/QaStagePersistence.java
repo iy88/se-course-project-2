@@ -92,7 +92,8 @@ final class QaStagePersistence {
             return null;
         }
         if (!stage.route().equals(route) || !stage.itemId().equals(task.itemId())
-                || stage.dispatchNo() != task.dispatchNo()) {
+                || stage.dispatchNo() != task.dispatchNo()
+                || task.options() != null && !task.options().equals(generation.generationOptions().frozen())) {
             return null;
         }
         Instant now = clock.instant();
@@ -110,7 +111,8 @@ final class QaStagePersistence {
                 stage.stageRevision(), generation.dispatchNo(), stage.executionEpoch(),
                 generation.streamAttemptId(), generation.streamProducerExecutionEpoch() == null
                         ? 0L : generation.streamProducerExecutionEpoch(), generation.committedBatchNo(),
-                generation.acceptedAt(), generation.generationDeadline(), generation.executionDeadline());
+                generation.acceptedAt(), generation.generationDeadline(), generation.executionDeadline(),
+                generation.generationOptions());
     }
 
     private List<QaPorts.MessageRef> orderedContext(UUID generationId) {
@@ -275,10 +277,16 @@ final class QaStagePersistence {
 
     private void advanceStage(QaGenerationEntity generation, QaGenerationModelStageEntity stage,
             Instant now) {
-        GenerationStage nextStage = stage.stage() == GenerationStage.QUERY_EMBEDDING
-                ? GenerationStage.RERANK : GenerationStage.GENERATE;
-        String nextRoute = nextStage == GenerationStage.RERANK
-                ? QaGenerationTopology.MODEL_RERANK : QaGenerationTopology.MODEL_GENERATE;
+        GenerationStage nextStage = switch (stage.stage()) {
+            case PLAN -> GenerationStage.QUERY_EMBEDDING;
+            case QUERY_EMBEDDING -> GenerationStage.RERANK;
+            default -> GenerationStage.GENERATE;
+        };
+        String nextRoute = switch (nextStage) {
+            case QUERY_EMBEDDING -> QaGenerationTopology.MODEL_QUERY_EMBEDDING;
+            case RERANK -> QaGenerationTopology.MODEL_RERANK;
+            default -> QaGenerationTopology.MODEL_GENERATE;
+        };
         UUID nextTaskId = UUID.randomUUID();
         UUID nextItemId = UUID.randomUUID();
         if (!generation.advanceStage(nextStage, nextTaskId, stage.stageRevision(), stage.taskId())) {
@@ -293,6 +301,12 @@ final class QaStagePersistence {
         stageStore.saveAndFlush(stage);
         stageStore.saveAndFlush(next);
         outbox.dispatchModelInTx(nextRoute,
-                new GenerationPayloads.ModelTask(nextTaskId, nextItemId, next.dispatchNo()), now);
+                new GenerationPayloads.ModelTask(nextTaskId, nextItemId, next.dispatchNo(),
+                        taskOptions(generation)), now);
+    }
+
+    private static io.github.iy88.project2.qa.QaGenerationOptions.Frozen taskOptions(
+            QaGenerationEntity generation) {
+        return generation.generationOptions().frozen();
     }
 }

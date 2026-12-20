@@ -46,6 +46,10 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
     private static final int MAX_PIXELS = 2_621_440;
     public static final int IMAGE_TOKEN_BOUND = MAX_PIXELS / (32 * 32) + 2;
     private static final String PROVIDER_NAME = "dashscope";
+    /** Clear delimiter injected only when the transport must merge consecutive user messages. */
+    public static final String USER_MESSAGE_BOUNDARY = "\n\n[user message]\n\n";
+    private static final ProviderCapabilities CAPABILITIES = new ProviderCapabilities(
+            Set.of(VERIFIED_VISION_MODEL), Set.of(VERIFIED_VISION_MODEL));
     private static final String OPERATION_GENERATION = "GENERATION";
     private static final String OPERATION_RERANK = "RERANK";
     private static final int MIN_TIMEOUT_MILLIS = 1;
@@ -85,10 +89,18 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
     }
 
     @Override
+    public ProviderCapabilities capabilities() {
+        return CAPABILITIES;
+    }
+
+    @Override
     public GenerationResult stream(GenerationRequest request, Consumer<GenerationDelta> onDelta) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(onDelta, "onDelta");
-        var param = generationParam(request);
+        long startedNanos = System.nanoTime();
+        GenerationOptions requestedOptions = request.options();
+        GenerationOptions appliedOptions = appliedOptions(request.model(), requestedOptions);
+        var param = generationParam(request, appliedOptions);
         var stream = new StreamResult(onDelta);
         try {
             Flowable<MultiModalConversationResult> events = conversation.streamCall(param);
@@ -126,13 +138,16 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
         if (stream.finishReason() == null) {
             throw invalidResponse(OPERATION_GENERATION, stream.requestId(), stream.usage(), null);
         }
+        CallMetadata metadata = new CallMetadata(PROVIDER_NAME, request.model(), requestedOptions,
+                appliedOptions, elapsedMillis(startedNanos));
         return new GenerationResult(stream.requestId(), stream.finishReason(), stream.usage(),
-                stream.text(), stream.reasoning());
+                stream.text(), "", metadata);
     }
 
     @Override
     public RerankResult rerank(RerankRequest request) {
         Objects.requireNonNull(request, "request");
+        long startedNanos = System.nanoTime();
         var param = rerankParam(request);
         TextReRankResult result;
         try {
@@ -160,32 +175,51 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
         }
         List<RerankItem> items = rerankItems(result.getOutput(), request.documents().size(),
                 requestId, usage);
-        return new RerankResult(requestId, items, usage);
+        return new RerankResult(requestId, items, usage,
+                new RerankMetadata(request.model(), request.topN(), elapsedMillis(startedNanos)));
     }
 
-    private MultiModalConversationParam generationParam(GenerationRequest request) {
+    private static GenerationOptions appliedOptions(String model, GenerationOptions requested) {
+        boolean enableSupported = CAPABILITIES.supportsEnableThinking(model);
+        boolean budgetSupported = CAPABILITIES.supportsThinkingBudget(model);
+        Boolean enable = enableSupported ? requested.enableThinking() : null;
+        Integer budget = budgetSupported ? requested.thinkingBudgetTokens() : null;
+        if (budget != null && !Boolean.TRUE.equals(enable)) {
+            budget = null;
+        }
+        return new GenerationOptions(requested.maxOutputTokens(), requested.temperature(),
+                requested.topP(), new ThinkingOptions(enable, budget));
+    }
+
+    private MultiModalConversationParam generationParam(GenerationRequest request,
+            GenerationOptions appliedOptions) {
         var param = MultiModalConversationParam.builder()
                 .apiKey(apiKey)
                 .model(request.model())
                 .incrementalOutput(true)
-                .maxTokens(request.maxOutputTokens())
+                .maxTokens(appliedOptions.maxOutputTokens())
                 .messages(messages(request.messages(), request.model()))
                 .build();
-        if (request.temperature() != null) {
-            param.setTemperature(request.temperature().floatValue());
+        if (appliedOptions.temperature() != null) {
+            param.setTemperature(appliedOptions.temperature().floatValue());
         }
-        if (request.topP() != null) {
-            param.setTopP(request.topP());
+        if (appliedOptions.topP() != null) {
+            param.setTopP(appliedOptions.topP());
         }
-        if (request.enableThinking() != null) {
-            param.setEnableThinking(request.enableThinking());
+        if (appliedOptions.enableThinking() != null) {
+            param.setEnableThinking(appliedOptions.enableThinking());
+        }
+        if (appliedOptions.thinkingBudgetTokens() != null) {
+            param.setThinkingBudget(appliedOptions.thinkingBudgetTokens());
         }
         return param;
     }
 
     private static List<MultiModalMessage> messages(List<Message> messages, String model) {
-        List<MultiModalMessage> result = new ArrayList<>(messages.size());
-        for (Message message : messages) {
+        List<Message> normalized = VERIFIED_VISION_MODEL.equals(model)
+                ? messages : mergeConsecutiveUserMessages(messages);
+        List<MultiModalMessage> result = new ArrayList<>(normalized.size());
+        for (Message message : normalized) {
             List<Map<String, Object>> content = new ArrayList<>();
             for (Image image : message.images()) {
                 Map<String, Object> part = new LinkedHashMap<>();
@@ -204,6 +238,23 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
                     .content(content).build());
         }
         return result;
+    }
+
+    static List<Message> mergeConsecutiveUserMessages(List<Message> messages) {
+        List<Message> merged = new ArrayList<>(messages.size());
+        for (Message message : messages) {
+            if (message.role() == Role.USER && !merged.isEmpty()
+                    && merged.getLast().role() == Role.USER) {
+                Message previous = merged.removeLast();
+                List<Image> images = new ArrayList<>(previous.images());
+                images.addAll(message.images());
+                merged.add(new Message(Role.USER,
+                        previous.text() + USER_MESSAGE_BOUNDARY + message.text(), images));
+            } else {
+                merged.add(message);
+            }
+        }
+        return merged;
     }
 
     private static String dataUri(Image image) {
@@ -397,6 +448,10 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
         return value == null || value.isBlank() ? null : value;
     }
 
+    private static long elapsedMillis(long startedNanos) {
+        return Math.max(0L, Duration.ofNanos(System.nanoTime() - startedNanos).toMillis());
+    }
+
     private static void validateEndpoint(String endpoint) {
         URI uri;
         try {
@@ -418,7 +473,6 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
     private static final class StreamResult {
         private final Consumer<GenerationDelta> onDelta;
         private final StringBuilder text = new StringBuilder();
-        private final StringBuilder reasoning = new StringBuilder();
         private String requestId;
         private String finishReason;
         private Long inputTokens;
@@ -464,11 +518,6 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
             }
             MultiModalMessage message = choice.getMessage();
             if (message != null) {
-                String reasoningPart = message.getReasoningContent();
-                if (reasoningPart != null && !reasoningPart.isEmpty()) {
-                    reasoning.append(reasoningPart);
-                    emit(DeltaKind.REASONING_SUMMARY, reasoningPart);
-                }
                 if (message.getContent() != null) {
                     for (Map<String, Object> part : message.getContent()) {
                         if (part == null) {
@@ -552,10 +601,6 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
 
         private String text() {
             return text.toString();
-        }
-
-        private String reasoning() {
-            return reasoning.toString();
         }
     }
 

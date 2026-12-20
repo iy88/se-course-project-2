@@ -1,5 +1,5 @@
 {
-  "version": "I03-design-v1",
+  "version": "I03-design-v2",
   "synthetic": true,
   "ids": {
     "session": "10000000-0000-4000-8000-000000000001",
@@ -38,6 +38,153 @@
       "expect": {
         "status": 409,
         "code": "REQUEST_ID_REUSED"
+      }
+    },
+    {
+      "id": "QA-OPTIONS-ASK",
+      "owner": "01/03",
+      "request": {
+        "requestId": "40000000-0000-4000-8000-000000000001",
+        "operation": "ASK",
+        "text": "解释低通滤波",
+        "base": {
+          "tailAnswerVersionId": "30000000-0000-4000-8000-000000000001",
+          "historyRevision": "2"
+        },
+        "options": {
+          "queryRewriteEnabled": true,
+          "thinkingLevel": "OFF"
+        }
+      },
+      "expect": {
+        "status": 202,
+        "version": "qa-generation-options-v1",
+        "requested": {
+          "queryRewriteEnabled": true,
+          "thinkingLevel": "OFF"
+        },
+        "effective": {
+          "queryRewriteEnabled": true,
+          "thinkingLevel": "OFF"
+        },
+        "freshRequestOnly": true
+      }
+    },
+    {
+      "id": "QA-OPTIONS-DEFAULT",
+      "owner": "01/03",
+      "request": {
+        "requestId": "40000000-0000-4000-8000-000000000001",
+        "operation": "ASK",
+        "text": "解释低通滤波",
+        "base": {
+          "tailAnswerVersionId": null,
+          "historyRevision": "0"
+        },
+        "options": {
+          "queryRewriteEnabled": false
+        }
+      },
+      "expect": {
+        "status": 202,
+        "version": "qa-generation-options-v1",
+        "requested": {
+          "queryRewriteEnabled": false,
+          "thinkingLevel": null
+        },
+        "effective": {
+          "queryRewriteEnabled": false,
+          "thinkingLevel": "PROVIDER_DEFAULT"
+        },
+        "legacyRequestWithoutOptionsSameDefaults": true
+      }
+    },
+    {
+      "id": "QA-OPTIONS-CONFLICT",
+      "owner": "01/03",
+      "expect": {
+        "status": 409,
+        "code": "REQUEST_ID_REUSED",
+        "sameBasePayloadDifferentOptions": true
+      }
+    },
+    {
+      "id": "QA-OPTIONS-MUTATIONS",
+      "owner": "01/03",
+      "requests": [
+        {
+          "requestId": "40000000-0000-4000-8000-000000000001",
+          "operation": "ASK",
+          "text": "解释低通滤波",
+          "base": {
+            "tailAnswerVersionId": null,
+            "historyRevision": "0"
+          },
+          "options": {
+            "queryRewriteEnabled": false,
+            "thinkingLevel": "OFF"
+          }
+        },
+        {
+          "requestId": "40000000-0000-4000-8000-000000000002",
+          "operation": "EDIT",
+          "targetMessageId": "20000000-0000-4000-8000-000000000001",
+          "text": "修改问题",
+          "attachmentIds": [],
+          "options": {
+            "queryRewriteEnabled": true,
+            "thinkingLevel": "OFF"
+          }
+        },
+        {
+          "requestId": "40000000-0000-4000-8000-000000000003",
+          "operation": "REGENERATE",
+          "targetMessageId": "30000000-0000-4000-8000-000000000001",
+          "options": {
+            "queryRewriteEnabled": true
+          }
+        }
+      ],
+      "expect": {
+        "allMutationsFreezeNewOptions": true,
+        "previousAnswerOptionsUnchanged": true
+      }
+    },
+    {
+      "id": "QA-OPTIONS-UNSUPPORTED",
+      "owner": "01/03",
+      "expect": {
+        "status": 422,
+        "code": "QA_MODEL_OPTION_UNSUPPORTED",
+        "field": "options.thinkingLevel",
+        "supportedThinkingLevels": ["OFF"]
+      }
+    },
+    {
+      "id": "QA-OPTIONS-HISTORY",
+      "owner": "01/03",
+      "generationOptions": {
+        "requested": {
+          "queryRewriteEnabled": true,
+          "thinkingLevel": null
+        },
+        "effective": {
+          "queryRewriteEnabled": true,
+          "thinkingLevel": "PROVIDER_DEFAULT"
+        },
+        "version": "qa-generation-options-v1"
+      },
+      "generationOptionsCapabilities": {
+        "queryRewriteEnabledSupported": true,
+        "queryRewriteEnabledDefault": false,
+        "supportedThinkingLevels": ["OFF"],
+        "defaultThinkingLevel": "PROVIDER_DEFAULT",
+        "optionsVersion": "qa-generation-options-v1"
+      },
+      "expect": {
+        "oldApiWithoutOptionsReadable": true,
+        "newRequestWithoutOptionsUsesDefaults": true,
+        "oldVersionKeepsFrozenOptionsAfterRegenerate": true
       }
     },
     {

@@ -109,7 +109,7 @@ class QaGenerationWorkTest {
                 "validateOwnerPath", "validateDeps", "embed", "stage:RETRIEVAL", "search",
                 "stage:RERANK", "lockSources", "lockSession", "validateDeps", "provider:rerank",
                 "stage:PREPARE", "stage:GENERATE", "lockSources", "lockSession", "validateDeps",
-                "stream:sources", "provider:stream", "stream:delta:Hel", "stream:delta:lo");
+                "stream:sources", "provider:stream", "stream:delta:Hello");
         assertThat(search.revalidations).hasSize(2);
         assertThat(search.revalidations.getLast().scope()).isEqualTo(EvidenceSearchPort.Scope.all());
         assertThat(search.revalidations.getLast().evidence()).hasSize(1);
@@ -137,7 +137,7 @@ class QaGenerationWorkTest {
         assertThat(calls.get(1).deadline()).isEqualTo(NOW.plusSeconds(60));
         assertThat(calls.get(1).answerVersionId()).isEqualTo(answerId);
 
-        assertThat(streamed).hasSize(3);
+        assertThat(streamed).hasSize(2);
         StreamCredentialsAndEvent sources = streamed.get(0);
         assertThat(sources.eventType()).isEqualTo(StreamEvents.SOURCES);
         assertThat(sources.credentials().batchNo()).isEqualTo(1);
@@ -153,24 +153,19 @@ class QaGenerationWorkTest {
         assertThat(sourcesPayload.sourceSummaries().getFirst().locators()).hasSize(1);
 
         StreamCredentialsAndEvent firstDelta = streamed.get(1);
-        StreamCredentialsAndEvent secondDelta = streamed.get(2);
         assertThat(firstDelta.eventType()).isEqualTo(StreamEvents.DELTA);
         assertThat(firstDelta.credentials().batchNo()).isEqualTo(2);
-        assertThat(firstDelta.credentials().payloadHash())
-                .isNotEqualTo(secondDelta.credentials().payloadHash());
-        StreamEvents.Delta delta1 = (StreamEvents.Delta) firstDelta.payload();
-        StreamEvents.Delta delta2 = (StreamEvents.Delta) secondDelta.payload();
-        assertThat(delta1.markdownAppend()).isEqualTo("Hel");
-        assertThat(delta2.markdownAppend()).isEqualTo("lo");
-        assertThat(delta1.kind()).isEqualTo(QaPorts.PartKind.MATERIAL.name());
-        assertThat(delta1.partId()).isEqualTo(delta2.partId());
-        assertThat(delta1.partId()).isNotNull();
+        StreamEvents.Delta delta = (StreamEvents.Delta) firstDelta.payload();
+        assertThat(delta.markdownAppend()).isEqualTo("Hello");
+        assertThat(delta.kind()).isEqualTo(QaPorts.PartKind.GENERAL.name());
+        assertThat(delta.citationIds()).isEmpty();
+        assertThat(delta.partId()).isNotNull();
         assertThat(receipts).hasSize(1);
         ModelCompletionReceipt receipt = receipts.getFirst();
         assertThat(receipt.generationId()).isEqualTo(generation.id());
         assertThat(receipt.attemptId()).isEqualTo(generation.streamAttemptId());
         assertThat(receipt.producerExecutionEpoch()).isEqualTo(1L);
-        assertThat(receipt.finalBatchNo()).isEqualTo(3L);
+        assertThat(receipt.finalBatchNo()).isEqualTo(2L);
         assertThat(receipt.taskId()).isNotNull();
     }
 

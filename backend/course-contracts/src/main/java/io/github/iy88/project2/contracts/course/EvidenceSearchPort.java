@@ -137,6 +137,71 @@ public interface EvidenceSearchPort {
     /** Returns verified evidence for a query; failures throw {@link Unavailable} instead of empty. */
     List<Evidence> search(Query query);
 
+    /** Retrieval channel that produced one ranked hit; legacy ports keep a merged list. */
+    enum Channel { BM25, KNN, LEGACY }
+
+    record ChannelHit(Evidence evidence, int rank) {
+        public ChannelHit {
+            if (evidence == null) {
+                throw new IllegalArgumentException("A channel hit requires evidence");
+            }
+            if (rank < 1) {
+                throw new IllegalArgumentException("A channel hit rank starts at one");
+            }
+        }
+    }
+
+    record RankedChannel(Channel channel, List<ChannelHit> hits) {
+        public RankedChannel {
+            if (channel == null) {
+                throw new IllegalArgumentException("A ranked channel requires its channel");
+            }
+            hits = hits == null ? List.of() : List.copyOf(hits);
+        }
+    }
+
+    record ChannelResults(List<RankedChannel> channels) {
+        public ChannelResults {
+            channels = channels == null ? List.of() : List.copyOf(channels);
+        }
+    }
+
+    /** Active retrieval embedding binding used to validate optional historical vectors. */
+    record EmbeddingTarget(String model, int dimensions, String indexGeneration) {
+        public EmbeddingTarget {
+            if (model == null || model.isBlank() || dimensions < 1
+                    || indexGeneration == null || indexGeneration.isBlank()) {
+                throw new IllegalArgumentException("An embedding target requires model, dimensions and generation");
+            }
+        }
+    }
+
+    /**
+     * Returns separate BM25 and kNN ranked lists; legacy implementations keep one merged list.
+     * Failures throw {@link Unavailable} instead of returning an empty result.
+     */
+    default ChannelResults searchByChannel(Query query) {
+        List<Evidence> results = search(query);
+        if (results == null) {
+            throw new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE", "Evidence search returned no result");
+        }
+        java.util.List<ChannelHit> hits = new java.util.ArrayList<>(results.size());
+        int rank = 0;
+        for (Evidence evidence : results) {
+            if (evidence == null) {
+                throw new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE",
+                        "Evidence search returned an empty candidate");
+            }
+            hits.add(new ChannelHit(evidence, ++rank));
+        }
+        return new ChannelResults(List.of(new RankedChannel(Channel.LEGACY, hits)));
+    }
+
+    /** Returns the current active index embedding binding, or null when the port cannot expose it. */
+    default EmbeddingTarget activeEmbeddingTarget() {
+        return null;
+    }
+
     /**
      * Restores exact evidence from the authoritative PostgreSQL snapshot without searching
      * Elasticsearch again. Empty references restore to empty; non-empty references fail closed

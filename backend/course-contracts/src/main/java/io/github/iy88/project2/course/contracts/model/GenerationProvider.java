@@ -1,7 +1,9 @@
 package io.github.iy88.project2.course.contracts.model;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -25,6 +27,14 @@ public interface GenerationProvider {
     /** Sends one rerank request and returns provider-ordered relevance scores. */
     RerankResult rerank(RerankRequest request);
 
+    /**
+     * Capabilities verified for this transport. Transports must not send options that are not
+     * declared here; callers keep the requested and applied options separate.
+     */
+    default ProviderCapabilities capabilities() {
+        return ProviderCapabilities.none();
+    }
+
     enum Role {
         SYSTEM,
         USER,
@@ -34,6 +44,128 @@ public interface GenerationProvider {
     enum DeltaKind {
         TEXT,
         REASONING_SUMMARY
+    }
+
+    /** Explicit thinking request. A budget requires thinking to be enabled. */
+    record ThinkingOptions(Boolean enableThinking, Integer thinkingBudgetTokens) {
+        public static final ThinkingOptions NONE = new ThinkingOptions(null, null);
+
+        public ThinkingOptions {
+            if (thinkingBudgetTokens != null) {
+                if (thinkingBudgetTokens < 1) {
+                    throw new IllegalArgumentException("thinkingBudgetTokens must be positive");
+                }
+                if (!Boolean.TRUE.equals(enableThinking)) {
+                    throw new IllegalArgumentException(
+                            "thinkingBudgetTokens requires enableThinking to be true");
+                }
+            }
+        }
+
+        public boolean requestsThinking() {
+            return Boolean.TRUE.equals(enableThinking);
+        }
+
+        public boolean hasThinkingBudget() {
+            return thinkingBudgetTokens != null;
+        }
+    }
+
+    /**
+     * Immutable outbound options frozen before authorization. Optional values stay null when the
+     * caller does not request an override.
+     */
+    record GenerationOptions(int maxOutputTokens, Double temperature, Double topP,
+            ThinkingOptions thinking) {
+        public GenerationOptions {
+            if (maxOutputTokens < 1) {
+                throw new IllegalArgumentException("maxOutputTokens must be positive");
+            }
+            if (temperature != null && (temperature < 0 || temperature > 2)) {
+                throw new IllegalArgumentException("temperature must be within 0-2");
+            }
+            if (topP != null && (topP <= 0 || topP > 1)) {
+                throw new IllegalArgumentException("topP must be within (0, 1]");
+            }
+            thinking = thinking == null ? ThinkingOptions.NONE : thinking;
+        }
+
+        public static GenerationOptions of(int maxOutputTokens) {
+            return new GenerationOptions(maxOutputTokens, null, null, ThinkingOptions.NONE);
+        }
+
+        public Boolean enableThinking() {
+            return thinking.enableThinking();
+        }
+
+        public Integer thinkingBudgetTokens() {
+            return thinking.thinkingBudgetTokens();
+        }
+    }
+
+    /** Verified transport capabilities; absent sets mean the option must not be sent. */
+    record ProviderCapabilities(Set<String> verifiedEnableThinkingModels,
+            Set<String> verifiedThinkingBudgetModels) {
+        public ProviderCapabilities {
+            verifiedEnableThinkingModels = verifiedEnableThinkingModels == null ? Set.of()
+                    : Set.copyOf(verifiedEnableThinkingModels);
+            verifiedThinkingBudgetModels = verifiedThinkingBudgetModels == null ? Set.of()
+                    : Set.copyOf(verifiedThinkingBudgetModels);
+            if (!verifiedEnableThinkingModels.containsAll(verifiedThinkingBudgetModels)) {
+                throw new IllegalArgumentException(
+                        "Thinking budget models must also support enable_thinking");
+            }
+        }
+
+        public static ProviderCapabilities none() {
+            return new ProviderCapabilities(Set.of(), Set.of());
+        }
+
+        public boolean supportsEnableThinking(String model) {
+            return model != null && verifiedEnableThinkingModels.contains(model);
+        }
+
+        public boolean supportsThinkingBudget(String model) {
+            return model != null && verifiedThinkingBudgetModels.contains(model);
+        }
+    }
+
+    /** Immutable invocation metadata kept separate from usage and from prompt content. */
+    record CallMetadata(String provider, String model, GenerationOptions requestedOptions,
+            GenerationOptions appliedOptions, long elapsedMillis) {
+        public CallMetadata {
+            if (provider == null || provider.isBlank()) {
+                throw new IllegalArgumentException("A provider identifier is required");
+            }
+            if (model == null || model.isBlank()) {
+                throw new IllegalArgumentException("A model identifier is required");
+            }
+            if (requestedOptions == null) {
+                throw new IllegalArgumentException("Requested options are required");
+            }
+            appliedOptions = appliedOptions == null ? requestedOptions : appliedOptions;
+            if (elapsedMillis < 0) {
+                throw new IllegalArgumentException("elapsedMillis must not be negative");
+            }
+        }
+
+        public CallMetadata(String provider, String model, GenerationOptions requestedOptions,
+                GenerationOptions appliedOptions, Duration elapsed) {
+            this(provider, model, requestedOptions, appliedOptions,
+                    elapsed == null ? 0L : elapsed.toMillis());
+        }
+    }
+
+    /** Rerank invocation metadata; usage stays in the separate {@code usage} field. */
+    record RerankMetadata(String model, Integer topN, long elapsedMillis) {
+        public RerankMetadata {
+            if (model == null || model.isBlank()) {
+                throw new IllegalArgumentException("A rerank model is required");
+            }
+            if (elapsedMillis < 0) {
+                throw new IllegalArgumentException("elapsedMillis must not be negative");
+            }
+        }
     }
 
     /** Inline image bytes. Providers must not require or expose object keys or signed URLs. */
@@ -107,8 +239,7 @@ public interface GenerationProvider {
      * One generation request. {@code maxOutputTokens} is always sent to the provider. Images are
      * inline bytes only; callers must not pass stored object keys or signed URLs.
      */
-    record GenerationRequest(List<Message> messages, String model, int maxOutputTokens,
-            Double temperature, Double topP, Boolean enableThinking) {
+    record GenerationRequest(List<Message> messages, String model, GenerationOptions options) {
         public GenerationRequest {
             if (messages == null || messages.isEmpty()) {
                 throw new IllegalArgumentException("A generation request requires messages");
@@ -122,19 +253,46 @@ public interface GenerationProvider {
             if (model == null || model.isBlank()) {
                 throw new IllegalArgumentException("A generation model is required");
             }
-            if (maxOutputTokens < 1) {
-                throw new IllegalArgumentException("maxOutputTokens must be positive");
-            }
-            if (temperature != null && (temperature < 0 || temperature > 2)) {
-                throw new IllegalArgumentException("temperature must be within 0-2");
-            }
-            if (topP != null && (topP <= 0 || topP > 1)) {
-                throw new IllegalArgumentException("topP must be within (0, 1]");
+            if (options == null) {
+                throw new IllegalArgumentException("Explicit generation options are required");
             }
         }
 
         public GenerationRequest(List<Message> messages, String model, int maxOutputTokens) {
-            this(messages, model, maxOutputTokens, null, null, null);
+            this(messages, model, GenerationOptions.of(maxOutputTokens));
+        }
+
+        public GenerationRequest(List<Message> messages, String model, int maxOutputTokens,
+                Double temperature, Double topP, Boolean enableThinking) {
+            this(messages, model, new GenerationOptions(maxOutputTokens, temperature, topP,
+                    new ThinkingOptions(enableThinking, null)));
+        }
+
+        public GenerationRequest(List<Message> messages, String model, int maxOutputTokens,
+                Double temperature, Double topP, Boolean enableThinking,
+                Integer thinkingBudgetTokens) {
+            this(messages, model, new GenerationOptions(maxOutputTokens, temperature, topP,
+                    new ThinkingOptions(enableThinking, thinkingBudgetTokens)));
+        }
+
+        public int maxOutputTokens() {
+            return options.maxOutputTokens();
+        }
+
+        public Double temperature() {
+            return options.temperature();
+        }
+
+        public Double topP() {
+            return options.topP();
+        }
+
+        public Boolean enableThinking() {
+            return options.enableThinking();
+        }
+
+        public Integer thinkingBudgetTokens() {
+            return options.thinkingBudgetTokens();
         }
     }
 
@@ -192,7 +350,7 @@ public interface GenerationProvider {
     }
 
     record GenerationResult(String providerRequestId, String finishReason, Usage usage, String text,
-            String reasoningSummary) {
+            String reasoningSummary, CallMetadata metadata) {
         public GenerationResult {
             if (finishReason == null || finishReason.isBlank()) {
                 throw new IllegalArgumentException("A finish reason is required");
@@ -200,6 +358,16 @@ public interface GenerationProvider {
             usage = usage == null ? Usage.EMPTY : usage;
             text = text == null ? "" : text;
             reasoningSummary = reasoningSummary == null ? "" : reasoningSummary;
+        }
+
+        public GenerationResult(String providerRequestId, String finishReason, Usage usage,
+                String text, String reasoningSummary) {
+            this(providerRequestId, finishReason, usage, text, reasoningSummary, null);
+        }
+
+        public GenerationResult(String providerRequestId, String finishReason, Usage usage,
+                String text) {
+            this(providerRequestId, finishReason, usage, text, "", null);
         }
     }
 
@@ -244,7 +412,8 @@ public interface GenerationProvider {
         }
     }
 
-    record RerankResult(String providerRequestId, List<RerankItem> items, Usage usage) {
+    record RerankResult(String providerRequestId, List<RerankItem> items, Usage usage,
+            RerankMetadata metadata) {
         public RerankResult {
             if (items == null) {
                 items = List.of();
@@ -257,6 +426,10 @@ public interface GenerationProvider {
                 items = List.copyOf(items);
             }
             usage = usage == null ? Usage.EMPTY : usage;
+        }
+
+        public RerankResult(String providerRequestId, List<RerankItem> items, Usage usage) {
+            this(providerRequestId, items, usage, null);
         }
     }
 

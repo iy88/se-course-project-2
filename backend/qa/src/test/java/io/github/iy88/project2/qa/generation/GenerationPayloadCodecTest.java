@@ -3,6 +3,7 @@ package io.github.iy88.project2.qa.generation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -52,6 +53,31 @@ class GenerationPayloadCodecTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new GenerationPayloads.ModelCompleted(
                 taskId, businessRef, "FAILED", " "))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void roundTripsFrozenOptionsAndKeepsLegacyMessagesReadable() {
+        UUID taskId = UUID.randomUUID();
+        UUID itemId = UUID.randomUUID();
+        QaGenerationOptions.Frozen frozen = QaGenerationOptions.resolve(
+                new QaGenerationOptions.Request(true, QaGenerationOptions.ThinkingLevel.OFF),
+                QaGenerationOptions.Policy.dashScopeVerified()).frozen();
+        GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(taskId, itemId, 2, frozen);
+
+        assertThat(codec.decodeModelTask(codec.encodeModelTask(task))).isEqualTo(task);
+
+        String legacyTask = "{\"taskId\":\"" + taskId + "\",\"itemId\":\"" + itemId
+                + "\",\"dispatchNo\":1}";
+        assertThat(codec.decodeModelTask(legacyTask).options()).isNull();
+        String legacyGeneration = "{\"generationId\":\"" + UUID.randomUUID()
+                + "\",\"stageRevision\":0,\"dispatchNo\":1}";
+        assertThat(codec.decodeTask(legacyGeneration).options()).isNull();
+
+        GenerationPayloads.GenerationTask withOptions = new GenerationPayloads.GenerationTask(
+                UUID.randomUUID(), 1, 2, frozen);
+        assertThat(codec.decodeTask(codec.encodeTask(withOptions))).isEqualTo(withOptions);
+        assertThatThrownBy(() -> new QaGenerationOptions.Frozen(true, "LOW", " ", frozen.fingerprint()))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

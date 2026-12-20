@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.generation;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -16,6 +17,8 @@ public interface QaGenerationRepository extends JpaRepository<QaGenerationEntity
     Optional<QaGenerationEntity> findBySessionIdAndRequestId(UUID sessionId, UUID requestId);
 
     Optional<QaGenerationEntity> findByAnswerVersionId(UUID answerVersionId);
+
+    List<QaGenerationEntity> findByAnswerVersionIdIn(Collection<UUID> answerVersionIds);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select g from QaGenerationEntity g where g.id = :id and g.sessionId = :sessionId")

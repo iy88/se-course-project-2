@@ -4,6 +4,7 @@ import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationIntake;
 import io.github.iy88.project2.qa.generation.GenerationStreamPort;
@@ -46,6 +47,13 @@ public class QaGenerationConfiguration {
     }
 
     @Bean
+    GenerationIntake generationIntake(QaGenerationRepository generations,
+            QaGenerationContextRepository contexts, GenerationOutbox outbox,
+            ObjectProvider<QaGenerationOptions.Policy> optionsPolicies) {
+        return new GenerationIntake(generations, contexts, outbox, Clock.systemUTC(),
+                optionsPolicies.getIfAvailable(QaGenerationOptions.Policy::providerDefaultOnly));
+    }
+
     GenerationIntake generationIntake(QaGenerationRepository generations,
             QaGenerationContextRepository contexts, GenerationOutbox outbox) {
         return new GenerationIntake(generations, contexts, outbox, Clock.systemUTC());

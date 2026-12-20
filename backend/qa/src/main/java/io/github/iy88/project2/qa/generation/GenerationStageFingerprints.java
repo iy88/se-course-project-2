@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.generation;
 
 import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.QaPorts;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -18,6 +19,34 @@ public final class GenerationStageFingerprints {
         Objects.requireNonNull(actorId, "actorId");
         Objects.requireNonNull(answerVersionId, "answerVersionId");
         return digest("embedding\n" + lengthPrefixed(question) + "\n" + actorId + "\n" + answerVersionId);
+    }
+
+    public static String embedding(String question, UUID actorId, UUID answerVersionId,
+            String planFingerprint, List<String> queries, String targetProfile) {
+        Objects.requireNonNull(actorId, "actorId");
+        Objects.requireNonNull(answerVersionId, "answerVersionId");
+        Objects.requireNonNull(planFingerprint, "planFingerprint");
+        StringBuilder value = new StringBuilder("embedding-v2\n").append(lengthPrefixed(question))
+                .append('\n').append(actorId).append('\n').append(answerVersionId).append('\n')
+                .append(lengthPrefixed(planFingerprint)).append('\n')
+                .append(lengthPrefixed(targetProfile));
+        for (String query : queries == null ? List.<String>of() : queries) {
+            value.append('\n').append(lengthPrefixed(query));
+        }
+        return digest(value.toString());
+    }
+
+    public static String plan(UUID generationId, String question, long historyRevision,
+            List<QaPorts.MessageRef> orderedRefs, String profile) {
+        Objects.requireNonNull(generationId, "generationId");
+        StringBuilder value = new StringBuilder("plan\n").append(generationId).append('\n')
+                .append(lengthPrefixed(question)).append('\n').append(historyRevision).append('\n')
+                .append(lengthPrefixed(profile));
+        for (QaPorts.MessageRef ref : orderedRefs == null ? List.<QaPorts.MessageRef>of() : orderedRefs) {
+            value.append('\n').append(lengthPrefixed(ref.role())).append('\n')
+                    .append(lengthPrefixed(ref.versionId() == null ? "" : ref.versionId().toString()));
+        }
+        return digest(value.toString());
     }
 
     public static String rerank(String question, String embeddingFingerprint,

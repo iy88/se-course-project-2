@@ -1,11 +1,13 @@
 package io.github.iy88.project2.qa.stream;
 
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaViews;
 
 import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,13 +36,26 @@ public final class JpaStreamWriter implements StreamWriter {
     public WriteResult sources(StreamBatchCredentials credentials, StreamEvents.Sources sources) {
         Objects.requireNonNull(sources, "sources is required");
         requireAnswer(credentials, sources.answerVersionId());
-        return writeContent(credentials, StreamEvents.SOURCES, sources, null);
+        return writeContent(credentials, StreamEvents.SOURCES, sources, null, List.of());
     }
 
     @Override
     public WriteResult delta(StreamBatchCredentials credentials, StreamEvents.Delta delta) {
+        return delta(credentials, delta, List.of());
+    }
+
+    @Override
+    public WriteResult delta(StreamBatchCredentials credentials, StreamEvents.Delta delta,
+            List<QaViews.CitationView> citations) {
         Objects.requireNonNull(delta, "delta is required");
         requireAnswer(credentials, delta.answerVersionId());
+        List<QaViews.CitationView> cited = citations == null ? List.of() : List.copyOf(citations);
+        for (QaViews.CitationView citation : cited) {
+            if (citation == null || !delta.citationIds().contains(citation.citationId())) {
+                throw new StreamException(StreamException.Code.INVALID_REQUEST,
+                        "citation metadata must be declared by the delta");
+            }
+        }
         if (delta.partId() == null) {
             throw new StreamException(StreamException.Code.INVALID_REQUEST, "partId is required");
         }
@@ -52,11 +67,11 @@ public final class JpaStreamWriter implements StreamWriter {
             throw new StreamException(StreamException.Code.INVALID_REQUEST,
                     "markdownAppend is required");
         }
-        return writeContent(credentials, StreamEvents.DELTA, delta, delta);
+        return writeContent(credentials, StreamEvents.DELTA, delta, delta, cited);
     }
 
     private WriteResult writeContent(StreamBatchCredentials credentials, String eventType,
-            Object payload, StreamEvents.Delta delta) {
+            Object payload, StreamEvents.Delta delta, List<QaViews.CitationView> citations) {
         Objects.requireNonNull(credentials, "credentials are required");
         return transactions.execute(status -> {
             GenerationStreamCallback.GenerationStreamLock lock = lock(credentials, false);
@@ -81,6 +96,9 @@ public final class JpaStreamWriter implements StreamWriter {
             if (delta != null) {
                 batches.appendPartDelta(credentials.answerVersionId(), delta.partId(), delta.kind(),
                         delta.markdownAppend());
+                if (!citations.isEmpty()) {
+                    batches.persistCitations(credentials.answerVersionId(), citations);
+                }
                 batches.linkCitations(delta);
                 generation.appendDeltaInTx(credentials.answerVersionId(), delta);
             }

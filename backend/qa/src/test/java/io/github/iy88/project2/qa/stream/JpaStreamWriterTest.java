@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaViews;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -23,6 +24,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.mockito.Mockito;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.TransactionStatus;
@@ -148,6 +151,38 @@ class JpaStreamWriterTest {
                 .isInstanceOfSatisfying(StreamException.class,
                         failure -> assertThat(failure.code()).isEqualTo(StreamException.Code.TERMINAL_CONFLICT));
         verify(mutation, never()).completeInTx(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void persistsCitedMetadataBeforeLinkingAndPreservesCitationOrder() {
+        UUID citationOne = UUID.randomUUID();
+        UUID citationTwo = UUID.randomUUID();
+        var viewOne = new QaViews.CitationView(citationOne, answerId, UUID.randomUUID(),
+                UUID.randomUUID(), UUID.randomUUID(), "A", "a.pdf", null,
+                List.of(new QaViews.LocatorView("p=1", 0, 2)), "AVAILABLE");
+        var viewTwo = new QaViews.CitationView(citationTwo, answerId, UUID.randomUUID(),
+                UUID.randomUUID(), UUID.randomUUID(), "B", "b.pdf", null, List.of(), "AVAILABLE");
+        StreamEvents.Delta delta = new StreamEvents.Delta(answerId, partId, "MATERIAL", "正文",
+                List.of(citationTwo, citationOne));
+
+        var result = writer.delta(credentials(1, "hash-cited"), delta, List.of(viewOne, viewTwo));
+
+        assertThat(result).isEqualTo(new StreamWriter.WriteResult(1, 1, 1, false));
+        InOrder order = Mockito.inOrder(repository);
+        order.verify(repository).appendPartDelta(answerId, partId, "MATERIAL", "正文");
+        order.verify(repository).persistCitations(answerId, List.of(viewOne, viewTwo));
+        order.verify(repository).linkCitations(delta);
+        assertThat(generation.deltaCount).isOne();
+        assertThat(events.types).containsExactly(StreamEvents.DELTA);
+
+        writer.delta(credentials(2, "hash-legacy"), new StreamEvents.Delta(answerId, partId,
+                "MATERIAL", "更多", List.of()), null);
+        verify(repository, Mockito.times(1)).persistCitations(eq(answerId), any());
+        assertThatThrownBy(() -> writer.delta(credentials(3, "hash-forged"),
+                new StreamEvents.Delta(answerId, partId, "MATERIAL", "伪造",
+                        List.of(citationOne)), List.of(viewTwo)))
+                .isInstanceOfSatisfying(StreamException.class, failure -> assertThat(failure.code())
+                        .isEqualTo(StreamException.Code.INVALID_REQUEST));
     }
 
     private StreamBatchCredentials credentials(long batchNo, String hash) {

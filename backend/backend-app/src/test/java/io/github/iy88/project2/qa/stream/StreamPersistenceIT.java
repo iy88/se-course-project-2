@@ -11,6 +11,7 @@ import jakarta.persistence.EntityManager;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.flywaydb.core.Flyway;
@@ -47,7 +48,10 @@ class StreamPersistenceIT {
         var config = new Configuration()
                 .addAnnotatedClass(StreamEventEntity.class)
                 .addAnnotatedClass(StreamBatchEntity.class)
-                .addAnnotatedClass(AnswerPartEntity.class);
+                .addAnnotatedClass(AnswerPartEntity.class)
+                .addAnnotatedClass(CitationEntity.class)
+                .addAnnotatedClass(PartCitationEntity.class)
+                .addAnnotatedClass(AnswerBasisEntity.class);
         config.getProperties().put("hibernate.connection.datasource", source);
         sessionFactory = config.buildSessionFactory();
         entityManager = SharedEntityManagerCreator.createSharedEntityManager(sessionFactory);
@@ -126,23 +130,25 @@ class StreamPersistenceIT {
         var viewOne = new QaViews.CitationView(citationOne, answer, material, materialOne,
                 fileOne, "资料 A", "a.pdf", "课程", List.of(
                         new QaViews.LocatorView("p=1", 0, 4),
-                        new QaViews.LocatorView("p=2", null, null)), "AVAILABLE");
+                        new QaViews.LocatorView("p=2", null, null)), "AVAILABLE", 1);
         var viewTwo = new QaViews.CitationView(citationTwo, answer, material, materialTwo,
-                fileTwo, "资料 B", "b.pdf", null, List.of(), "AVAILABLE");
+                fileTwo, "资料 B", "b.pdf", null, List.of(), "AVAILABLE", 3);
         var viewThree = new QaViews.CitationView(citationThree, answer, material, materialOne,
                 fileOne, "资料 A2", "a2.pdf", "课程",
-                List.of(new QaViews.LocatorView("p=3", null, 9)), "AVAILABLE");
+                List.of(new QaViews.LocatorView("p=3", null, 9)), "AVAILABLE", 5);
         transactions.executeWithoutResult(status -> {
             repository.persistSources(new StreamEvents.Sources(answer, false, List.of(),
                     List.of(), List.of(viewOne, viewTwo)));
             repository.persistSources(new StreamEvents.Sources(answer, true, List.of(),
                     List.of(), List.of(viewThree)));
+            repository.persistCitations(answer, List.of(viewOne, viewTwo, viewThree));
+            repository.persistCitations(answer, List.of(viewOne));
             repository.appendPartDelta(answer, partOne, "GENERAL", "First ");
             repository.appendPartDelta(answer, partOne, "GENERAL", "second");
             repository.appendPartDelta(answer, partTwo, "MATERIAL", "Evidence");
             repository.appendPartDelta(otherAnswer, otherPart, "NOTICE", "Other");
             var deltaOne = new StreamEvents.Delta(answer, partOne, "GENERAL", "",
-                    List.of(citationOne, citationTwo));
+                    List.of(citationTwo, citationOne));
             repository.linkCitations(deltaOne);
             repository.linkCitations(deltaOne);
             var deltaTwo = new StreamEvents.Delta(answer, partTwo, "MATERIAL", "",
@@ -180,18 +186,31 @@ class StreamPersistenceIT {
                     + " JOIN public.qa_answer_part p ON p.id = pc.part_id"
                     + " WHERE p.answer_version_id = ?", answer)).isEqualTo(3L);
         });
+        transactions.executeWithoutResult(status -> repository.persistSources(
+                new StreamEvents.Sources(answer, false, List.of(), List.of(), List.of(viewOne))));
+        assertThat(count("SELECT COUNT(*) FROM public.qa_answer_basis"
+                + " WHERE answer_version_id = ?", answer)).isEqualTo(2L);
 
         var expectedOne = new QaPorts.CitationRecord(citationOne, answer, material, materialOne,
                 fileOne, "资料 A", "a.pdf", "课程", List.of(
                         new QaPorts.Locator("p=1", 0, 4),
-                        new QaPorts.Locator("p=2", null, null)), null);
+                        new QaPorts.Locator("p=2", null, null)), null, 1);
         var expectedTwo = new QaPorts.CitationRecord(citationTwo, answer, material, materialTwo,
-                fileTwo, "资料 B", "b.pdf", null, List.of(), null);
+                fileTwo, "资料 B", "b.pdf", null, List.of(), null, 3);
         var expectedThree = new QaPorts.CitationRecord(citationThree, answer, material,
                 materialOne, fileOne, "资料 A2", "a2.pdf", "课程",
-                List.of(new QaPorts.Locator("p=3", null, 9)), null);
+                List.of(), null, 5);
         verifyContent(answer, otherAnswer, partOne, partTwo, otherPart, citationOne, citationTwo,
                 expectedOne, expectedTwo, expectedThree);
+        UUID sourcesOnly = UUID.randomUUID();
+        var uncitedSource = new QaViews.CitationView(UUID.randomUUID(), sourcesOnly, material,
+                materialOne, fileOne, "资料 A", "a.pdf", "课程", List.of(), "AVAILABLE", 1);
+        transactions.executeWithoutResult(status -> repository.persistSources(
+                new StreamEvents.Sources(sourcesOnly, false, List.of(), List.of(), List.of(uncitedSource))));
+        assertThat(count("SELECT COUNT(*) FROM public.qa_answer_basis"
+                + " WHERE answer_version_id = ?", sourcesOnly)).isEqualTo(1L);
+        assertThat(count("SELECT COUNT(*) FROM public.qa_citation"
+                + " WHERE answer_version_id = ?", sourcesOnly)).isZero();
     }
 
     private void verifyContent(UUID answer, UUID otherAnswer, UUID partOne, UUID partTwo, UUID otherPart,
@@ -202,8 +221,7 @@ class StreamPersistenceIT {
         assertThat(parts.get(0).partId()).isEqualTo(partOne);
         assertThat(parts.get(0).kind()).isEqualTo(QaPorts.PartKind.GENERAL);
         assertThat(parts.get(0).markdown()).isEqualTo("First second");
-        assertThat(parts.get(0).citationIds()).containsExactlyInAnyOrder(citationOne,
-                citationTwo);
+        assertThat(parts.get(0).citationIds()).containsExactly(citationTwo, citationOne);
         assertThat(parts.get(1).partId()).isEqualTo(partTwo);
         assertThat(parts.get(1).kind()).isEqualTo(QaPorts.PartKind.MATERIAL);
         assertThat(parts.get(1).markdown()).isEqualTo("Evidence");
@@ -219,7 +237,7 @@ class StreamPersistenceIT {
 
         var citations = transactions.execute(status ->
                 contentReader.citationsByAnswer(answer));
-        assertThat(citations).containsExactlyInAnyOrder(expectedOne, expectedTwo, expectedThree);
+        assertThat(citations).containsExactly(expectedOne, expectedTwo, expectedThree);
         var firstCitation = transactions.execute(status ->
                 contentReader.citation(citationOne));
         assertThat(firstCitation).contains(expectedOne);
@@ -229,7 +247,7 @@ class StreamPersistenceIT {
         var selectedCitations = transactions.execute(status ->
                 contentReader.citationsByIds(List.of(citationTwo, citationOne)));
         assertThat(selectedCitations)
-                .containsExactlyInAnyOrder(expectedOne, expectedTwo);
+                .containsExactly(expectedOne, expectedTwo);
         var emptyCitations = transactions.execute(status ->
                 contentReader.citationsByIds(List.of()));
         assertThat(emptyCitations).isEmpty();
@@ -239,6 +257,52 @@ class StreamPersistenceIT {
         assertThat(contentReader.citationsByAnswer(null)).isEmpty();
         assertThat(contentReader.citation(null)).isEmpty();
         assertThat(contentReader.citationsByIds(null)).isEmpty();
+    }
+
+    @Test
+    void readsLegacyNullOrdinalsAndLegacyLocatorShapes() {
+        UUID answer = UUID.randomUUID();
+        UUID part = UUID.randomUUID();
+        UUID citation = UUID.randomUUID();
+        UUID material = UUID.randomUUID();
+        UUID materialVersion = UUID.randomUUID();
+        UUID materialFile = UUID.randomUUID();
+        transactions.executeWithoutResult(status -> {
+            entityManager.createNativeQuery("""
+                    INSERT INTO public.qa_answer_part (id, answer_version_id, ordinal, kind, markdown)
+                    VALUES (?, ?, 0, 'GENERAL', 'legacy')
+                    """).setParameter(1, part).setParameter(2, answer).executeUpdate();
+            entityManager.createNativeQuery("""
+                    INSERT INTO public.qa_citation (citation_id, answer_version_id, material_id,
+                      material_version_id, material_file_id, title_snapshot, file_name_snapshot,
+                      course_title_snapshot, locator_snapshot)
+                    VALUES (?, ?, ?, ?, ?, 'Legacy', 'legacy.pdf', NULL, CAST(? AS jsonb))
+                    """).setParameter(1, citation).setParameter(2, answer).setParameter(3, material)
+                    .setParameter(4, materialVersion).setParameter(5, materialFile)
+                    .setParameter(6, "{\"unitRef\":\"p=9\"}").executeUpdate();
+            entityManager.createNativeQuery("""
+                    INSERT INTO public.qa_part_citation (part_id, citation_id, ordinal)
+                    VALUES (?, ?, NULL)
+                    """).setParameter(1, part).setParameter(2, citation).executeUpdate();
+            entityManager.createNativeQuery("""
+                    INSERT INTO public.qa_answer_basis (answer_version_id, material_version_id,
+                      material_id)
+                    VALUES (?, ?, NULL)
+                    """).setParameter(1, answer).setParameter(2, materialVersion).executeUpdate();
+        });
+
+        List<QaPorts.AnswerPart> legacyParts = transactions.execute(
+                status -> contentReader.parts(answer));
+        assertThat(legacyParts).singleElement().satisfies(projected ->
+                assertThat(projected.citationIds()).containsExactly(citation));
+        Optional<QaPorts.CitationRecord> legacyCitation = transactions.execute(
+                status -> contentReader.citation(citation));
+        assertThat(legacyCitation).get().satisfies(projected ->
+                assertThat(projected.locators())
+                        .containsExactly(new QaPorts.Locator("p=9", null, null)));
+        List<QaBasisEntry> legacyBasis = transactions.execute(
+                status -> contentReader.readAnswerBasis(answer));
+        assertThat(legacyBasis).containsExactly(new QaBasisEntry(material, materialVersion));
     }
 
     @Test

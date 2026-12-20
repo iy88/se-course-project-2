@@ -1,22 +1,44 @@
 package io.github.iy88.project2.qa.generation;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
+import io.github.iy88.project2.qa.rag.EvidenceSource;
+import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.rag.RetrievalPlan;
+import io.github.iy88.project2.qa.rag.RetrievalTarget;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /** Encodes non-text stage results (query vectors and rerank scores) for PostgreSQL JSONB. */
 public final class GenerationStageResultCodec {
-    public record QueryEmbedding(String fingerprint, float[] vector) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record QueryEmbedding(String fingerprint, float[] vector,
+            List<RagPipeline.QueryVector> queries, String planFingerprint, RetrievalTarget target) {
         public QueryEmbedding {
             Objects.requireNonNull(fingerprint, "fingerprint");
             if (vector == null) {
                 throw new IllegalArgumentException("vector is required");
             }
+            if (queries == null) {
+                queries = List.of();
+            }
+            if (queries.stream().anyMatch(Objects::isNull)) {
+                throw new IllegalArgumentException("queries must not contain null entries");
+            }
+            queries = List.copyOf(queries);
+            if (planFingerprint != null && planFingerprint.isBlank()) {
+                throw new IllegalArgumentException("planFingerprint must not be blank");
+            }
             vector = vector.clone();
+        }
+
+        public QueryEmbedding(String fingerprint, float[] vector) {
+            this(fingerprint, vector, List.of(), null, null);
         }
 
         @Override
@@ -27,18 +49,44 @@ public final class GenerationStageResultCodec {
 
     public record Score(String evidenceId, double score) { }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Rerank(String fingerprint, String embeddingFingerprint,
-            List<CandidateRef> candidates, List<Score> scores) {
+            List<CandidateRef> candidates, List<Score> scores, Map<String, List<EvidenceSource>> sources,
+            String planFingerprint) {
         public Rerank {
             Objects.requireNonNull(fingerprint, "fingerprint");
             Objects.requireNonNull(embeddingFingerprint, "embeddingFingerprint");
             candidates = candidates == null ? List.of() : List.copyOf(candidates);
             scores = scores == null ? List.of() : List.copyOf(scores);
+            sources = compactSources(sources);
+            if (planFingerprint != null && planFingerprint.isBlank()) {
+                throw new IllegalArgumentException("planFingerprint must not be blank");
+            }
+        }
+
+        public Rerank(String fingerprint, String embeddingFingerprint,
+                List<CandidateRef> candidates, List<Score> scores) {
+            this(fingerprint, embeddingFingerprint, candidates, scores, Map.of(), null);
         }
 
         public Rerank(String fingerprint, String embeddingFingerprint, List<Score> scores) {
-            this(fingerprint, embeddingFingerprint, List.of(), scores);
+            this(fingerprint, embeddingFingerprint, List.of(), scores, Map.of(), null);
         }
+    }
+
+    private static Map<String, List<EvidenceSource>> compactSources(
+            Map<String, List<EvidenceSource>> sources) {
+        if (sources == null || sources.isEmpty()) {
+            return Map.of();
+        }
+        java.util.LinkedHashMap<String, List<EvidenceSource>> copy = new java.util.LinkedHashMap<>();
+        sources.forEach((key, value) -> {
+            if (key == null || key.isBlank()) {
+                throw new IllegalArgumentException("A source key must not be blank");
+            }
+            copy.put(key, value == null ? List.of() : List.copyOf(value));
+        });
+        return java.util.Collections.unmodifiableMap(copy);
     }
 
     private final ObjectMapper mapper;
@@ -65,6 +113,14 @@ public final class GenerationStageResultCodec {
 
     public Rerank decodeRerank(String payload) {
         return read(payload, Rerank.class);
+    }
+
+    public String encodePlan(RetrievalPlan result) {
+        return write(result);
+    }
+
+    public RetrievalPlan decodePlan(String payload) {
+        return read(payload, RetrievalPlan.class);
     }
 
     private String write(Object value) {

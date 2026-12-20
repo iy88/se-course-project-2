@@ -2029,7 +2029,7 @@ export interface paths {
         };
         /**
          * QA-05 read owned QA session snapshot
-         * @description Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer.
+         * @description Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose frozen generationOptions when recorded (absent on legacy rows), and the snapshot exposes verified generationOptionsCapabilities for new inputs.
          */
         get: operations["getQaSession"];
         put?: never;
@@ -2055,7 +2055,7 @@ export interface paths {
         put?: never;
         /**
          * QA-02 accept QA generation
-         * @description Accept ASK, EDIT or REGENERATE as a discriminated request. The same session and requestId with the same payload is idempotent; a different payload returns REQUEST_ID_REUSED. Active generation conflicts return GENERATION_IN_PROGRESS.
+         * @description Accept ASK, EDIT or REGENERATE as a discriminated request. Optional options are resolved, validated and frozen in the acceptance transaction; changes affect only newly accepted generations. The same session and requestId with the same payload and options is idempotent; a different payload or different options returns REQUEST_ID_REUSED. Unsupported options return 422 QA_MODEL_OPTION_UNSUPPORTED. Active generation conflicts return GENERATION_IN_PROGRESS.
          */
         post: operations["acceptQaGeneration"];
         delete?: never;
@@ -4328,6 +4328,8 @@ export interface components {
             createdAt: string;
             endedAt?: string | null;
             failureCode?: string | null;
+            /** @description Frozen requested/effective options and version for this answer version; absent on legacy rows. */
+            generationOptions?: components["schemas"]["QaGenerationOptionsView"] | null;
         };
         QaMessage: components["schemas"]["QaUserMessage"] | components["schemas"]["QaAssistantMessage"];
         QaActiveGeneration: {
@@ -4364,6 +4366,8 @@ export interface components {
             locators: components["schemas"]["QaLocatorView"][];
             /** @enum {string} */
             availability: "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN";
+            /** @description The 1-based citation number assigned to this evidence in this answer. */
+            ordinal?: number | null;
         };
         SessionSnapshot: {
             /** Format: uuid */
@@ -4383,6 +4387,8 @@ export interface components {
             siblings: components["schemas"]["QaSiblingNavigation"][];
             recoveryOperationId?: string | null;
             recoveryConfirmation?: ("CONFIRMED" | "PENDING") | null;
+            /** @description Verified model option capabilities for new generations; absent responses fall back to provider default only. */
+            generationOptionsCapabilities?: components["schemas"]["QaGenerationCapabilities"] | null;
         };
         QaSessionListItem: {
             /** Format: uuid */
@@ -4430,11 +4436,47 @@ export interface components {
         };
         /** @enum {string} */
         QaGenerationSync: "CURRENT" | "REFRESH_REQUIRED";
+        /**
+         * @description Explicit thinking level requested by the caller. Omitted means the provider default is preserved; unsupported levels are rejected with QA_MODEL_OPTION_UNSUPPORTED.
+         * @enum {string}
+         */
+        QaThinkingLevel: "OFF" | "LOW" | "MEDIUM" | "HIGH";
+        /** @enum {string} */
+        QaEffectiveThinkingLevel: "PROVIDER_DEFAULT" | "OFF" | "LOW" | "MEDIUM" | "HIGH";
+        QaGenerationOptionsRequest: {
+            /**
+             * @description Enables query rewrite planning before retrieval. Independent from thinkingLevel; defaults to false.
+             * @default false
+             */
+            queryRewriteEnabled: boolean;
+            thinkingLevel?: components["schemas"]["QaThinkingLevel"];
+        };
+        QaRequestedGenerationOptions: {
+            queryRewriteEnabled: boolean;
+            thinkingLevel: components["schemas"]["QaThinkingLevel"] | null;
+        };
+        QaEffectiveGenerationOptions: {
+            queryRewriteEnabled: boolean;
+            thinkingLevel: components["schemas"]["QaEffectiveThinkingLevel"];
+        };
+        QaGenerationOptionsView: {
+            requested: components["schemas"]["QaRequestedGenerationOptions"];
+            effective: components["schemas"]["QaEffectiveGenerationOptions"];
+            version: string;
+        };
+        QaGenerationCapabilities: {
+            queryRewriteEnabledSupported: boolean;
+            queryRewriteEnabledDefault: boolean;
+            supportedThinkingLevels: components["schemas"]["QaThinkingLevel"][];
+            defaultThinkingLevel: components["schemas"]["QaEffectiveThinkingLevel"];
+            optionsVersion: string;
+        };
         GenerationRequest: ({
             /** Format: uuid */
             requestId: string;
             /** @constant */
             operation: "ASK";
+            options?: components["schemas"]["QaGenerationOptionsRequest"];
             text?: string;
             attachmentIds?: string[];
             base: components["schemas"]["QaAskBase"];
@@ -4443,6 +4485,7 @@ export interface components {
             requestId: string;
             /** @constant */
             operation: "EDIT";
+            options?: components["schemas"]["QaGenerationOptionsRequest"];
             /** Format: uuid */
             targetMessageId: string;
             text: string;
@@ -4452,6 +4495,7 @@ export interface components {
             requestId: string;
             /** @constant */
             operation: "REGENERATE";
+            options?: components["schemas"]["QaGenerationOptionsRequest"];
             /** Format: uuid */
             targetMessageId: string;
         };
@@ -4467,6 +4511,8 @@ export interface components {
             sync: components["schemas"]["QaGenerationSync"];
             streamUrl: string;
             snapshot?: components["schemas"]["SessionSnapshot"] | null;
+            /** @description Frozen options resolved for this accepted generation. */
+            generationOptions?: components["schemas"]["QaGenerationOptionsView"] | null;
         };
         QaActivateAnswerRequest: {
             /** Format: uuid */

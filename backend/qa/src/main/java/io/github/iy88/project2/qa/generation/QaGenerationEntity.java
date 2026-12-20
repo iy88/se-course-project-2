@@ -1,7 +1,9 @@
 package io.github.iy88.project2.qa.generation;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import jakarta.persistence.Column;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -40,6 +42,9 @@ public class QaGenerationEntity {
 
     @Column(name = "payload_hash", nullable = false)
     private String payloadHash;
+
+    @Embedded
+    private QaGenerationOptionsColumns options;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "state", nullable = false)
@@ -88,6 +93,13 @@ public class QaGenerationEntity {
     public static QaGenerationEntity queued(UUID id, UUID sessionId, UUID questionVersionId,
             UUID answerVersionId, UUID actorId, AccessLevel accessLevel, UUID requestId, String payloadHash,
             Instant deadline, Instant acceptedAt) {
+        return queued(id, sessionId, questionVersionId, answerVersionId, actorId, accessLevel, requestId,
+                payloadHash, deadline, acceptedAt, QaGenerationOptions.defaultResolved());
+    }
+
+    public static QaGenerationEntity queued(UUID id, UUID sessionId, UUID questionVersionId,
+            UUID answerVersionId, UUID actorId, AccessLevel accessLevel, UUID requestId, String payloadHash,
+            Instant deadline, Instant acceptedAt, QaGenerationOptions.Resolved options) {
         QaGenerationEntity generation = new QaGenerationEntity();
         generation.id = Objects.requireNonNull(id, "id");
         generation.sessionId = Objects.requireNonNull(sessionId, "sessionId");
@@ -100,6 +112,7 @@ public class QaGenerationEntity {
             throw new IllegalArgumentException("payloadHash must not be blank");
         }
         generation.payloadHash = payloadHash;
+        generation.options = new QaGenerationOptionsColumns(options);
         generation.state = GenerationState.QUEUED;
         generation.stage = GenerationStage.ACCEPTED;
         generation.stageRevision = 0;
@@ -122,6 +135,9 @@ public class QaGenerationEntity {
     public AccessLevel accessLevel() { return accessLevel; }
     public UUID requestId() { return requestId; }
     public String payloadHash() { return payloadHash; }
+    public QaGenerationOptions.Resolved generationOptions() {
+        return options == null ? QaGenerationOptions.defaultResolved() : options.resolved();
+    }
     public GenerationState state() { return state; }
     public GenerationStage stage() { return stage; }
     public long stageRevision() { return stageRevision; }

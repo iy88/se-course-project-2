@@ -1,15 +1,21 @@
 package io.github.iy88.project2.qa.stream;
 
+import io.github.iy88.project2.qa.QaViews;
+
 import jakarta.persistence.EntityManager;
 
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /** JPA persistence for stream events, batch credentials, and bounded retention cleanup. */
 public class StreamRepository {
     private final EntityManager em;
+    private final StreamPayloadCodec codec = new StreamPayloadCodec();
 
     public StreamRepository(EntityManager em) {
         this.em = em;
@@ -54,35 +60,136 @@ public class StreamRepository {
     }
 
     void persistSources(StreamEvents.Sources sources) {
-        var codec = new StreamPayloadCodec();
+        // Native upserts keep answer-basis deduplication atomic and preserve legacy material_id.
         for (var source : sources.sourceSummaries()) {
-            if (!sources.answerVersionId().equals(source.answerVersionId())) {
-                throw new StreamException(StreamException.Code.INVALID_REQUEST, "citation answer mismatch");
-            }
+            validateSource(sources.answerVersionId(), source);
             em.createNativeQuery("""
-                    INSERT INTO public.qa_answer_basis (answer_version_id, material_version_id)
-                    VALUES (?, ?) ON CONFLICT DO NOTHING
-                    """).setParameter(1, source.answerVersionId()).setParameter(2, source.materialVersionId())
+                    INSERT INTO public.qa_answer_basis (answer_version_id, material_version_id,
+                      material_id)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT (answer_version_id, material_version_id) DO UPDATE
+                    SET material_id = COALESCE(public.qa_answer_basis.material_id,
+                      EXCLUDED.material_id)
+                    """).setParameter(1, source.answerVersionId())
+                    .setParameter(2, source.materialVersionId()).setParameter(3, source.materialId())
                     .executeUpdate();
-            em.createNativeQuery("""
-                    INSERT INTO public.qa_citation (citation_id, answer_version_id, material_id,
-                      material_version_id, material_file_id, title_snapshot, file_name_snapshot,
-                      course_title_snapshot, locator_snapshot)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))
-                    """).setParameter(1, source.citationId()).setParameter(2, source.answerVersionId())
-                    .setParameter(3, source.materialId()).setParameter(4, source.materialVersionId())
-                    .setParameter(5, source.materialFileId()).setParameter(6, source.titleSnapshot())
-                    .setParameter(7, source.fileNameSnapshot()).setParameter(8, source.courseTitleSnapshot())
-                    .setParameter(9, codec.write(source.locators())).executeUpdate();
         }
     }
 
+    private static void validateSource(UUID answerVersionId, QaViews.CitationView source) {
+        if (source == null || !answerVersionId.equals(source.answerVersionId())
+                || source.materialId() == null || source.materialVersionId() == null) {
+            throw new StreamException(StreamException.Code.INVALID_REQUEST,
+                    "answer basis source is invalid");
+        }
+    }
+
+    /**
+     * Inserts metadata only for evidence actually cited by the answer. Existing rows and legacy
+     * null ordinals are preserved; new rows retain the citation number assigned in the prompt.
+     */
+    void persistCitations(UUID answerVersionId, List<QaViews.CitationView> citations) {
+        if (citations == null || citations.isEmpty()) {
+            return;
+        }
+        int nextOrdinal = nextCitationOrdinal(answerVersionId);
+        Set<UUID> handled = new LinkedHashSet<>();
+        for (QaViews.CitationView citation : citations) {
+            validateCitation(answerVersionId, citation);
+            if (!handled.add(citation.citationId())) {
+                continue;
+            }
+            Optional<UUID> existing = citationAnswer(citation.citationId());
+            if (existing.isPresent()) {
+                if (!answerVersionId.equals(existing.get())) {
+                    throw new StreamException(StreamException.Code.INVALID_REQUEST,
+                            "citation belongs to another answer");
+                }
+                continue;
+            }
+            int ordinal = citation.ordinal() == null ? nextOrdinal : citation.ordinal() - 1;
+            insertCitation(citation, ordinal);
+            nextOrdinal = Math.max(nextOrdinal, ordinal + 1);
+        }
+    }
+
+    private static void validateCitation(UUID answerVersionId, QaViews.CitationView citation) {
+        if (citation == null || citation.citationId() == null
+                || !answerVersionId.equals(citation.answerVersionId())
+                || citation.materialId() == null || citation.materialVersionId() == null
+                || citation.materialFileId() == null
+                || citation.ordinal() != null && citation.ordinal() <= 0) {
+            throw new StreamException(StreamException.Code.INVALID_REQUEST,
+                    "citation metadata is invalid");
+        }
+    }
+
+    private int nextCitationOrdinal(UUID answerVersionId) {
+        Object value = em.createNativeQuery("SELECT COALESCE(MAX(ordinal), -1)"
+                + " FROM public.qa_citation WHERE answer_version_id = ?")
+                .setParameter(1, answerVersionId).getSingleResult();
+        return value instanceof Number number ? number.intValue() + 1 : 0;
+    }
+
+    private Optional<UUID> citationAnswer(UUID citationId) {
+        List<?> rows = em.createNativeQuery("SELECT answer_version_id FROM public.qa_citation"
+                + " WHERE citation_id = ?").setParameter(1, citationId).getResultList();
+        if (rows.isEmpty()) {
+            return Optional.empty();
+        }
+        Object value = rows.getFirst();
+        if (value instanceof UUID id) {
+            return Optional.of(id);
+        }
+        return Optional.of(UUID.fromString(String.valueOf(value)));
+    }
+
+    private void insertCitation(QaViews.CitationView citation, int ordinal) {
+        List<QaViews.LocatorView> locators = QaCitationLocators.sanitize(citation.locators());
+        // CAST(? AS jsonb) needs the native statement; ordinal stays inside the locked batch tx.
+        em.createNativeQuery("""
+                INSERT INTO public.qa_citation (citation_id, answer_version_id, material_id,
+                  material_version_id, material_file_id, title_snapshot, file_name_snapshot,
+                  course_title_snapshot, locator_snapshot, ordinal)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?)
+                """).setParameter(1, citation.citationId())
+                .setParameter(2, citation.answerVersionId()).setParameter(3, citation.materialId())
+                .setParameter(4, citation.materialVersionId())
+                .setParameter(5, citation.materialFileId())
+                .setParameter(6, safeText(citation.titleSnapshot()))
+                .setParameter(7, safeText(citation.fileNameSnapshot()))
+                .setParameter(8, citation.courseTitleSnapshot())
+                .setParameter(9, codec.write(locators)).setParameter(10, ordinal)
+                .executeUpdate();
+    }
+
+    private static String safeText(String value) {
+        return value == null ? "" : value;
+    }
+
     void linkCitations(StreamEvents.Delta delta) {
+        Objects.requireNonNull(delta, "delta is required");
+        Set<UUID> seen = new LinkedHashSet<>();
+        int ordinal = 0;
         for (UUID id : delta.citationIds()) {
+            if (id == null) {
+                throw new StreamException(StreamException.Code.INVALID_REQUEST,
+                        "citation id is required");
+            }
+            if (!seen.add(id)) {
+                continue;
+            }
+            Optional<UUID> answer = citationAnswer(id);
+            if (answer.isEmpty() || !delta.answerVersionId().equals(answer.get())) {
+                throw new StreamException(StreamException.Code.INVALID_REQUEST,
+                        "citation is not stored for this answer");
+            }
             em.createNativeQuery("""
-                    INSERT INTO public.qa_part_citation (part_id, citation_id) VALUES (?, ?)
+                    INSERT INTO public.qa_part_citation (part_id, citation_id, ordinal)
+                    VALUES (?, ?, ?)
                     ON CONFLICT (part_id, citation_id) DO NOTHING
-                    """).setParameter(1, delta.partId()).setParameter(2, id).executeUpdate();
+                    """).setParameter(1, delta.partId()).setParameter(2, id)
+                    .setParameter(3, ordinal++).executeUpdate();
         }
     }
 

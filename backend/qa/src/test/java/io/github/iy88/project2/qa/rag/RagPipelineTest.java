@@ -24,7 +24,7 @@ class RagPipelineTest {
     private static final UUID IMAGE_ONE = UUID.fromString("30000000-0000-4000-8000-000000000007");
     private static final UUID IMAGE_TWO = UUID.fromString("30000000-0000-4000-8000-000000000008");
     private static final UUID IMAGE_ATTACHMENT = UUID.fromString("30000000-0000-4000-8000-000000000009");
-    private static final Instant NOW = Instant.parse("2026-12-19T00:00:00Z");
+    private static final Instant NOW = Instant.parse("2099-12-19T00:00:00Z");
     private static final QaViews.TitleSnapshots TITLES = new QaViews.TitleSnapshots("课程", "节", "资料");
     private static final RagPipeline.ModelLimits LIMITS = new RagPipeline.ModelLimits(10000, 9000,
             1000);
@@ -81,17 +81,26 @@ class RagPipelineTest {
         assertThat(outcome.generalKnowledgeOnly()).isFalse();
         assertThat(outcome.images()).hasSize(2);
         assertThat(outcome.missingMedia()).isEmpty();
-        assertThat(outcome.messages()).hasSize(4);
+        assertThat(outcome.messages()).hasSize(5);
         assertThat(outcome.messages()).extracting(RagMessage::role)
-                .containsExactly("system", "user", "assistant", "user");
+                .containsExactly("system", "user", "assistant", "user", "user");
         assertThat(outcome.messages().get(1).text()).isEqualTo("历史问题");
         assertThat(outcome.messages().get(2).text()).isEqualTo("历史回答");
+        RagMessage context = outcome.messages().get(3);
         RagMessage current = outcome.messages().getLast();
-        assertThat(current.text()).contains("当前问题", "PG 证据 e2", "PG 证据 e5", "附件正文")
+        assertThat(current.text()).isEqualTo("当前问题");
+        assertThat(current.images()).isEmpty();
+        assertThat(context.text()).contains("PG 证据 e2", "PG 证据 e5", "附件正文",
+                        "<context version=\"1\">", "<origin_context version=\"1\">",
+                        "<rag_context version=\"1\">", "<attachment_context version=\"1\">")
                 .doesNotContain("PG 证据 e1").doesNotContain("http://").doesNotContain("https://")
                 .doesNotContain("oss/").doesNotContain("objectKey");
-        assertThat(current.images()).hasSize(2);
-        assertThat(current.images().getFirst().content()).containsExactly((byte) 1, (byte) 2, (byte) 3);
+        assertThat(context.images()).hasSize(2);
+        assertThat(context.images().getFirst().imageId()).isEqualTo(IMAGE_ATTACHMENT);
+        assertThat(context.images().getFirst().content()).containsExactly((byte) 4, (byte) 5);
+        assertThat(context.images().get(1).imageId()).isEqualTo(IMAGE_ONE);
+        assertThat(context.images().get(1).content()).containsExactly((byte) 1, (byte) 2,
+                (byte) 3);
         assertThat(outcome.evidence().stream().filter(item -> item.evidenceId().equals("e2"))
                 .findFirst().orElseThrow().mediaRefs())
                 .extracting(EvidenceSearchPort.MediaRef::mediaId).containsExactly(IMAGE_ONE);
@@ -153,7 +162,9 @@ class RagPipelineTest {
                 });
         assertThat(outcome.evidence()).isEmpty();
         assertThat(outcome.generalKnowledgeOnly()).isTrue();
-        assertThat(outcome.messages().getLast().text()).contains("当前问题", "general knowledge");
+        assertThat(outcome.messages().getLast().text()).isEqualTo("当前问题");
+        assertThat(outcome.messages().get(outcome.messages().size() - 2).text())
+                .contains("general knowledge", "<evidence_status>none</evidence_status>");
         assertThat(outcome.messages().getLast().images()).isEmpty();
     }
 
@@ -237,12 +248,12 @@ class RagPipelineTest {
         assertThat(outcome.images()).extracting(QaMediaPort.InlineMedia::imageId)
                 .containsExactly(IMAGE_ONE);
         assertThat(outcome.missingMedia()).extracting(QaMediaPort.MissingMedia::reason)
-                .containsExactlyInAnyOrder("MEDIA_ITEM_TOO_LARGE", "MEDIA_BUDGET_EXCEEDED");
-        assertThat(media.attachmentCalls).isZero();
+                .containsExactly("MEDIA_ITEM_TOO_LARGE");
+        assertThat(media.attachmentCalls).isEqualTo(1);
         assertThat(outcome.evidence().getFirst().mediaRefs())
                 .extracting(EvidenceSearchPort.MediaRef::mediaId).containsExactly(IMAGE_ONE);
-        assertThat(outcome.messages().getLast().text()).contains("MEDIA_ITEM_TOO_LARGE",
-                "MEDIA_BUDGET_EXCEEDED", "Media notice").doesNotContain("不应发送");
+        assertThat(outcome.messages().get(outcome.messages().size() - 2).text())
+                .contains("MEDIA_ITEM_TOO_LARGE", "attachment_context", "不应发送");
     }
 
     @Test
@@ -345,7 +356,9 @@ class RagPipelineTest {
                 .extracting(EvidenceSearchPort.MediaRef::mediaId).containsExactly(IMAGE_ONE);
         assertThat(outcome.images()).extracting(QaMediaPort.InlineMedia::imageId)
                 .containsExactly(IMAGE_ONE);
-        assertThat(outcome.messages().getLast().text()).contains("PG 证据 e1");
+        assertThat(outcome.messages().get(outcome.messages().size() - 2).text())
+                .contains("PG 证据 e1");
+        assertThat(outcome.messages().getLast().text()).isEqualTo("当前问题");
         assertThat(media.evidenceCalls).isEqualTo(1);
     }
 

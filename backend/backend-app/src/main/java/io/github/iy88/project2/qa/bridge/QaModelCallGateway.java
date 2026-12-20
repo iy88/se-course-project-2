@@ -6,6 +6,7 @@ import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.ModelCompletionReceipt;
 import io.github.iy88.project2.model.QaModelCalls;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.generation.GenerationWorkContext;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import io.github.iy88.project2.qa.rag.ContextMeter;
@@ -37,12 +38,21 @@ public final class QaModelCallGateway {
     private final GenerationProvider provider;
     private final QaModelCalls calls;
     private final QaGenerationBridgeSettings settings;
+    private final GenerationProvider.ThinkingOptions requestedThinking;
 
     public QaModelCallGateway(GenerationProvider provider, QaModelCalls calls,
             QaGenerationBridgeSettings settings) {
+        this(provider, calls, settings, GenerationProvider.ThinkingOptions.NONE);
+    }
+
+    public QaModelCallGateway(GenerationProvider provider, QaModelCalls calls,
+            QaGenerationBridgeSettings settings,
+            GenerationProvider.ThinkingOptions requestedThinking) {
         this.provider = Objects.requireNonNull(provider, "provider");
         this.calls = Objects.requireNonNull(calls, "calls");
         this.settings = Objects.requireNonNull(settings, "settings");
+        this.requestedThinking = requestedThinking == null
+                ? GenerationProvider.ThinkingOptions.NONE : requestedThinking;
     }
 
     public List<RagPipeline.RerankScore> rerank(GenerationWorkContext context, String query,
@@ -66,6 +76,83 @@ public final class QaModelCallGateway {
         GenerationProvider.RerankResult reply = rerankProvider(call, query, documents, candidates,
                 beforeProvider);
         return rerankScores(reply, candidates);
+    }
+
+    public String plan(GenerationWorkContext context, List<RagMessage> messages,
+            long measuredInputTokens, int maxOutputTokens, Instant deadline) {
+        return plan(context, messages, measuredInputTokens, maxOutputTokens, deadline, () -> { });
+    }
+
+    /** Runs one bounded QA_PLAN generation call through the shared model accounting boundary. */
+    public String plan(GenerationWorkContext context, List<RagMessage> messages,
+            long measuredInputTokens, int maxOutputTokens, Instant deadline,
+            Runnable beforeProvider) {
+        Objects.requireNonNull(context, "context");
+        Objects.requireNonNull(messages, "messages");
+        Objects.requireNonNull(beforeProvider, "beforeProvider");
+        if (measuredInputTokens < 1
+                || measuredInputTokens > settings.planSettings().maxInputTokens()) {
+            throw new GenerationWorkFailure("PLAN_INPUT_LIMIT", false);
+        }
+        if (maxOutputTokens < 1 || maxOutputTokens > settings.planSettings().maxOutputTokens()) {
+            throw new GenerationWorkFailure("PLAN_RESPONSE_INVALID", false);
+        }
+        long estimatedTokens = Math.addExact(Math.max(1L, measuredInputTokens), maxOutputTokens);
+        QaModelCalls.QaCall call = call(context, settings.generationModel(),
+                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_PLAN,
+                ModelCosting.GENERATION, estimatedTokens, deadline, "PLAN",
+                "qa:" + context.generationId() + ":plan:" + context.executionEpoch(),
+                messages.size());
+        GenerationProvider.ProviderCapabilities capabilities = provider.capabilities();
+        Boolean thinking = capabilities != null && capabilities.supportsEnableThinking(settings.generationModel())
+                ? Boolean.FALSE : null;
+        GenerationProvider.GenerationRequest request = new GenerationProvider.GenerationRequest(
+                providerMessages(messages), settings.generationModel(), maxOutputTokens, null, null, thinking);
+        AtomicReference<String> textRef = new AtomicReference<>();
+        AtomicReference<RuntimeException> abortRef = new AtomicReference<>();
+        QaModelCalls.CallResult result = calls.call(call, invocation -> {
+            try {
+                try {
+                    beforeProvider.run();
+                    invocation.verifySendWindow();
+                } catch (RuntimeException failure) {
+                    abortRef.compareAndSet(null, failure);
+                    throw new StreamAborted(failure);
+                }
+                StringBuilder collected = new StringBuilder();
+                GenerationProvider.GenerationResult reply = provider.stream(request, delta -> {
+                    if (delta.kind() == GenerationProvider.DeltaKind.TEXT) {
+                        collected.append(delta.text());
+                    }
+                });
+                if (reply == null) {
+                    return QaModelCalls.ProviderReply.failure("PLAN_RESPONSE_INVALID", false);
+                }
+                String text = reply.text().isBlank() ? collected.toString() : reply.text();
+                textRef.set(text);
+                return QaModelCalls.ProviderReply.success(reply.providerRequestId(),
+                        reply.usage().toBudgetUsage());
+            } catch (StreamAborted aborted) {
+                throw aborted;
+            } catch (GenerationProvider.CallFailure failure) {
+                return failureReply(failure);
+            } catch (RuntimeException failure) {
+                if (failure.getCause() instanceof StreamAborted aborted) {
+                    throw aborted;
+                }
+                return QaModelCalls.ProviderReply.unknown("PLAN_RESULT_UNKNOWN");
+            }
+        });
+        RuntimeException abort = abortRef.get();
+        if (abort != null) {
+            throw abort;
+        }
+        requireSuccess(result, "PLAN_FAILED");
+        String text = textRef.get();
+        if (text == null) {
+            throw new GenerationWorkFailure("PLAN_RESPONSE_INVALID", false);
+        }
+        return text;
     }
 
     private static List<String> rerankDocuments(List<RagPipeline.RerankCandidate> candidates) {
@@ -174,17 +261,22 @@ public final class QaModelCallGateway {
         Objects.requireNonNull(beforeProvider, "beforeProvider");
         Objects.requireNonNull(onDelta, "onDelta");
         Objects.requireNonNull(seal, "seal");
+        var options = frozenOptions(context);
         long measuredInput = new ContextMeter(settings.tokenCounter())
                 .enforce(messages, settings.limits()).usedInputTokens();
-        long estimatedTokens = Math.addExact(Math.max(measuredInput, estimatedInputTokens),
-                settings.limits().maxOutputTokens());
+        long replyTokens = options.maxOutputTokens()
+                + (options.thinkingBudgetTokens() == null ? 0L : options.thinkingBudgetTokens());
+        if (measuredInput + replyTokens > settings.limits().contextLimitTokens()) {
+            throw new GenerationWorkFailure(RagException.CONTEXT_LIMIT_EXCEEDED, false);
+        }
+        long estimatedTokens = Math.addExact(Math.max(measuredInput, estimatedInputTokens), replyTokens);
         QaModelCalls.QaCall call = call(context, settings.generationModel(),
                 ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION,
                 ModelCosting.GENERATION, estimatedTokens, deadline, "GENERATE",
                 "qa:" + context.generationId() + ":generate:" + context.executionEpoch(),
                 messages.size());
         GenerationProvider.GenerationRequest request = new GenerationProvider.GenerationRequest(
-                providerMessages(messages), settings.generationModel(), settings.limits().maxOutputTokens());
+                providerMessages(messages), settings.generationModel(), options);
         AtomicReference<GenerationProvider.GenerationResult> resultRef = new AtomicReference<>();
         AtomicReference<RuntimeException> abortRef = new AtomicReference<>();
         QaModelCalls.CallResult result = calls.call(call, invocation -> {
@@ -245,6 +337,35 @@ public final class QaModelCallGateway {
             throw new GenerationWorkFailure(GENERATION_FAILED, false);
         }
         return reply;
+    }
+
+    private GenerationProvider.GenerationOptions frozenOptions(GenerationWorkContext context) {
+        var effective = context.generationOptions().effective();
+        GenerationProvider.ThinkingOptions thinking = QaGenerationOptions.PROVIDER_DEFAULT
+                .equals(effective.thinkingLevel()) ? requestedThinking
+                : new GenerationProvider.ThinkingOptions(effective.providerEnableThinking(),
+                        QaGenerationOptions.thinkingBudget(effective.thinkingLevel()));
+        String model = settings.generationModel();
+        GenerationProvider.ProviderCapabilities capabilities = provider.capabilities();
+        if (capabilities == null) {
+            capabilities = GenerationProvider.ProviderCapabilities.none();
+        }
+        boolean supportsEnableThinking = capabilities.supportsEnableThinking(model);
+        boolean supportsThinkingBudget = capabilities.supportsThinkingBudget(model);
+        if (thinking.enableThinking() != null
+                && !supportsEnableThinking) {
+            throw new GenerationWorkFailure("MODEL_THINKING_UNSUPPORTED", false);
+        }
+        if (thinking.thinkingBudgetTokens() != null && !supportsThinkingBudget) {
+            throw new GenerationWorkFailure("MODEL_THINKING_BUDGET_UNSUPPORTED", false);
+        }
+        Boolean enable = supportsEnableThinking ? thinking.enableThinking() : null;
+        Integer budget = supportsThinkingBudget ? thinking.thinkingBudgetTokens() : null;
+        if (budget != null && !Boolean.TRUE.equals(enable)) {
+            budget = null;
+        }
+        return new GenerationProvider.GenerationOptions(settings.limits().maxOutputTokens(), null,
+                null, new GenerationProvider.ThinkingOptions(enable, budget));
     }
 
     private QaModelCalls.QaCall call(GenerationWorkContext context, String model,

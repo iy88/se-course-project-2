@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./material": "./src/material.ts",
     "./notifications": "./src/notifications.ts",
-    "./maintenance": "./src/maintenance.ts"
+    "./maintenance": "./src/maintenance.ts",
+    "./qa": "./src/qa.ts"
   },
   "scripts": {
     "typecheck": "tsc",

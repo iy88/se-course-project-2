@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.generation;
 
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -22,13 +23,20 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
     private final QaGenerationContextRepository contexts;
     private final GenerationOutbox outbox;
     private final Clock clock;
+    private final QaGenerationOptions.Policy optionsPolicy;
 
     public GenerationIntake(QaGenerationRepository generations, QaGenerationContextRepository contexts,
             GenerationOutbox outbox, Clock clock) {
+        this(generations, contexts, outbox, clock, QaGenerationOptions.Policy.providerDefaultOnly());
+    }
+
+    public GenerationIntake(QaGenerationRepository generations, QaGenerationContextRepository contexts,
+            GenerationOutbox outbox, Clock clock, QaGenerationOptions.Policy optionsPolicy) {
         this.generations = Objects.requireNonNull(generations);
         this.contexts = Objects.requireNonNull(contexts);
         this.outbox = Objects.requireNonNull(outbox);
         this.clock = Objects.requireNonNull(clock);
+        this.optionsPolicy = Objects.requireNonNull(optionsPolicy);
     }
 
     @Override
@@ -40,15 +48,17 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
         if (existing.isPresent()) {
             QaGenerationEntity generation = existing.get();
             if (!sameGeneration(generation, request)) {
-                throw new IllegalStateException("generation request conflicts with an existing request");
+                throw new QaGenerationOptions.RequestConflictException();
             }
             return handle(generation);
         }
+        QaGenerationOptions.Resolved resolved = QaGenerationOptions.resolve(
+                request.requestedOptions(), optionsPolicy);
         Instant acceptedAt = clock.instant();
         QaGenerationEntity generation = QaGenerationEntity.queued(request.generationId(),
                 request.sessionId(), request.questionVersionId(), request.answerVersionId(),
                 request.actorId(), request.accessLevel(), request.requestId(), request.payloadHash(),
-                request.deadline(), acceptedAt);
+                request.deadline(), acceptedAt, resolved);
         generations.saveAndFlush(generation);
         List<QaGenerationContextEntity> rows = new ArrayList<>(request.orderedContext().size());
         int ordinal = 0;
@@ -56,7 +66,7 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
             rows.add(toContext(generation, ordinal++, reference));
         }
         contexts.saveAllAndFlush(rows);
-        outbox.dispatchGenerationInTx(generation.id(), 0, 1, acceptedAt);
+        outbox.dispatchGenerationInTx(generation.id(), 0, 1, acceptedAt, resolved.frozen());
         outbox.scheduleDeadlineInTx(generation.id(), generation.generationDeadline());
         return handle(generation);
     }
@@ -116,6 +126,7 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
     }
 
     private static boolean sameGeneration(QaGenerationEntity generation, QaPorts.NewGeneration request) {
+        QaGenerationOptions.Resolved stored = generation.generationOptions();
         return generation.id().equals(request.generationId())
                 && generation.sessionId().equals(request.sessionId())
                 && generation.questionVersionId().equals(request.questionVersionId())
@@ -123,12 +134,13 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
                 && generation.actorId().equals(request.actorId())
                 && generation.accessLevel() == request.accessLevel()
                 && generation.payloadHash().equals(request.payloadHash())
+                && stored.requested().equals(request.requestedOptions())
                 && generation.generationDeadline().equals(request.deadline());
     }
 
     private static QaPorts.GenerationHandle handle(QaGenerationEntity generation) {
         return new QaPorts.GenerationHandle(generation.id(), generation.questionVersionId(),
                 generation.answerVersionId(), generation.requestId(), generation.payloadHash(),
-                generation.generationDeadline());
+                generation.generationDeadline(), generation.generationOptions());
     }
 }

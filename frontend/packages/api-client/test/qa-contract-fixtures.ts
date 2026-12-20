@@ -9,6 +9,11 @@ import type {
   QaCitationView,
   QaComponents,
   QaGenerationRequest,
+  QaGenerationCapabilities,
+  QaGenerationOptionsControlProps,
+  QaGenerationOptionsDraft,
+  QaGenerationOptionsSummaryProps,
+  QaGenerationOptionsView,
   QaQuotaView,
   QaReadOnlyEvidence,
   QaSessionSnapshot,
@@ -115,3 +120,43 @@ export type MessageRendererCompatibility = {
 };
 
 export type ComponentSlotCompatibility = QaComponents;
+
+const generationOptions: QaGenerationOptionsView = {
+  requested: { queryRewriteEnabled: true, thinkingLevel: "OFF" },
+  effective: { queryRewriteEnabled: true, thinkingLevel: "OFF" },
+  version: "qa-generation-options-v1",
+};
+
+const generationCapabilities: QaGenerationCapabilities = {
+  queryRewriteEnabledSupported: true,
+  queryRewriteEnabledDefault: false,
+  supportedThinkingLevels: ["OFF"],
+  defaultThinkingLevel: "PROVIDER_DEFAULT",
+  optionsVersion: "qa-generation-options-v1",
+};
+
+const generationRequestWithOptions: QaGenerationRequest = {
+  requestId: "40000000-0000-4000-8000-000000000001",
+  operation: "ASK",
+  text: "解释低通滤波",
+  base: { tailAnswerVersionId: null, historyRevision: "0" },
+  options: { queryRewriteEnabled: true, thinkingLevel: "OFF" },
+};
+
+export const generationOptionsControlProps = {
+  value: { queryRewriteEnabled: true, thinkingLevel: "OFF" },
+  capabilities: generationCapabilities,
+  disabled: false,
+  onChange: (_value: QaGenerationOptionsDraft) => undefined,
+} satisfies QaGenerationOptionsControlProps;
+
+export const generationOptionsSummaryProps = {
+  options: generationOptions,
+  disabled: false,
+} satisfies QaGenerationOptionsSummaryProps;
+
+export type QaOptionsWireCompatibility = {
+  request: typeof generationRequestWithOptions;
+  options: typeof generationOptions;
+  capabilities: typeof generationCapabilities;
+};

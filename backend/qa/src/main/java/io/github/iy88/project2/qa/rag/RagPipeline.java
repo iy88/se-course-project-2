@@ -4,11 +4,14 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,13 +31,22 @@ public final class RagPipeline {
     private final QaMediaPort mediaPort;
     private final TokenCounter tokenCounter;
     private final ContextMeter meter;
+    private final ContextBuilder contextBuilder = new ContextBuilder();
+    private final PromptAssembler promptAssembler = new PromptAssembler();
+    private final Clock clock;
 
     public RagPipeline(EvidenceSearchPort evidenceSearch, QaMediaPort mediaPort,
             TokenCounter tokenCounter) {
+        this(evidenceSearch, mediaPort, tokenCounter, Clock.systemUTC());
+    }
+
+    public RagPipeline(EvidenceSearchPort evidenceSearch, QaMediaPort mediaPort,
+            TokenCounter tokenCounter, Clock clock) {
         this.evidenceSearch = Objects.requireNonNull(evidenceSearch, "evidenceSearch");
         this.mediaPort = Objects.requireNonNull(mediaPort, "mediaPort");
         this.tokenCounter = Objects.requireNonNull(tokenCounter, "tokenCounter");
         this.meter = new ContextMeter(tokenCounter);
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     public record ModelLimits(int contextLimitTokens, int inputLimitTokens, int maxOutputTokens) {
@@ -121,9 +133,42 @@ public final class RagPipeline {
         void beforeRerank(EvidenceSearchPort.Revalidation evidence);
     }
 
+    public enum EvidenceStatus { STRONG, WEAK_RELEVANCE, EMPTY }
+
+    public record QueryVector(String query, float[] vector) {
+        public QueryVector {
+            if (query == null || query.isBlank()) {
+                throw new IllegalArgumentException("A query vector requires its query text");
+            }
+            if (vector == null) {
+                throw new IllegalArgumentException("A query vector requires its vector");
+            }
+            for (float value : vector) {
+                if (!Float.isFinite(value)) {
+                    throw new IllegalArgumentException("A query vector must contain finite values");
+                }
+            }
+            vector = vector.clone();
+        }
+
+        @Override
+        public float[] vector() {
+            return vector.clone();
+        }
+    }
+
+    public record RetrievalCandidates(List<EvidenceSearchPort.Evidence> candidates,
+            Map<String, List<EvidenceSource>> sources) {
+        public RetrievalCandidates {
+            candidates = candidates == null ? List.of() : List.copyOf(candidates);
+            sources = sources == null ? Map.of() : Map.copyOf(sources);
+        }
+    }
+
     public record Outcome(List<RagMessage> messages, List<RagEvidence> evidence,
             List<QaMediaPort.InlineMedia> images, List<QaMediaPort.MissingMedia> missingMedia,
-            QaViews.ContextUsage contextUsage, boolean generalKnowledgeOnly) {
+            QaViews.ContextUsage contextUsage, boolean generalKnowledgeOnly,
+            EvidenceStatus evidenceStatus) {
         public Outcome {
             messages = List.copyOf(messages);
             evidence = List.copyOf(evidence);
@@ -132,6 +177,16 @@ public final class RagPipeline {
             if (contextUsage == null) {
                 throw new IllegalArgumentException("A context usage projection is required");
             }
+            if (evidenceStatus == null) {
+                throw new IllegalArgumentException("An evidence status is required");
+            }
+        }
+
+        public Outcome(List<RagMessage> messages, List<RagEvidence> evidence,
+                List<QaMediaPort.InlineMedia> images, List<QaMediaPort.MissingMedia> missingMedia,
+                QaViews.ContextUsage contextUsage, boolean generalKnowledgeOnly) {
+            this(messages, evidence, images, missingMedia, contextUsage, generalKnowledgeOnly,
+                    evidence == null || evidence.isEmpty() ? EvidenceStatus.EMPTY : EvidenceStatus.STRONG);
         }
     }
 
@@ -142,22 +197,27 @@ public final class RagPipeline {
 
     public Outcome prepare(QaPorts.FrozenPath path, Request request, QueryEmbedder queryEmbedder,
             Reranker reranker, EvidenceGate rerankGate) {
+        return prepare(path, request, queryEmbedder, reranker, rerankGate, RetrievalContext.legacy());
+    }
+
+    public Outcome prepare(QaPorts.FrozenPath path, Request request, QueryEmbedder queryEmbedder,
+            Reranker reranker, EvidenceGate rerankGate, RetrievalContext context) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(queryEmbedder, "queryEmbedder");
         Objects.requireNonNull(reranker, "reranker");
         Objects.requireNonNull(rerankGate, "rerankGate");
+        Objects.requireNonNull(context, "context");
         SplitPath split = splitPath(path);
         EvidenceSearchPort.Scope scope = scopeFor(path.origin());
         String question = split.current().text() == null ? "" : split.current().text();
-        List<String> queries = !request.retrievalQueries().isEmpty()
-                ? request.retrievalQueries()
-                : question.isBlank() ? List.of() : List.of(question);
-        List<EvidenceSearchPort.Evidence> found = retrieve(evidenceSearch, queries, scope,
-                request, queryEmbedder);
-        List<EvidenceSearchPort.Evidence> ranked = found.isEmpty()
-                ? List.of() : rerank(question.isBlank() ? queries.getFirst() : question, found,
-                        reranker, scope, rerankGate);
-        return complete(path, request, split, question, ranked);
+        HybridRetrieval.VectorLookup lookup = query -> embed(queryEmbedder, query);
+        HybridRetrieval.Retrieved retrieved = HybridRetrieval.retrieve(evidenceSearch, path, question,
+                scope, request, lookup, context);
+        String rerankQuestion = rerankQuestion(question, request, context);
+        Ranked ranked = retrieved.candidates().isEmpty() ? Ranked.EMPTY
+                : rerank(rerankQuestion, retrieved.candidates(), reranker, scope, rerankGate,
+                        context.options());
+        return complete(path, request, split, question, ranked, context.plan(), retrieved.sources());
     }
 
     /**
@@ -172,21 +232,56 @@ public final class RagPipeline {
     public Outcome prepareFromCandidates(QaPorts.FrozenPath path, Request request,
             List<EvidenceSearchPort.Evidence> candidates, Reranker reranker,
             EvidenceGate rerankGate) {
+        return prepareFromCandidates(path, request, candidates, reranker, rerankGate,
+                RetrievalContext.legacy(), Map.of());
+    }
+
+    public Outcome prepareFromCandidates(QaPorts.FrozenPath path, Request request,
+            List<EvidenceSearchPort.Evidence> candidates, Reranker reranker,
+            EvidenceGate rerankGate, RetrievalContext context,
+            Map<String, List<EvidenceSource>> sources) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(candidates, "candidates");
         Objects.requireNonNull(reranker, "reranker");
         Objects.requireNonNull(rerankGate, "rerankGate");
+        Objects.requireNonNull(context, "context");
         SplitPath split = splitPath(path);
         EvidenceSearchPort.Scope scope = scopeFor(path.origin());
         String question = split.current().text() == null ? "" : split.current().text();
         List<EvidenceSearchPort.Evidence> restored = List.copyOf(candidates);
-        String rerankQuestion = question;
-        if (rerankQuestion.isBlank() && !request.retrievalQueries().isEmpty()) {
-            rerankQuestion = request.retrievalQueries().getFirst();
+        String rerankQuestion = rerankQuestion(question, request, context);
+        Ranked ranked = restored.isEmpty() ? Ranked.EMPTY
+                : rerank(rerankQuestion, restored, reranker, scope, rerankGate, context.options());
+        return complete(path, request, split, question, ranked, context.plan(),
+                sources == null ? Map.of() : sources);
+    }
+
+    /** Runs the hybrid recall with query vectors already persisted by the embedding stage. */
+    public RetrievalCandidates retrieveCandidates(QaPorts.FrozenPath path, Request request,
+            List<QueryVector> vectors, RetrievalContext context) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(vectors, "vectors");
+        Objects.requireNonNull(context, "context");
+        SplitPath split = splitPath(path);
+        EvidenceSearchPort.Scope scope = scopeFor(path.origin());
+        String question = split.current().text() == null ? "" : split.current().text();
+        Map<String, float[]> byQuery = new HashMap<>();
+        for (QueryVector item : vectors) {
+            if (item != null) {
+                byQuery.putIfAbsent(item.query(), item.vector());
+            }
         }
-        List<EvidenceSearchPort.Evidence> ranked = restored.isEmpty()
-                ? List.of() : rerank(rerankQuestion, restored, reranker, scope, rerankGate);
-        return complete(path, request, split, question, ranked);
+        HybridRetrieval.VectorLookup lookup = query -> {
+            float[] vector = byQuery.get(query);
+            if (vector == null) {
+                throw new RagException(RagException.QUERY_VECTOR_INVALID,
+                        "A planned query vector is missing");
+            }
+            return vector;
+        };
+        HybridRetrieval.Retrieved retrieved = HybridRetrieval.retrieve(evidenceSearch, path, question,
+                scope, request, lookup, context);
+        return new RetrievalCandidates(retrieved.candidates(), retrieved.sources());
     }
 
     /** Restores the exact persisted rerank candidate batch from its identity references. */
@@ -214,27 +309,37 @@ public final class RagPipeline {
     }
 
     private Outcome complete(QaPorts.FrozenPath path, Request request, SplitPath split,
-            String question, List<EvidenceSearchPort.Evidence> ranked) {
-        List<RagEvidence> selected = selectEvidence(ranked, request.budget());
-        MediaResult media = prepareMedia(path, request, split.current(), selected);
-        List<RagEvidence> sentEvidence = withSentMediaRefs(selected, media.images());
-        String currentText = currentUserText(question, sentEvidence, media);
-        List<RagMessage.ImagePart> imageParts = media.images().stream()
+            String question, Ranked ranked, RetrievalPlan plan,
+            Map<String, List<EvidenceSource>> sources) {
+        List<RagEvidence> selected = selectEvidence(ranked.evidence(), sources, plan,
+                request.budget(), question);
+        AttachmentCollection attachments = collectAttachments(split);
+        MediaResult media = prepareMedia(path, request, selected, attachments);
+        RagMediaBinding.Binding binding = RagMediaBinding.bind(selected, media.images(), media.missing());
+        List<RagEvidence> sentEvidence = binding.evidence();
+        List<QaMediaPort.MissingMedia> missing = new ArrayList<>(media.missing());
+        missing.addAll(binding.addedMissing());
+        List<QaMediaPort.InlineMedia> images = media.images();
+        OriginContext origin = contextBuilder.origin(path.origin());
+        RagContext rag = contextBuilder.rag(sentEvidence, RagMediaBinding.evidenceImageNumbers(sentEvidence, images));
+        AttachmentContext attachmentContext = contextBuilder.attachments(attachments.valid(),
+                media.textSegments(), ContextBuilder.imageNumbersByAttachment(images),
+                missing, attachments.filenames());
+        EvidenceStatus status = sentEvidence.isEmpty()
+                ? (ranked.weakExcluded() > 0 ? EvidenceStatus.WEAK_RELEVANCE : EvidenceStatus.EMPTY)
+                : EvidenceStatus.STRONG;
+        String contextText = promptAssembler.renderContext(origin, rag, attachmentContext, status);
+        List<RagMessage.ImagePart> imageParts = images.stream()
                 .map(image -> new RagMessage.ImagePart(image.imageId(), image.attachmentId(),
                         image.materialId(), image.materialVersionId(), image.materialFileId(),
                         image.mediaType(), image.locator(), image.content()))
                 .toList();
-        List<RagMessage> messages = new ArrayList<>();
-        messages.add(RagMessage.system(request.systemPrompt()));
-        for (QaPorts.FrozenMessage message : split.history()) {
-            String role = message.role().toLowerCase(Locale.ROOT);
-            messages.add(new RagMessage(role, List.of(new RagMessage.TextPart(
-                    message.text() == null ? "" : message.text()))));
-        }
-        messages.add(RagMessage.user(currentText, imageParts));
+        PromptAssembler.AssembledPrompt assembled = promptAssembler.assemble(split.history(),
+                contextText, question, imageParts);
+        List<RagMessage> messages = assembled.messages();
         QaViews.ContextUsage usage = meter.enforce(messages, request.limits());
-        return new Outcome(List.copyOf(messages), sentEvidence, media.images(), media.missing(), usage,
-                sentEvidence.isEmpty());
+        return new Outcome(List.copyOf(messages), sentEvidence, images, List.copyOf(missing),
+                usage, sentEvidence.isEmpty(), status);
     }
 
     /** Builds the exact evidence revalidation request for the model generation request. */
@@ -264,65 +369,41 @@ public final class RagPipeline {
         return meter.enforce(messages, limits);
     }
 
-    private static List<EvidenceSearchPort.Evidence> retrieve(EvidenceSearchPort evidenceSearch,
-            List<String> queries,
-            EvidenceSearchPort.Scope scope, Request request, QueryEmbedder embedder) {
-        if (queries.isEmpty()) {
-            return List.of();
+    private static float[] embed(QueryEmbedder embedder, String query) {
+        try {
+            return embedder.embed(query);
+        } catch (RagException failure) {
+            throw failure;
+        } catch (RuntimeException failure) {
+            throw new RagException(RagException.QUERY_VECTOR_INVALID,
+                    "Query embedding is unavailable", failure);
         }
-        int searchLimit = Math.min(100, Math.max(20, request.budget().maxEvidence() * 5));
-        Map<String, EvidenceSearchPort.Evidence> byId = new LinkedHashMap<>();
-        Map<String, Double> scores = new HashMap<>();
-        for (String query : queries) {
-            float[] vector;
-            try {
-                vector = embedder.embed(query);
-            } catch (RuntimeException failure) {
-                throw new RagException(RagException.QUERY_VECTOR_INVALID,
-                        "Query embedding is unavailable", failure);
-            }
-            validateVector(vector);
-            List<EvidenceSearchPort.Evidence> results;
-            try {
-                results = evidenceSearch.search(new EvidenceSearchPort.Query(query, vector, scope,
-                        searchLimit));
-            } catch (EvidenceSearchPort.Unavailable failure) {
-                throw new RagException(RagException.SEARCH_UNAVAILABLE,
-                        failure.getMessage() == null ? "Evidence search is unavailable" : failure.getMessage(),
-                        failure);
-            } catch (RuntimeException failure) {
-                throw new RagException(RagException.SEARCH_UNAVAILABLE,
-                        "Evidence search is unavailable", failure);
-            }
-            if (results == null) {
-                throw new RagException(RagException.SEARCH_UNAVAILABLE,
-                        "Evidence search returned no result");
-            }
-            Set<String> seen = new HashSet<>();
-            int rank = 0;
-            for (EvidenceSearchPort.Evidence evidence : results) {
-                if (evidence == null) {
-                    throw new RagException(RagException.SEARCH_UNAVAILABLE,
-                            "Evidence search returned an empty candidate");
-                }
-                if (!seen.add(evidence.evidenceId())) {
-                    continue;
-                }
-                rank++;
-                byId.putIfAbsent(evidence.evidenceId(), evidence);
-                scores.merge(evidence.evidenceId(), 1.0 / (60 + rank), Double::sum);
-            }
-        }
-        return scores.entrySet().stream()
-                .sorted(Comparator.comparingDouble((Map.Entry<String, Double> entry) ->
-                        entry.getValue()).reversed().thenComparing(Map.Entry::getKey))
-                .map(entry -> byId.get(entry.getKey()))
-                .toList();
     }
 
-    private static List<EvidenceSearchPort.Evidence> rerank(String question,
+    private static String rerankQuestion(String question, Request request, RetrievalContext context) {
+        if (!question.isBlank()) {
+            return question;
+        }
+        if (!request.retrievalQueries().isEmpty()) {
+            return request.retrievalQueries().getFirst();
+        }
+        if (context.plan() != null && !context.plan().queries().isEmpty()) {
+            return context.plan().queries().getFirst().query();
+        }
+        return "";
+    }
+
+    private record Ranked(List<EvidenceSearchPort.Evidence> evidence, int weakExcluded) {
+        private static final Ranked EMPTY = new Ranked(List.of(), 0);
+
+        private Ranked {
+            evidence = List.copyOf(evidence);
+        }
+    }
+
+    private static Ranked rerank(String question,
             List<EvidenceSearchPort.Evidence> candidates, Reranker reranker,
-            EvidenceSearchPort.Scope scope, EvidenceGate gate) {
+            EvidenceSearchPort.Scope scope, EvidenceGate gate, RetrievalOptions options) {
         List<RerankCandidate> request = candidatesForRerank(candidates);
         gate.beforeRerank(revalidationForRerank(scope, candidates));
         List<RerankScore> scores;
@@ -351,11 +432,19 @@ public final class RagPipeline {
                         "Reranker returned a duplicate candidate score");
             }
         }
-        return valid.entrySet().stream()
-                .sorted(Comparator.comparingDouble((Map.Entry<String, Double> entry) ->
-                        entry.getValue()).reversed().thenComparing(Map.Entry::getKey))
-                .map(entry -> byId.get(entry.getKey()))
-                .toList();
+        List<Map.Entry<String, Double>> ordered = new ArrayList<>(valid.entrySet());
+        ordered.sort(Comparator.comparingDouble((Map.Entry<String, Double> entry) ->
+                entry.getValue()).reversed().thenComparing(Map.Entry::getKey));
+        List<EvidenceSearchPort.Evidence> kept = new ArrayList<>();
+        int weakExcluded = 0;
+        for (Map.Entry<String, Double> entry : ordered) {
+            if (options.rerankMinScore() != null && entry.getValue() < options.rerankMinScore()) {
+                weakExcluded++;
+            } else {
+                kept.add(byId.get(entry.getKey()));
+            }
+        }
+        return new Ranked(kept, weakExcluded);
     }
 
     public static String currentQuestion(QaPorts.FrozenPath path) {
@@ -374,9 +463,16 @@ public final class RagPipeline {
             QaPorts.FrozenPath path, Request request, float[] vector) {
         String question = currentQuestion(path);
         var scope = scopeFor(path.origin());
-        var found = retrieve(search, question.isBlank() ? List.of() : List.of(question), scope,
-                request, ignored -> vector);
-        return revalidationForRerank(scope, found);
+        List<String> queries = question.isBlank() ? List.of() : List.of(question);
+        HybridRetrieval.Retrieved found = HybridRetrieval.retrieveExplicit(search, question, scope,
+                request, queries, ignored -> vector, RetrievalContext.legacy());
+        return revalidationForRerank(scope, found.candidates());
+    }
+
+    /** Builds the rerank-stage evidence revalidation from already retrieved candidates. */
+    public static EvidenceSearchPort.Revalidation rerankRevalidation(QaPorts.FrozenPath path,
+            List<EvidenceSearchPort.Evidence> candidates) {
+        return revalidationForRerank(scopeFor(path.origin()), candidates);
     }
 
     private static EvidenceSearchPort.Revalidation revalidationForRerank(
@@ -402,95 +498,172 @@ public final class RagPipeline {
                 evidence.rank(), evidence.title());
     }
 
-    private List<RagEvidence> selectEvidence(List<EvidenceSearchPort.Evidence> ranked, Budget budget) {
-        List<RagEvidence> selected = new ArrayList<>();
-        long usedTextTokens = 0;
-        for (EvidenceSearchPort.Evidence evidence : ranked) {
-            if (selected.size() >= budget.maxEvidence()) {
-                break;
-            }
-            long cost = textTokens(evidence.text());
-            if (usedTextTokens + cost > budget.maxEvidenceTextTokens()) {
-                continue;
-            }
-            usedTextTokens += cost;
-            selected.add(toEvidence(evidence, selected.size() + 1));
+    private List<RagEvidence> selectEvidence(List<EvidenceSearchPort.Evidence> ranked,
+            Map<String, List<EvidenceSource>> sources, RetrievalPlan plan, Budget budget,
+            String question) {
+        List<EvidenceSearchPort.Evidence> selected =
+                EvidenceSelector.select(ranked, sources, prioritize(plan, question),
+                        budget, tokenCounter);
+        List<RagEvidence> result = new ArrayList<>(selected.size());
+        for (int index = 0; index < selected.size(); index++) {
+            EvidenceSearchPort.Evidence evidence = selected.get(index);
+            result.add(toEvidence(evidence, index + 1,
+                    sources == null ? List.of() : sources.getOrDefault(evidence.evidenceId(), List.of())));
         }
-        return List.copyOf(selected);
+        return List.copyOf(result);
     }
 
-    private RagEvidence toEvidence(EvidenceSearchPort.Evidence evidence, int rank) {
+    private static RetrievalPlan prioritize(RetrievalPlan plan, String question) {
+        if (plan == null || question == null || question.isBlank()) {
+            return plan;
+        }
+        List<RetrievalPlan.QueryPlan> ordered = new ArrayList<>();
+        for (RetrievalPlan.QueryPlan query : plan.queries()) {
+            if (query.query().equals(question)) {
+                ordered.add(query);
+            }
+        }
+        for (RetrievalPlan.QueryPlan query : plan.queries()) {
+            if (!query.query().equals(question)) {
+                ordered.add(query);
+            }
+        }
+        return new RetrievalPlan(plan.fingerprint(), ordered, plan.fallback(), plan.fallbackReason());
+    }
+
+    private RagEvidence toEvidence(EvidenceSearchPort.Evidence evidence, int rank,
+            List<EvidenceSource> sources) {
         EvidenceSearchPort.Locator locator = evidence.locator();
         return new RagEvidence(evidence.evidenceId(), evidence.materialId(), evidence.materialVersionId(),
                 evidence.materialFileId(), evidence.chunkKey(), evidence.scopeKey(),
                 evidence.modelGeneration(), evidence.publicationEpoch(), evidence.sourceRevision(),
                 new QaPorts.Locator(locator.unitRef(), locator.start(), locator.end()), evidence.text(),
-                evidence.mediaRefs(), rank, evidence.title());
+                evidence.mediaRefs(), rank, evidence.title(), sources);
     }
 
-    private long textTokens(String text) {
-        try {
-            TokenCounter.Count count = tokenCounter.countText(text == null ? "" : text);
-            if (count == null || count.kind() == QaPorts.CountKind.UNAVAILABLE) {
-                throw new RagException(RagException.CONTEXT_COUNT_UNAVAILABLE,
-                        "Token counting returned no usable count");
+    private AttachmentCollection collectAttachments(SplitPath split) {
+        List<ContextBuilder.AttachmentInput> valid = new ArrayList<>();
+        List<QaMediaPort.MissingMedia> missing = new ArrayList<>();
+        Map<UUID, String> filenames = new LinkedHashMap<>();
+        Set<UUID> seen = new LinkedHashSet<>();
+        Instant now = clock.instant();
+        collectMessageAttachments(split.current(), AttachmentContext.Provenance.CURRENT_USER, seen,
+                valid, missing, filenames, now);
+        for (QaPorts.FrozenMessage message : split.history()) {
+            if (message != null && "USER".equalsIgnoreCase(message.role())) {
+                collectMessageAttachments(message, AttachmentContext.Provenance.HISTORY, seen, valid,
+                        missing, filenames, now);
             }
-            return count.tokens();
-        } catch (RagException failure) {
-            throw failure;
-        } catch (RuntimeException failure) {
-            throw new RagException(RagException.CONTEXT_COUNT_UNAVAILABLE,
-                    "Token counting is unavailable", failure);
+        }
+        return new AttachmentCollection(List.copyOf(valid), List.copyOf(missing),
+                Map.copyOf(filenames));
+    }
+
+    private static void collectMessageAttachments(QaPorts.FrozenMessage message,
+            AttachmentContext.Provenance provenance, Set<UUID> seen,
+            List<ContextBuilder.AttachmentInput> valid, List<QaMediaPort.MissingMedia> missing,
+            Map<UUID, String> filenames, Instant now) {
+        if (message == null || message.attachments() == null) {
+            return;
+        }
+        for (QaPorts.AttachmentRef ref : message.attachments()) {
+            if (ref == null || ref.attachmentId() == null || !seen.add(ref.attachmentId())) {
+                continue;
+            }
+            if (ref.filename() != null && !ref.filename().isBlank()) {
+                filenames.put(ref.attachmentId(), ref.filename());
+            }
+            if (!ref.available()) {
+                missing.add(new QaMediaPort.MissingMedia(ref.attachmentId(), null, null,
+                        "ATTACHMENT_UNAVAILABLE"));
+                continue;
+            }
+            if (ref.expiresAt() == null || !ref.expiresAt().isAfter(now)) {
+                missing.add(new QaMediaPort.MissingMedia(ref.attachmentId(), null, null,
+                        "ATTACHMENT_EXPIRED"));
+                continue;
+            }
+            valid.add(new ContextBuilder.AttachmentInput(ref, provenance));
         }
     }
 
     private MediaResult prepareMedia(QaPorts.FrozenPath path, Request request,
-            QaPorts.FrozenMessage current, List<RagEvidence> selected) {
+            List<RagEvidence> selected, AttachmentCollection attachments) {
         Budget budget = request.budget();
         QaMediaPort.MediaBudget fullBudget = new QaMediaPort.MediaBudget(budget.maxMediaItems(),
                 budget.maxMediaItemBytes(), budget.maxMediaTotalBytes());
-        MediaResult result = MediaResult.EMPTY;
-        if (!selected.isEmpty() && fullBudget.maxItems() > 0) {
-            List<QaMediaPort.EvidenceLocator> locators = selected.stream()
-                    .map(evidence -> new QaMediaPort.EvidenceLocator(evidence.evidenceId(),
-                            evidence.materialId(), evidence.materialVersionId(), evidence.materialFileId(),
-                            evidence.locator()))
-                    .toList();
+        MediaResult result = new MediaResult(List.of(), List.of(), attachments.missing());
+        if (!attachments.valid().isEmpty()) {
+            List<QaPorts.AttachmentRef> refs = attachments.valid().stream()
+                    .map(ContextBuilder.AttachmentInput::ref).toList();
             QaMediaPort.PreparedMedia prepared = callMedia(() ->
-                    mediaPort.readForEvidence(path.ownerId(), locators, fullBudget));
-            result = acceptMedia(prepared, fullBudget, result);
+                    mediaPort.readForGeneration(path.ownerId(), request.sessionId(), refs,
+                            fullBudget));
+            result = acceptMedia(orderAttachmentMedia(prepared, attachments.valid()), fullBudget,
+                    result);
         }
-        List<QaPorts.AttachmentRef> attachments = current.attachments() == null ? List.of()
-                : current.attachments().stream().filter(Objects::nonNull).toList();
-        if (!attachments.isEmpty()) {
-            int usedCount = result.images().size();
-            long usedBytes = result.images().stream().mapToLong(image -> image.content().length).sum();
-            int remainingItems = budget.maxMediaItems() - usedCount;
-            long remainingBytes = budget.maxMediaTotalBytes() - usedBytes;
-            if (remainingItems <= 0 || remainingBytes <= 0) {
-                result = withAttachmentBudgetMissing(result, attachments);
-            } else {
-                QaMediaPort.MediaBudget remaining = new QaMediaPort.MediaBudget(remainingItems,
-                        budget.maxMediaItemBytes(), remainingBytes);
-                QaMediaPort.PreparedMedia prepared = callMedia(() ->
-                        mediaPort.readForGeneration(path.ownerId(), request.sessionId(), attachments,
-                                remaining));
-                result = acceptMedia(prepared, fullBudget, result);
+        if (selected.isEmpty()) {
+            return result;
+        }
+        int usedCount = result.images().size();
+        long usedBytes = result.images().stream().mapToLong(image -> image.content().length).sum();
+        int remainingItems = budget.maxMediaItems() - usedCount;
+        long remainingBytes = budget.maxMediaTotalBytes() - usedBytes;
+        if (remainingItems <= 0 || remainingBytes <= 0) {
+            List<QaMediaPort.MissingMedia> missing = new ArrayList<>(result.missing());
+            for (RagEvidence evidence : selected) {
+                if (!evidence.mediaRefs().isEmpty()) {
+                    missing.add(new QaMediaPort.MissingMedia(null, evidence.evidenceId(),
+                            evidence.mediaRefs().getFirst().mediaId(), "MEDIA_BUDGET_EXCEEDED"));
+                }
             }
+            return new MediaResult(result.images(), result.textSegments(), List.copyOf(missing));
         }
-        return result;
+        List<QaMediaPort.EvidenceLocator> locators = selected.stream()
+                .map(evidence -> new QaMediaPort.EvidenceLocator(evidence.evidenceId(),
+                        evidence.materialId(), evidence.materialVersionId(),
+                        evidence.materialFileId(), evidence.locator()))
+                .toList();
+        QaMediaPort.MediaBudget remaining = new QaMediaPort.MediaBudget(remainingItems,
+                budget.maxMediaItemBytes(), remainingBytes);
+        QaMediaPort.PreparedMedia prepared = callMedia(() ->
+                mediaPort.readForEvidence(path.ownerId(), locators, remaining));
+        return acceptMedia(prepared, fullBudget, result);
     }
 
-    private static MediaResult withAttachmentBudgetMissing(MediaResult base,
-            List<QaPorts.AttachmentRef> attachments) {
-        List<QaMediaPort.MissingMedia> missing = new ArrayList<>(base.missing());
-        for (QaPorts.AttachmentRef attachment : attachments) {
-            if (attachment.attachmentId() != null) {
-                missing.add(new QaMediaPort.MissingMedia(attachment.attachmentId(), null, null,
-                        "MEDIA_BUDGET_EXCEEDED"));
+    private static QaMediaPort.PreparedMedia orderAttachmentMedia(
+            QaMediaPort.PreparedMedia prepared, List<ContextBuilder.AttachmentInput> valid) {
+        Map<UUID, Integer> order = new LinkedHashMap<>();
+        for (int index = 0; index < valid.size(); index++) {
+            order.put(valid.get(index).ref().attachmentId(), index);
+        }
+        List<QaMediaPort.InlineMedia> images = new ArrayList<>();
+        for (QaMediaPort.InlineMedia image : prepared.images()) {
+            if (image == null) {
+                continue;
+            }
+            if (image.attachmentId() != null && !order.containsKey(image.attachmentId())) {
+                continue;
+            }
+            images.add(image);
+        }
+        images.sort(Comparator.comparingInt(image -> image.attachmentId() == null ? order.size()
+                : order.getOrDefault(image.attachmentId(), order.size())));
+        List<QaMediaPort.TextSegment> segments = new ArrayList<>();
+        for (QaMediaPort.TextSegment segment : prepared.textSegments()) {
+            if (segment != null && (segment.attachmentId() == null
+                    || order.containsKey(segment.attachmentId()))) {
+                segments.add(segment);
             }
         }
-        return new MediaResult(base.images(), base.textSegments(), List.copyOf(missing));
+        List<QaMediaPort.MissingMedia> missing = new ArrayList<>();
+        for (QaMediaPort.MissingMedia item : prepared.missing()) {
+            if (item != null && (item.attachmentId() == null
+                    || order.containsKey(item.attachmentId()))) {
+                missing.add(item);
+            }
+        }
+        return new QaMediaPort.PreparedMedia(images, segments, missing);
     }
 
     private static QaMediaPort.PreparedMedia callMedia(
@@ -552,143 +725,6 @@ public final class RagPipeline {
         return new MediaResult(List.copyOf(images), List.copyOf(segments), List.copyOf(missing));
     }
 
-    private static List<RagEvidence> withSentMediaRefs(List<RagEvidence> selected,
-            List<QaMediaPort.InlineMedia> sentImages) {
-        List<RagEvidence> result = new ArrayList<>();
-        for (RagEvidence evidence : selected) {
-            result.add(withSentMediaRefs(evidence, sentImages));
-        }
-        return List.copyOf(result);
-    }
-
-    private static RagEvidence withSentMediaRefs(RagEvidence evidence,
-            List<QaMediaPort.InlineMedia> sentImages) {
-        List<EvidenceSearchPort.MediaRef> refs = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        for (EvidenceSearchPort.MediaRef ref : evidence.mediaRefs()) {
-            if (isSentImage(ref, sentImages)) {
-                addRef(refs, seen, ref);
-            }
-        }
-        addSentImageRefs(evidence, sentImages, refs, seen);
-        return new RagEvidence(evidence.evidenceId(), evidence.materialId(),
-                evidence.materialVersionId(), evidence.materialFileId(), evidence.chunkKey(),
-                evidence.scopeKey(), evidence.modelGeneration(), evidence.publicationEpoch(),
-                evidence.sourceRevision(), evidence.locator(), evidence.text(), List.copyOf(refs),
-                evidence.rank(), evidence.title());
-    }
-
-    private static boolean isSentImage(EvidenceSearchPort.MediaRef ref,
-            List<QaMediaPort.InlineMedia> sentImages) {
-        for (QaMediaPort.InlineMedia image : sentImages) {
-            if (image.imageId().equals(ref.mediaId())
-                    || Objects.equals(image.materialVersionId(), ref.materialVersionId())
-                    && Objects.equals(image.materialFileId(), ref.materialFileId())
-                    && locatorMatches(image.locator(), ref.locator())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void addSentImageRefs(RagEvidence evidence,
-            List<QaMediaPort.InlineMedia> sentImages, List<EvidenceSearchPort.MediaRef> refs,
-            Set<String> seen) {
-        for (QaMediaPort.InlineMedia image : sentImages) {
-            if (!matchesEvidenceLocator(image, evidence)) {
-                continue;
-            }
-            EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator(
-                    evidence.locator().unitRef(), evidence.locator().start(), evidence.locator().end());
-            addRef(refs, seen, new EvidenceSearchPort.MediaRef(
-                    image.materialId() == null ? evidence.materialId() : image.materialId(),
-                    image.materialVersionId(), image.materialFileId(), image.imageId(),
-                    image.mediaType(), locator));
-        }
-    }
-
-    private static boolean matchesEvidenceLocator(QaMediaPort.InlineMedia image, RagEvidence evidence) {
-        if (!Objects.equals(image.materialVersionId(), evidence.materialVersionId())) {
-            return false;
-        }
-        if (image.materialFileId() != null && evidence.materialFileId() != null
-                && !Objects.equals(image.materialFileId(), evidence.materialFileId())) {
-            return false;
-        }
-        return locatorMatches(image.locator(), new EvidenceSearchPort.Locator(
-                evidence.locator().unitRef(), evidence.locator().start(), evidence.locator().end()));
-    }
-
-    private static boolean locatorMatches(String imageLocator, EvidenceSearchPort.Locator locator) {
-        if (imageLocator == null || imageLocator.isBlank() || locator == null
-                || locator.unitRef() == null || locator.unitRef().isBlank()) {
-            return true;
-        }
-        return imageLocator.equals(locator.unitRef());
-    }
-
-    private static void addRef(List<EvidenceSearchPort.MediaRef> refs, Set<String> seen,
-            EvidenceSearchPort.MediaRef ref) {
-        if (seen.add(ref.mediaId().toString())) {
-            refs.add(ref);
-        }
-    }
-
-    private static String currentUserText(String question, List<RagEvidence> evidence,
-            MediaResult media) {
-        StringBuilder text = new StringBuilder(question == null ? "" : question);
-        if (evidence.isEmpty()) {
-            text.append("\n\n[Evidence status] No eligible course material evidence was found. ")
-                    .append("Answer from general knowledge and clearly state that no course material ")
-                    .append("evidence supports the answer.");
-        } else {
-            text.append("\n\n[Course material evidence]");
-            for (int index = 0; index < evidence.size(); index++) {
-                RagEvidence item = evidence.get(index);
-                text.append("\n[").append(index + 1).append("]");
-                if (!item.title().isBlank()) {
-                    text.append(' ').append(item.title());
-                }
-                if (item.locator().unitRef() != null && !item.locator().unitRef().isBlank()) {
-                    text.append(" (").append(item.locator().unitRef()).append(')');
-                }
-                text.append('\n').append(item.text());
-            }
-        }
-        for (QaMediaPort.TextSegment segment : media.textSegments()) {
-            text.append("\n\n[");
-            if (segment.attachmentId() != null) {
-                text.append("Attachment");
-                if (segment.filename() != null && !segment.filename().isBlank()) {
-                    text.append(": ").append(segment.filename());
-                }
-            } else {
-                text.append("Prepared text");
-            }
-            text.append("]\n").append(segment.text());
-        }
-        if (!media.missing().isEmpty()) {
-            List<String> reasons = media.missing().stream().map(QaMediaPort.MissingMedia::reason)
-                    .distinct().sorted().toList();
-            text.append("\n\n[Media notice] Some referenced media or attachments were excluded: ")
-                    .append(String.join(", ", reasons)).append('.');
-        }
-        return text.toString();
-    }
-
-    private static void validateVector(float[] vector) {
-        if (vector == null || vector.length == 0) {
-            throw new RagException(RagException.QUERY_VECTOR_INVALID,
-                    "Query embedding returned an empty vector");
-        }
-        for (float value : vector) {
-            if (!Float.isFinite(value)) {
-                throw new RagException(RagException.QUERY_VECTOR_INVALID,
-                        "Query embedding returned a non-finite value");
-            }
-        }
-    }
-
     private static EvidenceSearchPort.Scope scopeFor(QaPorts.OriginSnapshot origin) {
         if (origin == null || origin.type() == null) {
             throw new RagException(RagException.INVALID_PATH, "The frozen path has no origin");
@@ -740,9 +776,18 @@ public final class RagPipeline {
             throw new RagException(RagException.INVALID_PATH,
                     "The frozen path does not end with a user question");
         }
+        for (int index = currentIndex + 1; index < ordered.size(); index++) {
+            if (ordered.get(index) != null) {
+                throw new RagException(RagException.INVALID_PATH,
+                        "The frozen path must end with the current user question");
+            }
+        }
+        return new SplitPath(ordered.get(currentIndex), history(ordered.subList(0, currentIndex)));
+    }
+
+    private static List<QaPorts.FrozenMessage> history(List<QaPorts.FrozenMessage> preceding) {
         List<QaPorts.FrozenMessage> history = new ArrayList<>();
-        for (int index = 0; index < currentIndex; index++) {
-            QaPorts.FrozenMessage message = ordered.get(index);
+        for (QaPorts.FrozenMessage message : preceding) {
             if (message == null) {
                 continue;
             }
@@ -753,14 +798,15 @@ public final class RagPipeline {
             }
             history.add(message);
         }
-        return new SplitPath(ordered.get(currentIndex), List.copyOf(history));
+        return List.copyOf(history);
     }
 
     private record SplitPath(QaPorts.FrozenMessage current, List<QaPorts.FrozenMessage> history) { }
 
+    private record AttachmentCollection(List<ContextBuilder.AttachmentInput> valid,
+            List<QaMediaPort.MissingMedia> missing, Map<UUID, String> filenames) { }
+
     private record MediaResult(List<QaMediaPort.InlineMedia> images,
             List<QaMediaPort.TextSegment> textSegments,
-            List<QaMediaPort.MissingMedia> missing) {
-        private static final MediaResult EMPTY = new MediaResult(List.of(), List.of(), List.of());
-    }
+            List<QaMediaPort.MissingMedia> missing) { }
 }

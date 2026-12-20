@@ -1,6 +1,7 @@
 import axios, { AxiosHeaders, type AxiosError } from "axios";
 import type { components } from "@project2/contracts";
 import { notificationMethods } from "@project2/api-client/notifications";
+import { qaMethods } from "@project2/api-client/qa";
 
 export type { components, paths } from "@project2/contracts";
 export {
@@ -25,6 +26,8 @@ export {
 } from "@project2/contracts/qa-navigation";
 export type { QaPathSelection, QaRouteSearch } from "@project2/contracts/qa-navigation";
 export * from "@project2/contracts/qa-composition";
+export * from "@project2/contracts/qa-options";
+export { qaMethods } from "@project2/api-client/qa";
 export type {
   MarkdownDisplayProps,
   MaterialReference,
@@ -168,6 +171,7 @@ export function createApiClient(onUnauthorized?: () => void) {
     adminAccounts: adminAccountMethods(request),
     courses: courseMethods(request),
     notifications: notificationMethods(request),
+    qa: qaMethods(request),
     account: {
       ...accountLifecycleMethods(request),
       entryContext: () => request<components["schemas"]["EntryContext"]>("/account/entry-context"),

@@ -9304,7 +9304,7 @@
       "get": {
         "operationId": "getQaSession",
         "summary": "QA-05 read owned QA session snapshot",
-        "description": "Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer.",
+        "description": "Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose frozen generationOptions when recorded (absent on legacy rows), and the snapshot exposes verified generationOptionsCapabilities for new inputs.",
         "security": [
           {
             "session": []
@@ -9443,7 +9443,7 @@
       "post": {
         "operationId": "acceptQaGeneration",
         "summary": "QA-02 accept QA generation",
-        "description": "Accept ASK, EDIT or REGENERATE as a discriminated request. The same session and requestId with the same payload is idempotent; a different payload returns REQUEST_ID_REUSED. Active generation conflicts return GENERATION_IN_PROGRESS.",
+        "description": "Accept ASK, EDIT or REGENERATE as a discriminated request. Optional options are resolved, validated and frozen in the acceptance transaction; changes affect only newly accepted generations. The same session and requestId with the same payload and options is idempotent; a different payload or different options returns REQUEST_ID_REUSED. Unsupported options return 422 QA_MODEL_OPTION_UNSUPPORTED. Active generation conflicts return GENERATION_IN_PROGRESS.",
         "security": [
           {
             "session": []
@@ -18565,6 +18565,17 @@
                 "type": "null"
               }
             ]
+          },
+          "generationOptions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaGenerationOptionsView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Frozen requested/effective options and version for this answer version; absent on legacy rows."
           }
         },
         "additionalProperties": false
@@ -18715,6 +18726,11 @@
           "availability": {
             "type": "string",
             "enum": ["AVAILABLE", "UNAVAILABLE", "UNKNOWN"]
+          },
+          "ordinal": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "The 1-based citation number assigned to this evidence in this answer."
           }
         },
         "additionalProperties": false
@@ -18837,6 +18853,17 @@
                 "type": "null"
               }
             ]
+          },
+          "generationOptionsCapabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaGenerationCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Verified model option capabilities for new generations; absent responses fall back to provider default only."
           }
         },
         "additionalProperties": false
@@ -19005,6 +19032,112 @@
         "type": "string",
         "enum": ["CURRENT", "REFRESH_REQUIRED"]
       },
+      "QaThinkingLevel": {
+        "type": "string",
+        "enum": ["OFF", "LOW", "MEDIUM", "HIGH"],
+        "description": "Explicit thinking level requested by the caller. Omitted means the provider default is preserved; unsupported levels are rejected with QA_MODEL_OPTION_UNSUPPORTED."
+      },
+      "QaEffectiveThinkingLevel": {
+        "type": "string",
+        "enum": ["PROVIDER_DEFAULT", "OFF", "LOW", "MEDIUM", "HIGH"]
+      },
+      "QaGenerationOptionsRequest": {
+        "type": "object",
+        "properties": {
+          "queryRewriteEnabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Enables query rewrite planning before retrieval. Independent from thinkingLevel; defaults to false."
+          },
+          "thinkingLevel": {
+            "$ref": "#/components/schemas/QaThinkingLevel"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaRequestedGenerationOptions": {
+        "type": "object",
+        "required": ["queryRewriteEnabled", "thinkingLevel"],
+        "properties": {
+          "queryRewriteEnabled": {
+            "type": "boolean"
+          },
+          "thinkingLevel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaThinkingLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaEffectiveGenerationOptions": {
+        "type": "object",
+        "required": ["queryRewriteEnabled", "thinkingLevel"],
+        "properties": {
+          "queryRewriteEnabled": {
+            "type": "boolean"
+          },
+          "thinkingLevel": {
+            "$ref": "#/components/schemas/QaEffectiveThinkingLevel"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaGenerationOptionsView": {
+        "type": "object",
+        "required": ["requested", "effective", "version"],
+        "properties": {
+          "requested": {
+            "$ref": "#/components/schemas/QaRequestedGenerationOptions"
+          },
+          "effective": {
+            "$ref": "#/components/schemas/QaEffectiveGenerationOptions"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaGenerationCapabilities": {
+        "type": "object",
+        "required": [
+          "queryRewriteEnabledSupported",
+          "queryRewriteEnabledDefault",
+          "supportedThinkingLevels",
+          "defaultThinkingLevel",
+          "optionsVersion"
+        ],
+        "properties": {
+          "queryRewriteEnabledSupported": {
+            "type": "boolean"
+          },
+          "queryRewriteEnabledDefault": {
+            "type": "boolean"
+          },
+          "supportedThinkingLevels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QaThinkingLevel"
+            },
+            "uniqueItems": true
+          },
+          "defaultThinkingLevel": {
+            "$ref": "#/components/schemas/QaEffectiveThinkingLevel"
+          },
+          "optionsVersion": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "GenerationRequest": {
         "oneOf": [
           {
@@ -19018,6 +19151,9 @@
               "operation": {
                 "type": "string",
                 "const": "ASK"
+              },
+              "options": {
+                "$ref": "#/components/schemas/QaGenerationOptionsRequest"
               },
               "text": {
                 "type": "string",
@@ -19057,6 +19193,9 @@
                 "type": "string",
                 "const": "EDIT"
               },
+              "options": {
+                "$ref": "#/components/schemas/QaGenerationOptionsRequest"
+              },
               "targetMessageId": {
                 "type": "string",
                 "format": "uuid"
@@ -19086,6 +19225,9 @@
               "operation": {
                 "type": "string",
                 "const": "REGENERATE"
+              },
+              "options": {
+                "$ref": "#/components/schemas/QaGenerationOptionsRequest"
               },
               "targetMessageId": {
                 "type": "string",
@@ -19140,6 +19282,17 @@
                 "type": "null"
               }
             ]
+          },
+          "generationOptions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaGenerationOptionsView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Frozen options resolved for this accepted generation."
           }
         },
         "additionalProperties": false

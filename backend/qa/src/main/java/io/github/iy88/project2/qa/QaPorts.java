@@ -84,10 +84,35 @@ public interface QaPorts {
 
     record NewGeneration(UUID generationId, UUID sessionId, UUID actorId, AccessLevel accessLevel,
             UUID questionVersionId, UUID answerVersionId, UUID requestId, String payloadHash,
-            List<MessageRef> orderedContext, OriginSnapshot origin, Instant deadline) { }
+            List<MessageRef> orderedContext, OriginSnapshot origin, Instant deadline,
+            QaGenerationOptions.Request requestedOptions) {
+        public NewGeneration {
+            requestedOptions = requestedOptions == null
+                    ? QaGenerationOptions.Request.defaults() : requestedOptions;
+        }
+
+        public NewGeneration(UUID generationId, UUID sessionId, UUID actorId, AccessLevel accessLevel,
+                UUID questionVersionId, UUID answerVersionId, UUID requestId, String payloadHash,
+                List<MessageRef> orderedContext, OriginSnapshot origin, Instant deadline) {
+            this(generationId, sessionId, actorId, accessLevel, questionVersionId, answerVersionId,
+                    requestId, payloadHash, orderedContext, origin, deadline,
+                    QaGenerationOptions.Request.defaults());
+        }
+    }
 
     record GenerationHandle(UUID generationId, UUID questionVersionId, UUID answerVersionId,
-            UUID requestId, String payloadHash, Instant deadline) { }
+            UUID requestId, String payloadHash, Instant deadline,
+            QaGenerationOptions.Resolved options) {
+        public GenerationHandle {
+            options = options == null ? QaGenerationOptions.defaultResolved() : options;
+        }
+
+        public GenerationHandle(UUID generationId, UUID questionVersionId, UUID answerVersionId,
+                UUID requestId, String payloadHash, Instant deadline) {
+            this(generationId, questionVersionId, answerVersionId, requestId, payloadHash, deadline,
+                    QaGenerationOptions.defaultResolved());
+        }
+    }
 
     interface GenerationIntake {
         GenerationHandle createInTx(NewGeneration generation);
@@ -103,6 +128,12 @@ public interface QaPorts {
 
     interface BudgetPrecheck {
         BudgetResult precheck(UUID actorId, AccessLevel accessLevel);
+
+        /** Options-aware overload; frozen effective options must come from the accepted generation. */
+        default BudgetResult precheck(UUID actorId, AccessLevel accessLevel,
+                QaGenerationOptions.Resolved options) {
+            return precheck(actorId, accessLevel);
+        }
     }
 
     interface ContextMeter {
@@ -114,13 +145,47 @@ public interface QaPorts {
         QaViews.QueryTokenUsage readAnswerUsage(UUID answerVersionId);
     }
 
+    /** Read-only frozen generation option projection for snapshots, stages and API wiring. */
+    interface GenerationOptionsReader {
+        /** Resolves options with the configured model policy for callers performing a precheck. */
+        default QaGenerationOptions.Resolved resolve(QaGenerationOptions.Request requested) {
+            return QaGenerationOptions.resolve(requested, QaGenerationOptions.Policy.providerDefaultOnly());
+        }
+
+        Optional<QaGenerationOptions.Resolved> findResolvedByGeneration(UUID generationId);
+
+        Optional<QaViews.GenerationOptionsView> readByAnswer(UUID answerVersionId);
+
+        default Map<UUID, QaViews.GenerationOptionsView> readByAnswers(Collection<UUID> answerVersionIds) {
+            if (answerVersionIds == null || answerVersionIds.isEmpty()) {
+                return Map.of();
+            }
+            java.util.LinkedHashMap<UUID, QaViews.GenerationOptionsView> result =
+                    new java.util.LinkedHashMap<>();
+            for (UUID answerVersionId : answerVersionIds) {
+                readByAnswer(answerVersionId).ifPresent(view -> result.put(answerVersionId, view));
+            }
+            return Map.copyOf(result);
+        }
+
+        QaViews.GenerationCapabilitiesView capabilities();
+    }
+
     record AnswerPart(UUID partId, PartKind kind, String markdown, List<UUID> citationIds) { }
 
     record Locator(String unitRef, Integer start, Integer end) { }
 
     record CitationRecord(UUID citationId, UUID answerVersionId, UUID materialId,
             UUID materialVersionId, UUID materialFileId, String titleSnapshot, String fileNameSnapshot,
-            String courseTitleSnapshot, List<Locator> locators, String availability) {
+            String courseTitleSnapshot, List<Locator> locators, String availability, Integer ordinal) {
+        public CitationRecord(UUID citationId, UUID answerVersionId, UUID materialId,
+                UUID materialVersionId, UUID materialFileId, String titleSnapshot,
+                String fileNameSnapshot, String courseTitleSnapshot, List<Locator> locators,
+                String availability) {
+            this(citationId, answerVersionId, materialId, materialVersionId, materialFileId,
+                    titleSnapshot, fileNameSnapshot, courseTitleSnapshot, locators, availability, null);
+        }
+
         public QaViews.CitationView view() {
             List<QaViews.LocatorView> views = locators == null ? List.of() : locators.stream()
                     .map(locator -> new QaViews.LocatorView(locator.unitRef(), locator.start(),
@@ -128,7 +193,7 @@ public interface QaPorts {
                     .toList();
             return new QaViews.CitationView(citationId, answerVersionId, materialId, materialVersionId,
                     materialFileId, titleSnapshot, fileNameSnapshot, courseTitleSnapshot, views,
-                    availability == null ? "UNKNOWN" : availability);
+                    availability == null ? "UNKNOWN" : availability, ordinal);
         }
     }
 
@@ -184,7 +249,25 @@ public interface QaPorts {
 
     record FrozenPath(UUID ownerId, OriginSnapshot origin, long historyRevision,
             List<FrozenMessage> orderedMessages, Set<UUID> attachmentIds,
-            List<MessageRef> orderedRefs) { }
+            List<MessageRef> orderedRefs, boolean requestedQueryRewriteEnabled,
+            boolean effectiveQueryRewriteEnabled) {
+        public FrozenPath {
+            // Planning requires an explicit request; the effective flag can only narrow it.
+            effectiveQueryRewriteEnabled = requestedQueryRewriteEnabled && effectiveQueryRewriteEnabled;
+        }
+
+        public FrozenPath(UUID ownerId, OriginSnapshot origin, long historyRevision,
+                List<FrozenMessage> orderedMessages, Set<UUID> attachmentIds,
+                List<MessageRef> orderedRefs) {
+            this(ownerId, origin, historyRevision, orderedMessages, attachmentIds, orderedRefs,
+                    false, false);
+        }
+
+        /** Alias used by retrieval stages; only the effective frozen value enables planning. */
+        public boolean queryRewriteEnabled() {
+            return effectiveQueryRewriteEnabled;
+        }
+    }
 
     interface QaReadPort {
         QaViews.SessionSnapshot readOwnedSnapshot(UUID actorId, UUID sessionId, UUID answerVersionId);

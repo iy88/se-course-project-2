@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.generation;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import java.time.Instant;
 import java.util.List;
@@ -26,7 +27,8 @@ public record GenerationWorkContext(
         long committedBatchNo,
         Instant acceptedAt,
         Instant generationDeadline,
-        Instant executionDeadline) {
+        Instant executionDeadline,
+        QaGenerationOptions.Resolved generationOptions) {
     public GenerationWorkContext {
         Objects.requireNonNull(generationId, "generationId");
         Objects.requireNonNull(sessionId, "sessionId");
@@ -41,6 +43,20 @@ public record GenerationWorkContext(
         Objects.requireNonNull(acceptedAt, "acceptedAt");
         Objects.requireNonNull(generationDeadline, "generationDeadline");
         Objects.requireNonNull(executionDeadline, "executionDeadline");
+        generationOptions = generationOptions == null
+                ? QaGenerationOptions.defaultResolved() : generationOptions;
+    }
+
+    public GenerationWorkContext(UUID generationId, UUID sessionId, UUID actorId,
+            AccessLevel accessLevel, UUID questionVersionId, UUID answerVersionId, UUID requestId,
+            List<QaPorts.MessageRef> orderedContext, GenerationStage stage, long stageRevision,
+            int dispatchNo, int executionEpoch, UUID streamAttemptId, long streamProducerExecutionEpoch,
+            long committedBatchNo, Instant acceptedAt, Instant generationDeadline,
+            Instant executionDeadline) {
+        this(generationId, sessionId, actorId, accessLevel, questionVersionId, answerVersionId,
+                requestId, orderedContext, stage, stageRevision, dispatchNo, executionEpoch,
+                streamAttemptId, streamProducerExecutionEpoch, committedBatchNo, acceptedAt,
+                generationDeadline, executionDeadline, QaGenerationOptions.defaultResolved());
     }
 
     private static void occupiedStreamAttempt(UUID attemptId, long producerEpoch) {

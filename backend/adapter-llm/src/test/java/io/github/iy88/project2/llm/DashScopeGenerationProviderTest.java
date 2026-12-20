@@ -2,6 +2,7 @@ package io.github.iy88.project2.llm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -69,7 +70,7 @@ class DashScopeGenerationProviderTest {
     }
 
     @Test
-    void streamsReasoningAndTextWithInlineImagesAndReportsFullUsage() throws Exception {
+    void streamsTextWithInlineImagesDoesNotExposeRawReasoningAndReportsFullUsage() throws Exception {
         try (var conversations = mockConstruction(MultiModalConversation.class);
                 var rerankers = mockConstruction(TextReRank.class)) {
             var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture-key", 5000);
@@ -88,15 +89,20 @@ class DashScopeGenerationProviderTest {
             List<GenerationDelta> deltas = new ArrayList<>();
             var result = provider.stream(request, deltas::add);
 
-            assertEquals(List.of(new GenerationDelta(DeltaKind.REASONING_SUMMARY, "plan "),
-                    new GenerationDelta(DeltaKind.TEXT, "Answer"),
+            assertEquals(List.of(new GenerationDelta(DeltaKind.TEXT, "Answer"),
                     new GenerationDelta(DeltaKind.TEXT, "!")), deltas);
             assertEquals("dashscope", provider.provider());
             assertEquals("req-1", result.providerRequestId());
             assertEquals("stop", result.finishReason());
             assertEquals("Answer!", result.text());
-            assertEquals("plan ", result.reasoningSummary());
+            assertEquals("", result.reasoningSummary());
             assertEquals(new Usage(100L, 20L, 120L, 40L, 7L, 5L), result.usage());
+            assertTrue(result.metadata() != null);
+            assertEquals("dashscope", result.metadata().provider());
+            assertEquals("qwen3.8-flash", result.metadata().model());
+            assertEquals(Boolean.TRUE, result.metadata().requestedOptions().enableThinking());
+            assertEquals(Boolean.TRUE, result.metadata().appliedOptions().enableThinking());
+            assertTrue(result.metadata().elapsedMillis() >= 0);
 
             var captor = ArgumentCaptor.forClass(MultiModalConversationParam.class);
             verify(client).streamCall(captor.capture());
@@ -122,6 +128,104 @@ class DashScopeGenerationProviderTest {
             assertEquals("prior answer", history.getContent().get(0).get("text"));
             var followUp = (MultiModalMessage) param.getMessages().get(3);
             assertEquals("follow up", followUp.getContent().get(0).get("text"));
+        }
+    }
+
+    @Test
+    void mergesConsecutiveUserMessagesInAdapterWithExplicitBoundary() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            assertEquals(1, rerankers.constructed().size());
+            var client = conversations.constructed().getFirst();
+            var resultChunk = chunk("req-merge", "ok", null, "stop", null);
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(resultChunk));
+            var request = new GenerationRequest(List.of(
+                    Message.system("system prompt"),
+                    Message.user("context block", List.of(new Image("image/png", new byte[] {1}))),
+                    Message.user("original question", List.of(new Image("image/jpeg", new byte[] {2}))),
+                    Message.assistant("history answer"),
+                    Message.user("next question")), "qwen-vl-max", 128);
+
+            provider.stream(request, ignored -> { });
+
+            var captor = ArgumentCaptor.forClass(MultiModalConversationParam.class);
+            verify(client).streamCall(captor.capture());
+            var messages = captor.getValue().getMessages();
+            assertEquals(4, messages.size());
+            var merged = (MultiModalMessage) messages.get(1);
+            assertEquals("user", merged.getRole());
+            assertEquals(3, merged.getContent().size());
+            assertEquals("data:image/png;base64,AQ==", merged.getContent().get(0).get("image"));
+            assertEquals("data:image/jpeg;base64,Ag==", merged.getContent().get(1).get("image"));
+            assertEquals("context block" + DashScopeGenerationProvider.USER_MESSAGE_BOUNDARY
+                    + "original question", merged.getContent().get(2).get("text"));
+            assertEquals("assistant", ((MultiModalMessage) messages.get(2)).getRole());
+            assertEquals("next question",
+                    ((MultiModalMessage) messages.get(3)).getContent().get(0).get("text"));
+        }
+    }
+
+    @Test
+    void sendsThinkingAndBudgetOnlyForVerifiedModel() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            assertEquals(1, rerankers.constructed().size());
+            var client = conversations.constructed().getFirst();
+            var unsupportedChunk = chunk("req-unsupported", "a", null, "stop", null);
+            var verifiedChunk = chunk("req-verified", "b", null, "stop", null);
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(unsupportedChunk))
+                    .thenReturn(Flowable.just(verifiedChunk));
+
+            var unsupported = provider.stream(new GenerationRequest(
+                    List.of(Message.user("hi")), "qwen-vl-max", 64, null, null, true, 512),
+                    ignored -> { });
+            var verified = provider.stream(new GenerationRequest(
+                    List.of(Message.user("hi")), "qwen3.8-flash", 64, null, null, true, 512),
+                    ignored -> { });
+
+            var captor = ArgumentCaptor.forClass(MultiModalConversationParam.class);
+            verify(client, org.mockito.Mockito.times(2)).streamCall(captor.capture());
+            assertNull(captor.getAllValues().get(0).getEnableThinking());
+            assertEquals(Boolean.TRUE, captor.getAllValues().get(1).getEnableThinking());
+            assertTrue(provider.capabilities().supportsEnableThinking("qwen3.8-flash"));
+            assertFalse(provider.capabilities().supportsEnableThinking("qwen-vl-max"));
+            assertTrue(provider.capabilities().supportsThinkingBudget("qwen3.8-flash"));
+            assertEquals(512, captor.getAllValues().get(1).getParameters().get("thinking_budget"));
+            assertEquals(Boolean.TRUE, unsupported.metadata().requestedOptions().enableThinking());
+            assertEquals(512, unsupported.metadata().requestedOptions().thinkingBudgetTokens());
+            assertNull(unsupported.metadata().appliedOptions().enableThinking());
+            assertNull(unsupported.metadata().appliedOptions().thinkingBudgetTokens());
+            assertEquals(Boolean.TRUE, verified.metadata().appliedOptions().enableThinking());
+            assertEquals(512, verified.metadata().appliedOptions().thinkingBudgetTokens());
+            assertTrue(unsupported.metadata().elapsedMillis() >= 0);
+            assertTrue(verified.metadata().elapsedMillis() >= 0);
+        }
+    }
+
+    @Test
+    void preservesUnknownAndPartialUsageFields() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            assertEquals(1, rerankers.constructed().size());
+            var client = conversations.constructed().getFirst();
+            var partial = new MultiModalConversationUsage();
+            partial.setInputTokens(30);
+            var partialChunk = chunk("req-partial", "ok", null, "stop", partial);
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(partialChunk));
+
+            var result = provider.stream(request(), ignored -> { });
+
+            assertEquals(new Usage(30L, null, null, null, null, null), result.usage());
+            assertTrue(result.usage().hasReportedUsage());
+            assertNull(result.usage().outputTokens());
+            assertNull(result.usage().totalTokens());
+            assertNull(result.usage().cacheHitInputTokens());
         }
     }
 

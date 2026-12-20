@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import java.time.Clock;
 import java.time.Duration;
@@ -21,6 +22,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class GenerationWorkerTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
@@ -71,7 +73,8 @@ class GenerationWorkerTest {
         assertThat(stage.stageRevision()).isEqualTo(1);
         assertThat(stage.taskId()).isEqualTo(entity.activeModelTaskId());
         verify(outbox).dispatchModelInTx(eq(QaGenerationTopology.MODEL_QUERY_EMBEDDING),
-                eq(new GenerationPayloads.ModelTask(stage.taskId(), stage.itemId(), 1)), eq(NOW));
+                eq(new GenerationPayloads.ModelTask(stage.taskId(), stage.itemId(), 1,
+                        QaGenerationOptions.defaultResolved().frozen())), eq(NOW));
     }
 
     @Test
@@ -82,6 +85,33 @@ class GenerationWorkerTest {
         assertThat(worker.processTask(new GenerationPayloads.GenerationTask(entity.id(), 0, 1)))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.STALE);
         verify(outbox).dispatchModelInTx(any(), any(), any());
+    }
+
+    @Test
+    void dispatchesFrozenOptionsWithModelTaskForNonDefaultGeneration() {
+        QaGenerationOptions.Resolved options = QaGenerationOptions.resolve(
+                new QaGenerationOptions.Request(true, QaGenerationOptions.ThinkingLevel.OFF),
+                QaGenerationOptions.Policy.dashScopeVerified());
+        entity = QaGenerationEntity.queued(entity.id(), sessionId, entity.questionVersionId(), answerId,
+                entity.actorId(), entity.accessLevel(), entity.requestId(), "hash", NOW.plusSeconds(60),
+                NOW, options);
+        when(generations.findById(entity.id())).thenReturn(Optional.of(entity));
+        when(generations.findLocked(entity.id(), sessionId)).thenReturn(Optional.of(entity));
+        when(mutations.lockForGeneration(sessionId, entity.id(), answerId))
+                .thenReturn(new QaPorts.LockedQa(1, 0, null));
+        GenerationWorker worker = worker();
+
+        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(entity.id(), 0, 1)))
+                .isEqualTo(GenerationWorker.ProcessingOutcome.PROCESSED);
+
+        ArgumentCaptor<QaGenerationModelStageEntity> saved =
+                ArgumentCaptor.forClass(QaGenerationModelStageEntity.class);
+        verify(modelStages).saveAndFlush(saved.capture());
+        QaGenerationModelStageEntity stage = saved.getValue();
+        assertThat(stage.stage()).isEqualTo(GenerationStage.PLAN);
+        verify(outbox).dispatchModelInTx(eq(QaGenerationTopology.MODEL_GENERATE),
+                eq(new GenerationPayloads.ModelTask(stage.taskId(), stage.itemId(), 1,
+                        options.frozen())), eq(NOW));
     }
 
     @Test

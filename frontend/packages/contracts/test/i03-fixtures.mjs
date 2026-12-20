@@ -40,6 +40,38 @@ export const contextUsage = {
   countKind: "UPPER_BOUND",
 };
 
+export const generationOptions = {
+  requested: {
+    queryRewriteEnabled: true,
+    thinkingLevel: "OFF",
+  },
+  effective: {
+    queryRewriteEnabled: true,
+    thinkingLevel: "OFF",
+  },
+  version: "qa-generation-options-v1",
+};
+
+export const generationOptionsDefault = {
+  requested: {
+    queryRewriteEnabled: false,
+    thinkingLevel: null,
+  },
+  effective: {
+    queryRewriteEnabled: false,
+    thinkingLevel: "PROVIDER_DEFAULT",
+  },
+  version: "qa-generation-options-v1",
+};
+
+export const generationCapabilities = {
+  queryRewriteEnabledSupported: true,
+  queryRewriteEnabledDefault: false,
+  supportedThinkingLevels: ["OFF"],
+  defaultThinkingLevel: "PROVIDER_DEFAULT",
+  optionsVersion: "qa-generation-options-v1",
+};
+
 export const attachmentView = {
   attachmentId: ids.attachment,
   filename: "sample.pdf",
@@ -91,6 +123,7 @@ const assistantMessage = {
     },
   ],
   queryTokenUsage: knownUsage,
+  generationOptions,
   createdAt: now,
   endedAt: now,
 };
@@ -113,6 +146,7 @@ export const snapshot = {
   messages: [userMessage, assistantMessage],
   sourceSummaries: [citationView],
   contextUsage,
+  generationOptionsCapabilities: generationCapabilities,
   siblings: [
     {
       messageId: ids.question,
@@ -128,6 +162,13 @@ export const snapshotWithRecovery = {
   recoveryOperationId: "93000000-0000-4000-8000-000000000001",
   recoveryConfirmation: "CONFIRMED",
 };
+
+export const legacySnapshot = (() => {
+  const copy = structuredClone(snapshot);
+  delete copy.generationOptionsCapabilities;
+  delete copy.messages[1].generationOptions;
+  return copy;
+})();
 
 export const sessionPage = {
   items: [
@@ -160,11 +201,37 @@ export const generationAcceptedWithSnapshot = {
   snapshot,
 };
 
+export const generationAcceptedWithOptions = {
+  ...generationAccepted,
+  generationOptions,
+};
+
 export const askRequest = {
   requestId: ids.request,
   operation: "ASK",
   text: "解释低通滤波",
   base: { tailAnswerVersionId: null, historyRevision: "0" },
+};
+
+export const askRequestWithOptions = {
+  ...askRequest,
+  options: { queryRewriteEnabled: true, thinkingLevel: "OFF" },
+};
+
+export const editRequestWithOptions = {
+  requestId: ids.request,
+  operation: "EDIT",
+  targetMessageId: ids.question,
+  text: "修改问题",
+  attachmentIds: [],
+  options: { queryRewriteEnabled: true, thinkingLevel: "OFF" },
+};
+
+export const regenerateRequestWithOptions = {
+  requestId: ids.request,
+  operation: "REGENERATE",
+  targetMessageId: ids.answer,
+  options: { queryRewriteEnabled: false, thinkingLevel: "OFF" },
 };
 
 export const uploadRequest = {

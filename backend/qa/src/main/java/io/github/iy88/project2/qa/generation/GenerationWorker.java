@@ -5,7 +5,6 @@ import io.github.iy88.project2.qa.QaPorts;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -31,7 +30,6 @@ public final class GenerationWorker {
 
     private final TransactionRunner transactions;
     private final QaGenerationRepository generations;
-    private final QaGenerationContextRepository contexts;
     private final QaGenerationModelStageRepository modelStages;
     private final GenerationOutbox outbox;
     private final QaPorts.QaMutationPort mutations;
@@ -46,7 +44,7 @@ public final class GenerationWorker {
             Clock clock, Duration executionWindow, Duration retryDelay, int maxAttempts) {
         this.transactions = Objects.requireNonNull(transactions);
         this.generations = Objects.requireNonNull(generations);
-        this.contexts = Objects.requireNonNull(contexts);
+        Objects.requireNonNull(contexts);
         this.modelStages = Objects.requireNonNull(modelStages);
         this.outbox = Objects.requireNonNull(outbox);
         this.mutations = Objects.requireNonNull(mutations);
@@ -85,7 +83,8 @@ public final class GenerationWorker {
             return ProcessingOutcome.SKIPPED;
         }
         if (generation.stageRevision() != task.stageRevision()
-                || generation.dispatchNo() != task.dispatchNo()) {
+                || generation.dispatchNo() != task.dispatchNo()
+                || task.options() != null && !task.options().equals(generation.generationOptions().frozen())) {
             return ProcessingOutcome.STALE;
         }
         if (!dispatchableStage(generation)) {
@@ -103,7 +102,7 @@ public final class GenerationWorker {
         if (!generation.startExecution(task.stageRevision(), task.dispatchNo(), now, executionDeadline)) {
             return ProcessingOutcome.STALE;
         }
-        GenerationStage nextStage = nextStage(generation.stage());
+        GenerationStage nextStage = nextStage(generation);
         String route = routeFor(nextStage);
         UUID stageTaskId = UUID.randomUUID();
         UUID stageItemId = UUID.randomUUID();
@@ -116,7 +115,8 @@ public final class GenerationWorker {
                 generation.executionEpoch(), now);
         modelStages.saveAndFlush(stage);
         outbox.dispatchModelInTx(route,
-                new GenerationPayloads.ModelTask(stageTaskId, stageItemId, stage.dispatchNo()), now);
+                new GenerationPayloads.ModelTask(stageTaskId, stageItemId, stage.dispatchNo(),
+                        taskOptions(generation)), now);
         return ProcessingOutcome.PROCESSED;
     }
 
@@ -131,18 +131,28 @@ public final class GenerationWorker {
                         || stage == GenerationStage.GENERATE);
     }
 
-    private static GenerationStage nextStage(GenerationStage stage) {
-        return stage == GenerationStage.ACCEPTED || stage == GenerationStage.PLAN
-                ? GenerationStage.QUERY_EMBEDDING : stage;
+    private GenerationStage nextStage(QaGenerationEntity generation) {
+        GenerationStage stage = generation.stage();
+        if (stage != GenerationStage.ACCEPTED && stage != GenerationStage.PLAN) {
+            return stage;
+        }
+        return generation.generationOptions().effective().queryRewriteEnabled()
+                ? GenerationStage.PLAN : GenerationStage.QUERY_EMBEDDING;
     }
 
     private static String routeFor(GenerationStage stage) {
         return switch (stage) {
+            case PLAN -> QaGenerationTopology.MODEL_GENERATE;
             case QUERY_EMBEDDING -> QaGenerationTopology.MODEL_QUERY_EMBEDDING;
             case RERANK -> QaGenerationTopology.MODEL_RERANK;
             case GENERATE -> QaGenerationTopology.MODEL_GENERATE;
             default -> throw new IllegalArgumentException("unsupported model stage " + stage);
         };
+    }
+
+    private static io.github.iy88.project2.qa.QaGenerationOptions.Frozen taskOptions(
+            QaGenerationEntity generation) {
+        return generation.generationOptions().frozen();
     }
 
     public ProcessingOutcome processDeadline(GenerationPayloads.Deadline deadline) {

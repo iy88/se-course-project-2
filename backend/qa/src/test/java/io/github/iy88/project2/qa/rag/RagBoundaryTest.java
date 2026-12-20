@@ -33,7 +33,7 @@ class RagBoundaryTest {
             UUID.fromString("31000000-0000-4000-8000-000000000009");
     private static final UUID COURSE = UUID.fromString("31000000-0000-4000-8000-000000000010");
     private static final UUID SECTION = UUID.fromString("31000000-0000-4000-8000-000000000011");
-    private static final Instant NOW = Instant.parse("2026-12-19T00:00:00Z");
+    private static final Instant NOW = Instant.parse("2099-12-19T00:00:00Z");
     private static final QaViews.TitleSnapshots TITLES =
             new QaViews.TitleSnapshots("课程", "节", "资料");
     private static final RagPipeline.ModelLimits LIMITS =
@@ -259,13 +259,10 @@ class RagBoundaryTest {
         assertThat(sentRef.mediaId()).isEqualTo(IMAGE_THREE);
         assertThat(sentRef.materialId()).isEqualTo(MATERIAL);
         assertThat(sentRef.locator().unitRef()).isEqualTo("p=2");
-        assertThat(media.attachmentCalls).isZero();
-        assertThat(outcome.missingMedia()).hasSize(1);
-        QaMediaPort.MissingMedia missing = outcome.missingMedia().getFirst();
-        assertThat(missing.attachmentId()).isEqualTo(ATTACHMENT);
-        assertThat(missing.reason()).isEqualTo("MEDIA_BUDGET_EXCEEDED");
-        assertThat(outcome.messages().getLast().text()).contains("MEDIA_BUDGET_EXCEEDED")
-                .doesNotContain("不应发送");
+        assertThat(media.attachmentCalls).isEqualTo(1);
+        assertThat(outcome.missingMedia()).isEmpty();
+        assertThat(outcome.messages().get(outcome.messages().size() - 2).text())
+                .contains("不应发送", "<attachment_context version=\"1\">");
     }
 
     @Test

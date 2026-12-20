@@ -340,6 +340,28 @@ assert.equal(schemas.BudgetMode.enum.includes("ADMIN_EXEMPT"), true);
 
 // ---- Design fixtures ----
 assertMatches("design QA-ASK request", schemas.GenerationRequest, designCase("QA-ASK").request);
+for (const id of ["QA-OPTIONS-ASK", "QA-OPTIONS-DEFAULT"]) {
+  const item = designCase(id);
+  assertMatches("design " + id + " request", schemas.GenerationRequest, item.request);
+  assertMatches("design " + id + " options view", schemas.QaGenerationOptionsView, {
+    requested: item.expect.requested,
+    effective: item.expect.effective,
+    version: item.expect.version,
+  });
+}
+assertMatches(
+  "design QA-OPTIONS-HISTORY options view",
+  schemas.QaGenerationOptionsView,
+  designCase("QA-OPTIONS-HISTORY").generationOptions,
+);
+assertMatches(
+  "design QA-OPTIONS-HISTORY capabilities",
+  schemas.QaGenerationCapabilities,
+  designCase("QA-OPTIONS-HISTORY").generationOptionsCapabilities,
+);
+for (const request of designCase("QA-OPTIONS-MUTATIONS").requests) {
+  assertMatches("design QA-OPTIONS-MUTATIONS request", schemas.GenerationRequest, request);
+}
 assertMatches(
   "design QA-EXPIRED attachment",
   schemas.AttachmentView,
@@ -401,6 +423,9 @@ for (const request of [
     operation: "REGENERATE",
     targetMessageId: fx.ids.answer,
   },
+  fx.askRequestWithOptions,
+  fx.editRequestWithOptions,
+  fx.regenerateRequestWithOptions,
 ]) {
   assertMatches("QA-02 request", schemas.GenerationRequest, request);
 }
@@ -410,11 +435,27 @@ for (const value of [fx.sessionPage, fx.generationAccepted, fx.generationAccepte
 }
 assertMatches("QA-02 accepted", schemas.GenerationAccepted, fx.generationAccepted);
 assertMatches(
+  "QA-02 accepted with options",
+  schemas.GenerationAccepted,
+  fx.generationAcceptedWithOptions,
+);
+assertMatches(
   "QA-02 accepted snapshot",
   schemas.GenerationAccepted,
   fx.generationAcceptedWithSnapshot,
 );
 assertMatches("QA-05 snapshot", schemas.SessionSnapshot, fx.snapshot);
+assertMatches("QA-05 legacy snapshot without options", schemas.SessionSnapshot, fx.legacySnapshot);
+assertMatches(
+  "QA-05 assistant options view",
+  schemas.QaGenerationOptionsView,
+  fx.snapshot.messages[1].generationOptions,
+);
+assertMatches(
+  "QA-05 capabilities",
+  schemas.QaGenerationCapabilities,
+  fx.snapshot.generationOptionsCapabilities,
+);
 assertMatches(
   "QA-13 snapshot recovery projection",
   schemas.SessionSnapshot,
@@ -484,6 +525,37 @@ assertRejects("QA-02 invalid operation", schemas.GenerationRequest, {
   requestId: fx.ids.request,
   operation: "STOP",
 });
+assertRejects("QA-02 options unknown field", schemas.GenerationRequest, {
+  ...fx.askRequestWithOptions,
+  options: { ...fx.askRequestWithOptions.options, model: "other" },
+});
+assertRejects("QA-02 options non-boolean rewrite", schemas.GenerationRequest, {
+  ...fx.askRequestWithOptions,
+  options: { queryRewriteEnabled: "yes", thinkingLevel: "OFF" },
+});
+assertRejects("QA-02 options unknown level", schemas.GenerationRequest, {
+  ...fx.askRequestWithOptions,
+  options: { queryRewriteEnabled: false, thinkingLevel: "MAX" },
+});
+assertRejects("QA-05 invalid effective thinking level", schemas.QaGenerationOptionsView, {
+  ...fx.generationOptions,
+  effective: { queryRewriteEnabled: true, thinkingLevel: "DEFAULT" },
+});
+assertRejects("QA-05 options missing version", schemas.QaGenerationOptionsView, {
+  requested: fx.generationOptions.requested,
+  effective: fx.generationOptions.effective,
+});
+assertRejects("QA-05 capabilities missing supported levels", schemas.QaGenerationCapabilities, {
+  queryRewriteEnabledSupported: true,
+  queryRewriteEnabledDefault: false,
+  defaultThinkingLevel: "PROVIDER_DEFAULT",
+  optionsVersion: "qa-generation-options-v1",
+});
+assertMatches(
+  "QA-05 default options view with null requested level",
+  schemas.QaGenerationOptionsView,
+  fx.generationOptionsDefault,
+);
 assertRejects("QA snapshot extra field", schemas.SessionSnapshot, {
   ...fx.snapshot,
   privateBody: "hidden",

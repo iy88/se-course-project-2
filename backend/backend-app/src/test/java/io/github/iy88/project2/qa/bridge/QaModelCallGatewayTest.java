@@ -20,6 +20,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -157,6 +158,37 @@ class QaModelCallGatewayTest {
     }
 
     @Test
+    void planUsesQaPlanPurposeGenerationRatesAndBoundedOutputWithoutReceipt() {
+        RecordingCalls calls = new RecordingCalls();
+        FakeProvider provider = new FakeProvider();
+        provider.deltas = List.of(
+                new GenerationProvider.GenerationDelta(GenerationProvider.DeltaKind.TEXT, "{\"subqueries\":"),
+                new GenerationProvider.GenerationDelta(GenerationProvider.DeltaKind.TEXT, "[]}"));
+        provider.generationReply = new GenerationProvider.GenerationResult("plan-req", "stop",
+                new GenerationProvider.Usage(20L, 10L, 30L, 0L), "", "");
+        QaModelCallGateway gateway = new QaModelCallGateway(provider, calls, settings());
+        AtomicBoolean beforeCalled = new AtomicBoolean();
+        AtomicBoolean beforeObserved = new AtomicBoolean();
+        provider.beforeStreamCheck = () -> beforeObserved.set(beforeCalled.get());
+
+        String output = gateway.plan(context(), List.of(RagMessage.system("plan"),
+                RagMessage.user("question", List.of())), 60L, 40, DEADLINE,
+                () -> beforeCalled.set(true));
+
+        assertThat(output).isEqualTo("{\"subqueries\":[]}");
+        assertThat(beforeObserved).isTrue();
+        assertThat(provider.generationRequest.maxOutputTokens()).isEqualTo(40);
+        QaModelCalls.QaCall call = calls.calls.getFirst();
+        assertThat(call.operation()).isEqualTo(ModelUsagePort.Operation.GENERATION);
+        assertThat(call.purpose()).isEqualTo(ModelUsagePort.Purpose.QA_PLAN);
+        assertThat(call.rates()).isEqualTo(ModelCosting.GENERATION);
+        assertThat(call.estimatedTokens()).isEqualTo(100L);
+        assertThat(call.deadline()).isEqualTo(DEADLINE);
+        assertThat(call.requestKey()).contains(":plan:");
+        assertThat(calls.lastReply.receipt()).isNull();
+    }
+
+    @Test
     void deltaCallbackFailureAbortsStreamAsWriteFailure() {
         RecordingCalls calls = new RecordingCalls();
         FakeProvider provider = new FakeProvider();
@@ -218,6 +250,70 @@ class QaModelCallGatewayTest {
                         assertThat(ex.code()).isEqualTo(RagException.CONTEXT_LIMIT_EXCEEDED));
         assertThat(calls.calls).isEmpty();
         assertThat(provider.generationRequest).isNull();
+    }
+
+    @Test
+    void preservesSeparateConsecutiveUserMessagesAndFreezesExplicitOptions() {
+        RecordingCalls calls = new RecordingCalls();
+        FakeProvider provider = new FakeProvider();
+        provider.generationReply = new GenerationProvider.GenerationResult("gen-1", "stop",
+                new GenerationProvider.Usage(10L, 5L, 15L, null), "ok", "");
+        QaModelCallGateway gateway = new QaModelCallGateway(provider, calls, settings());
+        List<RagMessage> messages = List.of(RagMessage.system("system"),
+                RagMessage.user("context", List.of()), RagMessage.user("question", List.of()));
+
+        gateway.generate(context(), messages, 20L, DEADLINE, () -> { }, ignored -> { },
+                ignored -> 1L);
+
+        assertThat(provider.generationRequest.messages()).hasSize(3);
+        assertThat(provider.generationRequest.messages()).extracting(GenerationProvider.Message::role)
+                .containsExactly(GenerationProvider.Role.SYSTEM, GenerationProvider.Role.USER,
+                        GenerationProvider.Role.USER);
+        assertThat(provider.generationRequest.messages().get(1).text()).isEqualTo("context");
+        assertThat(provider.generationRequest.messages().get(2).text()).isEqualTo("question");
+        assertThat(provider.generationRequest.options()).isNotNull();
+        assertThat(provider.generationRequest.options().maxOutputTokens()).isEqualTo(200);
+        assertThat(provider.generationRequest.options().enableThinking()).isNull();
+        assertThat(provider.generationRequest.options().thinkingBudgetTokens()).isNull();
+    }
+
+    @Test
+    void thinkingOptionsRequireVerifiedCapabilitiesBeforeProviderCall() {
+        RecordingCalls calls = new RecordingCalls();
+        FakeProvider provider = new FakeProvider();
+        provider.generationReply = new GenerationProvider.GenerationResult("gen-1", "stop",
+                GenerationProvider.Usage.EMPTY, "ok", "");
+        List<RagMessage> messages = List.of(RagMessage.user("question", List.of()));
+
+        QaModelCallGateway unsupported = new QaModelCallGateway(provider, calls, settings(),
+                new GenerationProvider.ThinkingOptions(true, null));
+        assertThatThrownBy(() -> unsupported.generate(context(), messages, 20L, DEADLINE, () -> { },
+                ignored -> { }, ignored -> 1L))
+                .isInstanceOf(GenerationWorkFailure.class)
+                .satisfies(failure -> assertThat(((GenerationWorkFailure) failure).failureCode())
+                        .isEqualTo("MODEL_THINKING_UNSUPPORTED"));
+        assertThat(calls.calls).isEmpty();
+        assertThat(provider.generationRequest).isNull();
+
+        provider.capabilities = new GenerationProvider.ProviderCapabilities(
+                Set.of("general-model"), Set.of());
+        QaModelCallGateway budgetDenied = new QaModelCallGateway(provider, calls, settings(),
+                new GenerationProvider.ThinkingOptions(true, 64));
+        assertThatThrownBy(() -> budgetDenied.generate(context(), messages, 20L, DEADLINE, () -> { },
+                ignored -> { }, ignored -> 1L))
+                .isInstanceOf(GenerationWorkFailure.class)
+                .satisfies(failure -> assertThat(((GenerationWorkFailure) failure).failureCode())
+                        .isEqualTo("MODEL_THINKING_BUDGET_UNSUPPORTED"));
+        assertThat(calls.calls).isEmpty();
+        assertThat(provider.generationRequest).isNull();
+
+        QaModelCallGateway enabled = new QaModelCallGateway(provider, calls, settings(),
+                new GenerationProvider.ThinkingOptions(true, null));
+        enabled.generate(context(), messages, 20L, DEADLINE, () -> { }, ignored -> { },
+                ignored -> 1L);
+        assertThat(provider.generationRequest.options().enableThinking()).isTrue();
+        assertThat(provider.generationRequest.options().thinkingBudgetTokens()).isNull();
+        assertThat(calls.calls).hasSize(1);
     }
 
     private static QaGenerationBridgeSettings settings() {
@@ -283,10 +379,16 @@ class QaModelCallGatewayTest {
         private GenerationResult generationReply;
         private List<GenerationDelta> deltas = List.of();
         private Runnable beforeStreamCheck = () -> { };
+        private ProviderCapabilities capabilities = ProviderCapabilities.none();
 
         @Override
         public String provider() {
             return "dashscope";
+        }
+
+        @Override
+        public ProviderCapabilities capabilities() {
+            return capabilities;
         }
 
         @Override

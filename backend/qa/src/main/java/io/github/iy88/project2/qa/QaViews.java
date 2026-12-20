@@ -34,6 +34,32 @@ public final class QaViews {
         }
     }
 
+    public record RequestedGenerationOptionsView(boolean queryRewriteEnabled, String thinkingLevel) { }
+
+    public record EffectiveGenerationOptionsView(boolean queryRewriteEnabled, String thinkingLevel) { }
+
+    public record GenerationOptionsView(RequestedGenerationOptionsView requested,
+            EffectiveGenerationOptionsView effective, String version) {
+        public GenerationOptionsView {
+            if (requested == null || effective == null || version == null || version.isBlank()) {
+                throw new IllegalArgumentException("generation options view is incomplete");
+            }
+        }
+    }
+
+    public record GenerationCapabilitiesView(boolean queryRewriteEnabledSupported,
+            boolean queryRewriteEnabledDefault, List<String> supportedThinkingLevels,
+            String defaultThinkingLevel, String optionsVersion) {
+        public GenerationCapabilitiesView {
+            supportedThinkingLevels = supportedThinkingLevels == null ? List.of()
+                    : List.copyOf(supportedThinkingLevels);
+            if (defaultThinkingLevel == null || defaultThinkingLevel.isBlank()
+                    || optionsVersion == null || optionsVersion.isBlank()) {
+                throw new IllegalArgumentException("generation option capabilities are incomplete");
+            }
+        }
+    }
+
     public interface MessageView {
         UUID messageId();
 
@@ -52,12 +78,19 @@ public final class QaViews {
 
     public record AssistantMessageView(UUID messageId, UUID parentMessageId, String role, String status,
             List<PartView> parts, QueryTokenUsage queryTokenUsage, Instant createdAt, Instant endedAt,
-            String failureCode) implements MessageView {
+            String failureCode, GenerationOptionsView generationOptions) implements MessageView {
+        public AssistantMessageView(UUID messageId, UUID parentMessageId, String role, String status,
+                List<PartView> parts, QueryTokenUsage queryTokenUsage, Instant createdAt, Instant endedAt,
+                String failureCode) {
+            this(messageId, parentMessageId, role, status, parts, queryTokenUsage, createdAt, endedAt,
+                    failureCode, null);
+        }
+
         public AssistantMessageView(UUID messageId, UUID parentMessageId, String status,
                 List<PartView> parts, QueryTokenUsage queryTokenUsage, Instant createdAt, Instant endedAt,
                 String failureCode) {
             this(messageId, parentMessageId, "ASSISTANT", status, List.copyOf(parts), queryTokenUsage,
-                    createdAt, endedAt, failureCode);
+                    createdAt, endedAt, failureCode, null);
         }
     }
 
@@ -80,7 +113,16 @@ public final class QaViews {
 
     public record CitationView(UUID citationId, UUID answerVersionId, UUID materialId,
             UUID materialVersionId, UUID materialFileId, String titleSnapshot, String fileNameSnapshot,
-            String courseTitleSnapshot, List<LocatorView> locators, String availability) {
+            String courseTitleSnapshot, List<LocatorView> locators, String availability,
+            Integer ordinal) {
+        public CitationView(UUID citationId, UUID answerVersionId, UUID materialId,
+                UUID materialVersionId, UUID materialFileId, String titleSnapshot,
+                String fileNameSnapshot, String courseTitleSnapshot, List<LocatorView> locators,
+                String availability) {
+            this(citationId, answerVersionId, materialId, materialVersionId, materialFileId,
+                    titleSnapshot, fileNameSnapshot, courseTitleSnapshot, locators, availability, null);
+        }
+
         public CitationView {
             locators = locators == null ? List.of() : List.copyOf(locators);
         }
@@ -98,7 +140,16 @@ public final class QaViews {
             String throughSeq, UUID tailAnswerVersionId, ActiveGenerationView activeGeneration,
             Instant archivedAt, String archiveReason, List<MessageView> messages,
             List<CitationView> sourceSummaries, ContextUsage contextUsage,
-            List<SiblingNavigation> siblings) { }
+            List<SiblingNavigation> siblings, GenerationCapabilitiesView generationOptionsCapabilities) {
+        public SessionSnapshot(UUID sessionId, OriginView origin, String historyRevision,
+                String throughSeq, UUID tailAnswerVersionId, ActiveGenerationView activeGeneration,
+                Instant archivedAt, String archiveReason, List<MessageView> messages,
+                List<CitationView> sourceSummaries, ContextUsage contextUsage,
+                List<SiblingNavigation> siblings) {
+            this(sessionId, origin, historyRevision, throughSeq, tailAnswerVersionId, activeGeneration,
+                    archivedAt, archiveReason, messages, sourceSummaries, contextUsage, siblings, null);
+        }
+    }
 
     public record SessionListItem(UUID sessionId, String title, OriginView origin,
             Instant lastActivityAt, ActiveGenerationView activeGeneration, Instant archivedAt) { }
@@ -107,7 +158,14 @@ public final class QaViews {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record GenerationAccepted(UUID questionVersionId, UUID answerVersionId, String historyRevision,
-            UUID requestId, String sync, String streamUrl, SessionSnapshot snapshot) { }
+            UUID requestId, String sync, String streamUrl, SessionSnapshot snapshot,
+            GenerationOptionsView generationOptions) {
+        public GenerationAccepted(UUID questionVersionId, UUID answerVersionId, String historyRevision,
+                UUID requestId, String sync, String streamUrl, SessionSnapshot snapshot) {
+            this(questionVersionId, answerVersionId, historyRevision, requestId, sync, streamUrl,
+                    snapshot, null);
+        }
+    }
 
     public record ReadOnlyEvidence(boolean contentAuthorized, int evidenceCount,
             UUID questionVersionId, UUID answerVersionId, List<UUID> citationIds, String questionText,

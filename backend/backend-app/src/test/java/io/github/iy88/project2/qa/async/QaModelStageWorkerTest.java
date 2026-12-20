@@ -342,9 +342,11 @@ public class QaModelStageWorkerTest {
         ArgumentCaptor<List<RagMessage>> sent = ArgumentCaptor.forClass(List.class);
         verify(gateway).generate(any(), sent.capture(), anyLong(), any(), any(), any(), any(), any());
         RagMessage current = sent.getValue().getLast();
-        assertThat(current.text()).contains(evidenceOne.text(), evidenceTwo.text())
+        assertThat(current.text()).isEqualTo("Explain X");
+        RagMessage context = sent.getValue().get(sent.getValue().size() - 2);
+        assertThat(context.text()).contains(evidenceOne.text(), evidenceTwo.text())
                 .doesNotContain("New index candidate text.");
-        assertThat(current.images()).hasSize(1);
+        assertThat(context.images()).hasSize(1);
         verify(media).readForEvidence(any(), any(), any());
     }
 

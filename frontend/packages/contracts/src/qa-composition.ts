@@ -1,4 +1,9 @@
 import type { components } from "./generated";
+import type {
+  QaGenerationCapabilities,
+  QaGenerationOptionsDraft,
+  QaGenerationOptionsView,
+} from "./qa-options";
 
 type Schemas = components["schemas"];
 
@@ -92,6 +97,18 @@ export type MessageRendererProps = {
   message: QaMessage;
   readOnly: boolean;
   onCitationSelect?: (citationId: string, answerVersionId: string) => void;
+};
+
+export type QaGenerationOptionsControlProps = {
+  value: QaGenerationOptionsDraft;
+  capabilities?: QaGenerationCapabilities | null;
+  disabled?: boolean;
+  onChange: (value: QaGenerationOptionsDraft) => void;
+};
+
+export type QaGenerationOptionsSummaryProps = {
+  options?: QaGenerationOptionsView | null;
+  disabled?: boolean;
 };
 
 export type QaComponent<Props> = (props: Props) => unknown;

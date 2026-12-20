@@ -3,7 +3,9 @@ package io.github.iy88.project2.qa.generation;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
+import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.rag.RetrievalPlan;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -71,5 +73,55 @@ class GenerationStageModelTest {
         GenerationStageResultCodec.Rerank legacy = new GenerationStageResultCodec.Rerank("rfp", "fp",
                 List.of(new GenerationStageResultCodec.Score("e1", 0.9)));
         assertThat(codec.decodeRerank(codec.encodeRerank(legacy)).candidates()).isEmpty();
+    }
+
+    @Test
+    void planAndBoundEmbeddingFingerprintsBindSameGenerationAndRejectChanges() {
+        UUID generation = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        UUID answer = UUID.randomUUID();
+        List<QaPorts.MessageRef> refs = List.of(QaPorts.MessageRef.user(UUID.randomUUID()));
+        String plan = GenerationStageFingerprints.plan(generation, "问题", 3L, refs, "model:4:2048:256:15000");
+        assertThat(plan).isEqualTo(GenerationStageFingerprints.plan(generation, "问题", 3L, refs,
+                "model:4:2048:256:15000")).hasSize(64);
+        assertThat(plan).isNotEqualTo(GenerationStageFingerprints.plan(generation, "问题", 4L, refs,
+                "model:4:2048:256:15000"));
+        assertThat(plan).isNotEqualTo(GenerationStageFingerprints.plan(generation, "问题", 3L, refs,
+                "model:4:2048:256:30000"));
+        String bound = GenerationStageFingerprints.embedding("问题", actor, answer, plan,
+                List.of("问题", "子问题"), "model:3:gen-1");
+        assertThat(bound).isNotEqualTo(GenerationStageFingerprints.embedding("问题", actor, answer,
+                plan, List.of("问题"), "model:3:gen-1"));
+        assertThat(bound).isNotEqualTo(GenerationStageFingerprints.embedding("问题", actor, answer,
+                plan, List.of("问题", "子问题"), "model:3:gen-2"));
+        assertThat(GenerationStageFingerprints.embedding("问题", actor, answer))
+                .isNotEqualTo(bound);
+    }
+
+    @Test
+    void codecRoundTripsPlanAndDecodesLegacyV84PayloadsWithDefaults() {
+        GenerationStageResultCodec codec = new GenerationStageResultCodec();
+        RetrievalPlan plan = new RetrievalPlan("fp-plan", List.of(
+                new RetrievalPlan.QueryPlan("问题", List.of("事实")),
+                new RetrievalPlan.QueryPlan("子问题")), false, null);
+        String encoded = codec.encodePlan(plan);
+        assertThat(codec.decodePlan(encoded)).isEqualTo(plan);
+        RetrievalPlan fallback = new RetrievalPlan("fp-fallback", List.of(
+                new RetrievalPlan.QueryPlan("问题")), true, "PLAN_INPUT_LIMIT");
+        assertThat(codec.decodePlan(codec.encodePlan(fallback))).isEqualTo(fallback);
+
+        String legacyRerank = "{\"fingerprint\":\"rfp\",\"embeddingFingerprint\":\"efp\","
+                + "\"candidates\":[],\"scores\":[{\"evidenceId\":\"e1\",\"score\":0.5}]}";
+        GenerationStageResultCodec.Rerank decoded = codec.decodeRerank(legacyRerank);
+        assertThat(decoded.sources()).isEmpty();
+        assertThat(decoded.planFingerprint()).isNull();
+        assertThat(decoded.scores()).containsExactly(new GenerationStageResultCodec.Score("e1", 0.5));
+        String legacyEmbedding = "{\"fingerprint\":\"efp\",\"vector\":[0.5,0.25]}";
+        GenerationStageResultCodec.QueryEmbedding decodedEmbedding =
+                codec.decodeEmbedding(legacyEmbedding);
+        assertThat(decodedEmbedding.vector()).containsExactly(0.5f, 0.25f);
+        assertThat(decodedEmbedding.queries()).isEmpty();
+        assertThat(decodedEmbedding.planFingerprint()).isNull();
+        assertThat(decodedEmbedding.target()).isNull();
     }
 }

@@ -1,0 +1,6 @@
+{"question_id":"q1","relevant_evidence_ids":["e1"],"required_facts":["f-duration"],"fact_evidence":{"f-duration":["e1"]},"cited_evidence_ids":["e1"]}
+{"question_id":"q2","relevant_evidence_ids":["e1","e2"],"required_facts":["f-time","f-score"],"fact_evidence":{"f-time":["e1"],"f-score":["e2"]},"cited_evidence_ids":["e1","e2"]}
+{"question_id":"q3","relevant_evidence_ids":["e3"],"required_facts":["f-campus"],"fact_evidence":{"f-campus":["e3"]},"cited_evidence_ids":["e3"]}
+{"question_id":"q4","relevant_evidence_ids":[],"required_facts":[],"fact_evidence":{},"cited_evidence_ids":[]}
+{"question_id":"q5","relevant_evidence_ids":["img1"],"required_facts":["f-figure"],"fact_evidence":{"f-figure":["img1"]},"cited_evidence_ids":["img1"]}
+{"question_id":"q6","relevant_evidence_ids":[],"required_facts":["f-missing"],"fact_evidence":{"f-missing":["absent"]},"cited_evidence_ids":[]}

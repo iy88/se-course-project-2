@@ -1,0 +1,75 @@
+package io.github.iy88.project2.qa.stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class QaCitationMarkdownParserTest {
+    private record Paragraph(String markdown, List<String> tokens) { }
+
+    @Test
+    void parsesMarkersAcrossDeltasCrlfAndUnterminatedFinalMarker() {
+        List<Paragraph> paragraphs = new ArrayList<>();
+        QaCitationMarkdownParser parser = new QaCitationMarkdownParser(
+                (markdown, tokens) -> paragraphs.add(new Paragraph(markdown, List.copyOf(tokens))));
+
+        parser.accept("第一段。\r");
+        parser.accept("\n[ci");
+        parser.accept("te:1,");
+        parser.accept("2]\r\n\n第二段。\n");
+        parser.accept("[cite:2]");
+        parser.flush();
+
+        assertThat(paragraphs).containsExactly(
+                new Paragraph("第一段。", List.of("1", "2")),
+                new Paragraph("第二段。", List.of("2")));
+    }
+
+    @Test
+    void preservesForgedLinesAndIgnoredFenceMarkersAsLiteralMarkdown() {
+        List<Paragraph> paragraphs = new ArrayList<>();
+        QaCitationMarkdownParser parser = new QaCitationMarkdownParser(
+                (markdown, tokens) -> paragraphs.add(new Paragraph(markdown, List.copyOf(tokens))));
+        String forcedLines = String.join("\n",
+                "行内 [cite:1]",
+                "[cite:1] 后缀",
+                "[cite:a]",
+                "[cite:1, 2]");
+        parser.accept("[cite:1]\n\n" + forcedLines + "\n\n```\n[cite:1]\n```\n");
+        parser.flush();
+
+        assertThat(paragraphs).hasSize(2);
+        assertThat(paragraphs.get(0)).isEqualTo(new Paragraph(forcedLines, List.of()));
+        assertThat(paragraphs.get(1))
+                .isEqualTo(new Paragraph("```\n[cite:1]\n```", List.of()));
+    }
+
+    @Test
+    void mergesConsecutiveMarkersForPreviousParagraphAndDropsLeadingBlankLines() {
+        List<Paragraph> paragraphs = new ArrayList<>();
+        QaCitationMarkdownParser parser = new QaCitationMarkdownParser(
+                (markdown, tokens) -> paragraphs.add(new Paragraph(markdown, List.copyOf(tokens))));
+        parser.accept("\n\n段落\n[cite:1]\n[cite:2,3]\n\n```\n空白\n\n保留\n```\n");
+        parser.flush();
+
+        assertThat(paragraphs).containsExactly(
+                new Paragraph("段落", List.of("1", "2", "3")),
+                new Paragraph("```\n空白\n\n保留\n```", List.of()));
+    }
+
+    @Test
+    void detectsOnlyIndependentMarkerLines() {
+        assertThat(QaCitationMarkdownParser.parseMarkerNumbers("[cite:1,2]")).containsExactly("1", "2");
+        assertThat(QaCitationMarkdownParser.parseMarkerNumbers("  [cite:0] \t"))
+                .containsExactly("0");
+        assertThat(QaCitationMarkdownParser.parseMarkerNumbers("正文 [cite:1]"))
+                .isNull();
+        assertThat(QaCitationMarkdownParser.parseMarkerNumbers("[cite:1] 后缀"))
+                .isNull();
+        assertThat(QaCitationMarkdownParser.parseMarkerNumbers("[cite:1, 2]"))
+                .isNull();
+        assertThat(QaCitationMarkdownParser.parseMarkerNumbers("[cite:1,]")).isNull();
+    }
+}

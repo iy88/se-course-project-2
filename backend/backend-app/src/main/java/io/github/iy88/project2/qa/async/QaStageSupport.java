@@ -1,10 +1,14 @@
 package io.github.iy88.project2.qa.async;
 
 import io.github.iy88.project2.qa.generation.GenerationState;
+import io.github.iy88.project2.qa.generation.GenerationStageFingerprints;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import io.github.iy88.project2.qa.generation.QaGenerationEntity;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity;
+import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.rag.RagException;
+import io.github.iy88.project2.qa.rag.RagPipeline;
 import java.time.Instant;
 
 final class QaStageSupport {
@@ -35,5 +39,12 @@ final class QaStageSupport {
                 throw new GenerationWorkFailure(RagException.QUERY_VECTOR_INVALID, false);
             }
         }
+    }
+
+    static String planFingerprint(QaStageClaim claim, QaPorts.FrozenPath path,
+            QaGenerationBridgeSettings settings) {
+        return GenerationStageFingerprints.plan(claim.generationId(),
+                RagPipeline.currentQuestion(path), path.historyRevision(), claim.orderedContext(),
+                settings.planProfile());
     }
 }

@@ -19,6 +19,9 @@ import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity.TaskState;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository;
 import io.github.iy88.project2.qa.rag.RagException;
+import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.rag.RetrievalPlan;
+import io.github.iy88.project2.qa.rag.RetrievalTarget;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -173,6 +176,57 @@ class QaStageResultsTest {
 
         assertFailure(() -> results.loadRerank(claim), QaModelStageWorker.FINGERPRINT_MISMATCH,
                 false);
+    }
+
+    @Test
+    void loadsPlanResultAndRejectsFingerprintOrPayloadMismatch() {
+        RetrievalPlan plan = new RetrievalPlan("plan-fp", List.of(
+                new RetrievalPlan.QueryPlan("问题", List.of("事实")),
+                new RetrievalPlan.QueryPlan("子问题")), false, null);
+        String payload = codec.encodePlan(plan);
+        storeResult(GenerationStage.PLAN,
+                succeeded(GenerationStage.PLAN, "plan-fp", payload));
+
+        QaStageResults.PersistedPlan loaded = results.loadPlan(claim, "plan-fp");
+
+        assertThat(loaded.fingerprint()).isEqualTo("plan-fp");
+        assertThat(loaded.plan().queries()).extracting(RetrievalPlan.QueryPlan::query)
+                .containsExactly("问题", "子问题");
+        assertThat(results.findSucceededPlan(claim, "plan-fp")).isPresent();
+        assertFailure(() -> results.loadPlan(claim, "other-fp"),
+                QaModelStageWorker.FINGERPRINT_MISMATCH, false);
+
+        storeResult(GenerationStage.PLAN,
+                succeeded(GenerationStage.PLAN, "stored-fp", payload));
+        assertFailure(() -> results.loadPlan(claim, "plan-fp"),
+                QaModelStageWorker.FINGERPRINT_MISMATCH, false);
+
+        storeResult(GenerationStage.PLAN,
+                succeeded(GenerationStage.PLAN, "plan-fp", "{invalid"));
+        assertFailure(() -> results.loadPlan(claim, "plan-fp"), QaModelStageWorker.RESULT_MISSING, false);
+        storeResult(GenerationStage.PLAN, null);
+        assertFailure(() -> results.loadPlan(claim, "plan-fp"), QaModelStageWorker.RESULT_MISSING, false);
+    }
+
+    @Test
+    void loadEmbeddingReturnsPlanBoundQueriesAndTargetMetadata() {
+        String fingerprint = "embedding-v2-fp";
+        RetrievalTarget target = new RetrievalTarget("embed-model", 3, "gen-1");
+        String payload = codec.encodeEmbedding(new QueryEmbedding(fingerprint,
+                new float[] {0.25f, -0.5f, 0f}, List.of(
+                        new RagPipeline.QueryVector("问题", new float[] {0.25f, -0.5f, 0f}),
+                        new RagPipeline.QueryVector("子问题", new float[] {0f, 1f, 0f})),
+                "plan-fp", target));
+        storeResult(GenerationStage.QUERY_EMBEDDING,
+                succeeded(GenerationStage.QUERY_EMBEDDING, fingerprint, payload));
+
+        QaStageResults.PersistedEmbedding loaded = results.loadEmbedding(claim);
+
+        assertThat(loaded.planFingerprint()).isEqualTo("plan-fp");
+        assertThat(loaded.target()).isEqualTo(target);
+        assertThat(loaded.queries()).extracting(RagPipeline.QueryVector::query)
+                .containsExactly("问题", "子问题");
+        assertThat(loaded.vector()).containsExactly(0.25f, -0.5f, 0f);
     }
 
     private void storeResult(GenerationStage stage, QaGenerationModelStageEntity row) {

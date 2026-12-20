@@ -115,7 +115,7 @@ class QaStageGuardTest {
     void readPathReturnsFrozenPathAndMapsPathFailures() {
         when(reads.readFrozenPath(generation.id(), sessionId, claim.orderedContext()))
                 .thenReturn(path);
-        assertThat(guard.readPath(claim)).isSameAs(path);
+        assertThat(guard.readPath(claim)).isEqualTo(path);
 
         GenerationWorkFailure typed = new GenerationWorkFailure("QA_PATH_REJECTED", true);
         when(reads.readFrozenPath(generation.id(), sessionId, claim.orderedContext()))

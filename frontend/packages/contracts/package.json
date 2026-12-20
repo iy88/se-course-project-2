@@ -9,7 +9,8 @@
     "./course-composition": "./src/course-composition.ts",
     "./admin-feature-paths": "./src/admin-feature-paths.ts",
     "./qa-navigation": "./src/qa-navigation.ts",
-    "./qa-composition": "./src/qa-composition.ts"
+    "./qa-composition": "./src/qa-composition.ts",
+    "./qa-options": "./src/qa-options.ts"
   },
   "scripts": {
     "generate": "openapi-typescript ../../../backend/backend-app/src/main/resources/static/openapi.json -o src/generated.ts",

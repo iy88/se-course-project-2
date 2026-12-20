@@ -148,6 +148,44 @@ class EvidenceSearchServiceTest {
     }
 
     @Test
+    void channelSearchReturnsSeparateBm25AndKnnRanksAndActiveTarget() {
+        SearchProjection.Hit keywordOne = hit("doc-1", "chunk-1", "ES 1", 1.0);
+        SearchProjection.Hit keywordTwo = hit("doc-2", "chunk-2", "ES 2", 0.8);
+        SearchProjection.Hit semanticOne = hit("doc-2", "chunk-2", "ES 2", 0.9);
+        SearchProjection.Hit semanticTwo = hit("doc-3", "chunk-3", "ES 3", 0.7);
+        when(projection.bm25(eq("idx"), any(SearchProjection.Query.class)))
+                .thenReturn(List.of(keywordOne, keywordTwo));
+        when(projection.knn(eq("idx"), any(SearchProjection.Query.class)))
+                .thenReturn(List.of(semanticOne, semanticTwo));
+        EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator("p=3", 0, 4);
+        for (int index = 1; index <= 3; index++) {
+            String chunk = "chunk-" + index;
+            when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, chunk))
+                    .thenReturn(Optional.of(new EvidenceSnapshotStore.Row(MATERIAL, VERSION, FILE, 3L,
+                            chunk, "标题" + index, "PG 正文" + index, locator, List.of())));
+        }
+
+        EvidenceSearchPort.ChannelResults result = service.searchByChannel(
+                new EvidenceSearchPort.Query("问题", new float[] {1f, 0f, 0f},
+                        EvidenceSearchPort.Scope.all(), 2));
+
+        assertThat(result.channels()).hasSize(2);
+        EvidenceSearchPort.RankedChannel bm25 = result.channels().get(0);
+        assertThat(bm25.channel()).isEqualTo(EvidenceSearchPort.Channel.BM25);
+        assertThat(bm25.hits()).extracting(hit -> hit.evidence().chunkKey())
+                .containsExactly("chunk-1", "chunk-2");
+        assertThat(bm25.hits()).extracting(EvidenceSearchPort.ChannelHit::rank)
+                .containsExactly(1, 2);
+        EvidenceSearchPort.RankedChannel knn = result.channels().get(1);
+        assertThat(knn.channel()).isEqualTo(EvidenceSearchPort.Channel.KNN);
+        assertThat(knn.hits()).extracting(hit -> hit.evidence().chunkKey())
+                .containsExactly("chunk-2", "chunk-3");
+        assertThat(knn.hits().getFirst().evidence().text()).isEqualTo("PG 正文2");
+        assertThat(service.activeEmbeddingTarget()).isEqualTo(
+                new EvidenceSearchPort.EmbeddingTarget("embed-model", 3, "gen-1"));
+    }
+
+    @Test
     void failsClosedWhenEligibleMaterialHasNoVerifiedScope() {
         scopes = new ActiveScopeReader() {
             @Override

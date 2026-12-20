@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
@@ -211,8 +212,40 @@ class RetryTest {
         assertThat(saved.getValue().route()).isEqualTo(QaGenerationTopology.MODEL_RERANK);
         assertThat(saved.getValue().executionEpoch()).isEqualTo(2);
         verify(outbox).dispatchModelInTx(eq(QaGenerationTopology.MODEL_RERANK),
-                eq(new GenerationPayloads.ModelTask(saved.getValue().taskId(), saved.getValue().itemId(), 1)),
+                eq(new GenerationPayloads.ModelTask(saved.getValue().taskId(), saved.getValue().itemId(), 1,
+                        QaGenerationOptions.defaultResolved().frozen())),
                 eq(NOW));
+    }
+
+    @Test
+    void generationWorkerRetryReusesFrozenOptionsWithoutReResolvingThePolicy() {
+        QaGenerationOptions.Resolved options = QaGenerationOptions.resolve(
+                new QaGenerationOptions.Request(true, QaGenerationOptions.ThinkingLevel.OFF),
+                QaGenerationOptions.Policy.dashScopeVerified());
+        generation = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, questionId, answerId,
+                actorId, AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(120), NOW,
+                options);
+        UUID failedTask = UUID.randomUUID();
+        assertThat(generation.startExecution(0, 1, NOW, NOW.plusSeconds(60))).isTrue();
+        assertThat(generation.advanceStage(GenerationStage.RERANK, failedTask, 0, null)).isTrue();
+        assertThat(generation.planRetry(1, 1, NOW.plusSeconds(5))).isTrue();
+        when(generations.findById(generation.id())).thenReturn(Optional.of(generation));
+        when(generations.findLocked(generation.id(), sessionId)).thenReturn(Optional.of(generation));
+        when(mutations.lockForGeneration(sessionId, generation.id(), answerId))
+                .thenReturn(new QaPorts.LockedQa(1, 0, null));
+        GenerationWorker worker = new GenerationWorker(transactions, generations, contexts, stageStore,
+                outbox, mutations, stream, clock, Duration.ofSeconds(10), Duration.ofSeconds(5), 3);
+
+        GenerationWorker.ProcessingOutcome outcome = worker.processTask(
+                new GenerationPayloads.GenerationTask(generation.id(), 1, 2));
+
+        assertThat(outcome).isEqualTo(GenerationWorker.ProcessingOutcome.PROCESSED);
+        org.mockito.ArgumentCaptor<QaGenerationModelStageEntity> saved =
+                org.mockito.ArgumentCaptor.forClass(QaGenerationModelStageEntity.class);
+        verify(stageStore).saveAndFlush(saved.capture());
+        verify(outbox).dispatchModelInTx(eq(QaGenerationTopology.MODEL_RERANK),
+                eq(new GenerationPayloads.ModelTask(saved.getValue().taskId(), saved.getValue().itemId(), 1,
+                        options.frozen())), eq(NOW));
     }
 
     private QaStagePersistence persistence(int maxAttempts, Duration retryDelay) {

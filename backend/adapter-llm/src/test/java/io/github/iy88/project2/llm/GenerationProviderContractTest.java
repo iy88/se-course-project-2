@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
+import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -71,5 +73,41 @@ class GenerationProviderContractTest {
         var empty = new GenerationProvider.RerankRequest("model", "query", List.of("a"), 1);
         assertEquals(Boolean.FALSE, empty.returnDocuments());
         assertFalse(GenerationProvider.Usage.EMPTY.hasReportedUsage());
+    }
+
+    @Test
+    void validatesFrozenOptionsCapabilitiesAndCallMetadata() {
+        var options = new GenerationProvider.GenerationOptions(64, 0.2, 0.8,
+                new GenerationProvider.ThinkingOptions(true, 128));
+        var request = new GenerationProvider.GenerationRequest(
+                List.of(GenerationProvider.Message.user("hi")), "qwen3.8-flash", options);
+        assertEquals(64, request.maxOutputTokens());
+        assertEquals(0.2, request.temperature());
+        assertEquals(0.8, request.topP());
+        assertEquals(Boolean.TRUE, request.enableThinking());
+        assertEquals(128, request.thinkingBudgetTokens());
+        assertEquals(options, request.options());
+        assertThrows(IllegalArgumentException.class,
+                () -> new GenerationProvider.GenerationOptions(0, null, null,
+                        GenerationProvider.ThinkingOptions.NONE));
+        assertThrows(IllegalArgumentException.class,
+                () -> new GenerationProvider.GenerationOptions(64, null, null,
+                        new GenerationProvider.ThinkingOptions(false, 10)));
+        assertThrows(IllegalArgumentException.class,
+                () -> new GenerationProvider.ThinkingOptions(true, 0));
+        var capabilities = new GenerationProvider.ProviderCapabilities(
+                Set.of("qwen3.8-flash"), Set.of());
+        assertTrue(capabilities.supportsEnableThinking("qwen3.8-flash"));
+        assertFalse(capabilities.supportsEnableThinking("other"));
+        assertFalse(capabilities.supportsThinkingBudget("qwen3.8-flash"));
+        assertThrows(IllegalArgumentException.class,
+                () -> new GenerationProvider.ProviderCapabilities(Set.of(),
+                        Set.of("budget-only")));
+        var metadata = new GenerationProvider.CallMetadata("dashscope", "qwen3.8-flash", options,
+                options, Duration.ofMillis(12));
+        assertEquals(12L, metadata.elapsedMillis());
+        assertThrows(IllegalArgumentException.class,
+                () -> new GenerationProvider.CallMetadata("dashscope", "qwen3.8-flash", options,
+                        options, Duration.ofMillis(-1)));
     }
 }

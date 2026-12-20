@@ -46,7 +46,10 @@ final class QaStageGuard {
             if (path == null) {
                 throw new GenerationWorkFailure("QA_PATH_INVALID", false);
             }
-            return path;
+            var options = claim.generationOptions();
+            return new QaPorts.FrozenPath(path.ownerId(), path.origin(), path.historyRevision(),
+                    path.orderedMessages(), path.attachmentIds(), path.orderedRefs(),
+                    options.requested().queryRewriteEnabled(), options.effective().queryRewriteEnabled());
         } catch (GenerationWorkFailure failure) {
             throw failure;
         } catch (RuntimeException failure) {

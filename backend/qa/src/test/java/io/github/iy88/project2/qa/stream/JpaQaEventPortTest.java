@@ -89,7 +89,7 @@ class JpaQaEventPortTest {
         when(citationQuery.setParameter(anyInt(), any())).thenReturn(citationQuery);
         when(citationQuery.getResultList()).thenReturn(List.<Object[]>of(
                 new Object[] { citationId, answerId, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-                        "资料", "file.pdf", null, "[{\"unitRef\":\"p=1\",\"start\":0,\"end\":4}]" }));
+                        "资料", "file.pdf", null, "[{\"unitRef\":\"p=1\",\"start\":0,\"end\":4}]", 0 }));
         when(em.createNativeQuery(any(String.class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
             if (sql.contains("pc.part_id")) {

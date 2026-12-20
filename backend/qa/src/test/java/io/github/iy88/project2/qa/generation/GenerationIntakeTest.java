@@ -16,6 +16,7 @@ import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import java.time.Clock;
 import java.time.Instant;
@@ -110,6 +111,106 @@ class GenerationIntakeTest {
     }
 
     @Test
+    void acceptsExplicitOptionsAndFreezesThemInTheSameTransactionAndTaskPayload() {
+        GenerationIntake optionIntake = optionIntake();
+        QaPorts.NewGeneration request = request(UUID.randomUUID(), UUID.randomUUID(), "hash-a",
+                new QaGenerationOptions.Request(true, QaGenerationOptions.ThinkingLevel.OFF));
+
+        QaPorts.GenerationHandle handle = optionIntake.createInTx(request);
+
+        assertThat(handle.generationId()).isEqualTo(request.generationId());
+        assertThat(handle.options().effective().queryRewriteEnabled()).isTrue();
+        assertThat(handle.options().effective().thinkingLevel()).isEqualTo("OFF");
+        ArgumentCaptor<QaGenerationEntity> saved = ArgumentCaptor.forClass(QaGenerationEntity.class);
+        verify(generations).saveAndFlush(saved.capture());
+        QaGenerationOptions.Resolved frozen = saved.getValue().generationOptions();
+        assertThat(frozen.requested().queryRewriteEnabled()).isTrue();
+        assertThat(frozen.requested().thinkingLevel()).isEqualTo(QaGenerationOptions.ThinkingLevel.OFF);
+        assertThat(frozen.effective().queryRewriteEnabled()).isTrue();
+        assertThat(frozen.effective().thinkingLevel()).isEqualTo("OFF");
+        assertThat(frozen.version()).isEqualTo("qa-generation-options-v1");
+        assertThat(frozen.fingerprint()).hasSize(64).isNotEqualTo(QaGenerationOptions.defaultResolved().fingerprint());
+
+        ArgumentCaptor<MessageIntent> intents = ArgumentCaptor.forClass(MessageIntent.class);
+        verify(outboxStore, times(2)).persist(intents.capture());
+        GenerationPayloads.GenerationTask decoded = new GenerationPayloadCodec()
+                .decodeTask(intents.getAllValues().get(0).envelope().payloadRef());
+        assertThat(decoded.options()).isNotNull();
+        assertThat(decoded.options()).isEqualTo(frozen.frozen());
+    }
+
+    @Test
+    void sameRequestWithDifferentOptionsConflictsEvenWhenBasePayloadHashMatches() {
+        GenerationIntake optionIntake = optionIntake();
+        UUID generationId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        QaPorts.NewGeneration original = request(generationId, requestId, "hash-a",
+                new QaGenerationOptions.Request(false, QaGenerationOptions.ThinkingLevel.OFF));
+        QaGenerationOptions.Resolved storedOptions = QaGenerationOptions.resolve(
+                original.requestedOptions(), QaGenerationOptions.Policy.dashScopeVerified());
+        QaGenerationEntity existing = QaGenerationEntity.queued(original.generationId(),
+                original.sessionId(), original.questionVersionId(), original.answerVersionId(),
+                original.actorId(), original.accessLevel(), original.requestId(), original.payloadHash(),
+                original.deadline(), NOW, storedOptions);
+        when(generations.findBySessionIdAndRequestId(original.sessionId(), requestId))
+                .thenReturn(Optional.of(existing));
+
+        assertThat(optionIntake.createInTx(original).generationId()).isEqualTo(generationId);
+        QaPorts.NewGeneration rewriteChanged = withOptions(original,
+                new QaGenerationOptions.Request(true, QaGenerationOptions.ThinkingLevel.OFF));
+        assertThatThrownBy(() -> optionIntake.createInTx(rewriteChanged))
+                .isInstanceOfSatisfying(QaGenerationOptions.RequestConflictException.class,
+                        failure -> {
+                            assertThat(failure.errorCode()).isEqualTo("REQUEST_ID_REUSED");
+                            assertThat(failure.getMessage()).contains("conflicts");
+                        });
+        QaPorts.NewGeneration thinkingChanged = withOptions(original,
+                new QaGenerationOptions.Request(false, null));
+        assertThatThrownBy(() -> optionIntake.createInTx(thinkingChanged))
+                .isInstanceOf(QaGenerationOptions.RequestConflictException.class);
+        verify(generations, never()).saveAndFlush(any());
+        verify(outboxStore, never()).persist(any());
+    }
+
+    @Test
+    void rejectsUnsupportedOptionsBeforeCreatingRowsOrOutbox() {
+        GenerationIntake optionIntake = intake;
+        QaPorts.NewGeneration request = request(UUID.randomUUID(), UUID.randomUUID(), "hash-a",
+                new QaGenerationOptions.Request(false, QaGenerationOptions.ThinkingLevel.MEDIUM));
+
+        assertThatThrownBy(() -> optionIntake.createInTx(request))
+                .isInstanceOfSatisfying(QaGenerationOptions.UnsupportedOptionException.class, failure -> {
+                    assertThat(failure.errorCode()).isEqualTo("QA_MODEL_OPTION_UNSUPPORTED");
+                    assertThat(failure.field()).isEqualTo("options.thinkingLevel");
+                });
+        verify(generations, never()).saveAndFlush(any());
+        verify(outboxStore, never()).persist(any());
+    }
+
+    @Test
+    void optionChangesOnlyAffectNewlyAcceptedGenerations() {
+        GenerationIntake optionIntake = optionIntake();
+        QaPorts.NewGeneration first = request(UUID.randomUUID(), UUID.randomUUID(), "hash-a",
+                QaGenerationOptions.Request.defaults());
+        QaPorts.NewGeneration second = request(UUID.randomUUID(), UUID.randomUUID(), "hash-b",
+                new QaGenerationOptions.Request(true, QaGenerationOptions.ThinkingLevel.OFF));
+
+        optionIntake.createInTx(first);
+        optionIntake.createInTx(second);
+
+        ArgumentCaptor<QaGenerationEntity> saved = ArgumentCaptor.forClass(QaGenerationEntity.class);
+        verify(generations, times(2)).saveAndFlush(saved.capture());
+        assertThat(saved.getAllValues().get(0).generationOptions().fingerprint())
+                .isEqualTo(QaGenerationOptions.defaultResolved().fingerprint());
+        assertThat(saved.getAllValues().get(0).generationOptions().effective().thinkingLevel())
+                .isEqualTo(QaGenerationOptions.PROVIDER_DEFAULT);
+        assertThat(saved.getAllValues().get(1).generationOptions().effective().queryRewriteEnabled())
+                .isTrue();
+        assertThat(saved.getAllValues().get(1).generationOptions().effective().thinkingLevel())
+                .isEqualTo("OFF");
+    }
+
+    @Test
     void activeChecksUsePartialSlotPredicateAndEmptyIntersectionIsFalse() {
         UUID session = UUID.randomUUID();
         when(generations.countBySessionIdAndStateIn(any(), anyList())).thenReturn(1L);
@@ -121,6 +222,11 @@ class GenerationIntakeTest {
     }
 
     private static QaPorts.NewGeneration request(UUID generationId, UUID requestId, String hash) {
+        return request(generationId, requestId, hash, QaGenerationOptions.Request.defaults());
+    }
+
+    private static QaPorts.NewGeneration request(UUID generationId, UUID requestId, String hash,
+            QaGenerationOptions.Request options) {
         UUID session = UUID.randomUUID();
         UUID question = UUID.randomUUID();
         UUID answer = UUID.randomUUID();
@@ -129,6 +235,19 @@ class GenerationIntakeTest {
                 List.of(QaPorts.MessageRef.user(question), QaPorts.MessageRef.assistant(answer)),
                 new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null,
                         new io.github.iy88.project2.qa.QaViews.TitleSnapshots(null, null, null)),
-                NOW.plusSeconds(120));
+                NOW.plusSeconds(120), options);
+    }
+
+    private GenerationIntake optionIntake() {
+        return new GenerationIntake(generations, contexts, outbox, Clock.fixed(NOW, ZoneOffset.UTC),
+                QaGenerationOptions.Policy.dashScopeVerified());
+    }
+
+    private static QaPorts.NewGeneration withOptions(QaPorts.NewGeneration original,
+            QaGenerationOptions.Request options) {
+        return new QaPorts.NewGeneration(original.generationId(), original.sessionId(),
+                original.actorId(), original.accessLevel(), original.questionVersionId(),
+                original.answerVersionId(), original.requestId(), original.payloadHash(),
+                original.orderedContext(), original.origin(), original.deadline(), options);
     }
 }

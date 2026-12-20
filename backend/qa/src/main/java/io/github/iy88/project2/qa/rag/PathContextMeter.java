@@ -14,8 +14,7 @@ import java.util.UUID;
  * fail closed instead of exposing partial or fabricated usage.
  */
 public final class PathContextMeter implements QaPorts.ContextMeter {
-    public static final String SYSTEM_PROMPT = "You are Project2's question-answering assistant. "
-            + "Use the conversation and cite only evidence that is actually sent.";
+    public static final String SYSTEM_PROMPT = PromptAssembler.SYSTEM_PROMPT;
     private final PathContextReader pathReader;
     private final ContextMeter meter;
     private final String systemPrompt;

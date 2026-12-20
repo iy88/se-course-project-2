@@ -141,11 +141,70 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
     }
 
     private List<Evidence> searchVerified(Query query) {
+        SearchSetup setup = setup(query);
+        if (setup == null) {
+            return List.of();
+        }
+        List<FusedHit> fused = fuse(projection.bm25(setup.generation().indexName(), setup.esQuery()),
+                projection.knn(setup.generation().indexName(), setup.esQuery()));
+        List<Evidence> evidence = new ArrayList<>();
+        Set<String> identities = new HashSet<>();
+        for (FusedHit candidate : fused) {
+            if (evidence.size() >= query.limit()) {
+                break;
+            }
+            Evidence resolved = resolveHit(candidate.hit(), setup, 0);
+            if (!identities.add(resolved.evidenceId())) {
+                continue;
+            }
+            evidence.add(withRank(resolved, evidence.size() + 1));
+        }
+        return List.copyOf(evidence);
+    }
+
+    @Override
+    public ChannelResults searchByChannel(Query query) {
+        Objects.requireNonNull(query, "query");
+        try {
+            SearchSetup setup = setup(query);
+            if (setup == null) {
+                return emptyChannels();
+            }
+            List<ChannelHit> keyword = resolveChannel(
+                    projection.bm25(setup.generation().indexName(), setup.esQuery()), setup, query.limit());
+            List<ChannelHit> semantic = resolveChannel(
+                    projection.knn(setup.generation().indexName(), setup.esQuery()), setup, query.limit());
+            return new ChannelResults(List.of(new RankedChannel(Channel.BM25, keyword),
+                    new RankedChannel(Channel.KNN, semantic)));
+        } catch (Unavailable unavailable) {
+            throw unavailable;
+        } catch (RuntimeException failure) {
+            throw new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE", "Evidence retrieval failed", failure);
+        }
+    }
+
+    @Override
+    public EmbeddingTarget activeEmbeddingTarget() {
+        try {
+            return generations.active()
+                    .map(item -> new EmbeddingTarget(item.model(), item.dimensions(), item.generation()))
+                    .orElse(null);
+        } catch (RuntimeException failure) {
+            return null;
+        }
+    }
+
+    private static ChannelResults emptyChannels() {
+        return new ChannelResults(List.of(new RankedChannel(Channel.BM25, List.of()),
+                new RankedChannel(Channel.KNN, List.of())));
+    }
+
+    private SearchSetup setup(Query query) {
         IndexGeneration generation = generations.active().orElseThrow(() ->
                 new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE", "No active index generation"));
         List<MaterialScope> eligible = eligibleScopes(query.scope(), generation);
         if (eligible.isEmpty()) {
-            return List.of();
+            return null;
         }
         Map<UUID, MaterialScope> byMaterial = new LinkedHashMap<>();
         for (MaterialScope scope : eligible) {
@@ -156,47 +215,67 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         int candidates = Math.max(projectionLimit * 2, 40);
         SearchProjection.Query esQuery = new SearchProjection.Query(MATERIAL_DOCUMENT_KINDS, scopeKeys,
                 generation.generation(), query.text(), query.queryVector(), projectionLimit, candidates);
-        List<SearchProjection.Hit> keyword = projection.bm25(generation.indexName(), esQuery);
-        List<SearchProjection.Hit> semantic = projection.knn(generation.indexName(), esQuery);
-        List<FusedHit> fused = fuse(keyword, semantic);
-        List<Evidence> evidence = new ArrayList<>();
-        Set<String> identities = new HashSet<>();
-        for (FusedHit candidate : fused) {
-            if (evidence.size() >= query.limit()) {
+        return new SearchSetup(generation, byMaterial, esQuery);
+    }
+
+    private List<ChannelHit> resolveChannel(List<SearchProjection.Hit> hits, SearchSetup setup,
+            int limit) {
+        if (hits == null) {
+            throw new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE",
+                    "Evidence projection returned no result");
+        }
+        List<ChannelHit> resolved = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (SearchProjection.Hit hit : hits) {
+            if (resolved.size() >= limit) {
                 break;
             }
-            SearchProjection.Hit hit = candidate.hit();
-            UUID materialId = uuid(hit.materialId(), "material ID");
-            UUID materialVersionId = uuid(hit.materialVersionId(), "material version ID");
-            MaterialScope scope = byMaterial.get(materialId);
-            if (scope == null || !scope.materialVersionId().equals(materialVersionId)) {
-                throw new Unavailable("EVIDENCE_SCOPE_MISMATCH",
-                        "A projection hit does not belong to the eligible active scope");
+            int rank = resolved.size() + 1;
+            Evidence evidence = resolveHit(hit, setup, rank);
+            if (seen.add(evidence.evidenceId())) {
+                resolved.add(new ChannelHit(evidence, rank));
             }
-            if (hit.chunkId() == null || hit.chunkId().isBlank()) {
-                throw new Unavailable("EVIDENCE_SCOPE_MISMATCH", "A projection hit has no chunk key");
-            }
-            EvidenceSnapshotStore.Row row = snapshots.findMaterialSnapshot(scope.materialId(),
-                    scope.materialVersionId(), scope.publicationEpoch(), generation.generation(),
-                    hit.chunkId()).orElseThrow(() -> new Unavailable("EVIDENCE_SNAPSHOT_MISSING",
-                            "A verified projection hit has no PostgreSQL snapshot evidence"));
-            if (!row.materialId().equals(materialId)
-                    || !row.materialVersionId().equals(materialVersionId)
-                    || !row.chunkKey().equals(hit.chunkId())) {
-                throw new Unavailable("EVIDENCE_SNAPSHOT_MISMATCH",
-                        "PostgreSQL snapshot identity does not match the verified projection hit");
-            }
-            String evidenceId = scope.scopeKey() + ":" + row.chunkKey();
-            if (!identities.add(evidenceId)) {
-                continue;
-            }
-            Locator locator = new Locator(row.locator().unitRef(), row.locator().start(), row.locator().end());
-            evidence.add(new Evidence(evidenceId, row.materialId(), row.materialVersionId(),
-                    row.materialFileId(), row.chunkKey(), scope.scopeKey(), generation.generation(),
-                    scope.publicationEpoch(), row.sourceRevision(), locator, row.text(), row.mediaRefs(),
-                    evidence.size() + 1, row.title()));
         }
-        return List.copyOf(evidence);
+        return List.copyOf(resolved);
+    }
+
+    private Evidence resolveHit(SearchProjection.Hit hit, SearchSetup setup, int requestedRank) {
+        if (hit == null) {
+            throw new Unavailable("EVIDENCE_SCOPE_MISMATCH", "A projection hit is missing");
+        }
+        UUID materialId = uuid(hit.materialId(), "material ID");
+        UUID materialVersionId = uuid(hit.materialVersionId(), "material version ID");
+        MaterialScope scope = setup.byMaterial().get(materialId);
+        if (scope == null || !scope.materialVersionId().equals(materialVersionId)) {
+            throw new Unavailable("EVIDENCE_SCOPE_MISMATCH",
+                    "A projection hit does not belong to the eligible active scope");
+        }
+        if (hit.chunkId() == null || hit.chunkId().isBlank()) {
+            throw new Unavailable("EVIDENCE_SCOPE_MISMATCH", "A projection hit has no chunk key");
+        }
+        EvidenceSnapshotStore.Row row = snapshots.findMaterialSnapshot(scope.materialId(),
+                scope.materialVersionId(), scope.publicationEpoch(), setup.generation().generation(),
+                hit.chunkId()).orElseThrow(() -> new Unavailable("EVIDENCE_SNAPSHOT_MISSING",
+                        "A verified projection hit has no PostgreSQL snapshot evidence"));
+        if (!row.materialId().equals(materialId)
+                || !row.materialVersionId().equals(materialVersionId)
+                || !row.chunkKey().equals(hit.chunkId())) {
+            throw new Unavailable("EVIDENCE_SNAPSHOT_MISMATCH",
+                    "PostgreSQL snapshot identity does not match the verified projection hit");
+        }
+        String evidenceId = scope.scopeKey() + ":" + row.chunkKey();
+        Locator locator = new Locator(row.locator().unitRef(), row.locator().start(), row.locator().end());
+        return new Evidence(evidenceId, row.materialId(), row.materialVersionId(), row.materialFileId(),
+                row.chunkKey(), scope.scopeKey(), setup.generation().generation(), scope.publicationEpoch(),
+                row.sourceRevision(), locator, row.text(), row.mediaRefs(), Math.max(1, requestedRank),
+                row.title());
+    }
+
+    private static Evidence withRank(Evidence evidence, int rank) {
+        return new Evidence(evidence.evidenceId(), evidence.materialId(), evidence.materialVersionId(),
+                evidence.materialFileId(), evidence.chunkKey(), evidence.scopeKey(),
+                evidence.modelGeneration(), evidence.publicationEpoch(), evidence.sourceRevision(),
+                evidence.locator(), evidence.text(), evidence.mediaRefs(), rank, evidence.title());
     }
 
     @Override
@@ -721,6 +800,9 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
             String scopeKey) { }
 
     private record FusedHit(SearchProjection.Hit hit, double score) { }
+
+    private record SearchSetup(IndexGeneration generation, Map<UUID, MaterialScope> byMaterial,
+            SearchProjection.Query esQuery) { }
 
     private record ScopeContext(IndexGeneration generation,
             Map<UUID, MaterialPorts.ActiveMaterial> selected,
