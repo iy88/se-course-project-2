@@ -4,6 +4,8 @@ revision=$(git rev-parse HEAD)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/backend" release-artifacts
+test -s scripts/deploy/release-contract.json
+cp scripts/deploy/release-contract.json "$work/backend/release-contract.json"
 for module in backend-app maintenance; do
     jars=(backend/"$module"/target/"$module"-*.jar)
     [[ ${#jars[@]} == 1 && -s ${jars[0]} ]]

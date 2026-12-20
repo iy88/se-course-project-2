@@ -113,7 +113,7 @@ jobs:
           java -version
           set -o pipefail
           ./mvnw -B -ntp -T 2 clean verify -Pintegration \
-            -Dbackend.it.parallelism=2 \
+            -Dbackend.it.parallelism=2 -Dit.statisticsRabbit=true \
             -Dcheckstyle.skip=true -Dspotless.skip=true -Dpmd.skip=true \
             "-Dit.envFile=$RUNNER_TEMP/project2-test.env" \
             "-Dit.dbInitEnvFile=$RUNNER_TEMP/project2-admin.env" | tee "$RUNNER_TEMP/project2-maven.log"
@@ -125,8 +125,8 @@ jobs:
             awk '/Tests run: .* -- in / {sub(/^[^]]*] /, ""); print "- " $0}' \
               "$RUNNER_TEMP/project2-maven.log" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Require both Elasticsearch integration tests to pass
-        run: python3 quality/check_elasticsearch_it.py
+      - name: Require Elasticsearch and statistics RabbitMQ integration tests to pass
+        run: python3 quality/check_required_it.py
       - name: Enforce coverage
         run: python3 quality/check_coverage.py
 
@@ -150,6 +150,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - name: Test development supervisor and API failover
+        run: node --test ../scripts/dev/tests/*.test.mjs
       - run: pnpm run lint
       - run: pnpm run format:check
       - run: pnpm run check:contracts

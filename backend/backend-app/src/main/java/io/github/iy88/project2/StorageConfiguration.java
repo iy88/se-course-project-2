@@ -1,5 +1,6 @@
 package io.github.iy88.project2;
 
+import io.github.iy88.project2.runtime.DatabasePoolSettings;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lettuce.core.RedisClient;
@@ -17,6 +18,7 @@ class StorageConfiguration {
     private final String databaseUsername;
     private final String databasePassword;
     private final String redisUrl;
+    private final DatabasePoolSettings poolSettings;
 
     StorageConfiguration(Environment environment) {
         databaseUrl = requireText(environment, "DATABASE_URL");
@@ -24,15 +26,25 @@ class StorageConfiguration {
         databasePassword = requireText(environment, "DATABASE_PASSWORD");
         redisUrl = requireText(environment, "REDIS_URL");
         requireText(environment, "REDIS_NAMESPACE");
+        poolSettings = DatabasePoolSettings.from(environment);
     }
 
     @Bean
     HikariDataSource dataSource() {
+        return new HikariDataSource(hikariConfig());
+    }
+
+    HikariConfig hikariConfig() {
         var config = new HikariConfig();
         config.setJdbcUrl(databaseUrl);
         config.setUsername(databaseUsername);
         config.setPassword(databasePassword);
-        return new HikariDataSource(config);
+        config.setMaximumPoolSize(poolSettings.maxSize());
+        config.setMinimumIdle(poolSettings.minIdle());
+        config.setConnectionTimeout(poolSettings.connectionTimeoutMs());
+        config.setMaxLifetime(poolSettings.maxLifetimeMs());
+        config.setLeakDetectionThreshold(poolSettings.leakDetectionThresholdMs());
+        return config;
     }
 
     @Bean

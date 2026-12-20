@@ -29,6 +29,24 @@ class AccountVerificationRuntimeTest {
         runtimeContext(environment(), TEST_KEY).run(context -> {
             assertThat(context).hasSingleBean(AccountVerificationMessaging.class).hasSingleBean(MailDelivery.class);
             assertThat(context.getBean(MailDelivery.class)).isInstanceOf(SmtpDelivery.class);
+            assertThat(context).doesNotHaveBean(AccountVerificationCleanupJob.class);
+        });
+    }
+
+    @Test
+    void createsCleanupJobOnlyForTheSchedulerRole() {
+        cleanupContext("scheduler").run(context -> {
+            assertThat(context).hasSingleBean(AccountVerificationCleanupJob.class);
+            assertThat(context).doesNotHaveBean(AccountVerificationMessaging.class);
+            assertThat(context).doesNotHaveBean(MailDelivery.class);
+        });
+        cleanupContext("worker").run(context -> {
+            assertThat(context).doesNotHaveBean(AccountVerificationCleanupJob.class);
+            assertThat(context).hasSingleBean(AccountVerificationMessaging.class);
+        });
+        cleanupContext("api").run(context -> {
+            assertThat(context).doesNotHaveBean(AccountVerificationCleanupJob.class);
+            assertThat(context).doesNotHaveBean(AccountVerificationMessaging.class);
         });
     }
 
@@ -46,7 +64,7 @@ class AccountVerificationRuntimeTest {
     }
 
     @Test
-    void createsSeparateRabbitConnectionsAndSmtpWithoutOpeningTransport() {
+    void createsSeparateRabbitConsumerAndSmtpWithoutOpeningTransport() {
         var config = new AccountVerificationDeliveryConfiguration();
         var env = environment();
         MailDelivery smtp = config.accountSmtpDelivery(env);
@@ -55,10 +73,8 @@ class AccountVerificationRuntimeTest {
                 Duration.ofMinutes(1), new EntryTokenCodec(key));
         var outbox = mock(AccountVerificationOutbox.class);
         when(outbox.store()).thenReturn(mock(OutboxStore.class));
-        var verification = new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10), Duration.ofDays(1));
-        assertThat(config.accountVerificationScheduler().getPoolSize()).isEqualTo(3);
         try (var runtime = config.accountVerificationMessaging(mock(AccountVerificationStore.class),
-                new AccountVerificationCrypto(key), outbox, smtp, settings, verification,
+                new AccountVerificationCrypto(key), outbox, smtp, settings,
                 mock(PlatformTransactionManager.class), config.accountVerificationRuntimeSettings(env), env)) {
             assertThat(runtime).isNotNull();
         }
@@ -102,13 +118,11 @@ class AccountVerificationRuntimeTest {
     }
 
     private static ApplicationContextRunner runtimeContext(MockEnvironment environment, String verificationKey) {
+        environment.setProperty("APP_ROLE", "worker");
         var outbox = mock(AccountVerificationOutbox.class);
         when(outbox.store()).thenReturn(mock(OutboxStore.class));
         when(outbox.openEpoch()).thenReturn(Optional.empty());
-        return new ApplicationContextRunner()
-                .withInitializer(context -> environment.getPropertySources()
-                        .forEach(context.getEnvironment().getPropertySources()::addFirst))
-                .withUserConfiguration(AccountVerificationDeliveryConfiguration.class)
+        return baseContext(environment)
                 .withBean(AccountVerificationOutbox.class, () -> outbox)
                 .withBean(AccountVerificationStore.class, () -> mock(AccountVerificationStore.class))
                 .withBean(AccountVerificationCrypto.class, () -> new AccountVerificationCrypto(verificationKey))
@@ -119,8 +133,31 @@ class AccountVerificationRuntimeTest {
                         Duration.ofDays(1), Duration.ofMinutes(1), new EntryTokenCodec(TEST_KEY)));
     }
 
+    private static ApplicationContextRunner cleanupContext(String role) {
+        var environment = environment();
+        environment.setProperty("APP_ROLE", role);
+        return baseContext(environment)
+                .withBean(AccountVerificationOutbox.class, () -> mock(AccountVerificationOutbox.class))
+                .withBean(AccountVerificationStore.class, () -> mock(AccountVerificationStore.class))
+                .withBean(AccountVerificationCrypto.class, () -> new AccountVerificationCrypto(TEST_KEY))
+                .withBean(AccountVerificationSettings.class,
+                        () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10), Duration.ofDays(1)))
+                .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
+                .withBean(SessionSettings.class, () -> new SessionSettings(Clock.systemUTC(), Duration.ofDays(2),
+                        Duration.ofDays(1), Duration.ofMinutes(1), new EntryTokenCodec(TEST_KEY)))
+                .withBean(Clock.class, () -> Clock.systemUTC());
+    }
+
+    private static ApplicationContextRunner baseContext(MockEnvironment environment) {
+        return new ApplicationContextRunner()
+                .withInitializer(context -> environment.getPropertySources()
+                        .forEach(context.getEnvironment().getPropertySources()::addFirst))
+                .withUserConfiguration(AccountVerificationDeliveryConfiguration.class);
+    }
+
     private static MockEnvironment environment() {
-        return RuntimeTestProperties.environment().withProperty("APP_ENV", "dev").withProperty("SMTP_HOST", "example.test")
+        return RuntimeTestProperties.environment().withProperty("APP_ENV", "dev")
+                .withProperty("SMTP_HOST", "example.test")
                 .withProperty("SMTP_PORT", "587").withProperty("SMTP_SECURITY", "STARTTLS")
                 .withProperty("SMTP_USERNAME", "synthetic-user").withProperty("SMTP_PASSWORD", "synthetic-password")
                 .withProperty("SMTP_FROM", "sender@example.test")

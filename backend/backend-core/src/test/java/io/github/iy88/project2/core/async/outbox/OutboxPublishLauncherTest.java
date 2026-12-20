@@ -24,6 +24,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 
@@ -141,6 +142,50 @@ class OutboxPublishLauncherTest {
     }
 
     @Test
+    void stopsDequeuingAndPublishingWhenOwnershipIsLost() throws Exception {
+        var store = new MemoryOutboxStore();
+        UUID messageId = store.enqueue(EPOCH, ROUTE_A, Instant.now());
+        var delivered = new CopyOnWriteArrayList<UUID>();
+        MessagePublisher transport = (envelope, body) -> {
+            delivered.add(envelope.messageId());
+            return PublishOutcome.CONFIRMED;
+        };
+        var owned = new AtomicBoolean(true);
+        var ownership = ownership(owned);
+        var publisher = new OutboxPublisher(store, transport, CODEC, ownership);
+        try (var launcher = new OutboxPublishLauncher(store, publisher,
+                runtimeStore(new AtomicReference<>(open())), Clock.systemUTC(), List.of(ROUTE_A), 20, ownership)) {
+            owned.set(false);
+            launcher.start();
+            launcher.signalChanged();
+            launcher.recoverNow();
+            Thread.sleep(100);
+            assertThat(delivered).isEmpty();
+            assertThat(store.dequeueCalls()).isZero();
+            assertThat(store.pending()).containsExactly(messageId);
+        }
+    }
+
+    @Test
+    void rejectsLateConfirmationWhenOwnershipIsLostDuringBrokerPublish() throws Exception {
+        var store = new MemoryOutboxStore();
+        UUID messageId = store.enqueue(EPOCH, ROUTE_A, Instant.now());
+        var owned = new AtomicBoolean(true);
+        var ownership = ownership(owned);
+        MessagePublisher transport = (envelope, body) -> {
+            owned.set(false);
+            return PublishOutcome.CONFIRMED;
+        };
+        var publisher = new OutboxPublisher(store, transport, CODEC, ownership);
+        try (var launcher = new OutboxPublishLauncher(store, publisher,
+                runtimeStore(new AtomicReference<>(open())), Clock.systemUTC(), List.of(ROUTE_A), 20, ownership)) {
+            launcher.recoverNow();
+            assertThat(store.confirmed()).isEmpty();
+            assertThat(store.pending()).containsExactly(messageId);
+        }
+    }
+
+    @Test
     void burstOfSignalsIsCoalescedIntoOneTimerDelivery() throws Exception {
         var store = new MemoryOutboxStore();
         UUID messageId = store.enqueue(EPOCH, ROUTE_A, Instant.now());
@@ -198,8 +243,25 @@ class OutboxPublishLauncherTest {
         return new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "v1");
     }
 
+    private static OutboxOwnership ownership(AtomicBoolean owned) {
+        return new OutboxOwnership() {
+            @Override
+            public void requireOwned() {
+                if (!owned.get()) {
+                    throw new OwnershipLostException("lost");
+                }
+            }
+
+            @Override
+            public <T> T inOwnedTransaction(OwnedWork<T> work) {
+                throw new UnsupportedOperationException();
+            }
+        };
+    }
+
     private static final class MemoryOutboxStore implements OutboxStore {
         private final Map<UUID, Stored> rows = new HashMap<>();
+        private int dequeueCalls;
 
         UUID enqueue(UUID recoveryEpoch, OutboxRoute route, Instant availableAt) {
             UUID messageId = UUID.randomUUID();
@@ -224,11 +286,13 @@ class OutboxPublishLauncherTest {
 
         @Override
         public synchronized List<OutboxRecord> due(UUID recoveryEpoch, int limit, Instant now) {
+            dequeueCalls++;
             throw new UnsupportedOperationException();
         }
 
         @Override
         public synchronized List<OutboxRecord> due(UUID recoveryEpoch, OutboxRoute route, int limit, Instant now) {
+            dequeueCalls++;
             return rows.values().stream()
                     .filter(row -> row.pending && row.envelope.recoveryEpoch().equals(recoveryEpoch))
                     .filter(row -> row.envelope.destination().equals(route.destination())
@@ -243,6 +307,7 @@ class OutboxPublishLauncherTest {
 
         @Override
         public synchronized Optional<Instant> nextPendingAt(UUID recoveryEpoch, OutboxRoute route) {
+            dequeueCalls++;
             return rows.values().stream()
                     .filter(row -> row.pending && row.envelope.recoveryEpoch().equals(recoveryEpoch))
                     .filter(row -> row.envelope.destination().equals(route.destination())
@@ -285,6 +350,10 @@ class OutboxPublishLauncherTest {
                     .filter(row -> row.pending)
                     .map(row -> row.envelope.messageId())
                     .toList();
+        }
+
+        synchronized int dequeueCalls() {
+            return dequeueCalls;
         }
 
         private static final class Stored {

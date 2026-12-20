@@ -26,6 +26,10 @@ public class MaterialOpenFactRepository {
                 .getResultList().stream().findFirst();
     }
 
+    public Optional<MaterialOpenFactEntity> byEventId(UUID eventId) {
+        return Optional.ofNullable(em.find(MaterialOpenFactEntity.class, eventId));
+    }
+
     public void persist(MaterialOpenFactEntity entity) {
         em.persist(entity);
     }

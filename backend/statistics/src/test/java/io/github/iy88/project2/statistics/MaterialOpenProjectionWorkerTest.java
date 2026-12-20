@@ -1,12 +1,15 @@
 package io.github.iy88.project2.statistics;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayDeque;
+import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -103,6 +106,23 @@ class MaterialOpenProjectionWorkerTest {
 
         assertThat(attempts).hasValue(2);
         verify(projector).projectNextBatch();
+    }
+
+    @Test
+    void projectNowRunsInTheCallerTransactionThreadWithoutUsingTheExecutor() {
+        var eventId = UUID.randomUUID();
+
+        worker.projectNow(eventId);
+
+        verify(projector).projectFact(eventId);
+        assertThat(executor.queued()).isZero();
+        assertThat(executor.executions()).isZero();
+
+        doThrow(new IllegalStateException("projection interrupted"))
+                .when(projector).projectFact(eventId);
+        assertThatThrownBy(() -> worker.projectNow(eventId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("projection interrupted");
     }
 
     private static final class QueueingExecutor implements Executor {

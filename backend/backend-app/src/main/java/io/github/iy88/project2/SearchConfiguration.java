@@ -8,6 +8,7 @@ import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.index.ElasticsearchGenerationCleanup;
 import java.net.URI;
 import javax.sql.DataSource;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -31,6 +32,7 @@ class SearchConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     ElasticsearchGenerationCleanup generationCleanup(Environment environment, DataSource database) {
         String prefix = ElasticsearchIndexNames.requirePrefix(
                 environment.getRequiredProperty("ELASTICSEARCH_INDEX_PREFIX"));
