@@ -378,6 +378,12 @@ public final class EmbeddingService {
                 phase = Phase.EXPIRED;
                 return DispatchResult.EXPIRED;
             }
+            try {
+                calls.confirmSent(callId, now);
+            } catch (RuntimeException unconfirmed) {
+                phase = Phase.EXPIRED;
+                return DispatchResult.EXPIRED;
+            }
             phase = Phase.DISPATCHED;
             return DispatchResult.DISPATCHED;
         }
@@ -397,12 +403,14 @@ public final class EmbeddingService {
                 preSendCode = code;
                 preSendRecorded = true;
                 try {
+                    Instant endedAt = clock.instant();
+                    long latency = Math.max(0, Duration.between(startedAt, endedAt).toMillis());
                     if (constrained) {
-                        calls.notSentWithRelease(callId, latency(startedAt), code, budget,
+                        calls.notSentWithRelease(callId, endedAt, latency, code, budget,
                                 new ModelBudgetPort.ReleaseBasis(
                                         ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE, proofRef, reason));
                     } else {
-                        calls.notSent(callId, latency(startedAt), code);
+                        calls.notSent(callId, endedAt, latency, code);
                     }
                 } finally {
                     releaseAdmission.run();
