@@ -87,7 +87,7 @@ class QuestionActivityMessagingIT {
                             context.getBean(LearningStatistics.class));
                 }
                 assertThat(channel.messageCount(QUEUE)).isZero();
-                channel.queueDelete(QUEUE, true, true);
+                channel.queueDelete(QUEUE);
             }
         });
     }

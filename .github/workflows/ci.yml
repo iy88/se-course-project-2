@@ -30,6 +30,53 @@ jobs:
           java -version
           ./mvnw -B -ntp -T 2 -DskipTests clean package checkstyle:check spotless:check pmd:check
 
+  qa-usage-read:
+    name: Model usage provider acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: &usageTestPassword ci-postgres
+          POSTGRES_DB: issue81_scope_it
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d issue81_scope_it"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: quality/fixtures/qa-usage
+      # Test the producer in isolation until the shared usage implementation lands on main.
+      - uses: actions/checkout@v7
+        with:
+          ref: d43cc081c764e1d24eac2c35634d7b72a9b0ee10
+          path: provider
+          sparse-checkout: |
+            backend
+            quality
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '27'
+          cache: maven
+          cache-dependency-path: provider/backend/**/pom.xml
+      - name: Verify summary, daily buckets and details against one PostgreSQL dataset
+        env:
+          I02_PG_TEST_URL: jdbc:postgresql://127.0.0.1:5432/issue81_scope_it
+          I02_PG_TEST_USERNAME: postgres
+          I02_PG_TEST_PASSWORD: *usageTestPassword
+        run: |
+          cp quality/fixtures/qa-usage/QaUsageReadIT.java provider/backend/search/src/test/java/io/github/iy88/project2/search/embedding/
+          cd provider/backend
+          ./mvnw -B -ntp -pl search -am verify -Pintegration -Dtest=ModelUsageServiceTest \
+            -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=QaUsageReadIT -Dfailsafe.failIfNoSpecifiedTests=false
+          grep -Eq 'tests="1".*errors="0".*skipped="0".*failures="0"' search/target/failsafe-reports/TEST-*.QaUsageReadIT.xml
+
   backend-test:
     name: Backend tests and coverage
     runs-on: ubuntu-latest
@@ -223,17 +270,19 @@ jobs:
     name: Quality Gate
     runs-on: ubuntu-latest
     if: ${{ always() }}
-    needs: [backend-build, backend-test, frontend, frontend-e2e, source-metrics]
+    needs: [backend-build, backend-test, qa-usage-read, frontend, frontend-e2e, source-metrics]
     steps:
       - name: Require all checks
         env:
           SHA: ${{ github.sha }}
           BACKEND_BUILD: ${{ needs.backend-build.result }}
           BACKEND_TEST: ${{ needs.backend-test.result }}
+          USAGE_READ: ${{ needs.qa-usage-read.result }}
           FRONTEND: ${{ needs.frontend.result }}
           FRONTEND_E2E: ${{ needs.frontend-e2e.result }}
           SOURCE_METRICS: ${{ needs.source-metrics.result }}
         run: |
           printf 'Commit %s\n\n- Backend build and lint — %s\n- Backend tests and coverage — %s\n- Frontend checks — %s\n- Frontend E2E — %s\n- Source metrics — %s\n' \
             "$SHA" "$BACKEND_BUILD" "$BACKEND_TEST" "$FRONTEND" "$FRONTEND_E2E" "$SOURCE_METRICS" | tee -a "$GITHUB_STEP_SUMMARY"
-          [[ "$BACKEND_BUILD" == success && "$BACKEND_TEST" == success && "$FRONTEND" == success && "$FRONTEND_E2E" == success && "$SOURCE_METRICS" == success ]]
+          echo "- Model usage provider acceptance — $USAGE_READ" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$USAGE_READ" == success && "$BACKEND_BUILD" == success && "$BACKEND_TEST" == success && "$FRONTEND" == success && "$FRONTEND_E2E" == success && "$SOURCE_METRICS" == success ]]

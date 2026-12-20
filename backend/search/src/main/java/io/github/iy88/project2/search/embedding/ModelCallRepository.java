@@ -34,11 +34,6 @@ public interface ModelCallRepository {
         // Repository doubles without budget columns have nothing extra to persist.
     }
 
-    /** Records the one-time, pre-dispatch send confirmation for an authorized attempt. */
-    default void confirmSent(UUID callId, Instant sentAt) {
-        // Repository doubles without outbound state still count their finished terminal calls as sent.
-    }
-
     void finish(UUID callId, ModelUsagePort.Outcome outcome, Instant finishedAt, Long latencyMs,
             Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
             String errorCode);
@@ -48,13 +43,6 @@ public interface ModelCallRepository {
             String errorCode, BigDecimal actualCost) {
         finish(callId, outcome, finishedAt, latencyMs, dimensions, tokensIn, tokensOut, totalTokens,
                 providerRequestId, errorCode);
-    }
-
-    default void finish(UUID callId, ModelUsagePort.Outcome outcome, Instant finishedAt, Long latencyMs,
-            Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost) {
-        finish(callId, outcome, finishedAt, latencyMs, dimensions, tokensIn, tokensOut, totalTokens,
-                providerRequestId, errorCode, actualCost);
     }
 
     default void finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant finishedAt, Long latencyMs,
@@ -81,21 +69,12 @@ public interface ModelCallRepository {
 
     void notSent(UUID callId, Long latencyMs, String errorCode);
 
-    default void notSent(UUID callId, Instant endedAt, Long latencyMs, String errorCode) {
-        notSent(callId, latencyMs, errorCode);
-    }
-
     default void notSentWithRelease(UUID callId, Long latencyMs, String errorCode, ModelBudgetPort budget,
             ModelBudgetPort.ReleaseBasis basis) {
         notSent(callId, latencyMs, errorCode);
         if (basis != null) {
             budget.release(callId, basis);
         }
-    }
-
-    default void notSentWithRelease(UUID callId, Instant endedAt, Long latencyMs, String errorCode,
-            ModelBudgetPort budget, ModelBudgetPort.ReleaseBasis basis) {
-        notSentWithRelease(callId, latencyMs, errorCode, budget, basis);
     }
 
     List<ModelCall> find(ModelUsagePort.Filter filter, int offset, int limit);

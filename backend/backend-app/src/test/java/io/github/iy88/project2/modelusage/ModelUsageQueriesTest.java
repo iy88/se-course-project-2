@@ -30,6 +30,16 @@ class ModelUsageQueriesTest {
     private final ModelUsagePort.Filter filter = new ModelUsagePort.Filter(from, to, null, null, null);
 
     @Test
+    void legacyRecoveryIsNotEvidenceOfDispatch() {
+        var recovered = new ModelUsagePort.Attempt(UUID.randomUUID(), "provider", "model",
+                ModelUsagePort.Operation.EMBEDDING, ModelUsagePort.Purpose.SEARCH_QUERY, Instant.now(),
+                ModelUsagePort.Outcome.UNKNOWN, null, 1, null, null, null, null, null,
+                "EMBEDDING_RECOVERY_UNKNOWN", null);
+        assertThat(recovered.sentAt()).isNull();
+        assertThat(recovered.sent()).isFalse();
+    }
+
+    @Test
     void summaryDelegatesToAuthoritativePort() {
         var totals = new ModelUsagePort.UsageTotals(1, 2, 2, 0, 0, 0, 100L, 20L, 120L, 0);
         var summary = new ModelUsagePort.Summary(Instant.now(), totals,
