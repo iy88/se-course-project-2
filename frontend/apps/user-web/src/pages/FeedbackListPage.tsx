@@ -132,7 +132,7 @@ export function FeedbackListPage() {
     <section className="page">
       <header className="page-head">
         <h1>我的反馈</h1>
-        <p className="lead">查看本人提交的课程与资料反馈进展、处理结论和异议记录。</p>
+        <p className="lead">查看本人提交的课程、资料与问答反馈进展、处理结论和异议记录。</p>
       </header>
       <div className="panel">
         <div className="panel-heading">
