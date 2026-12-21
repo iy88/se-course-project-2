@@ -11,6 +11,9 @@ export type QaSessionSnapshot = Schemas["SessionSnapshot"];
 export type QaGenerationOptionsRequest = Schemas["QaGenerationOptionsRequest"];
 export type QaGenerationOptionsView = Schemas["QaGenerationOptionsView"];
 export type QaGenerationCapabilities = Schemas["QaGenerationCapabilities"];
+export type QaAttachmentUploadBody = Schemas["QaAttachmentUploadRequest"];
+export type QaAttachmentUploadTicket = Schemas["QaAttachmentUploadTicket"];
+export type QaAttachmentView = Schemas["AttachmentView"];
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 
@@ -35,5 +38,19 @@ export function qaMethods(request: QaRequest) {
         body,
         signal,
       }),
+    beginAttachmentUpload: (
+      sessionId: string,
+      body: QaAttachmentUploadBody,
+      signal?: AbortSignal,
+    ) =>
+      request<QaAttachmentUploadTicket>(
+        `/qa/sessions/${resourceId(sessionId)}/attachments/uploads`,
+        { method: "POST", body, signal },
+      ),
+    confirmAttachmentUpload: (sessionId: string, uploadId: string, signal?: AbortSignal) =>
+      request<QaAttachmentView>(
+        `/qa/sessions/${resourceId(sessionId)}/attachments/uploads/${resourceId(uploadId)}/confirm`,
+        { method: "POST", signal },
+      ),
   };
 }

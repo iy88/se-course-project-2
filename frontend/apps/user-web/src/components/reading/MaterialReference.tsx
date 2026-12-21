@@ -2,6 +2,7 @@ import { sectionReferenceHref } from "@project2/api-client";
 import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import type { SectionMaterialReference } from "../../reading/api";
 import { materialLabel } from "../../reading/labels";
+import { QaEntryButton } from "../../features/qa/QaEntryLink";
 
 const denialMessages: Record<string, string> = {
   AUTHENTICATION_REQUIRED: "登录状态已失效，请重新登录后再打开资料。",
@@ -116,19 +117,23 @@ function ReferenceFeedbackButton({ onFeedback }: { onFeedback?: () => void }) {
 }
 
 function ImageReference({
+  courseId,
   reference,
   label,
   href,
   attempt,
   onError,
   onFeedback,
+  qaVersionId,
 }: {
+  courseId: string;
   reference: SectionMaterialReference;
   label: string;
   href: string;
   attempt: number;
   onError: () => void;
   onFeedback?: () => void;
+  qaVersionId?: string;
 }) {
   return (
     <figure
@@ -145,6 +150,11 @@ function ImageReference({
         onError={onError}
       />
       <ReferenceFeedbackButton onFeedback={onFeedback} />
+      {qaVersionId ? (
+        <div className="qa-entry-row">
+          <QaEntryButton courseId={courseId} materialVersionId={qaVersionId} />
+        </div>
+      ) : null}
     </figure>
   );
 }
@@ -162,19 +172,23 @@ function pdfFrameFailure(event: SyntheticEvent<HTMLIFrameElement>): string | und
 }
 
 function PdfReference({
+  courseId,
   reference,
   label,
   href,
   attempt,
   onFailure,
   onFeedback,
+  qaVersionId,
 }: {
+  courseId: string;
   reference: SectionMaterialReference;
   label: string;
   href: string;
   attempt: number;
   onFailure: (message: string) => void;
   onFeedback?: () => void;
+  qaVersionId?: string;
 }) {
   const inspectFrame = (event: SyntheticEvent<HTMLIFrameElement>) => {
     const failure = pdfFrameFailure(event);
@@ -196,22 +210,31 @@ function PdfReference({
         onError={() => onFailure(denialMessage(undefined))}
       />
       <ReferenceFeedbackButton onFeedback={onFeedback} />
+      {qaVersionId ? (
+        <div className="qa-entry-row">
+          <QaEntryButton courseId={courseId} materialVersionId={qaVersionId} />
+        </div>
+      ) : null}
     </figure>
   );
 }
 
 function DownloadReference({
+  courseId,
   reference,
   label,
   title,
   href,
   onFeedback,
+  qaVersionId,
 }: {
+  courseId: string;
   reference: SectionMaterialReference;
   label: string;
   title: string;
   href: string;
   onFeedback?: () => void;
+  qaVersionId?: string;
 }) {
   return (
     <div
@@ -223,6 +246,11 @@ function DownloadReference({
       <span className="reading-reference-label">{title}</span>
       <ReferenceOpenLink href={href} label={label} />
       <ReferenceFeedbackButton onFeedback={onFeedback} />
+      {qaVersionId ? (
+        <div className="qa-entry-row">
+          <QaEntryButton courseId={courseId} materialVersionId={qaVersionId} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -287,12 +315,14 @@ export function MaterialReference({
   if (reference.displayMode === "IMAGE") {
     return (
       <ImageReference
+        courseId={courseId}
         reference={reference}
         label={label}
         href={href}
         attempt={attempt}
         onError={() => setFailure("资料暂时无法打开，可能已撤下或当前版本已更新。")}
         onFeedback={startFeedback}
+        qaVersionId={versionId}
       />
     );
   }
@@ -300,12 +330,14 @@ export function MaterialReference({
   if (reference.displayMode === "PDF") {
     return (
       <PdfReference
+        courseId={courseId}
         reference={reference}
         label={label}
         href={href}
         attempt={attempt}
         onFailure={setFailure}
         onFeedback={startFeedback}
+        qaVersionId={versionId}
       />
     );
   }
@@ -313,11 +345,13 @@ export function MaterialReference({
   const downloadTitle = reference.materialName?.trim() || label;
   return (
     <DownloadReference
+      courseId={courseId}
       reference={reference}
       label={label}
       title={downloadTitle}
       href={href}
       onFeedback={startFeedback}
+      qaVersionId={versionId}
     />
   );
 }
