@@ -26,6 +26,7 @@ final class WorkerMessagingReadiness implements RoleReadiness {
             "project2.task.qa.index.cleanup",
             "project2.task.material.extract",
             "project2.task.material.cleanup",
+            "project2.task.qa.attachment.cleanup",
             "project2.task.notification.inbox",
             "project2.task.runtime.recover",
             "project2.task.statistics.material-open");
