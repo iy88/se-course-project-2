@@ -19,7 +19,7 @@ import org.springframework.web.context.request.WebRequest;
 import java.util.Map;
 
 @Order(-1)
-@RestControllerAdvice(assignableTypes = QaController.class)
+@RestControllerAdvice(basePackages = "io.github.iy88.project2.qa")
 public class QaErrorAdvice {
     @ExceptionHandler(QaArchivedFailure.class)
     ResponseEntity<ApiErrorAdvice.ErrorBody> archived(QaArchivedFailure failure, WebRequest request) {

@@ -87,6 +87,14 @@ final class QaTestDoubles {
             return refs;
         }
 
+        @Override
+        public void revokeForSessionInTx(UUID sessionId, Instant now) {
+            stored.replaceAll((id, item) -> item.sessionId().equals(sessionId)
+                    ? new StoredAttachment(item.sessionId(), item.attachmentId(), item.filename(),
+                            item.expiresAt(), false)
+                    : item);
+        }
+
         private record StoredAttachment(UUID sessionId, UUID attachmentId, String filename,
                 Instant expiresAt, boolean available) {
             QaPorts.AttachmentRef ref() {

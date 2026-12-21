@@ -135,9 +135,6 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
     @Transactional(readOnly = true)
     public QaPorts.FrozenPath readFrozenPath(UUID generationId, UUID sessionId,
             List<QaPorts.MessageRef> orderedRefs) {
-        if (generationId == null) {
-            throw QaSessionPorts.stale();
-        }
         QaSessionEntity session = repo.findSession(sessionId)
                 .filter(item -> item.deletedAt == null && item.archivedAt == null)
                 .orElseThrow(QaSessionPorts::stale);

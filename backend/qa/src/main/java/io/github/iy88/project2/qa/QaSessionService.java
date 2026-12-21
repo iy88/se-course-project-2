@@ -27,6 +27,7 @@ public class QaSessionService {
     private final QaPorts.SourceAccess sourceAccess;
     private final QaPorts.GenerationIntake generationIntake;
     private final QaPorts.QaEventPort eventPort;
+    private final QaPorts.Attachments attachments;
     private final QaGenerationService generationService;
 
     @Autowired
@@ -34,12 +35,14 @@ public class QaSessionService {
             ObjectProvider<QaPorts.SourceAccess> sourceAccess,
             ObjectProvider<QaPorts.GenerationIntake> generationIntake,
             ObjectProvider<QaPorts.QaEventPort> eventPort,
+            ObjectProvider<QaPorts.Attachments> attachments,
             QaGenerationService generationService) {
         this.repo = repo;
         this.snapshots = snapshots;
         this.sourceAccess = sourceAccess.getIfAvailable();
         this.generationIntake = generationIntake.getIfAvailable();
         this.eventPort = eventPort.getIfAvailable();
+        this.attachments = attachments.getIfAvailable();
         this.generationService = generationService;
     }
 
@@ -155,6 +158,9 @@ public class QaSessionService {
             throw QaFailure.generationInProgress(processingAnswerId(session));
         }
         Instant now = Instant.now();
+        if (attachments != null) {
+            attachments.revokeForSessionInTx(session.id, now);
+        }
         session.markDeleted(now);
         session.advanceHistory(now);
         repo.flush();

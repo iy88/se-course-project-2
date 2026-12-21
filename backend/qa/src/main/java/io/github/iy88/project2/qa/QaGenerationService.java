@@ -430,10 +430,15 @@ class QaGenerationService {
         if (contextMeter == null) {
             throw QaFailure.contextCountUnavailable();
         }
-        QaViews.ContextUsage usage = contextMeter.measure(sessionId, historyRefs, pendingText,
+        QaPorts.ContextPreflight preflight = contextMeter.preflight(sessionId, historyRefs, pendingText,
                 pendingAttachmentIds);
-        if (usage == null || "UNAVAILABLE".equals(usage.countKind())
-                || usage.usedInputTokens() == null || usage.effectiveInputLimitTokens() == null) {
+        if (preflight == null
+                || preflight.disposition() == QaPorts.ContextPreflightDisposition.UNAVAILABLE) {
+            throw QaFailure.contextCountUnavailable();
+        }
+        QaViews.ContextUsage usage = preflight.usage();
+        if (usage == null || usage.usedInputTokens() == null
+                || usage.effectiveInputLimitTokens() == null) {
             throw QaFailure.contextCountUnavailable();
         }
         if (usage.usedInputTokens() > usage.effectiveInputLimitTokens()) {
