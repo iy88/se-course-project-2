@@ -35,9 +35,20 @@ ALTER TABLE public.account_llm_quota_usage
     ALTER COLUMN rerank_query_units DROP NOT NULL,
     ALTER COLUMN rerank_document_units DROP NOT NULL;
 
+CREATE INDEX account_llm_budget_last_settlement
+    ON public.account_llm_budget_reservation
+        (account_id, global_reset_epoch, account_reset_epoch, policy_revision, settled_at DESC)
+    WHERE settled_at IS NOT NULL;
+
 -- Use the same generation and statement clock for filtering, paging and projection.
-CREATE VIEW public.account_llm_quota_summary AS
+CREATE VIEW public.account_llm_quota_consumption AS
 SELECT snapshot.*,
+       -- Reservations and releases update last_used_at without recording a settlement.
+       (SELECT max(r.settled_at)
+        FROM public.account_llm_budget_reservation r
+        WHERE r.account_id = snapshot.id AND r.global_reset_epoch = snapshot.global_reset_epoch
+          AND r.account_reset_epoch = snapshot.account_reset_epoch AND r.policy_revision = snapshot.config_revision
+          AND r.settled_at IS NOT NULL) AS last_consumed_at,
        week_id IS NOT NULL OR short_id IS NOT NULL AS active_window,
        CASE WHEN role = 'ADMIN' THEN 'EXEMPT'
             WHEN week_id IS NULL AND short_id IS NULL THEN 'UNSTARTED'
@@ -50,7 +61,6 @@ FROM (
     SELECT a.id, a.role, p.config_revision, p.global_reset_epoch,
            coalesce(s.account_reset_epoch, 1) AS account_reset_epoch,
            coalesce(s.row_version, 0) AS row_version,
-           s.last_used_at AS last_activity_at,
            w.window_id AS week_id, w.window_start AS week_start, w.window_end AS week_end,
            p.seven_day_cost_limit AS week_limit, coalesce(w.settled_cost, 0) AS week_used,
            coalesce(w.reserved_cost, 0) AS week_reserved,
