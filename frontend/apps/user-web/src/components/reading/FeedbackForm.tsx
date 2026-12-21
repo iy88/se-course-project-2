@@ -183,7 +183,7 @@ function FeedbackReceipt({
       <p className="feedback-result" role="status">
         {duplicate
           ? "已提交过这条反馈。如对回复有异议，可在原反馈中提出。"
-          : `已提交，反馈编号 ${feedbackId}。可在我的反馈中查看。`}
+          : `已提交反馈，编号 ${feedbackId}。可在我的反馈中查看。`}
       </p>
       <div className="actions">
         <Link to="/feedback/$feedbackId" params={{ feedbackId }} className="button button-sm">

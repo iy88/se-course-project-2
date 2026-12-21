@@ -32,20 +32,23 @@ export function creditText(value: unknown): string {
   return `${credits.format(value)} credits`;
 }
 
-function remainingFraction(window: QuotaWindow | null | undefined): number | null {
+function quotaFraction(
+  window: QuotaWindow | null | undefined,
+  key: "remainingCost" | "settledCost",
+) {
   const limit = window?.limit;
-  const remaining = window?.remainingCost;
+  const cost = window?.[key];
   if (
     typeof limit !== "number" ||
-    typeof remaining !== "number" ||
+    typeof cost !== "number" ||
     !Number.isFinite(limit) ||
-    !Number.isFinite(remaining) ||
+    !Number.isFinite(cost) ||
     limit <= 0 ||
-    remaining < 0
+    cost < 0
   ) {
     return null;
   }
-  return Math.min(1, remaining / limit);
+  return key === "remainingCost" ? Math.min(1, cost / limit) : cost / limit;
 }
 
 function validDate(value: unknown): Date | null {
@@ -81,6 +84,48 @@ type IndicatorProps = {
   failed?: boolean;
   onRefresh?: () => void;
 };
+
+function SidebarWindow({ label, window }: { label: string; window?: QuotaWindow | null }) {
+  const settled = quotaFraction(window, "settledCost");
+  const remaining = quotaFraction(window, "remainingCost");
+  const reset = validDate(window?.windowEndsAt);
+  const state = window?.quotaWindowState;
+  const occupied = state === "ACTIVE" && remaining === 0;
+  return (
+    <div className="quota-compact-window" data-quota={state}>
+      <div className="quota-compact-row">
+        <strong>{label}</strong>
+        <span>已结算 {settled === null ? "未知" : percent.format(settled)}</span>
+      </div>
+      {settled !== null ? (
+        <progress
+          className="quota-progress"
+          aria-label={`${label}已结算额度`}
+          aria-valuetext={percent.format(settled)}
+          value={Math.min(1, settled)}
+          max={1}
+        />
+      ) : null}
+      <div className="quota-compact-row">
+        <span>{occupied ? "暂被占用" : (stateLabels[state ?? ""] ?? "未知")}</span>
+        <span>剩余 {remaining === null ? "未知" : percent.format(remaining)}</span>
+      </div>
+      {occupied ? (
+        <span>稍后重试</span>
+      ) : state === "ACTIVE" || state === "EXHAUSTED" ? (
+        <span>
+          重置时间{" "}
+          {reset ? (
+            <time dateTime={reset.toISOString()}>{shanghaiTime.format(reset)}</time>
+          ) : (
+            "未知"
+          )}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export function QuotaIndicator({ view, admin, loading, failed, onRefresh }: IndicatorProps) {
   if (admin) return <p>管理员额度豁免</p>;
   if (!view && loading) return <p role="status">正在加载额度…</p>;
@@ -96,14 +141,18 @@ export function QuotaIndicator({ view, admin, loading, failed, onRefresh }: Indi
       </div>
     );
   return (
-    <aside aria-label="剩余额度" className="quota-panel" aria-busy={loading}>
-      {onRefresh ? (
-        <button className="link-button" type="button" disabled={loading} onClick={onRefresh}>
-          刷新额度
-        </button>
-      ) : null}
-      <QuotaWindows view={view} />
-    </aside>
+    <section aria-label="模型调用额度" className="quota-compact" aria-busy={loading}>
+      <div className="quota-compact-row">
+        <h2>调用额度</h2>
+        {onRefresh ? (
+          <button className="link-button" type="button" disabled={loading} onClick={onRefresh}>
+            刷新额度
+          </button>
+        ) : null}
+      </div>
+      <SidebarWindow label="5 小时" window={view.fiveHour} />
+      <SidebarWindow label="7 天" window={view.sevenDay} />
+    </section>
   );
 }
 export function SidebarQuota({ identity }: { identity: Identity }) {
@@ -193,7 +242,7 @@ function QuotaMeter({
   showsReset: boolean;
   resetAt: Date | null;
 }) {
-  const remaining = remainingFraction(window);
+  const remaining = quotaFraction(window, "remainingCost");
   const remainingLabel = remaining === null ? "剩余比例未知" : `剩余 ${percent.format(remaining)}`;
   return (
     <div className="quota-meter">

@@ -22,6 +22,60 @@ async function mockFeedbackSubmissions(page, posts) {
   });
 }
 
+async function mockQuota(page) {
+  let reads = 0;
+  const window = {
+    limit: 10,
+    remainingCost: 6,
+    settledCost: 4,
+    quotaWindowState: "ACTIVE",
+    windowEndsAt: "2026-12-20T01:00:00Z",
+  };
+  await page.route("**/account/llm-quota", (route) => {
+    reads++;
+    if (reads === 1)
+      return route.fulfill({ status: 503, json: { code: "UNAVAILABLE", message: "retry" } });
+    return route.fulfill({
+      json: {
+        accountId: "student",
+        fiveHour: { ...window, remainingCost: reads === 2 ? 6 : 0 },
+        sevenDay:
+          reads === 2
+            ? { ...window, limit: 40, remainingCost: 32 }
+            : {
+                ...window,
+                limit: 40,
+                remainingCost: 0,
+                settledCost: 40,
+                quotaWindowState: "EXHAUSTED",
+              },
+      },
+    });
+  });
+  return () => reads;
+}
+
+async function checkQuotaRefresh(page, click, readCount) {
+  await expect(page.getByRole("alert")).toContainText("额度暂不可用");
+  await click("重试");
+  const quota = page.getByRole("region", { name: "模型调用额度" });
+  await expect(quota.getByRole("progressbar", { name: "5 小时已结算额度" })).toHaveAttribute(
+    "value",
+    "0.4",
+  );
+  await expect(quota.getByRole("progressbar", { name: "7 天已结算额度" })).toHaveAttribute(
+    "value",
+    "0.1",
+  );
+  await expect(page.getByText("剩余 60%")).toBeVisible();
+  await expect(quota.getByText("剩余 80%")).toBeVisible();
+  await click("生成结束");
+  await expect.poll(readCount).toBe(3);
+  await expect(quota.getByText("暂被占用")).toBeVisible();
+  await expect(quota.getByText("已用完")).toBeVisible();
+  await expect(quota.locator("time")).toHaveText("2026年12月20日 09:00");
+}
+
 test("问答组件按版本反馈、幂等重试、原反馈异议、额度刷新与归档", async ({ page }) => {
   const config = createAppConfig({ title: "问答组件验收" });
   config.source.entry = { index: "./e2e/qa-preview.jsx" };
@@ -30,34 +84,11 @@ test("问答组件按版本反馈、幂等重试、原反馈异议、额度刷�
   const server = await build.startDevServer();
   try {
     const posts = [];
-    let reads = 0;
-    const window = {
-      limit: 10,
-      remainingCost: 6,
-      settledCost: 4,
-      quotaWindowState: "ACTIVE",
-      windowEndsAt: "2026-12-20T01:00:00Z",
-    };
-    await page.route("**/account/llm-quota", (route) => {
-      reads++;
-      if (reads === 1)
-        return route.fulfill({ status: 503, json: { code: "UNAVAILABLE", message: "retry" } });
-      return route.fulfill({
-        json: {
-          accountId: "student",
-          fiveHour: window,
-          sevenDay: { ...window, limit: 40, remainingCost: 36 },
-        },
-      });
-    });
+    const readCount = await mockQuota(page);
     await mockFeedbackSubmissions(page, posts);
     await page.goto(server.urls[0]);
     const click = (name) => page.getByRole("button", { name, exact: true }).click();
-    await expect(page.getByRole("alert")).toContainText("额度暂不可用");
-    await click("重试");
-    await expect(page.getByText("剩余 60%")).toBeVisible();
-    await click("生成结束");
-    await expect.poll(() => reads).toBe(3);
+    await checkQuotaRefresh(page, click, readCount);
     await click("反馈回答错误");
     await page.getByLabel("反馈说明").fill("旧版本");
     await click("切换回答");
@@ -69,7 +100,7 @@ test("问答组件按版本反馈、幂等重试、原反馈异议、额度刷�
     await click("提交反馈");
     await expect(page.getByRole("alert")).toBeVisible();
     await click("提交反馈");
-    await expect(page.getByText(/已提交，反馈编号/)).toBeVisible();
+    await expect(page.getByText(/已提交反馈，编号 feedback-1/)).toBeVisible();
     expect(posts[1]).toEqual(posts[0]);
     expect(posts[1].body).toEqual({
       targetType: "answer",
