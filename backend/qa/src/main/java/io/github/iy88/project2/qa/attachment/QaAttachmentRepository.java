@@ -34,4 +34,8 @@ public interface QaAttachmentRepository extends JpaRepository<QaAttachmentEntity
             order by a.expiresAt, a.id
             """)
     List<QaAttachmentEntity> findExpired(@Param("now") Instant now, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from QaAttachmentEntity a where a.sessionId = :sessionId order by a.id")
+    List<QaAttachmentEntity> lockBySessionId(@Param("sessionId") UUID sessionId);
 }

@@ -41,6 +41,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Exercises the 02 attachment lifecycle, on-demand extraction and cleanup against a disposable
@@ -95,7 +96,8 @@ class QaAttachmentPersistenceIT {
         context.register(JpaConfiguration.class, QaAttachmentRepository.class, QaAttachmentObjectRepository.class,
                 QaAttachmentUploadRepository.class, QaAttachmentExtractionRepository.class,
                 QaAttachmentTextSegmentRepository.class, QaAttachmentImageRepository.class,
-                QaAttachmentService.class, QaAttachmentExtractionService.class, QaAttachmentCleanup.class);
+                QaAttachmentService.class, QaAttachmentExtractionService.class, QaAttachmentCleanup.class,
+                QaAttachmentPorts.class);
         context.refresh();
         service = context.getBean(QaAttachmentService.class);
         extraction = context.getBean(QaAttachmentExtractionService.class);
@@ -206,6 +208,58 @@ class QaAttachmentPersistenceIT {
         assertThat(storage.size()).isZero();
     }
 
+    @Test
+    void revokesSessionAttachmentsAndCleanupDeletesDerivedObject() {
+        byte[] content = "session revoke extraction".getBytes(StandardCharsets.UTF_8);
+        QaAttachmentService.UploadTicket ticket = begin("revoke.txt", "text/plain", content);
+        storage.put("text/plain", content);
+        QaViews.AttachmentView view = service.confirmUpload(ACTOR, SESSION, ticket.uploadId());
+        QaPorts.AttachmentRef ref = new QaPorts.AttachmentRef(view.attachmentId(), view.filename(),
+                view.mediaType(), view.sizeBytes(), view.expiresAt(), true);
+        extraction.prepareMedia(ACTOR, SESSION, List.of(ref), new QaMediaPort.MediaBudget(4, 1024, 4096));
+        UUID extractionId = jdbc.queryForObject(
+                "SELECT id FROM qa_attachment_extraction WHERE attachment_id = ?", UUID.class,
+                view.attachmentId());
+        byte[] derived = new byte[] {1, 2, 3, 4};
+        UUID derivedObjectId = UUID.randomUUID();
+        String derivedKey = "qa/attachment/derived/" + derivedObjectId;
+        storage.putKey(derivedKey, "image/png", derived);
+        String derivedChecksum = sha256(derived);
+        jdbc.update("""
+                INSERT INTO qa_attachment_object
+                    (id, immutable_key, media_type, size_bytes, checksum, object_state, created_at)
+                VALUES (?, ?, 'image/png', ?, ?, 'CONFIRMED', ?)
+                """, derivedObjectId, derivedKey, derived.length, derivedChecksum,
+                java.sql.Timestamp.from(NOW));
+        UUID imageId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO qa_attachment_image
+                    (id, extraction_id, ordinal, unit_type, unit_ref, image_ordinal, kind,
+                     media_type, checksum, object_id)
+                VALUES (?, ?, 0, 'IMAGE', 'fixture=1', 0, 'DERIVED', 'image/png', ?, ?)
+                """, imageId, extractionId, derivedChecksum, derivedObjectId);
+
+        QaAttachmentPorts ports = context.getBean(QaAttachmentPorts.class);
+        TransactionTemplate transactions = new TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+        transactions.executeWithoutResult(status -> ports.revokeForSessionInTx(SESSION, NOW.plusSeconds(1)));
+        assertThat(jdbc.queryForObject(
+                "SELECT expires_at <= ? FROM qa_attachment WHERE id = ?", Boolean.class,
+                java.sql.Timestamp.from(NOW.plusSeconds(1)), view.attachmentId())).isTrue();
+
+        cleanup.processAttachmentCleanup(view.attachmentId(), NOW.plusSeconds(2));
+        assertThat(count("qa_attachment_extraction")).isZero();
+        assertThat(count("qa_attachment_text_segment")).isZero();
+        assertThat(count("qa_attachment_image")).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT object_state FROM qa_attachment_object WHERE id = ?", String.class,
+                objectId(view.attachmentId()))).isEqualTo("DELETED");
+        assertThat(jdbc.queryForObject(
+                "SELECT object_state FROM qa_attachment_object WHERE id = ?", String.class,
+                derivedObjectId)).isEqualTo("DELETED");
+        assertThat(storage.size()).isZero();
+    }
+
     private QaAttachmentService.UploadTicket begin(String filename, String mediaType, byte[] content) {
         return service.beginUpload(ACTOR, SESSION, request(UUID.randomUUID(), filename, mediaType, content));
     }
@@ -248,6 +302,10 @@ class QaAttachmentPersistenceIT {
                 throw new IllegalStateException("No upload was signed.");
             }
             objects.put(lastKey, new Stored(mediaType, content.clone()));
+        }
+
+        void putKey(String objectKey, String mediaType, byte[] content) {
+            objects.put(objectKey, new Stored(mediaType, content.clone()));
         }
 
         int size() {

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -22,15 +23,42 @@ public class QaAttachmentPorts implements QaPorts.Attachments {
     private final QaAttachmentRepository attachments;
     private final Clock clock;
     private final int maxCount;
+    private final QaAttachmentTasks tasks;
 
     public QaAttachmentPorts(QaAttachmentRepository attachments, Clock clock,
             @Value("${QA_ATTACHMENT_MAX_COUNT:5}") int maxCount) {
+        this(attachments, clock, maxCount, null);
+    }
+
+    @Autowired
+    public QaAttachmentPorts(QaAttachmentRepository attachments, Clock clock,
+            @Value("${QA_ATTACHMENT_MAX_COUNT:5}") int maxCount, QaAttachmentTasks tasks) {
         if (maxCount < 1 || maxCount > 100) {
             throw new IllegalArgumentException("QA_ATTACHMENT_MAX_COUNT must be between 1 and 100.");
         }
         this.attachments = attachments;
         this.clock = clock;
         this.maxCount = maxCount;
+        this.tasks = tasks;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void revokeForSessionInTx(UUID sessionId, Instant now) {
+        if (sessionId == null || now == null) {
+            throw QaAttachmentFailure.invalidRequest("Session attachment revocation is invalid.");
+        }
+        if (tasks == null) {
+            throw QaAttachmentFailure.unavailable();
+        }
+        for (QaAttachmentEntity row : attachments.lockBySessionId(sessionId)) {
+            if (row.objectMissingAt() != null) {
+                continue;
+            }
+            row.revokeAt(now);
+            attachments.save(row);
+            tasks.cleanupAttachment(row.id(), row.expiresAt());
+        }
     }
 
     @Override

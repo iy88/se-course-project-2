@@ -52,6 +52,9 @@ public interface QaPorts {
         List<AttachmentRef> lockConfirmedInTx(UUID actorId, UUID sessionId, List<UUID> attachmentIds);
 
         List<AttachmentRef> readForSnapshot(UUID actorId, UUID sessionId, Collection<UUID> attachmentIds);
+
+        /** Closes attachment access and schedules cleanup when a session is deleted. */
+        void revokeForSessionInTx(UUID sessionId, Instant now);
     }
 
     record DependencyResult(DependencyState state, String reason) {

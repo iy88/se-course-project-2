@@ -95,4 +95,12 @@ public class QaAttachmentEntity {
             objectMissingAt = now;
         }
     }
+
+    /** Revokes future access while preserving the database expiry invariant. */
+    public void revokeAt(Instant now) {
+        Instant at = now.isAfter(storedAt) ? now : storedAt.plusMillis(1);
+        if (expiresAt == null || at.isBefore(expiresAt)) {
+            expiresAt = at;
+        }
+    }
 }
