@@ -3,7 +3,10 @@ package io.github.iy88.project2.maintenance.database;
 import io.github.iy88.project2.course.CourseIndexOutbox;
 import io.github.iy88.project2.course.CourseReviewService;
 import io.github.iy88.project2.material.access.MaterialPortsImpl;
+import io.github.iy88.project2.material.extraction.DefaultMaterialImageExtractor;
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockImageRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractionImageRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.review.MaterialFeedbackRevisionRepository;
@@ -47,9 +50,11 @@ final class DemoSeedRuntime implements AutoCloseable {
                 MaterialTasks.class, MaterialExtractions.class, MaterialJointReviews.class,
                 MaterialPortsImpl.class, MaterialRepository.class, MaterialVersionRepository.class,
                 MaterialFileRepository.class, MaterialReviewRepository.class, MaterialExtractionRepository.class,
-                MaterialExtractionBlockRepository.class, MaterialObjectRepository.class,
-                MaterialUploadTicketRepository.class, MaterialFeedbackRevisionRepository.class,
-                MaterialTakedownRepository.class, MaterialCreateRequestRepository.class);
+                MaterialExtractionBlockRepository.class, MaterialExtractionImageRepository.class,
+                MaterialExtractionBlockImageRepository.class, DefaultMaterialImageExtractor.class,
+                MaterialObjectRepository.class, MaterialUploadTicketRepository.class,
+                MaterialFeedbackRevisionRepository.class, MaterialTakedownRepository.class,
+                MaterialCreateRequestRepository.class);
         context.refresh();
         return new DemoSeedRuntime(context);
     }

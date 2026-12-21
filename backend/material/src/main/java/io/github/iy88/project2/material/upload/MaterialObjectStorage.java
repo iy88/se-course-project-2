@@ -26,5 +26,8 @@ public interface MaterialObjectStorage {
 
     void read(String objectKey, long confirmedSize, Consumer<byte[]> consumer) throws IOException;
 
+    /** Writes a server-side derived object; the key is unique and overwrite is forbidden. */
+    void put(String objectKey, String mediaType, byte[] content) throws IOException;
+
     void delete(String objectKey) throws IOException;
 }

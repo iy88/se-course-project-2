@@ -1,11 +1,14 @@
 package io.github.iy88.project2.material;
 
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockEntity;
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockImageRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionEntity;
+import io.github.iy88.project2.material.extraction.MaterialExtractionImageRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionLimits;
 import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
+import io.github.iy88.project2.material.extraction.MaterialImageExtractor;
 import io.github.iy88.project2.material.extraction.MaterialTextExtractor;
 import io.github.iy88.project2.material.extraction.PermanentExtractionException;
 import io.github.iy88.project2.material.kernel.MaterialExtractionState;
@@ -60,6 +63,10 @@ class MaterialExtractionsTest {
 
     private final MaterialExtractionRepository extractions = mock(MaterialExtractionRepository.class);
     private final MaterialExtractionBlockRepository blocks = mock(MaterialExtractionBlockRepository.class);
+    private final MaterialExtractionImageRepository images = mock(MaterialExtractionImageRepository.class);
+    private final MaterialExtractionBlockImageRepository blockImages =
+            mock(MaterialExtractionBlockImageRepository.class);
+    private final MaterialImageExtractor imageExtractor = mock(MaterialImageExtractor.class);
     private final MaterialFileRepository files = mock(MaterialFileRepository.class);
     private final MaterialVersionRepository versions = mock(MaterialVersionRepository.class);
     private final MaterialObjectRepository objects = mock(MaterialObjectRepository.class);
@@ -460,8 +467,8 @@ class MaterialExtractionsTest {
     }
 
     private MaterialExtractions service(MaterialExtractionLimits limits) {
-        return new MaterialExtractions(extractions, blocks, files, versions, objects, storage, extractor, tasks,
-                limits);
+        return new MaterialExtractions(extractions, blocks, images, blockImages, files, versions, objects,
+                storage, extractor, imageExtractor, tasks, limits);
     }
 
     private static MaterialExtractionLimits limits(List<Duration> retryDelays) {

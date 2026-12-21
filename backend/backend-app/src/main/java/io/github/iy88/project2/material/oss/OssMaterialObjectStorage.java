@@ -135,6 +135,18 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
     }
 
     @Override
+    public void put(String objectKey, String mediaType, byte[] content) throws IOException {
+        try {
+            client.putObject(PutObjectRequest.newBuilder().bucket(bucket).key(objectKey)
+                    .contentType(mediaType).contentLength(content.length)
+                    .body(com.aliyun.sdk.service.oss2.transport.BinaryData.fromBytes(content))
+                    .forbidOverwrite(true).build());
+        } catch (RuntimeException failure) {
+            throw new IOException("Material storage put failed.");
+        }
+    }
+
+    @Override
     public void delete(String objectKey) throws IOException {
         try {
             client.deleteObject(DeleteObjectRequest.newBuilder().bucket(bucket).key(objectKey).build());
