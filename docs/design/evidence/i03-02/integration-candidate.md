@@ -42,6 +42,10 @@
 - `CrossInstanceStreamIT`（真实 PostgreSQL + Redis 跨实例流续读）：
   - 1 test passed。
 - OSS：本机现有开发配置未提供 QA 附件桶配置；临时 OSS 冒烟测试被跳过，真实 OSS 上传/读取/删除尚未验证。
+- 后续把 #124 最新 head `a691f9366ad1ed1bba909d7ee10635cbb05866b2` 合入临时候选后：
+  - `user-web` 类型检查通过；#122 QA harness regression 15 passed（仍挂载 02 真实组件，反馈/额度槽位暂用 harness 默认替身）。
+  - `admin-web` 类型检查仍有一个配额摘要类型不一致（`AdminAccountQuotaSummary` 与 `Summary` 的 `lastActivityAt` 字段），属于 #124 现有集成问题，未在 02 分支修改。
+  - 候选已包含 #124 的生产 `AnswerFeedbackAction`、`QuotaIndicator` 组件，但 #122 生产 `router.tsx` 仍未注册 `/qa` 路由，故尚未完成生产路由下的真实问答工作区截图。
 
 ## 临时合流候选需要保留的跨切片修正
 
