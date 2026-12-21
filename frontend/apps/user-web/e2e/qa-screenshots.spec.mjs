@@ -9,6 +9,7 @@ import { QA_IDS, completedSnapshot, createQaDouble, unknownUsage } from "./suppo
 const outputDirectory = resolve("test-results", "screens");
 const desktop = { width: 1280, height: 800 };
 const narrow = { width: 390, height: 844 };
+const short = { width: 390, height: 600 };
 
 async function capture(page, name, viewport = desktop, fullPage = true) {
   mkdirSync(outputDirectory, { recursive: true });
@@ -215,11 +216,22 @@ test("captures QA mobile workspace states", async ({ page }) => {
   await capture(page, "63-qa-conversation-mobile", narrow, false);
   await page.getByRole("button", { name: "打开历史会话" }).click();
   await expect(page.locator(".qa-sidebar")).toHaveClass(/is-open/);
+  await expect(page.getByRole("progressbar", { name: "5 小时已结算额度" })).toBeInViewport();
+  await expect(page.getByRole("progressbar", { name: "7 天已结算额度" })).toBeInViewport();
   await capture(page, "64-qa-history-drawer-mobile", narrow, false);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "查看引用 1" }).click();
   await expect(page.locator(".qa-citation-panel")).toBeVisible();
   await capture(page, "65-qa-citation-drawer-mobile", narrow, false);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize(short);
+  await page.getByRole("button", { name: "打开历史会话" }).click();
+  await expect(page.locator(".qa-sidebar")).toHaveClass(/is-open/);
+  await page.locator(".qa-sidebar").evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(page.getByRole("progressbar", { name: "7 天已结算额度" })).toBeInViewport();
+  await capture(page, "69-qa-history-drawer-short-mobile", short, false);
 });
 
 test("captures QA stream-closed recovery entry", async ({ page }) => {

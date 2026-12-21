@@ -609,6 +609,34 @@ test("移动端引用底部抽屉与历史抽屉互斥", async ({ page }) => {
   expect(qa.state.requests.some((item) => item.pathname.endsWith("/events"))).toBe(true);
 });
 
+test("移动端历史抽屉约束在视口内并保留两档额度", async ({ page }) => {
+  await setup(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await page.getByRole("button", { name: "打开历史会话" }).click();
+  const sidebar = page.locator(".qa-sidebar");
+  await expect(sidebar).toHaveClass(/is-open/);
+  const fiveHour = page.getByRole("progressbar", { name: "5 小时已结算额度" });
+  const sevenDay = page.getByRole("progressbar", { name: "7 天已结算额度" });
+  await expect(fiveHour).toBeInViewport();
+  await expect(sevenDay).toBeInViewport();
+  const narrowBox = await sidebar.boundingBox();
+  expect(narrowBox).not.toBeNull();
+  expect(narrowBox.y).toBeGreaterThanOrEqual(63);
+  expect(narrowBox.y + narrowBox.height).toBeLessThanOrEqual(844);
+
+  await page.setViewportSize({ width: 390, height: 600 });
+  await expect(sidebar).toHaveClass(/is-open/);
+  await sidebar.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(sevenDay).toBeInViewport();
+  await expect(fiveHour).toBeInViewport();
+  const shortBox = await sidebar.boundingBox();
+  expect(shortBox).not.toBeNull();
+  expect(shortBox.y + shortBox.height).toBeLessThanOrEqual(600);
+});
+
 test("已建立流收到关闭事件且仍有权限时重新核验并恢复会话", async ({ page }) => {
   const { qa } = await setup(page);
   qa.seedSession(completedSnapshot(), { title: "断流恢复" });
