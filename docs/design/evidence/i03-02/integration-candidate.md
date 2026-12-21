@@ -4,7 +4,7 @@
 
 - #122（01 会话/受理/历史/SSE）实际 head：`be2c68862dd0d315bfc8bc9568f3ef72802dd8e6`
 - #123（03 共享契约/生成/SSE）实际 head：`ac632822243b1614fd381724f18dd3b5c2f35b52`
-- 02 工作区：当前未提交改动（含附件、提取、资料图、引用授权与前端组件）
+- 02 分支：`feat/i03-02-attachments-citations`，临时候选使用提交 `87874a71`、`3f69ca64`、`0db9d351`、`49a99edb`（对应 PR #127 的首批提交）
 
 为验证合流行为，在工作区外临时副本中合并上述两个 PR head，并把 02 的组件与候选补丁应用到临时副本；没有把 #122/#123 的实现提交到当前 02 分支。
 
@@ -24,6 +24,18 @@
   - `qa-workspace-citation-mobile.png`
   - `qa-workspace-attachment-error.png`
   - `qa-workspace-expired-attachment.png`
+
+## 真实本机 PG / RabbitMQ / Redis 验证（临时候选）
+
+本机 Docker 实际运行：PostgreSQL 18.7（`pgvector/pgvector:pg18`）、RabbitMQ 4.4.1、Redis 8、Elasticsearch 9.5.7。测试使用隔离数据库、独立 RabbitMQ vhost/账号和临时测试配置文件；凭据不写入仓库或证据。
+
+- `QaPersistenceIT`、`QaFlowIT`、`QaGuardsIT`（真实 PostgreSQL，正式 Flyway 迁移 V1–V87，包含 02 的 V70–V72）：
+  - 24 tests，0 failures。
+- `GenerationWorkerChainIT`（真实 PostgreSQL + RabbitMQ + Redis，模型/检索引擎/业务端口为测试替身）：
+  - 1 test passed；验证三阶段 Worker、Outbox、Rabbit 投递及跨 API 续读/SSE。
+- `GenerationEventChainIT`（真实 PostgreSQL + RabbitMQ + Redis）：
+  - 1 test passed。
+- 其余 `GenerationOutboxPostgresIT`、`GenerationRabbitDeliveryIT`、`CrossInstanceStreamIT` 因测试自身条件跳过（未执行），不计入通过。
 
 ## 临时合流候选需要保留的跨切片修正
 
@@ -49,7 +61,7 @@
 
 ## 尚未运行
 
-- 真实隔离 PostgreSQL、OSS、RabbitMQ、Redis 下的 QA-10→PUT→QA-11→QA-02 202→Worker 生成/SSE 全链路。
+- 真实 OSS（或受控 OSS 替身）下的 QA-10→PUT→QA-11→QA-02 202→Worker 生成/SSE 全链路；本轮真实环境验证未覆盖 OSS。
 - 真实 OSS 对象过期/删除会话级联清理、派生资料图清理与并发竞态。
 - 真实百炼模型受控请求捕获与 Token/媒体出站校验。
 - 真实生产路由下的最终问答页面截图。
