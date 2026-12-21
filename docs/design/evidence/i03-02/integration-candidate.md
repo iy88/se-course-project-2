@@ -76,6 +76,7 @@
   - 覆盖：上传/确认/打开、重复确认幂等、跨会话拒绝、过期拒绝、并发同 requestId 复用一行上传、按需提取一次并复用、清理级联（提取/分段/图片删除、对象 DELETED、附件元数据保留）。
   - 真实数据库测试发现并修复了初始提取记录以 attempt=0 写入、违反 `attempt >= 1` 约束的问题：新提取改为先 claim 再首次保存，并使用 JPA 返回的托管实体。
   - QA 模块 `verify` 通过（151 tests，无失败；Checkstyle、Spotless、PMD 通过）。
+- 真实 OSS 验收脚本 `QaAttachmentOssIT` 已加入，使用 `-Dit.ossEnvFile=<env>` 启用。当前本机 `backend/.env.dev` 缺少 `OSS_QA_BUCKET` 键（仅报告键名，不记录配置值），因此真实 OSS 上传/读取/删除尚未执行。
 
 ## 尚未运行
 
