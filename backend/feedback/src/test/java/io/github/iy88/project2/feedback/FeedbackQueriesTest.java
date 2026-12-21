@@ -29,8 +29,8 @@ class FeedbackQueriesTest {
 
     private final FeedbackRepository feedbacks = mock(FeedbackRepository.class);
     private final FeedbackPorts.MaterialRevisions revisions = mock(FeedbackPorts.MaterialRevisions.class);
-    private final FeedbackQueries queries = new FeedbackQueries(feedbacks, revisions,
-            java.util.Optional.empty(), java.util.Set::of);
+    private final QaEvidenceScope scope = new QaEvidenceScope(feedbacks, () -> java.util.Set.of(MAINTAINER));
+    private final FeedbackQueries queries = new FeedbackQueries(feedbacks, revisions, Optional.empty(), scope);
     private FeedbackEntity feedback;
 
     @BeforeEach
@@ -43,6 +43,14 @@ class FeedbackQueriesTest {
         when(feedbacks.find(feedback.id())).thenReturn(Optional.of(feedback));
         when(feedbacks.relatedMaterials(feedback.id())).thenReturn(List.of());
         when(feedbacks.events(feedback.id())).thenReturn(List.of());
+    }
+
+    @Test
+    void qaEvidenceRequiresAnExistingQaBindingEvenForAnAssignedAdministrator() {
+        assertThat(scope.canReadEvidence(feedback.id(), MAINTAINER)).isFalse();
+        assertThat(scope.canReadEvidence(UUID.randomUUID(), MAINTAINER)).isFalse();
+        assertThat(scope.canReadEvidence(null, MAINTAINER)).isFalse();
+        assertThat(scope.canReadEvidence(feedback.id(), null)).isFalse();
     }
 
     @Test

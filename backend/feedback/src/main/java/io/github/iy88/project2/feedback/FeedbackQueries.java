@@ -2,7 +2,6 @@ package io.github.iy88.project2.feedback;
 
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.core.security.access.AccessLevel;
-import io.github.iy88.project2.notification.ActiveAdministratorReader;
 
 import java.util.HashMap;
 import java.util.List;
@@ -20,12 +19,12 @@ public class FeedbackQueries {
     private final FeedbackRepository feedbacks;
     private final FeedbackPorts.MaterialRevisions revisions;
     private final Optional<QaFeedbackEvidence> qa;
-    private final ActiveAdministratorReader administrators;
+    private final QaEvidenceScope qaScope;
 
     FeedbackQueries(FeedbackRepository feedbacks, FeedbackPorts.MaterialRevisions revisions,
-            Optional<QaFeedbackEvidence> qa, ActiveAdministratorReader administrators) {
+            Optional<QaFeedbackEvidence> qa, QaEvidenceScope qaScope) {
         this.qa = qa;
-        this.administrators = administrators;
+        this.qaScope = qaScope;
         this.feedbacks = feedbacks;
         this.revisions = revisions;
     }
@@ -64,8 +63,7 @@ public class FeedbackQueries {
             return studentDetail(feedback);
         }
         if (feedback.assigneeId() != null && feedback.assigneeId().equals(actorId)) {
-            if (feedback.type().isQa() && (accessLevel != AccessLevel.ADMIN
-                    || !QaEvidenceScope.activeAdministrator(administrators, actorId))) {
+            if (feedback.type().isQa() && (accessLevel != AccessLevel.ADMIN || !qaScope.allows(feedback, actorId))) {
                 throw FeedbackFailure.notFound();
             }
             return handlerDetail(feedback);

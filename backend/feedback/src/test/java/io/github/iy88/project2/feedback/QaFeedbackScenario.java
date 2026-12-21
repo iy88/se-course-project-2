@@ -13,6 +13,7 @@ import io.github.iy88.project2.notification.ActiveAdministratorReader;
 import io.github.iy88.project2.notification.NotificationRegistration;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -33,10 +34,12 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
     private final CountDownLatch locked = new CountDownLatch(1);
     private final CountDownLatch release = new CountDownLatch(1);
     private final JdbcTemplate jdbc;
+    private final QaEvidenceScope access;
     private int reads;
 
-    QaFeedbackScenario(JdbcTemplate jdbc) {
+    QaFeedbackScenario(JdbcTemplate jdbc, QaEvidenceScope access) {
         this.jdbc = jdbc;
+        this.access = access;
         jdbc.execute("CREATE TABLE test_session (deleted boolean NOT NULL)");
         jdbc.update("INSERT INTO test_session VALUES (false)");
         jdbc.execute("CREATE TABLE test_binding (feedback_id uuid PRIMARY KEY)");
@@ -62,6 +65,7 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
 
     @Override
     public ReadOnlyEvidence readFeedbackEvidence(UUID feedbackId, UUID viewer) {
+        assertThat(access.canReadEvidence(feedbackId, viewer)).isTrue();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM test_binding WHERE feedback_id = ?", Integer.class,
                 feedbackId)).isOne();
         reads++;
@@ -81,6 +85,8 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
         var receipt = submissions.submit(student, AccessLevel.STUDENT, "answer", request);
         verifyNoInteractions(registration);
         UUID id = receipt.feedbackId();
+        assertThat(access.canReadEvidence(id, admin)).isFalse();
+        assertThat(access.canReadEvidence(id, student)).isFalse();
         assertThat(queries.detail(student, AccessLevel.STUDENT, id)).isInstanceOf(FeedbackViews.StudentFeedbackDetail.class);
         assertThat(queries.detail(admin, AccessLevel.ADMIN, id)).isInstanceOf(FeedbackViews.AdminFeedbackDetail.class);
         assertThat(reads).isZero();
@@ -89,10 +95,12 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
         assertThat(scope.allowsMaterial(id, UUID.randomUUID())).isFalse();
         var takeover = handling.assign(admin, AccessLevel.ADMIN, id,
                 new FeedbackCommands.Assignment("take_over", "接手", receipt.revision(), null));
+        assertThat(access.canReadEvidence(id, admin)).isTrue();
         assertThatThrownBy(() -> handling.assign(admin, AccessLevel.ADMIN, id,
                 new FeedbackCommands.Assignment("reassign", "转派", takeover.revision(), student)))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> assertThat(failure.status()).isEqualTo(409));
         when(administrators.listActiveAdministratorIds()).thenReturn(Set.of());
+        assertThat(access.canReadEvidence(id, admin)).isFalse();
         assertThatThrownBy(() -> queries.detail(admin, AccessLevel.ADMIN, id)).isInstanceOf(FeedbackFailure.class);
         assertThat(reads).isZero();
         when(administrators.listActiveAdministratorIds()).thenReturn(Set.of(admin));
@@ -113,14 +121,17 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
                 });
         assertThat(jdbc.queryForObject("SELECT count(*) FROM test_binding", Integer.class)).isOne();
         handling.dispute(student, AccessLevel.STUDENT, id, new FeedbackCommands.Dispute("复核"));
+        assertThat(access.canReadEvidence(id, admin)).isFalse();
         assertThat(queries.detail(admin, AccessLevel.ADMIN, id)).isInstanceOf(FeedbackViews.AdminFeedbackDetail.class);
         assertThat(reads).isZero();
-        deletionRace(submissions, handling, queries, student, admin);
+        deletionRace(context, student, admin);
         assertThat(submissions.submit(student, AccessLevel.STUDENT, "answer", request)).isEqualTo(receipt);
     }
 
-    private void deletionRace(FeedbackSubmissions submissions, FeedbackHandling handling, FeedbackQueries queries,
-            UUID student, UUID admin) throws Exception {
+    private void deletionRace(ApplicationContext context, UUID student, UUID admin) throws Exception {
+        var submissions = context.getBean(FeedbackSubmissions.class);
+        var handling = context.getBean(FeedbackHandling.class);
+        var queries = context.getBean(FeedbackQueries.class);
         var request = new FeedbackCommands.SubmitFeedback("citation", citation, "citation_issue", "引用有误", null, null, List.of());
         try (var threads = Executors.newFixedThreadPool(2)) {
             var submitted = threads.submit(() -> submissions.submit(student, AccessLevel.STUDENT, "citation", request));
@@ -135,12 +146,32 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
             assertThat(deleted.get(10, TimeUnit.SECONDS)).isOne();
             assertThatThrownBy(() -> submissions.submit(student, AccessLevel.STUDENT, "late", request))
                     .isInstanceOfSatisfying(FeedbackFailure.class, failure -> assertThat(failure.code()).isEqualTo("FB-4412"));
-            handling.assign(admin, AccessLevel.ADMIN, result.feedbackId(),
+            var takeover = handling.assign(admin, AccessLevel.ADMIN, result.feedbackId(),
                     new FeedbackCommands.Assignment("take_over", "接手", result.revision(), null));
             var detail = (FeedbackViews.HandlerFeedbackDetail) queries.detail(admin, AccessLevel.ADMIN, result.feedbackId());
             assertThat(detail.evidence()).extracting(FeedbackViews.Evidence::versionId)
                     .containsExactly(question, answer, version);
+            verifyReassignment(context, admin, result.feedbackId(), takeover.revision());
         }
+    }
+
+    private void verifyReassignment(ApplicationContext context, UUID admin, UUID feedbackId, long revision) {
+        var handling = context.getBean(FeedbackHandling.class);
+        var queries = context.getBean(FeedbackQueries.class);
+        var administrators = context.getBean(ActiveAdministratorReader.class);
+        UUID nextAdmin = UUID.randomUUID();
+        when(context.getBean(FeedbackActors.class).find(nextAdmin))
+                .thenReturn(Optional.of(new FeedbackActors.Actor(nextAdmin, "复核人", "admin")));
+        when(administrators.listActiveAdministratorIds()).thenReturn(Set.of(admin, nextAdmin));
+        assertThat(access.canReadEvidence(feedbackId, nextAdmin)).isFalse();
+        handling.assign(admin, AccessLevel.ADMIN, feedbackId,
+                new FeedbackCommands.Assignment("reassign", "复核引用", revision, nextAdmin));
+        assertThat(access.canReadEvidence(feedbackId, admin)).isFalse();
+        assertThat(queries.detail(admin, AccessLevel.ADMIN, feedbackId))
+                .isInstanceOf(FeedbackViews.AdminFeedbackDetail.class);
+        assertThat(access.canReadEvidence(feedbackId, nextAdmin)).isTrue();
+        assertThat(queries.detail(nextAdmin, AccessLevel.ADMIN, feedbackId))
+                .isInstanceOf(FeedbackViews.HandlerFeedbackDetail.class);
     }
 
     private void awaitBlockedDeletion() throws InterruptedException {

@@ -8,14 +8,35 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-/** Projects only the immutable QA scope selected during submission. */
-final class QaEvidenceScope {
-    private QaEvidenceScope() {
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Authorizes the current handler and restricts the projection to the original QA binding. */
+@Service
+public class QaEvidenceScope {
+    private final FeedbackRepository feedbacks;
+    private final ActiveAdministratorReader administrators;
+
+    QaEvidenceScope(FeedbackRepository feedbacks, ActiveAdministratorReader administrators) {
+        this.feedbacks = feedbacks;
+        this.administrators = administrators;
     }
 
-    static boolean activeAdministrator(ActiveAdministratorReader reader, UUID id) {
+    /** QA can check the handler without calling feedback detail and recursively reading evidence. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public boolean canReadEvidence(UUID feedbackId, UUID viewerId) {
+        return feedbackId != null && viewerId != null && feedbacks.find(feedbackId)
+                .filter(feedback -> allows(feedback, viewerId)).isPresent();
+    }
+
+    boolean allows(FeedbackEntity feedback, UUID viewerId) {
+        if (!feedback.type().isQa() || feedback.qa == null || !viewerId.equals(feedback.assigneeId())
+                || viewerId.equals(feedback.submitterId())) {
+            return false;
+        }
         try {
-            return reader.listActiveAdministratorIds().contains(id);
+            return administrators.listActiveAdministratorIds().contains(viewerId);
         } catch (RuntimeException failure) {
             throw FeedbackFailure.unavailable();
         }
