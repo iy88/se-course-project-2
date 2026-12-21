@@ -35,7 +35,10 @@
   - 1 test passed；验证三阶段 Worker、Outbox、Rabbit 投递及跨 API 续读/SSE。
 - `GenerationEventChainIT`（真实 PostgreSQL + RabbitMQ + Redis）：
   - 1 test passed。
-- 其余 `GenerationOutboxPostgresIT`、`GenerationRabbitDeliveryIT`、`CrossInstanceStreamIT` 因测试自身条件跳过（未执行），不计入通过。
+- `GenerationRabbitDeliveryIT`（真实 RabbitMQ task/completion 路由）：
+  - 1 test passed。
+- 其余 `GenerationOutboxPostgresIT`、`CrossInstanceStreamIT` 因测试自身条件跳过（未执行），不计入通过。
+- OSS：本机现有开发配置未提供 QA 附件桶配置；临时 OSS 冒烟测试被跳过，真实 OSS 上传/读取/删除尚未验证。
 
 ## 临时合流候选需要保留的跨切片修正
 
