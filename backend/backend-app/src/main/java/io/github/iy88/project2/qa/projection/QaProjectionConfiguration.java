@@ -36,6 +36,17 @@ public class QaProjectionConfiguration {
                 modelLimits(environment));
     }
 
+    @Bean
+    PathContextReader qaPathContextReader(ObjectProvider<QaPorts.QaReadPort> reads) {
+        return (sessionId, orderedRefs) -> {
+            QaPorts.QaReadPort read = reads.getIfAvailable();
+            if (read == null) {
+                throw new IllegalStateException("QA current-path read port is unavailable");
+            }
+            return read.readFrozenPath(null, sessionId, orderedRefs);
+        };
+    }
+
     private static RagPipeline.ModelLimits modelLimits(Environment environment) {
         Integer context = optionalPositiveInt(environment, "LLM_CONTEXT_LIMIT_TOKENS");
         Integer input = optionalPositiveInt(environment, "LLM_INPUT_LIMIT_TOKENS");

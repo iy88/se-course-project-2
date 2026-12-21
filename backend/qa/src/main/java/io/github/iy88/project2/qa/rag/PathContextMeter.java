@@ -37,12 +37,31 @@ public final class PathContextMeter implements QaPorts.ContextMeter {
     @Override
     public QaViews.ContextUsage measure(UUID sessionId, List<QaPorts.MessageRef> orderedPath,
             String pendingQuestionText, List<UUID> pendingAttachmentIds) {
-        if (pathReader == null || limits == null || sessionId == null || orderedPath == null) {
-            return QaViews.ContextUsage.unavailable();
-        }
         if (pendingAttachmentIds != null && !pendingAttachmentIds.isEmpty()) {
             // Pending attachments need the attachment slice's authorized media read. Fail closed
             // rather than undercounting tokens until a public token source is available.
+            return QaViews.ContextUsage.unavailable();
+        }
+        return measureKnown(sessionId, orderedPath, pendingQuestionText);
+    }
+
+    @Override
+    public QaPorts.ContextPreflight preflight(UUID sessionId, List<QaPorts.MessageRef> orderedPath,
+            String pendingQuestionText, List<UUID> pendingAttachmentIds) {
+        QaViews.ContextUsage known = measureKnown(sessionId, orderedPath, pendingQuestionText);
+        if (known == null || "UNAVAILABLE".equals(known.countKind())) {
+            return new QaPorts.ContextPreflight(QaPorts.ContextPreflightDisposition.UNAVAILABLE, known);
+        }
+        if (pendingAttachmentIds != null && !pendingAttachmentIds.isEmpty()) {
+            return new QaPorts.ContextPreflight(
+                    QaPorts.ContextPreflightDisposition.DEFERRED_ATTACHMENT, known);
+        }
+        return new QaPorts.ContextPreflight(QaPorts.ContextPreflightDisposition.READY, known);
+    }
+
+    private QaViews.ContextUsage measureKnown(UUID sessionId, List<QaPorts.MessageRef> orderedPath,
+            String pendingQuestionText) {
+        if (pathReader == null || limits == null || sessionId == null || orderedPath == null) {
             return QaViews.ContextUsage.unavailable();
         }
         QaPorts.FrozenPath path;

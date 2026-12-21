@@ -136,9 +136,35 @@ public interface QaPorts {
         }
     }
 
+    enum ContextPreflightDisposition {
+        READY, DEFERRED_ATTACHMENT, UNAVAILABLE
+    }
+
+    record ContextPreflight(ContextPreflightDisposition disposition, QaViews.ContextUsage usage) {
+        public ContextPreflight {
+            if (usage == null) {
+                usage = QaViews.ContextUsage.unavailable();
+            }
+        }
+    }
+
     interface ContextMeter {
         QaViews.ContextUsage measure(UUID sessionId, List<MessageRef> orderedPath,
                 String pendingQuestionText, List<UUID> pendingAttachmentIds);
+
+        /**
+         * Internal acceptance preflight. Pending attachments may defer their token measurement to
+         * generation, while known text/history metering failures still fail closed.
+         */
+        default ContextPreflight preflight(UUID sessionId, List<MessageRef> orderedPath,
+                String pendingQuestionText, List<UUID> pendingAttachmentIds) {
+            QaViews.ContextUsage usage = measure(sessionId, orderedPath, pendingQuestionText,
+                    pendingAttachmentIds);
+            if (usage == null || "UNAVAILABLE".equals(usage.countKind())) {
+                return new ContextPreflight(ContextPreflightDisposition.UNAVAILABLE, usage);
+            }
+            return new ContextPreflight(ContextPreflightDisposition.READY, usage);
+        }
     }
 
     interface UsageProjection {

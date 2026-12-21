@@ -126,6 +126,15 @@ public class StreamConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
+    QaPorts.QaEventPort qaApiEventPort(ObjectProvider<QaPorts.QaMutationPort> mutations,
+            StreamRepository repository, StreamPayloadCodec codec) {
+        AfterCommitStreamWake wake = new AfterCommitStreamWake((sessionId, throughSeq) -> { });
+        return new JpaQaEventPort(() -> mutations.getObject(), repository, codec, wake,
+                Clock.systemUTC());
+    }
+
+    @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     StreamWriter streamWriter(ObjectProvider<QaPorts.QaMutationPort> mutations,
             ObjectProvider<GenerationStreamCallback> callbacks,
