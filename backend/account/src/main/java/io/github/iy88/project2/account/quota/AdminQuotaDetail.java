@@ -47,7 +47,8 @@ public class AdminQuotaDetail {
                 SELECT stage, model_id, pricing_version, sum(cost_points), sum(tokens_in)::bigint,
                        sum(tokens_out)::bigint, sum(total_tokens)::bigint, sum(image_input_tokens)::bigint,
                        sum(embedding_tokens)::bigint, sum(rerank_query_units)::bigint,
-                       sum(rerank_document_units)::bigint, sum(attempts)::bigint, sum(unknown_count)::bigint
+                       sum(rerank_document_units)::bigint, coalesce(sum(attempts), 0)::bigint,
+                       coalesce(sum(unknown_count), 0)::bigint
                 FROM public.account_llm_quota_usage WHERE window_id = ?
                 GROUP BY GROUPING SETS ((), (stage), (model_id, pricing_version))
                 ORDER BY stage NULLS FIRST, model_id NULLS FIRST, pricing_version
@@ -75,7 +76,7 @@ public class AdminQuotaDetail {
         return new Aggregate(row.getString(1), row.getString(2), row.getString(3), row.getBigDecimal(4),
                 new RawUsage(row.getObject(5, Long.class), row.getObject(6, Long.class), row.getObject(7, Long.class),
                         row.getObject(8, Long.class), row.getObject(9, Long.class), row.getObject(10, Long.class),
-                        row.getObject(11, Long.class), row.getObject(12, Long.class), row.getObject(13, Long.class)));
+                        row.getObject(11, Long.class), row.getLong(12), row.getLong(13)));
     }
 
     private record Aggregate(String stage, String model, String version, BigDecimal cost, RawUsage raw) {}

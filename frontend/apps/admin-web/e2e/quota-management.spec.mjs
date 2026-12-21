@@ -145,6 +145,46 @@ test("策略二次确认及个人用量详情", async ({ page }) => {
   await page.locator(".budget-detail").scrollIntoViewIfNeeded();
   await capture(page, "detail");
 });
+test("暂无调用时显示确定的零次数，未计量的 Token 仍显示未知", async ({ page }) => {
+  const { server } = await setup(page);
+  const accountId = server.accountIds.student;
+  const empty = {
+    limit: 10,
+    remainingCost: 10,
+    reservedCost: 0,
+    settledCost: 0,
+    windowStartedAt: null,
+    windowEndsAt: null,
+  };
+  await page.route("**/accounts/*/llm-quota", (route) =>
+    route.fulfill({
+      json: {
+        accountId,
+        quotaMode: "STUDENT_OR_TEACHER",
+        policyRevision: 7,
+        globalResetEpoch: 3,
+        accountResetEpoch: 1,
+        fiveHour: empty,
+        sevenDay: { ...empty, limit: 80, remainingCost: 80 },
+        lastConsumedAt: null,
+        rawUsage: { attempts: 0, unknownUsageAttempts: 0, totalTokens: null },
+        debtCost: 0,
+        usageByStage: [],
+        usageByModel: [],
+        recentResets: [],
+      },
+    }),
+  );
+  await page.goto(`/accounts/${accountId}`);
+  const detail = page.locator(".budget-detail");
+  const value = (label) =>
+    detail.locator(".budget-facts div").filter({ hasText: label }).locator("dd");
+  await expect(value("调用次数")).toHaveText("0");
+  await expect(value("用量未知次数")).toHaveText("0");
+  await expect(value("总 Token")).toHaveText("未知");
+  await detail.scrollIntoViewIfNeeded();
+  await capture(page, "zero-counts");
+});
 test("额度筛选与排序发送真实查询条件，翻页和筛选后清除原选择", async ({ page }) => {
   await setup(page);
   await expect(

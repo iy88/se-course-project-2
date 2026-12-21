@@ -50,7 +50,11 @@ export const usageLabels = {
   rerankQueries: "重排查询",
   rerankDocuments: "重排文档",
 };
-type Usage = Record<keyof typeof usageLabels, number | null>;
+type Usage = {
+  [Key in keyof typeof usageLabels]: Key extends "attempts" | "unknownUsageAttempts"
+    ? number
+    : number | null;
+};
 type Breakdown = { attempts: number; settledCost: number; rawUsage: Usage };
 export type Detail = {
   accountId: string;

@@ -9,6 +9,7 @@ import io.github.iy88.project2.account.kernel.AccountLifecycleViews.PageQuery;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.QuotaState;
 import io.github.iy88.project2.account.quota.AccountQuotaService;
 import io.github.iy88.project2.account.quota.AdminQuotaDetail;
+import io.github.iy88.project2.account.quota.AdminQuotaViews.Detail;
 import io.github.iy88.project2.account.quota.AdminQuotaViews.PolicyChange;
 import io.github.iy88.project2.account.quota.AdminQuotaViews.Reset;
 import io.github.iy88.project2.account.quota.OwnAccountQuota;
@@ -49,7 +50,9 @@ final class QuotaAdministrationChecks {
         var mode = ModelBudgetPort.BudgetMode.STUDENT_OR_TEACHER;
         assertThat(quota.precheck(student, mode).outcome()).isEqualTo(OwnAccountQuota.PrecheckOutcome.ALLOW);
         assertThat(quota.precheck(disabled, mode).outcome()).isEqualTo(OwnAccountQuota.PrecheckOutcome.UNAVAILABLE);
-        assertThat(details.get(student).rowVersion()).isZero();
+        var initial = details.get(student);
+        assertThat(initial.rowVersion()).isZero();
+        assertNoUsage(initial);
         assertThat(accounts.search("%_", null, null, null, page).total()).isZero();
         assertThat(accounts.search("STUDENT@", null, null, null, page).total()).isPositive();
         assertThat(context.getBean(JdbcTemplate.class).queryForObject("""
@@ -72,6 +75,15 @@ final class QuotaAdministrationChecks {
         verifyPolicy(management, details, service, teacher, admin);
     }
 
+    private static void assertNoUsage(Detail detail) {
+        assertThat(detail.rawUsage().attempts()).isZero();
+        assertThat(detail.rawUsage().unknownUsageAttempts()).isZero();
+        assertThat(detail.rawUsage().inputTokens()).isNull();
+        assertThat(detail.rawUsage().totalTokens()).isNull();
+        assertThat(detail.usageByStage()).isEmpty();
+        assertThat(detail.usageByModel()).isEmpty();
+    }
+
     private static void verifyProgress(AccountQuotaService service, AdminQuotaDetail details, UUID student) {
         UUID attempt = authorize(service, student);
         assertThat(details.get(student).fiveHour().reservedCost()).isEqualByComparingTo("0.003");
@@ -83,7 +95,11 @@ final class QuotaAdministrationChecks {
         var unknown = authorize(service, student);
         service.settle(new ModelBudgetPort.Settlement(unknown, null, ModelBudgetPort.Usage.EMPTY,
                 ModelBudgetPort.SettlementState.UNKNOWN));
-        assertThat(details.get(student).lastConsumedAt()).isNull();
+        var unmeasured = details.get(student);
+        assertThat(unmeasured.lastConsumedAt()).isNull();
+        assertThat(unmeasured.rawUsage().attempts()).isOne();
+        assertThat(unmeasured.rawUsage().unknownUsageAttempts()).isOne();
+        assertThat(unmeasured.rawUsage().inputTokens()).isNull();
         settle(service, attempt);
         service.updateInFlightUsage(attempt, 3, usage(9999));
         var detail = details.get(student);
@@ -122,7 +138,9 @@ final class QuotaAdministrationChecks {
             assertThat(result.accountResetEpochs()).containsEntry(student, 2L).containsEntry(disabled, 2L);
             assertThat(details.get(student).recentResets().getFirst().resetId()).isEqualTo(result.resetId());
         }
-        assertThat(details.get(student).debtCost()).isZero();
+        var afterReset = details.get(student);
+        assertThat(afterReset.debtCost()).isZero();
+        assertNoUsage(afterReset);
         assertThat(details.get(disabled).accountResetEpoch()).isEqualTo(2);
         fails(() -> management.reset(admin, "same", invalid), "IDEMPOTENCY_CONFLICT");
     }
@@ -139,12 +157,13 @@ final class QuotaAdministrationChecks {
         assertThat(details.get(teacher).lastConsumedAt()).isNull();
         assertThat(details.get(teacher).sevenDay().windowStartedAt()).isNull();
         assertThat(details.get(teacher).sevenDay().remainingCost()).isEqualByComparingTo("3.000002");
-        assertThat(details.get(teacher).usageByModel()).isEmpty();
+        assertNoUsage(details.get(teacher));
         var unconfirmed = new Reset("ALL", null, 2L, "all", null);
         fails(() -> management.reset(admin, "all", unconfirmed), "QUOTA_RESET_CONFIRMATION_REQUIRED");
         var all = new Reset("ALL", null, 2L, "all", "RESET_ALL_USERS");
         var reset = management.reset(admin, "all", all);
         assertThat(reset.globalResetEpoch()).isEqualTo(3);
+        assertNoUsage(details.get(teacher));
         assertThat(management.reset(admin, "all", all)).isEqualTo(reset);
         assertThat(management.change(admin, "same", input)).isEqualTo(updated);
         assertThat(management.policy().revision()).isEqualTo(2);

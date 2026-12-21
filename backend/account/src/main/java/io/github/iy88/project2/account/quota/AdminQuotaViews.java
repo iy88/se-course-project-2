@@ -31,7 +31,7 @@ public final class AdminQuotaViews {
     public record RecentReset(UUID resetId, String scope, UUID actorId, String reason, Instant effectiveAt) {}
 
     public record RawUsage(Long inputTokens, Long outputTokens, Long totalTokens, Long imageInputs,
-            Long embeddingTokens, Long rerankQueries, Long rerankDocuments, Long attempts, Long unknownUsageAttempts) {}
+            Long embeddingTokens, Long rerankQueries, Long rerankDocuments, long attempts, long unknownUsageAttempts) {}
 
     public record StageUsage(String stage, long attempts, BigDecimal settledCost, RawUsage rawUsage) {}
 

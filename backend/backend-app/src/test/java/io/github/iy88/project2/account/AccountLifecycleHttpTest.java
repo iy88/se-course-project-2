@@ -159,6 +159,26 @@ class AccountLifecycleHttpTest {
     }
 
     @Test
+    void newAndResetAccountsExposeNumericZeroCountsWithoutInventingTokenMeasurements() throws Exception {
+        var window = new AdminWindow(BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN,
+                null, null, "UNSTARTED");
+        var usage = new AdminQuotaViews.RawUsage(null, null, null, null, null, null, null, 0, 0);
+        var reset = new AdminQuotaViews.RecentReset(RECORD, "SELECTED", ADMIN, "reset", NOW);
+        for (int epoch : List.of(1, 2)) {
+            when(quotas.get(STUDENT)).thenReturn(new AdminQuotaViews.Detail(STUDENT, "STUDENT_OR_TEACHER", 1, 1,
+                    epoch, epoch - 1, window, window, usage, List.of(), List.of(), BigDecimal.ZERO, null,
+                    epoch == 1 ? List.of() : List.of(reset)));
+            mvc.perform(get(ADMIN_ACCOUNTS + "/" + STUDENT + "/llm-quota").cookie(session("admin")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.accountResetEpoch").value(epoch))
+                    .andExpect(jsonPath("$.rawUsage.attempts").value(0))
+                    .andExpect(jsonPath("$.rawUsage.unknownUsageAttempts").value(0))
+                    .andExpect(jsonPath("$.rawUsage.inputTokens").value(org.hamcrest.Matchers.nullValue()))
+                    .andExpect(jsonPath("$.rawUsage.totalTokens").value(org.hamcrest.Matchers.nullValue()));
+        }
+    }
+
+    @Test
     void registrationUsesEntryCsrfAndReturnsAccountSummary() throws Exception {
         var summary = new Summary(STUDENT, EMAIL, "Student", Role.STUDENT, TeacherQualificationStatus.NONE,
                 AccountStatus.ENABLED, AccessLevel.STUDENT, 1, NOW);
