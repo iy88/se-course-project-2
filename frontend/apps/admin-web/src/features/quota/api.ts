@@ -24,7 +24,7 @@ export type WindowUsage = {
 };
 export type Summary = {
   quotaState: QuotaState;
-  lastActivityAt: string | null;
+  lastConsumedAt: string | null;
   sevenDay: WindowUsage | null;
   fiveHour: WindowUsage | null;
 };

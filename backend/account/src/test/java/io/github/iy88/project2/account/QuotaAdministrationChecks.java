@@ -60,10 +60,15 @@ final class QuotaAdministrationChecks {
         assertThat(quota.precheck(student, mode).outcome()).isEqualTo(OwnAccountQuota.PrecheckOutcome.EXHAUSTED);
         assertThat(quota.precheck(student, mode).retryAfterSeconds()).isPositive();
         assertThat(accounts.get(student).quotaSummary().quotaState()).isEqualTo(QuotaState.DEBT);
+        var recent = accounts.search(null, null, null, null, new PageQuery(1, 5, "lastActivityAt", true));
+        assertThat(recent.items().getFirst().accountId()).isEqualTo(student);
+        assertThat(recent.items().getFirst().quotaSummary().lastConsumedAt())
+                .isNotNull().isEqualTo(details.get(student).lastConsumedAt());
         assertThat(accounts.search(null, null, null, null, QuotaState.DEBT, true, page).items())
                 .singleElement().satisfies(account -> assertThat(account.accountId()).isEqualTo(student));
         assertThat(accounts.search(null, null, null, null, page).items().getFirst().accountId()).isEqualTo(student);
         verifySelected(management, details, admin, disabled, student);
+        assertThat(accounts.get(student).quotaSummary().lastConsumedAt()).isNull();
         verifyPolicy(management, details, service, teacher, admin);
     }
 
@@ -78,6 +83,7 @@ final class QuotaAdministrationChecks {
         var unknown = authorize(service, student);
         service.settle(new ModelBudgetPort.Settlement(unknown, null, ModelBudgetPort.Usage.EMPTY,
                 ModelBudgetPort.SettlementState.UNKNOWN));
+        assertThat(details.get(student).lastConsumedAt()).isNull();
         settle(service, attempt);
         service.updateInFlightUsage(attempt, 3, usage(9999));
         var detail = details.get(student);
@@ -130,6 +136,7 @@ final class QuotaAdministrationChecks {
         assertThat(updated.globalResetEpoch()).isEqualTo(2);
         fails(() -> management.change(admin, "stale", input), "QUOTA_POLICY_REVISION_CONFLICT");
         settle(service, attempt);
+        assertThat(details.get(teacher).lastConsumedAt()).isNull();
         assertThat(details.get(teacher).sevenDay().windowStartedAt()).isNull();
         assertThat(details.get(teacher).sevenDay().remainingCost()).isEqualByComparingTo("3.000002");
         assertThat(details.get(teacher).usageByModel()).isEmpty();

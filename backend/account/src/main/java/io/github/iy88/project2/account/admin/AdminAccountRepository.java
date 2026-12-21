@@ -44,7 +44,7 @@ public class AdminAccountRepository {
         String field = switch (page.sortField()) {
             case "displayName" -> "a.displayName";
             case "createdAt" -> "a.createdAt";
-            case "lastActivityAt" -> "q.lastActivityAt";
+            case "lastActivityAt" -> "q.lastConsumedAt";
             case "sevenDayUsed" -> "q.weekUsed";
             case "fiveHourUsed" -> "q.shortUsed";
             default -> "a.id";

@@ -4,7 +4,9 @@ import { api } from "../api";
 import { protectedQueryKey } from "../identity";
 
 import type { Summary, QuotaState } from "../features/quota/api";
-export type AccountRecord = components["schemas"]["AdminAccountView"] & { quotaSummary?: Summary };
+export type AccountRecord = components["schemas"]["AdminAccountView"] & {
+  quotaSummary?: Summary | null;
+};
 export type AccountPage = Omit<components["schemas"]["AdminAccountViewPage"], "items"> & {
   items: AccountRecord[];
 };

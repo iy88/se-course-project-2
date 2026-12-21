@@ -7,12 +7,15 @@ import io.github.iy88.project2.account.quota.QuotaAdministration;
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.AdminAccount;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.AdminApplication;
+import io.github.iy88.project2.account.kernel.AccountLifecycleViews.AdminWindow;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.Applicant;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.ApplicationSource;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.ApplicationStatus;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.Decision;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.MyApplication;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.Profile;
+import io.github.iy88.project2.account.kernel.AccountLifecycleViews.QuotaState;
+import io.github.iy88.project2.account.kernel.AccountLifecycleViews.QuotaSummary;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.ResultPage;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.Summary;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.TeacherInvitation;
@@ -227,6 +230,23 @@ class AccountLifecycleHttpTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", "45"))
                 .andExpect(jsonPath("$.code").value("EMAIL_VERIFICATION_RATE_LIMITED"));
+    }
+
+    @Test
+    void accountListAndDetailReturnConsumptionTimeWhileSortingByActivity() throws Exception {
+        var window = new AdminWindow(BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.valueOf(9),
+                NOW, NOW.plusSeconds(18_000), "ACTIVE");
+        var summary = new QuotaSummary("STUDENT_OR_TEACHER", QuotaState.ACTIVE, window, window, NOW);
+        var view = new AdminAccount(STUDENT, EMAIL, "Student", Role.STUDENT, TeacherQualificationStatus.NONE,
+                AccountStatus.ENABLED, "STUDENT", false, 1, NOW, NOW, summary);
+        when(accounts.search(any(), any(), any(), any(), any())).thenReturn(new ResultPage<>(List.of(view), 1, 20, 1));
+        when(accounts.get(STUDENT)).thenReturn(view);
+        mvc.perform(get(ADMIN_ACCOUNTS).cookie(session("admin")).param("sort", "lastActivityAt,desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].quotaSummary.lastConsumedAt").value(NOW.toString()))
+                .andExpect(jsonPath("$.items[0].quotaSummary.lastActivityAt").doesNotExist());
+        mvc.perform(get(ADMIN_ACCOUNTS + "/" + STUDENT).cookie(session("admin")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.quotaSummary.lastConsumedAt").value(NOW.toString()));
     }
 
     @Test

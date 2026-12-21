@@ -10,7 +10,6 @@ import io.github.iy88.project2.account.quota.AdminQuotaViews.StageUsage;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -60,15 +59,7 @@ public class AdminQuotaDetail {
                 .toList();
         return new Detail(accountId, summary.quotaMode(), q.configRevision, q.globalResetEpoch,
                 q.accountResetEpoch, q.rowVersion, week, shortWindow, aggregates.getFirst().raw(), stages, models,
-                week.debt().max(shortWindow.debt()), lastConsumedAt(accountId, q), history(accountId));
-    }
-
-    private Instant lastConsumedAt(UUID accountId, QuotaSnapshot q) {
-        return jdbc.queryForObject("""
-                SELECT max(settled_at) FROM public.account_llm_budget_reservation
-                WHERE account_id = ? AND global_reset_epoch = ? AND account_reset_epoch = ? AND policy_revision = ?
-                """, (row, index) -> row.getTimestamp(1) == null ? null : row.getTimestamp(1).toInstant(),
-                accountId, q.globalResetEpoch, q.accountResetEpoch, q.configRevision);
+                week.debt().max(shortWindow.debt()), summary.lastConsumedAt(), history(accountId));
     }
 
     private List<RecentReset> history(UUID accountId) {

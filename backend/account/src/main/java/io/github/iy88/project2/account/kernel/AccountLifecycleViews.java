@@ -36,7 +36,7 @@ public final class AccountLifecycleViews {
     }
 
     public record QuotaSummary(String quotaMode, QuotaState quotaState, AdminWindow sevenDay,
-            AdminWindow fiveHour, Instant lastActivityAt) {}
+            AdminWindow fiveHour, Instant lastConsumedAt) {}
 
     public record AdminWindow(BigDecimal limit, BigDecimal settledCost, BigDecimal reservedCost,
             BigDecimal remainingCost, Instant windowStartedAt, Instant windowEndsAt, String quotaWindowState) {

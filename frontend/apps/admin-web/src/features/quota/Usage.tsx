@@ -31,7 +31,7 @@ function usageCell(title: string, window: WindowUsage | null | undefined, exempt
     </td>
   );
 }
-export function SummaryCells({ summary }: { summary?: Summary }) {
+export function SummaryCells({ summary }: { summary?: Summary | null }) {
   const exempt = summary?.quotaState === "EXEMPT";
   return (
     <>
@@ -42,7 +42,7 @@ export function SummaryCells({ summary }: { summary?: Summary }) {
       </td>
       {usageCell("5 小时", summary?.fiveHour, exempt)}
       {usageCell("7 天", summary?.sevenDay, exempt)}
-      <td data-field="最近使用">{dateText(summary?.lastActivityAt ?? null)}</td>
+      <td data-field="最近使用">{dateText(summary?.lastConsumedAt ?? null)}</td>
     </>
   );
 }

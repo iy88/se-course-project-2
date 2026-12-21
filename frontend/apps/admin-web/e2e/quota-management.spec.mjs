@@ -21,7 +21,7 @@ const summary = {
   quotaState: "ACTIVE",
   fiveHour: windowView,
   sevenDay: { ...windowView, limit: 80, remainingCost: 75, windowEndsAt: "2026-12-26T01:00:00Z" },
-  lastActivityAt: "2026-12-19T01:30:00Z",
+  lastConsumedAt: "2026-12-19T01:30:00Z",
 };
 async function setup(page) {
   const server = await mockAdminApi(page);
@@ -141,11 +141,15 @@ test("策略二次确认及个人用量详情", async ({ page }) => {
   );
   await page.goto(`/accounts/${accountId}`);
   await expect(page.getByText("550")).toBeVisible();
+  await expect(page.locator(".budget-detail")).toContainText("最近使用 2026/12/19 09:30");
   await page.locator(".budget-detail").scrollIntoViewIfNeeded();
   await capture(page, "detail");
 });
 test("额度筛选与排序发送真实查询条件，翻页和筛选后清除原选择", async ({ page }) => {
   await setup(page);
+  await expect(
+    page.locator('td[data-field="最近使用"]').filter({ hasText: "2026/12/19 09:30" }).first(),
+  ).toBeVisible();
   const boxes = page.locator("tbody input:enabled");
   await boxes.first().check();
   await button(page, "下一页").click();
@@ -165,6 +169,23 @@ test("额度筛选与排序发送真实查询条件，翻页和筛选后清除�
   const sorted = nextRequest();
   await button(page, "7 天降序").click();
   expect(new URL((await sorted).url()).searchParams.get("sort")).toBe("sevenDayUsed,desc");
+  const recent = nextRequest();
+  await button(page, "最近使用降序").click();
+  expect(new URL((await recent).url()).searchParams.get("sort")).toBe("lastActivityAt,desc");
+});
+test("额度摘要为空时不沿用之前的用量和时间", async ({ page }) => {
+  const { server } = await setup(page);
+  const student = server.state.accounts.find(
+    (item) => item.accountId === server.accountIds.student,
+  );
+  const row = page.locator("tbody tr").filter({ hasText: student.email });
+  const recent = row.locator('td[data-field="最近使用"]');
+  await expect(recent).toHaveText("2026/12/19 09:30");
+  student.quotaSummary = null;
+  await page.reload();
+  await expect(row.locator('td[data-field="额度状态"]')).toHaveText("未知");
+  await expect(recent).toHaveText("—");
+  await capture(page, "unknown");
 });
 test("策略更新的网络重试保持幂等键和原始版本", async ({ page }) => {
   const { writes } = await setup(page);
