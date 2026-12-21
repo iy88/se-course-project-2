@@ -79,7 +79,8 @@
 
 3. **正式问答页路由/组件挂载**
    - #122 当前只在 `e2e/qa-harness` 中挂载 `QaPage`；生产 `router.tsx` 尚未注册 `/qa` 与 `/qa/$sessionId`。
-   - 临时候选仅验证了 QA harness 挂载；正式 SPA 路由和路由守卫需由 01/#119 提供，随后才能用真实页面截图替换当前 harness 截图。
+   - 临时候选已注册两个生产路由并挂载 `QaPage`，使用真实 `AttachmentPicker`、`AttachmentCard`、`CitationMark`、`CitationPanel`、`AnswerFeedbackAction`、`QuotaIndicator`；生产页面真实截图见 `real-production-qa-media.png`。
+   - 生产路由所在 dev server 对直接 `/qa` 返回 404（未配置 history fallback），验收通过客户端导航进入；正式 SPA 路由与守卫需由 01/#119 落地。
    - 02 已在临时候选中验证 `AttachmentPicker`、`AttachmentCard`、`CitationMark`、`CitationPanel` 能直接替换 harness 的默认组件，且 15 项回归通过。
 
 4. **生产当前路径读取端口**
@@ -91,6 +92,23 @@
    - 文件：`backend/backend-app/src/main/java/io/github/iy88/project2/stream/StreamConfiguration.java`
    - 现状：`QaPorts.QaEventPort` 只在 `APP_ROLE=worker` 注册；API 的 `QaGenerationService` 受理时需要 `appendEvent`，缺失时事务回滚并返回 503 `DEPENDENCY_UNAVAILABLE`。
    - 候选修法：为 `APP_ROLE=api` 提供 `QaEventPort`。临时候选使用 no-op wake（Worker 的 Redis wake 仍可推动 SSE）；正式实现需确认 API 是否也应发布 wake，或明确 API 侧事件唤醒策略。
+
+6. **删除会话时撤销并清理附件**
+   - 文件：
+     - `backend/qa/src/main/java/io/github/iy88/project2/qa/QaPorts.java`
+     - `backend/qa/src/main/java/io/github/iy88/project2/qa/QaSessionService.java`
+     - `backend/qa/src/main/java/io/github/iy88/project2/qa/attachment/QaAttachmentEntity.java`
+     - `backend/qa/src/main/java/io/github/iy88/project2/qa/attachment/QaAttachmentPorts.java`
+     - `backend/qa/src/main/java/io/github/iy88/project2/qa/attachment/QaAttachmentRepository.java`
+   - 现状：`deleteSession` 只标记会话删除并写事件，不关闭附件访问；附件只等待原到期时间。
+   - 候选修法：`QaPorts.Attachments` 增加会话撤销方法；会话删除事务内锁定该会话附件、把 `expiresAt` 收敛到删除时刻并登记清理任务，再删除会话。临时候选已验证。
+
+7. **`admin-web` 配额摘要日期字段**
+   - 文件：
+     - `frontend/apps/admin-web/src/features/quota/api.ts`
+     - `frontend/apps/admin-web/src/features/quota/Usage.tsx`
+   - 现状：OpenAPI 的 `AdminAccountQuotaSummary` 使用 `lastConsumedAt`，前端 `Summary` 错误地要求 `lastActivityAt`，`pnpm --dir frontend/apps/admin-web typecheck` 失败。
+   - 候选修法：将 `Summary` 与表格列改为 `lastConsumedAt`；临时候选 `admin-web` 类型检查通过。
 
 ## 02 自有真实 PostgreSQL 附件验收
 
@@ -104,9 +122,21 @@
   - 真实 OSS 联调发现并修复了适配器缺陷：OSS SDK 将 `ServiceException` 包装在 `OperationException` 中，原实现只识别直接 `ServiceException`，导致对象缺失不能被识别为 `Optional.empty()` / 幂等删除；现沿 cause 链识别缺失。另将 `OSS_PREFIX` 首尾斜线归一化，避免对象键不一致。
   - 未记录任何凭据、对象键或签名 URL。
 
+## 真实 OSS 清理与派生对象验收（临时候选）
+
+- 到期清理：将临时 `QA_ATTACHMENT_TTL_SECONDS` 设为 20 秒并等待 Outbox/Worker 处理，两个真实 OSS 附件均在数据库中出现 `object_state=DELETED`、`object_missing_at` 写入、提取/分段数据清理。
+- 删除会话清理：真实浏览器删除带已确认附件的会话，候选撤销逻辑把附件 `expires_at` 收敛到删除时刻；原文对象变为 `DELETED`，提取/分段/图片行清理。真实 OSS 对象删除由清理成功后才写入的 `DELETED` 状态证明。
+- 派生对象清理：上传真实 OSS 派生对象并建立 `qa_attachment_object`、`qa_attachment_extraction`、`qa_attachment_image`（`DERIVED`）夹具；删除会话后原始对象与派生对象均为 `DELETED`，提取/图片行均为 0。该夹具验证 02 清理代码对派生对象的引用处理，不代表 I02 资料提取派生图的完整业务链路。
+
+## 真实百炼 live 验收（临时候选）
+
+- `DashScopeLiveIT`（`-Dqa.live.config=backend/.env.dev`）：5 tests passed，覆盖查询 Embedding、Rerank、文本生成、128×128 图片生成、512×128 宽图生成。
+- 实测图片用例：`inputTokens=100`、`outputTokens=2`、`imageInputTokens=66`、`bound=2634`；宽图结果一致。文本用例 `inputTokens=47`、`outputTokens=6`；Rerank `totalTokens=55`。
+- 生产 `/qa` 路由真实浏览器再上传红色 PNG 并提问，模型回答“背景是红色，文字是白色……”，最新 generation 为 `COMPLETED`，三个模型阶段均 `SUCCEEDED`；隔离库 `account_llm_quota_usage` 记录 `QA_GENERATION image_input_tokens=258`、`tokens_in=975`、`tokens_out=191`，证明实际媒体与 Token 计量。
+- 证据为显式 opt-in 的真实 provider 调用与数据库用量，不是网络层抓包。
+
 ## 尚未运行
 
-- 真实 OSS 对象过期/删除会话级联清理、派生资料图清理与并发竞态（真实浏览器主链路已通过，清理仍需独立验收）。
-- 真实百炼模型受控请求捕获与 Token/媒体出站校验（本轮使用真实百炼完成问答，但未抓包）。
-- 真实生产 `/qa` 路由下的最终问答页面截图（当前为 harness 挂载截图）。
-- #124 的 `admin-web` 配额摘要类型问题。
+- 资料模块 I02 真实提取派生图的完整业务链路清理（本轮仅验证 02 清理代码对真实 OSS 派生对象的级联删除）。
+- OSS Bucket 生命周期规则自动物理删除（本轮验证应用清理任务，不依赖 Bucket 生命周期）。
+- 上述跨切片候选补丁尚未合入各自归属分支：`PathContextReader`、API `QaEventPort`、生产 `/qa` 路由、会话删除附件撤销、`admin-web` 配额摘要字段。
