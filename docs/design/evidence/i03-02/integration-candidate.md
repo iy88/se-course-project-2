@@ -108,15 +108,15 @@
      - `frontend/apps/admin-web/src/features/quota/api.ts`
      - `frontend/apps/admin-web/src/features/quota/Usage.tsx`
    - 现状：OpenAPI 的 `AdminAccountQuotaSummary` 使用 `lastConsumedAt`，前端 `Summary` 错误地要求 `lastActivityAt`，`pnpm --dir frontend/apps/admin-web typecheck` 失败。
-   - 候选修法：将 `Summary` 与表格列改为 `lastConsumedAt`；临时候选 `admin-web` 类型检查通过。
+   - 结果：#124 最新 head `36447807` 已将 `Summary` 与表格列改为 `lastConsumedAt`，`pnpm --dir frontend/apps/admin-web typecheck` 通过，无需额外推送。
 
 ## 02 自有真实 PostgreSQL 附件验收
 
 - `QaAttachmentPersistenceIT`（本机隔离 PostgreSQL 18.7，正式 Flyway 迁移包含 V70–V72）：
-  - 运行方式：`mvn -B -ntp -pl qa -am -Dtest=QaAttachmentPersistenceIT -Dsurefire.failIfNoSpecifiedTests=false -Dit.dbInitEnvFile=<admin.env> test`：3 tests passed。
+  - 运行方式：`mvn -B -ntp -pl qa -am -Dtest=QaAttachmentPersistenceIT -Dsurefire.failIfNoSpecifiedTests=false -Dit.dbInitEnvFile=<admin.env> test`：4 tests passed（含会话撤销与派生对象清理）。
   - 覆盖：上传/确认/打开、重复确认幂等、跨会话拒绝、过期拒绝、并发同 requestId 复用一行上传、按需提取一次并复用、清理级联（提取/分段/图片删除、对象 DELETED、附件元数据保留）。
   - 真实数据库测试发现并修复了初始提取记录以 attempt=0 写入、违反 `attempt >= 1` 约束的问题：新提取改为先 claim 再首次保存，并使用 JPA 返回的托管实体。
-  - QA 模块 `verify` 通过（151 tests，无失败；Checkstyle、Spotless、PMD 通过）。
+  - QA 模块 `verify` 通过（Checkstyle、Spotless、PMD 通过）。
 - 真实 OSS 验收脚本 `QaAttachmentOssIT`（`-Dit.ossEnvFile=backend/.env.dev`）：1 test passed。
   - 真实 QA 附件桶上完成预签名 PUT → HEAD/摘要校验 → GET 读取 → DELETE → 缺失确认。
   - 真实 OSS 联调发现并修复了适配器缺陷：OSS SDK 将 `ServiceException` 包装在 `OperationException` 中，原实现只识别直接 `ServiceException`，导致对象缺失不能被识别为 `Optional.empty()` / 幂等删除；现沿 cause 链识别缺失。另将 `OSS_PREFIX` 首尾斜线归一化，避免对象键不一致。
@@ -135,8 +135,15 @@
 - 生产 `/qa` 路由真实浏览器再上传红色 PNG 并提问，模型回答“背景是红色，文字是白色……”，最新 generation 为 `COMPLETED`，三个模型阶段均 `SUCCEEDED`；隔离库 `account_llm_quota_usage` 记录 `QA_GENERATION image_input_tokens=258`、`tokens_in=975`、`tokens_out=191`，证明实际媒体与 Token 计量。
 - 证据为显式 opt-in 的真实 provider 调用与数据库用量，不是网络层抓包。
 
+## 跨切片补丁推送结果
+
+- #123 `feat/qa-generation`：`744e2190`（上下文 `ContextPreflight`/`DEFERRED_ATTACHMENT`、当前路径读取 Bean、API `QaEventPort`）。相关模块 `mvn -B -ntp -pl qa,backend-app -am verify` 通过。
+- #122 `feat/i03-01-conversation-chat`：`874794f8`（`QaErrorAdvice` 扩大至 QA 包、生成受理使用 preflight、当前路径允许空 generationId、删除会话撤销附件）。相关测试与 `-DskipTests verify` 门禁通过。
+- 02 `feat/i03-02-attachments-citations`：`1d3e8d1b`（`QaPorts.Attachments.revokeForSessionInTx`、附件撤销/派生对象删除实现、真实 PostgreSQL 4 tests passed）。
+- #124 `codex/i03-04-feedback-quota`：最新 `36447807` 已修复 `lastConsumedAt`，`admin-web` 类型检查通过，无额外提交。
+
 ## 尚未运行
 
+- 生产 `/qa` 路由补丁尚未单独推送到 #122：路由与组件装配依赖 #124 的 `AnswerFeedbackAction`/`QuotaIndicator` 和 02 的附件/引用组件，需在这些分支合流后集成；当前仅存在于临时候选并已截图验证。
 - 资料模块 I02 真实提取派生图的完整业务链路清理（本轮仅验证 02 清理代码对真实 OSS 派生对象的级联删除）。
 - OSS Bucket 生命周期规则自动物理删除（本轮验证应用清理任务，不依赖 Bucket 生命周期）。
-- 上述跨切片候选补丁尚未合入各自归属分支：`PathContextReader`、API `QaEventPort`、生产 `/qa` 路由、会话删除附件撤销、`admin-web` 配额摘要字段。
