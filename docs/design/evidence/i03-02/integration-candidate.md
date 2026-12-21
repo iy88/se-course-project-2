@@ -69,6 +69,14 @@
    - 临时候选仅验证了 QA harness 挂载；正式 SPA 路由和路由守卫需由 01/#119 提供，随后才能用真实页面截图替换当前 harness 截图。
    - 02 已在临时候选中验证 `AttachmentPicker`、`AttachmentCard`、`CitationMark`、`CitationPanel` 能直接替换 harness 的默认组件，且 15 项回归通过。
 
+## 02 自有真实 PostgreSQL 附件验收
+
+- `QaAttachmentPersistenceIT`（本机隔离 PostgreSQL 18.7，正式 Flyway 迁移包含 V70–V72）：
+  - 运行方式：`mvn -B -ntp -pl qa -am -Dtest=QaAttachmentPersistenceIT -Dsurefire.failIfNoSpecifiedTests=false -Dit.dbInitEnvFile=<admin.env> test`：3 tests passed。
+  - 覆盖：上传/确认/打开、重复确认幂等、跨会话拒绝、过期拒绝、并发同 requestId 复用一行上传、按需提取一次并复用、清理级联（提取/分段/图片删除、对象 DELETED、附件元数据保留）。
+  - 真实数据库测试发现并修复了初始提取记录以 attempt=0 写入、违反 `attempt >= 1` 约束的问题：新提取改为先 claim 再首次保存，并使用 JPA 返回的托管实体。
+  - QA 模块 `verify` 通过（151 tests，无失败；Checkstyle、Spotless、PMD 通过）。
+
 ## 尚未运行
 
 - 真实 OSS（或受控 OSS 替身）下的 QA-10→PUT→QA-11→QA-02 202→Worker 生成/SSE 全链路；本轮真实环境验证未覆盖 OSS。

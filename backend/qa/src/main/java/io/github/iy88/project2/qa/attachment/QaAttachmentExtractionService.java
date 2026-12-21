@@ -248,7 +248,10 @@ public class QaAttachmentExtractionService {
         if (extraction == null) {
             extraction = new QaAttachmentExtractionEntity(UUID.randomUUID(), attachment.id(), object.checksum(),
                     EXTRACTOR_VERSION, now);
-            extractions.save(extraction);
+            UUID initialEpoch = UUID.randomUUID();
+            extraction.claim(now, initialEpoch);
+            extraction = extractions.save(extraction);
+            return new Claim(extraction.id(), initialEpoch, extraction.attempt(), false);
         }
         if (extraction.ready()) {
             return new Claim(extraction.id(), null, extraction.attempt(), true);
@@ -269,7 +272,7 @@ public class QaAttachmentExtractionService {
         }
         UUID epoch = UUID.randomUUID();
         extraction.claim(now, epoch);
-        extractions.save(extraction);
+        extraction = extractions.save(extraction);
         return new Claim(extraction.id(), epoch, extraction.attempt(), false);
     }
 
