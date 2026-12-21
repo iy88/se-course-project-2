@@ -76,11 +76,14 @@
   - 覆盖：上传/确认/打开、重复确认幂等、跨会话拒绝、过期拒绝、并发同 requestId 复用一行上传、按需提取一次并复用、清理级联（提取/分段/图片删除、对象 DELETED、附件元数据保留）。
   - 真实数据库测试发现并修复了初始提取记录以 attempt=0 写入、违反 `attempt >= 1` 约束的问题：新提取改为先 claim 再首次保存，并使用 JPA 返回的托管实体。
   - QA 模块 `verify` 通过（151 tests，无失败；Checkstyle、Spotless、PMD 通过）。
-- 真实 OSS 验收脚本 `QaAttachmentOssIT` 已加入，使用 `-Dit.ossEnvFile=<env>` 启用。当前本机 `backend/.env.dev` 缺少 `OSS_QA_BUCKET` 键（仅报告键名，不记录配置值），因此真实 OSS 上传/读取/删除尚未执行。
+- 真实 OSS 验收脚本 `QaAttachmentOssIT`（`-Dit.ossEnvFile=backend/.env.dev`）：1 test passed。
+  - 真实 QA 附件桶上完成预签名 PUT → HEAD/摘要校验 → GET 读取 → DELETE → 缺失确认。
+  - 真实 OSS 联调发现并修复了适配器缺陷：OSS SDK 将 `ServiceException` 包装在 `OperationException` 中，原实现只识别直接 `ServiceException`，导致对象缺失不能被识别为 `Optional.empty()` / 幂等删除；现沿 cause 链识别缺失。另将 `OSS_PREFIX` 首尾斜线归一化，避免对象键不一致。
+  - 未记录任何凭据、对象键或签名 URL。
 
 ## 尚未运行
 
-- 真实 OSS（或受控 OSS 替身）下的 QA-10→PUT→QA-11→QA-02 202→Worker 生成/SSE 全链路；本轮真实环境验证未覆盖 OSS。
+- 真实 OSS 下的完整浏览器 QA-10→PUT→QA-11→QA-02 202→Worker 生成/SSE 全链路；本轮真实 OSS 验证覆盖存储适配器，但未启动完整浏览器链路。
 - 真实 OSS 对象过期/删除会话级联清理、派生资料图清理与并发竞态。
 - 真实百炼模型受控请求捕获与 Token/媒体出站校验。
 - 真实生产路由下的最终问答页面截图。

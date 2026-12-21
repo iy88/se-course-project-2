@@ -113,17 +113,38 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
             if (isMissing(failure)) {
                 return Optional.empty();
             }
-            throw new IOException("QA attachment storage read failed.");
+            throw new IOException("QA attachment storage read failed: status=" + failure.statusCode()
+                    + " code=" + failure.errorCode());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IOException("QA attachment storage read interrupted.");
         } catch (NoSuchAlgorithmException missing) {
             throw new IllegalStateException("SHA-256 is unavailable.", missing);
         } catch (RuntimeException failure) {
-            throw new IOException("QA attachment storage read failed.");
+            if (isMissing(failure)) {
+                return Optional.empty();
+            }
+            throw new IOException("QA attachment storage read failed (" + failureClasses(failure) + ").");
         } catch (Exception failure) {
-            throw new IOException("QA attachment storage read failed.");
+            throw new IOException("QA attachment storage read failed (" + failureClasses(failure) + ").");
         }
+    }
+
+    private static String failureClasses(Throwable failure) {
+        StringBuilder names = new StringBuilder();
+        Throwable current = failure;
+        while (current != null && names.length() < 200) {
+            if (names.length() > 0) {
+                names.append(" <- ");
+            }
+            names.append(current.getClass().getSimpleName());
+            if (current instanceof ServiceException service) {
+                names.append("[status=").append(service.statusCode()).append(",code=")
+                        .append(service.errorCode()).append(']');
+            }
+            current = current.getCause();
+        }
+        return names.toString();
     }
 
     @Override
@@ -149,9 +170,12 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
             Thread.currentThread().interrupt();
             throw new IOException("QA attachment storage read interrupted.");
         } catch (RuntimeException failure) {
-            throw new IOException("QA attachment storage read failed.");
+            if (isMissing(failure)) {
+                return Optional.empty();
+            }
+            throw new IOException("QA attachment storage read failed (" + failureClasses(failure) + ").");
         } catch (Exception failure) {
-            throw new IOException("QA attachment storage read failed.");
+            throw new IOException("QA attachment storage read failed (" + failureClasses(failure) + ").");
         }
     }
 
@@ -165,12 +189,23 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
                 throw new IOException("QA attachment storage delete failed.");
             }
         } catch (RuntimeException failure) {
-            throw new IOException("QA attachment storage delete failed.");
+            if (!isMissing(failure)) {
+                throw new IOException("QA attachment storage delete failed ("
+                        + failureClasses(failure) + ").");
+            }
         }
     }
 
-    private static boolean isMissing(ServiceException failure) {
-        return failure.statusCode() == 404 || "NoSuchKey".equalsIgnoreCase(failure.errorCode());
+    private static boolean isMissing(Throwable failure) {
+        Throwable current = failure;
+        while (current != null) {
+            if (current instanceof ServiceException service
+                    && (service.statusCode() == 404 || "NoSuchKey".equalsIgnoreCase(service.errorCode()))) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private synchronized void ensureConfigured() {
@@ -201,7 +236,10 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
             client = opened;
             signer = openedSigner;
             bucket = configuredBucket;
-            prefix = configuredPrefix.replaceAll("/+$", "");
+            prefix = configuredPrefix.replaceAll("^/+|/+$", "");
+            if (prefix.isBlank()) {
+                throw new IllegalArgumentException("QA attachment prefix must not be blank.");
+            }
         } catch (RuntimeException unavailable) {
             throw QaAttachmentFailure.storageUnavailable();
         }
