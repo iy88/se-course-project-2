@@ -15,7 +15,12 @@ public final class StreamItEntityManagers {
         var config = new Configuration()
                 .addAnnotatedClass(AsyncOutboxEntity.class)
                 .addAnnotatedClass(AsyncRuntimeStateEntity.class)
-                .addAnnotatedClass(StreamEventEntity.class);
+                .addAnnotatedClass(StreamEventEntity.class)
+                .addAnnotatedClass(StreamBatchEntity.class)
+                .addAnnotatedClass(AnswerPartEntity.class)
+                .addAnnotatedClass(CitationEntity.class)
+                .addAnnotatedClass(PartCitationEntity.class)
+                .addAnnotatedClass(AnswerBasisEntity.class);
         config.getProperties().put("hibernate.connection.datasource", source);
         return config.buildSessionFactory();
     }

@@ -71,6 +71,7 @@ import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
@@ -91,6 +92,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * PostgreSQL after the first disconnects. The only test stand-ins are the session/attachment/model
  * collaborators and the stream read-port projection used to expose committed rows.</p>
  */
+@ResourceLock("qa-generation-rabbit-queues")
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class GenerationEventChainIT {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
