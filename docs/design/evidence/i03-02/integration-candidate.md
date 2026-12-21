@@ -41,11 +41,24 @@
   - 1 test passed。
 - `CrossInstanceStreamIT`（真实 PostgreSQL + Redis 跨实例流续读）：
   - 1 test passed。
-- OSS：本机现有开发配置未提供 QA 附件桶配置；临时 OSS 冒烟测试被跳过，真实 OSS 上传/读取/删除尚未验证。
+- OSS：后续在真实 QA 附件桶完成存储适配器冒烟与浏览器直传/打开验收，见下文。
 - 后续把 #124 最新 head `a691f9366ad1ed1bba909d7ee10635cbb05866b2` 合入临时候选后：
   - `user-web` 类型检查通过；#122 QA harness regression 15 passed（仍挂载 02 真实组件，反馈/额度槽位暂用 harness 默认替身）。
   - `admin-web` 类型检查仍有一个配额摘要类型不一致（`AdminAccountQuotaSummary` 与 `Summary` 的 `lastActivityAt` 字段），属于 #124 现有集成问题，未在 02 分支修改。
   - 候选已包含 #124 的生产 `AnswerFeedbackAction`、`QuotaIndicator` 组件，但 #122 生产 `router.tsx` 仍未注册 `/qa` 路由，故尚未完成生产路由下的真实问答工作区截图。
+
+## 真实浏览器全链路验收（临时候选）
+
+使用临时候选（#122 + #123 + #124 + 02 + 跨切片候选补丁）启动隔离 API / Worker / Scheduler，连接本机 PostgreSQL 18.7 隔离库、RabbitMQ vhost `i03-acceptance`、Redis DB 2、真实 QA OSS 桶和真实百炼配置；配置只通过本地未跟踪 env 传入，不记录内容或凭据。
+
+- 真实 Chromium（验收时绕过本机 `127.0.0.1:7890` 系统代理）登录生产用户端，建立真实会话；在 CORS 允许的 `http://127.0.0.1:3000` 以 QA harness 打开真实 `QaPage` 并连接真实 API。
+- QA-10 `POST .../attachments/uploads` 201 → 浏览器直传真实 OSS（CORS 预检 200，允许 `PUT` 与 `content-type`、`x-oss-forbid-overwrite`）→ QA-11 confirm 200 → 附件卡片 available。
+- QA-02 `POST .../generations` 202 → Worker 阶段 `QUERY_EMBEDDING`、`RERANK`、`GENERATE` 全部 SUCCEEDED → 生成状态 COMPLETED → SSE 页面显示回答。
+- QA-12 点击“打开附件”，由真实 OSS 签名 GET 在新标签打开并返回附件内容。
+- 数据库核对：最新 generation 为 `COMPLETED` / `TERMINAL`，三个模型阶段均 `SUCCEEDED`。
+- 截图证据（真实后端、真实 OSS、真实百炼；页面运行于 QA harness 挂载，不是生产 `/qa` 路由）：
+  - `real-browser-qa-attached.png`
+  - `real-browser-qa-answer.png`
 
 ## 临时合流候选需要保留的跨切片修正
 
@@ -69,6 +82,16 @@
    - 临时候选仅验证了 QA harness 挂载；正式 SPA 路由和路由守卫需由 01/#119 提供，随后才能用真实页面截图替换当前 harness 截图。
    - 02 已在临时候选中验证 `AttachmentPicker`、`AttachmentCard`、`CitationMark`、`CitationPanel` 能直接替换 harness 的默认组件，且 15 项回归通过。
 
+4. **生产当前路径读取端口**
+   - 文件：`backend/backend-app/src/main/java/io/github/iy88/project2/qa/projection/QaProjectionConfiguration.java`、`backend/qa/src/main/java/io/github/iy88/project2/qa/QaSessionPorts.java`
+   - 现状：`PathContextReader` 没有生产 Bean；API 的 `PathContextMeter` 因缺少 reader 将所有上下文计量返回 `UNAVAILABLE`，生成受理在真实浏览器中返回 503。
+   - 候选修法：临时以 `QaProjectionConfiguration` 注册当前路径读取 Bean，读取会话当前路径。正式实现应为公开端口提供明确的当前路径读取方法，避免用空 `generationId` 复用生成路径方法。
+
+5. **API 角色的 QA 事件端口**
+   - 文件：`backend/backend-app/src/main/java/io/github/iy88/project2/stream/StreamConfiguration.java`
+   - 现状：`QaPorts.QaEventPort` 只在 `APP_ROLE=worker` 注册；API 的 `QaGenerationService` 受理时需要 `appendEvent`，缺失时事务回滚并返回 503 `DEPENDENCY_UNAVAILABLE`。
+   - 候选修法：为 `APP_ROLE=api` 提供 `QaEventPort`。临时候选使用 no-op wake（Worker 的 Redis wake 仍可推动 SSE）；正式实现需确认 API 是否也应发布 wake，或明确 API 侧事件唤醒策略。
+
 ## 02 自有真实 PostgreSQL 附件验收
 
 - `QaAttachmentPersistenceIT`（本机隔离 PostgreSQL 18.7，正式 Flyway 迁移包含 V70–V72）：
@@ -83,7 +106,7 @@
 
 ## 尚未运行
 
-- 真实 OSS 下的完整浏览器 QA-10→PUT→QA-11→QA-02 202→Worker 生成/SSE 全链路；本轮真实 OSS 验证覆盖存储适配器，但未启动完整浏览器链路。
-- 真实 OSS 对象过期/删除会话级联清理、派生资料图清理与并发竞态。
-- 真实百炼模型受控请求捕获与 Token/媒体出站校验。
-- 真实生产路由下的最终问答页面截图。
+- 真实 OSS 对象过期/删除会话级联清理、派生资料图清理与并发竞态（真实浏览器主链路已通过，清理仍需独立验收）。
+- 真实百炼模型受控请求捕获与 Token/媒体出站校验（本轮使用真实百炼完成问答，但未抓包）。
+- 真实生产 `/qa` 路由下的最终问答页面截图（当前为 harness 挂载截图）。
+- #124 的 `admin-web` 配额摘要类型问题。
