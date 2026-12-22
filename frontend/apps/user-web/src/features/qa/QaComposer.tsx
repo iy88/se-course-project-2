@@ -1,79 +1,96 @@
-import { useId, useState } from "react";
-import type { QaGenerationOptionsControlProps } from "@project2/api-client";
+import { useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   defaultGenerationOptionsDraft,
-  isUnsupportedOptionError,
   normalizeOptionsForCapabilities,
   type QaGenerationCapabilities,
   type QaGenerationOptionsDraft,
 } from "@project2/api-client";
+import { ComposerInput } from "./ComposerInput";
+import { ComposerToolbar } from "./ComposerToolbar";
+import type { QaComponents } from "./component-types";
+import { CloseIcon } from "./icons";
 import { QaGenerationOptionsControl } from "./QaGenerationOptionsControl";
+import type { QaAttachmentView, QaContextUsage, QaSseStatus } from "./types";
+import { useComposerEditor } from "./useComposerEditor";
 
 export type QaComposerProps = {
-  value: string;
-  onChange: (value: string) => void;
-  onSubmit: (options: QaGenerationOptionsDraft) => void | Promise<void>;
+  sessionId: string | null;
+  disabled?: boolean;
+  generating: boolean;
+  sending: boolean;
+  editing: boolean;
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onCancelEdit: () => void;
+  attachments: QaAttachmentView[];
+  onAttachmentsChange: (value: QaAttachmentView[]) => void;
+  attachmentBusy: boolean;
+  onAttachmentBusyChange: (busy: boolean) => void;
+  ensureSession?: () => Promise<string>;
+  onSubmit: (text: string) => void;
+  contextUsage: QaContextUsage | null;
+  streamStatus: QaSseStatus;
+  error: string | null;
+  components: QaComponents;
   options?: QaGenerationOptionsDraft;
   onOptionsChange?: (options: QaGenerationOptionsDraft) => void;
   capabilities?: QaGenerationCapabilities | null;
-  disabled?: boolean;
-  busy?: boolean;
-  readOnly?: boolean;
-  submitting?: boolean;
-  error?: unknown;
-  placeholder?: string;
-  submitLabel?: string;
-  cancelLabel?: string;
-  onCancel?: () => void;
-  allowEmpty?: boolean;
-  maxLength?: number;
 };
 
-function errorMessage(error: unknown): string | null {
-  if (error === null || error === undefined) return null;
-  if (isUnsupportedOptionError(error)) {
-    return "当前模型不支持所选生成选项，请改用供应商默认或已提供的档位。";
-  }
-  if (typeof error === "string" && error.trim() !== "") return error;
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === "string" && message.trim() !== "") return message;
-  }
-  return "提交失败，请重试。";
+function canSubmitComposer(
+  disabled: boolean,
+  sending: boolean,
+  generating: boolean,
+  attachmentBusy: boolean,
+  editing: boolean,
+  draft: string,
+  attachments: QaAttachmentView[],
+): boolean {
+  if (disabled || sending || generating || attachmentBusy) return false;
+  if (editing) return draft.trim() !== "";
+  return draft.trim() !== "" || attachments.some((item) => item.availability === "AVAILABLE");
 }
 
-/**
- * Real QA input area with controlled generation options. Session and mutation wiring stay with the
- * workspace owner; this component only emits the draft/options and prevents unsupported values.
- */
 export function QaComposer({
-  value,
-  onChange,
+  sessionId,
+  disabled = false,
+  generating,
+  sending,
+  editing,
+  draft,
+  onDraftChange,
+  onCancelEdit,
+  attachments,
+  onAttachmentsChange,
+  attachmentBusy,
+  onAttachmentBusyChange,
+  ensureSession,
   onSubmit,
+  contextUsage,
+  streamStatus,
+  error,
+  components,
   options,
   onOptionsChange,
   capabilities,
-  disabled = false,
-  busy = false,
-  readOnly = false,
-  submitting = false,
-  error,
-  placeholder = "输入问题…",
-  submitLabel = "发送",
-  cancelLabel = "取消",
-  onCancel,
-  allowEmpty = false,
-  maxLength,
 }: QaComposerProps) {
+  const AttachmentPicker = components.AttachmentPicker;
+  const editor = useComposerEditor(draft, editing);
   const [internalOptions, setInternalOptions] = useState<QaGenerationOptionsDraft>(
     defaultGenerationOptionsDraft,
   );
-  const inputId = useId();
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const currentOptions = options ?? internalOptions;
   const effectiveOptions = normalizeOptionsForCapabilities(currentOptions, capabilities);
-  const locked = disabled || busy || readOnly || submitting;
-  const canSubmit = !locked && (allowEmpty || value.trim().length > 0);
-  const message = errorMessage(error);
+  const canSubmit = canSubmitComposer(
+    disabled,
+    sending,
+    generating,
+    attachmentBusy,
+    editing,
+    draft,
+    attachments,
+  );
 
   function updateOptions(next: QaGenerationOptionsDraft) {
     const normalized = normalizeOptionsForCapabilities(next, capabilities);
@@ -81,62 +98,88 @@ export function QaComposer({
     onOptionsChange?.(normalized);
   }
 
+  function submit() {
+    if (canSubmit) onSubmit(draft);
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    submit();
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      submit();
+    }
+  }
+
+  const attachmentPicker = (
+    <AttachmentPicker
+      sessionId={sessionId}
+      disabled={disabled || sending || generating}
+      value={attachments}
+      onChange={onAttachmentsChange}
+      onBusyChange={onAttachmentBusyChange}
+      ensureSession={ensureSession}
+    />
+  );
+
   return (
-    <form
-      className="qa-composer"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!canSubmit) return;
-        void onSubmit(effectiveOptions);
-      }}
-    >
-      <label className="qa-composer-label" htmlFor={inputId}>
-        问题
-      </label>
-      <textarea
-        id={inputId}
-        className="qa-composer-input"
-        value={value}
-        placeholder={placeholder}
-        readOnly={readOnly || busy || submitting}
-        disabled={disabled}
-        maxLength={maxLength}
-        rows={4}
-        onChange={(event) => onChange(event.target.value)}
-      />
-      <QaGenerationOptionsControl
-        value={effectiveOptions}
-        capabilities={capabilities}
-        disabled={locked}
-        onChange={updateOptions}
-      />
-      {message ? (
-        <p className="qa-composer-error" role="alert">
-          {message}
+    <form className="qa-composer" onSubmit={handleSubmit} aria-label="提问输入区">
+      {error ? (
+        <p className="qa-composer-error notice notice-error" role="alert">
+          {error}
         </p>
       ) : null}
-      {busy ? (
-        <p className="qa-composer-busy" role="status">
-          正在生成，完成前不能再次提交或修改选项。
-        </p>
-      ) : null}
-      {readOnly ? (
-        <p className="qa-composer-readonly" role="note">
-          当前会话已归档，仅可查看历史，不能继续提问或修改选项。
-        </p>
-      ) : null}
-      <div className="qa-composer-actions">
-        {onCancel ? (
-          <button type="button" onClick={onCancel} disabled={submitting}>
-            {cancelLabel}
-          </button>
+      <div className={`qa-composer-box${editing ? " is-editing" : ""}`}>
+        {editing ? (
+          <div className="qa-editing-banner" role="status">
+            <span>正在编辑问题，发送后将生成新版本。</span>
+            <button
+              type="button"
+              className="qa-text-button qa-editing-cancel"
+              onClick={onCancelEdit}
+            >
+              <CloseIcon />
+              <span>取消编辑</span>
+            </button>
+          </div>
         ) : null}
-        <button type="submit" disabled={!canSubmit}>
-          {submitting ? "提交中…" : submitLabel}
-        </button>
+        <ComposerInput
+          draft={draft}
+          preview={editor.preview}
+          editing={editing}
+          disabled={disabled}
+          textareaRef={editor.textareaRef}
+          onDraftChange={onDraftChange}
+          onKeyDown={handleKeyDown}
+        />
+        {optionsOpen ? (
+          <div className="qa-composer-options-panel">
+            <QaGenerationOptionsControl
+              value={effectiveOptions}
+              capabilities={capabilities}
+              disabled={disabled || sending || generating}
+              onChange={updateOptions}
+            />
+          </div>
+        ) : null}
+        <ComposerToolbar
+          attachmentPicker={attachmentPicker}
+          preview={editor.preview}
+          onTogglePreview={editor.togglePreview}
+          streamStatus={streamStatus}
+          contextUsage={contextUsage}
+          editing={editing}
+          sending={sending}
+          generating={generating}
+          attachmentBusy={attachmentBusy}
+          canSubmit={canSubmit}
+          optionsOpen={optionsOpen}
+          onToggleOptions={() => setOptionsOpen((open) => !open)}
+        />
       </div>
     </form>
   );
 }
-
-export type { QaGenerationOptionsControlProps };

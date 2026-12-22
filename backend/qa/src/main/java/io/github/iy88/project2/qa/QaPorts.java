@@ -52,6 +52,9 @@ public interface QaPorts {
         List<AttachmentRef> lockConfirmedInTx(UUID actorId, UUID sessionId, List<UUID> attachmentIds);
 
         List<AttachmentRef> readForSnapshot(UUID actorId, UUID sessionId, Collection<UUID> attachmentIds);
+
+        /** Closes attachment access and schedules cleanup when a session is deleted. */
+        void revokeForSessionInTx(UUID sessionId, Instant now);
     }
 
     record DependencyResult(DependencyState state, String reason) {
@@ -113,6 +116,7 @@ public interface QaPorts {
                     QaGenerationOptions.defaultResolved());
         }
     }
+
 
     interface GenerationIntake {
         GenerationHandle createInTx(NewGeneration generation);
@@ -211,7 +215,6 @@ public interface QaPorts {
             this(citationId, answerVersionId, materialId, materialVersionId, materialFileId,
                     titleSnapshot, fileNameSnapshot, courseTitleSnapshot, locators, availability, null);
         }
-
         public QaViews.CitationView view() {
             List<QaViews.LocatorView> views = locators == null ? List.of() : locators.stream()
                     .map(locator -> new QaViews.LocatorView(locator.unitRef(), locator.start(),
@@ -301,6 +304,8 @@ public interface QaPorts {
         AccessStamp authorizeSubscription(UUID actorId, UUID sessionId, UUID guardRef);
 
         FrozenPath readFrozenPath(UUID generationId, UUID sessionId, List<MessageRef> orderedRefs);
+
+        FrozenPath readCurrentPath(UUID sessionId, List<MessageRef> orderedRefs);
     }
 
     record EvidenceBinding(String fingerprint, UUID questionVersionId, UUID answerVersionId,

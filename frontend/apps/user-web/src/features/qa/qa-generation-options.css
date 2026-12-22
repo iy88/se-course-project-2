@@ -1,27 +1,25 @@
-.qa-composer {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid #d9e2ec;
-  border-radius: 10px;
-  background: #ffffff;
+.qa-composer-options-panel {
+  padding: 0 14px 10px;
 }
 
-.qa-composer-label {
-  font-weight: 600;
-  color: #1f2933;
+.option-toggle,
+.qa-option-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #52606d;
+  font-size: 0.8125rem;
+  cursor: pointer;
 }
 
-.qa-composer-input {
-  width: 100%;
-  box-sizing: border-box;
-  resize: vertical;
-  min-height: 88px;
-  padding: 10px 12px;
-  border: 1px solid #bcccdc;
-  border-radius: 8px;
-  font: inherit;
-  line-height: 1.5;
+.qa-option-toggle:hover,
+.qa-option-toggle.is-active {
+  background: #eef4fb;
+  color: #1d4ed8;
 }
 
 .qa-generation-options {
@@ -62,25 +60,6 @@
   color: #52606d;
   font-size: 0.875rem;
   line-height: 1.5;
-}
-
-.qa-composer-error {
-  margin: 0;
-  color: #b42318;
-  font-size: 0.875rem;
-}
-
-.qa-composer-busy,
-.qa-composer-readonly {
-  margin: 0;
-  color: #334e68;
-  font-size: 0.875rem;
-}
-
-.qa-composer-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 .qa-generation-summary {

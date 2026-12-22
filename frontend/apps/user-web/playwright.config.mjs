@@ -3,6 +3,10 @@ import { appTestConfig } from "../../e2e/support/config.mjs";
 const config = appTestConfig(3000);
 const regression = config.projects?.find((project) => project.name === "regression");
 if (regression) {
-  regression.testIgnore = ["**/screenshots.spec.mjs"];
+  regression.testIgnore = [
+    "**/screenshots.spec.mjs",
+    "**/qa.spec.mjs",
+    "**/qa-screenshots.spec.mjs",
+  ];
 }
 export default config;
