@@ -369,7 +369,7 @@ public class MaterialExtractions {
         List<LockedDerivedImage> locked = new ArrayList<>(staged.size());
         for (StagedDerivedImage item : staged) {
             MaterialObjectEntity object = objects.find(item.objectId(), true).orElse(null);
-            if (object == null || !object.stagedFor(extractionId, item.epoch())) {
+            if (object == null || !object.stagedFor(extractionId, item.epoch()) || object.derivedPutPending()) {
                 return null;
             }
             locked.add(new LockedDerivedImage(object, item.image()));
@@ -402,12 +402,7 @@ public class MaterialExtractions {
             runWithoutTx(() -> {
                 try {
                     for (StagedDerivedImage item : staged) {
-                        boolean active = runNewTx(() -> objects.find(item.objectId(), false)
-                                .filter(object -> object.stagedFor(extractionId, item.epoch())).isPresent());
-                        if (!active) {
-                            throw new IllegalStateException("Derived image staging expired before PUT.");
-                        }
-                        storage.put(item.objectKey(), item.image().mediaType(), item.image().content());
+                        putStagedImage(extractionId, item, now);
                     }
                 } catch (IOException unavailable) {
                     throw new IllegalStateException("Derived material image storage failed.", unavailable);
@@ -419,6 +414,24 @@ public class MaterialExtractions {
             throw failure;
         }
         return staged;
+    }
+
+    private void putStagedImage(UUID extractionId, StagedDerivedImage item, Instant now) throws IOException {
+        runNewTx(() -> {
+            objects.find(item.objectId(), true).orElseThrow().startDerivedPut(extractionId, item.epoch());
+            return null;
+        });
+        storage.put(item.objectKey(), item.image().mediaType(), item.image().content());
+        runNewTx(() -> {
+            var object = objects.find(item.objectId(), true).orElseThrow();
+            object.finishDerivedPut(extractionId, item.epoch());
+            if (!object.stagedFor(extractionId, item.epoch())) {
+                // Cleanup may have deleted the key before the provider acknowledged this PUT.
+                object.claimCleanup();
+                tasks.cleanup(object.id(), object.objectKey(), now);
+            }
+            return null;
+        });
     }
 
     private void deleteUploadedQuietly(List<StagedDerivedImage> staged) {

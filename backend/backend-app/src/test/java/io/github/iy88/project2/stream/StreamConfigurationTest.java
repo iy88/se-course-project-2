@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
@@ -73,6 +74,7 @@ class StreamConfigurationTest {
         return new ApplicationContextRunner()
                 .withUserConfiguration(StreamConfiguration.class, QaStreamRetentionScheduler.class)
                 .withBean(EntityManager.class, () -> mock(EntityManager.class))
+                .withBean(MaterialSourcePorts.class, () -> mock(MaterialSourcePorts.class))
                 .withBean(StatefulRedisConnection.class,
                         () -> mock(StatefulRedisConnection.class, RETURNS_DEEP_STUBS))
                 .withBean(RedisClient.class, () -> mock(RedisClient.class))

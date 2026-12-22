@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
 import io.github.iy88.project2.core.async.outbox.OutboxRecord;
 import io.github.iy88.project2.core.async.outbox.OutboxRoute;
@@ -402,6 +403,7 @@ class GenerationEventChainIT {
         context.registerBean(io.github.iy88.project2.qa.generation.GenerationTimeoutScanner.class,
                 () -> mock(io.github.iy88.project2.qa.generation.GenerationTimeoutScanner.class));
         registerClass(context, "io.github.iy88.project2.runtime.RuntimeRoleConfiguration");
+        context.registerBean(MaterialSourcePorts.class, () -> mock(MaterialSourcePorts.class));
         context.register(GenerationMessagingConfiguration.class, StreamConfiguration.class);
         context.refresh();
         handler.bind(context.getBean(QaPorts.QaEventPort.class), transactions);
@@ -433,6 +435,7 @@ class GenerationEventChainIT {
         context.registerBean(RedisClient.class, () -> client);
         context.registerBean(StatefulRedisConnection.class, () -> connection);
         registerClass(context, "io.github.iy88.project2.runtime.RuntimeRoleConfiguration");
+        context.registerBean(MaterialSourcePorts.class, () -> mock(MaterialSourcePorts.class));
         context.register(StreamConfiguration.class, QaStreamController.class);
         context.refresh();
         when(reads.authorizeSubscription(eq(actorId), eq(sessionId), any()))

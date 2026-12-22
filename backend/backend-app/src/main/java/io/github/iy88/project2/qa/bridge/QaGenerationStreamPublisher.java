@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.bridge;
 
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
@@ -122,7 +123,7 @@ public final class QaGenerationStreamPublisher {
         return null;
     }
 
-    public StreamWriter.WriteResult publishSources(List<RagEvidence> evidence) {
+    public StreamWriter.WriteResult publishSources(List<RagEvidence> evidence, Map<CitationSource, String> fileNames) {
         if (sourcesPublished) {
             return sourcesResult != null ? sourcesResult
                     : new StreamWriter.WriteResult(0, 0, committedBatchNo(), true);
@@ -135,7 +136,12 @@ public final class QaGenerationStreamPublisher {
             if (item == null) {
                 continue;
             }
-            QaViews.CitationView view = citationView(item, ordinal++);
+            String fileName = fileNames.get(new CitationSource(item.materialId(), item.materialVersionId(),
+                    item.materialFileId()));
+            if (fileName == null || fileName.isBlank()) {
+                throw new StreamException(StreamException.Code.INVALID_REQUEST, "Citation file name is required");
+            }
+            QaViews.CitationView view = citationView(item, fileName, ordinal++);
             summaries.add(view);
             currentBasis.add(new QaBasisEntry(view.materialId(), view.materialVersionId()));
         }
@@ -251,9 +257,9 @@ public final class QaGenerationStreamPublisher {
         return result;
     }
 
-    private QaViews.CitationView citationView(RagEvidence item, int ordinal) {
+    private QaViews.CitationView citationView(RagEvidence item, String fileName, int ordinal) {
         return new QaViews.CitationView(citationId(item), answerVersionId, item.materialId(),
-                item.materialVersionId(), item.materialFileId(), item.title(), "", null,
+                item.materialVersionId(), item.materialFileId(), item.title(), fileName, null,
                 QaCitationLocators.fromRecord(item.locator()), "AVAILABLE", ordinal);
     }
 

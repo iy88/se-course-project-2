@@ -9,6 +9,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.qa.QaPorts;
 
 import java.time.Clock;
@@ -115,7 +116,7 @@ class JpaQaEventPortTest {
             throw new IllegalArgumentException("Unexpected query: " + sql);
         });
         var reader = new JpaContentReader(em,
-                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()));
+                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()), mock(MaterialSourcePorts.class));
         QaPorts.AnswerContent raw = reader.readAnswerContent(answerId);
         assertThat(raw.thinking()).isEqualTo(thinking);
         assertThat(raw.content()).isEqualTo(content);

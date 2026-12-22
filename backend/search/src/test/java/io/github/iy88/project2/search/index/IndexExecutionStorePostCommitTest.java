@@ -185,7 +185,8 @@ class IndexExecutionStorePostCommitTest {
                 assertThat(store.markVerified(claim, verification, 1)).isTrue());
         var verified = new IndexAttempt(candidate.kind(), candidate.subjectId(), candidate.candidateId(),
                 candidate.publicationEpoch(), claim.attempt().attempt(), candidate.inputDigest(), null, null,
-                null, "VERIFIED", "gtest", "scope-replay", 3, 1, 1, "sha256:replay", "text1", "VERIFIED",
+                null, "VERIFIED", "gtest", "scope-replay", 3, 1, 1, "sha256:replay", IndexDocumentBuilder.RULES_VERSION,
+                "VERIFIED",
                 null);
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<IndexAttempt>>any(),
                 any(Object[].class))).thenReturn(List.of(verified));

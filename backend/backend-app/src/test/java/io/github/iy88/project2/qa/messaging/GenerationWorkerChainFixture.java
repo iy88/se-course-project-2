@@ -12,6 +12,8 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelHit;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelResults;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.RankedChannel;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.QaModelCalls;
@@ -34,6 +36,7 @@ import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +49,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /** Business-port fixture for the real QA stage worker role-chain regression. */
 final class GenerationWorkerChainFixture {
@@ -217,6 +221,15 @@ final class GenerationWorkerChainFixture {
 
     EvidenceSearchPort search() {
         return search;
+    }
+
+    MaterialSourcePorts materialSources() {
+        MaterialSourcePorts materials = mock(MaterialSourcePorts.class);
+        when(materials.citationFileNames(any())).thenAnswer(invocation -> {
+            Collection<CitationSource> sources = invocation.getArgument(0);
+            return sources.stream().collect(Collectors.toMap(source -> source, source -> source.fileId() + ".pdf"));
+        });
+        return materials;
     }
 
     RagPipeline ragPipeline() {

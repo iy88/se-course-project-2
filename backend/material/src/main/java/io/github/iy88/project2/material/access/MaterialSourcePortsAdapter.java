@@ -28,14 +28,18 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /** Material source adapter for QA dependency checks, evidence media and exact citation opening. */
 @Component
@@ -214,6 +218,44 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
             return new Openable(false, "MATERIAL_NOT_PUBLIC");
         }
         return new Openable(true, null);
+    }
+
+    @Override
+    // A failed availability read must not roll back the caller's QA snapshot transaction.
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    public Map<CitationSource, CitationAvailability> citationAvailability(Collection<CitationSource> sources) {
+        if (sources.isEmpty()) {
+            return Map.of();
+        }
+        Set<CitationSource> ready = citationFileNames(sources).keySet();
+        Set<UUID> materialIds = new HashSet<>();
+        for (CitationSource source : sources) {
+            if (ready.contains(source)) {
+                materialIds.add(source.materialId());
+            }
+        }
+        Set<UUID> publiclyBound = materialIds.isEmpty() ? Set.of() : courses.publiclyBoundMaterials(materialIds);
+        Map<CitationSource, CitationAvailability> result = new HashMap<>();
+        for (CitationSource source : sources) {
+            boolean available = ready.contains(source) && publiclyBound.contains(source.materialId());
+            result.put(source, available ? CitationAvailability.AVAILABLE : CitationAvailability.UNAVAILABLE);
+        }
+        return Map.copyOf(result);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<CitationSource, String> citationFileNames(Collection<CitationSource> sources) {
+        if (sources.isEmpty()) {
+            return Map.of();
+        }
+        Set<UUID> versionIds = new HashSet<>();
+        for (CitationSource source : sources) {
+            versionIds.add(source.versionId());
+        }
+        Map<CitationSource, String> names = new HashMap<>(files.openableCitationFiles(versionIds));
+        names.keySet().retainAll(sources);
+        return Map.copyOf(names);
     }
 
     @Override

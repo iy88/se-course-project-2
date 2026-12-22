@@ -5,6 +5,8 @@ import io.github.iy88.project2.qa.QaPorts;
 import jakarta.persistence.EntityManager;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -76,13 +78,22 @@ public final class JpaAnswerBasisRepository implements QaAnswerBasisReader {
                 null, ordinal);
     }
 
-    public List<Object[]> citationRowsByIds(java.util.Collection<UUID> citationIds) {
-        if (citationIds == null || citationIds.isEmpty()) {
+    List<QaPorts.CitationRecord> sentSourcesForAnswers(List<UUID> answerVersionIds) {
+        return citationRowsIn("answer_version_id", answerVersionIds).stream()
+                .map(this::citationRecord).toList();
+    }
+
+    public List<Object[]> citationRowsByIds(Collection<UUID> citationIds) {
+        return citationRowsIn("citation_id", citationIds);
+    }
+
+    private List<Object[]> citationRowsIn(String column, Collection<UUID> values) {
+        if (values == null || values.isEmpty()) {
             return List.of();
         }
-        List<UUID> ids = List.copyOf(citationIds);
-        String placeholders = String.join(", ", java.util.Collections.nCopies(ids.size(), "?"));
-        var query = em.createNativeQuery(CITATION_COLUMNS + " WHERE citation_id IN (" + placeholders
+        List<UUID> ids = List.copyOf(values);
+        String placeholders = String.join(", ", Collections.nCopies(ids.size(), "?"));
+        var query = em.createNativeQuery(CITATION_COLUMNS + " WHERE " + column + " IN (" + placeholders
                 + ") ORDER BY ordinal, citation_id");
         for (int index = 0; index < ids.size(); index++) {
             query.setParameter(index + 1, ids.get(index));

@@ -1,5 +1,6 @@
 package io.github.iy88.project2.stream;
 
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
@@ -61,8 +62,9 @@ public class StreamConfiguration {
     }
 
     @Bean
-    JpaContentReader qaContentReader(EntityManager em, JpaAnswerBasisRepository basis) {
-        return new JpaContentReader(em, basis);
+    JpaContentReader qaContentReader(EntityManager em, JpaAnswerBasisRepository basis,
+            MaterialSourcePorts materials) {
+        return new JpaContentReader(em, basis, materials);
     }
 
     @Bean

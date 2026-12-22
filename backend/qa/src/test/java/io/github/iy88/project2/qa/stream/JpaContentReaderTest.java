@@ -5,18 +5,66 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationAvailability;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaViews;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class JpaContentReaderTest {
+    @Test
+    void sourceSummariesResolveOneBatchAcrossAnswersAndKeepUnknownOnDependencyFailure() {
+        UUID firstAnswer = UUID.randomUUID();
+        UUID secondAnswer = UUID.randomUUID();
+        UUID firstCitation = UUID.randomUUID();
+        UUID secondCitation = UUID.randomUUID();
+        UUID oldCitation = UUID.randomUUID();
+        UUID material = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        UUID file = UUID.randomUUID();
+        UUID oldFile = UUID.randomUUID();
+        List<Object[]> rows = List.of(citationRow(secondCitation, secondAnswer, material, version, file, 0),
+                citationRow(firstCitation, firstAnswer, material, version, file, 0),
+                citationRow(oldCitation, firstAnswer, material, version, oldFile, 1));
+        List<String> statements = new ArrayList<>();
+        EntityManager em = em(statements, List.of(), rows, List.of(), List.of(), List.of());
+        MaterialSourcePorts materials = mock(MaterialSourcePorts.class);
+        var current = new CitationSource(material, version, file);
+        var replaced = new CitationSource(material, version, oldFile);
+        Set<CitationSource> requested = Set.of(current, replaced);
+        when(materials.citationAvailability(requested))
+                .thenReturn(Map.of(current, CitationAvailability.AVAILABLE, replaced, CitationAvailability.UNAVAILABLE));
+        var reader = new JpaContentReader(em, new JpaAnswerBasisRepository(em, new StreamPayloadCodec()), materials);
+
+        var summaries = reader.sourceSummaries(List.of(firstAnswer, secondAnswer));
+
+        assertThat(summaries).extracting(QaViews.CitationView::citationId)
+                .containsExactly(firstCitation, oldCitation, secondCitation);
+        assertThat(summaries).extracting(QaViews.CitationView::availability)
+                .containsExactly("AVAILABLE", "UNAVAILABLE", "AVAILABLE");
+        assertThat(statements).hasSize(1);
+        assertThat(statements.getFirst()).contains("WHERE answer_version_id IN (?, ?)");
+        verify(materials).citationAvailability(requested);
+        verifyNoMoreInteractions(materials);
+
+        when(materials.citationAvailability(requested)).thenThrow(new IllegalStateException("fixture unavailable"));
+        assertThat(reader.sourceSummaries(List.of(firstAnswer, secondAnswer)))
+                .extracting(QaViews.CitationView::availability).containsExactly("UNKNOWN", "UNKNOWN", "UNKNOWN");
+    }
+
     @Test
     void readsRawChannelsAndAuthorizesOnlyLegalCitedOrdinals() {
         UUID answerId = UUID.randomUUID();
@@ -39,7 +87,7 @@ class JpaContentReaderTest {
                 citations.stream().filter(row -> List.of(citation5, citation1).contains(row[0])).toList(),
                 List.of());
         JpaContentReader reader = new JpaContentReader(em,
-                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()));
+                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()), mock(MaterialSourcePorts.class));
 
         QaPorts.AnswerContent raw = reader.readAnswerContent(answerId);
         assertThat(raw.thinking()).isEqualTo("思考");
@@ -74,7 +122,7 @@ class JpaContentReaderTest {
         EntityManager em = em(new ArrayList<>(), List.<Object[]>of(new Object[] { null, null, "RUNNING" }),
                 citations, citations, citations, List.of());
         JpaContentReader reader = new JpaContentReader(em,
-                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()));
+                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()), mock(MaterialSourcePorts.class));
 
         assertThat(reader.sentSources(answerId)).hasSize(1);
         assertThat(reader.citationsByAnswer(answerId)).isEmpty();
@@ -99,7 +147,7 @@ class JpaContentReaderTest {
                 List.<Object[]>of(new Object[] { versionA, materialA },
                         new Object[] { versionB, materialB }));
         JpaContentReader reader = new JpaContentReader(em,
-                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()));
+                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()), mock(MaterialSourcePorts.class));
 
         assertThat(reader.readAnswerBasis(answerId)).containsExactly(
                 new QaBasisEntry(materialA, versionA),
@@ -112,7 +160,7 @@ class JpaContentReaderTest {
         EntityManager fallbackEm = em(fallbackStatements, List.of(), citations, citations,
                 citations, List.of());
         JpaContentReader fallbackReader = new JpaContentReader(fallbackEm,
-                new JpaAnswerBasisRepository(fallbackEm, new StreamPayloadCodec()));
+                new JpaAnswerBasisRepository(fallbackEm, new StreamPayloadCodec()), mock(MaterialSourcePorts.class));
         assertThat(fallbackReader.readAnswerBasis(answerId)).isEmpty();
         assertThat(fallbackReader.readAnswerBasis(null)).isEmpty();
         assertThat(fallbackStatements).noneMatch(sql -> sql.contains("DISTINCT ON"));

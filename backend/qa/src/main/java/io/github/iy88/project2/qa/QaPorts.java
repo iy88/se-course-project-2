@@ -350,13 +350,17 @@ public interface QaPorts {
             UUID materialVersionId, UUID materialFileId, String titleSnapshot, String fileNameSnapshot,
             String courseTitleSnapshot, List<Locator> locators, String availability, Integer ordinal) {
         public QaViews.CitationView view() {
+            return view(availability == null ? "UNKNOWN" : availability);
+        }
+
+        public QaViews.CitationView view(String currentAvailability) {
             List<QaViews.LocatorView> views = locators == null ? List.of() : locators.stream()
                     .map(locator -> new QaViews.LocatorView(locator.unitRef(), locator.start(),
                             locator.end()))
                     .toList();
             return new QaViews.CitationView(citationId, answerVersionId, materialId, materialVersionId,
                     materialFileId, titleSnapshot, fileNameSnapshot, courseTitleSnapshot, views,
-                    availability == null ? "UNKNOWN" : availability, ordinal);
+                    currentAvailability, ordinal);
         }
     }
 
@@ -365,6 +369,12 @@ public interface QaPorts {
 
         /** All sent sources, including sources not cited by the answer. */
         List<CitationRecord> sentSources(UUID answerVersionId);
+
+        /** Projects the source summaries for one snapshot in answer and source order. */
+        default List<QaViews.CitationView> sourceSummaries(List<UUID> answerVersionIds) {
+            return answerVersionIds.stream().flatMap(answerId -> sentSources(answerId).stream())
+                    .map(CitationRecord::view).toList();
+        }
 
         Optional<CitationRecord> citation(UUID citationId);
 

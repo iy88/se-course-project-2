@@ -1,6 +1,9 @@
 package io.github.iy88.project2.feedback;
 
+import static org.mockito.Mockito.mock;
+
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.feedback.bridge.FeedbackQaBridgeConfiguration;
 import io.github.iy88.project2.http.PaginationLimits;
 import io.github.iy88.project2.notification.ActiveAdministratorReader;
@@ -116,7 +119,7 @@ final class Fixture implements AutoCloseable {
         context.refresh();
         EntityManager em = context.getBean(EntityManager.class);
         pausing.delegate(new JpaContentReader(em,
-                new JpaAnswerBasisRepository(em, context.getBean(StreamPayloadCodec.class))));
+                new JpaAnswerBasisRepository(em, context.getBean(StreamPayloadCodec.class)), mock(MaterialSourcePorts.class)));
         return new Fixture(source, jdbc, context, pausing, admins, eligibility, actors);
     }
 

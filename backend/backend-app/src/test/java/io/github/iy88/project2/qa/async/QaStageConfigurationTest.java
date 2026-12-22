@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.QaModelCalls;
 import io.github.iy88.project2.qa.QaPorts;
@@ -63,6 +64,7 @@ class QaStageConfigurationTest {
                 GenerationProvider.class,
                 EmbeddingService.class,
                 EvidenceSearchPort.class,
+                MaterialSourcePorts.class,
                 QaAnswerBasisReader.class,
                 StreamWriter.class,
                 StreamBatchPolicy.class,
@@ -109,7 +111,7 @@ class QaStageConfigurationTest {
                 QaPorts.QaMutationPort.class, QaGenerationRepository.class,
                 QaGenerationContextRepository.class, QaGenerationModelStageRepository.class,
                 QaModelCalls.class, GenerationProvider.class, EmbeddingService.class,
-                EvidenceSearchPort.class, QaAnswerBasisReader.class, StreamWriter.class,
+                EvidenceSearchPort.class, MaterialSourcePorts.class, QaAnswerBasisReader.class, StreamWriter.class,
                 StreamBatchPolicy.class, GenerationStreamPort.class, GenerationOutbox.class,
                 QaModelCallGateway.class, QaPorts.LlmTracePort.class,
                 QaPorts.OutputMessageStore.class)) {
@@ -180,7 +182,7 @@ class QaStageConfigurationTest {
                 QaPorts.QaMutationPort.class, QaGenerationRepository.class,
                 QaGenerationContextRepository.class, QaGenerationModelStageRepository.class,
                 QaModelCalls.class, GenerationProvider.class, EmbeddingService.class,
-                EvidenceSearchPort.class, QaAnswerBasisReader.class, StreamWriter.class,
+                EvidenceSearchPort.class, MaterialSourcePorts.class, QaAnswerBasisReader.class, StreamWriter.class,
                 StreamBatchPolicy.class, GenerationStreamPort.class, GenerationOutbox.class,
                 QaPorts.OutputMessageStore.class)) {
             runner = withMockBean(runner, type);
@@ -257,7 +259,7 @@ class QaStageConfigurationTest {
                 Instant.parse("2026-12-20T00:00:00Z").plusSeconds(60),
                 new StreamBatchPolicy(10_000, 10_000, 100),
                 Clock.fixed(Instant.parse("2026-12-20T00:00:00Z"), ZoneOffset.UTC), List.of());
-        publisher.publishSources(List.of());
+        publisher.publishSources(List.of(), java.util.Map.of());
         QaStageExecution.publishFinalAggregate(publisher, reply, contentSeen, thinkingSeen);
         publisher.flush();
         ArgumentCaptor<StreamEvents.Delta> captor =
@@ -279,6 +281,7 @@ class QaStageConfigurationTest {
                 beans.getBeanProvider(GenerationProvider.class),
                 beans.getBeanProvider(EmbeddingService.class),
                 beans.getBeanProvider(EvidenceSearchPort.class),
+                beans.getBeanProvider(MaterialSourcePorts.class),
                 beans.getBeanProvider(QaAnswerBasisReader.class),
                 beans.getBeanProvider(StreamWriter.class),
                 beans.getBeanProvider(StreamBatchPolicy.class),
@@ -346,6 +349,7 @@ class QaStageConfigurationTest {
                 GenerationProvider.class,
                 EmbeddingService.class,
                 EvidenceSearchPort.class,
+                MaterialSourcePorts.class,
                 QaAnswerBasisReader.class,
                 StreamWriter.class,
                 StreamBatchPolicy.class,

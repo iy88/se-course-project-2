@@ -7,6 +7,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationAvailability;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
+import io.github.iy88.project2.core.async.message.MessageEnvelope;
+import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.material.access.MaterialAccess;
 import io.github.iy88.project2.material.access.MaterialSourcePortsAdapter;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockImageRepository;
@@ -18,6 +22,7 @@ import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.extraction.MaterialImageExtractor;
 import io.github.iy88.project2.material.extraction.MaterialTextExtractor;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
+import io.github.iy88.project2.material.upload.MaterialCleanupRecovery;
 import io.github.iy88.project2.material.upload.MaterialCleanups;
 import io.github.iy88.project2.material.upload.MaterialObjectRepository;
 import io.github.iy88.project2.material.upload.MaterialObjectStorage;
@@ -38,6 +43,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -149,7 +155,7 @@ class MaterialDerivedImagePersistenceIT {
                 MaterialExtractionBlockImageRepository.class, MaterialFileRepository.class,
                 MaterialVersionRepository.class, MaterialRepository.class, MaterialObjectRepository.class,
                 JpaRuntimeStateStore.class, PostgresOutboxNotification.class, JpaOutboxStore.class,
-                MaterialTasks.class, MaterialCleanups.class, MaterialExtractions.class,
+                MaterialTasks.class, MaterialCleanups.class, MaterialCleanupRecovery.class, MaterialExtractions.class,
                 MaterialSourcePortsAdapter.class);
         context.refresh();
         extractions = context.getBean(MaterialExtractions.class);
@@ -184,10 +190,21 @@ class MaterialDerivedImagePersistenceIT {
 
         List<UUID> derivedIds = jdbc.queryForList(
                 "SELECT derived_object_id FROM material_extraction_image WHERE kind = 'DERIVED'", UUID.class);
+        assertThat(publishDueCleanupIntents(CLEANUP_DUE)).extracting(MessageEnvelope::sourceId)
+                .containsExactlyInAnyOrderElementsOf(derivedIds);
         MaterialCleanups cleanups = context.getBean(MaterialCleanups.class);
+        MaterialCleanupRecovery recovery = context.getBean(MaterialCleanupRecovery.class);
         for (UUID id : derivedIds) {
             assertThat(cleanups.claim(id, storage.allocateKey(id), CLEANUP_DUE)).isEmpty();
+            assertThat(recovery.recover(id, CLEANUP_DUE.plus(Duration.ofDays(1)))).isFalse();
         }
+        assertThat(recovery.candidates(CLEANUP_DUE.plus(Duration.ofDays(1)), 10)).isEmpty();
+        assertThat(publishDueCleanupIntents(CLEANUP_DUE.plus(Duration.ofDays(1)))).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM material_object WHERE staged_extraction_id IS NOT NULL
+                    AND (derived_put_pending OR delete_retry_at IS NOT NULL)
+                """, Integer.class)).isZero();
+        assertThat(storage.deleteTxActive).isEmpty();
         assertThat(storage.bytesStored()).isEqualTo(3);
     }
 
@@ -218,6 +235,34 @@ class MaterialDerivedImagePersistenceIT {
                 SELECT count(*) FROM material_object WHERE object_status = 'DELETED'
                 """, Integer.class)).isEqualTo(2);
         assertThat(storage.bytesStored()).isEqualTo(1);
+    }
+
+    @Test
+    void citationAvailabilityUsesTheExactCurrentPublicFileWithoutRecordingAnOpen() {
+        jdbc.update("""
+                UPDATE public.material_version SET version_status = 'AVAILABLE', index_input_digest = 'digest',
+                    effective_at = ? WHERE id = ?
+                """, Timestamp.from(NOW), versionId);
+        var current = new CitationSource(materialId, versionId, fileId);
+        var wrongFile = new CitationSource(materialId, versionId, UUID.randomUUID());
+        var wrongMaterial = new CitationSource(UUID.randomUUID(), versionId, fileId);
+        var absentVersion = new CitationSource(materialId, UUID.randomUUID(), fileId);
+        when(courses.publiclyBoundMaterials(Set.of(materialId))).thenReturn(Set.of(materialId));
+
+        assertThat(adapter.citationFileNames(List.of(current, wrongFile, wrongMaterial, absentVersion)))
+                .containsExactlyEntriesOf(Map.of(current, "derived.pdf"));
+        assertThat(adapter.citationAvailability(List.of(current, wrongFile, wrongMaterial, absentVersion)))
+                .containsEntry(current, CitationAvailability.AVAILABLE)
+                .containsEntry(wrongFile, CitationAvailability.UNAVAILABLE)
+                .containsEntry(wrongMaterial, CitationAvailability.UNAVAILABLE)
+                .containsEntry(absentVersion, CitationAvailability.UNAVAILABLE);
+
+        when(courses.publiclyBoundMaterials(Set.of(materialId))).thenReturn(Set.of());
+        assertThat(adapter.citationAvailability(List.of(current))).containsEntry(current, CitationAvailability.UNAVAILABLE);
+        when(courses.publiclyBoundMaterials(Set.of(materialId))).thenReturn(Set.of(materialId));
+        jdbc.update("UPDATE public.material_version SET version_status = 'SUPERSEDED' WHERE id = ?", versionId);
+        assertThat(adapter.citationAvailability(List.of(current))).containsEntry(current, CitationAvailability.UNAVAILABLE);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.material_open_fact", Integer.class)).isZero();
     }
 
     @Test
@@ -390,6 +435,67 @@ class MaterialDerivedImagePersistenceIT {
     }
 
     @Test
+    void recoversBytesThatArriveAfterCleanupFollowingWorkerExit() {
+        var writingKey = new AtomicReference<String>();
+        storage.beforePut = key -> {
+            writingKey.set(key);
+            // The provider accepted a request whose result this worker never learned.
+            throw new SimulatedWorkerExit();
+        };
+
+        assertThatThrownBy(() -> extractions.run(versionId, 0, NOW)).isInstanceOf(SimulatedWorkerExit.class);
+
+        String key = writingKey.get();
+        UUID objectId = jdbc.queryForObject("SELECT id FROM material_object WHERE object_key = ?", UUID.class, key);
+        assertThat(objectId).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT derived_put_pending FROM material_object WHERE id = ?",
+                Boolean.class, objectId)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT extraction_status FROM material_extraction WHERE attempt = 0",
+                String.class)).isEqualTo("WAITING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_image", Integer.class)).isZero();
+        assertThat(storage.values).containsOnlyKeys(storage.originalKey);
+        var originalIntents = publishDueCleanupIntents(CLEANUP_DUE);
+        assertThat(originalIntents).extracting(MessageEnvelope::sourceId)
+                .containsExactlyInAnyOrderElementsOf(derivedObjectIds());
+        assertThat(originalIntents).hasSize(2);
+
+        deleteUnpublishedImages();
+
+        assertThat(objectStatus(objectId)).isEqualTo("DELETED");
+        assertThat(storage.values).doesNotContainKey(key);
+        Instant retryAt = jdbc.queryForObject("SELECT delete_retry_at FROM material_object WHERE id = ?",
+                Timestamp.class, objectId).toInstant();
+        assertThat(retryAt).isAfter(CLEANUP_DUE);
+        // The storage server finishes the original in-flight PUT after the successful DELETE.
+        byte[] lateBytes = image("first.png", "p=1", 1).content();
+        storage.values.put(key, lateBytes.clone());
+        assertThat(storage.values.get(key)).containsExactly(lateBytes);
+
+        var cleanups = context.getBean(MaterialCleanups.class);
+        var recovery = context.getBean(MaterialCleanupRecovery.class);
+        assertThat(cleanups.claim(objectId, key, retryAt.minusMillis(1))).isEmpty();
+        assertThat(recovery.candidates(retryAt.minusMillis(1), 10)).isEmpty();
+        assertThat(recovery.candidates(retryAt, 10)).containsExactly(objectId);
+        assertThat(recovery.recover(objectId, retryAt)).isTrue();
+        assertThat(recovery.recover(objectId, retryAt)).isFalse();
+        assertThat(publishDueCleanupIntents(retryAt)).singleElement().satisfies(retry -> {
+            assertThat(retry.sourceId()).isEqualTo(objectId);
+            assertThat(retry.dispatchNo()).isEqualTo(2);
+        });
+
+        var lateDelete = cleanups.claim(objectId, key, retryAt).orElseThrow();
+        assertThat(lateDelete.waitingForWriter()).isFalse();
+        delete(cleanups, lateDelete);
+        assertThat(cleanups.markDeleted(lateDelete, retryAt)).isTrue();
+
+        assertThat(objectStatus(objectId)).isEqualTo("DELETED");
+        assertThat(recovery.candidates(retryAt, 10)).isEmpty();
+        assertThat(storage.values).containsOnlyKeys(storage.originalKey);
+        assertThat(storage.values.get(storage.originalKey)).containsExactly(PDF);
+        assertThat(storage.deleteTxActive).containsExactly(false, false, false);
+    }
+
+    @Test
     void cleanupWaitingOnPublicationRechecksTheCommittedObjectAndPreservesItsBytes() throws Exception {
         MaterialCleanups cleanups = context.getBean(MaterialCleanups.class);
         CountDownLatch beforeCommit = new CountDownLatch(1);
@@ -438,14 +544,33 @@ class MaterialDerivedImagePersistenceIT {
                 UUID.class);
     }
 
-    private void deleteUnpublishedImages() throws IOException {
+    private void deleteUnpublishedImages() {
         MaterialCleanups cleanups = context.getBean(MaterialCleanups.class);
         for (UUID id : derivedObjectIds()) {
             var claimed = cleanups.claim(id, storage.allocateKey(id), CLEANUP_DUE).orElseThrow();
             // The service must suspend an existing transaction when it deletes bytes.
             outerTx.executeWithoutResult(status -> delete(cleanups, claimed));
-            assertThat(cleanups.markDeleted(id)).isTrue();
+            assertThat(cleanups.markDeleted(claimed, CLEANUP_DUE)).isTrue();
         }
+    }
+
+    private List<MessageEnvelope> publishDueCleanupIntents(Instant at) {
+        var outbox = context.getBean(OutboxStore.class);
+        UUID epoch = jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state WHERE singleton",
+                UUID.class);
+        return outbox.due(epoch, MaterialTasks.CLEANUP_ROUTE, 10, at).stream().map(row -> {
+            MessageEnvelope envelope = row.envelope();
+            assertThat(outbox.recordConfirmed(envelope.messageId(), epoch, at)).isTrue();
+            return envelope;
+        }).toList();
+    }
+
+    private String objectStatus(UUID id) {
+        return jdbc.queryForObject("SELECT object_status FROM material_object WHERE id = ?", String.class, id);
+    }
+
+    private static final class SimulatedWorkerExit extends Error {
+        private static final long serialVersionUID = 1L;
     }
 
     private static void delete(MaterialCleanups cleanups, MaterialCleanups.Deletion deletion) {

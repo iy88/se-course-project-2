@@ -86,6 +86,80 @@ class IndexDocumentBuilderTest {
         assertThat(material.getFirst().body()).isEqualTo("第一章 讲义\n(x) <y> *z* #1");
     }
 
+    @Test
+    void spreadsheetCellUsesItsOwnColumnHeaderAndRowLabelWithoutMovingTheCitation() {
+        UUID file = UUID.randomUUID();
+        var header = cell(file, 1, "sheet=1&cell=AB1", "树荫温度（℃）");
+        var time = cell(file, 2, "sheet=1&cell=A5", "13:40");
+        var value = cell(file, 3, "sheet=1&cell=AB5", "29.1");
+
+        List<IndexDocument> docs = material(List.of(value, time, header));
+        IndexDocument enriched = docs.getFirst();
+        IndexDocument original = material(List.of(value)).getFirst();
+
+        assertThat(enriched.title()).isEqualTo(original.title());
+        assertThat(enriched.chunkKey()).isEqualTo(original.chunkKey());
+        assertThat(enriched.sourceLocator()).isEqualTo(original.sourceLocator());
+        assertThat(enriched.locator()).isEqualTo(original.locator());
+        assertThat(enriched.body()).isEqualTo("""
+                sheet=1&cell=AB5 讲义
+                Column header [sheet=1&cell=AB1]: 树荫温度（℃）
+                Row label [sheet=1&cell=A5]: 13:40
+                Cell value:
+                29.1""");
+        assertThat(enriched.embeddingText()).isEqualTo(enriched.body());
+        assertThat(docs.getLast().body()).isEqualTo("sheet=1&cell=AB1 讲义\n树荫温度（℃）");
+    }
+
+    @Test
+    void spreadsheetContextDoesNotBorrowLabelsAcrossRowsSheetsFilesOrAmbiguousCoordinates() {
+        UUID file = UUID.randomUUID();
+        UUID otherFile = UUID.randomUUID();
+        var value = cell(file, 1, "sheet=2&cell=B7", "27.9");
+        var nonstandard = cell(file, 2, "sheet=2&cell=$B$7", "31.2");
+        List<IndexDocument> docs = material(List.of(value, nonstandard,
+                cell(file, 3, "sheet=1&cell=B1", "another sheet"),
+                cell(otherFile, 4, "sheet=2&cell=B1", "another file"),
+                cell(file, 5, "sheet=2&cell=A6", "another row"),
+                cell(file, 6, "sheet=2&cell=A7", "长".repeat(100)),
+                cell(file, 7, "sheet=2&cell=B1", "ambiguous one"),
+                cell(file, 8, "sheet=2&cell=B1", "ambiguous two"),
+                cell(otherFile, 9, "sheet=2&cell=A7", "other file row"),
+                cell(file, 10, "sheet=1&cell=A7", "other sheet row")));
+
+        assertThat(docs.subList(0, 2)).isEqualTo(material(List.of(value, nonstandard)));
+    }
+
+    @Test
+    void spreadsheetContextPreservesLongCellChunksAndOmitsAnOverlongRowLabel() {
+        UUID file = UUID.randomUUID();
+        var value = cell(file, 3, "sheet=1&cell=B7", "文".repeat(1400));
+        List<IndexDocument> before = material(List.of(value));
+        List<IndexDocument> after = material(List.of(value,
+                cell(file, 1, "sheet=1&cell=B1", "备注"),
+                cell(file, 2, "sheet=1&cell=A7", "超长标识".repeat(40))))
+                .stream().filter(doc -> "sheet=1&cell=B7".equals(doc.locator().get("unitRef"))).toList();
+
+        assertThat(after).extracting(IndexDocument::chunkKey).containsExactlyElementsOf(
+                before.stream().map(IndexDocument::chunkKey).toList());
+        assertThat(after).extracting(IndexDocument::locator).containsExactlyElementsOf(
+                before.stream().map(IndexDocument::locator).toList());
+        assertThat(after.getFirst()).isEqualTo(before.getFirst());
+        assertThat(after.getLast().body()).contains("Column header [sheet=1&cell=B1]: 备注")
+                .doesNotContain("Row label", "超长标识");
+        assertThat(after).allSatisfy(doc -> assertThat(doc.body().codePoints().count()).isLessThanOrEqualTo(1200));
+    }
+
+    private List<IndexDocument> material(List<MaterialPorts.Block> blocks) {
+        var source = new MaterialPorts.ActiveMaterial(subject, version, 1, 3, "set", "讲义");
+        return builder.material(attempt(PublicationPort.Kind.MATERIAL),
+                new MaterialPorts.FrozenMaterial(source, 1, "digest", blocks));
+    }
+
+    private static MaterialPorts.Block cell(UUID file, int ordinal, String unitRef, String text) {
+        return new MaterialPorts.Block(UUID.randomUUID(), file, ordinal, unitRef, text);
+    }
+
     private IndexAttempt attempt(PublicationPort.Kind kind) {
         return new IndexAttempt(kind, subject, version, 3, 1, "digest", null, 1L, "set", "RUNNING",
                 null, null, null, null, null, null, null, null, null);

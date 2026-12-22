@@ -42,6 +42,12 @@ public class MaterialObjectEntity {
     @Column(name = "stage_expires_at")
     private Instant stageExpiresAt;
 
+    @Column(name = "derived_put_pending")
+    private boolean derivedPutPending;
+
+    @Column(name = "delete_retry_at")
+    private Instant deleteRetryAt;
+
     protected MaterialObjectEntity() { }
 
     public MaterialObjectEntity(UUID id, String objectKey, String mediaType, Instant now) {
@@ -95,13 +101,36 @@ public class MaterialObjectEntity {
     }
 
     public boolean stagedFor(UUID extractionId, UUID epoch) {
-        return "STAGED".equals(objectStatus) && extractionId.equals(stagedExtractionId)
-                && epoch.equals(stagingEpoch);
+        return "STAGED".equals(objectStatus) && matchesStaging(extractionId, epoch);
+    }
+
+    public void startDerivedPut(UUID extractionId, UUID epoch) {
+        if (!stagedFor(extractionId, epoch) || derivedPutPending) {
+            throw new IllegalStateException("Derived image staging is not eligible for PUT.");
+        }
+        derivedPutPending = true;
+    }
+
+    public void finishDerivedPut(UUID extractionId, UUID epoch) {
+        if (!matchesStaging(extractionId, epoch) || !derivedPutPending) {
+            throw new IllegalStateException("Derived image staging changed during PUT.");
+        }
+        derivedPutPending = false;
+        deleteRetryAt = null;
+    }
+
+    private boolean matchesStaging(UUID extractionId, UUID epoch) {
+        return extractionId.equals(stagedExtractionId) && epoch.equals(stagingEpoch);
+    }
+
+    public boolean derivedPutPending() {
+        return derivedPutPending;
     }
 
     public boolean cleanupDue(Instant now) {
         return "CLEANUP_PENDING".equals(objectStatus) || "CLEANUP_CLAIMED".equals(objectStatus)
-                || ("STAGED".equals(objectStatus) && !stageExpiresAt.isAfter(now));
+                || ("STAGED".equals(objectStatus) && !stageExpiresAt.isAfter(now))
+                || ("DELETED".equals(objectStatus) && derivedPutPending && !deleteRetryAt.isAfter(now));
     }
 
     public void claimCleanup() {
@@ -124,5 +153,9 @@ public class MaterialObjectEntity {
 
     public void deleted() {
         objectStatus = "DELETED";
+    }
+
+    public void retryDeleteAt(Instant when) {
+        deleteRetryAt = when;
     }
 }

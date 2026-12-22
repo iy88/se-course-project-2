@@ -1,7 +1,11 @@
 package io.github.iy88.project2.qa.stream;
 
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationAvailability;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.qa.QaFailure;
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaViews;
 
 import jakarta.persistence.EntityManager;
 
@@ -23,10 +27,12 @@ import java.util.UUID;
 public final class JpaContentReader implements QaPorts.ContentReader {
     private final EntityManager em;
     private final JpaAnswerBasisRepository basis;
+    private final MaterialSourcePorts materials;
 
-    public JpaContentReader(EntityManager em, JpaAnswerBasisRepository basis) {
+    public JpaContentReader(EntityManager em, JpaAnswerBasisRepository basis, MaterialSourcePorts materials) {
         this.em = Objects.requireNonNull(em, "em is required");
         this.basis = Objects.requireNonNull(basis, "basis is required");
+        this.materials = Objects.requireNonNull(materials, "materials is required");
     }
 
     @Override
@@ -57,6 +63,36 @@ public final class JpaContentReader implements QaPorts.ContentReader {
     @Override
     public List<QaPorts.CitationRecord> sentSources(UUID answerVersionId) {
         return basis.sentSources(answerVersionId);
+    }
+
+    @Override
+    public List<QaViews.CitationView> sourceSummaries(List<UUID> answerVersionIds) {
+        Map<UUID, List<QaPorts.CitationRecord>> byAnswer = new LinkedHashMap<>();
+        Set<CitationSource> sources = new LinkedHashSet<>();
+        for (QaPorts.CitationRecord record : basis.sentSourcesForAnswers(answerVersionIds)) {
+            byAnswer.computeIfAbsent(record.answerVersionId(), ignored -> new ArrayList<>()).add(record);
+            sources.add(citationSource(record));
+        }
+        Map<CitationSource, CitationAvailability> availability = readAvailability(sources);
+        return answerVersionIds.stream().flatMap(id -> byAnswer.getOrDefault(id, List.of()).stream())
+                .map(record -> record.view(availability.getOrDefault(citationSource(record),
+                        CitationAvailability.UNKNOWN).name()))
+                .toList();
+    }
+
+    private Map<CitationSource, CitationAvailability> readAvailability(Set<CitationSource> sources) {
+        if (sources.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            return Map.copyOf(materials.citationAvailability(sources));
+        } catch (RuntimeException unavailable) {
+            return Map.of();
+        }
+    }
+
+    private static CitationSource citationSource(QaPorts.CitationRecord record) {
+        return new CitationSource(record.materialId(), record.materialVersionId(), record.materialFileId());
     }
 
     @Override

@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -108,6 +109,12 @@ public class CoursePortsAdapter extends CourseSupport
         List<DirectoryEntry> tags = repo.activeTags().stream()
                 .map(value -> new DirectoryEntry(value.id, value.name)).toList();
         return new ActiveProjection(active, sectionBindings, categories, tags);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> publiclyBoundMaterials(Collection<UUID> materialIds) {
+        return materialIds.isEmpty() ? Set.of() : Set.copyOf(repo.publiclyBoundMaterials(materialIds));
     }
 
     @Override

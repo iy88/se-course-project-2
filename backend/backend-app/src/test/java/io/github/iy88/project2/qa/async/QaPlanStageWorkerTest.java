@@ -20,6 +20,8 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelHit;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelResults;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Evidence;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.RankedChannel;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
@@ -66,6 +68,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.ToLongFunction;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -85,6 +88,7 @@ class QaPlanStageWorkerTest {
     private final QaPorts.QaReadPort reads = mock(QaPorts.QaReadPort.class);
     private final QaPorts.DependencyAccess dependencies = mock(QaPorts.DependencyAccess.class);
     private final QaModelCallGateway gateway = mock(QaModelCallGateway.class);
+    private final MaterialSourcePorts materials = mock(MaterialSourcePorts.class);
     private final StreamWriter streams = mock(StreamWriter.class);
     private final StreamBatchPolicy batchPolicy = new StreamBatchPolicy(1000, 10_000, 10);
     private final GenerationStreamPort stream = mock(GenerationStreamPort.class);
@@ -162,7 +166,7 @@ class QaPlanStageWorkerTest {
         };
         worker = new QaModelStageWorker(transactions, generations, contexts, stageStore, mutations, reads,
                 dependencies, search, pipeline, embedding, gateway, streams, batchPolicy, stream, outbox,
-                settings, CLOCK, 3, java.time.Duration.ofSeconds(1), basisReader);
+                settings, CLOCK, 3, java.time.Duration.ofSeconds(1), basisReader, materials);
         configureGateway();
     }
 
@@ -375,6 +379,10 @@ class QaPlanStageWorkerTest {
 
         QaGenerationModelStageEntity generateStage = activeStage();
         assertThat(generateStage.stage()).isEqualTo(GenerationStage.GENERATE);
+        when(materials.citationFileNames(any())).thenReturn(evidenceById.values().stream()
+                .collect(Collectors.toMap(evidence -> new CitationSource(evidence.materialId(),
+                        evidence.materialVersionId(), evidence.materialFileId()),
+                        evidence -> evidence.evidenceId() + ".pdf")));
         worker.processModel(generateStage.route(), modelTask(generateStage));
         assertThat(generateStage.taskState()).isEqualTo(TaskState.SUCCEEDED);
         verify(streams).sources(any(), org.mockito.ArgumentMatchers.argThat(event ->

@@ -2,6 +2,8 @@ package io.github.iy88.project2.qa.async;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
@@ -18,6 +20,7 @@ import io.github.iy88.project2.qa.generation.GenerationWorkContext;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import io.github.iy88.project2.qa.rag.HistoryVector;
 import io.github.iy88.project2.qa.rag.PathContextMeter;
+import io.github.iy88.project2.qa.rag.RagEvidence;
 import io.github.iy88.project2.qa.rag.RagException;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalContext;
@@ -29,10 +32,12 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 /** Runs one claimed model stage with current-round evidence revalidation before model outbound. */
 final class QaStageExecution {
@@ -49,11 +54,12 @@ final class QaStageExecution {
     private final GenerationStageResultCodec resultCodec = new GenerationStageResultCodec();
     private final QaPlanStage planStage;
     private final QaAnswerBasisReader basisReader;
+    private final MaterialSourcePorts materials;
 
     QaStageExecution(QaStageGuard guard, QaStageResults results, EvidenceSearchPort search,
             RagPipeline ragPipeline, QaQueryEmbedding queryEmbedding, QaModelCallGateway modelGateway,
             StreamWriter streams, StreamBatchPolicy batchPolicy, QaGenerationBridgeSettings settings,
-            Clock clock, QaAnswerBasisReader basisReader) {
+            Clock clock, QaAnswerBasisReader basisReader, MaterialSourcePorts materials) {
         this.guard = Objects.requireNonNull(guard);
         this.results = Objects.requireNonNull(results);
         this.search = Objects.requireNonNull(search);
@@ -65,6 +71,7 @@ final class QaStageExecution {
         this.settings = Objects.requireNonNull(settings);
         this.clock = Objects.requireNonNull(clock);
         this.basisReader = Objects.requireNonNull(basisReader);
+        this.materials = Objects.requireNonNull(materials);
         this.planStage = new QaPlanStage(guard, results, modelGateway, settings, clock, resultCodec);
     }
 
@@ -234,6 +241,7 @@ final class QaStageExecution {
         AtomicBoolean contentDeltaSeen = new AtomicBoolean();
         AtomicBoolean thinkingDeltaSeen = new AtomicBoolean();
         boolean publishSources = claim.committedBatchNo() == 0;
+        Map<CitationSource, String> fileNames = publishSources ? citationFileNames(outcome.evidence()) : Map.of();
         modelGateway.generate(context, outcome.messages(), outcome.contextUsage().usedInputTokens(),
                 deadline, () -> {
                     guard.checkDeadline(deadline);
@@ -245,7 +253,7 @@ final class QaStageExecution {
                         if (previous != null) {
                             publisher.notePreviousBasis(basisReader.readAnswerBasis(previous));
                         }
-                        publisher.publishSources(outcome.evidence());
+                        publisher.publishSources(outcome.evidence(), fileNames);
                     }
                 }, delta -> {
                     if (delta.kind().isContent()) {
@@ -263,6 +271,25 @@ final class QaStageExecution {
         String fingerprint = GenerationStageFingerprints.generate(claim.generationId(),
                 claim.stageRevision(), claim.executionEpoch(), publisher.committedBatchNo());
         return QaStageOutcome.succeeded(fingerprint, fingerprint, null);
+    }
+
+    private Map<CitationSource, String> citationFileNames(List<RagEvidence> evidence) {
+        if (evidence.isEmpty()) {
+            return Map.of();
+        }
+        Set<CitationSource> sources = evidence.stream()
+                .map(item -> new CitationSource(item.materialId(), item.materialVersionId(), item.materialFileId()))
+                .collect(Collectors.toUnmodifiableSet());
+        Map<CitationSource, String> names;
+        try {
+            names = Map.copyOf(materials.citationFileNames(sources));
+        } catch (RuntimeException unavailable) {
+            throw new GenerationWorkFailure("QA_DEPENDENCY_UNAVAILABLE", true, unavailable);
+        }
+        if (sources.stream().anyMatch(source -> names.getOrDefault(source, "").isBlank())) {
+            throw new GenerationWorkFailure("QA_DEPENDENCY_UNAVAILABLE", true);
+        }
+        return names;
     }
 
     /** Publishes aggregate reply channels only when streaming did not already deliver them. */

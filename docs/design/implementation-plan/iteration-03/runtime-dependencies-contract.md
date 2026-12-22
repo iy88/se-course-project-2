@@ -31,3 +31,9 @@ Embedding 沿现有 P:{embedding:<group>} 键与 #112 修复，同模型共享�
 ## 配置交接（新增键为设计候选，03 一次同步 dev/prod/example/校验）
 
 现有 EMBEDDING_*、APP_LLM_QUOTA_*、REDIS_NAMESPACE、MQ 配置继续。QA_GENERATION_DEADLINE_MS、QA_STREAM_BATCH_MAX_MS/BYTES/ITEMS、QA_STREAM_EVENT_RETENTION_SECONDS、QA_SSE_HEARTBEAT_SECONDS、QA_SSE_LEASE_SECONDS、QA_SSE_MAX_CONNECTIONS_PER_ACCOUNT、QA_SSE_MAX_CONNECTIONS_PER_SESSION（候选）、QA_SSE_RECONNECT_LIMIT_PER_ACCOUNT（候选）、QA_SSE_MAX_PENDING_BYTES、QA_SSE_CATCHUP_LIMIT、QA_ATTACHMENT_TTL_SECONDS、QA_ATTACHMENT_MAX_BYTES/COUNT、QA_MEDIA_MAX_BYTES/COUNT、LLM_MODEL_ID、LLM_CONTEXT_LIMIT_TOKENS、LLM_INPUT_LIMIT_TOKENS、LLM_MAX_OUTPUT_TOKENS、RERANK_MODEL_ID、MODEL_QUOTA_GROUP/REQUESTS_PER_MINUTE/TOKENS_PER_MINUTE/MAX_INFLIGHT、MODEL_CALL_TIMEOUT_MS、MODEL_MAX_ATTEMPTS；每种模型可独立配置且共享组一致。模型/限制/容量由最终真实环境与 Q-01 定标，必填生产项不以测试值替代；测试用可控时钟小限额。附件独立 bucket、endpoint、凭证复用现有 adapter 配置命名（核对现有实际 key 再登记，不硬造同义变量）。模型配置、网络 I/O 与业务事务隔离。指标低基数，只输出阶段/结果/耗时/水位/积压，不记录正文、思考、对象键、签名或凭据。**D6**：后续仅集成人可由程序受控加载 `backend/.env.dev` 做最小真实 OSS/百炼验证，隔离合成样例且只清理本次对象；不得把凭据交给代理、CI 或测试替身；本轮无真实外部调用。D7 A-32 选择基线/读视图不新增外部依赖。
+
+## 单机开发配置与复验
+
+`backend/.env.dev.example` 以 16 GiB、20 vCPU 的 Ubuntu 主机为起点。两个 API 进程、两个 Worker 进程和一个 Scheduler 的应用连接池上限合计为 62，另给维护命令、运维和 PostgreSQL 保留连接。单分片下每个 Worker 的每个问答生成阶段有两个消费者，每个消费者预取一条。模型调用仍受共享并发、每分钟请求数和 Token 预算约束。Embedding 同时在途上限为 16。资料提取保持每个 Worker 一条，避免大文档解析同时挤占堆内存。
+
+规划输入与输出上限分别为 4096 和 512 Token，规划时限 30 秒，单次模型调用时限 90 秒，生成总时限 180 秒。总时限还包括排队、检索和重排。Redis 连续性保护在新命名空间或状态丢失时会暂停发放许可，模型调用的保护期按 60 秒计数窗、1 秒发送窗和单次调用时限计算。复验应分开记录冷启动拒绝与正常问答。部署前用实际数据测量各进程 RSS、数据库连接等待、队列积压和模型限流，按供应商实际配额填写生产配置。

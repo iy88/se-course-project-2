@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.async;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.QaModelCalls;
@@ -45,6 +46,7 @@ public class QaStageConfiguration {
             ObjectProvider<QaGenerationModelStageRepository> stageStore,
             ObjectProvider<QaModelCalls> modelCalls, ObjectProvider<GenerationProvider> providers,
             ObjectProvider<EmbeddingService> embeddings, ObjectProvider<EvidenceSearchPort> search,
+            ObjectProvider<MaterialSourcePorts> materials,
             ObjectProvider<QaAnswerBasisReader> basisReaders, ObjectProvider<StreamWriter> streams,
             ObjectProvider<StreamBatchPolicy> batchPolicies,
             ObjectProvider<GenerationStreamPort> streamPorts, ObjectProvider<GenerationOutbox> outboxes,
@@ -69,6 +71,7 @@ public class QaStageConfiguration {
         GenerationProvider provider = required(providers, GenerationProvider.class, missing);
         EmbeddingService embedding = required(embeddings, EmbeddingService.class, missing);
         EvidenceSearchPort evidenceSearch = required(search, EvidenceSearchPort.class, missing);
+        MaterialSourcePorts materialSources = required(materials, MaterialSourcePorts.class, missing);
         QaAnswerBasisReader basisReader =
                 required(basisReaders, QaAnswerBasisReader.class, missing);
         StreamWriter streamWriter = required(streams, StreamWriter.class, missing);
@@ -88,7 +91,7 @@ public class QaStageConfiguration {
         return assemble(pipeline, readPort, dependencyAccess, mutationPort, repository,
                 contextRepository, stages, calls, provider, embedding, evidenceSearch, streamWriter,
                 batchPolicy, streamPort, outbox, gateway, clocks, transactionManager, environment,
-                basisReader);
+                basisReader, materialSources);
     }
 
     private static <T> T required(ObjectProvider<T> provider, Class<T> type, List<String> missing) {
@@ -107,14 +110,14 @@ public class QaStageConfiguration {
             StreamBatchPolicy batchPolicy, GenerationStreamPort streamPort, GenerationOutbox outbox,
             QaModelCallGateway gateway, ObjectProvider<Clock> clocks,
             PlatformTransactionManager transactionManager, Environment environment,
-            QaAnswerBasisReader basisReader) {
+            QaAnswerBasisReader basisReader, MaterialSourcePorts materials) {
         QaGenerationBridgeSettings settings = QaGenerationBridgeSettings.fromEnvironment(environment);
         TransactionRunner transactions = new SpringTransactionRunner(transactionManager);
         QaQueryEmbedding queryEmbedding = new EmbeddingServiceQueryEmbedding(embedding);
         return new QaModelStageWorker(transactions, repository, contextRepository, stages, mutationPort,
                 readPort, dependencyAccess, evidenceSearch, pipeline, queryEmbedding, gateway, streamWriter,
                 batchPolicy, streamPort, outbox, settings, clocks.getIfAvailable(() -> Clock.systemUTC()),
-                positiveInt(environment, "MODEL_MAX_ATTEMPTS", 1), Duration.ofSeconds(1), basisReader);
+                positiveInt(environment, "MODEL_MAX_ATTEMPTS", 1), Duration.ofSeconds(1), basisReader, materials);
     }
 
     private static int positiveInt(Environment environment, String key, int fallback) {

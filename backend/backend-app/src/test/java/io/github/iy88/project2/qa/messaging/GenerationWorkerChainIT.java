@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
@@ -56,7 +57,6 @@ import io.github.iy88.project2.qa.stream.InMemoryStreamWakeHub;
 import io.github.iy88.project2.qa.stream.SseFrame;
 import io.github.iy88.project2.qa.stream.SseSession;
 import io.github.iy88.project2.qa.stream.SseSubscriptionService;
-import io.github.iy88.project2.qa.stream.SseTransport;
 import io.github.iy88.project2.qa.stream.StreamEvent;
 import io.github.iy88.project2.qa.stream.StreamEvents;
 import io.github.iy88.project2.qa.stream.StreamItEntityManagers;
@@ -262,7 +262,7 @@ class GenerationWorkerChainIT {
         ApiInstance apiOne = liveApiContext(factory, redisUrl, namespace, fixture.actorId(),
                 fixture.sessionId(), fixture.answerId());
         try {
-            TestTransport transport = new TestTransport();
+            RecordingSseTransport transport = new RecordingSseTransport();
             try (SseSession first = apiOne.service().open(fixture.actorId(), fixture.actorId(),
                     fixture.sessionId(), transport, () -> true)) {
                 first.drain();
@@ -312,7 +312,7 @@ class GenerationWorkerChainIT {
         ApiInstance apiTwo = liveApiContext(factory, redisUrl, namespace, fixture.actorId(),
                 fixture.sessionId(), fixture.answerId());
         try {
-            TestTransport transport = new TestTransport();
+            RecordingSseTransport transport = new RecordingSseTransport();
             try (SseSession second = apiTwo.service().open(fixture.actorId(), fixture.actorId(),
                     fixture.sessionId(), transport, () -> true)) {
                 second.drain();
@@ -661,6 +661,7 @@ class GenerationWorkerChainIT {
         context.registerBean(EmbeddingService.class, fixture::embedding);
         context.register(io.github.iy88.project2.qa.projection.QaProjectionConfiguration.class);
         registerClass(context, "io.github.iy88.project2.runtime.RuntimeRoleConfiguration");
+        context.registerBean(MaterialSourcePorts.class, fixture::materialSources);
         context.register(QaGenerationConfiguration.class, QaStageConfiguration.class,
                 StreamConfiguration.class, GenerationMessagingConfiguration.class,
                 QaCallConfiguration.class);
@@ -776,6 +777,7 @@ class GenerationWorkerChainIT {
         context.registerBean(RedisClient.class, () -> client);
         context.registerBean(StatefulRedisConnection.class, () -> connection);
         registerClass(context, "io.github.iy88.project2.runtime.RuntimeRoleConfiguration");
+        context.registerBean(MaterialSourcePorts.class, () -> mock(MaterialSourcePorts.class));
         context.register(StreamConfiguration.class, QaStreamController.class);
         context.refresh();
         when(reads.authorizeSubscription(eq(actorId), eq(sessionId), any()))
@@ -973,30 +975,6 @@ class GenerationWorkerChainIT {
         public boolean recordFailure(UUID messageId, UUID recoveryEpoch, String errorCode,
                 Instant nextPublishAt) {
             return delegate.recordFailure(messageId, recoveryEpoch, errorCode, nextPublishAt);
-        }
-    }
-
-    private static final class TestTransport implements SseTransport {
-        private final List<SseFrame> frames =
-                java.util.Collections.synchronizedList(new ArrayList<>());
-
-        @Override
-        public void send(SseFrame frame) {
-            frames.add(frame);
-        }
-
-        @Override
-        public void complete() { }
-
-        @Override
-        public void completeWithError(Throwable failure) {
-            throw new AssertionError(failure);
-        }
-
-        List<SseFrame> frames() {
-            synchronized (frames) {
-                return List.copyOf(frames);
-            }
         }
     }
 

@@ -1,8 +1,11 @@
 package io.github.iy88.project2.contracts.course;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 public interface CoursePorts {
     record Subject(UUID accountId) { }
@@ -43,6 +46,15 @@ public interface CoursePorts {
     FrozenCourse frozenForIndex(PublicationPort.ExecutionKey execution);
 
     ActiveProjection activeProjection(List<UUID> courseIds, List<UUID> materialIds);
+
+    /** Material IDs bound to sections of current published course content. */
+    default Set<UUID> publiclyBoundMaterials(Collection<UUID> materialIds) {
+        if (materialIds.isEmpty()) {
+            return Set.of();
+        }
+        return activeProjection(List.of(), List.copyOf(materialIds)).sectionBindings().stream()
+                .map(Binding::materialId).filter(materialIds::contains).collect(Collectors.toUnmodifiableSet());
+    }
 
     BrowsePage browse(BrowseFilter filter);
 

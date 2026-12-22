@@ -3,6 +3,7 @@ package io.github.iy88.project2.stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.stream.AfterCommitStreamWake;
 import io.github.iy88.project2.qa.stream.InMemoryStreamWakeHub;
@@ -183,6 +184,7 @@ class ApiStreamWakeIT {
         context.registerBean(RedisClient.class, () -> redisClient);
         context.registerBean(StatefulRedisConnection.class, () -> redisClient.connect(),
                 definition -> definition.setDestroyMethodName("close"));
+        context.registerBean(MaterialSourcePorts.class, () -> mock(MaterialSourcePorts.class));
         context.register(StreamConfiguration.class);
         context.refresh();
         return context;

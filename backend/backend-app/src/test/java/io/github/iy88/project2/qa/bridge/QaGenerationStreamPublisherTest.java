@@ -3,6 +3,7 @@ package io.github.iy88.project2.qa.bridge;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
@@ -23,6 +24,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -47,8 +49,8 @@ class QaGenerationStreamPublisherTest {
         QaGenerationStreamPublisher publisher = publisher(writer,
                 new StreamBatchPolicy(1000, 10_000, 10));
 
-        publisher.publishSources(List.of(first, second));
-        publisher.publishSources(List.of(first));
+        publishSources(publisher, List.of(first, second));
+        publishSources(publisher, List.of(first));
 
         assertThat(writer.events).hasSize(1);
         Recorded sources = writer.events.getFirst();
@@ -59,6 +61,8 @@ class QaGenerationStreamPublisherTest {
         assertThat(sources.payload().sourceSummaries())
                 .extracting(QaViews.CitationView::citationId)
                 .containsExactly(citationId(first), citationId(second));
+        assertThat(sources.payload().sourceSummaries())
+                .extracting(QaViews.CitationView::fileNameSnapshot).containsExactly("讲义-1.pdf", "讲义-2.pdf");
         assertThat(sources.payload().sourceSummaries().get(0).ordinal()).isEqualTo(1);
         assertThat(sources.payload().sourceSummaries().get(1).locators())
                 .containsExactly(new QaViews.LocatorView("PAGE/p=3", null, null));
@@ -105,7 +109,7 @@ class QaGenerationStreamPublisherTest {
         RecordingWriter writer = new RecordingWriter();
         QaGenerationStreamPublisher publisher = publisher(writer,
                 new StreamBatchPolicy(1000, 10_000, 10));
-        publisher.publishSources(List.of());
+        publishSources(publisher, List.of());
         publisher.accept(GenerationProvider.GenerationDelta.thinking("先思考"));
         publisher.accept(GenerationProvider.GenerationDelta.content("再作答"));
         publisher.flush();
@@ -125,7 +129,7 @@ class QaGenerationStreamPublisherTest {
                 new QaPorts.Locator("p=1", 0, 2));
         QaGenerationStreamPublisher publisher = publisher(writer,
                 new StreamBatchPolicy(1000, 10_000, 10));
-        publisher.publishSources(List.of(evidence));
+        publishSources(publisher, List.of(evidence));
         publisher.accept(new GenerationProvider.GenerationDelta(
                 GenerationProvider.DeltaKind.THINKING, "R1"));
         String raw = String.join("\n",
@@ -154,7 +158,7 @@ class QaGenerationStreamPublisherTest {
         QaGenerationStreamPublisher publisher = new QaGenerationStreamPublisher(writer, GENERATION,
                 SESSION, ANSWER, ATTEMPT, 1L, 0L, NOW.plusSeconds(60),
                 new StreamBatchPolicy(1000, 100, 3), clock, List.of());
-        publisher.publishSources(List.of());
+        publishSources(publisher, List.of());
         publisher.accept(GenerationProvider.GenerationDelta.content("首段"));
         assertThat(writer.events).hasSize(2);
 
@@ -201,7 +205,7 @@ class QaGenerationStreamPublisherTest {
         RecordingWriter writer = new RecordingWriter();
         QaGenerationStreamPublisher publisher = publisher(writer,
                 new StreamBatchPolicy(1000, 10_000, 10));
-        publisher.publishSources(List.of());
+        publishSources(publisher, List.of());
         publisher.accept(GenerationProvider.GenerationDelta.content("已增量正文"));
         publisher.accept(new GenerationProvider.GenerationDelta(
                 GenerationProvider.DeltaKind.CONTENT, "已增量正文"));
@@ -217,7 +221,7 @@ class QaGenerationStreamPublisherTest {
         RecordingWriter writer = new RecordingWriter();
         QaGenerationStreamPublisher publisher = publisher(writer,
                 new StreamBatchPolicy(1000, 10_000, 10));
-        publisher.publishSources(List.of());
+        publishSources(publisher, List.of());
         publisher.flush();
         assertThat(writer.events).hasSize(1);
 
@@ -252,7 +256,7 @@ class QaGenerationStreamPublisherTest {
         RecordingWriter writer = new RecordingWriter();
         QaGenerationStreamPublisher publisher = publisher(writer, new StreamBatchPolicy(1000, 10_000, 5));
         publisher.notePreviousBasis(previous);
-        publisher.publishSources(current);
+        publishSources(publisher, current);
 
         StreamEvents.Sources sources = writer.events.get(0).payload();
         assertThat(sources.basisChanged()).isTrue();
@@ -273,7 +277,7 @@ class QaGenerationStreamPublisherTest {
         QaGenerationStreamPublisher same = new QaGenerationStreamPublisher(sameWriter, GENERATION, SESSION,
                 ANSWER, ATTEMPT, 1L, 0L, NOW.plusSeconds(60),
                 new StreamBatchPolicy(1000, 10_000, 5), CLOCK, currentPrevious);
-        same.publishSources(List.of(current.get(1), current.get(0), current.get(2)));
+        publishSources(same, List.of(current.get(1), current.get(0), current.get(2)));
         assertThat(sameWriter.events.get(0).payload().basisChanged()).isFalse();
         assertThat(sameWriter.events.get(0).payload().addedVersionIds()).isEmpty();
         assertThat(sameWriter.events.get(0).payload().removedVersionIds()).isEmpty();
@@ -284,7 +288,7 @@ class QaGenerationStreamPublisherTest {
 
         RecordingWriter emptyWriter = new RecordingWriter();
         QaGenerationStreamPublisher firstTurn = publisher(emptyWriter, new StreamBatchPolicy(1000, 10_000, 5));
-        firstTurn.publishSources(current);
+        publishSources(firstTurn, current);
         assertThat(emptyWriter.events.get(0).payload().basisChanged()).isTrue();
         assertThat(emptyWriter.events.get(0).payload().addedVersionIds())
                 .containsExactly(versionA, versionB2, versionD);
@@ -292,7 +296,7 @@ class QaGenerationStreamPublisherTest {
         QaGenerationStreamPublisher removed = new QaGenerationStreamPublisher(removedWriter, GENERATION,
                 SESSION, ANSWER, ATTEMPT, 1L, 0L, NOW.plusSeconds(60),
                 new StreamBatchPolicy(1000, 10_000, 5), CLOCK, previous);
-        removed.publishSources(List.of());
+        publishSources(removed, List.of());
         assertThat(removedWriter.events.get(0).payload().basisChanged()).isTrue();
         assertThat(removedWriter.events.get(0).payload().removedVersionIds())
                 .containsExactly(versionA, versionB1, versionC);
@@ -300,7 +304,7 @@ class QaGenerationStreamPublisherTest {
         QaGenerationStreamPublisher emptyBoth = new QaGenerationStreamPublisher(emptyBothWriter,
                 GENERATION, SESSION, ANSWER, ATTEMPT, 1L, 0L, NOW.plusSeconds(60),
                 new StreamBatchPolicy(1000, 10_000, 5), CLOCK, List.of());
-        emptyBoth.publishSources(List.of());
+        publishSources(emptyBoth, List.of());
         assertThat(emptyBothWriter.events.get(0).payload().basisChanged()).isFalse();
     }
 
@@ -314,7 +318,7 @@ class QaGenerationStreamPublisherTest {
         QaGenerationStreamPublisher first = publisher(firstWriter, policy);
         QaGenerationStreamPublisher second = publisher(secondWriter, policy);
         for (QaGenerationStreamPublisher publisher : List.of(first, second)) {
-            publisher.publishSources(List.of(evidence));
+            publishSources(publisher, List.of(evidence));
             publisher.accept(GenerationProvider.GenerationDelta.content("段落。\n[cite:1]"));
             publisher.flush();
         }
@@ -337,7 +341,7 @@ class QaGenerationStreamPublisherTest {
         QaGenerationStreamPublisher resumed = new QaGenerationStreamPublisher(writer, GENERATION,
                 SESSION, ANSWER, ATTEMPT, 1L, 2L, NOW.plusSeconds(60),
                 new StreamBatchPolicy(1000, 10_000, 10), CLOCK, List.of());
-        var duplicate = resumed.publishSources(List.of());
+        var duplicate = publishSources(resumed, List.of());
         assertThat(duplicate.duplicate()).isTrue();
         assertThat(writer.events).isEmpty();
 
@@ -375,7 +379,7 @@ class QaGenerationStreamPublisherTest {
         QaGenerationStreamPublisher publisher = new QaGenerationStreamPublisher(legacy, GENERATION, SESSION,
                 ANSWER, ATTEMPT, 1L, 0L, NOW.plusSeconds(60),
                 new StreamBatchPolicy(1000, 10_000, 10), CLOCK, List.of());
-        publisher.publishSources(List.of(evidence));
+        publishSources(publisher, List.of(evidence));
         publisher.accept(GenerationProvider.GenerationDelta.content("文本。\n[cite:1]"));
         publisher.flush();
         assertThat(deltas).singleElement().satisfies(delta -> {
@@ -403,6 +407,14 @@ class QaGenerationStreamPublisherTest {
         assertThat(QaGenerationStreamPublisher.previousCompleteAnswerVersion(followUp))
                 .isEqualTo(answerOne);
         assertThat(QaGenerationStreamPublisher.previousCompleteAnswerVersion(null)).isNull();
+    }
+
+    private static StreamWriter.WriteResult publishSources(QaGenerationStreamPublisher publisher,
+            List<RagEvidence> evidence) {
+        Map<CitationSource, String> names = evidence.stream().collect(Collectors.toMap(
+                item -> new CitationSource(item.materialId(), item.materialVersionId(), item.materialFileId()),
+                item -> "讲义-" + item.rank() + ".pdf"));
+        return publisher.publishSources(evidence, names);
     }
 
     private static QaGenerationStreamPublisher publisher(RecordingWriter writer, StreamBatchPolicy policy) {

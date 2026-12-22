@@ -3,13 +3,19 @@ package io.github.iy88.project2.contracts.course;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 /** Read and open contracts for exact material versions used by QA citations and evidence. */
 public interface MaterialSourcePorts {
     record Openable(boolean openable, String reasonCode) { }
+
+    record CitationSource(UUID materialId, UUID versionId, UUID fileId) { }
+
+    enum CitationAvailability { AVAILABLE, UNAVAILABLE, UNKNOWN }
 
     record VersionSnapshot(UUID materialId, UUID materialVersionId, UUID fileId, String fileName,
             String mediaType, UUID objectId, String materialName, String versionNote, Instant effectiveAt,
@@ -59,6 +65,12 @@ public interface MaterialSourcePorts {
     Optional<VersionSnapshot> findVersionSnapshot(UUID materialVersionId);
 
     Openable isOpenable(UUID materialVersionId);
+
+    /** Projects current exact-file availability without signing a URL or recording a visit. */
+    Map<CitationSource, CitationAvailability> citationAvailability(Collection<CitationSource> sources);
+
+    /** Returns the stored names of the requested exact, currently available citation files. */
+    Map<CitationSource, String> citationFileNames(Collection<CitationSource> sources);
 
     List<EvidenceImage> evidenceImages(UUID materialVersionId, UUID materialFileId, String unitRef);
 

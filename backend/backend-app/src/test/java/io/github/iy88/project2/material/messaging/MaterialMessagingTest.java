@@ -109,7 +109,7 @@ class MaterialMessagingTest {
     void cleanupDeletesTheStoredObjectOnlyAfterClaimingIt() throws Exception {
         UUID objectId = UUID.randomUUID();
         String objectKey = "project2/dev/material/original/object";
-        var deletion = new MaterialCleanups.Deletion(objectId, objectKey, false);
+        var deletion = new MaterialCleanups.Deletion(objectId, objectKey, false, false);
         when(cleanups.claim(objectId, objectKey, NOW)).thenReturn(Optional.of(deletion));
         MessageEnvelope envelope = new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK, "1",
                 MaterialTasks.PRODUCER, MaterialTasks.CLEANUP_TYPE, objectId, 1, objectId,
@@ -120,7 +120,7 @@ class MaterialMessagingTest {
 
         assertEquals(DeliveryDisposition.PROCESSED, disposition);
         verify(cleanups).delete(deletion);
-        verify(cleanups).markDeleted(objectId);
+        verify(cleanups).markDeleted(deletion, NOW);
     }
 
     @Test

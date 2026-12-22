@@ -3,7 +3,9 @@ package io.github.iy88.project2.qa.stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.Mockito.mock;
 
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
@@ -56,7 +58,8 @@ class StreamPersistenceIT {
         sessionFactory = config.buildSessionFactory();
         entityManager = SharedEntityManagerCreator.createSharedEntityManager(sessionFactory);
         repository = new StreamRepository(entityManager);
-        contentReader = new JpaContentReader(entityManager, new JpaAnswerBasisRepository(entityManager, CODEC));
+        contentReader = new JpaContentReader(entityManager, new JpaAnswerBasisRepository(entityManager, CODEC),
+                mock(MaterialSourcePorts.class));
         outputStore = new JpaOutputMessageStore(entityManager);
         transactions = new TransactionTemplate(new JpaTransactionManager(sessionFactory));
     }
@@ -177,6 +180,8 @@ class StreamPersistenceIT {
                 contentReader.citation(citationThree));
         assertThat(sentSources).extracting(QaPorts.CitationRecord::citationId)
                 .containsExactly(citationOne, citationThree);
+        assertThat(sentSources).extracting(QaPorts.CitationRecord::fileNameSnapshot)
+                .containsExactly("a.pdf", "a.pdf");
         assertThat(legalCitations).extracting(QaPorts.CitationRecord::citationId)
                 .containsExactly(citationThree);
         assertThat(uncitedCitation).isEmpty();

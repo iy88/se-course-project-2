@@ -295,13 +295,14 @@ class MaterialRepositoryTest {
         assertEquals(List.of(object), objects.cleanupPending(NOW, 3));
         MaterialCleanups cleanups = new MaterialCleanups(objects, new MaterialExtractionRepository(em), storage);
         when(em.find(MaterialObjectEntity.class, id, LockModeType.PESSIMISTIC_WRITE)).thenReturn(object);
-        cleanups.delete(cleanups.claim(id, "key", NOW).orElseThrow());
+        var deletion = cleanups.claim(id, "key", NOW).orElseThrow();
+        cleanups.delete(deletion);
         verify(storage).delete("key");
-        assertTrue(cleanups.markDeleted(id));
+        assertTrue(cleanups.markDeleted(deletion, NOW));
         assertEquals("DELETED", object.objectStatus());
-        assertFalse(cleanups.markDeleted(UUID.randomUUID()));
+        assertFalse(cleanups.markDeleted(new MaterialCleanups.Deletion(UUID.randomUUID(), "key", false, false), NOW));
         object.deleted();
-        assertFalse(cleanups.markDeleted(id));
+        assertFalse(cleanups.markDeleted(deletion, NOW));
 
         MaterialChangeLogRepository changes = new MaterialChangeLogRepository(em);
         MaterialChangeLogEntity log = new MaterialChangeLogEntity(UUID.randomUUID(), id,

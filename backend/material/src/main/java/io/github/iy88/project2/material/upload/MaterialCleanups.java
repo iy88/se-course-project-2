@@ -3,6 +3,7 @@ package io.github.iy88.project2.material.upload;
 import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class MaterialCleanups {
+    private static final Duration UNCERTAIN_PUT_RECHECK = Duration.ofMinutes(5);
+
     private final MaterialObjectRepository objects;
     private final MaterialExtractionRepository extractions;
     private final MaterialObjectStorage storage;
@@ -37,7 +40,7 @@ public class MaterialCleanups {
         // writer lock has been released. SKIP LOCKED prevents lock inversion with publication.
         UUID writer = object.stagedExtractionId();
         boolean waitingForWriter = writer != null && !extractions.tryLockWriter(writer);
-        return Optional.of(new Deletion(objectId, objectKey, waitingForWriter));
+        return Optional.of(new Deletion(objectId, objectKey, waitingForWriter, object.derivedPutPending()));
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -49,14 +52,19 @@ public class MaterialCleanups {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean markDeleted(UUID objectId) {
-        MaterialObjectEntity object = objects.find(objectId, true).orElse(null);
-        if (object == null || !"CLEANUP_CLAIMED".equals(object.objectStatus())) {
+    public boolean markDeleted(Deletion deletion, Instant now) {
+        MaterialObjectEntity object = objects.find(deletion.objectId(), true).orElse(null);
+        if (object == null || deletion.waitingForWriter() || !"CLEANUP_CLAIMED".equals(object.objectStatus())
+                || object.derivedPutPending() != deletion.derivedPutPending()) {
             return false;
         }
         object.deleted();
+        if (deletion.derivedPutPending()) {
+            // Losing the writer lock does not cancel an in-flight request at object storage.
+            object.retryDeleteAt(now.plus(UNCERTAIN_PUT_RECHECK));
+        }
         return true;
     }
 
-    public record Deletion(UUID objectId, String objectKey, boolean waitingForWriter) { }
+    public record Deletion(UUID objectId, String objectKey, boolean waitingForWriter, boolean derivedPutPending) { }
 }

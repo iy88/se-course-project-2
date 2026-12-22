@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.async;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
@@ -49,7 +50,7 @@ public final class QaModelStageWorker implements ModelStageHandler {
             RagPipeline ragPipeline, QaQueryEmbedding queryEmbedding, QaModelCallGateway modelGateway,
             StreamWriter streams, StreamBatchPolicy batchPolicy, GenerationStreamPort stream,
             GenerationOutbox outbox, QaGenerationBridgeSettings settings, Clock clock,
-            int maxAttempts, Duration retryDelay, QaAnswerBasisReader basisReader) {
+            int maxAttempts, Duration retryDelay, QaAnswerBasisReader basisReader, MaterialSourcePorts materials) {
         Objects.requireNonNull(search);
         Objects.requireNonNull(ragPipeline);
         Objects.requireNonNull(queryEmbedding);
@@ -63,7 +64,7 @@ public final class QaModelStageWorker implements ModelStageHandler {
         QaStageGuard guard = new QaStageGuard(transactions, generations, stageStore, mutations, reads,
                 dependencies, ragPipeline, clock);
         this.execution = new QaStageExecution(guard, new QaStageResults(stageStore), search, ragPipeline,
-                queryEmbedding, modelGateway, streams, batchPolicy, settings, clock, basisReader);
+                queryEmbedding, modelGateway, streams, batchPolicy, settings, clock, basisReader, materials);
     }
 
     @Override

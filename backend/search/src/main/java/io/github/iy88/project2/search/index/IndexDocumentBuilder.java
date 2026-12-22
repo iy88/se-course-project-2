@@ -18,7 +18,7 @@ public final class IndexDocumentBuilder {
      * Version of the text cleaning and chunking rules. Raise it when they change: scopes projected by other
      * rules are then rebuilt from their frozen input instead of being served or copied into a new generation.
      */
-    static final String RULES_VERSION = "text1";
+    static final String RULES_VERSION = "text2";
 
     private final SearchChunker chunker = new SearchChunker();
 
@@ -71,13 +71,14 @@ public final class IndexDocumentBuilder {
                 || !Objects.equals(source.fileSetFingerprint(), attempt.fileSetFingerprint())) {
             throw new InputChanged();
         }
+        var spreadsheet = new SpreadsheetCellContext(frozen.blocks());
         List<IndexDocument> documents = new ArrayList<>();
         for (MaterialPorts.Block block : frozen.blocks()) {
             String stable = "material:" + source.materialId() + ":" + block.blockId();
             String title = block.unitRef() == null || block.unitRef().isBlank()
                     ? source.name() : block.unitRef() + " " + source.name();
             // Extracted material text is plain text; nothing in it is Markdown syntax.
-            List<SearchChunk> chunks = chunker.chunks(stable, title, SourceText.PLAIN_TEXT,
+            List<SearchChunk> chunks = chunker.chunks(stable, title, spreadsheet.forBlock(block), SourceText.PLAIN_TEXT,
                     block.text() == null ? "" : block.text(), SearchChunker.DEFAULT_MAX_CODE_POINTS);
             for (SearchChunk chunk : chunks) {
                 documents.add(new IndexDocument(chunk.chunkKey(), "MATERIAL", null, null, null,

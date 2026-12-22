@@ -60,7 +60,6 @@ class QaSnapshotAssembler {
                 generationOptionsReader.readByAnswers(path.answerIds()));
         List<QaViews.MessageView> messages = new ArrayList<>();
         List<QaPorts.MessageRef> meterPath = new ArrayList<>();
-        List<QaViews.CitationView> sourceSummaries = new ArrayList<>();
         for (QaPathEntry entry : path.entries()) {
             QaQuestionVersionEntity question = entry.question();
             QaAnswerVersionEntity answer = entry.answer();
@@ -80,9 +79,8 @@ class QaSnapshotAssembler {
             if ("COMPLETED".equals(answer.state)) {
                 meterPath.add(QaPorts.MessageRef.assistant(answer.id));
             }
-            requireProjection(contentReader.sentSources(answer.id)).stream()
-                    .map(QaPorts.CitationRecord::view).forEach(sourceSummaries::add);
         }
+        List<QaViews.CitationView> sourceSummaries = requireProjection(contentReader.sourceSummaries(path.answerIds()));
         List<QaViews.SiblingNavigation> siblings = siblings(session.id, path.entries());
         QaViews.ContextUsage contextUsage = requireProjection(
                 contextMeter.measure(session.id, meterPath, null, List.of()));

@@ -148,6 +148,7 @@ class MaterialExtractionsEpochTest {
         verify(blockImages, never()).persist(any());
         assertThat(storedObjects.values()).hasSize(2).allSatisfy(object ->
                 assertThat(object.objectStatus()).isEqualTo("STAGED"));
+        assertThat(storedObjects.values().stream().filter(MaterialObjectEntity::derivedPutPending)).hasSize(1);
         verify(tasks, times(2)).cleanup(any(), anyString(), any(Instant.class));
         verify(storage, times(2)).delete(anyString());
     }

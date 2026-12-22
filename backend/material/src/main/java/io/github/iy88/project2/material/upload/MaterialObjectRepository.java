@@ -32,7 +32,9 @@ public class MaterialObjectRepository {
                 FROM MaterialObjectEntity o
                 WHERE o.objectStatus IN ('CLEANUP_PENDING', 'CLEANUP_CLAIMED')
                     OR (o.objectStatus = 'STAGED' AND o.stageExpiresAt <= :now)
-                ORDER BY o.createdAt, o.id
+                    OR (o.objectStatus = 'DELETED' AND o.derivedPutPending = true AND o.deleteRetryAt <= :now)
+                ORDER BY CASE o.objectStatus WHEN 'STAGED' THEN o.stageExpiresAt
+                    WHEN 'DELETED' THEN o.deleteRetryAt ELSE o.createdAt END, o.id
                 """, MaterialObjectEntity.class)
                 .setParameter("now", now)
                 .setMaxResults(limit)

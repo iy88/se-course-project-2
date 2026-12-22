@@ -12,6 +12,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Channel;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelHit;
@@ -22,6 +24,7 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.bridge.EmbeddingServiceQueryEmbedding;
 import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.bridge.QaModelCallGateway;
@@ -47,6 +50,7 @@ import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalOptions;
 import io.github.iy88.project2.qa.rag.Utf8UpperBoundTokenCounter;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
+import io.github.iy88.project2.qa.stream.StreamEvents;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingUnavailable;
@@ -54,6 +58,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +67,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.function.ToLongFunction;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -79,6 +85,7 @@ public class QaModelStageWorkerTest {
     private final QaPorts.QaMutationPort mutations = mock(QaPorts.QaMutationPort.class);
     private final QaPorts.QaReadPort reads = mock(QaPorts.QaReadPort.class);
     private final QaPorts.DependencyAccess dependencies = mock(QaPorts.DependencyAccess.class);
+    private final MaterialSourcePorts materials = mock(MaterialSourcePorts.class);
     private final EvidenceSearchPort search = mock(EvidenceSearchPort.class);
     private final QaMediaPort media = mock(QaMediaPort.class);
     private final QaModelCallGateway gateway = mock(QaModelCallGateway.class);
@@ -214,9 +221,14 @@ public class QaModelStageWorkerTest {
                 limits, RagPipeline.Budget.defaults(), "price", 100L,
                 new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
         ragPipeline = new RagPipeline(search, media, new Utf8UpperBoundTokenCounter(100L));
+        when(materials.citationFileNames(any())).thenAnswer(invocation -> {
+            Collection<CitationSource> sources = invocation.getArgument(0);
+            return sources.stream().collect(Collectors.toMap(source -> source,
+                    source -> source.fileId() + ".pdf"));
+        });
         worker = new QaModelStageWorker(transactions, generations, contexts, stageStore, mutations, reads,
                 dependencies, search, ragPipeline, embedding, gateway, streams, batchPolicy, stream, outbox,
-                settings, CLOCK, 3, Duration.ofSeconds(1), ignored -> List.of());
+                settings, CLOCK, 3, Duration.ofSeconds(1), ignored -> List.of(), materials);
     }
 
     @Test
@@ -247,7 +259,7 @@ public class QaModelStageWorkerTest {
         worker = new QaModelStageWorker(transactions, generations, contexts, stageStore, mutations, reads,
                 dependencies, search, ragPipeline, new EmbeddingServiceQueryEmbedding(embeddings), gateway,
                 streams, batchPolicy, stream, outbox, settings, CLOCK, 3, Duration.ofSeconds(1),
-                ignored -> List.of());
+                ignored -> List.of(), materials);
 
         worker.processModel(QaGenerationTopology.MODEL_QUERY_EMBEDDING, modelTask(stage));
 
@@ -386,6 +398,25 @@ public class QaModelStageWorkerTest {
                 .doesNotContain("New index candidate text.");
         assertThat(context.images()).hasSize(1);
         verify(media).readForEvidence(any(), any(), any());
+        verify(materials).citationFileNames(Set.of(
+                new CitationSource(evidenceOne.materialId(), evidenceOne.materialVersionId(), evidenceOne.materialFileId()),
+                new CitationSource(evidenceTwo.materialId(), evidenceTwo.materialVersionId(), evidenceTwo.materialFileId())));
+        var sources = ArgumentCaptor.forClass(StreamEvents.Sources.class);
+        verify(streams).sources(any(), sources.capture());
+        assertThat(sources.getValue().sourceSummaries()).extracting(QaViews.CitationView::fileNameSnapshot)
+                .containsExactlyInAnyOrder(evidenceOne.materialFileId() + ".pdf", evidenceTwo.materialFileId() + ".pdf");
+    }
+
+    @Test
+    void missingExactFileNamePreventsGenerationAndPublishingSources() {
+        org.mockito.Mockito.doReturn(Map.of()).when(materials).citationFileNames(any());
+        QaGenerationModelStageEntity generateStage = advanceToGenerateStage();
+        worker.processModel(generateStage.route(), modelTask(generateStage));
+
+        assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
+        assertThat(generateStage.failureCode()).isEqualTo("QA_DEPENDENCY_UNAVAILABLE");
+        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
+        verify(streams, never()).sources(any(), any());
     }
 
     @Test
@@ -462,7 +493,7 @@ public class QaModelStageWorkerTest {
     public QaModelStageWorker workerFor(GenerationOutbox actualOutbox, TransactionRunner actualTransactions) {
         return new QaModelStageWorker(actualTransactions, generations, contexts, stageStore, mutations, reads,
                 dependencies, search, ragPipeline, embedding, gateway, streams, batchPolicy, stream,
-                actualOutbox, settings, CLOCK, 3, Duration.ofSeconds(1), ignored -> List.of());
+                actualOutbox, settings, CLOCK, 3, Duration.ofSeconds(1), ignored -> List.of(), materials);
     }
 
     public QaGenerationEntity generation() {
@@ -502,7 +533,7 @@ public class QaModelStageWorkerTest {
                 new RagPipeline(actualSearch, media, new Utf8UpperBoundTokenCounter(100L));
         return new QaModelStageWorker(transactions, generations, contexts, stageStore, mutations, reads,
                 dependencies, actualSearch, actualPipeline, embedding, gateway, streams, batchPolicy,
-                stream, outbox, settings, CLOCK, 3, Duration.ofSeconds(1), ignored -> List.of());
+                stream, outbox, settings, CLOCK, 3, Duration.ofSeconds(1), ignored -> List.of(), materials);
     }
 
     public static Instant fixtureNow() {

@@ -118,7 +118,7 @@ public final class MaterialMessaging implements QueueSubscriptionSource, AutoClo
         } catch (IOException failure) {
             throw new IllegalStateException("Material object cleanup will retry", failure);
         }
-        cleanups.markDeleted(deletion.objectId());
+        cleanups.markDeleted(deletion, clock.instant());
     }
 
     private MessageEnvelope decode(ReceivedMessage message) {

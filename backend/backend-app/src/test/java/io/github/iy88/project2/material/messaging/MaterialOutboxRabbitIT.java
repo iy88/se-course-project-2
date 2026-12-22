@@ -171,7 +171,7 @@ class MaterialOutboxRabbitIT {
         UUID cleanup = UUID.randomUUID();
         UUID material = UUID.randomUUID();
         UUID version = extract;
-        var deletion = new MaterialCleanups.Deletion(cleanup, "test/object", false);
+        var deletion = new MaterialCleanups.Deletion(cleanup, "test/object", false, false);
         when(cleanups.claim(eq(cleanup), eq("test/object"), any(Instant.class)))
                 .thenReturn(Optional.of(deletion));
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material, version, 2,
@@ -232,7 +232,7 @@ class MaterialOutboxRabbitIT {
         assertEquals(2, traffic.acknowledgements(), "expected two material task acknowledgements");
         verify(extractions).run(eq(extract), eq(0), any(Instant.class));
         verify(cleanups).delete(deletion);
-        verify(cleanups).markDeleted(cleanup);
+        verify(cleanups).markDeleted(eq(deletion), any(Instant.class));
     }
 
     private static int completedReceipts(JdbcTemplate jdbc, UUID taskId, String consumerName, String scopeKey) {
