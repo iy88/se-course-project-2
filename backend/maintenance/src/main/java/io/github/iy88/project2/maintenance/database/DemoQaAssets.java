@@ -3,18 +3,24 @@ package io.github.iy88.project2.maintenance.database;
 import io.github.iy88.project2.material.extraction.DefaultMaterialTextExtractor;
 import io.github.iy88.project2.material.extraction.MaterialExtractionLimits;
 import io.github.iy88.project2.material.extraction.MaterialTextExtractor;
+import io.github.iy88.project2.qa.stream.QaCitationMarkdownParser;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 import io.github.iy88.project2.maintenance.database.DemoQaSeed.ExtractedUnit;
+import tools.jackson.databind.json.JsonMapper;
 
 final class DemoQaAssets {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
     private DemoQaAssets() { }
 
     static final MaterialExtractionLimits EXTRACTION_LIMITS =
@@ -81,6 +87,58 @@ final class DemoQaAssets {
                 throw new IOException("Missing packaged demo QA asset: " + fileName);
             }
             return stream.readAllBytes();
+        }
+    }
+
+    static Responses readResponses() throws IOException {
+        byte[] bytes = readAsset("responses.json");
+        try {
+            Responses responses = JSON.readValue(bytes, Responses.class);
+            for (Response response : List.of(responses.section(), responses.guide(), responses.regen(),
+                    responses.edit(), responses.field5(), responses.field0(), responses.archived())) {
+                validateResponse(response);
+            }
+            List<String> sectionFiles = responses.section().sources().stream().map(Source::file).toList();
+            if (sectionFiles.size() < 2 || !sectionFiles.subList(0, 2).equals(List.of("guide.pdf", "curve.png"))
+                    || responses.field5().sources().stream().noneMatch(source -> "guide.pdf".equals(source.file()))) {
+                throw new IllegalArgumentException("Missing sources for seeded QA feedback");
+            }
+            if (!responses.guide().question().equals(responses.regen().question())) {
+                throw new IllegalArgumentException("The regenerated answer must share its original question");
+            }
+            return responses;
+        } catch (RuntimeException failure) {
+            throw new IOException("Invalid packaged demo QA responses", failure);
+        }
+    }
+
+    private static void validateResponse(Response response) {
+        if (response.question() == null || response.question().isBlank() || response.answer() == null
+                || response.answer().isBlank() || response.sources() == null) {
+            throw new IllegalArgumentException("Missing question, answer, or sources in a demo QA response");
+        }
+        var markers = new HashSet<String>();
+        var parser = new QaCitationMarkdownParser((paragraph, tokens) -> markers.addAll(tokens));
+        parser.accept(response.answer());
+        parser.flush();
+        if (markers.size() != response.sources().size()
+                || !IntStream.rangeClosed(1, response.sources().size()).mapToObj(Integer::toString)
+                        .allMatch(markers::contains)) {
+            throw new IllegalArgumentException("Demo QA response citation markers do not match the sources array");
+        }
+    }
+
+    record Responses(Response section, Response guide, Response regen, Response edit, Response field5,
+            Response field0, Response archived) { }
+
+    record Response(String question, String answer, List<Source> sources) { }
+
+    record Source(String file, String unitRef, Integer start, Integer end) {
+        Source {
+            if (file == null || file.isBlank() || unitRef == null || unitRef.isBlank()
+                    || (start == null) != (end == null) || start != null && (start < 0 || end <= start)) {
+                throw new IllegalArgumentException("Invalid demo QA citation source");
+            }
         }
     }
 

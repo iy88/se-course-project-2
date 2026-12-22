@@ -48,16 +48,19 @@ final class DemoQuotaSeed {
             weeklyLimit = new BigDecimal("150.000000000000");
             fiveHourLimit = new BigDecimal("30.000000000000");
         }
-        BigDecimal weeklySettled = usedFraction(weeklyLimit, weeklyFraction);
+        BigDecimal weeklyTarget = usedFraction(weeklyLimit, weeklyFraction);
         BigDecimal fiveHourSettled = usedFraction(fiveHourLimit, fiveHourFraction);
         if (policies.isEmpty() && "student".equals(accountKey)) {
-            weeklySettled = new BigDecimal("0.000001000000");
-            fiveHourSettled = weeklySettled;
+            weeklyTarget = new BigDecimal("0.000001000000");
+            fiveHourSettled = weeklyTarget;
+        } else if (!"field5".equals(accountKey)) {
+            fiveHourSettled = fiveHourSettled.min(weeklyTarget);
         }
-        Instant base = ctx.now.truncatedTo(ChronoUnit.SECONDS).minus(Duration.ofMinutes(1));
-        Instant weekStart = base;
+        // The short window's entire usage also belongs to the current seven-day window.
+        BigDecimal weeklySettled = weeklyTarget.max(fiveHourSettled);
+        Instant shortStart = ctx.now.truncatedTo(ChronoUnit.SECONDS).minus(Duration.ofMinutes(1));
+        Instant weekStart = shortStart.minus(Duration.ofHours(6));
         Instant weekEnd = weekStart.plus(Duration.ofHours(168));
-        Instant shortStart = base;
         Instant shortEnd = shortStart.plus(Duration.ofHours(5));
         UUID weekWindow = ctx.id("qa-quota-window:" + accountKey + ":seven-day");
         UUID shortWindow = ctx.id("qa-quota-window:" + accountKey + ":five-hour");
@@ -68,9 +71,9 @@ final class DemoQuotaSeed {
         ctx.insert("""
                 INSERT INTO public.account_llm_quota_state (
                     account_id, policy_revision, global_reset_epoch, account_reset_epoch,
-                    seven_day_window_id, five_hour_window_id, last_used_at, row_version
-                ) VALUES (?, ?, ?, 1, ?, ?, ?, 1)
-                """, accountId, revision, globalEpoch, weekWindow, shortWindow, DemoContext.ts(ctx.now));
+                    seven_day_window_id, five_hour_window_id, row_version
+                ) VALUES (?, ?, ?, 1, ?, ?, 1)
+                """, accountId, revision, globalEpoch, weekWindow, shortWindow);
     }
 
     private static void ensureQuotaPolicy(DemoContext ctx) {

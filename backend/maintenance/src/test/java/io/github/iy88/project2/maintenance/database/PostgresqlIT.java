@@ -361,8 +361,8 @@ class PostgresqlIT {
     }
 
     private void assertCitationsAndAttachments(JdbcTemplate jdbc, UUID student) {
-        assertEquals(7, jdbc.queryForObject("SELECT count(*) FROM public.qa_citation", Integer.class));
-        assertEquals(7, jdbc.queryForObject("""
+        assertEquals(8, jdbc.queryForObject("SELECT count(*) FROM public.qa_citation", Integer.class));
+        assertEquals(8, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_citation citation
                 JOIN public.material_file file ON file.id = citation.material_file_id
                 JOIN public.material_version version ON version.id = citation.material_version_id
@@ -512,21 +512,29 @@ class PostgresqlIT {
     }
 
     private static void assertDemoQuotaStates(JdbcTemplate jdbc) {
-        assertEquals(List.of("field0@example.test", "field5@example.test"), jdbc.queryForList("""
+        assertEquals(List.of("field0@example.test", "field5@example.test", "student@example.test"), jdbc.queryForList("""
                 SELECT account.email_normalized
                 FROM public.account account
                 JOIN public.account_llm_quota_state state ON state.account_id = account.id
+                JOIN public.account_llm_quota_consumption consumption ON consumption.id = account.id
                 JOIN public.account_llm_quota_window weekly ON weekly.window_id = state.seven_day_window_id
                 JOIN public.account_llm_quota_window short_window ON short_window.window_id = state.five_hour_window_id
                 WHERE weekly.account_id = account.id AND short_window.account_id = account.id
                   AND weekly.reserved_cost = 0 AND short_window.reserved_cost = 0
+                  AND state.last_used_at IS NULL AND consumption.last_consumed_at IS NULL
+                  AND short_window.window_start >= weekly.window_start + interval '5 hours'
+                  AND short_window.window_start <= statement_timestamp() AND short_window.window_end < weekly.window_end
                   AND weekly.window_end > statement_timestamp() AND short_window.window_end > statement_timestamp()
+                  AND weekly.settled_cost >= short_window.settled_cost
                   AND ((account.email_normalized = 'field0@example.test'
                         AND weekly.settled_cost = weekly.cost_limit * 0.20
-                        AND short_window.settled_cost = short_window.cost_limit * 0.35)
+                        AND short_window.settled_cost = LEAST(weekly.settled_cost, short_window.cost_limit * 0.35))
                     OR (account.email_normalized = 'field5@example.test'
-                        AND weekly.settled_cost = weekly.cost_limit * 0.40
-                        AND short_window.settled_cost = short_window.cost_limit))
+                        AND weekly.settled_cost = GREATEST(weekly.cost_limit * 0.40, short_window.cost_limit)
+                        AND short_window.settled_cost = short_window.cost_limit)
+                    OR (account.email_normalized = 'student@example.test'
+                        AND weekly.settled_cost = weekly.cost_limit * 0.10
+                        AND short_window.settled_cost = LEAST(weekly.settled_cost, short_window.cost_limit * 0.05)))
                 ORDER BY account.email_normalized
                 """, String.class));
     }
@@ -835,6 +843,9 @@ class PostgresqlIT {
         properties.setProperty("OSS_ENDPOINT", "https://oss-cn-test.aliyuncs.com");
         properties.setProperty("OSS_ACCESS_KEY_ID", "test");
         properties.setProperty("OSS_ACCESS_KEY_SECRET", "test");
+        properties.setProperty("APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT", "20");
+        properties.setProperty("APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT", "30");
+        properties.setProperty("APP_LLM_QUOTA_PRICING_VERSION", "test-pricing");
         Path file = directory.resolve(".env.maintenance");
         try (var writer = Files.newBufferedWriter(file)) {
             properties.store(writer, null);

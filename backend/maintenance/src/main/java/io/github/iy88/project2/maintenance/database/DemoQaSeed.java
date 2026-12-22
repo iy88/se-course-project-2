@@ -53,6 +53,7 @@ final class DemoQaSeed {
         if (!prefix.matches("[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*")) {
             throw new IllegalArgumentException("Use a dedicated OSS prefix");
         }
+        DemoQaAssets.Responses responses = DemoQaAssets.readResponses();
         byte[] notesPdf = DemoQaAssets.readAsset("heat-island-notes.pdf");
         byte[] chartPng = DemoQaAssets.readAsset("observation-chart.png");
         byte[] expiredPdf = DemoQaAssets.readAsset("expired-notice.pdf");
@@ -101,7 +102,7 @@ final class DemoQaSeed {
                         spec.mediaType(), content));
             }
         }
-        return new Prepared(List.copyOf(specs), List.copyOf(uploads.values()));
+        return new Prepared(List.copyOf(specs), List.copyOf(uploads.values()), responses);
     }
 
     private static AttachmentSpec attachmentSpec(DemoContext ctx, String prefix, String key, UUID sessionId,
@@ -188,30 +189,22 @@ final class DemoQaSeed {
                 null, null, null, archivedSessionCreated);
 
         insertAttachments(ctx, prepared, ownerId);
-        seedCourseConversation(ctx, ownerId, courseId, sectionId, prepared);
-        seedBranchConversation(ctx, ownerId, courseId, guide);
+        Conversation section = seedCourseConversation(ctx, ownerId, courseId, sectionId, prepared);
+        seedBranchConversation(ctx, ownerId, courseId, guide, prepared.responses());
         seedArchivedConversation(ctx, ownerId, prepared);
-        seedFeedback(ctx, ownerId);
-        seedAdditionalConversations(ctx, courseId, guide);
+        seedFeedback(ctx, ownerId, section);
+        seedAdditionalConversations(ctx, courseId, prepared.responses());
         DemoQuotaSeed.seed(ctx);
     }
 
-    private static void seedAdditionalConversations(DemoContext ctx, UUID courseId, DemoContext.MaterialRef guide) {
-        Conversation student = seedCourseEntry(ctx, "field5", courseId,
-                "三个点位怎样安排观测，才能比较各小组记录的温度？",
-                "让三个小组在统一时刻分头观测广场、林下与水岸，探头离地高度都设为 1.5 米。"
-                        + "在记录单注明点位、时间和遮阴条件，再比较同一时刻的读数。\n\n[cite:1]",
-                List.of(new CitationSpec(guide, "p=1", 0, 120, COURSE_TITLE)));
-        seedDisputedAnswerFeedback(ctx, student, guide);
-        seedCourseEntry(ctx, "field0", courseId,
-                "如果一个小组缺了一次配对读数，怎样安排课堂汇报？",
-                "请小组把该行标为缺测，保留其余记录。展示能配对的时段数量并逐行计算温差，"
-                        + "然后说明缺测时段能否由其他小组的同期观测补充。核对观测条件后再考虑合并记录。",
-                List.of());
+    private static void seedAdditionalConversations(DemoContext ctx, UUID courseId, DemoQaAssets.Responses responses) {
+        Conversation student = seedCourseEntry(ctx, "field5", courseId, responses.field5());
+        seedDisputedAnswerFeedback(ctx, student);
+        seedCourseEntry(ctx, "field0", courseId, responses.field0());
     }
 
-    private static Conversation seedCourseEntry(DemoContext ctx, String accountKey, UUID courseId, String prompt,
-            String response, List<CitationSpec> citations) {
+    private static Conversation seedCourseEntry(DemoContext ctx, String accountKey, UUID courseId,
+            DemoQaAssets.Response response) {
         var actor = ctx.account(accountKey);
         String key = accountKey + ":course";
         UUID session = ctx.id("qa-session:" + key);
@@ -224,17 +217,15 @@ final class DemoQaSeed {
         insertSession(ctx, session, actor.id(), "COURSE",
                 DemoQaAssets.originJson("COURSE", courseId, null, null, COURSE_TITLE, null, null),
                 courseId, null, null, asked);
-        insertQuestion(ctx, question, session, questionLogical, 1, null, prompt, asked);
+        insertQuestion(ctx, question, session, questionLogical, 1, null, response.question(), asked);
         insertAnswer(ctx, answer, session, question, 1, "COMPLETED", null, asked, answered);
-        insertMessage(ctx, answer, "COMPLETED", response, null, asked, answered);
-        List<UUID> citationIds = insertCitations(ctx, answerKey, answer, citations).stream()
-                .map(CitationRow::citationId).toList();
+        List<CitationRow> citations = insertCapturedResponse(ctx, answerKey, answer, response, null, asked, answered);
         insertGeneration(ctx, session, answerKey, question, answer, actor.id(), actor.roleUpper(), "COMPLETED",
                 asked, answered, List.of(ContextRef.user(question)));
         insertActivity(ctx, session, questionLogical, question, actor.id(), courseId, null, null, asked,
                 actor.roleUpper());
         updateSession(ctx, session, answer, 1, answered, null, null);
-        return new Conversation(session, question, answer, citationIds);
+        return new Conversation(session, question, answer, citations);
     }
 
     private static void insertSession(DemoContext ctx, UUID id, UUID ownerId, String originType,
@@ -325,15 +316,15 @@ final class DemoQaSeed {
         }
     }
 
-    private static void seedCourseConversation(DemoContext ctx, UUID ownerId, UUID courseId, UUID sectionId,
+    private static Conversation seedCourseConversation(DemoContext ctx, UUID ownerId, UUID courseId, UUID sectionId,
             Prepared prepared) {
+        var response = prepared.responses().section();
         UUID sessionId = ctx.id(SESSION_COURSE_KEY);
         UUID question1Logical = ctx.id("qa-question:course:q1");
         UUID question1 = ctx.id("qa-question-version:course:q1:1");
         Instant q1Time = ctx.next();
         Instant q1End = ctx.next();
-        insertQuestion(ctx, question1, sessionId, question1Logical, 1, null,
-                "请根据我上传的观测记录和曲线截图，说明广场、林下与清晨水岸的温差应如何比较。", q1Time);
+        insertQuestion(ctx, question1, sessionId, question1Logical, 1, null, response.question(), q1Time);
         UUID answer1 = ctx.id("qa-answer:course:q1:1:1");
         insertAnswer(ctx, answer1, sessionId, question1, 1, "COMPLETED", null, q1Time, q1End);
         ctx.insert("""
@@ -341,14 +332,8 @@ final class DemoQaSeed {
                 VALUES (?, ?, ?, 0), (?, ?, ?, 1)
                 """, sessionId, question1, attachment(prepared, ATTACHMENT_PDF_KEY).attachmentId(),
                 sessionId, question1, attachment(prepared, ATTACHMENT_IMAGE_KEY).attachmentId());
-        String answer1Content = "请先把同一时刻的读数配对，再比较广场与林下的温差：14 时广场为 36.4 ℃、"
-                + "林下为 31.6 ℃，相差 4.8 ℃。清晨水岸读数只适合作为同一时段的对照，"
-                + "不能与午后读数混在一起计算。\n\n[cite:1,2]";
-        insertMessage(ctx, answer1, "COMPLETED", answer1Content,
+        List<CitationRow> citations = insertCapturedResponse(ctx, "course:a1", answer1, response,
                 "先核对观测时间是否一致，再寻找同高度、同设备的配对读数。", q1Time, q1End);
-        insertCitations(ctx, "course:a1", answer1, List.of(
-                new CitationSpec(ctx.materials.get("guide.pdf"), "p=1", 0, 120, COURSE_TITLE),
-                new CitationSpec(ctx.materials.get("curve.png"), "file=curve.png", null, null, COURSE_TITLE)));
         insertGeneration(ctx, sessionId, "course:a1", question1, answer1, ownerId, "STUDENT", "COMPLETED",
                 q1Time, q1End, List.of(ContextRef.user(question1)));
         insertActivity(ctx, sessionId, question1Logical, question1, ownerId, courseId, sectionId, null, q1Time, "STUDENT");
@@ -368,25 +353,21 @@ final class DemoQaSeed {
                         ContextRef.user(question2)));
         insertActivity(ctx, sessionId, question2Logical, question2, ownerId, courseId, sectionId, null, q2Time, "STUDENT");
         updateSession(ctx, sessionId, answer2, 2, q2End, null, null);
+        return new Conversation(sessionId, question1, answer1, citations);
     }
 
     private static void seedBranchConversation(DemoContext ctx, UUID ownerId, UUID courseId,
-            DemoContext.MaterialRef guide) {
+            DemoContext.MaterialRef guide, DemoQaAssets.Responses responses) {
         UUID sessionId = ctx.id(SESSION_BRANCH_KEY);
         UUID questionLogical = ctx.id("qa-question:branch:q1");
         UUID questionV1 = ctx.id("qa-question-version:branch:q1:1");
         Instant q1Time = ctx.next();
         Instant q1End = ctx.next();
-        insertQuestion(ctx, questionV1, sessionId, questionLogical, 1, null,
-                "为什么广场和树下的读数会差这么多？", q1Time);
+        insertQuestion(ctx, questionV1, sessionId, questionLogical, 1, null, responses.guide().question(), q1Time);
         UUID answerV1 = ctx.id("qa-answer:branch:q1:1:1");
         insertAnswer(ctx, answerV1, sessionId, questionV1, 1, "COMPLETED", null, q1Time, q1End);
-        insertMessage(ctx, answerV1, "COMPLETED",
-                "同一时刻，广场地面升温更快，树冠遮阴减少了到达地面的太阳辐射，"
-                        + "近地面气温因此较低。\n\n[cite:1]",
+        insertCapturedResponse(ctx, "branch:a1v1", answerV1, responses.guide(),
                 "先确认观测高度相同，再比较同一时刻的配对读数。", q1Time, q1End);
-        insertCitations(ctx, "branch:a1v1", answerV1, List.of(
-                new CitationSpec(guide, "p=1", 0, 120, COURSE_TITLE)));
         insertGeneration(ctx, sessionId, "branch:a1v1", questionV1, answerV1, ownerId, "STUDENT", "COMPLETED",
                 q1Time, q1End, List.of(ContextRef.user(questionV1)));
         insertActivity(ctx, sessionId, questionLogical, questionV1, ownerId, courseId, null,
@@ -396,44 +377,32 @@ final class DemoQaSeed {
         Instant regenEnd = ctx.next();
         UUID answerV2 = ctx.id("qa-answer:branch:q1:1:2");
         insertAnswer(ctx, answerV2, sessionId, questionV1, 2, "COMPLETED", null, regenTime, regenEnd);
-        insertMessage(ctx, answerV2, "COMPLETED",
-                "除了遮阴差异，还要检查两个点位的地面材质：广场硬质地表蓄热更多，"
-                        + "林下土壤和植被蒸发带走了一部分热量。\n\n[cite:1]",
-                null, regenTime, regenEnd);
-        insertCitations(ctx, "branch:a1v1-regen", answerV2, List.of(
-                new CitationSpec(ctx.materials.get("curve.png"), "file=curve.png", null, null,
-                        COURSE_TITLE)));
+        insertCapturedResponse(ctx, "branch:a1v1-regen", answerV2, responses.regen(), null, regenTime, regenEnd);
         insertGeneration(ctx, sessionId, "branch:a1v1-regen", questionV1, answerV2, ownerId, "STUDENT",
                 "COMPLETED", regenTime, regenEnd, List.of(ContextRef.user(questionV1)));
 
         UUID questionV2 = ctx.id("qa-question-version:branch:q1:2");
         Instant editTime = ctx.next();
         Instant editEnd = ctx.next();
-        insertQuestion(ctx, questionV2, sessionId, questionLogical, 2, null,
-                "为什么广场、林下和水岸的读数会差这么多？", editTime);
+        insertQuestion(ctx, questionV2, sessionId, questionLogical, 2, null, responses.edit().question(), editTime);
         UUID answerEdit = ctx.id("qa-answer:branch:q1:2:1");
         insertAnswer(ctx, answerEdit, sessionId, questionV2, 1, "COMPLETED", null, editTime, editEnd);
-        insertMessage(ctx, answerEdit, "COMPLETED",
-                "三处的差异来自地表材质、遮阴和通风条件：广场硬质地面升温快，林下受树冠遮阴，"
-                        + "水岸比热容较大且风速更高，午后升温相对缓慢。\n\n[cite:1,2]",
+        insertCapturedResponse(ctx, "branch:a1v2", answerEdit, responses.edit(),
                 "先按同一观测高度和相同时段配对，再分别解释三个点位的差异。",
                 editTime, editEnd);
-        insertCitations(ctx, "branch:a1v2", answerEdit, List.of(
-                new CitationSpec(guide, "p=1", 0, 120, COURSE_TITLE),
-                new CitationSpec(ctx.materials.get("observations.xlsx"), "sheet=0", 0, 120, COURSE_TITLE)));
         insertGeneration(ctx, sessionId, "branch:a1v2", questionV2, answerEdit, ownerId, "STUDENT", "COMPLETED",
                 editTime, editEnd, List.of(ContextRef.user(questionV2)));
         updateSession(ctx, sessionId, answerEdit, 3, editEnd, null, null);
     }
 
     private static void seedArchivedConversation(DemoContext ctx, UUID ownerId, Prepared prepared) {
+        var response = prepared.responses().archived();
         UUID sessionId = ctx.id(SESSION_ARCHIVED_KEY);
         UUID questionLogical = ctx.id("qa-question:archived:q1");
         UUID question = ctx.id("qa-question-version:archived:q1:1");
         Instant qTime = ctx.next();
         Instant qEnd = ctx.next();
-        insertQuestion(ctx, question, sessionId, questionLogical, 1, null,
-                "这两份临时资料还能作为继续提问的依据吗？", qTime);
+        insertQuestion(ctx, question, sessionId, questionLogical, 1, null, response.question(), qTime);
         UUID answer = ctx.id("qa-answer:archived:q1:1:1");
         insertAnswer(ctx, answer, sessionId, question, 1, "COMPLETED", null, qTime, qEnd);
         ctx.insert("""
@@ -441,9 +410,7 @@ final class DemoQaSeed {
                 VALUES (?, ?, ?, 0), (?, ?, ?, 1)
                 """, sessionId, question, attachment(prepared, ATTACHMENT_EXPIRED_KEY).attachmentId(),
                 sessionId, question, attachment(prepared, ATTACHMENT_MISSING_KEY).attachmentId());
-        insertMessage(ctx, answer, "COMPLETED",
-                "其中一份资料已过期，另一份原件已不可用，因此本会话已归档，只能按只读历史查看。",
-                null, qTime, qEnd);
+        insertCapturedResponse(ctx, "archived:a1", answer, response, null, qTime, qEnd);
         insertGeneration(ctx, sessionId, "archived:a1", question, answer, ownerId, "STUDENT", "COMPLETED",
                 qTime, qEnd, List.of(ContextRef.user(question)));
         insertActivity(ctx, sessionId, questionLogical, question, ownerId, null, null, null, qTime, "STUDENT");
@@ -451,33 +418,34 @@ final class DemoQaSeed {
         updateSession(ctx, sessionId, answer, 2, archivedAt, archivedAt, ARCHIVE_REASON);
     }
 
-    private static void seedFeedback(DemoContext ctx, UUID ownerId) {
-        UUID sessionId = ctx.id(SESSION_COURSE_KEY);
-        UUID question = ctx.id("qa-question-version:course:q1:1");
-        UUID answer = ctx.id("qa-answer:course:q1:1:1");
-        UUID guideCitation = ctx.id("qa-citation:course:a1:0");
-        UUID curveCitation = ctx.id("qa-citation:course:a1:1");
-        UUID guideMaterial = ctx.materials.get("guide.pdf").materialId();
-        UUID curveMaterial = ctx.materials.get("curve.png").materialId();
+    private static void seedFeedback(DemoContext ctx, UUID ownerId, Conversation conversation) {
+        UUID sessionId = conversation.sessionId();
+        UUID question = conversation.questionId();
+        UUID answer = conversation.answerId();
+        CitationRow guide = conversation.citations().get(0);
+        CitationRow curve = conversation.citations().get(1);
+        UUID guideCitation = guide.citationId();
+        UUID curveCitation = curve.citationId();
+        UUID guideMaterial = guide.material().materialId();
+        UUID curveMaterial = curve.material().materialId();
         UUID adminId = ctx.account("admin").id();
         String adminName = ctx.account("admin").name();
         String studentName = ctx.account("student").name();
 
-        List<UUID> answerCitations = DemoQaAssets.sortedIds(List.of(guideCitation, curveCitation));
-        List<UUID> answerMaterials = DemoQaAssets.sortedIds(List.of(guideMaterial, curveMaterial));
+        List<UUID> answerCitations = conversation.citationIds();
         Instant submittedAt = ctx.next();
         Instant assignedAt = ctx.next();
         Instant acceptedAt = ctx.next();
         Instant concludedAt = ctx.next();
         UUID answerFeedback = ctx.id("qa-feedback:course-answer");
-        String answerDescription = "回答中的温差比较没有说明观测高度，希望补充测量条件。";
+        String answerDescription = "希望进一步说明配对观测中的测量条件，例如温度计距离地面的高度。";
         insertFeedback(ctx, new FeedbackRow(answerFeedback, ownerId, "ANSWER", answer, "问答回答",
                 "ANSWER_ERROR", answerDescription, "REPLIED", 4, adminId, adminName, "admin",
                 "由管理员核对回答证据与引用。", adminId, adminName, "admin",
-                "已在回答中补充 1.5 米观测高度，并说明 14 时配对读数。",
-                "回答依据《同一时刻，哪里更热？》与《六个时刻的气温变化》两处引用。", false,
+                "请将温度计统一放在距地面 1.5 米处，再比较 14 时的配对读数。",
+                "核对了《同一时刻，哪里更热？》与《六个时刻的气温变化》两处引用。", false,
                 concludedAt, acceptedAt, question, answer, answerCitations,
-                answerMaterials, submittedAt, concludedAt, "demo-seed:feedback:answer"));
+                conversation.materialIds(), submittedAt, concludedAt, "demo-seed:feedback:answer"));
         insertFeedbackEvidence(ctx, answerFeedback, sessionId, question, answer, answerCitations, submittedAt);
         insertFeedbackEvent(ctx, "answer:submitted", answerFeedback, "SUBMITTED", ownerId, studentName,
                 "student", null, "PENDING", null, 1, submittedAt);
@@ -528,8 +496,7 @@ final class DemoQaSeed {
                 List.of(adminId), null);
     }
 
-    private static void seedDisputedAnswerFeedback(DemoContext ctx, Conversation conversation,
-            DemoContext.MaterialRef guide) {
+    private static void seedDisputedAnswerFeedback(DemoContext ctx, Conversation conversation) {
         var student = ctx.account("field5");
         var admin = ctx.account("admin");
         UUID feedbackId = ctx.id("qa-feedback:field5:disputed-answer");
@@ -538,16 +505,16 @@ final class DemoQaSeed {
         Instant accepted = ctx.next();
         Instant concluded = ctx.next();
         Instant disputed = ctx.next();
-        String description = "请解释为什么三个小组要在同一时刻测量。";
+        String description = "希望举例说明三个小组错时测量会怎样影响温差。";
         String assignment = "核对答复与讲义的观测方法。";
-        String result = "统一时刻可以减少气温随时间变化对点位比较的影响。";
+        String result = "如果下午气温正在下降，先测广场再测林下，就可能把后来降温的部分误当成两个点位的温差。";
         String basis = "课程讲义要求在同一时刻比较两个观测点。";
         String dispute = "如果三组只能共用一支温度计，希望补充错时测量的限制和记录方法。";
         insertFeedback(ctx, new FeedbackRow(feedbackId, student.id(), "ANSWER", conversation.answerId(),
                 "问答回答", "ANSWER_ERROR", description, "IN_PROGRESS", 5, null, null, null,
                 "DISPUTE_ESCALATED", admin.id(), admin.name(), "admin", result, basis, false, concluded, accepted,
                 conversation.questionId(), conversation.answerId(), conversation.citationIds(),
-                List.of(guide.materialId()), submitted, disputed, "demo-seed:feedback:field5:disputed-answer"));
+                conversation.materialIds(), submitted, disputed, "demo-seed:feedback:field5:disputed-answer"));
         insertFeedbackEvidence(ctx, feedbackId, conversation.sessionId(), conversation.questionId(),
                 conversation.answerId(), conversation.citationIds(), submitted);
         insertFeedbackEvent(ctx, "field5:submitted", feedbackId, "SUBMITTED", student.id(), student.name(),
@@ -662,6 +629,20 @@ final class DemoQaSeed {
                 DemoContext.ts(sealedAt), DemoContext.ts(sealedAt));
     }
 
+    private static List<CitationRow> insertCapturedResponse(DemoContext ctx, String answerKey, UUID answerId,
+            DemoQaAssets.Response response, String demoThinking, Instant createdAt, Instant sealedAt) {
+        String thinking = demoThinking == null ? null : "教学演示 · 合成思考\n\n" + demoThinking;
+        insertMessage(ctx, answerId, "COMPLETED", response.answer(), thinking, createdAt, sealedAt);
+        List<CitationSpec> citations = response.sources().stream().map(source -> {
+            var material = ctx.materials.get(source.file());
+            if (material == null) {
+                throw new IllegalStateException("Unknown demo QA citation material: " + source.file());
+            }
+            return new CitationSpec(material, source.unitRef(), source.start(), source.end(), COURSE_TITLE);
+        }).toList();
+        return insertCitations(ctx, answerKey, answerId, citations);
+    }
+
     private static List<CitationRow> insertCitations(DemoContext ctx, String citationKey, UUID answerId,
             List<CitationSpec> specs) {
         List<CitationRow> rows = new ArrayList<>();
@@ -750,7 +731,7 @@ final class DemoQaSeed {
         throw new IllegalStateException("Missing demo QA attachment: " + key);
     }
 
-    record Prepared(List<AttachmentSpec> attachments, List<UploadAsset> uploads) { }
+    record Prepared(List<AttachmentSpec> attachments, List<UploadAsset> uploads, DemoQaAssets.Responses responses) { }
 
     record AttachmentSpec(String key, UUID sessionId, UUID attachmentId, UUID objectId, UUID uploadId,
             UUID extractionId, String filename, String mediaType, String objectKey, long sizeBytes,
@@ -766,7 +747,15 @@ final class DemoQaSeed {
 
     record CitationRow(UUID citationId, DemoContext.MaterialRef material) { }
 
-    private record Conversation(UUID sessionId, UUID questionId, UUID answerId, List<UUID> citationIds) { }
+    private record Conversation(UUID sessionId, UUID questionId, UUID answerId, List<CitationRow> citations) {
+        List<UUID> citationIds() {
+            return citations.stream().map(CitationRow::citationId).toList();
+        }
+
+        List<UUID> materialIds() {
+            return citations.stream().map(citation -> citation.material().materialId()).distinct().toList();
+        }
+    }
 
     record ContextRef(String role, UUID versionId) {
         static ContextRef user(UUID versionId) {

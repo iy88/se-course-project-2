@@ -19,6 +19,22 @@ class DemoQaSeedTest {
             new MaterialExtractionLimits(104_857_600L, 268_435_456L, List.of());
 
     @Test
+    void replaysPackagedAnswersUsingLogicalSourcesOnly() throws Exception {
+        var samples = DemoQaAssets.readResponses();
+        assertThat(samples.regen().question()).isEqualTo(samples.guide().question());
+        assertThat(samples.regen().answer()).isNotEqualTo(samples.guide().answer());
+        assertThat(samples.section().sources()).extracting(DemoQaAssets.Source::file)
+                .containsExactly("guide.pdf", "curve.png");
+        assertThat(samples.edit().sources()).extracting(DemoQaAssets.Source::unitRef)
+                .containsExactly("p=1", "sheet=1&cell=B5", "sheet=1&cell=C5");
+        for (var sample : List.of(samples.section(), samples.guide(), samples.regen(), samples.edit(),
+                samples.archived(), samples.field5(), samples.field0())) {
+            assertThat(sample.question()).isNotBlank();
+            assertThat(sample.answer()).isNotBlank().doesNotContain("https://", "oss://", "base64,", "Bearer ");
+        }
+    }
+
+    @Test
     void preparesRealOpenableDemoAttachmentsAndSeparatesInvalidMetadata() throws Exception {
         var properties = new Properties();
         properties.setProperty("OSS_PREFIX", "test/demo");
