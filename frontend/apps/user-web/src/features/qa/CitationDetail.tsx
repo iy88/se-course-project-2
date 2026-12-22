@@ -66,7 +66,7 @@ export function CitationDetail({
         </div>
         <div>
           <dt>定位</dt>
-          <dd title={citation.locators[0]?.unitRef}>{formatQaLocatorText(citation.locators)}</dd>
+          <dd>{formatQaLocatorText(citation.locators)}</dd>
         </div>
         <div>
           <dt>状态</dt>

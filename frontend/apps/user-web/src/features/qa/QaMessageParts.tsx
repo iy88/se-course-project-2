@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { resolveQaCitationOrdinals } from "@project2/api-client";
 import type { QaMarkdownCitation } from "@project2/ui/qa-markdown";
+import { citationDisplayTitle } from "./citation-labels";
 import { ChevronRightIcon } from "./icons";
 import { QaMarkdown } from "./markdown";
 import { useQaMessageView, type QaMessageViewValue } from "./QaMessageContext";
@@ -23,10 +24,7 @@ function versionEntries(citations: readonly QaCitationView[]): BasisEntry[] {
     seen.add(citation.materialVersionId);
     entries.push({
       versionId: citation.materialVersionId,
-      title:
-        citation.titleSnapshot?.trim() ||
-        citation.fileNameSnapshot?.trim() ||
-        citation.materialVersionId,
+      title: citationDisplayTitle(citation),
     });
   }
   return entries;

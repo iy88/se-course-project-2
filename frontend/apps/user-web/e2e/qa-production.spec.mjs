@@ -31,7 +31,8 @@ test("production /qa routes mount real workspace, citation and quota components 
   const snapshot = completedSnapshot({
     sourceSummaries: [
       citation(QA_IDS.citation, QA_IDS.answer, {
-        locators: [{ unitRef: "PAGE/p=3", start: null, end: null }],
+        titleSnapshot: "p=3 信号与系统",
+        locators: [{ unitRef: "p=3", start: null, end: null }],
       }),
     ],
   });
@@ -48,8 +49,10 @@ test("production /qa routes mount real workspace, citation and quota components 
   const panel = page.locator("aside.qa-citation-panel");
   await expect(panel).toBeVisible();
   await expect(panel.getByText("第 3 页", { exact: true })).toBeVisible();
-  await expect(panel.locator('dd[title="PAGE/p=3"]')).toHaveText("第 3 页");
-  await expect(panel.getByText(/PAGE\/p=/u)).toHaveCount(0);
+  await expect(panel.getByRole("heading", { name: "信号与系统", exact: true })).toBeVisible();
+  await expect(panel.locator("dd[title]")).toHaveCount(0);
+  await expect(panel).not.toContainText("p=3");
+  await expect(page.locator(".qa-basis-change")).not.toContainText("p=3");
 
   const openLink = panel.getByRole("link", { name: "打开资料" });
   const initialHrefVisit = new URL(
@@ -213,11 +216,13 @@ test("production stream keeps raw dual channels, sparse citations, basis changes
   });
   const citationOne = citation(QA_IDS.citation, QA_IDS.answer, {
     ordinal: 1,
-    titleSnapshot: "信号与系统",
+    titleSnapshot: "p=10 信号与系统",
+    locators: [{ unitRef: "p=1", start: null, end: null }],
   });
   const citationThree = citation(QA_IDS.citation2, QA_IDS.answer, {
     ordinal: 3,
-    titleSnapshot: "数字信号处理",
+    titleSnapshot: "sheet=1&cell=A5 数字信号处理",
+    locators: [{ unitRef: "sheet=1&cell=A5", start: null, end: null }],
   });
   const content =
     "频谱分解见课程讲义。\n[cite:3]\n\n```text\n[cite:1]\n```\r\n行内 [cite:1] 不激活。\n[cite:9]\n[cite:1]";
@@ -245,7 +250,11 @@ test("production stream keeps raw dual channels, sparse citations, basis changes
   await page.getByRole("button", { name: "展开模型思考" }).click();
   await page.getByRole("button", { name: "查看引用 3" }).click();
   const panel = page.locator("aside.qa-citation-panel");
-  await expect(panel).toContainText("数字信号处理");
+  await expect(panel.getByRole("heading", { name: "数字信号处理", exact: true })).toBeVisible();
+  await expect(panel).toContainText("工作表 1 · 单元格 A5");
+  await expect(panel).not.toContainText("sheet=");
+  await expect(page.locator(".qa-basis-change")).not.toContainText("sheet=");
+  await expect(panel).toContainText("p=10 信号与系统");
   await expect(panel.locator(".qa-citation-list-item")).toHaveCount(2);
   await expect(panel.locator(".qa-citation-list-item").nth(0)).toContainText("[1]");
   await expect(panel.locator(".qa-citation-list-item").nth(1)).toContainText("[3]");

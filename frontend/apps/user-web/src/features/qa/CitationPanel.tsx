@@ -1,5 +1,9 @@
 import { useMemo } from "react";
-import type { CitationPanelProps, QaCitationView } from "@project2/api-client";
+import {
+  formatQaLocatorUnitRef,
+  type CitationPanelProps,
+  type QaCitationView,
+} from "@project2/api-client";
 import { CitationDetail } from "./CitationDetail";
 import {
   citationAvailabilityLabel,
@@ -85,6 +89,7 @@ function CitationList({
     <nav className="qa-citation-list" aria-label="引用列表">
       {citations.map((citation, index) => {
         const active = citation.citationId === selectedId;
+        const unitRef = citation.locators[0]?.unitRef;
         return (
           <button
             key={citation.citationId}
@@ -97,6 +102,7 @@ function CitationList({
             <span className="qa-citation-list-text">
               <span className="qa-citation-list-title">{citationDisplayTitle(citation)}</span>
               <span className="qa-citation-list-meta">
+                {unitRef && <>{formatQaLocatorUnitRef(unitRef)} · </>}
                 {citationDisplayFile(citation)} · {citationAvailabilityLabel(citation.availability)}
               </span>
             </span>

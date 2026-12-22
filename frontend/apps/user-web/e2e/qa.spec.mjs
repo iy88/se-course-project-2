@@ -139,7 +139,8 @@ test("渲染会话、引用面板、上下文圆环、编辑分支和重新生�
   const citationPanel = page.getByRole("complementary", { name: "引用来源" });
   await expect(citationPanel).toBeVisible();
   await expect(citationPanel.getByRole("heading", { name: "信号与系统" })).toBeVisible();
-  await expect(citationPanel.locator('dd[title="PAGE/p=3"]')).toHaveText("第 3 页");
+  await expect(citationPanel.getByText("第 3 页", { exact: true })).toBeVisible();
+  await expect(citationPanel.locator('[title*="PAGE/p="]')).toHaveCount(0);
   const openLink = citationPanel.getByRole("link", { name: "打开资料" });
   await expect(openLink).toHaveAttribute(
     "href",
