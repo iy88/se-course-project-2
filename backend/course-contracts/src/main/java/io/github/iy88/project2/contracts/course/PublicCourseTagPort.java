@@ -12,6 +12,7 @@ public interface PublicCourseTagPort {
     /**
      * Returns distinct entries in ascending ID order. Cursors are scoped to the filter category.
      * Renames become visible under the same ID once publication commits the new directory name.
+     * @throws CourseDirectoryRequestException if the filter or cursor cannot be used
      */
     Page list(Filter filter);
 }

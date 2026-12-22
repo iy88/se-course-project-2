@@ -85,7 +85,7 @@ class LearningPersistenceIT {
             var materialTitles = mock(LearningPorts.MaterialRecordTitles.class);
             when(materialTitles.readCurrentTitles(any(), anyList())).thenReturn(Map.of(material, "讲义.pdf"));
 
-            try (var context = context(source, courses, facts, titles, materialTitles)) {
+            try (var context = context(source, courses, facts, titles, materialTitles, section::equals)) {
                 var visits = context.getBean(LearningVisits.class);
                 var counts = context.getBean(CourseStudentCounts.class);
                 var statistics = context.getBean(LearningStatistics.class);
@@ -119,12 +119,11 @@ class LearningPersistenceIT {
                         .isInstanceOfSatisfying(LearningFailure.class,
                                 failure -> assertThat(failure.code()).isEqualTo("SECTION_NOT_FOUND"));
 
-                assertThat(counts.courseCount(course).items().getFirst().studentCount()).isEqualTo(1);
-                assertThat(counts.sectionCounts(List.of(section)).items().getFirst().studentCount()).isEqualTo(1);
-                assertThat(counts.getCourseCounts(List.of(course)).items().getFirst().studentCount()).isEqualTo(1);
+                assertPublishedCourseCounts(counts, course, section);
 
                 assertThat(projector.projectNextBatch()).isEqualTo(new MaterialOpenProjector.BatchResult(true, 1));
                 assertThat(projector.projectNextBatch()).isEqualTo(new MaterialOpenProjector.BatchResult(false, 0));
+                assertThat(statistics.materialCount(student, material).studentVisits()).isEqualTo(1);
 
                 Instant to = Instant.now().plusSeconds(60);
                 var overview = statistics.overview(to.minusSeconds(3600), to);
@@ -337,9 +336,16 @@ class LearningPersistenceIT {
                 Integer.class, visitId)).isEqualTo(1);
     }
 
+    private static void assertPublishedCourseCounts(CourseStudentCounts counts, UUID course, UUID section) {
+        assertThat(counts.courseCount(course).items().getFirst().studentCount()).isEqualTo(1);
+        assertThat(counts.sectionCounts(List.of(section)).items().getFirst().studentCount()).isEqualTo(1);
+        assertThat(counts.sectionCount(section).studentVisits()).isEqualTo(1);
+        assertThat(counts.getCourseCounts(List.of(course)).items().getFirst().studentCount()).isEqualTo(1);
+    }
+
     private static AnnotationConfigApplicationContext context(PGSimpleDataSource source, CoursePorts courses,
             LearningPorts.MaterialOpenFacts facts, LearningPorts.CourseRecordTitles titles,
-            LearningPorts.MaterialRecordTitles materialTitles) {
+            LearningPorts.MaterialRecordTitles materialTitles, LearningPorts.PublishedSections publishedSections) {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("learning-it", Map.of(
                 "spring.flyway.enabled", "false",
@@ -350,6 +356,7 @@ class LearningPersistenceIT {
         context.registerBean(LearningPorts.MaterialOpenFacts.class, () -> facts);
         context.registerBean(LearningPorts.CourseRecordTitles.class, () -> titles);
         context.registerBean(LearningPorts.MaterialRecordTitles.class, () -> materialTitles);
+        context.registerBean(LearningPorts.PublishedSections.class, () -> publishedSections);
         context.register(JpaIntegrationConfiguration.class, LearningRepository.class, LearningVisitStore.class, LearningVisits.class,
                 CourseStudentCounts.class, LearningStatistics.class, MaterialOpenProjector.class, QuestionActivityProjector.class,
                 RecentCourses.class, RecentBrowsing.class);

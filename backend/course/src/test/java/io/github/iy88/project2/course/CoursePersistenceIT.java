@@ -206,6 +206,7 @@ class CoursePersistenceIT {
                 WHERE id = ?
                 """, "test/course-cover/persisted.jpg", draftContentId);
         SubmittedReview published = submitAndApprove(reviews, reads, jdbc, users, draft);
+        assertThat(ports.isPublished(draft.sectionId())).isFalse();
         verifyPublishedReads(publication, reads, ports, reviews, jdbc, users, draft, published.candidateId());
         verifyReviewHistoryBaseline(authoring, reviews, publication, jdbc, users, published);
         verifyConcurrencyAndOffline(authoring, reviews, reads, ports, jdbc, appSource, users, draft);
@@ -407,6 +408,8 @@ class CoursePersistenceIT {
         });
         assertThat(reads.getToc(courseId).contentId()).isEqualTo(candidateId);
         var section = reads.getSection(courseId, sectionId, null, null, false);
+        assertThat(ports.isPublished(sectionId)).isTrue();
+        assertThat(ports.isPublished(UUID.randomUUID())).isFalse();
         assertThat(section).isInstanceOfSatisfying(CourseViews.SectionBody.class, value -> {
             assertThat(value.bodyMarkdown()).isEqualTo(body);
             assertThat(value.references()).hasSize(1);
@@ -490,6 +493,7 @@ class CoursePersistenceIT {
         assertThat(offlineApproved.status()).isEqualTo("APPROVED");
         assertThat(jdbc.queryForObject("SELECT current_published_content_id FROM public.course WHERE id = ?",
                 UUID.class, courseId)).isNull();
+        assertThat(ports.isPublished(sectionId)).isFalse();
         assertThatThrownBy(() -> reads.getCourse(courseId, 1, 20))
                 .isInstanceOfSatisfying(CourseFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
         assertThat(appSource.getUrl()).isNotBlank();

@@ -1,22 +1,41 @@
 package io.github.iy88.project2.statistics;
 
+import io.github.iy88.project2.contracts.course.LearningPorts;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
 class LearningStatisticsTest {
     private final LearningRepository repository = mock(LearningRepository.class);
-    private final LearningStatistics statistics = new LearningStatistics(repository);
+    private final LearningPorts.MaterialRecordTitles materials = mock(LearningPorts.MaterialRecordTitles.class);
+    private final LearningStatistics statistics = new LearningStatistics(repository, materials);
     private final Instant from = Instant.parse("2026-12-01T00:00:00Z");
     private final Instant to = Instant.parse("2026-12-03T00:00:00Z");
+
+    @Test
+    void materialCountRequiresAnOpenablePublicMaterial() {
+        UUID viewer = UUID.randomUUID();
+        UUID material = UUID.randomUUID();
+        assertThatThrownBy(() -> statistics.materialCount(viewer, material))
+                .isInstanceOfSatisfying(LearningFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
+        verifyNoInteractions(repository);
+
+        when(materials.readCurrentTitles(viewer, List.of(material))).thenReturn(Map.of(material, "讲义.pdf"));
+        assertThat(statistics.materialCount(viewer, material).studentVisits()).isZero();
+        when(repository.materialStudentCount(material)).thenReturn(4L);
+        assertThat(statistics.materialCount(viewer, material).studentVisits()).isEqualTo(4);
+    }
 
     @Test
     void returnsOnlyFactDaysWithAsiaShanghaiWindowsClippedToTheQuery() {

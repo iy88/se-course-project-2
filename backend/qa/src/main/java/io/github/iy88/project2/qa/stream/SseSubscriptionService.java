@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.stream;
 
+import io.github.iy88.project2.qa.QaFailure;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 
@@ -60,6 +61,10 @@ public final class SseSubscriptionService {
         try {
             view = readPort.readConsistentSnapshot(actorId, sessionId, null);
         } catch (RuntimeException failure) {
+            if (failure instanceof QaFailure qaFailure
+                    && qaFailure.status() == 404 && "QA_NOT_FOUND".equals(qaFailure.code())) {
+                throw new StreamException(StreamException.Code.ACCESS_DENIED, "subscription is not authorized", failure);
+            }
             throw new StreamException(StreamException.Code.LEASE_UNAVAILABLE,
                     "subscription authorization is unavailable", failure);
         }

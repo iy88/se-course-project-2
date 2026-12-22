@@ -133,9 +133,17 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
         var receipt = submissions.submit(student, AccessLevel.STUDENT, "answer", request);
         verifyNoInteractions(registration);
         UUID id = receipt.feedbackId();
+        // Seeded, unresolved QA feedback may omit the optional conclusion flag.
+        jdbc.update("UPDATE public.feedback SET conclusion_need_revision = NULL WHERE feedback_id = ?", id);
+        assertThat(queries.mine(student, FeedbackStage.PENDING, 1, 20).items())
+                .extracting(FeedbackViews.FeedbackListItem::feedbackId).contains(id);
+        assertThat(queries.inbox(admin, AccessLevel.ADMIN, FeedbackStage.PENDING, 1, 20).items())
+                .extracting(FeedbackViews.FeedbackInboxItem::feedbackId).contains(id);
         assertThat(access.canReadEvidence(id, admin)).isFalse();
         assertThat(access.canReadEvidence(id, student)).isFalse();
-        assertThat(queries.detail(student, AccessLevel.STUDENT, id)).isInstanceOf(FeedbackViews.StudentFeedbackDetail.class);
+        assertThat(queries.detail(student, AccessLevel.STUDENT, id))
+                .isInstanceOfSatisfying(FeedbackViews.StudentFeedbackDetail.class,
+                        detail -> assertThat(detail.conclusion()).isNull());
         assertThat(queries.detail(admin, AccessLevel.ADMIN, id)).isInstanceOf(FeedbackViews.AdminFeedbackDetail.class);
         assertThat(reads).isZero();
         var scope = context.getBean(FeedbackMaterialScope.class);
@@ -169,6 +177,9 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
                 + "AND event_type = 'CONCLUDED'", Integer.class, id)).isZero();
         reset(registration);
         handling.conclude(admin, AccessLevel.ADMIN, id, conclusion);
+        assertThat(queries.detail(student, AccessLevel.STUDENT, id))
+                .isInstanceOfSatisfying(FeedbackViews.StudentFeedbackDetail.class,
+                        detail -> assertThat(detail.conclusion().needRevision()).isTrue());
         assertThat(jdbc.queryForObject("SELECT feedback_stage FROM public.feedback WHERE feedback_id = ?",
                 String.class, id)).isEqualTo("REPLIED");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.feedback_event WHERE feedback_id = ? "

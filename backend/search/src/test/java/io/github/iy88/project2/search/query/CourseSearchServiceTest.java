@@ -13,6 +13,7 @@ import static io.github.iy88.project2.search.query.SearchTestDoubles.scope;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.iy88.project2.contracts.course.CourseDirectoryRequestException;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.search.SearchProjection;
@@ -325,6 +326,18 @@ class CourseSearchServiceTest {
         // Eligibility is read once more before failing closed; nothing is asked of the index.
         assertThat(fixture.courses.browseCalls).isEqualTo(2);
         assertThat(fixture.projection.queries).isEmpty();
+    }
+
+    @Test
+    void publicDirectoryDistinguishesInvalidFiltersFromProviderFailures() {
+        var fixture = fixture(scopes -> { });
+        fixture.courses.browseFailure = new CourseDirectoryRequestException("Invalid cursor.");
+        assertThatThrownBy(() -> fixture.service.publicBrowse(null, null, "!", 10))
+                .isInstanceOf(SearchExceptions.InvalidSearchRequest.class).hasMessage("Invalid cursor.");
+
+        fixture.courses.browseFailure = new IllegalArgumentException("Unexpected provider error");
+        assertThatThrownBy(() -> fixture.service.publicBrowse(null, null, null, 10))
+                .isInstanceOf(SearchExceptions.DiscoveryUnavailable.class);
     }
 
     @Test
@@ -909,8 +922,18 @@ class CourseSearchServiceTest {
             FakeProjection projection, FakeModel model, FakeSnapshotStore snapshots, AtomicLong revision) { }
 
     private final class FakeCourses extends SearchTestDoubles.FakeCourses {
+        private RuntimeException browseFailure;
+
         private FakeCourses(List<CoursePorts.ActiveCourse> active) {
             super(active, ids);
+        }
+
+        @Override
+        public CoursePorts.BrowsePage browse(CoursePorts.BrowseFilter filter) {
+            if (browseFailure != null) {
+                throw browseFailure;
+            }
+            return super.browse(filter);
         }
     }
 }

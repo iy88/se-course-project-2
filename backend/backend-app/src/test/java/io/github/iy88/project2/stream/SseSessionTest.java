@@ -12,6 +12,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.qa.QaFailure;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.stream.InMemoryStreamWakeHub;
@@ -501,15 +502,29 @@ class SseSessionTest {
 
     @Test
     void authorizationFailureIsReportedAsLeaseUnavailableAndSkipsLeaseAcquire() {
-        RuntimeException cause = new IllegalStateException("read port unavailable");
-        when(reads.readConsistentSnapshot(actorId, sessionId, null)).thenThrow(cause);
+        RuntimeException unexpected = new IllegalStateException("read port unavailable");
+        QaFailure unavailable = QaFailure.unavailable();
+        when(reads.readConsistentSnapshot(actorId, sessionId, null)).thenThrow(unexpected, unavailable);
+
+        for (RuntimeException cause : List.of(unexpected, unavailable)) {
+            assertThatThrownBy(() -> service.open(actorId, actorId, sessionId, transport, () -> true))
+                    .isInstanceOfSatisfying(StreamException.class, failure -> {
+                        assertThat(failure.code()).isEqualTo(StreamException.Code.LEASE_UNAVAILABLE);
+                        assertThat(failure.getCause()).isSameAs(cause);
+                    });
+        }
+        verify(reads, times(2)).readConsistentSnapshot(actorId, sessionId, null);
+        verify(leases, never()).acquire(any(), any(), any(), anyInt());
+        verify(leases, never()).release(any(), any(), any());
+    }
+
+    @Test
+    void sessionNotFoundIsDeniedBeforeLeaseAcquire() {
+        when(reads.readConsistentSnapshot(actorId, sessionId, null)).thenThrow(QaFailure.notFound());
 
         assertThatThrownBy(() -> service.open(actorId, actorId, sessionId, transport, () -> true))
-                .isInstanceOfSatisfying(StreamException.class, failure -> {
-                    assertThat(failure.code()).isEqualTo(StreamException.Code.LEASE_UNAVAILABLE);
-                    assertThat(failure.getCause()).isSameAs(cause);
-                });
-        verify(reads).readConsistentSnapshot(actorId, sessionId, null);
+                .isInstanceOfSatisfying(StreamException.class,
+                        failure -> assertThat(failure.code()).isEqualTo(StreamException.Code.ACCESS_DENIED));
         verify(leases, never()).acquire(any(), any(), any(), anyInt());
         verify(leases, never()).release(any(), any(), any());
     }

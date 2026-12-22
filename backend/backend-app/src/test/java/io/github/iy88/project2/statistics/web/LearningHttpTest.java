@@ -20,6 +20,8 @@ import io.github.iy88.project2.http.RequestCorrelation;
 import io.github.iy88.project2.modelusage.ModelUsageController;
 import io.github.iy88.project2.modelusage.ModelUsageQueries;
 import io.github.iy88.project2.statistics.CourseStudentCounts;
+import io.github.iy88.project2.statistics.LearningFailure;
+import io.github.iy88.project2.statistics.LearningStatistics;
 import io.github.iy88.project2.statistics.LearningVisits;
 import io.github.iy88.project2.statistics.LearningViews;
 import io.github.iy88.project2.statistics.RecentBrowsing;
@@ -45,6 +47,7 @@ class LearningHttpTest {
     private final SessionAccess sessions = mock(SessionAccess.class);
     private final LearningVisits visits = mock(LearningVisits.class);
     private final CourseStudentCounts counts = mock(CourseStudentCounts.class);
+    private final LearningStatistics statistics = mock(LearningStatistics.class);
     private final RecentCourses recentCourses = mock(RecentCourses.class);
     private final RecentBrowsing recentBrowsing = mock(RecentBrowsing.class);
     private MockMvc mvc;
@@ -55,8 +58,8 @@ class LearningHttpTest {
         beans.addBean("sessions", sessions);
         ModelUsageQueries queries = new ModelUsageQueries(mock(ModelUsagePort.class),
                 mock(ModelUsagePort.DailyAnalytics.class), new PaginationLimits(100));
-        mvc = MockMvcBuilders.standaloneSetup(new LearningController(visits, counts, recentCourses, recentBrowsing,
-                        new PaginationLimits(150)),
+        mvc = MockMvcBuilders.standaloneSetup(new LearningController(visits, counts, statistics, recentCourses,
+                        recentBrowsing, new PaginationLimits(150)),
                         new ModelUsageController(queries))
                 .setControllerAdvice(new LearningErrorAdvice(), new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
@@ -64,6 +67,38 @@ class LearningHttpTest {
         when(sessions.resolve("student")).thenReturn(Optional.of(identity(AccessLevel.STUDENT)));
         when(sessions.resolve("admin")).thenReturn(Optional.of(identity(AccessLevel.ADMIN)));
         when(sessions.matchesSessionCsrf("student", "student-csrf")).thenReturn(true);
+    }
+
+    @Test
+    void sectionAndMaterialVisitCountsAreSessionReadsOfVisibleObjects() throws Exception {
+        UUID sectionId = UUID.randomUUID();
+        UUID materialId = UUID.randomUUID();
+        var viewer = identity(AccessLevel.STUDENT);
+        when(sessions.resolve("student")).thenReturn(Optional.of(viewer));
+        var asOf = Instant.parse("2026-12-12T03:00:00Z");
+        when(counts.sectionCount(sectionId)).thenReturn(new LearningViews.StudentVisitCount(0, asOf))
+                .thenThrow(new LearningFailure(404, "SECTION_NOT_FOUND", "Section not found."));
+        when(statistics.materialCount(viewer.accountId(), materialId))
+                .thenReturn(new LearningViews.StudentVisitCount(2, asOf))
+                .thenThrow(new LearningFailure(404, "MATERIAL_NOT_FOUND", "Material not found."));
+
+        var section = "/api/v1/sections/{id}/visit-count";
+        var material = "/api/v1/materials/{id}/visit-count";
+        mvc.perform(get(section, sectionId)).andExpect(status().isUnauthorized());
+        mvc.perform(get(material, materialId)).andExpect(status().isUnauthorized());
+        mvc.perform(get(section, sectionId).cookie(session("student")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.objectType").value("section"))
+                .andExpect(jsonPath("$.objectId").value(sectionId.toString()))
+                .andExpect(jsonPath("$.studentVisits").value(0)).andExpect(jsonPath("$.asOf").value(asOf.toString()));
+        mvc.perform(get(material, materialId).cookie(session("student")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.objectType").value("material"))
+                .andExpect(jsonPath("$.objectId").value(materialId.toString()))
+                .andExpect(jsonPath("$.studentVisits").value(2)).andExpect(jsonPath("$.asOf").value(asOf.toString()));
+        mvc.perform(get(section, sectionId).cookie(session("student")))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SECTION_NOT_FOUND"));
+        mvc.perform(get(material, materialId).cookie(session("student")))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("MATERIAL_NOT_FOUND"));
+        verifyNoInteractions(visits);
     }
 
     @Test

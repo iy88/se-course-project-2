@@ -101,7 +101,7 @@ class FeedbackEntity {
     private String conclusionBasis;
 
     @Column(name = "conclusion_need_revision")
-    private boolean conclusionNeedRevision;
+    private Boolean conclusionNeedRevision;
 
     @Column(name = "concluded_at")
     private Instant concludedAt;

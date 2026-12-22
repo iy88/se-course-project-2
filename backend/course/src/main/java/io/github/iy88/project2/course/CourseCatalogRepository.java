@@ -66,6 +66,14 @@ abstract class CourseCatalogRepository {
                 """, UUID.class).setParameter("materialIds", materialIds).getResultList();
     }
 
+    boolean isPublishedSection(UUID sectionId) {
+        return !em.createQuery("""
+                SELECT s.sectionId
+                FROM CourseSectionEntity s JOIN CourseEntity c ON c.currentPublishedContentId = s.contentId
+                WHERE s.sectionId = :sectionId
+                """, UUID.class).setParameter("sectionId", sectionId).setMaxResults(1).getResultList().isEmpty();
+    }
+
     Collection<UUID> contentIdsOf(List<UUID> courseIds) {
         if (courseIds.isEmpty()) {
             return List.of();

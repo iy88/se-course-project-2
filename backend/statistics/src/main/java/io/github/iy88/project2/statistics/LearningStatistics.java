@@ -1,5 +1,7 @@
 package io.github.iy88.project2.statistics;
 
+import io.github.iy88.project2.contracts.course.LearningPorts;
+
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HashMap;
@@ -10,13 +12,23 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Aggregates the learning side of the administrator statistics pages by Asia/Shanghai day. */
+/** Aggregates public material participation and learning statistics for the administrator. */
 @Service
 public class LearningStatistics {
     private final LearningRepository repository;
+    private final LearningPorts.MaterialRecordTitles materialTitles;
 
-    public LearningStatistics(LearningRepository repository) {
+    public LearningStatistics(LearningRepository repository, LearningPorts.MaterialRecordTitles materialTitles) {
         this.repository = repository;
+        this.materialTitles = materialTitles;
+    }
+
+    @Transactional(readOnly = true)
+    public LearningViews.StudentVisitCount materialCount(UUID viewerAccountId, UUID materialId) {
+        if (!materialTitles.readCurrentTitles(viewerAccountId, List.of(materialId)).containsKey(materialId)) {
+            throw new LearningFailure(404, "MATERIAL_NOT_FOUND", "Material not found.");
+        }
+        return new LearningViews.StudentVisitCount(repository.materialStudentCount(materialId), Instant.now());
     }
 
     @Transactional(readOnly = true)

@@ -26,6 +26,9 @@ public final class LearningViews {
     public record SectionStudentCounts(Instant asOf, List<SectionCount> items) {
     }
 
+    public record StudentVisitCount(long studentVisits, Instant asOf) {
+    }
+
     public record DailyLearning(Instant bucketFrom, Instant bucketTo, long activeStudents, long courseVisits,
             long sectionVisits, long materialVisits, long questionCount) {
     }

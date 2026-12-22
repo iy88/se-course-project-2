@@ -1,5 +1,6 @@
 package io.github.iy88.project2.course;
 
+import io.github.iy88.project2.contracts.course.CourseDirectoryRequestException;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.contracts.course.FeedbackPorts.Evidence;
@@ -31,7 +32,8 @@ import org.springframework.transaction.annotation.Transactional;
 /** Contract ports consumed by material, learning, feedback and index slices. */
 @Component
 public class CoursePortsAdapter extends CourseSupport
-        implements CoursePorts, PublicCourseTagPort, LearningPorts.CourseRecordTitles, FeedbackPorts.TargetEvidence {
+        implements CoursePorts, PublicCourseTagPort, LearningPorts.CourseRecordTitles, LearningPorts.PublishedSections,
+        FeedbackPorts.TargetEvidence {
     private final PublicationPort publications;
     private final CourseIndexOutbox indexOutbox;
 
@@ -119,7 +121,21 @@ public class CoursePortsAdapter extends CourseSupport
 
     @Override
     @Transactional(readOnly = true)
+    public boolean isPublished(UUID sectionId) {
+        return repo.isPublishedSection(sectionId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public BrowsePage browse(BrowseFilter filter) {
+        int offset = decodeCursor(filter.cursor());
+        int limit = filter.limit();
+        if (limit < 1) {
+            throw new CourseDirectoryRequestException("Invalid limit.");
+        }
+        if (offset < 0) {
+            throw new CourseDirectoryRequestException("Invalid cursor.");
+        }
         List<CoursePublicRow> rows = repo.publishedCourses();
         List<BrowseCourse> all = new ArrayList<>();
         for (CoursePublicRow row : rows) {
@@ -136,13 +152,8 @@ public class CoursePortsAdapter extends CourseSupport
             all.add(new BrowseCourse(active, row.name(), row.intro(),
                     CourseCoverUrls.publicUrl(row.courseId(), row.coverObjectKey())));
         }
-        int offset = decodeCursor(filter.cursor());
-        if (filter.limit() < 1) {
-            throw CourseFailure.badRequest("INVALID_REQUEST", "Invalid limit.");
-        }
-        int limit = filter.limit();
-        if (offset < 0 || offset > all.size()) {
-            throw CourseFailure.badRequest("INVALID_REQUEST", "Invalid cursor.");
+        if (offset > all.size()) {
+            throw new CourseDirectoryRequestException("Invalid cursor.");
         }
         int to = Math.min(offset + limit, all.size());
         List<BrowseCourse> items = List.copyOf(all.subList(offset, to));
@@ -269,11 +280,11 @@ public class CoursePortsAdapter extends CourseSupport
             boolean activeCategory = repo.category(filter.categoryId(), false)
                     .map(value -> "ACTIVE".equals(value.status)).orElse(false);
             if (!activeCategory) {
-                throw CourseFailure.badRequest("INVALID_REQUEST", "Unknown category.");
+                throw new CourseDirectoryRequestException("Unknown category.");
             }
         }
         if (filter.limit() < 1) {
-            throw CourseFailure.badRequest("INVALID_REQUEST", "Invalid limit.");
+            throw new CourseDirectoryRequestException("Invalid limit.");
         }
         List<CoursePublicRow> rows = repo.publishedCourses().stream()
                 .filter(row -> filter.categoryId() == null || filter.categoryId().equals(row.categoryId()))
@@ -295,7 +306,7 @@ public class CoursePortsAdapter extends CourseSupport
                 }
                 after = UUID.fromString(decoded.substring(separator + 1));
             } catch (IllegalArgumentException failure) {
-                throw CourseFailure.badRequest("INVALID_REQUEST", "Invalid cursor.");
+                throw new CourseDirectoryRequestException("Invalid cursor.");
             }
         }
         UUID cursor = after;
@@ -477,7 +488,7 @@ public class CoursePortsAdapter extends CourseSupport
         try {
             return Integer.parseInt(new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8));
         } catch (IllegalArgumentException failure) {
-            throw CourseFailure.badRequest("INVALID_REQUEST", "Invalid cursor.");
+            throw new CourseDirectoryRequestException("Invalid cursor.");
         }
     }
 }

@@ -56,6 +56,7 @@ public interface CoursePorts {
                 .map(Binding::materialId).filter(materialIds::contains).collect(Collectors.toUnmodifiableSet());
     }
 
+    /** @throws CourseDirectoryRequestException if the filter or cursor cannot be used */
     BrowsePage browse(BrowseFilter filter);
 
     SectionReference resolveReference(Subject viewer, SectionContext section, UUID referenceId);

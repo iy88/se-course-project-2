@@ -1,5 +1,6 @@
 package io.github.iy88.project2.search.http;
 
+import io.github.iy88.project2.contracts.course.CourseDirectoryRequestException;
 import io.github.iy88.project2.contracts.course.PublicCourseTagPort;
 import io.github.iy88.project2.http.ApiAccess;
 import io.github.iy88.project2.http.ApiFailure;
@@ -34,7 +35,7 @@ public class PublicCourseTagController {
         PublicCourseTagPort.Page page;
         try {
             page = tags.list(new PublicCourseTagPort.Filter(categoryId, cursor, pageSize));
-        } catch (IllegalArgumentException invalid) {
+        } catch (CourseDirectoryRequestException invalid) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
                     "课程标签参数或游标无效。");
         } catch (RuntimeException failure) {

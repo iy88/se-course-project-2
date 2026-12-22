@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.github.iy88.project2.contracts.course.CourseDirectoryRequestException;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.PublicCourseTagPort;
 import io.github.iy88.project2.core.security.session.SessionAccess;
@@ -76,11 +77,11 @@ class PublicCourseTagControllerTest {
 
     @Test
     void rejectsAnInvalidCursorAndAProviderFailure() throws Exception {
-        doThrow(new IllegalArgumentException("bad cursor")).when(tags).list(any());
+        doThrow(new CourseDirectoryRequestException("Invalid cursor.")).when(tags).list(any());
         mvc.perform(get("/api/v1/public/course-tags").param("cursor", "bad"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        doThrow(new IllegalStateException("catalogue down")).when(tags).list(any());
+        doThrow(new IllegalArgumentException("Unexpected provider error")).when(tags).list(any());
         mvc.perform(get("/api/v1/public/course-tags"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("COURSE_DISCOVERY_UNAVAILABLE"));
