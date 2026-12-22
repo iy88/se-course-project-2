@@ -11,6 +11,11 @@
     </parent>
     <artifactId>coverage-report</artifactId>
     <packaging>pom</packaging>
+    <properties>
+        <coverage.aggregate.phase>verify</coverage.aggregate.phase>
+        <coverage.aggregate.data>target/jacoco.exec</coverage.aggregate.data>
+        <coverage.aggregate.directory>${project.reporting.outputDirectory}/jacoco-aggregate</coverage.aggregate.directory>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>${project.groupId}</groupId>
@@ -127,11 +132,12 @@
                 <executions>
                     <execution>
                         <id>aggregate-coverage</id>
-                        <phase>verify</phase>
+                        <phase>${coverage.aggregate.phase}</phase>
                         <goals><goal>report-aggregate</goal></goals>
                         <configuration>
                             <formats><format>XML</format></formats>
-                            <dataFileIncludes><dataFileInclude>target/jacoco.exec</dataFileInclude></dataFileIncludes>
+                            <dataFileIncludes><dataFileInclude>${coverage.aggregate.data}</dataFileInclude></dataFileIncludes>
+                            <outputDirectory>${coverage.aggregate.directory}</outputDirectory>
                         </configuration>
                     </execution>
                 </executions>

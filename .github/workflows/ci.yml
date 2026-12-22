@@ -9,16 +9,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   backend-build:
     name: Backend build and lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6
+      - &java
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '27'
@@ -30,12 +36,66 @@ jobs:
           java -version
           ./mvnw -B -ntp -T 2 -DskipTests clean package checkstyle:check spotless:check pmd:check
 
-  backend-test:
-    name: Backend tests and coverage
+  backend-unit:
+    name: Backend unit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
+    env:
+      SHARD: unit
+    steps: &test-steps
+      - *checkout
+      - *java
+      - name: Prepare isolated integration fixtures
+        if: env.SHARD != 'unit'
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          RABBITMQ_CONTAINER: ${{ job.services.rabbitmq.id }}
+        run: bash quality/prepare_ci_services.sh
+      - name: Run selected Maven tests
+        shell: bash
+        env:
+          QUESTION_TEST_RABBIT_PORT: 5672
+          QUESTION_TEST_RABBIT_USERNAME: ci-admin
+          QUESTION_TEST_RABBIT_PASSWORD: ci-admin
+          I02_PG_TEST_URL: jdbc:postgresql://127.0.0.1:5432/issue81_scope_it
+          I02_PG_TEST_USERNAME: postgres
+          I02_PG_TEST_PASSWORD: ci-postgres
+          I02_GENERATION_CLEANUP_TEST_URL: jdbc:postgresql://127.0.0.1:5432/issue81_generation_it
+          I02_GENERATION_CLEANUP_TEST_USERNAME: postgres
+          I02_GENERATION_CLEANUP_TEST_PASSWORD: ci-postgres
+          I02_REDIS_TEST_URL: redis://127.0.0.1:6379/0
+          SEARCH_ROLLOVER_TEST_URL: http://127.0.0.1:9200
+          SK07_ES_TEST_URL: http://127.0.0.1:9200
+          SK07_ES_TEST_USERNAME: elastic
+          SK07_ES_TEST_PASSWORD: project2-ci-elastic
+        run: |
+          mkdir -p "$RUNNER_TEMP/shard"
+          bash quality/backend_maven.sh test "$SHARD" \
+            -Dit.statisticsRabbit=true \
+            "-Dit.envFile=$RUNNER_TEMP/project2-test.env" \
+            "-Dit.dbInitEnvFile=$RUNNER_TEMP/project2-admin.env" \
+            2>&1 | tee "$RUNNER_TEMP/shard/maven.log"
+      - name: Reconcile test suites and collect execution data
+        if: always()
+        run: python3 quality/shard_reports.py collect "$SHARD" "$RUNNER_TEMP/shard"
+      - name: Preserve reports and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ job.status == 'success' && env.SHARD || format('failed-{0}-{1}', env.SHARD, github.run_attempt) }}
+          path: ${{ runner.temp }}/shard/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  backend-it-postgres-1:
+    name: Backend it-postgres-1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SHARD: it-postgres-1
     services:
-      postgres:
+      postgres: &pg
         image: pgvector/pgvector:pg18
         env:
           POSTGRES_PASSWORD: ci-postgres
@@ -45,25 +105,53 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres -d project2_ci"
           --health-interval 2s --health-timeout 5s --health-retries 30
-      redis:
+    steps: *test-steps
+
+  backend-it-postgres-2:
+    name: Backend it-postgres-2
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SHARD: it-postgres-2
+    services:
+      postgres: *pg
+    steps: *test-steps
+
+  backend-it-postgres-3:
+    name: Backend it-postgres-3
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SHARD: it-postgres-3
+    services:
+      postgres: *pg
+    steps: *test-steps
+
+  backend-it-redis:
+    name: Backend it-redis
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SHARD: it-redis
+    services:
+      postgres: *pg
+      redis: &redis
         image: redis:8
         ports:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 2s --health-timeout 5s --health-retries 30
-      rabbitmq:
-        image: rabbitmq:4.4.1-management
-        env:
-          RABBITMQ_DEFAULT_USER: &rabbitTestUser ci-admin
-          RABBITMQ_DEFAULT_PASS: &rabbitTestPassword ci-admin
-        ports:
-          - 5672:5672
-          - 15672:15672
-        # Avoid creating the Erlang cookie as root before the broker starts.
-        options: >-
-          --health-cmd "test -s /var/lib/rabbitmq/.erlang.cookie && rabbitmq-diagnostics -q check_port_connectivity"
-          --health-interval 2s --health-timeout 5s --health-retries 30
+    steps: *test-steps
+
+  backend-it-search:
+    name: Backend it-search
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SHARD: it-search
+    services:
+      postgres: *pg
       elasticsearch:
         image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
         env:
@@ -80,58 +168,53 @@ jobs:
         options: >-
           --health-cmd "curl -fsS --max-time 4 --user elastic:$ELASTIC_PASSWORD 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' >/dev/null"
           --health-interval 2s --health-timeout 5s --health-retries 45
+    steps: *test-steps
+
+  backend-it-messaging:
+    name: Backend it-messaging
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SHARD: it-messaging
+    services:
+      postgres: *pg
+      redis: *redis
+      rabbitmq:
+        image: rabbitmq:4.4.1-management
+        env:
+          RABBITMQ_DEFAULT_USER: ci-admin
+          RABBITMQ_DEFAULT_PASS: ci-admin
+        ports:
+          - 5672:5672
+          - 15672:15672
+        # Avoid creating the Erlang cookie as root before the broker starts.
+        options: >-
+          --health-cmd "test -s /var/lib/rabbitmq/.erlang.cookie && rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    steps: *test-steps
+
+  backend-coverage:
+    name: Backend coverage aggregation
+    needs: [backend-unit, backend-it-postgres-1, backend-it-postgres-2, backend-it-postgres-3, backend-it-redis, backend-it-search, backend-it-messaging]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v7
+      - *checkout
+      - *java
+      - uses: actions/download-artifact@v8
         with:
-          persist-credentials: false
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '27'
-          cache: maven
-          cache-dependency-path: backend/**/pom.xml
-      - name: Prepare isolated integration fixtures
-        env:
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-          RABBITMQ_CONTAINER: ${{ job.services.rabbitmq.id }}
-        run: bash quality/prepare_ci_services.sh
-      - name: Run unit and integration tests
-        env:
-          QUESTION_TEST_RABBIT_PORT: 5672
-          QUESTION_TEST_RABBIT_USERNAME: *rabbitTestUser
-          QUESTION_TEST_RABBIT_PASSWORD: *rabbitTestPassword
-          I02_PG_TEST_URL: jdbc:postgresql://127.0.0.1:5432/issue81_scope_it
-          I02_PG_TEST_USERNAME: postgres
-          I02_PG_TEST_PASSWORD: ci-postgres
-          I02_GENERATION_CLEANUP_TEST_URL: jdbc:postgresql://127.0.0.1:5432/issue81_generation_it
-          I02_GENERATION_CLEANUP_TEST_USERNAME: postgres
-          I02_GENERATION_CLEANUP_TEST_PASSWORD: ci-postgres
-          I02_REDIS_TEST_URL: redis://127.0.0.1:6379/0
-          SEARCH_ROLLOVER_TEST_URL: http://127.0.0.1:9200
-          SK07_ES_TEST_URL: http://127.0.0.1:9200
-          SK07_ES_TEST_USERNAME: elastic
-          SK07_ES_TEST_PASSWORD: project2-ci-elastic
-        working-directory: backend
-        run: |
-          java -version
-          set -o pipefail
-          ./mvnw -B -ntp -T 2 clean verify -Pintegration \
-            -Dbackend.it.parallelism=2 -Dit.statisticsRabbit=true \
-            -Dcheckstyle.skip=true -Dspotless.skip=true -Dpmd.skip=true \
-            "-Dit.envFile=$RUNNER_TEMP/project2-test.env" \
-            "-Dit.dbInitEnvFile=$RUNNER_TEMP/project2-admin.env" | tee "$RUNNER_TEMP/project2-maven.log"
-      - name: Summarize backend tests
-        if: ${{ always() }}
-        run: |
-          printf '### Backend tests\n\n' >> "$GITHUB_STEP_SUMMARY"
-          if [[ -f "$RUNNER_TEMP/project2-maven.log" ]]; then
-            awk '/Tests run: .* -- in / {sub(/^[^]]*] /, ""); print "- " $0}' \
-              "$RUNNER_TEMP/project2-maven.log" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          pattern: '{unit,it-*}'
+          path: ${{ runner.temp }}/reports
+      - name: Verify all shard manifests, reports and JaCoCo inputs
+        run: python3 quality/shard_reports.py restore "$RUNNER_TEMP/reports"
       - name: Require Elasticsearch and RabbitMQ integration tests to pass
         run: python3 quality/check_required_it.py
-      - name: Enforce coverage
+      - name: Aggregate all execution data on the checked-out reactor
+        run: bash quality/backend_maven.sh aggregate
+      - name: Enforce whole-reactor coverage thresholds
         run: python3 quality/check_coverage.py
+      - name: Report each shard against the same denominator
+        run: bash quality/backend_maven.sh summary unit it-postgres-1 it-postgres-2 it-postgres-3 it-redis it-search it-messaging
 
   frontend:
     name: Frontend checks
@@ -162,18 +245,16 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm run build
 
-  frontend-e2e:
-    name: Frontend E2E (${{ matrix.app }})
+  frontend-e2e-user:
+    name: Frontend E2E (user-web)
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [user-web, admin-web]
-    defaults:
+    env:
+      APP: user-web
+    defaults: &frontend-defaults
       run:
         working-directory: frontend
-    steps:
+    steps: &e2e-steps
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -198,7 +279,16 @@ jobs:
       - name: Run Playwright regression suite
         env:
           PLAYWRIGHT_WORKERS: '2'
-        run: pnpm --filter ${{ matrix.app }} run test:e2e
+        run: pnpm --filter "$APP" run test:e2e
+
+  frontend-e2e-admin:
+    name: Frontend E2E (admin-web)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      APP: admin-web
+    defaults: *frontend-defaults
+    steps: *e2e-steps
 
   source-metrics:
     name: Java and TypeScript source metrics
@@ -224,18 +314,33 @@ jobs:
   quality-gate:
     name: Quality Gate
     runs-on: ubuntu-latest
-    if: ${{ always() }}
-    needs: [backend-build, backend-test, frontend, frontend-e2e, source-metrics]
+    if: always()
+    needs:
+      - backend-build
+      - backend-unit
+      - backend-it-postgres-1
+      - backend-it-postgres-2
+      - backend-it-postgres-3
+      - backend-it-redis
+      - backend-it-search
+      - backend-it-messaging
+      - backend-coverage
+      - frontend
+      - frontend-e2e-user
+      - frontend-e2e-admin
+      - source-metrics
     steps:
-      - name: Require all checks
+      - name: Require every job to succeed
         env:
-          SHA: ${{ github.sha }}
-          BACKEND_BUILD: ${{ needs.backend-build.result }}
-          BACKEND_TEST: ${{ needs.backend-test.result }}
-          FRONTEND: ${{ needs.frontend.result }}
-          FRONTEND_E2E: ${{ needs.frontend-e2e.result }}
-          SOURCE_METRICS: ${{ needs.source-metrics.result }}
+          CHECKS: ${{ toJSON(needs) }}
         run: |
-          printf 'Commit %s\n\n- Backend build and lint — %s\n- Backend tests and coverage — %s\n- Frontend checks — %s\n- Frontend E2E — %s\n- Source metrics — %s\n' \
-            "$SHA" "$BACKEND_BUILD" "$BACKEND_TEST" "$FRONTEND" "$FRONTEND_E2E" "$SOURCE_METRICS" | tee -a "$GITHUB_STEP_SUMMARY"
-          [[ "$BACKEND_BUILD" == success && "$BACKEND_TEST" == success && "$FRONTEND" == success && "$FRONTEND_E2E" == success && "$SOURCE_METRICS" == success ]]
+          python3 - <<'PY'
+          import json, os, sys
+          results = {name: job['result'] for name, job in json.loads(os.environ['CHECKS']).items()}
+          summary = [f"### Quality Gate · {os.environ['GITHUB_SHA']} (attempt {os.environ['GITHUB_RUN_ATTEMPT']})", ""]
+          summary.extend(f"- {job} — {result}" for job, result in sorted(results.items()))
+          print(*summary, sep="\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+              print(*summary, sep="\n", file=output)
+          sys.exit(len(results) != 13 or any(result != 'success' for result in results.values()))
+          PY
