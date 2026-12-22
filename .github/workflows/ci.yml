@@ -176,6 +176,14 @@ jobs:
     timeout-minutes: 12
     env:
       SHARD: it-messaging
+      I02_SEARCH_RABBIT_WAKE_DB_URL: jdbc:postgresql://127.0.0.1:5432/issue81_wake_it
+      I02_SEARCH_RABBIT_WAKE_DB_USER: postgres
+      I02_SEARCH_RABBIT_WAKE_DB_PASSWORD: ci-postgres
+      I02_SEARCH_RABBIT_WAKE_RABBIT_HOST: 127.0.0.1
+      I02_SEARCH_RABBIT_WAKE_RABBIT_PORT: 5672
+      I02_SEARCH_RABBIT_WAKE_RABBIT_VHOST: sk03-search-wake-it-ci
+      I02_SEARCH_RABBIT_WAKE_RABBIT_USER: ci-admin
+      I02_SEARCH_RABBIT_WAKE_RABBIT_PASSWORD: ci-admin
     services:
       postgres: *pg
       redis: *redis

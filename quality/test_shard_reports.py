@@ -109,6 +109,10 @@ class ShardReportsTest(unittest.TestCase):
         manifest.write_text(json.dumps(content), encoding="utf-8")
         self.assert_restore_fails("missing suite")
 
+    def test_empty_suite_cannot_satisfy_a_selected_class(self):
+        self.write_report("it", IT, tests=0)
+        self.assertIn("missing suite", "\n".join(self.collect("it")))
+
     def test_rejects_unexpected_skips_and_preserves_counts_in_diagnostics(self):
         self.write_report("unit", UNIT)
         self.assertEqual(self.collect("unit"), [])

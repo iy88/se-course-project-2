@@ -15,6 +15,10 @@ if [[ -n "${RABBITMQ_CONTAINER:-}" ]]; then
     rabbitctl() {
         docker exec "$RABBITMQ_CONTAINER" rabbitmqctl -q "$@"
     }
+    docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d postgres \
+        -c 'CREATE DATABASE issue81_wake_it'
+    rabbitctl add_vhost "$I02_SEARCH_RABBIT_WAKE_RABBIT_VHOST"
+    rabbitctl set_permissions -p "$I02_SEARCH_RABBIT_WAKE_RABBIT_VHOST" ci-admin '.*' '.*' '.*'
     rabbitctl add_vhost sk03-ci
     rabbitctl add_user ci-publisher ci-publisher
     rabbitctl add_user ci-consumer ci-consumer
