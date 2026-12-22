@@ -1,15 +1,15 @@
-"""Exercise the published job graph, including the actual final step on Linux."""
+"""Exercise the published job graph and gate against path selection and job failures."""
 
 import csv
 import json
-import os
 import subprocess
-import sys
 import unittest
+from unittest.mock import patch
 
 import yaml
 
 from backend_shards import INVENTORY, QUALITY, load_shards
+from ci_scope import AREAS, job_areas, reconcile, select
 from shard_reports import KNOWN_SKIPS, PACKAGE
 
 
@@ -25,10 +25,10 @@ class WorkflowTest(unittest.TestCase):
     def test_all_required_jobs_are_direct_dependencies(self):
         tests = {f"backend-{name}" for name in self.shards}
         required = tests | {
-            "backend-build", "backend-coverage", "frontend", "frontend-e2e-user",
+            "changes", "backend-build", "backend-coverage", "frontend", "frontend-e2e-user",
             "frontend-e2e-admin", "source-metrics",
         }
-        self.assertEqual(set(self.coverage["needs"]), tests)
+        self.assertEqual(set(self.coverage["needs"]), tests | {"changes"})
         self.assertEqual(set(self.gate["needs"]), required)
         self.assertEqual(set(self.jobs), required | {"quality-gate"})
         self.assertEqual(self.gate["if"], "always()")
@@ -55,24 +55,65 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(job["env"]["SHARD"], shard)
                 self.assertEqual(set(job.get("services", {})), required - {"-"})
 
-    @unittest.skipUnless(sys.platform.startswith("linux") or sys.platform == "darwin", "Actions uses bash")
-    def test_gate_rejects_every_non_success_or_missing_result(self):
-        script = self.gate["steps"][-1]["run"]
-        self.assertEqual(self.gate["steps"][-1]["env"]["CHECKS"], "${{ toJSON(needs) }}")
-        passed = {name: {"result": "success"} for name in self.gate["needs"]}
+    def test_scope_conditions_and_artifact_selection(self):
+        for name, area in job_areas().items():
+            job = self.jobs[name]
+            self.assertEqual(job["if"], f"fromJSON(needs.changes.outputs.scope).{area}")
+            if name != "backend-coverage":
+                self.assertEqual(job["needs"], "changes")
+        gate_step = self.gate["steps"][-1]
+        self.assertEqual(gate_step["env"]["CHECKS"], "${{ toJSON(needs) }}")
+        self.assertEqual(gate_step["run"], "python3 quality/ci_scope.py gate")
+        self.assertEqual(self.jobs["changes"]["outputs"]["scope"], "${{ steps.plan.outputs.scope }}")
+        self.assertCountEqual(self.coverage["steps"][-1]["run"].split()[3:], self.shards.keys())
+        download = next(step for step in self.coverage["steps"] if "download-artifact" in step.get("uses", ""))
+        self.assertEqual(download["with"]["pattern"], "{unit,it-*}")
 
-        def gate_code(checks):
-            env = dict(os.environ, CHECKS=json.dumps(checks), GITHUB_STEP_SUMMARY=os.devnull,
-                       GITHUB_SHA="abc", GITHUB_RUN_ATTEMPT="1")
-            return subprocess.run(["bash", "-e", "-c", script], env=env, stdout=subprocess.DEVNULL).returncode
+    def test_gate_accepts_only_planned_skips_and_rejects_missing_results(self):
+        for selected in (AREAS, {"backend", "metrics"}, {"frontend", "user", "metrics"}, set()):
+            scope = {area: area in selected for area in AREAS}
+            planned = {job: {"result": "success" if scope[area] else "skipped"}
+                       for job, area in job_areas().items()}
+            planned["changes"] = {"result": "success", "outputs": {"scope": json.dumps(scope)}}
+            self.assertEqual(reconcile(planned)[1], [])
+            for job in planned:
+                for outcome in ("skipped", "failure", "cancelled", None):
+                    if outcome == planned[job]["result"]:
+                        continue
+                    with self.subTest(job=job, outcome=outcome, selected=selected):
+                        checks = planned.copy()
+                        if outcome is None:
+                            del checks[job]
+                        else:
+                            checks[job] = {"result": outcome}
+                        if job == "changes" or outcome is None:
+                            with self.assertRaises(ValueError):
+                                reconcile(checks)
+                        else:
+                            self.assertEqual(reconcile(checks)[1], [job])
+            for bad in ("", "null", "{}", json.dumps({**scope, "backend": "false"}),
+                        json.dumps({**scope, "user": True, "frontend": False}),
+                        json.dumps({**scope, "backend": True, "metrics": False})):
+                planned["changes"]["outputs"]["scope"] = bad
+                with self.assertRaises(ValueError):
+                    reconcile(planned)
 
-        self.assertEqual(gate_code(passed), 0)
-        for job in passed:
-            for outcome in ("skipped", "failure", "cancelled", None):
-                with self.subTest(job=job, outcome=outcome):
-                    checks = passed.copy()
-                    if outcome is None:
-                        del checks[job]
-                    else:
-                        checks[job] = {"result": outcome}
-                    self.assertNotEqual(gate_code(checks), 0)
+    @patch("ci_scope.run_git")
+    def test_pr_diff_covers_both_sides_of_moves_and_embedded_newlines(self, git):
+        base, head = "b" * 40, "a" * 40
+        paths = b"backend/service/Foo.java\0frontend/apps/admin-web/src/new\nfile.ts\0"
+        git.side_effect = [head.encode(), base.encode(), paths]
+        self.assertEqual(select("pull_request", base, head)[0], {"backend", "frontend", "admin", "metrics"})
+        git.assert_called_with("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--")
+
+    @patch("ci_scope.run_git")
+    def test_manual_and_unknown_changes_fall_back_to_all_checks(self, git):
+        base, head = "b" * 40, "a" * 40
+        for event, revision, force in (("workflow_dispatch", "", False), ("push", "0" * 40, False),
+                                       ("pull_request", base, True)):
+            self.assertEqual(select(event, revision, head, force)[0], AREAS)
+        git.assert_not_called()
+        git.side_effect = [head.encode(), b"not-the-base", head.encode(), b"", head.encode(),
+                           subprocess.CalledProcessError(1, "git diff")]
+        for event in ("pull_request", "push", "push"):
+            self.assertEqual(select(event, base, head)[0], AREAS)
