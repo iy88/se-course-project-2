@@ -203,7 +203,8 @@ jobs:
       - *java
       - uses: actions/download-artifact@v8
         with:
-          pattern: '{unit,it-*}'
+          # Negative control: withhold the unit artifact from this run.
+          pattern: 'it-*'
           path: ${{ runner.temp }}/reports
       - name: Verify all shard manifests, reports and JaCoCo inputs
         run: python3 quality/shard_reports.py restore "$RUNNER_TEMP/reports"
